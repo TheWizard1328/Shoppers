@@ -2297,6 +2297,14 @@ const DATE_INPUT_CLS = 'bg-white text-slate-900 border-slate-300 dark:bg-slate-8
                         attribution='&copy; <a href="https://www.here.com/">HERE</a>'
                         tileSize={512}
                         zoomOffset={-1}
+                        // OWNER REPORT (Nov 28 2026): the editor burned 3,063 tiles
+                        // at z17.8 on a 2048px desktop screen because it had NO native
+                        // zoom cap — it pulled a whole HERE z18 level the dashboard
+                        // never requests (the dashboard upscales z17). Capping native
+                        // zoom at 17 upscales cached z17 tiles instead of buying z18,
+                        // which is ~4x fewer tiles per level and reuses driver-cached
+                        // tiles. Matches the dashboard's maxNativeZoom.
+                        maxNativeZoom={17}
                         updateWhenZooming={false}
                         keepBuffer={1}
                       />

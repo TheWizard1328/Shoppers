@@ -170,7 +170,13 @@ async function pruneIfNeeded(db) {
 // ─── Network fetch → IDB + usage counter ────────────────────────────────────
 
 let _pendingNetworkTileCount = 0;
+// CACHE-HIT TELEMETRY (owner report Nov 28 2026): the tile log only recorded
+// network fetches, so "is the cache actually serving the editor?" was unanswerable.
+// Hits are counted alongside each network batch and written as metadata.cache_hits,
+// so a row that says 12 fetched / 0 cached proves a real miss storm.
+let _pendingCacheHitCount = 0;
 let _tileFlushTimer = null;
+function _noteCacheHit(n = 1) { _pendingCacheHitCount += n; }
 
 // Active city_id — set by tileCoverageManager via setTileCoverageCity()
 let _coverageCityId = null;
@@ -182,9 +188,11 @@ function _dispatchTileNetworkFetch(count = 1) {
   _tileFlushTimer = setTimeout(() => {
     _tileFlushTimer = null;
     const n = _pendingNetworkTileCount;
+    const hits = _pendingCacheHitCount;
     _pendingNetworkTileCount = 0;
-    if (n <= 0) return;
-    window.dispatchEvent(new CustomEvent('hereTileNetworkFetch', { detail: { count: n } }));
+    _pendingCacheHitCount = 0;
+    if (n <= 0) return; // cache-only traffic costs nothing and needs no row
+    window.dispatchEvent(new CustomEvent('hereTileNetworkFetch', { detail: { count: n, hits } }));
   }, 3000);
 }
 
@@ -256,6 +264,7 @@ function fetchAndCache(url, cacheKey, img, done, attempt = 0) {
   // A hit here is a zero-API, zero-log load.
   pageCacheGet(url).then((cachedRes) => {
     if (cachedRes) {
+      _noteCacheHit();
       return cachedRes.blob().then((blob) => {
         const blobUrl = URL.createObjectURL(blob);
         img.onload  = () => { URL.revokeObjectURL(blobUrl); done(null, img); };
@@ -389,11 +398,13 @@ export function createCachedHereTileLayer(LInstance) {
       // first (persistent, no SW handshake), then the legacy IDB store.
       pageCacheGet(url).then((cachedRes) => {
         if (cachedRes) {
+          _noteCacheHit();
           return cachedRes.blob().then((blob) => URL.createObjectURL(blob));
         }
         return getCachedTile(cacheKey);
       }).then((cachedBlobUrl) => {
         if (cachedBlobUrl) {
+          _noteCacheHit();
           // IDB hit (cold-start fast path)
           img.onload  = () => { URL.revokeObjectURL(cachedBlobUrl); done(null, img); };
           img.onerror = () => { URL.revokeObjectURL(cachedBlobUrl); fetchAndCache(url, cacheKey, img, done); };

@@ -63,6 +63,7 @@ export default function HereTileUsageTracker({ mapStyle, apiKeyReady, currentUse
   const trackerIdRef = useRef(0);
   if (trackerIdRef.current === 0) trackerIdRef.current = ++_trackerSeq;
   const pendingCountRef = useRef(0);
+  const pendingHitsRef = useRef(0);
   const flushTimeoutRef = useRef(null);
   // Keep a ref to the latest currentUser so the flush closure always sees
   // the most up-to-date user even if it arrives after the effect ran
@@ -85,7 +86,9 @@ export default function HereTileUsageTracker({ mapStyle, apiKeyReady, currentUse
 
     const flushLogs = async () => {
       const count = pendingCountRef.current;
+      const cacheHits = pendingHitsRef.current;
       pendingCountRef.current = 0;
+      pendingHitsRef.current = 0;
       flushTimeoutRef.current = null;
       if (!count) return;
 
@@ -115,6 +118,7 @@ export default function HereTileUsageTracker({ mapStyle, apiKeyReady, currentUse
             patient_id: attrib?.patientId || null,
             patient_name: attrib?.patientName || null,
             call_count: count,
+            cache_hits: cacheHits,
             device_identifier: (() => { try { return getDeviceIdentifier(); } catch { return null; } })(),
             device_label: deviceLabel(),
             map_zoom: (() => { try { const z = Number(window.__rxTileZoom); return Number.isFinite(z) ? z : null; } catch { return null; } })(),
@@ -138,6 +142,8 @@ export default function HereTileUsageTracker({ mapStyle, apiKeyReady, currentUse
       // A lower-priority map underneath must not double-count this fetch.
       if (!isTopSurface(trackerIdRef.current)) return;
       const count = event?.detail?.count ?? 1;
+      const hits = event?.detail?.hits ?? 0;
+      pendingHitsRef.current += hits;
       pendingCountRef.current += count;
       scheduleFlush();
     };
