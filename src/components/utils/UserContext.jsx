@@ -69,8 +69,17 @@ export const UserProvider = ({ children, initialUser = null }) => {
         const { Preferences } = await import('@capacitor/preferences');
         const _email = String(currentUser?.email || '').toLowerCase();
         const _isAppOwner = _email === 'tauberr1328@gmail.com' || _email === 'the.wizard@live.ca';
-        const env = _isAppOwner ? 'preview' : 'live';
-        const targetHost = _isAppOwner ? PREVIEW_HOST : LIVE_HOST;
+        // OWNER REPORT (Nov 29 2026): "the preview path won't load in the APK but
+        // it does load in the PWA and the editor." Cause: this branch deliberately
+        // pinned the AppOwner's APK to the preview host, and Base44's preview
+        // hosts now require PREVIEW AUTHENTICATION (an editor session). A native
+        // WebView has no editor session, so the APK got "Unauthorized: Invalid or
+        // missing preview authentication" while the editor (session present) and
+        // the PWA (live domain) both worked. The APK now runs the LIVE domain for
+        // everyone; preview testing happens in the editor or a browser tab.
+        const env = 'live';
+        const targetHost = LIVE_HOST;
+        void _isAppOwner;
 
         await Preferences.set({ key: 'rxdeliver_env', value: env });
         console.log(`📱 [Capacitor] Stored env preference: ${env}`);

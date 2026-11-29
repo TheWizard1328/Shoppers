@@ -819,11 +819,17 @@ public class MainActivity extends BridgeActivity {
         SharedPreferences prefs = getSharedPreferences("CapacitorStorage", MODE_PRIVATE);
         String env = prefs.getString("rxdeliver_env", "live");
 
-        String serverUrl;
+        // OWNER FIX (Nov 29 2026): the APK must never boot the preview host again.
+        // Base44 preview hosts now demand preview authentication (an editor
+        // session), which a WebView cannot present, so a device whose stored
+        // preference said "preview" was stuck on "Unauthorized: Invalid or missing
+        // preview authentication" with no way to heal itself — the 401 page is
+        // served by the proxy, so none of our code runs to rewrite the flag.
+        // The stored value is still read (for diagnostics) but it can no longer
+        // move the WebView off the live domain.
+        String serverUrl = "https://rxdeliver.wizardworxx.com";
         if ("preview".equals(env)) {
-            serverUrl = "https://preview--rx-deliver-2408a9d6.base44.app/";
-        } else {
-            serverUrl = "https://rxdeliver.wizardworxx.com";
+            android.util.Log.w("RxDeliver", "Stored rxdeliver_env=preview ignored — preview hosts require editor auth; loading live");
         }
 
         this.config = CapConfig.loadDefault(this);
