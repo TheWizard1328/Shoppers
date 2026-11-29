@@ -8,7 +8,6 @@ import CompanyForm from '@/components/companies/CompanyForm';
 import CompanyCard from '@/components/companies/CompanyCard';
 import DeleteConfirmDialog from '@/components/deliveries/DeleteConfirmDialog';
 import { getData } from '@/components/utils/dataManager';
-import { base44 } from '@/api/base44Client';
 import { createCompanyLocal, updateCompanyLocal, deleteCompanyLocal } from '@/components/utils/offlineMutations';
 
 export default function CompaniesPage() {
@@ -57,7 +56,6 @@ export default function CompaniesPage() {
     } else {
       const created = await createCompanyLocal(payload);
       setCompanies((prev) => [created, ...prev]);
-      base44.analytics.track({ eventName: 'company_created' });
     }
 
     setShowForm(false);

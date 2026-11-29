@@ -53,10 +53,6 @@ export default function StopCardPOD({
         failureStage = 'persist_patient_signature';
         await persistPatientSignature(patient.id, fileUrl);
       }
-      base44.analytics.track({
-        eventName: 'proof_of_delivery_uploaded',
-        properties: { proof_type: 'signature' }
-      });
       toast.success('Signature saved!');
       invalidate('Delivery');
       invalidate('Patient');
@@ -105,10 +101,6 @@ export default function StopCardPOD({
           failureStage = 'persist_delivery_proof';
           await persistDeliveryProof(delivery.id, { proof_photo_urls: [...existingPhotos, ...newPhotoUrls] });
           invalidate('Delivery');
-          base44.analytics.track({
-            eventName: 'proof_of_delivery_uploaded',
-            properties: { proof_type: 'photo', photo_count: photoBlobs.length }
-          });
           toast.success(`${photoBlobs.length} photo(s) saved!`);
         } catch (error) {
           base44.analytics.track({

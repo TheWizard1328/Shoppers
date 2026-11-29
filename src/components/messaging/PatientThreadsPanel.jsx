@@ -512,6 +512,7 @@ export default function PatientThreadsPanel({
       setSelected(null);
       setThread([]);
       setInput('');
+      setError('');
       loadAllRef.current?.();
     } catch { window.alert('Could not delete that thread.'); }
   };
