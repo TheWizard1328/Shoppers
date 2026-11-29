@@ -111,6 +111,16 @@ dependencies {
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
+    // FIREBASE MESSAGING (Nov 29 2026): RxEmergencyPushService extends
+    // FirebaseMessagingService so an emergency push still raises the alarm when the
+    // WebView is minimised or swiped away. The @capacitor/push-notifications plugin
+    // pulls firebase-messaging in as a runtime-only dependency, so it was never on
+    // this module's COMPILE classpath and every APK/AAB build failed with
+    // "cannot find symbol: FirebaseMessagingService" — no new APK could be produced.
+    // Declaring it here puts it on the classpath; the BOM keeps versions aligned
+    // with the plugin's own Firebase artifacts.
+    implementation platform('com.google.firebase:firebase-bom:33.5.1')
+    implementation 'com.google.firebase:firebase-messaging'
 }
 
 apply from: 'capacitor.build.gradle'
