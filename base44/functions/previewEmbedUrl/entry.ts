@@ -53,7 +53,7 @@ Deno.serve(async (req) => {
     let body: any = {};
     try { body = await req.clone().json(); } catch (_) {}
     if (body?.diagnose) {
-      const names = Object.keys(Deno.env.toObject()).filter((n) => /BASE44|PREVIEW|PAT|MINT/i.test(n)).sort();
+      const names = Object.keys(Deno.env.toObject()).sort();
       return Response.json({ diagnose: true, names });
     }
 
