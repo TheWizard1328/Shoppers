@@ -841,7 +841,15 @@ public class MainActivity extends BridgeActivity {
             boolean previewNeverBooted = "true".equals(prefs.getString("rxdeliver_preview_boot_pending", "false"));
             if (previewNeverBooted) {
                 serverUrl = "https://rxdeliver.wizardworxx.com";
-                android.util.Log.w("RxDeliver", "Preview boot never completed last launch (likely the preview auth wall) — loading LIVE this launch");
+                // STICK THE FALLBACK (owner report Nov 29 2026): a single fallback
+                // launch was not enough — the app booted LIVE, UserContext then
+                // hopped it straight back to the preview host and the owner was
+                // staring at the 401 again after every sign-in. This flag tells JS
+                // (UserContext) that preview is currently unusable, so it keeps the
+                // env on LIVE instead of redirecting. Cleared when the tokenised
+                // preview path ships.
+                prefs.edit().putString("rxdeliver_preview_blocked", "true").apply();
+                android.util.Log.w("RxDeliver", "Preview boot never completed last launch (likely the preview auth wall) — loading LIVE and marking preview blocked");
             } else {
                 serverUrl = "https://preview--rx-deliver-2408a9d6.base44.app/";
                 prefs.edit().putString("rxdeliver_preview_boot_pending", "true").apply();

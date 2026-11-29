@@ -79,8 +79,20 @@ export const UserProvider = ({ children, initialUser = null }) => {
         // guard covers that: this line clears the "boot pending" flag once the app
         // really boots, so a blank preview launch makes the next launch fall back
         // to LIVE instead of stranding the owner.
-        const env = _isAppOwner ? 'preview' : 'live';
-        const targetHost = _isAppOwner ? PREVIEW_HOST : LIVE_HOST;
+        // PREVIEW BLOCKED (owner report Nov 29 2026): after clearing app data and
+        // signing in, the app hopped straight back to the preview host and hit the
+        // 401 again, so the owner could not use the APK at all. MainActivity sets
+        // this flag when a preview boot never completes; while it is set the owner
+        // stays on LIVE (full GPS and every feature) instead of being bounced to a
+        // blank preview. Cleared once the tokenised preview path ships.
+        let previewBlocked = false;
+        try {
+          const blocked = await Preferences.get({ key: 'rxdeliver_preview_blocked' });
+          previewBlocked = String(blocked?.value || '') === 'true';
+        } catch (_) { /* ignore */ }
+
+        const env = (_isAppOwner && !previewBlocked) ? 'preview' : 'live';
+        const targetHost = env === 'preview' ? PREVIEW_HOST : LIVE_HOST;
 
         await Preferences.set({ key: 'rxdeliver_env', value: env });
         // App really booted on this env — release MainActivity's preview guard.
