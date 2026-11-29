@@ -124,15 +124,12 @@ const RecentDeliveries = ({ allDeliveries, isLoading, patient, currentUser, onEd
                       delivery.status === 'failed' ? 'Failed' :
                       delivery.status}
                       </Badge>
-                      {delivery.driver_name &&
-                    <Badge variant="outline" className="text-xs text-body-2">
-                          {delivery.driver_name}
-                        </Badge>
-                    }
-                      {/* OWNER SPEC (Nov 28 2026): pending/unfinished cards show the COD
-                          amount too — completed cards keep their collected-payment badge,
-                          and the required amount is hidden only when a payment is already
-                          shown so the money never appears twice. */}
+                      {/* OWNER SPEC (Nov 28 2026): the COD badge sits on the time/driver row,
+                          between the delivery time and the driver's name, vertically
+                          centred, so one badge row is saved and the amount reads beside the
+                          time. Collected payments keep their own badge and suppress the
+                          required-amount badge so the money never shows twice. */}
+                      <div className="flex items-center justify-end gap-1 flex-wrap">
                       {Number(delivery.cod_total_amount_required || 0) > 0 &&
                     delivery.status !== 'completed' &&
                     !(delivery.cod_payments && delivery.cod_payments.length > 0) &&
@@ -145,6 +142,12 @@ const RecentDeliveries = ({ allDeliveries, isLoading, patient, currentUser, onEd
                           {delivery.cod_payments[0].type}: ${delivery.cod_payments.reduce((sum, p) => sum + p.amount, 0).toFixed(2)}
                         </Badge>
                     }
+                      {delivery.driver_name &&
+                    <Badge variant="outline" className="text-xs text-body-2">
+                          {delivery.driver_name}
+                        </Badge>
+                    }
+                      </div>
                     </div>
                   </div>
                   <div className={`flex items-center justify-between ${delivery.delivery_notes ? 'pt-2 border-t' : ''}`} style={{ borderColor: 'var(--border-slate-300)' }}>

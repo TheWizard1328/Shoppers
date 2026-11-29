@@ -348,17 +348,14 @@ export default function PatientHistoryPanel({ patient, currentUser, onClose, onE
                                 delivery.status === 'pending' ? 'Pending' :
                                 delivery.status === 'failed' ? 'Failed' : delivery.status}
                                 </Badge>
-                                {delivery.driver_name &&
-                              <Badge variant="outline" className="text-xs text-body-2">
-                                    {delivery.driver_name}
-                                  </Badge>
-                              }
-                                {/* OWNER SPEC (Nov 28 2026): every unfinished card shows its COD
-                                    amount, not just today's. A future-dated PENDING card (e.g.
-                                    Thu, Dec 3) showed no amount at all while completed and failed
-                                    cards did, so the patient's expected COD was invisible. The
-                                    badge is suppressed only when a collected payment badge already
-                                    reports the money (completed cards), so nothing is shown twice. */}
+                                {/* OWNER SPEC (Nov 28 2026): the COD badge moved UP onto the
+                                    time/driver row and sits between the delivery time (left
+                                    column) and the driver's name, vertically centred on that
+                                    row. One badge row fewer, and the money reads next to the
+                                    time it belongs to. The required-amount badge is still
+                                    suppressed when a collected payment badge already reports
+                                    the money, so the figure never appears twice. */}
+                                <div className="flex items-center justify-end gap-1 flex-wrap">
                                 {Number(delivery.cod_total_amount_required || 0) > 0 &&
                               delivery.status !== 'completed' &&
                               !(delivery.cod_payments && delivery.cod_payments.length > 0) &&
@@ -371,6 +368,12 @@ export default function PatientHistoryPanel({ patient, currentUser, onClose, onE
                                     {delivery.cod_payments[0].type}: ${delivery.cod_payments.reduce((sum, p) => sum + p.amount, 0).toFixed(2)}
                                   </Badge>
                               }
+                                {delivery.driver_name &&
+                              <Badge variant="outline" className="text-xs text-body-2">
+                                    {delivery.driver_name}
+                                  </Badge>
+                              }
+                                </div>
                               </div>
                             </div>
                             <div className="flex items-center justify-between pt-2 border-t" style={{ borderColor: 'var(--border-slate-300)' }}>
