@@ -353,12 +353,15 @@ export default function PatientHistoryPanel({ patient, currentUser, onClose, onE
                                     {delivery.driver_name}
                                   </Badge>
                               }
-                                {/* OWNER SPEC (Nov 16 2026): the ONLY change to these history
-                                    cards is the COD amount on the current date's pending card -
-                                    it was missing while finished cards showed their COD. */}
+                                {/* OWNER SPEC (Nov 28 2026): every unfinished card shows its COD
+                                    amount, not just today's. A future-dated PENDING card (e.g.
+                                    Thu, Dec 3) showed no amount at all while completed and failed
+                                    cards did, so the patient's expected COD was invisible. The
+                                    badge is suppressed only when a collected payment badge already
+                                    reports the money (completed cards), so nothing is shown twice. */}
                                 {Number(delivery.cod_total_amount_required || 0) > 0 &&
                               delivery.status !== 'completed' &&
-                              String(delivery.delivery_date || '').slice(0, 10) === edmontonTodayKey().slice(0, 10) &&
+                              !(delivery.cod_payments && delivery.cod_payments.length > 0) &&
                               <Badge className="text-xs font-semibold" style={{ background: 'rgba(217,119,6,0.15)', color: '#b45309', border: '1px solid rgba(217,119,6,0.3)' }}>
                                     COD ${Number(delivery.cod_total_amount_required).toFixed(2)}
                                   </Badge>

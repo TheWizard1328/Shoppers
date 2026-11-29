@@ -129,6 +129,17 @@ const RecentDeliveries = ({ allDeliveries, isLoading, patient, currentUser, onEd
                           {delivery.driver_name}
                         </Badge>
                     }
+                      {/* OWNER SPEC (Nov 28 2026): pending/unfinished cards show the COD
+                          amount too — completed cards keep their collected-payment badge,
+                          and the required amount is hidden only when a payment is already
+                          shown so the money never appears twice. */}
+                      {Number(delivery.cod_total_amount_required || 0) > 0 &&
+                    delivery.status !== 'completed' &&
+                    !(delivery.cod_payments && delivery.cod_payments.length > 0) &&
+                    <Badge className="text-xs font-semibold" style={{ background: 'rgba(217,119,6,0.15)', color: '#b45309', border: '1px solid rgba(217,119,6,0.3)' }}>
+                          COD ${Number(delivery.cod_total_amount_required).toFixed(2)}
+                        </Badge>
+                    }
                       {delivery.cod_payments && delivery.cod_payments.length > 0 &&
                     <Badge variant="secondary" className="text-xs">
                           {delivery.cod_payments[0].type}: ${delivery.cod_payments.reduce((sum, p) => sum + p.amount, 0).toFixed(2)}
