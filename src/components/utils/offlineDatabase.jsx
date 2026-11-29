@@ -1056,6 +1056,57 @@ const bulkSave = async (storeName, records) => {
 /**
  * Get all records from a store
  */
+/**
+ * DATE-SCOPED DELIVERIES READ (owner direction Nov 29 2026).
+ *
+ * The dashboard boot used to getAll(DELIVERIES) over a store holding up to a
+ * YEAR of rows (pruneOldDeliveries keeps 365 days). On slower tablets the PHI
+ * decrypt of that many records blew the 6s window and the read silently came
+ * back empty — "IDB deliveries read timed out after 6s" on Kingsway.
+ *
+ * This walks the delivery_date index with a bounded IDBKeyRange instead, so the
+ * cost is proportional to the window asked for, not to the whole year. Same
+ * write-drain gate, same decrypt, same timeout discipline as getAll — only the
+ * candidate set changes. Older rows stay in IDB for the background stats
+ * backfill and on-demand admin views.
+ */
+const getDeliveriesInRange = async (startKey, endKey) => {
+  const startedAt = Date.now();
+  try {
+    if (_activeWritesByStore.has(STORES.DELIVERIES)) {
+      const drained = await waitForWritesToDrain(STORES.DELIVERIES, 10000);
+      if (!drained) throw new Error('IDB deliveries range read blocked by a stalled write');
+    }
+    const db = await openDatabase();
+    const transaction = db.transaction([STORES.DELIVERIES], 'readonly');
+    const index = transaction.objectStore(STORES.DELIVERIES).index('delivery_date');
+    const range = IDBKeyRange.bound(String(startKey), String(endKey));
+
+    const records = await withTimeout(new Promise((resolve, reject) => {
+      const out = [];
+      const request = index.openCursor(range);
+      request.onsuccess = (event) => {
+        const cursor = event.target.result;
+        if (cursor) { out.push(cursor.value); cursor.continue(); }
+        else resolve(out);
+      };
+      request.onerror = () => reject(request.error);
+    }), GETALL_TIMEOUT_MS, `IDB deliveries range ${startKey}..${endKey}`);
+
+    const rows = records.filter(Boolean);
+    const decrypted = await withTimeout(
+      decryptRecords(rows),
+      GETALL_TIMEOUT_MS,
+      'decryptRecords(deliveries range)'
+    );
+    console.log(`[OfflineDB] deliveries ${startKey}..${endKey}: ${decrypted.length} rows in ${Date.now() - startedAt}ms`);
+    return decrypted;
+  } catch (error) {
+    console.warn(`[OfflineDB] getDeliveriesInRange(${startKey}..${endKey}) failed: ${error.message}`);
+    return [];
+  }
+};
+
 const GETALL_TIMEOUT_MS = 6000;
 
 const withTimeout = (promise, ms, label = 'operation') =>
@@ -2482,6 +2533,7 @@ export const offlineDB = {
   deduplicateDeliveries,
   deleteDeliveriesByDate,
   pruneDeliveriesOlderThan60Days,
+  getDeliveriesInRange,
   pruneOldDeliveries,
   pruneOldBreadcrumbs,
   getSyncMetadata,

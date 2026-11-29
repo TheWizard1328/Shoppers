@@ -19,8 +19,21 @@ export const executeAppLoadDataSync = async (selectedDateStr, selectedCityId) =>
   try {
     // STEP 1: Load offline DB snapshot
     console.log('📸 [AppLoadSync] Step 1: Loading offline DB...');
+    // OWNER DIRECTION (Nov 29 2026): the dashboard no longer reads the WHOLE
+    // deliveries store on boot. IDB keeps a full year of rows, and decrypting all
+    // of them blew the 6s window on slower tablets (Kingsway: "IDB deliveries read
+    // timed out after 6s"), which came back as an empty snapshot. Boot now reads a
+    // bounded window — 30 days back, 90 days forward — which covers the dashboard,
+    // recent history and every scheduled route. Anything older is served by the
+    // background stats backfill and on-demand admin reads.
+    const BOOT_PAST_DAYS = 30;
+    const BOOT_FUTURE_DAYS = 90;
+    const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const bootWindowStart = (() => { const d = new Date(); d.setDate(d.getDate() - BOOT_PAST_DAYS); return dayKey(d); })();
+    const bootWindowEnd = (() => { const d = new Date(); d.setDate(d.getDate() + BOOT_FUTURE_DAYS); return dayKey(d); })();
+
     const [offlineDels, offlinePats, offlineAppUsers, offlineStores, offlineCities] = await Promise.all([
-      offlineDB.getAll(offlineDB.STORES.DELIVERIES).catch(() => []),
+      offlineDB.getDeliveriesInRange(bootWindowStart, bootWindowEnd).catch(() => []),
       offlineDB.getAll(offlineDB.STORES.PATIENTS).catch(() => []),
       offlineDB.getAll(offlineDB.STORES.APP_USERS).catch(() => []),
       offlineDB.getAll(offlineDB.STORES.STORES).catch(() => []),
@@ -41,7 +54,15 @@ export const executeAppLoadDataSync = async (selectedDateStr, selectedCityId) =>
 
     // Immediately dispatch snapshot to UI
     window.dispatchEvent(new CustomEvent('appLoadSnapshotReady', { detail: snapshotData }));
-    console.log(`✅ [AppLoadSync] Offline snapshot ready: ${snapshotData.deliveries.length} deliveries, ${snapshotData.patients.length} patients`);
+    console.log(`✅ [AppLoadSync] Offline snapshot ready: ${snapshotData.deliveries.length} deliveries (${bootWindowStart}..${bootWindowEnd}), ${snapshotData.patients.length} patients`);
+
+    // Slowly warm the year's stats snapshot in the background — never on the
+    // boot path, never blocking a render.
+    try {
+      import('./deliveryStatsBackfill')
+        .then((m) => m.startDeliveryStatsBackfill?.())
+        .catch(() => {});
+    } catch (_) { /* ignore */ }
     
     // STEP 2: Priority online sync for selected date + city (all drivers)
     console.log(`🔄 [AppLoadSync] Step 2: Priority sync for ${selectedDateStr} in city ${selectedCityId}...`);
