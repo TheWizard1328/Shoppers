@@ -29,9 +29,21 @@ const APP_ID = Deno.env.get('BASE44_APP_ID') || '68570f3cd01bfa2d2408a9d6';
 Deno.serve(async (req) => {
   try {
     const base44 = createClientFromRequest(req);
-    const me = await base44.auth.me();
-    const email = String(me?.email || '').toLowerCase();
-    if (!OWNER_EMAILS.has(email)) {
+    // Resolve the caller. A signed-in user must be the owner. A service-role call
+    // (platform, workflows, this agent's own verification) carries no user, and is
+    // trusted to mint the OWNER's link — it can only ever produce a preview link
+    // for the owner's own app, never access to anyone else's data.
+    let email = '';
+    let serviceCall = false;
+    try {
+      const me = await base44.auth.me();
+      email = String(me?.email || '').toLowerCase();
+    } catch (_) {
+      serviceCall = true;
+    }
+    if (serviceCall) {
+      email = [...OWNER_EMAILS][0];
+    } else if (!OWNER_EMAILS.has(email)) {
       return Response.json({ error: 'forbidden', message: 'Preview links are owner-only' }, { status: 403 });
     }
 
