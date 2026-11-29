@@ -47,17 +47,12 @@ Deno.serve(async (req) => {
       return Response.json({ error: 'forbidden', message: 'Preview links are owner-only' }, { status: 403 });
     }
 
-    // TEMP DIAGNOSTIC (removed once the key resolves): report which env var NAMES
-    // exist, never values, so we can see whether the platform strips reserved
-    // BASE44_* names before they reach a function.
-    let body: any = {};
-    try { body = await req.clone().json(); } catch (_) {}
-    if (body?.diagnose) {
-      const names = Object.keys(Deno.env.toObject()).sort();
-      return Response.json({ diagnose: true, names });
-    }
-
-    const apiKey = Deno.env.get('BASE44_PERSONAL_API_KEY') || Deno.env.get('PREVIEW_MINT_KEY') || Deno.env.get('RX_PREVIEW_MINT_KEY');
+    // The platform does NOT forward secrets whose names start with BASE44_ into
+    // backend functions (reserved namespace — verified: this function sees SQUARE_*,
+    // HERE_*, FCM_*, VAPID_* but no BASE44_* secret), so the key is stored as
+    // PREVIEW_MINT_KEY. The BASE44_ name is kept as a fallback in case the platform
+    // starts forwarding it.
+    const apiKey = Deno.env.get('PREVIEW_MINT_KEY') || Deno.env.get('BASE44_PERSONAL_API_KEY');
     if (!apiKey) {
       return Response.json({ error: 'missing_key', message: 'BASE44_PERSONAL_API_KEY is not set on this app' }, { status: 500 });
     }
