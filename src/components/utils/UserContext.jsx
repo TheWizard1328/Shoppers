@@ -69,10 +69,22 @@ export const UserProvider = ({ children, initialUser = null }) => {
         const { Preferences } = await import('@capacitor/preferences');
         const _email = String(currentUser?.email || '').toLowerCase();
         const _isAppOwner = _email === 'tauberr1328@gmail.com' || _email === 'the.wizard@live.ca';
+        // OWNER RULE (restored Nov 29 2026): the AppOwner ALWAYS boots the preview
+        // host in the APK so fixes and additions can be tested in the same form
+        // other users see, before publishing. Everyone else stays on LIVE.
+        //
+        // Base44's preview host now answers 401 "Unauthorized: Invalid or missing
+        // preview authentication" without an editor session, and a WebView has
+        // none, so a preview boot can come up blank. MainActivity's self-healing
+        // guard covers that: this line clears the "boot pending" flag once the app
+        // really boots, so a blank preview launch makes the next launch fall back
+        // to LIVE instead of stranding the owner.
         const env = _isAppOwner ? 'preview' : 'live';
         const targetHost = _isAppOwner ? PREVIEW_HOST : LIVE_HOST;
 
         await Preferences.set({ key: 'rxdeliver_env', value: env });
+        // App really booted on this env — release MainActivity's preview guard.
+        await Preferences.set({ key: 'rxdeliver_preview_boot_pending', value: 'false' });
         console.log(`📱 [Capacitor] Stored env preference: ${env}`);
 
         // CRITICAL: The stored preference only takes effect on the NEXT cold

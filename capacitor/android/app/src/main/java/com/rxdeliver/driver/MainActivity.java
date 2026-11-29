@@ -819,9 +819,33 @@ public class MainActivity extends BridgeActivity {
         SharedPreferences prefs = getSharedPreferences("CapacitorStorage", MODE_PRIVATE);
         String env = prefs.getString("rxdeliver_env", "live");
 
+        // OWNER RULE (kept): the APP OWNER always boots the PREVIEW host in the
+        // APK so fixes can be tested in the same form other users see before
+        // publishing. Every other user boots LIVE.
+        //
+        // OWNER REPORT (Nov 29 2026): "the preview path won't load in the APK but
+        // it does load in the PWA and editor." Base44's preview host now answers
+        // 401 "Unauthorized: Invalid or missing preview authentication" to any
+        // request without an editor session, and a WebView has none. That page is
+        // served by the proxy, so no app code runs and the device cannot heal
+        // itself — it just sits on a white screen forever.
+        //
+        // SELF-HEALING GUARD: each launch that boots the preview writes a
+        // "boot pending" flag. JS clears it once the app actually boots (see
+        // UserContext). If the flag is still set on the NEXT launch, the preview
+        // never came up (auth wall, dead sandbox), so this launch loads LIVE
+        // instead and logs why — preview stays the default, but a broken preview
+        // can never strand the owner again.
         String serverUrl;
         if ("preview".equals(env)) {
-            serverUrl = "https://preview--rx-deliver-2408a9d6.base44.app/";
+            boolean previewNeverBooted = "true".equals(prefs.getString("rxdeliver_preview_boot_pending", "false"));
+            if (previewNeverBooted) {
+                serverUrl = "https://rxdeliver.wizardworxx.com";
+                android.util.Log.w("RxDeliver", "Preview boot never completed last launch (likely the preview auth wall) — loading LIVE this launch");
+            } else {
+                serverUrl = "https://preview--rx-deliver-2408a9d6.base44.app/";
+                prefs.edit().putString("rxdeliver_preview_boot_pending", "true").apply();
+            }
         } else {
             serverUrl = "https://rxdeliver.wizardworxx.com";
         }

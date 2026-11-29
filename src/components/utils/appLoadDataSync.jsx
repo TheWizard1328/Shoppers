@@ -23,11 +23,13 @@ export const executeAppLoadDataSync = async (selectedDateStr, selectedCityId) =>
     // deliveries store on boot. IDB keeps a full year of rows, and decrypting all
     // of them blew the 6s window on slower tablets (Kingsway: "IDB deliveries read
     // timed out after 6s"), which came back as an empty snapshot. Boot now reads a
-    // bounded window — 30 days back, 90 days forward — which covers the dashboard,
-    // recent history and every scheduled route. Anything older is served by the
-    // background stats backfill and on-demand admin reads.
+    // bounded window — 30 days back, 7 days forward — which covers the dashboard,
+    // recent history and every scheduled route (owner trim Nov 29 2026: 90 days
+    // forward was far more than any route needs and never yields rows anyway).
+    // Anything older is served by the background stats backfill and on-demand
+    // admin reads.
     const BOOT_PAST_DAYS = 30;
-    const BOOT_FUTURE_DAYS = 90;
+    const BOOT_FUTURE_DAYS = 7;
     const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const bootWindowStart = (() => { const d = new Date(); d.setDate(d.getDate() - BOOT_PAST_DAYS); return dayKey(d); })();
     const bootWindowEnd = (() => { const d = new Date(); d.setDate(d.getDate() + BOOT_FUTURE_DAYS); return dayKey(d); })();
