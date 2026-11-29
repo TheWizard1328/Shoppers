@@ -9,7 +9,8 @@
 			"*.github.com",
 			"*.githubusercontent.com",
 			"github.com",
-			"preview--rx-deliver-2408a9d6.base44.app"
+			"preview--rx-deliver-2408a9d6.base44.app",
+			"preview-sandbox--68570f3cd01bfa2d2408a9d6.base44.app"
 		]
 	},
 	"android": {

@@ -819,43 +819,38 @@ public class MainActivity extends BridgeActivity {
         SharedPreferences prefs = getSharedPreferences("CapacitorStorage", MODE_PRIVATE);
         String env = prefs.getString("rxdeliver_env", "live");
 
-        // OWNER RULE (kept): the APP OWNER always boots the PREVIEW host in the
-        // APK so fixes can be tested in the same form other users see before
+        // OWNER RULE (kept): the APP OWNER always works in the PREVIEW build in
+        // the APK so fixes can be tested in the same form other users see before
         // publishing. Every other user boots LIVE.
         //
-        // OWNER REPORT (Nov 29 2026): "the preview path won't load in the APK but
-        // it does load in the PWA and editor." Base44's preview host now answers
-        // 401 "Unauthorized: Invalid or missing preview authentication" to any
-        // request without an editor session, and a WebView has none. That page is
-        // served by the proxy, so no app code runs and the device cannot heal
-        // itself — it just sits on a white screen forever.
+        // OWNER REPORT (Nov 29 2026) + ROOT CAUSE: Base44's preview host MOVED to
+        // preview-sandbox--<appId>.base44.app, and it is credentialed — a bare
+        // request gets "Unauthorized: Invalid or missing preview authentication"
+        // served by Base44's proxy, so no app code runs and the WebView just shows
+        // a 55-byte 401. Loading a freshly minted embed link once sets a
+        // preview_session cookie, and cookies DO persist in the WebView.
         //
-        // SELF-HEALING GUARD: each launch that boots the preview writes a
-        // "boot pending" flag. JS clears it once the app actually boots (see
-        // UserContext). If the flag is still set on the NEXT launch, the preview
-        // never came up (auth wall, dead sandbox), so this launch loads LIVE
-        // instead and logs why — preview stays the default, but a broken preview
-        // can never strand the owner again.
+        // So: if the WebView already holds a preview_session cookie for the
+        // sandbox, boot the sandbox directly (instant, no flash). Otherwise boot
+        // LIVE first — the app always starts — and UserContext mints an embed
+        // link through the owner-only previewEmbedUrl function and hops over.
+        String PREVIEW_SANDBOX = "https://preview-sandbox--68570f3cd01bfa2d2408a9d6.base44.app/";
+        String LIVE_URL = "https://rxdeliver.wizardworxx.com";
         String serverUrl;
         if ("preview".equals(env)) {
-            boolean previewNeverBooted = "true".equals(prefs.getString("rxdeliver_preview_boot_pending", "false"));
-            if (previewNeverBooted) {
-                serverUrl = "https://rxdeliver.wizardworxx.com";
-                // STICK THE FALLBACK (owner report Nov 29 2026): a single fallback
-                // launch was not enough — the app booted LIVE, UserContext then
-                // hopped it straight back to the preview host and the owner was
-                // staring at the 401 again after every sign-in. This flag tells JS
-                // (UserContext) that preview is currently unusable, so it keeps the
-                // env on LIVE instead of redirecting. Cleared when the tokenised
-                // preview path ships.
-                prefs.edit().putString("rxdeliver_preview_blocked", "true").apply();
-                android.util.Log.w("RxDeliver", "Preview boot never completed last launch (likely the preview auth wall) — loading LIVE and marking preview blocked");
+            String previewCookies = null;
+            try {
+                previewCookies = android.webkit.CookieManager.getInstance().getCookie(PREVIEW_SANDBOX);
+            } catch (Throwable ignored) {}
+            if (previewCookies != null && previewCookies.contains("preview_session")) {
+                serverUrl = PREVIEW_SANDBOX;
+                android.util.Log.i("RxDeliver", "Booting PREVIEW sandbox (preview_session cookie present)");
             } else {
-                serverUrl = "https://preview--rx-deliver-2408a9d6.base44.app/";
-                prefs.edit().putString("rxdeliver_preview_boot_pending", "true").apply();
+                serverUrl = LIVE_URL;
+                android.util.Log.i("RxDeliver", "No preview_session cookie yet — booting LIVE so JS can mint a preview link");
             }
         } else {
-            serverUrl = "https://rxdeliver.wizardworxx.com";
+            serverUrl = LIVE_URL;
         }
 
         this.config = CapConfig.loadDefault(this);

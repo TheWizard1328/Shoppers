@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
 import { applyTestModeOverlay } from './testMode';
 import { getEffectiveUser } from './auth';
+import { base44 } from '@/api/base44Client';
 
 // Shared on globalThis for the same reason as AuthContext: a hot reload / stale
 // chunk can load two copies of this module, and then useUser reads copy B's
@@ -23,7 +24,15 @@ const UserContext = (() => {
 // Native APK dynamic environment routing — must match MainActivity.java's
 // serverUrl values exactly (minus the trailing slash on preview).
 const LIVE_HOST = 'rxdeliver.wizardworxx.com';
-const PREVIEW_HOST = 'preview--rx-deliver-2408a9d6.base44.app';
+// OWNER FIX (Nov 29 2026): Base44's preview host MOVED. The old
+// preview--rx-deliver-2408a9d6.base44.app now answers every request with
+// "Unauthorized: Invalid or missing preview authentication", while the real
+// preview sandbox is preview-sandbox--<appId>.base44.app. That sandbox is
+// credentialed too, but loading a freshly minted embed link on it once sets a
+// preview_session cookie, and cookies DO persist in the Android WebView — so the
+// APK can reach the preview after all. The link is minted server-side by the
+// owner-only previewEmbedUrl function (the Apps API key never reaches the client).
+const PREVIEW_HOST = 'preview-sandbox--68570f3cd01bfa2d2408a9d6.base44.app';
 
 export const UserProvider = ({ children, initialUser = null }) => {
   const [currentUser, setCurrentUser] = useState(initialUser);
@@ -79,19 +88,7 @@ export const UserProvider = ({ children, initialUser = null }) => {
         // guard covers that: this line clears the "boot pending" flag once the app
         // really boots, so a blank preview launch makes the next launch fall back
         // to LIVE instead of stranding the owner.
-        // PREVIEW BLOCKED (owner report Nov 29 2026): after clearing app data and
-        // signing in, the app hopped straight back to the preview host and hit the
-        // 401 again, so the owner could not use the APK at all. MainActivity sets
-        // this flag when a preview boot never completes; while it is set the owner
-        // stays on LIVE (full GPS and every feature) instead of being bounced to a
-        // blank preview. Cleared once the tokenised preview path ships.
-        let previewBlocked = false;
-        try {
-          const blocked = await Preferences.get({ key: 'rxdeliver_preview_blocked' });
-          previewBlocked = String(blocked?.value || '') === 'true';
-        } catch (_) { /* ignore */ }
-
-        const env = (_isAppOwner && !previewBlocked) ? 'preview' : 'live';
+        const env = _isAppOwner ? 'preview' : 'live';
         const targetHost = env === 'preview' ? PREVIEW_HOST : LIVE_HOST;
 
         await Preferences.set({ key: 'rxdeliver_env', value: env });
@@ -119,6 +116,30 @@ export const UserProvider = ({ children, initialUser = null }) => {
 
         const accessToken = localStorage.getItem('base44_access_token') || localStorage.getItem('token');
         if (!accessToken) return; // Nothing to carry over — skip rather than redirect unauthenticated
+
+        // PREVIEW HOP (owner fix Nov 29 2026): never navigate to the preview host
+        // bare — it 401s without a preview_session cookie, and that 401 page is
+        // served by Base44's proxy, so no app code runs and the device is stuck.
+        // Mint a fresh embed link instead; loading it sets the cookie and the
+        // preview app comes up signed in as the owner. If the mint fails for any
+        // reason the app stays on LIVE (full GPS, every feature) rather than
+        // showing a blank page.
+        if (env === 'preview') {
+          console.log(`📱 [Capacitor] Minting preview link (${currentHost} → ${targetHost})`);
+          try {
+            const res = await base44.functions.invoke('previewEmbedUrl', {});
+            const embedUrl = res?.data?.embed_url;
+            if (!embedUrl) throw new Error(res?.data?.error || 'no embed_url returned');
+            await Preferences.set({ key: 'rxdeliver_preview_blocked', value: 'false' });
+            window.location.replace(embedUrl);
+            return;
+          } catch (mintErr) {
+            console.warn('[Capacitor] Preview mint failed — staying on LIVE:', mintErr?.message);
+            await Preferences.set({ key: 'rxdeliver_preview_blocked', value: 'true' }).catch(() => {});
+            await Preferences.set({ key: 'rxdeliver_env', value: 'live' }).catch(() => {});
+            return;
+          }
+        }
 
         console.log(`📱 [Capacitor] Env mismatch — redirecting ${currentHost} → ${targetHost} (${env})`);
         const params = new URLSearchParams({ access_token: accessToken });
