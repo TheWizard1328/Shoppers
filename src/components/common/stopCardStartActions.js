@@ -210,7 +210,13 @@ export function useStopCardStartActions({
             // failed-delivery list can tell retried apart from untouched.
             // OWNER RULE (Nov 29 2026): the stamp names the retry day —
             // "[Retried] From Today" or "[Retried] From Nov 30, 26".
-            const _retriedLine = retriedStampText(delivery.delivery_date, _retryDay || _plannedRetryDay || null);
+            // OWNER RULE (Nov 30 2026): the stamp follows the DAY THE USER CHOSE in the
+            // dialog — a Tomorrow choice must read "[Retried] Tomorrow" even if the
+            // created record's date resolves to today.
+            const _stampTarget = options?.targetDate === 'tomorrow'
+              ? _retryTargetDate
+              : (_retryDay || _plannedRetryDay || null);
+            const _retriedLine = retriedStampText(delivery.delivery_date, _stampTarget);
             const _baseFailedNotes = String(delivery.delivery_notes || '').trim();
             const _retryNoteStamp = _baseFailedNotes.includes('[Retried]') ? _baseFailedNotes : (_baseFailedNotes ? `${_baseFailedNotes}\n${_retriedLine}` : _retriedLine);
             if (_retryNoteStamp !== String(delivery.delivery_notes || '').trim()) {

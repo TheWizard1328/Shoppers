@@ -1559,12 +1559,28 @@ let _inheritedWindowCount = 0;
   if (_pendingAsideStops.length > 0) {
     const _asideSorted = _pendingAsideStops.slice().sort((a, b) =>
       (Number(a.delivery?.stop_order) || 9999) - (Number(b.delivery?.stop_order) || 9999));
-    let _prevAside = routeStops[routeStops.length - 1] || null;
+    // OWNER FIX (Nov 30 2026): a set-aside pending stop goes back BEHIND its own
+    // pickup, never at the end of the day. Appending them at the tail parked every
+    // Kingsway pending stop after the 17:30 pickup (ETAs 18:00) and pushed the
+    // ladder past Melissa's 11:30 floor.
     for (const _st of _asideSorted) {
       if (routeStops.some((x) => x.delivery?.id === _st.delivery?.id)) continue;
-      const _from = _prevAside ? { lat: _prevAside.lat, lng: _prevAside.lng } : null;
-      const _km = _from ? calculateCrowFliesDistance(_from.lat, _from.lng, _st.lat, _st.lng) : 0;
-      routeStops.push(_st);
+      const _puid = String(_st.delivery?.puid || '');
+      let _at = -1;
+      if (_puid) {
+        for (let i = routeStops.length - 1; i >= 0; i--) {
+          const _row = routeStops[i];
+          const _rowKey = String(_row?.delivery?.puid || _row?.delivery?.stop_id || '');
+          if (_rowKey === _puid) { _at = i; break; }
+        }
+      }
+      if (_at >= 0) routeStops.splice(_at + 1, 0, _st);
+      else routeStops.push(_st);
+    }
+    directionsLegs = [];
+    let _prevAside = null;
+    for (const _st of routeStops) {
+      const _km = _prevAside ? calculateCrowFliesDistance(_prevAside.lat, _prevAside.lng, _st.lat, _st.lng) : 0;
       directionsLegs.push({ duration: Math.ceil((_km / 40) * 60 * 60 * 1.3), distance: _km * 1000 });
       _prevAside = _st;
     }
