@@ -1601,9 +1601,17 @@ let _inheritedWindowCount = 0;
     const _rebuilt = [];
     for (const k of _blockOrder) {
       const arr = _blocks.get(k);
+      // OWNER RULE (Nov 30 2026): the pickup is the anchor of its block and
+      // always comes FIRST — a return/retry at the same location can never
+      // outrank it, and the pickup keeps isNextDelivery.
+      const _isPickupRow = (st) => st?.isPickup === true || !st?.delivery?.patient_id;
       const sorted = arr
-        .map((st, i) => ({ st, i, floor: _floorOf(st), pen: _isPendingStop(st) ? 1 : 0 }))
-        .sort((x, y) => (x.floor - y.floor) || (x.pen - y.pen) || (x.i - y.i))
+        .map((st, i) => ({
+          st, i, floor: _floorOf(st),
+          pen: _isPendingStop(st) ? 1 : 0,
+          pick: _isPickupRow(st) ? 0 : 1,
+        }))
+        .sort((x, y) => (x.pick - y.pick) || (x.floor - y.floor) || (x.pen - y.pen) || (x.i - y.i))
         .map((e) => e.st);
       if (sorted.some((st, i) => st !== arr[i])) _changed = true;
       _rebuilt.push(...sorted);

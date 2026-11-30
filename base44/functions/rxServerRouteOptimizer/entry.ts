@@ -1427,6 +1427,29 @@ Deno.serve(async (req) => {
     _etaRows.forEach((row) => { if (row?.id) stageEtaMap.set(row.id, row.eta); });
 
     // ── 6. stop_order + isNextDelivery + writeBatch ─────────────────────────
+    // OWNER RULE (Nov 30 2026): a pickup and a return/retry sitting at the SAME
+    // location always order the PICKUP first. HERE sometimes puts the co-located
+    // new stop ahead of its own pickup, which also moved isNextDelivery onto it.
+    {
+      const _isPickupRow = (st: any) => Boolean(st?.isPickup) && !st?.isInterStore;
+      for (let i = 0; i < orderedStops.length; i++) {
+        const st: any = orderedStops[i];
+        if (_isPickupRow(st)) continue;
+        const lat = Number(st?.lat); const lng = Number(st?.lng);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+        let pIdx = -1;
+        for (let j = i + 1; j < orderedStops.length; j++) {
+          const c: any = orderedStops[j];
+          if (!_isPickupRow(c)) continue;
+          if (Math.abs(Number(c.lat) - lat) < 1e-5 && Math.abs(Number(c.lng) - lng) < 1e-5) { pIdx = j; break; }
+        }
+        if (pIdx > i) {
+          const [p] = orderedStops.splice(pIdx, 1);
+          orderedStops.splice(i, 0, p);
+        }
+      }
+    }
+
     const originalOrderIds = routeStops
       .slice().sort((a, b) => (Number(a.currentStopOrder) || 99999) - (Number(b.currentStopOrder) || 99999))
       .map((s) => String(s.id));
@@ -1451,7 +1474,13 @@ Deno.serve(async (req) => {
       const accepted = pool.find((st) => String(st.status || '').toLowerCase() !== 'pending');
       return accepted?.id || pool[0]?.id || null;
     })();
+    // OWNER RULE (Nov 30 2026): creating a Retry/Return must NOT reset the
+    // driver's current next stop. When no explicit lock is supplied, keep the
+    // stop that already carries isNextDelivery.
+    const _existingNext = (orderedStops as any[]).find((st) =>
+      st?.isNextDelivery === true || st?.currentIsNextDelivery === true) || null;
     const nextStopId = (explicitNextDeliveryId && !clearNextDeliveryLock ? explicitNextDeliveryId : null)
+      || (!clearNextDeliveryLock && _existingNext ? _existingNext.id : null)
       || (clearNextDeliveryLock
         ? (firstNonInterStoreActive?.id || orderedStops[0]?.id || null)
         : (!routeInProgress ? (firstNonInterStoreActive?.id || orderedStops[0]?.id || null) : _midRouteFallback));
