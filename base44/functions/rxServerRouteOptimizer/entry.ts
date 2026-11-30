@@ -1504,6 +1504,30 @@ Deno.serve(async (req) => {
       }
     }
 
+    // ── 4b. HARD RE-ASSERT THE PINNED NEXT STOP ──────────────────────────────
+    // OWNER REPORT (Nov 30 2026): "the optimizer is trying to put the pending
+    // stops all ahead of the rest, totally ignoring the isNextDelivery stop I am
+    // currently at" — Claudette came back as #11 at 16:34 with the Callingwood
+    // pending stops holding slots 2-8. The pinned stop is stitched first at step
+    // 1, but the post-passes (pickup-before-pending, pickup-window order,
+    // in-hand-before-pickup, ISP/ISD) can shuffle it back out of slot 0. Re-assert
+    // it last, together with its own pickup when that pickup is on the route, so
+    // the stop the driver has started is always first.
+    if (explicitNextDeliveryId && !clearNextDeliveryLock) {
+      const _pinIdx = orderedStops.findIndex((st: any) => String(st?.id) === String(explicitNextDeliveryId));
+      if (_pinIdx > 0) {
+        const _pinned = orderedStops[_pinIdx];
+        const _pinPuid = String((_pinned as any)?.puid || '');
+        const _pinPickupIdx = _pinPuid
+          ? orderedStops.findIndex((st: any, i: number) => i !== _pinIdx && (st?.isPickup === true || !st?.patientId) && String(st?.puid || '') === _pinPuid)
+          : -1;
+        const _pinPickup = _pinPickupIdx >= 0 ? orderedStops[_pinPickupIdx] : null;
+        orderedStops = orderedStops.filter((st: any, i: number) => i !== _pinIdx && i !== _pinPickupIdx);
+        orderedStops = _pinPickup ? [_pinPickup, _pinned, ...orderedStops] : [_pinned, ...orderedStops];
+        console.warn(`[rxServerRouteOptimizer] pinned next stop re-asserted at slot ${_pinPickup ? 2 : 1} (a post-pass had moved it to #${_pinIdx + 1})`);
+      }
+    }
+
     // ── 5. ETA chain — SHARED LADDER (routeRules.buildEtaChain) ─────────────
     // OWNER REPORT (Nov 16 2026): back-to-back re-optimizations of the same
     // route from the same stop produced completely different ETAs for every
