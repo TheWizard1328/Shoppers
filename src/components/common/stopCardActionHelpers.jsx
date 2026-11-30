@@ -435,11 +435,13 @@ function _daySuffix(failedDateKey, targetDateKey, { sameDayToday = '[Today]', la
   const failed = String(failedDateKey || '').slice(0, 10);
   const target = String(targetDateKey || '').slice(0, 10) || _localKey(0);
   const today = _localKey(0);
-  if (failed && target === failed) return failed === today ? sameDayToday : laterToday;
-  if (failed && target === _addDays(failed, 1)) return 'Tomorrow';
-  if (failed && failed < _addDays(target, -1)) return _shortDate(target);
+  // OWNER RULE (Nov 30 2026): the stamp names the TARGET day. A failure 2+ days
+  // past prints the CURRENT date; a yesterday failure confirmed for TODAY reads
+  // "Later Today" (it was wrongly reading "Tomorrow" because the old order
+  // checked failed+1 before today).
+  if (failed && failed < _addDays(target, -1)) return _shortDate(_localKey(0));
+  if (target === today) return failed === today ? sameDayToday : laterToday;
   if (target === _localKey(1)) return 'Tomorrow';
-  if (target === today) return laterToday;
   return _shortDate(target);
 }
 

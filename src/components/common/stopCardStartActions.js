@@ -251,6 +251,13 @@ export function useStopCardStartActions({
             _skipPickupCreation: true
           });
           const retryDeliveryId = newRetryDelivery?.id || newRetryDelivery?.data?.id || null;
+          // OWNER FIX (Nov 30 2026): the object handed to the optimizer is built
+          // from the CREATED record. It used to spread retryDraft, which carries
+          // the FAILED stop's puid/stop_id — the engine then anchored the retry to
+          // yesterday's pickup (PsY), could not find it on today's route and
+          // parked the retry at the tail (stop_order 12, ETA 09:55) even though
+          // the saved record pointed at bSu with a 09:05 start.
+          const _retryCreatedSid = newRetryDelivery?.stop_id || newRetryDelivery?.data?.stop_id || null;
           retryTrace('7. retry record created', {
             retryDeliveryId,
             trackingNumber: retryTrackingNumber,
@@ -342,7 +349,21 @@ export function useStopCardStartActions({
             // from optimizing a stale server snapshot that lacks the retry.
             const _retryRouteDeliveries = [
               ...(retryDateDeliveries || []).filter((d) => d && d.id !== retryDeliveryId),
-              ...(retryDeliveryId ? [{ ...retryDraft, id: retryDeliveryId, delivery_date: retryDate, status: 'in_transit', stop_order: highestStopOrder + 1 }] : [])
+              ...(retryDeliveryId ? [{
+                ...retryDraft,
+                id: retryDeliveryId,
+                delivery_date: retryDate,
+                status: 'in_transit',
+                stop_order: highestStopOrder + 1,
+                // created-record truth: the failed stop's puid/stop_id must not leak in
+                puid: _retryPuid,
+                stop_id: _retryCreatedSid || generateUniqueSID(retryDateDeliveries),
+                tracking_number: String(retryTrackingNumber),
+                delivery_time_start: _retryFloorStart,
+                delivery_time_eta: _retryFloorStart,
+                delivery_time_end: null,
+                patient_id: delivery.patient_id,
+              }] : [])
             ];
             retryTrace('10. route list handed to the optimizer', {
               date: retryDate,
