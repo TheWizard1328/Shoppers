@@ -364,10 +364,19 @@ export function localDateKey(value = new Date()) {
 // "[Redelivery] From Today" / "[Redelivery] From Nov 28, 26" (the ORIGINAL
 // failed date) followed by the original notes, and the failed original gets
 // "[Retried] From Today" / "[Retried] From Nov 30, 26" (the retry date).
-export function redeliveryNoteText(delivery) {
+export function redeliveryHead(delivery, retryDateKey) {
   const origKey = String(delivery?.delivery_date || '').slice(0, 10);
-  const fromLabel = origKey && origKey !== localDateKey() ? stampNoteDate(`${origKey}T12:00:00`) : 'Today';
-  const head = `[Redelivery] From ${fromLabel}`;
+  const retryKey = String(retryDateKey || '').slice(0, 10) || localDateKey();
+  // OWNER RULE (Nov 30 2026): the label is relative to the CHOSEN retry day —
+  // same day as the original reads "From Today", any other day reads the
+  // original date, e.g. retry tomorrow on today's failure = "From Nov 29, 26".
+  const sameDay = !origKey || origKey === retryKey;
+  const fromLabel = sameDay ? 'Today' : stampNoteDate(`${origKey}T12:00:00`);
+  return `[Redelivery] From ${fromLabel}`;
+}
+
+export function redeliveryNoteText(delivery, retryDateKey) {
+  const head = redeliveryHead(delivery, retryDateKey);
   const base = String(delivery?.delivery_notes || '').trim();
   return base ? `${head}\n${base}` : head;
 }
@@ -413,7 +422,7 @@ export function buildRetryDelivery(delivery, nextTrackingNumber, deliveryDate = 
     // OWNER RULE (Nov 29 2026): the redelivery note carries the ORIGINAL
     // failed date and keeps the current notes —
     // "[Redelivery] From Today" / "[Redelivery] From Nov 28, 26" then the notes.
-    delivery_notes: redeliveryNoteText(delivery),
+    delivery_notes: redeliveryNoteText(delivery, effectiveDeliveryDate),
     arrival_time: null,
     actual_delivery_time: null,
     isNextDelivery: false,

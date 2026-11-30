@@ -2,7 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom";
 import { Button } from "@/components/ui/button";
 import { RotateCcw } from "lucide-react";
-import { redeliveryNoteText, retriedStampText } from './stopCardActionHelpers';
+import { redeliveryHead, retriedStampText } from './stopCardActionHelpers';
 import { formatPhoneNumber } from '../utils/phoneFormatter';
 import { getDriverDisplayName } from '../utils/driverUtils';
 
@@ -57,10 +57,22 @@ export default function StopCardRetryDialog({
             <div><span className="font-semibold text-body-2">Assigned Driver: {getDriverDisplayName(driver) || 'N/A'}</span></div>
             <div className="space-y-2">
               <div>
-                <span className="font-semibold text-body-2">Driver Notes (new delivery):</span>
-                <div className="mt-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-1 text-xs text-body whitespace-pre-line break-words">
-                  {redeliveryNoteText(delivery)}
+                <span className="font-semibold text-body-2">Driver Notes get (new delivery):</span>
+                <div className="mt-1 space-y-1">
+                  <div className="text-xs text-body">
+                    <span className="inline-block min-w-[70px] font-semibold text-green-700 dark:text-green-400">Today:</span>
+                    {redeliveryHead(delivery, isoDay(0))}
+                  </div>
+                  <div className="text-xs text-body">
+                    <span className="inline-block min-w-[70px] font-semibold text-blue-700 dark:text-blue-400">Tomorrow:</span>
+                    {redeliveryHead(delivery, isoDay(1))}
+                  </div>
                 </div>
+                {String(delivery.delivery_notes || '').trim() &&
+                <div className="mt-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-1 text-xs text-body whitespace-pre-line break-words">
+                  <span className="font-semibold">then the current notes:</span>{'\n'}{String(delivery.delivery_notes || '').trim()}
+                </div>
+                }
               </div>
               <div>
                 <span className="font-semibold text-body-2">Original notes get:</span>
