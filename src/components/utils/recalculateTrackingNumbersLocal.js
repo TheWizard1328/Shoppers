@@ -275,10 +275,27 @@ export async function applyTrackingNumberUpdates({ updates, allDeliveries, updat
     await Promise.all(updatedDeliveries.map((d) => offlineDB.save(offlineDB.STORES.DELIVERIES, d).catch(() => {})));
   } catch (_) {}
 
-  // Update React state immediately
+  // Update React state ONCE — every TR# lands in a single render, so the pickup
+  // list re-sorts once instead of shuffling as each number arrives.
   updateDeliveriesLocally?.(updatedDeliveries, false);
 
-  // Fire-and-forget server writes (no blocking, no timeout)
+  // OWNER REPORT (Nov 30 2026): the Pending Pickup List kept reordering after a
+  // single change. This used to fire one USER-scoped Delivery.update per stop, so
+  // every TR# write echoed back separately and the list re-sorted on each echo.
+  // The whole batch now commits through the SILENT service-role path (no WS) and
+  // sends ONE route_commit marker, so every other device re-reads the route once.
+  try {
+    const { commitDeliveryUpdatesSilently, fireRouteCommitMarker } = await import('./routeCommitMarker');
+    const _payload = updates.map((u) => ({ id: u.id, data: { tracking_number: u.tracking_number } }));
+    const _committed = await commitDeliveryUpdatesSilently(_payload);
+    if (_committed > 0) {
+      const _markerId = updates[0]?.id || null;
+      if (_markerId) await fireRouteCommitMarker(_markerId, _committed, updates.map((u) => u.id)).catch(() => null);
+      return updatedDeliveries;
+    }
+  } catch (_) { /* fall through to per-record writes */ }
+
+  // Last resort only: silent commit unavailable.
   for (const u of updates) {
     updateDeliveryLocal?.(u.id, { tracking_number: u.tracking_number }, { skipSmartRefresh: true }).catch(() => {});
   }
