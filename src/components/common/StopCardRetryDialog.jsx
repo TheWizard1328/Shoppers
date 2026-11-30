@@ -1,7 +1,8 @@
 import React from "react";
 import ReactDOM from "react-dom";
 import { Button } from "@/components/ui/button";
-import { RotateCcw, Loader2 } from "lucide-react";
+import { RotateCcw } from "lucide-react";
+import { redeliveryNoteText, retriedStampText } from './stopCardActionHelpers';
 import { formatPhoneNumber } from '../utils/phoneFormatter';
 import { getDriverDisplayName } from '../utils/driverUtils';
 
@@ -54,10 +55,26 @@ export default function StopCardRetryDialog({
             <div><span className="font-semibold text-body-2">Phone: {formatPhoneNumber(patient?.phone || store?.phone || 'N/A')}</span></div>
             <div><span className="font-semibold text-body-2">Failed On: {delivery.delivery_date}</span></div>
             <div><span className="font-semibold text-body-2">Assigned Driver: {getDriverDisplayName(driver) || 'N/A'}</span></div>
-            <div>
-              <span className="font-semibold text-body-2">Driver Notes:</span>
-              <p className="text-xs text-body">[Redelivery] {isoDay(0)} or the date chosen</p>
-              <p className="text-xs text-body">Original notes get [Retried] [Today]</p>
+            <div className="space-y-2">
+              <div>
+                <span className="font-semibold text-body-2">Driver Notes (new delivery):</span>
+                <div className="mt-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-1 text-xs text-body whitespace-pre-line break-words">
+                  {redeliveryNoteText(delivery)}
+                </div>
+              </div>
+              <div>
+                <span className="font-semibold text-body-2">Original notes get:</span>
+                <div className="mt-1 space-y-1">
+                  <div className="text-xs text-body">
+                    <span className="inline-block min-w-[70px] font-semibold text-green-700 dark:text-green-400">Today:</span>
+                    {retriedStampText(isoDay(0))}
+                  </div>
+                  <div className="text-xs text-body">
+                    <span className="inline-block min-w-[70px] font-semibold text-blue-700 dark:text-blue-400">Tomorrow:</span>
+                    {retriedStampText(isoDay(1))}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -66,12 +83,11 @@ export default function StopCardRetryDialog({
           <Button variant="outline" className="flex-1" onClick={handleCancelRetry} disabled={isRetrying}>
             Cancel
           </Button>
-          <Button className="flex-1 bg-slate-600 hover:bg-slate-700" onClick={() => handleConfirmRetry('tomorrow')} disabled={isRetrying}>
-            {isRetrying ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <RotateCcw className="w-4 h-4 mr-2" />}
-            Retry Tomorrow
+          <Button className="flex-1 bg-blue-600 hover:bg-blue-700 text-white" onClick={() => handleConfirmRetry('tomorrow')} disabled={isRetrying}>
+            Tomorrow
           </Button>
-          <Button className="flex-1 bg-blue-600 hover:bg-blue-700" onClick={() => handleConfirmRetry('today')} disabled={isRetrying}>
-            Confirm Today
+          <Button className="flex-1 bg-green-600 hover:bg-green-700 text-white" onClick={() => handleConfirmRetry('today')} disabled={isRetrying}>
+            Today
           </Button>
         </div>
       </div>

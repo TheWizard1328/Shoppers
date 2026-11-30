@@ -353,6 +353,31 @@ export function stampNoteLabel(value = new Date()) {
   return sameDay ? 'Today' : stampNoteDate(d);
 }
 
+// Local YYYY-MM-DD for the device clock.
+export function localDateKey(value = new Date()) {
+  const d = value instanceof Date ? value : new Date(value);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// OWNER RULE (Nov 29 2026): the retry confirm dialog must show the EXACT text
+// that gets written. The retry delivery's notes read
+// "[Redelivery] From Today" / "[Redelivery] From Nov 28, 26" (the ORIGINAL
+// failed date) followed by the original notes, and the failed original gets
+// "[Retried] From Today" / "[Retried] From Nov 30, 26" (the retry date).
+export function redeliveryNoteText(delivery) {
+  const origKey = String(delivery?.delivery_date || '').slice(0, 10);
+  const fromLabel = origKey && origKey !== localDateKey() ? stampNoteDate(`${origKey}T12:00:00`) : 'Today';
+  const head = `[Redelivery] From ${fromLabel}`;
+  const base = String(delivery?.delivery_notes || '').trim();
+  return base ? `${head}\n${base}` : head;
+}
+
+export function retriedStampText(retryDateKey) {
+  const key = String(retryDateKey || '').slice(0, 10);
+  const label = !key || key === localDateKey() ? 'Today' : stampNoteDate(`${key}T12:00:00`);
+  return `[Retried] From ${label}`;
+}
+
 // Appends one dated token to an existing notes string, never twice.
 export function appendDatedNote(existingNotes, token, dateStr) {
   const base = String(existingNotes || '').trim();
@@ -385,10 +410,10 @@ export function buildRetryDelivery(delivery, nextTrackingNumber, deliveryDate = 
     status: "in_transit",
     tracking_number: String(nextTrackingNumber),
     ...(isFreshDate ? { delivery_time_start: nowPlus5Str, delivery_time_eta: nowPlus5Str } : {}),
-    // OWNER RULE (Nov 29 2026): the redelivery note carries its date —
-    // "[Redelivery] From Today" when the retry lands on today's route, else
-    // "[Redelivery] Nov 28, 26" with the date the retry is actually for.
-    delivery_notes: `[Redelivery] ${effectiveDeliveryDate === localTodayDate ? 'From Today' : stampNoteDate(`${effectiveDeliveryDate}T12:00:00`)}`,
+    // OWNER RULE (Nov 29 2026): the redelivery note carries the ORIGINAL
+    // failed date and keeps the current notes —
+    // "[Redelivery] From Today" / "[Redelivery] From Nov 28, 26" then the notes.
+    delivery_notes: redeliveryNoteText(delivery),
     arrival_time: null,
     actual_delivery_time: null,
     isNextDelivery: false,

@@ -14,7 +14,7 @@ import { useCallback } from "react";
 import { restartStatusForDelivery } from '@/components/utils/deliveryTypeUtils';
 import { clearPendingBreadcrumbsForDelivery, getPendingBreadcrumbsForDelivery } from './pendingBreadcrumbsStubs';
 import { toast } from "sonner";
-import { appendDatedNote, stampNoteLabel } from './stopCardActionHelpers';
+import { appendDatedNote, stampNoteLabel, retriedStampText } from './stopCardActionHelpers';
 import { base44 } from "@/api/base44Client";
 import { setDriverStatus } from "@/functions/setDriverStatus";
 import { reopenDutyOnRestart } from "@/components/utils/reopenDutyOnRestart";
@@ -136,7 +136,11 @@ export function useStopCardStartActions({
             // OWNER RULE (Nov 29 2026): clicking Retry also stamps the FAILED
             // original's driver notes — "[RETRIED] [Nov 29, 26]" — so the
             // failed-delivery list can tell retried apart from untouched.
-            const _retryNoteStamp = appendDatedNote(delivery.delivery_notes, '[Retried]', `[${stampNoteLabel()}]`);
+            // OWNER RULE (Nov 29 2026): the stamp names the retry day —
+            // "[Retried] From Today" or "[Retried] From Nov 30, 26".
+            const _retriedLine = retriedStampText(retryDate);
+            const _baseFailedNotes = String(delivery.delivery_notes || '').trim();
+            const _retryNoteStamp = _baseFailedNotes.includes('[Retried]') ? _baseFailedNotes : (_baseFailedNotes ? `${_baseFailedNotes}\n${_retriedLine}` : _retriedLine);
             if (_retryNoteStamp !== String(delivery.delivery_notes || '').trim()) {
               const _notePatch = { delivery_notes: _retryNoteStamp };
               updateDeliveryLocal(delivery.id, _notePatch, { skipSmartRefresh: true }).catch(() => null);
