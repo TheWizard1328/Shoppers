@@ -595,7 +595,18 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
     const payments = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
     const cardPayments = payments.filter((p) =>
       ['debit', 'credit'].includes(String(p?.type || '').toLowerCase()) && Number(p?.amount) > 0);
-    const locId = storeToLoc.get(String(d?.store_id || ''));
+    // OWNER REPORT (Nov 29 2026): a COD collected on a card for a patient from
+    // a store that has NO Square location/card (Beverly, Sherwood Park) was
+    // dropped right here — the money showed up in Card Transfers (since
+    // true-up) but never reached a card balance, leaving that card short by
+    // exactly the collection. Fall back to the card the charge actually rang
+    // on (the delivery's ledger row location) instead of dropping it.
+    let locId = storeToLoc.get(String(d?.store_id || '')) || null;
+    if (!locId) {
+      const _swipeRows = swipeIdx.get(String(d?.id)) || [];
+      const _swipeRow = _swipeRows.find((r) => r?.location_id) || null;
+      locId = _swipeRow?.location_id ? String(_swipeRow.location_id) : null;
+    }
     if (!locId) return;
     const loanRate = loanRateByLoc.get(locId) || 0;
     // REFUNDED COD (owner spec Nov 17 2026): marking a collected COD Refunded

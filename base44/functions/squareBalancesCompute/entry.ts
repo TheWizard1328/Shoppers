@@ -208,7 +208,15 @@ async function computeSummary(b44, userId) {
     if (d?.status !== 'completed' || !isCountedCredits(d)) continue;
     const payments = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
     const cardPayments = payments.filter((p) => ['debit', 'credit'].includes(String(p?.type || '').toLowerCase()) && Number(p?.amount) > 0);
-    const locId = storeToLoc.get(String(d?.store_id || ''));
+    // OWNER REPORT (Nov 29 2026): mirror of the client summary — a COD
+    // collected on a card for a store with no Square location (Beverly,
+    // Sherwood Park) must credit the card the charge actually rang on.
+    let locId = storeToLoc.get(String(d?.store_id || '')) || null;
+    if (!locId) {
+      const _swipeRows = swipeIdx.get(String(d?.id)) || [];
+      const _swipeRow = _swipeRows.find((r) => r?.location_id) || null;
+      locId = _swipeRow?.location_id ? String(_swipeRow.location_id) : null;
+    }
     if (!locId) continue;
     const loanRate = loanRateByLoc.get(locId) || 0;
     // Cash-recorded but Square-swiped: credit the settled net from the
