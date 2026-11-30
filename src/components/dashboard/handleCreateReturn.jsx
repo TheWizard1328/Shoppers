@@ -6,7 +6,8 @@ import { smartRefreshManager } from '@/components/utils/smartRefreshManager';
 import { offlineDB } from '@/components/utils/offlineDatabase';
 import { performRouteOptimization } from '@/components/utils/routeOptimizationCoordinator';
 import { broadcastMutation } from '@/components/utils/realtimeSync';
-import { appendDatedNote, getNextTrackingNumberInGroup, stampNoteLabel } from '@/components/common/stopCardActionHelpers';
+import { appendDatedNote, getNextTrackingNumberInGroup, stampNoteLabel, placeNewActiveStopAfterPickup } from '@/components/common/stopCardActionHelpers';
+import { parseAnchorToMinutes, computeCascadeEtas } from '@/components/utils/etaCascadeUtil';
 import {
   resolveReturnKmOverride,
   buildReturnDeliveryData,
@@ -304,6 +305,31 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       // render phantom cards that vanish on the next refresh. Drop any temp_ that
       // isn't ours.
       finalDeliveries = finalDeliveries.filter((d) => d?.id === tempId || d?.id === realReturn?.id || !String(d?.id || '').startsWith('temp_'));
+
+      // OWNER RULE (Nov 30 2026): the return is a NEW ACTIVE stop - land it right
+      // after its own pickup and rebuild the ETAs from there, so it never
+      // inherits the ETA of a pending stop further down the route.
+      try {
+        const _newReturnId = realReturn?.id || tempId;
+        const _newRow = (finalDeliveries || []).find((d) => d?.id === _newReturnId);
+        if (_newRow) {
+          const { ordered, orderUpdates } = placeNewActiveStopAfterPickup({ dayDeliveries: finalDeliveries, newStop: { ..._newRow, stop_order: 9999 } });
+          const _anchor = parseAnchorToMinutes(ordered?.[0]?.delivery_time_start) ?? parseAnchorToMinutes(ordered?.[0]?.delivery_time_eta);
+          const _etas = Number.isFinite(_anchor)
+            ? computeCascadeEtas({ anchorMinutes: _anchor, stops: (ordered || []).map((d) => ({ id: d.id, estimated_duration_minutes: d.estimated_duration_minutes, delivery_time_start: d.delivery_time_start, patient_id: d.patient_id, is_pickup: !d.patient_id })) })
+            : [];
+          const _etaById = new Map((_etas || []).map((u) => [u.id, u.delivery_time_eta]));
+          for (const u of orderUpdates) {
+            const patch = { stop_order: u.stop_order };
+            const eta = _etaById.get(u.id);
+            if (eta) patch.delivery_time_eta = eta;
+            updateDeliveryLocal(u.id, patch, { skipSmartRefresh: true }).catch(() => null);
+            base44.entities.Delivery.update(u.id, patch).catch(() => null);
+          }
+        }
+      } catch (_placeErr) {
+        console.warn('[CREATE RETURN] placement skipped:', _placeErr?.message || _placeErr);
+      }
 
       // ── STEP 4a — AUTHORITATIVE server-side flag reconciliation ───────────
       // OWNER BUG (Sep 29 2026, corrected): the STEP 2 sweep reads the CLIENT

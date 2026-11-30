@@ -14,7 +14,7 @@ import { useCallback } from "react";
 import { restartStatusForDelivery } from '@/components/utils/deliveryTypeUtils';
 import { clearPendingBreadcrumbsForDelivery, getPendingBreadcrumbsForDelivery } from './pendingBreadcrumbsStubs';
 import { toast } from "sonner";
-import { appendDatedNote, stampNoteLabel, retriedStampText } from './stopCardActionHelpers';
+import { appendDatedNote, stampNoteLabel, retriedStampText, placeNewActiveStopAfterPickup } from './stopCardActionHelpers';
 import { base44 } from "@/api/base44Client";
 import { setDriverStatus } from "@/functions/setDriverStatus";
 import { reopenDutyOnRestart } from "@/components/utils/reopenDutyOnRestart";
@@ -25,7 +25,7 @@ import { syncDeliverySquareCod } from '../utils/squareCodSync';
 import { createDeliveryLocal, updateDeliveryLocal, updatePatientLocal, pauseOfflineMutations, resumeOfflineMutations } from '../utils/offlineMutations';
 import { fabControlEvents } from '../utils/fabControlEvents';
 import { parseLocalTimestamp } from '../utils/timeRoundingHelper';
-import { parseAnchorToMinutes } from '../utils/etaCascadeUtil';
+import { parseAnchorToMinutes, computeCascadeEtas } from '../utils/etaCascadeUtil';
 import { generateUniqueSID } from '../dashboard/DashboardHelpers';
 import { buildRetryDelivery, resolveRetryPickupStopId, collapseExpandedStopCardsForDriver, getCurrentLocalTimeString, getDriverRouteDeliveries, getNextActiveDelivery, getNextTrackingNumberInGroup, incrementTrackingNumber, optimizeRouteAndApplyNextDelivery, refreshDriverRoute, reorderActiveRouteLocally, setAndCenterNextDelivery, syncDriverLocationToStop, waitForRouteTransitionSettle, withPausedDriverLocationPoller } from "./stopCardActionHelpers";
 import { runWithDeliveryActionLock } from '../utils/deliveryActionLock';
@@ -265,6 +265,30 @@ export function useStopCardStartActions({
               // stops need planned polylines too, exactly like the manual FAB.
               includePendingPolylines: !!_isNewDate,
             });
+            // OWNER RULE (Nov 30 2026): the retry is a NEW ACTIVE stop - land it
+            // immediately after its own pickup and rebuild ETAs from there.
+            try {
+              const _freshRows = Array.isArray(retryCoordResult?.freshDeliveries) && retryCoordResult.freshDeliveries.length > 0
+                ? retryCoordResult.freshDeliveries
+                : retryDateDeliveries;
+              const _newRow = { ...retryDraft, id: retryDeliveryId, status: 'in_transit', delivery_date: retryDate, stop_order: 9999 };
+              const _dayRows = [...(_freshRows || []).filter((d) => d && d.id !== retryDeliveryId), _newRow];
+              const { ordered, orderUpdates } = placeNewActiveStopAfterPickup({ dayDeliveries: _dayRows, newStop: _newRow });
+              const _anchor = parseAnchorToMinutes(ordered?.[0]?.delivery_time_start) ?? parseAnchorToMinutes(ordered?.[0]?.delivery_time_eta);
+              const _etaUpdates = Number.isFinite(_anchor)
+                ? computeCascadeEtas({ anchorMinutes: _anchor, stops: (ordered || []).map((d) => ({ id: d.id, estimated_duration_minutes: d.estimated_duration_minutes, delivery_time_start: d.delivery_time_start, patient_id: d.patient_id, is_pickup: !d.patient_id })) })
+                : [];
+              const _etaById = new Map((_etaUpdates || []).map((u) => [u.id, u.delivery_time_eta]));
+              for (const u of orderUpdates) {
+                const patch = { stop_order: u.stop_order };
+                const eta = _etaById.get(u.id);
+                if (eta) patch.delivery_time_eta = eta;
+                updateDeliveryLocal(u.id, patch, { skipSmartRefresh: true }).catch(() => null);
+                base44.entities.Delivery.update(u.id, patch).catch(() => null);
+              }
+            } catch (_placeErr) {
+              console.warn('[Retry] placement skipped:', _placeErr?.message || _placeErr);
+            }
             if (retryCoordResult?.success && Array.isArray(retryCoordResult.freshDeliveries) && retryCoordResult.freshDeliveries.length > 0) {
               updateDeliveriesLocally(retryCoordResult.freshDeliveries, false);
             }

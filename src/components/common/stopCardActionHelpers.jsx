@@ -419,6 +419,28 @@ export function appendDatedNote(existingNotes, token, dateStr) {
 // belongs to the failed date. Preference: an ACTIVE (not finished) pickup for
 // the same store, else the FIRST finished one. Returns null when the date has
 // no usable pickup yet (the caller then ensures/creates one).
+// OWNER RULE (Nov 30 2026): a new ACTIVE stop (retry / return) is placed
+// immediately AFTER its own pickup in the day's order — the pending stops keep
+// their relative order behind it and never drag it down the route. Returns the
+// stop_order (and ETA) updates the caller should persist.
+export function placeNewActiveStopAfterPickup({ dayDeliveries = [], newStop, anchorEta = null }) {
+  if (!newStop?.id) return { orderUpdates: [], etaUpdates: [] };
+  const orderOf = (d) => (Number(d?.stop_order) || 9999);
+  const others = (dayDeliveries || [])
+    .filter((d) => d && d.id !== newStop.id)
+    .sort((a, b) => orderOf(a) - orderOf(b));
+  const pickupKey = String(newStop.puid || newStop.stop_id || '');
+  const pickupIdx = others.findIndex((d) => !d.patient_id && String(d.stop_id || d.puid || '') === pickupKey);
+  const insertAt = pickupIdx >= 0 ? pickupIdx + 1 : 0;
+  const ordered = [...others.slice(0, insertAt), newStop, ...others.slice(insertAt)];
+  const orderUpdates = [];
+  ordered.forEach((d, i) => {
+    const next = i + 1;
+    if (Number(d.stop_order) !== next) orderUpdates.push({ id: d.id, stop_order: next });
+  });
+  return { ordered, orderUpdates };
+}
+
 export function resolveRetryPickupStopId({ delivery, retryDate, allDeliveries = [] }) {
   if (!delivery || !retryDate) return null;
   const dayOf = (v) => String(v || '').slice(0, 10);
