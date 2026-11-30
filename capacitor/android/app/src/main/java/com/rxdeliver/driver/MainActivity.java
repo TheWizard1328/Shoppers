@@ -870,8 +870,12 @@ public class MainActivity extends BridgeActivity {
             }
             if (sandboxUp) {
                 serverUrl = PREVIEW_SANDBOX;
+                try { prefs.edit().putString("rxdeliver_preview_blocked", "false").apply(); } catch (Throwable ignored) {}
                 android.util.Log.i("RxDeliver", "Booting PREVIEW sandbox (cookie present and sandbox answered)");
             } else {
+                // Record the block so UserContext does not hop back into the dead
+                // sandbox after this LIVE boot (that hop was the repeat loop).
+                try { prefs.edit().putString("rxdeliver_preview_blocked", "true").apply(); } catch (Throwable ignored) {}
                 serverUrl = LIVE_URL;
                 android.util.Log.i("RxDeliver", "Preview not usable (no cookie or sandbox down) — booting LIVE so JS can mint a preview link");
             }

@@ -91,6 +91,23 @@ export const UserProvider = ({ children, initialUser = null }) => {
         const env = _isAppOwner ? 'preview' : 'live';
         const targetHost = env === 'preview' ? PREVIEW_HOST : LIVE_HOST;
 
+        // OWNER REPORT (Nov 30 2026): the phone looped Base44's "Preview is
+        // starting up" page. MainActivity now probes the sandbox at boot and
+        // records rxdeliver_preview_blocked when it is not usable; while that
+        // flag is set this effect must NOT hop back to preview — the app stays
+        // on LIVE (fully working) and the next cold start re-probes. Landing on
+        // the sandbox successfully clears the flag so preview testing resumes.
+        let _previewBlocked = false;
+        try {
+          const _pb = await Preferences.get({ key: 'rxdeliver_preview_blocked' });
+          _previewBlocked = String(_pb?.value || '') === 'true';
+        } catch (_) {}
+        if (window.location.hostname === PREVIEW_HOST && _previewBlocked) {
+          await Preferences.set({ key: 'rxdeliver_preview_blocked', value: 'false' }).catch(() => {});
+          _previewBlocked = false;
+          console.log('📱 [Capacitor] Preview sandbox is up — cleared the preview block flag');
+        }
+
         await Preferences.set({ key: 'rxdeliver_env', value: env });
         // App really booted on this env — release MainActivity's preview guard.
         await Preferences.set({ key: 'rxdeliver_preview_boot_pending', value: 'false' });
@@ -108,6 +125,10 @@ export const UserProvider = ({ children, initialUser = null }) => {
         // cross-origin navigation inside the WebView.
         const currentHost = window.location.hostname;
         if (currentHost === targetHost) return; // Already on the correct domain
+        if (env === 'preview' && _previewBlocked) {
+          console.warn('📱 [Capacitor] Preview sandbox unreachable at boot — staying on LIVE (no hop, no loop)');
+          return;
+        }
 
         // Avoid redirect loops — only attempt once per env value per app session
         const redirectFlagKey = 'rxdeliver_env_redirect_done';
