@@ -1555,6 +1555,45 @@ Deno.serve(async (req) => {
       }
     }
 
+    // ── 4a2. FLOOR CHRONOLOGY GUARD (owner report Nov 30 2026) ───────────────
+    // "Stops with time windows later in the day are forcing stops with start times
+    // before now after them: a stop picked up at 10:30 lands behind a stop with a
+    // 1:30 start." A start time is a FLOOR, so an earlier floor can never sit
+    // behind a later one. Runs after every ordering pass, keeps slot 0 pinned, and
+    // only fires when an inversion of more than 15 minutes actually exists, so a
+    // correct order is never touched.
+    try {
+      const _floorOf = (st: any) => {
+        const m = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart);
+        return Number.isFinite(m) ? (m as number) : null;
+      };
+      const _inverted = orderedStops.some((a: any, i: number) => {
+        const fa = _floorOf(a);
+        if (!Number.isFinite(fa)) return false;
+        return orderedStops.slice(i + 1).some((b: any) => {
+          const fb = _floorOf(b);
+          return Number.isFinite(fb) && (fb as number) < (fa as number) - 15;
+        });
+      });
+      if (_inverted) {
+        const _pinId = explicitNextDeliveryId && !clearNextDeliveryLock ? String(explicitNextDeliveryId) : null;
+        const _head = _pinId && String(orderedStops[0]?.id) === _pinId ? [orderedStops[0]] : [];
+        const _rest = _head.length ? orderedStops.slice(1) : orderedStops.slice();
+        let _carry: number | null = null;
+        const _keyed = _rest.map((st: any, i: number) => {
+          const f = _floorOf(st);
+          const k = Number.isFinite(f) ? (f as number) : (_carry != null ? _carry : 99999);
+          if (Number.isFinite(f)) _carry = f as number;
+          return { st, k, i };
+        });
+        _keyed.sort((a, b) => a.k - b.k || a.i - b.i);
+        orderedStops = [..._head, ..._keyed.map((x) => x.st)];
+        console.warn('[rxServerRouteOptimizer] floor chronology guard: re-sorted by start floor (an earlier floor was sitting behind a later one)');
+      }
+    } catch (chronErr: any) {
+      console.warn(`[rxServerRouteOptimizer] floor chronology guard skipped: ${chronErr?.message || chronErr}`);
+    }
+
     // ── 4b. HARD RE-ASSERT THE PINNED NEXT STOP ──────────────────────────────
     // OWNER REPORT (Nov 30 2026): "the optimizer is trying to put the pending
     // stops all ahead of the rest, totally ignoring the isNextDelivery stop I am

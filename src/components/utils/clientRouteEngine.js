@@ -3516,6 +3516,42 @@ async function _handleFutureRoute({ optimizableDeliveries, storeMap, patientMap,
     }
   }
 
+  // ── FLOOR CHRONOLOGY GUARD (owner report Nov 30 2026) ─────────────────────
+  // "A stop picked up at 10:30 is being optimized behind a stop with a 1:30 start
+  // time." A start time is a FLOOR, so an earlier floor can never sit behind a
+  // later one. Runs after every ordering pass, only when a >15 min inversion
+  // exists, and keeps the first stop (the pinned/started stop) in place.
+  try {
+    const _floorOf = (st) => {
+      const m = parseTimeToMinutes(st?.delivery?.delivery_time_start ?? st?.delivery_time_start);
+      return Number.isFinite(m) ? m : null;
+    };
+    const _inverted = orderedStops.some((a, i) => {
+      const fa = _floorOf(a);
+      if (!Number.isFinite(fa)) return false;
+      return orderedStops.slice(i + 1).some((b) => {
+        const fb = _floorOf(b);
+        return Number.isFinite(fb) && fb < fa - 15;
+      });
+    });
+    if (_inverted) {
+      const _head = orderedStops.slice(0, 1);
+      const _rest = orderedStops.slice(1);
+      let _carry = null;
+      const _keyed = _rest.map((st, i) => {
+        const f = _floorOf(st);
+        const k = Number.isFinite(f) ? f : (_carry != null ? _carry : 99999);
+        if (Number.isFinite(f)) _carry = f;
+        return { st, k, i };
+      });
+      _keyed.sort((a, b) => a.k - b.k || a.i - b.i);
+      orderedStops = [..._head, ..._keyed.map((x) => x.st)];
+      console.log(`[clientRouteEngine] ${source} — floor chronology guard: re-sorted by start floor (an earlier floor was behind a later one)`);
+    }
+  } catch (chronErr) {
+    console.warn('[clientRouteEngine] floor chronology guard skipped:', chronErr?.message || chronErr);
+  }
+
   // For future routes: first non-ISP/ISD stop gets isNextDelivery=true.
   // ISP/ISD stops must never steal isNextDelivery from regular delivery stops.
   const _futureFirstNonISPId = orderedStops.find(({ delivery: d }) => !isInterStoreDelivery(d.delivery_id))?.delivery.id || orderedStops[0]?.delivery.id || null;
