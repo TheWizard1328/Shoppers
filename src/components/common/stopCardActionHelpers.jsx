@@ -407,25 +407,45 @@ export function failedDayStampPhrase(failedDateKey) {
   return `From ${stampNoteDate(`${key}T12:00:00`)}`;
 }
 
+// OWNER RULE (Nov 30 2026): the stamp names the day the action lands on —
+// "Tomorrow", or the CURRENT date when the failed stop is more than a day past.
+// A same-day failure keeps the familiar "[Today]" / "Later Today" wording.
+function _localKey(offsetDays = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function _shortDate(key) {
+  return stampNoteDate(`${String(key).slice(0, 10)}T12:00:00`);
+}
+function _daySuffix(failedDateKey, targetDateKey, { sameDayToday = '[Today]', laterToday = '[Today]' } = {}) {
+  const failed = String(failedDateKey || '').slice(0, 10);
+  const target = String(targetDateKey || '').slice(0, 10) || _localKey(0);
+  const today = _localKey(0);
+  const yesterday = _localKey(-1);
+  if (target === _localKey(1)) return 'Tomorrow';
+  if (target === today) {
+    if (!failed || failed === today) return sameDayToday;
+    // More than a day past -> the current date; yesterday -> the today wording.
+    return failed < yesterday ? _shortDate(today) : laterToday;
+  }
+  return _shortDate(target);
+}
+
 // The exact token written to the failed stop's notes for a Return.
-export function returnedStampText(failedDateKey) {
-  const phrase = failedDayStampPhrase(failedDateKey);
-  if (!phrase || phrase === 'Today') return '[Returned] [Today]';
-  return `[Returned] ${phrase}`;
+export function returnedStampText(failedDateKey, targetDateKey = null) {
+  const suffix = _daySuffix(failedDateKey, targetDateKey);
+  return suffix.startsWith('[') ? `[Returned] ${suffix}` : `[Returned] ${suffix}`;
 }
 
 // Suffix only — appendDatedNote already writes the "[Returned]" token.
-export function returnedStampSuffix(failedDateKey) {
-  const phrase = failedDayStampPhrase(failedDateKey);
-  if (!phrase || phrase === 'Today') return '[Today]';
-  return phrase;
+export function returnedStampSuffix(failedDateKey, targetDateKey = null) {
+  return _daySuffix(failedDateKey, targetDateKey);
 }
 
-export function retriedStampText(failedDateKey) {
-  const phrase = failedDayStampPhrase(failedDateKey);
-  // Same-day failures keep the familiar "Later Today" wording.
-  if (!phrase || phrase === 'Today') return '[Retried] Later Today';
-  return `[Retried] ${phrase}`;
+export function retriedStampText(failedDateKey, targetDateKey = null) {
+  const suffix = _daySuffix(failedDateKey, targetDateKey, { sameDayToday: 'Later Today', laterToday: 'Later Today' });
+  return `[Retried] ${suffix}`;
 }
 
 // Appends one dated token to an existing notes string, never twice.

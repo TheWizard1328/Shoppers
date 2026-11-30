@@ -24,6 +24,12 @@ function isPastDeliveryDate(delivery) {
   return key < isoDay(0);
 }
 
+function isoDayLocal(offsetDays = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 export default function StopCardRetryDialog({
   showRetryConfirm,
   delivery,
@@ -104,12 +110,12 @@ export default function StopCardRetryDialog({
                 <div className="mt-1 space-y-1">
                   <div className="text-xs text-body">
                     <span className="inline-block min-w-[70px] font-semibold text-green-700 dark:text-green-400">Today:</span>
-                    {retriedStampText(delivery.delivery_date)}
+                    {retriedStampText(delivery.delivery_date, isoDayLocal(0))}
                   </div>
                   {!pastDate &&
                   <div className="text-xs text-body">
                     <span className="inline-block min-w-[70px] font-semibold text-blue-700 dark:text-blue-400">Tomorrow:</span>
-                    {retriedStampText(delivery.delivery_date)}
+                    {retriedStampText(delivery.delivery_date, isoDayLocal(1))}
                   </div>
                   }
                 </div>

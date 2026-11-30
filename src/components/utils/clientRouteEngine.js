@@ -1584,18 +1584,29 @@ let _inheritedWindowCount = 0;
       if (!_blocks.has(k)) { _blocks.set(k, []); _blockOrder.push(k); }
       _blocks.get(k).push(st);
     }
+    // OWNER RULE (Nov 30 2026): inside a pickup block, order by the stop's own
+    // start floor (ascending), with in-hand stops ahead of pending ones on a
+    // tie. A pending stop carrying a later window (Melissa 11:30) therefore
+    // sorts LAST in its block instead of dragging every stop behind it, and a
+    // return sitting at the store lands right behind the pickup — no loop out
+    // to the retry and back.
+    const _floorOf = (st) => {
+      const a = parseTimeToMinutes(st?.windowStart);
+      if (Number.isFinite(a)) return a;
+      const b = parseTimeToMinutes(st?.delivery?.delivery_time_start);
+      if (Number.isFinite(b)) return b;
+      return 99999;
+    };
     let _changed = false;
     const _rebuilt = [];
     for (const k of _blockOrder) {
       const arr = _blocks.get(k);
-      const act = arr.filter((st) => !_isPendingStop(st));
-      const pen = arr.filter(_isPendingStop);
-      if (act.length > 0 && pen.length > 0) {
-        const firstPending = arr.findIndex(_isPendingStop);
-        const lastActive = arr.map((st, i) => (!_isPendingStop(st) ? i : -1)).filter((i) => i >= 0).pop();
-        if (firstPending < lastActive) _changed = true;
-      }
-      _rebuilt.push(...act, ...pen);
+      const sorted = arr
+        .map((st, i) => ({ st, i, floor: _floorOf(st), pen: _isPendingStop(st) ? 1 : 0 }))
+        .sort((x, y) => (x.floor - y.floor) || (x.pen - y.pen) || (x.i - y.i))
+        .map((e) => e.st);
+      if (sorted.some((st, i) => st !== arr[i])) _changed = true;
+      _rebuilt.push(...sorted);
     }
     if (_changed) {
       routeStops = _rebuilt;

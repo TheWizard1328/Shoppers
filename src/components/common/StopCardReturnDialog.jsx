@@ -32,8 +32,8 @@ const todayDate = () => isoDay(0);
 const tomorrowDate = () => isoDay(1);
 
 // Exactly what handleCreateReturn appends to the FAILED stop's notes.
-function returnedStamp(failedDateKey) {
-  return returnedStampText(failedDateKey);
+function returnedStamp(failedDateKey, targetDateKey = null) {
+  return returnedStampText(failedDateKey, targetDateKey);
 }
 
 function isPastDeliveryDate(delivery) {
@@ -129,12 +129,12 @@ export default function StopCardReturnDialog({
                     <div className="mt-1 space-y-1">
                       <div className="text-xs text-body">
                         <span className="inline-block min-w-[70px] font-semibold text-green-700 dark:text-green-400">Today:</span>
-                        {returnedStamp(delivery?.delivery_date)}
+                        {returnedStamp(delivery?.delivery_date, todayDate())}
                       </div>
                       {!pastDate &&
                       <div className="text-xs text-body">
                         <span className="inline-block min-w-[70px] font-semibold text-blue-700 dark:text-blue-400">Tomorrow:</span>
-                        {returnedStamp(delivery?.delivery_date)}
+                        {returnedStamp(delivery?.delivery_date, tomorrowDate())}
                       </div>
                       }
                     </div>
