@@ -12,6 +12,7 @@
  * Turn it off with:  window.__RETRY_TRACE = false
  */
 const TRACE_PREFIX = '[RETRY-TRACE]';
+const RETURN_PREFIX = '[RETURN-TRACE]';
 
 export function retryTraceEnabled() {
   try {
@@ -56,5 +57,26 @@ export function retryTraceRoute(label, rows) {
       .slice()
       .sort((a, b) => (Number(a?.stop_order) || 99999) - (Number(b?.stop_order) || 99999));
     retryTrace(`${label} — ${list.length} stop(s)`, list.map(retryRowSummary));
+  } catch (_) { /* ignore */ }
+}
+
+/** Return-path twin of retryTrace (same switch, its own prefix). */
+export function returnTrace(step, data) {
+  if (!retryTraceEnabled()) return;
+  try {
+    const t = new Date().toLocaleTimeString('en-CA', { hour12: false });
+    if (data === undefined) console.warn(`${RETURN_PREFIX} ${t} — ${step}`);
+    else console.warn(`${RETURN_PREFIX} ${t} — ${step}`, data);
+  } catch (_) { /* never throw from logging */ }
+}
+
+/** Return-path route dump (same shape as retryTraceRoute). */
+export function returnTraceRoute(label, rows) {
+  if (!retryTraceEnabled()) return;
+  try {
+    const list = (Array.isArray(rows) ? rows : [])
+      .filter(Boolean).slice()
+      .sort((a, b) => (Number(a?.stop_order) || 99999) - (Number(b?.stop_order) || 99999));
+    returnTrace(`${label} — ${list.length} stop(s)`, list.map(retryRowSummary));
   } catch (_) { /* ignore */ }
 }

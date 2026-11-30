@@ -41,8 +41,12 @@ export function pickupFloorStart(pickupWindowStart, padMinutes = 5) {
   return `${String(Math.floor(total / 60) % 24).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }
 
-export function buildReturnDeliveryData({ originalDelivery, originalPatient, returnPatient, store, routeDate, routeDateDeliveries, finalStoreId, finalAmpm, currentUser, generateUniqueSID, nextTrackingNumber, patients, preferredTravelMode, pickupWindowStart = null }) {
-  const puid = originalDelivery?.puid || originalDelivery?.stop_id || null;
+export function buildReturnDeliveryData({ originalDelivery, originalPatient, returnPatient, store, routeDate, routeDateDeliveries, finalStoreId, finalAmpm, currentUser, generateUniqueSID, nextTrackingNumber, patients, preferredTravelMode, pickupWindowStart = null, puid: resolvedPuid = null }) {
+  // OWNER FIX (Nov 30 2026): the CALLER resolves the pickup that exists on the
+  // ROUTE DATE. This used to ignore it and take the failed delivery's puid, so a
+  // return placed on another day pointed at a pickup from the failed day (the
+  // Return twin of the retry's PsY bug).
+  const puid = resolvedPuid || originalDelivery?.puid || originalDelivery?.stop_id || null;
   const failedPatientName = resolveFailedPatientName({ originalDelivery, originalPatient, patients });
   const driverNotes = `From: ${originalDelivery?.delivery_date}\nFor: ${failedPatientName}\n(RTN)`;
 
@@ -58,6 +62,9 @@ export function buildReturnDeliveryData({ originalDelivery, originalPatient, ret
     // OWNER RULE (Nov 30 2026): a return is a store run — its start comes from
     // its OWN pickup (+5), never from the failed delivery's window.
     delivery_time_start: pickupFloorStart(pickupWindowStart),
+    // OWNER RULE (Nov 30 2026, aligned with Retry): the return carries its own
+    // ETA = the same pickup floor, so the ladder cannot invent one.
+    delivery_time_eta: pickupFloorStart(pickupWindowStart),
     delivery_time_end: null,
     status: 'in_transit',
     delivery_notes: driverNotes,

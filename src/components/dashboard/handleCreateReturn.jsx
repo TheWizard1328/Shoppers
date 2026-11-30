@@ -19,6 +19,7 @@ import { resolveRetryPickupStopId } from '@/components/common/stopCardActionHelp
 import { generateUniqueSID } from '@/components/dashboard/DashboardHelpers';
 import { sanitizeDeliveryPayload } from '@/components/utils/deliveryPayloadSanitizer';
 import { base44 } from '@/api/base44Client';
+import { returnTrace, returnTraceRoute } from '@/components/utils/retryTrace';
 
 const getEdmDate = () => getEdmontonDate();
 
@@ -201,6 +202,9 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       originalDelivery, returnPatient, store, routeDate, routeDateDeliveries,
       finalStoreId, finalAmpm, currentUser, generateUniqueSID, nextTrackingNumber, patients,
       preferredTravelMode: resolvedTravelMode,
+      // OWNER FIX (Nov 30 2026): hand the RESOLVED pickup to the builder — it
+      // used to take the failed delivery's puid and ignore this one.
+      puid,
       // No store fallback: the store default is what made the return read 11:05.
       // OWNER RULE (Nov 30 2026): Kingsway has ONE weekday pickup window
       // (9-10am), so a return starts at 09:05 — take the earliest store-scoped
@@ -215,6 +219,23 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
         return _floor || _parentPickupForWindow?.delivery_time_start
           || _parentPickupForWindow?.delivery_time_eta || null;
       })()
+    });
+
+    returnTrace('1. return payload built', {
+      routeDate,
+      failedDate: originalDelivery?.delivery_date,
+      isNewDate: String(routeDate).slice(0, 10) !== String(originalDelivery?.delivery_date || '').slice(0, 10),
+      puid: returnDeliveryData?.puid,
+      failedPuid: originalDelivery?.puid,
+      store: finalStoreId,
+      driver: originalDelivery?.driver_id,
+      start: returnDeliveryData?.delivery_time_start,
+      eta: returnDeliveryData?.delivery_time_eta,
+      stop_id: returnDeliveryData?.stop_id,
+      trk: returnDeliveryData?.tracking_number,
+      dayRows: _dayRows.length,
+      dayPickups: _dayPickupRows.map((d) => ({ sid: d.stop_id, start: d.delivery_time_start, status: d.status })),
+      notes: returnDeliveryData?.delivery_notes,
     });
 
     // STEP 1 — Create the return locally (IDB + UI, temp ID, no server write)
@@ -286,15 +307,36 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       const _driverLon = Number(driverAppUser?.current_longitude);
       const currentLocation = Number.isFinite(_driverLat) && Number.isFinite(_driverLon) ? { lat: _driverLat, lon: _driverLon } : null;
 
+      // OWNER RULE (Nov 30 2026): the Return run is handed the SAME inputs as the
+      // Retry run (route list, patients, stores, appUsers, pending polylines for
+      // another day) so both produce the same ETAs and polylines.
+      const _returnIsNewDate = String(routeDate).slice(0, 10) !== String(originalDelivery?.delivery_date || '').slice(0, 10);
+      returnTrace('2. route list handed to the optimizer', {
+        date: routeDate,
+        rows: scopedDeliveries.length,
+        returnStopId: tempId,
+        returnPuid: localReturn?.puid,
+        returnStart: localReturn?.delivery_time_start,
+        returnEta: localReturn?.delivery_time_eta,
+        inHand: scopedDeliveries.filter((d) => d && ['en_route', 'in_transit'].includes(String(d.status || '').toLowerCase())).length,
+        pending: scopedDeliveries.filter((d) => d && String(d.status || '') === 'pending').length,
+        isNewDate: _returnIsNewDate,
+      });
+      returnTraceRoute('2b. route BEFORE optimize', scopedDeliveries);
       const coordResult = await performRouteOptimization({
         driverId,
         deliveryDate: routeDate,
         deliveries: scopedDeliveries,
         patients,
+        stores: store ? [store] : null,
+        appUsers: appUsers || null,
         currentLocation,
         source: 'return',
         bypassDriverStatus: true,
         clearNextDeliveryLock: true,
+        // A return moved to another day is a FUTURE route: its pending stops
+        // need planned polylines exactly like the retry and the manual FAB.
+        includePendingPolylines: _returnIsNewDate,
         // OWNER RULE (Nov 30 2026): the new return is an ACTIVE stop — it
         // sequences with the current active stops only; pending stops have no
         // bearing on its position.
@@ -302,6 +344,22 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
         skipServerWrite: true
       });
 
+      returnTrace('3. optimizer result', {
+        success: coordResult?.success,
+        skipped: coordResult?.skipped,
+        reason: coordResult?.reason,
+        error: coordResult?.error,
+        freshRows: Array.isArray(coordResult?.freshDeliveries) ? coordResult.freshDeliveries.length : 0,
+      });
+      if (Array.isArray(coordResult?.freshDeliveries) && coordResult.freshDeliveries.length) {
+        returnTraceRoute('3b. route AFTER optimize', coordResult.freshDeliveries);
+        const _mine = coordResult.freshDeliveries.find((d) => String(d?.id) === String(tempId));
+        returnTrace('3c. THE RETURN STOP after optimize', _mine ? {
+          id: _mine.id, trk: _mine.tracking_number, sid: _mine.stop_id, puid: _mine.puid,
+          status: _mine.status, stop_order: _mine.stop_order,
+          start: _mine.delivery_time_start, eta: _mine.delivery_time_eta,
+        } : null);
+      }
       if (!coordResult?.success || !Array.isArray(coordResult?.freshDeliveries) || coordResult.freshDeliveries.length === 0) {
         throw new Error(coordResult?.error || 'Route optimization failed');
       }
