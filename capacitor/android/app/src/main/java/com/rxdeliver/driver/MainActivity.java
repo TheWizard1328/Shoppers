@@ -842,12 +842,38 @@ public class MainActivity extends BridgeActivity {
             try {
                 previewCookies = android.webkit.CookieManager.getInstance().getCookie(PREVIEW_SANDBOX);
             } catch (Throwable ignored) {}
+            // OWNER REPORT (Nov 30 2026): the phone sat on a blank screen ~10s and then
+            // looped Base44's "Preview is starting up" page, because a STALE
+            // preview_session cookie made us boot a sleeping/401 sandbox. A cookie is
+            // not proof the sandbox is up, so probe it first (3s cap). Anything but a
+            // 2xx/3xx answer boots LIVE, and JS re-mints a fresh link later.
+            boolean sandboxUp = false;
             if (previewCookies != null && previewCookies.contains("preview_session")) {
+                try {
+                    final boolean[] ok = new boolean[] { false };
+                    Thread probe = new Thread(() -> {
+                        try {
+                            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(PREVIEW_SANDBOX).openConnection();
+                            c.setConnectTimeout(3000);
+                            c.setReadTimeout(3000);
+                            c.setRequestProperty("Cookie", android.webkit.CookieManager.getInstance().getCookie(PREVIEW_SANDBOX));
+                            c.setInstanceFollowRedirects(false);
+                            int code = c.getResponseCode();
+                            ok[0] = code >= 200 && code < 400;
+                            c.disconnect();
+                        } catch (Throwable ignored) { }
+                    });
+                    probe.start();
+                    probe.join(3500);
+                    sandboxUp = ok[0];
+                } catch (Throwable ignored) { }
+            }
+            if (sandboxUp) {
                 serverUrl = PREVIEW_SANDBOX;
-                android.util.Log.i("RxDeliver", "Booting PREVIEW sandbox (preview_session cookie present)");
+                android.util.Log.i("RxDeliver", "Booting PREVIEW sandbox (cookie present and sandbox answered)");
             } else {
                 serverUrl = LIVE_URL;
-                android.util.Log.i("RxDeliver", "No preview_session cookie yet — booting LIVE so JS can mint a preview link");
+                android.util.Log.i("RxDeliver", "Preview not usable (no cookie or sandbox down) — booting LIVE so JS can mint a preview link");
             }
         } else {
             serverUrl = LIVE_URL;
