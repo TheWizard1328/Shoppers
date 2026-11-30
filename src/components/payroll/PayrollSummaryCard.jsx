@@ -108,18 +108,24 @@ const parsePaidAmount = (value, fallback = 0) => {
  * the tallest sibling, so measure from the top of the shared flex parent down
  * to the Period Net row and pin that height on the divider.
  */
-function ColumnDivider({ targetSelector }) {
+function ColumnDivider({ targetSelector, anchorSelector, children }) {
   const dividerRef = useRef(null);
+  const childRef = useRef(null);
   useLayoutEffect(() => {
     const el = dividerRef.current;
     const parent = el?.parentElement;
     if (!el || !parent) return;
     const target = parent.querySelector(targetSelector);
     if (!target) return;
+    const anchor = anchorSelector ? parent.querySelector(anchorSelector) : null;
     const sync = () => {
-      const parentTop = parent.getBoundingClientRect().top;
-      const targetBottom = target.getBoundingClientRect().bottom;
-      el.style.height = `${Math.max(0, Math.round(targetBottom - parentTop))}px`;
+      const parentBox = parent.getBoundingClientRect();
+      const targetBox = target.getBoundingClientRect();
+      el.style.height = `${Math.max(0, Math.round(targetBox.bottom - parentBox.top))}px`;
+      if (anchor && childRef.current) {
+        const anchorBox = anchor.getBoundingClientRect();
+        childRef.current.style.top = `${Math.round(anchorBox.top + anchorBox.height / 2 - parentBox.top)}px`;
+      }
     };
     sync();
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(sync) : null;
@@ -129,8 +135,14 @@ function ColumnDivider({ targetSelector }) {
       if (observer) observer.disconnect();
       window.removeEventListener('resize', sync);
     };
-  }, [targetSelector]);
-  return <div ref={dividerRef} style={{ width: '1px', background: 'var(--border-slate-300)', alignSelf: 'flex-start', flex: '0 0 1px' }} />;
+  }, [targetSelector, anchorSelector]);
+  return (
+    <div ref={dividerRef} style={{ width: '1px', background: 'var(--border-slate-300)', alignSelf: 'flex-start', flex: '0 0 1px', position: 'relative' }}>
+      {children ?
+        <div ref={childRef} style={{ position: 'absolute', left: '5px', transform: 'translateY(-50%)' }}>{children}</div> :
+        null}
+    </div>);
+
 }
 
 const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
@@ -1843,7 +1855,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                           }
                         </div>
                         <div className="flex items-center gap-1.5 flex-shrink-0">
-                          <span className="font-semibold">{Number(ded.amount || 0) < 0 ? `+$${Math.abs(Number(ded.amount)).toFixed(2)}` : `-$${Number(ded.amount || 0).toFixed(2)}`}</span>
+                          <span className="font-semibold">{Number(ded.amount || 0) < 0 ? `+$${formatPayrollAmount(Math.abs(Number(ded.amount)))}` : `-$${formatPayrollAmount(Number(ded.amount || 0))}`}</span>
                           {isOneTime || isAppOwner(currentUser) ?
                           <>
                             <button
@@ -2196,6 +2208,11 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                 }));
               };
 
+              // The Paid row (and its + button) only exists for someone allowed to
+              // enter money, so the + beside the divider uses the same gate.
+              const canEditPaid = canFinalize && (isAdmin || selectedDriverId === currentUser?.id && driverHasConfirmed);
+              const paidFallbackForCard = (data.grandTotal || 0) + (data.taxAmount || 0) - sumDeductionAmounts(edit.deductions || []) + (edit.bonusPay || 0) + (isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0);
+
               const driverAppUser = appUsers.find((au) => au && (au.user_id === data.driver.id || au.id === data.driver.id));
               const eTransEmail = driverAppUser?.ETrans_Email || data.driver?.ETrans_Email || null;
               return (
@@ -2259,12 +2276,12 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                             <tr className="text-label">
                               <td className="text-left pr-2">Gross:</td>
                               <td className="text-right pr-0.5">$</td>
-                              <td className="text-right font-semibold" style={{ width: '60px' }}>{formatPayrollAmount(data.grandTotal || 0)}</td>
+                              <td className="text-right font-semibold" style={{ width: '88px' }}>{formatPayrollAmount(data.grandTotal || 0)}</td>
                             </tr>
                             <tr className="text-label">
                               <td className="text-left pr-2">Tax:</td>
                               <td className="text-right pr-0.5">$</td>
-                              <td className="text-right font-semibold" style={{ width: '60px' }}>{formatPayrollAmount(data.taxAmount || 0)}</td>
+                              <td className="text-right font-semibold" style={{ width: '88px' }}>{formatPayrollAmount(data.taxAmount || 0)}</td>
                             </tr>
                             {(() => {const dedTotal = sumDeductionAmounts(edit.deductions || []);const isNegDed = dedTotal < 0;const dedLabel = dedTotal < 0 ? "Add On's:" : "Deductions:";return (
                                     <tr style={{ color: isNegDed ? '#16a34a' : '#ef4444' }}>
@@ -2277,7 +2294,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                         }
                               </td>
                               <td className="text-right pr-0.5">{isNegDed ? '+$' : '-$'}</td>
-                              <td className="text-right font-semibold" style={{ width: '60px' }}>{formatPayrollAmount(Math.abs(dedTotal))}</td>
+                              <td className="text-right font-semibold" style={{ width: '88px' }}>{formatPayrollAmount(Math.abs(dedTotal))}</td>
                             </tr>);
                                 })()}
                             <tr style={{ color: '#16a34a' }}>
@@ -2290,13 +2307,13 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                     }
                               </td>
                               <td className="text-right pr-0.5">+$</td>
-                              <td className="text-right font-semibold" style={{ width: '60px' }}>{formatPayrollAmount(edit.bonusPay || 0)}</td>
+                              <td className="text-right font-semibold" style={{ width: '88px' }}>{formatPayrollAmount(edit.bonusPay || 0)}</td>
                             </tr>
                             {isAdmin && isPeriodEndOfMonth && (isAppOwner(currentUser) || (edit.appFeePercent || 0) > 0) &&
                                 <tr className="text-label" data-app-fee-row="true">
                                 <td className="text-left pr-2">App Fee %:</td>
                                 <td className="text-right pr-0.5">+$</td>
-                                <td className="text-right font-semibold" style={{ width: '60px' }}>{formatPayrollAmount(edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0))}</td>
+                                <td className="text-right font-semibold" style={{ width: '88px' }}>{formatPayrollAmount(edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0))}</td>
                               </tr>
                                 }
                             <tr style={{ borderTop: '1px solid var(--border-slate-300)' }}>
@@ -2305,13 +2322,13 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                             <tr className="text-lg font-bold text-emerald-600" data-period-net-row="true">
                               <td className="text-left pr-2">Net:</td>
                               <td className="text-right pr-0.5">$</td>
-                              <td className="text-right" style={{ width: '60px' }}>{formatPayrollAmount(getPeriodNetAmount({ grandTotal: data.grandTotal || 0, taxAmount: data.taxAmount || 0, deductions: edit.deductions || [], bonusPay: edit.bonusPay || 0, appFeeAmount: isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0 }))}</td>
+                              <td className="text-right" style={{ width: '88px' }}>{formatPayrollAmount(getPeriodNetAmount({ grandTotal: data.grandTotal || 0, taxAmount: data.taxAmount || 0, deductions: edit.deductions || [], bonusPay: edit.bonusPay || 0, appFeeAmount: isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0 }))}</td>
                             </tr>
-                            {canFinalize && (isAdmin || (selectedDriverId === currentUser?.id && driverHasConfirmed)) &&
-                                <tr className="text-label">
+                            {canEditPaid &&
+                                <tr className="text-label" data-period-paid-row="true">
                               <td className="text-left pr-2">Paid:</td>
                               <td className="text-right">$</td>
-                              <td className="pr-1">
+                              <td className="pr-0" style={{ width: '88px' }}>
                                 {isAdmin || isDriver && selectedDriverId === currentUser?.id ?
                                     (() => {
                                       // PAID FIELD (owner Nov 29 2026): comma-grouped when the box
@@ -2322,7 +2339,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                       const paidValue = parsePaidAmount(paidRaw, paidFallback);
                                       const paidIsFocused = paidFocusedKey === driverKey;
                                       return (
-                                        <div className="flex items-center justify-end gap-1">
+                                        <div className="w-full">
                                           <Input
                                             type="text"
                                             inputMode="numeric"
@@ -2341,21 +2358,11 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                               setPaidFocusedKey((prev) => (prev === driverKey ? null : prev));
                                               await persistPaidAmount(driverKey, parsePaidAmount(e.target.value, paidFallback));
                                             }}
-                                            className="flex rounded-md border px-1 py-1 text-base shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-md h-7 min-h-0 text-right font-semibold w-[78px]" />
-                                          <button
-                                            type="button"
-                                            onClick={() => setAddPaidTarget({ driverKey, driverName: data.driver?.full_name || data.driver?.user_name || 'this driver', fallback: paidFallback })}
-                                            title="Add an amount to what has already been paid"
-                                            aria-label="Add to paid amount"
-                                            className="h-5 w-5 shrink-0 rounded border flex items-center justify-center text-[13px] font-bold leading-none cursor-pointer hover:bg-slate-100"
-                                            style={{ borderColor: 'var(--border-slate-300)' }}>
-
-                                            +
-                                          </button>
+                                            className="flex rounded-md border px-1 py-1 text-base shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-md h-7 min-h-0 w-full text-right font-semibold" />
                                         </div>
                                       );
                                     })() :
-                                    <div className="h-7 min-h-0 w-[60px] flex items-center justify-end text-right font-semibold">
+                                    <div className="h-7 min-h-0 w-full flex items-center justify-end text-right font-semibold">
                                     {formatPayrollAmount(parsePaidAmount(
                                         edit.paidAmount,
                                         (data.grandTotal || 0) + (data.taxAmount || 0) - sumDeductionAmounts(edit.deductions || []) + (edit.bonusPay || 0) + (isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0)
@@ -2387,7 +2394,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                 <tr data-paid-variance="true" style={{ color: variance > 0 ? '#b45309' : '#b91c1c' }}>
                                   <td className="text-left pr-2">{variance > 0 ? 'Paid over Net:' : 'Underpaid:'}</td>
                                   <td className="text-right pr-0.5">{variance > 0 ? '+$' : '-$'}</td>
-                                  <td className="text-right font-semibold" style={{ width: '60px' }}>{formatPayrollAmount(Math.abs(variance))}</td>
+                                  <td className="text-right font-semibold" style={{ width: '88px' }}>{formatPayrollAmount(Math.abs(variance))}</td>
                                 </tr>
                               );
                             })()}
@@ -2395,7 +2402,19 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                         </table>
                       </div>
 
-                      <ColumnDivider targetSelector='[data-period-net-row="true"]' />
+                      <ColumnDivider targetSelector='[data-period-net-row="true"]' anchorSelector='[data-period-paid-row="true"]'>
+                        {canEditPaid ?
+                          <button
+                            type="button"
+                            onClick={() => setAddPaidTarget({ driverKey, driverName: data.driver?.full_name || data.driver?.user_name || 'this driver', fallback: paidFallbackForCard })}
+                            title="Add an amount to what has already been paid"
+                            aria-label="Add to paid amount"
+                            className="h-5 w-5 shrink-0 rounded border bg-surface flex items-center justify-center text-[13px] font-bold leading-none cursor-pointer hover:bg-slate-100"
+                            style={{ borderColor: 'var(--border-slate-300)' }}>
+                            +
+                          </button> :
+                          null}
+                      </ColumnDivider>
 
                       <div className="flex flex-col">
                         <div className="font-bold text-center mb-1 pb-1 border-b" style={{ borderColor: 'var(--border-slate-300)' }}>YTD</div>
@@ -2403,26 +2422,26 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                           <tbody>
                             <tr className="text-label">
                               <td className="text-right pr-0.5">$</td>
-                              <td className="text-right font-semibold" style={{ width: '60px' }}>{formatPayrollAmount(ytdDataByDriver[data.driver.id]?.ytdNetPay ?? 0)}</td>
+                              <td className="text-right font-semibold" style={{ width: '88px' }}>{formatPayrollAmount(ytdDataByDriver[data.driver.id]?.ytdNetPay ?? 0)}</td>
                             </tr>
                             <tr className="text-label">
                               <td className="text-right pr-0.5">$</td>
-                              <td className="text-right font-semibold" style={{ width: '60px' }}>{formatPayrollAmount(ytdDataByDriver[data.driver.id]?.ytdTaxAmount ?? 0)}</td>
+                              <td className="text-right font-semibold" style={{ width: '88px' }}>{formatPayrollAmount(ytdDataByDriver[data.driver.id]?.ytdTaxAmount ?? 0)}</td>
                             </tr>
                             {(() => {const ytdDed = ytdDataByDriver[data.driver.id]?.ytdDeductionsAmount ?? 0;const isNegYtdDed = ytdDed < 0;return (
                                     <tr style={{ color: isNegYtdDed ? '#16a34a' : '#ef4444' }}>
                               <td className="text-right pr-0.5">{isNegYtdDed ? '+$' : '-$'}</td>
-                              <td className="text-right font-semibold" style={{ width: '60px' }}>{formatPayrollAmount(Math.abs(ytdDed))}</td>
+                              <td className="text-right font-semibold" style={{ width: '88px' }}>{formatPayrollAmount(Math.abs(ytdDed))}</td>
                             </tr>);
                                 })()}
                             <tr style={{ color: '#16a34a' }}>
                               <td className="text-right pr-0.5">+$</td>
-                              <td className="text-right font-semibold" style={{ width: '60px' }}>{formatPayrollAmount(ytdDataByDriver[data.driver.id]?.ytdBonusAmount ?? 0)}</td>
+                              <td className="text-right font-semibold" style={{ width: '88px' }}>{formatPayrollAmount(ytdDataByDriver[data.driver.id]?.ytdBonusAmount ?? 0)}</td>
                             </tr>
                             {isAdmin && isPeriodEndOfMonth && (isAppOwner(currentUser) || driverEdits[data.driver.id]?.appFeePercent > 0) &&
                                 <tr className="text-label" data-app-fee-ytd-row="true">
                                 <td className="text-right pr-0.5">+$</td>
-                                <td className="text-right font-semibold" style={{ width: '60px' }}>{formatPayrollAmount(ytdDataByDriver[data.driver.id]?.ytdAppFeeAmount ?? 0)}</td>
+                                <td className="text-right font-semibold" style={{ width: '88px' }}>{formatPayrollAmount(ytdDataByDriver[data.driver.id]?.ytdAppFeeAmount ?? 0)}</td>
                               </tr>
                                 }
                             <tr style={{ borderTop: '1px solid var(--border-slate-300)' }}>
@@ -2430,7 +2449,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                             </tr>
                             <tr className="text-lg font-bold text-emerald-600">
                               <td className="text-right pr-0.5">$</td>
-                              <td className="text-right" style={{ width: '60px' }}>{formatPayrollAmount(ytdDataByDriver[data.driver.id]?.ytdGrossPay ?? 0)}</td>
+                              <td className="text-right" style={{ width: '88px' }}>{formatPayrollAmount(ytdDataByDriver[data.driver.id]?.ytdGrossPay ?? 0)}</td>
                             </tr>
                           </tbody>
                         </table>
@@ -2477,8 +2496,8 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                 </button>
                               </td>
                               <td className="text-right pr-0.5">$</td>
-                              <td className="text-right font-semibold" style={{ width: '60px' }}>
-                                {monthlyAppFeeBaseTotal.toFixed(2)}
+                              <td className="text-right font-semibold" style={{ width: '84px' }}>
+                                {formatPayrollAmount(monthlyAppFeeBaseTotal)}
                               </td>
                             </tr>
                           </tbody>
@@ -2494,8 +2513,8 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                           <tbody>
                             <tr className="text-label">
                               <td className="text-right pr-0.5">$</td>
-                              <td className="text-right font-semibold" style={{ width: '60px' }}>
-                                {ytdAppFeeBaseTotal.toFixed(2)}
+                              <td className="text-right font-semibold" style={{ width: '84px' }}>
+                                {formatPayrollAmount(ytdAppFeeBaseTotal)}
                               </td>
                             </tr>
                           </tbody>
@@ -2529,11 +2548,11 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                     <div className="text-left">Total Fees:</div>
                     <div className="text-right pr-0.5">$</div>
                     <div className="text-right font-semibold">
-                      {monthlyAppFeeBaseTotal.toFixed(2)}
+                      {formatPayrollAmount(monthlyAppFeeBaseTotal)}
                     </div>
                     <div className="text-right pr-0.5">$</div>
                     <div className="text-right font-semibold">
-                      {ytdAppFeeBaseTotal.toFixed(2)}
+                      {formatPayrollAmount(ytdAppFeeBaseTotal)}
                     </div>
                   </div>
                 </div>
@@ -2565,19 +2584,19 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                       <div className="flex flex-col gap-1">
                         <span className="text-label">Deliveries</span>
                         <span className="rounded-md px-2 py-1 text-xs font-semibold text-body-2" style={{ background: 'var(--bg-slate-100)' }}>
-                          {driversWithDeliveries.reduce((sum, d) => sum + d.totalDeliveries, 0)} = ${driversWithDeliveries.reduce((sum, d) => sum + d.totalBasePay, 0).toFixed(2)}
+                          {driversWithDeliveries.reduce((sum, d) => sum + d.totalDeliveries, 0)} = ${formatPayrollAmount(driversWithDeliveries.reduce((sum, d) => sum + d.totalBasePay, 0))}
                         </span>
                       </div>
                       <div className="flex flex-col gap-1">
                         <span className="text-label">Extra KM</span>
                         <span className="rounded-md px-2 py-1 text-xs font-semibold text-body-2" style={{ background: 'var(--bg-slate-100)' }}>
-                          {driversWithDeliveries.reduce((sum, d) => sum + d.totalExtraKm, 0).toFixed(2)} = ${driversWithDeliveries.reduce((sum, d) => sum + d.totalExtraKmPay, 0).toFixed(2)}
+                          {formatPayrollAmount(driversWithDeliveries.reduce((sum, d) => sum + d.totalExtraKm, 0))} = ${driversWithDeliveries.reduce((sum, d) => sum + d.totalExtraKmPay, 0).toFixed(2)}
                         </span>
                       </div>
                       <div className="flex flex-col gap-1">
                         <span className="text-label">Oversized</span>
                         <span className="rounded-md px-2 py-1 text-xs font-semibold text-body-2" style={{ background: 'var(--bg-slate-100)' }}>
-                          {driversWithDeliveries.reduce((sum, d) => sum + d.oversizedCount, 0)} = ${driversWithDeliveries.reduce((sum, d) => sum + d.totalOversizedPay, 0).toFixed(2)}
+                          {driversWithDeliveries.reduce((sum, d) => sum + d.oversizedCount, 0)} = ${formatPayrollAmount(driversWithDeliveries.reduce((sum, d) => sum + d.totalOversizedPay, 0))}
                         </span>
                       </div>
                       <div className="col-span-2 col-start-1 flex items-center gap-4 text-sm">
@@ -2607,32 +2626,32 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                               <tr className="text-label">
                                 <td className="text-left pr-2">Gross:</td>
                                 <td className="text-right pr-0.5">$</td>
-                                <td className="text-right font-semibold" style={{ width: '60px' }}>{grandTotalAllDrivers.toFixed(2)}</td>
+                                <td className="text-right font-semibold" style={{ width: '84px' }}>{formatPayrollAmount(grandTotalAllDrivers)}</td>
                               </tr>
                               {grandTotalTax > 0 &&
                               <tr className="text-label">
                                   <td className="text-left pr-2">Tax:</td>
                                   <td className="text-right pr-0.5">$</td>
-                                  <td className="text-right font-semibold" style={{ width: '60px' }}>{grandTotalTax.toFixed(2)}</td>
+                                  <td className="text-right font-semibold" style={{ width: '84px' }}>{formatPayrollAmount(grandTotalTax)}</td>
                                 </tr>
                               }
                               {grandTotalDeductions !== 0 &&
                               <tr style={{ color: grandTotalDeductions < 0 ? '#16a34a' : '#ef4444' }}>
                                  <td className="text-left pr-2">{grandTotalDeductions < 0 ? "Add On's:" : "Deductions:"}</td>
                                  <td className="text-right pr-0.5">{grandTotalDeductions < 0 ? '+$' : '-$'}</td>
-                                 <td className="text-right font-semibold" style={{ width: '60px' }}>{Math.abs(grandTotalDeductions).toFixed(2)}</td>
+                                 <td className="text-right font-semibold" style={{ width: '84px' }}>{formatPayrollAmount(Math.abs(grandTotalDeductions))}</td>
                                </tr>
                               }
                               <tr style={{ color: '#16a34a' }}>
                                 <td className="text-left pr-2">Bonus:</td>
                                 <td className="text-right pr-0.5">+$</td>
-                                <td className="text-right font-semibold" style={{ width: '60px' }}>{grandTotalBonus.toFixed(2)}</td>
+                                <td className="text-right font-semibold" style={{ width: '84px' }}>{formatPayrollAmount(grandTotalBonus)}</td>
                               </tr>
                               {isPeriodEndOfMonth &&
                               <tr className="text-label">
                                   <td className="text-left pr-2">Extra App Fee Cut:</td>
                                   <td className="text-right pr-0.5">-$</td>
-                                  <td className="text-right font-semibold" style={{ width: '60px' }}>{grandTotalAppFee.toFixed(2)}</td>
+                                  <td className="text-right font-semibold" style={{ width: '84px' }}>{formatPayrollAmount(grandTotalAppFee)}</td>
                                 </tr>
                               }
                               <tr style={{ borderTop: '1px solid var(--border-slate-300)' }}>
@@ -2641,13 +2660,13 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                               <tr className="text-lg font-bold text-emerald-600">
                                 <td className="text-left pr-2">Net:</td>
                                 <td className="text-right pr-0.5">$</td>
-                                <td className="text-right" style={{ width: '60px' }}>{grandTotalNet.toFixed(2)}</td>
+                                <td className="text-right" style={{ width: '84px' }}>{formatPayrollAmount(grandTotalNet)}</td>
                               </tr>
                               {isAdmin &&
                               <tr className="text-label">
                                 <td className="text-left pr-2">Paid:</td>
                                 <td className="text-right pr-0.5">$</td>
-                                <td className="text-right text-md font-semibold" style={{ width: '60px' }}>{totalPeriodPaidAmount.toFixed(2)}</td>
+                                <td className="text-right text-md font-semibold" style={{ width: '84px' }}>{formatPayrollAmount(totalPeriodPaidAmount)}</td>
                               </tr>
                               }
                             </tbody>
@@ -2662,28 +2681,28 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                             <tbody>
                               <tr className="text-label">
                                 <td className="text-right pr-0.5">$</td>
-                                <td className="text-right font-semibold" style={{ width: '60px' }}>{ytdGrandTotalNet.toFixed(2)}</td>
+                                <td className="text-right font-semibold" style={{ width: '84px' }}>{formatPayrollAmount(ytdGrandTotalNet)}</td>
                               </tr>
                               {ytdGrandTotalTax > 0 &&
                               <tr className="text-label">
                                   <td className="text-right pr-0.5">$</td>
-                                  <td className="text-right font-semibold" style={{ width: '60px' }}>{ytdGrandTotalTax.toFixed(2)}</td>
+                                  <td className="text-right font-semibold" style={{ width: '84px' }}>{formatPayrollAmount(ytdGrandTotalTax)}</td>
                                 </tr>
                               }
                               {ytdGrandTotalDeductions !== 0 &&
                               <tr style={{ color: ytdGrandTotalDeductions < 0 ? '#16a34a' : '#ef4444' }}>
                                  <td className="text-right pr-0.5">{ytdGrandTotalDeductions < 0 ? '+$' : '-$'}</td>
-                                 <td className="text-right font-semibold" style={{ width: '60px' }}>{Math.abs(ytdGrandTotalDeductions).toFixed(2)}</td>
+                                 <td className="text-right font-semibold" style={{ width: '84px' }}>{formatPayrollAmount(Math.abs(ytdGrandTotalDeductions))}</td>
                                </tr>
                               }
                               <tr style={{ color: '#16a34a' }}>
                                 <td className="text-right pr-0.5">+$</td>
-                                <td className="text-right font-semibold" style={{ width: '60px' }}>{ytdGrandTotalBonus.toFixed(2)}</td>
+                                <td className="text-right font-semibold" style={{ width: '84px' }}>{formatPayrollAmount(ytdGrandTotalBonus)}</td>
                               </tr>
                               {isPeriodEndOfMonth &&
                               <tr className="text-label">
                                   <td className="text-right pr-0.5">-$</td>
-                                  <td className="text-right font-semibold" style={{ width: '60px' }}>{(calculateAppFeeAmount('extra-app-fee', extraAppFeePercent) + calculateAppFeeAmount('other-app-fee', otherAppFeePercent)).toFixed(2)}</td>
+                                  <td className="text-right font-semibold" style={{ width: '84px' }}>{formatPayrollAmount((calculateAppFeeAmount('extra-app-fee', extraAppFeePercent) + calculateAppFeeAmount('other-app-fee', otherAppFeePercent)))}</td>
                                 </tr>
                               }
                               <tr style={{ borderTop: '1px solid var(--border-slate-300)' }}>
@@ -2691,7 +2710,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                               </tr>
                               <tr className="text-lg font-bold text-emerald-600">
                                 <td className="text-right pr-0.5">$</td>
-                                <td className="text-right" style={{ width: '60px' }}>{ytdGrandTotalGross.toFixed(2)}</td>
+                                <td className="text-right" style={{ width: '84px' }}>{formatPayrollAmount(ytdGrandTotalGross)}</td>
                               </tr>
                             </tbody>
                           </table>
@@ -2729,9 +2748,9 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                     <div className="grid gap-1 text-label" style={{ gridTemplateColumns: '1fr 22px 60px 22px 60px' }}>
                       <div className="text-left">Gross:</div>
                       <div className="text-right pr-0.5">$</div>
-                      <div className="text-right font-semibold">{grandTotalAllDrivers.toFixed(2)}</div>
+                      <div className="text-right font-semibold">{formatPayrollAmount(grandTotalAllDrivers)}</div>
                       <div className="text-right pr-0.5">$</div>
-                      <div className="text-right font-semibold">{ytdGrandTotalGross.toFixed(2)}</div>
+                      <div className="text-right font-semibold">{formatPayrollAmount(ytdGrandTotalGross)}</div>
                     </div>
 
                     {/* Tax */}
@@ -2739,9 +2758,9 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                     <div className="grid gap-1 text-label" style={{ gridTemplateColumns: '1fr 22px 60px 22px 60px' }}>
                       <div className="text-left">Tax:</div>
                       <div className="text-right pr-0.5">$</div>
-                      <div className="text-right font-semibold">{grandTotalTax.toFixed(2)}</div>
+                      <div className="text-right font-semibold">{formatPayrollAmount(grandTotalTax)}</div>
                       <div className="text-right pr-0.5">$</div>
-                      <div className="text-right font-semibold">{ytdGrandTotalTax.toFixed(2)}</div>
+                      <div className="text-right font-semibold">{formatPayrollAmount(ytdGrandTotalTax)}</div>
                     </div>
                     }
 
@@ -2750,9 +2769,9 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                     <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 22px 60px 22px 60px', color: grandTotalDeductions < 0 ? '#16a34a' : '#ef4444' }}>
                       <div className="text-left">{grandTotalDeductions < 0 ? "Add On's:" : "Deductions:"}</div>
                       <div className="text-right pr-0.5">{grandTotalDeductions < 0 ? '+$' : '-$'}</div>
-                      <div className="text-right font-semibold">{Math.abs(grandTotalDeductions).toFixed(2)}</div>
+                      <div className="text-right font-semibold">{formatPayrollAmount(Math.abs(grandTotalDeductions))}</div>
                       <div className="text-right pr-0.5">{ytdGrandTotalDeductions < 0 ? '+$' : '-$'}</div>
-                      <div className="text-right font-semibold">{Math.abs(ytdGrandTotalDeductions).toFixed(2)}</div>
+                      <div className="text-right font-semibold">{formatPayrollAmount(Math.abs(ytdGrandTotalDeductions))}</div>
                     </div>
                     }
 
@@ -2760,9 +2779,9 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                     <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 22px 60px 22px 60px', color: '#16a34a' }}>
                       <div className="text-left">Bonus:</div>
                       <div className="text-right pr-0.5">+$</div>
-                      <div className="text-right font-semibold">{grandTotalBonus.toFixed(2)}</div>
+                      <div className="text-right font-semibold">{formatPayrollAmount(grandTotalBonus)}</div>
                       <div className="text-right pr-0.5">+$</div>
-                      <div className="text-right font-semibold">{ytdGrandTotalBonus.toFixed(2)}</div>
+                      <div className="text-right font-semibold">{formatPayrollAmount(ytdGrandTotalBonus)}</div>
                     </div>
 
                     {/* App Fee Cut (if end of month) */}
@@ -2770,9 +2789,9 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                     <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 22px 60px 22px 60px', color: 'var(--text-purple-700)' }}>
                       <div className="text-left">App Fee Cut:</div>
                       <div className="text-right pr-0.5">-$</div>
-                      <div className="text-right font-semibold">{grandTotalAppFee.toFixed(2)}</div>
+                      <div className="text-right font-semibold">{formatPayrollAmount(grandTotalAppFee)}</div>
                       <div className="text-right pr-0.5">-$</div>
-                      <div className="text-right font-semibold">{grandTotalAppFee.toFixed(2)}</div>
+                      <div className="text-right font-semibold">{formatPayrollAmount(grandTotalAppFee)}</div>
                     </div>
                     }
 
@@ -2780,9 +2799,9 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                     <div className="grid gap-1 pt-1 border-t font-bold border-surface" style={{ gridTemplateColumns: '1fr 22px 60px 22px 60px', color: '#10b981' }}>
                       <div className="text-left">Net:</div>
                       <div className="text-right pr-0.5">$</div>
-                      <div className="text-right">{grandTotalNet.toFixed(2)}</div>
+                      <div className="text-right">{formatPayrollAmount(grandTotalNet)}</div>
                       <div className="text-right pr-0.5">$</div>
-                      <div className="text-right">{ytdGrandTotalNet.toFixed(2)}</div>
+                      <div className="text-right">{formatPayrollAmount(ytdGrandTotalNet)}</div>
                     </div>
                   </div>
                 </div>

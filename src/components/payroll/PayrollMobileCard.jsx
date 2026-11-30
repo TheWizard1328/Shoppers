@@ -223,9 +223,9 @@ export default function PayrollMobileCard({
           <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 22px 60px 22px 60px' }}>
             <div className="text-left text-label">Gross:</div>
             <div className="text-right pr-0.5 text-label">$</div>
-            <div className="text-right font-semibold">{periodGross.toFixed(2)}</div>
+            <div className="text-right font-semibold">{formatPayrollAmount(periodGross)}</div>
             <div className="text-right pr-0.5 text-label" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>$</div>
-            <div className="text-right font-semibold">{(ytdDataByDriver[data.driver.id]?.ytdGrossPay || 0).toFixed(2)}</div>
+            <div className="text-right font-semibold">{formatPayrollAmount((ytdDataByDriver[data.driver.id]?.ytdGrossPay || 0))}</div>
           </div>
 
           {/* Tax (if any) */}
@@ -233,9 +233,9 @@ export default function PayrollMobileCard({
           <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 22px 60px 22px 60px' }}>
             <div className="text-left text-label">Tax:</div>
             <div className="text-right pr-0.5 text-label">$</div>
-            <div className="text-right font-semibold">{periodTax.toFixed(2)}</div>
+            <div className="text-right font-semibold">{formatPayrollAmount(periodTax)}</div>
             <div className="text-right pr-0.5 text-label" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>$</div>
-            <div className="text-right font-semibold">{(ytdDataByDriver[data.driver.id]?.ytdTaxAmount || 0).toFixed(2)}</div>
+            <div className="text-right font-semibold">{formatPayrollAmount((ytdDataByDriver[data.driver.id]?.ytdTaxAmount || 0))}</div>
           </div>
           }
 
@@ -257,9 +257,9 @@ export default function PayrollMobileCard({
                 }
               </div>
               <div className="text-right pr-0.5">{isNeg ? '+$' : '-$'}</div>
-              <div className="text-right font-semibold">{Math.abs(periodDeductions).toFixed(2)}</div>
+              <div className="text-right font-semibold">{formatPayrollAmount(Math.abs(periodDeductions))}</div>
               <div className="text-right pr-0.5" style={{ color: isYtdNeg ? '#16a34a' : '#ef4444', borderLeft: '1px solid var(--border-slate-300)' }}>{isYtdNeg ? '+$' : '-$'}</div>
-              <div className="text-right font-semibold" style={{ color: isYtdNeg ? '#16a34a' : '#ef4444' }}>{Math.abs(ytdDed).toFixed(2)}</div>
+              <div className="text-right font-semibold" style={{ color: isYtdNeg ? '#16a34a' : '#ef4444' }}>{formatPayrollAmount(Math.abs(ytdDed))}</div>
             </div>
             );
           })()
@@ -278,9 +278,9 @@ export default function PayrollMobileCard({
               }
               </div>
               <div className="text-right pr-0.5">+$</div>
-              <div className="text-right font-semibold">{(bonusAmount || 0).toFixed(2)}</div>
+              <div className="text-right font-semibold">{formatPayrollAmount((bonusAmount || 0))}</div>
               <div className="text-right pr-0.5" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>+$</div>
-              <div className="text-right font-semibold">{(ytdDataByDriver[data.driver.id]?.ytdBonusAmount || 0).toFixed(2)}</div>
+              <div className="text-right font-semibold">{formatPayrollAmount((ytdDataByDriver[data.driver.id]?.ytdBonusAmount || 0))}</div>
             </div>
           }
 
@@ -297,9 +297,9 @@ export default function PayrollMobileCard({
               }
               </div>
               <div className="text-right pr-0.5">+$</div>
-              <div className="text-right font-semibold">{(appFeeAmount || 0).toFixed(2)}</div>
+              <div className="text-right font-semibold">{formatPayrollAmount((appFeeAmount || 0))}</div>
               <div className="text-right pr-0.5" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>+$</div>
-              <div className="text-right font-semibold">{(ytdDataByDriver[data.driver.id]?.ytdAppFeeAmount || 0).toFixed(2)}</div>
+              <div className="text-right font-semibold">{formatPayrollAmount((ytdDataByDriver[data.driver.id]?.ytdAppFeeAmount || 0))}</div>
             </div>
           }
 
@@ -307,9 +307,9 @@ export default function PayrollMobileCard({
           <div className="grid gap-1 pt-1 border-t font-bold border-surface" style={{ gridTemplateColumns: '1fr 22px 60px 22px 60px', color: '#10b981' }}>
             <div className="text-left">Net:</div>
             <div className="text-right pr-0.5">$</div>
-            <div className="text-right">{periodNet.toFixed(2)}</div>
+            <div className="text-right">{formatPayrollAmount(periodNet)}</div>
             <div className="text-right pr-0.5" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>$</div>
-            <div className="text-right">{(ytdDataByDriver[data.driver.id]?.ytdNetPay || 0).toFixed(2)}</div>
+            <div className="text-right">{formatPayrollAmount((ytdDataByDriver[data.driver.id]?.ytdNetPay || 0))}</div>
           </div>
 
           {(isAdmin || (canFinalize && driverHasConfirmed && currentUser?.id === data.driver.id)) &&
@@ -353,7 +353,7 @@ export default function PayrollMobileCard({
                   </button>
                 </div>
               ) : (
-                paidAmountValue.toFixed(2)
+                formatPayrollAmount(paidAmountValue)
               )}
             </div>
           </div>
