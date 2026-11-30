@@ -39,6 +39,7 @@ import { dispatchStopCardActionCollapse } from '../utils/stopCardCollapseManager
 import { lockDeliveryFields, unlockDeliveryFields } from '../utils/completionLockout';
 import { START_ACTION_NAME } from './stopCardActionStatusHelpers';
 import { getCyclingMarkerDisplayInfo } from '../utils/deliveryTypeUtils';
+import { pickupFloorStart } from '../utils/returnDeliveryBuilder';
 
 export function useStopCardStartActions({
   // ── Route / context ──
@@ -151,6 +152,17 @@ export function useStopCardStartActions({
               }
             }
           }
+          // OWNER RULE (Nov 30 2026): a retry moved to another date sits right
+          // behind its own pickup — floor its start at the pickup window + 5 so
+          // the ETA ladder cannot drag it hours later (a blank start made the
+          // chain treat it as unanchored and it landed before another store's
+          // pickup instead).
+          let _retryFloorStart = null;
+          if (_isNewDate) {
+            const _pickupRow = (retryDateDeliveries || []).find((d) => d && !d.patient_id &&
+              String(d.stop_id || d.puid || '') === String(_retryPuid || '')) || null;
+            _retryFloorStart = pickupFloorStart(_pickupRow?.delivery_time_start);
+          }
           // Tracking numbers follow the DESTINATION day's route, not today's.
           const retryTrackingNumber = getNextTrackingNumberInGroup(
             delivery.tracking_number,
@@ -158,7 +170,15 @@ export function useStopCardStartActions({
             delivery.driver_id,
             _retryDay || _plannedRetryDay
           );
-          const newRetryDelivery = await createDeliveryLocal({ ...retryDraft, stop_id: generateUniqueSID(retryDateDeliveries), puid: _retryPuid, ampm_deliveries: delivery.ampm_deliveries, tracking_number: String(retryTrackingNumber), _skipPickupCreation: true });
+          const newRetryDelivery = await createDeliveryLocal({
+            ...retryDraft,
+            stop_id: generateUniqueSID(retryDateDeliveries),
+            puid: _retryPuid,
+            ampm_deliveries: delivery.ampm_deliveries,
+            tracking_number: String(retryTrackingNumber),
+            ...(_isNewDate ? { delivery_time_start: _retryFloorStart, delivery_time_eta: _retryFloorStart, delivery_time_end: null } : {}),
+            _skipPickupCreation: true
+          });
           const retryDeliveryId = newRetryDelivery?.id || newRetryDelivery?.data?.id || null;
           const highestStopOrder = retryDateDeliveries.reduce((max, item) => Math.max(max, Number(item?.stop_order || 0)), 0);
           if (retryDeliveryId) {

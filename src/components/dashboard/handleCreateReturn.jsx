@@ -15,6 +15,7 @@ import {
   buildMergedReturnNotes,
   getEdmontonDate,
 } from '@/components/utils/returnDeliveryBuilder';
+import { resolveRetryPickupStopId } from '@/components/common/stopCardActionHelpers';
 import { generateUniqueSID } from '@/components/dashboard/DashboardHelpers';
 import { sanitizeDeliveryPayload } from '@/components/utils/deliveryPayloadSanitizer';
 import { base44 } from '@/api/base44Client';
@@ -85,7 +86,14 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
     const routeDate = targetDate || getEdmDate();
 
     // ── Shared resolution: parent pickup for store/ampm context ──
-    const puid = originalDelivery.puid;
+    // OWNER RULE (Nov 30 2026): a return placed on ANOTHER date must link to a
+    // pickup that exists on THAT date (the failed delivery's pickup belongs to
+    // the failed day, which left the return unanchored and parked hours late).
+    let puid = originalDelivery.puid;
+    if (String(routeDate).slice(0, 10) !== String(originalDelivery.delivery_date || '').slice(0, 10)) {
+      const _dayPickup = resolveRetryPickupStopId({ delivery: originalDelivery, retryDate: routeDate, allDeliveries: deliveries });
+      if (_dayPickup) puid = _dayPickup;
+    }
     let finalStoreId = originalDelivery.store_id;
     let finalAmpm = originalDelivery.ampm_deliveries;
     if (puid) {
@@ -157,10 +165,15 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
     const driverAppUser = appUsers?.find((u) => u?.user_id === driverId || u?.id === driverId);
     const resolvedTravelMode = preferredTravelMode || driverAppUser?.preferred_travel_mode;
 
+    // OWNER RULE (Nov 30 2026): the return's time floor comes from its OWN
+    // pickup on the route date (start + 5), never from the failed delivery.
+    const _parentPickupForWindow = (deliveries || []).find((d) => d && !d.patient_id &&
+      String(d.stop_id || d.puid || '') === String(puid || '')) || null;
     const returnDeliveryData = buildReturnDeliveryData({
       originalDelivery, returnPatient, store, routeDate, routeDateDeliveries,
       finalStoreId, finalAmpm, currentUser, generateUniqueSID, nextTrackingNumber, patients,
-      preferredTravelMode: resolvedTravelMode
+      preferredTravelMode: resolvedTravelMode,
+      pickupWindowStart: _parentPickupForWindow?.delivery_time_start || store?.delivery_time_start || null
     });
 
     // STEP 1 — Create the return locally (IDB + UI, temp ID, no server write)

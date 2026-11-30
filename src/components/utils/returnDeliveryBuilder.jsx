@@ -28,7 +28,20 @@ export function resolveReturnKmOverride({ originalDelivery, patients, originalPa
   return null;
 }
 
-export function buildReturnDeliveryData({ originalDelivery, originalPatient, returnPatient, store, routeDate, routeDateDeliveries, finalStoreId, finalAmpm, currentUser, generateUniqueSID, nextTrackingNumber, patients, preferredTravelMode }) {
+// OWNER RULE (Nov 30 2026): a return stop is a store run, not an appointment —
+// it must not inherit the FAILED delivery's window (that parked it hours after
+// its own pickup). Its floor is 5 minutes after its pickup's window start, so
+// it lands right behind the pickup it belongs to.
+export function pickupFloorStart(pickupWindowStart, padMinutes = 5) {
+  const raw = String(pickupWindowStart || '').trim();
+  if (!raw) return null;
+  const [h, m] = raw.split(':').map(Number);
+  if (!Number.isFinite(h)) return null;
+  const total = h * 60 + (Number.isFinite(m) ? m : 0) + padMinutes;
+  return `${String(Math.floor(total / 60) % 24).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+export function buildReturnDeliveryData({ originalDelivery, originalPatient, returnPatient, store, routeDate, routeDateDeliveries, finalStoreId, finalAmpm, currentUser, generateUniqueSID, nextTrackingNumber, patients, preferredTravelMode, pickupWindowStart = null }) {
   const puid = originalDelivery?.puid || originalDelivery?.stop_id || null;
   const failedPatientName = resolveFailedPatientName({ originalDelivery, originalPatient, patients });
   const driverNotes = `From: ${originalDelivery?.delivery_date}\nFor: ${failedPatientName}\n(RTN)`;
@@ -42,8 +55,8 @@ export function buildReturnDeliveryData({ originalDelivery, originalPatient, ret
     driver_id: originalDelivery?.driver_id,
     driver_name: originalDelivery?.driver_name,
     delivery_date: routeDate,
-    delivery_time_start: originalDelivery?.delivery_time_start,
-    delivery_time_end: originalDelivery?.delivery_time_end,
+    delivery_time_start: pickupFloorStart(pickupWindowStart),
+    delivery_time_end: null,
     status: 'in_transit',
     delivery_notes: driverNotes,
     patient_name: returnPatient?.full_name,
