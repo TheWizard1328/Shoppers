@@ -414,6 +414,33 @@ export function appendDatedNote(existingNotes, token, dateStr) {
   return base ? `${base}\n${line}` : line;
 }
 
+// OWNER RULE (Nov 30 2026): a retry moved to another date must be linked to a
+// pickup (PUID) that actually exists on that NEW date — the original's pickup
+// belongs to the failed date. Preference: an ACTIVE (not finished) pickup for
+// the same store, else the FIRST finished one. Returns null when the date has
+// no usable pickup yet (the caller then ensures/creates one).
+export function resolveRetryPickupStopId({ delivery, retryDate, allDeliveries = [] }) {
+  if (!delivery || !retryDate) return null;
+  const dayOf = (v) => String(v || '').slice(0, 10);
+  if (dayOf(delivery.delivery_date) === dayOf(retryDate)) return null; // same date keeps the original link
+  const candidates = (allDeliveries || []).filter((d) =>
+    d && !d.patient_id && (d.stop_id || d.puid) && !d.is_cycling_marker &&
+    dayOf(d.delivery_date) === dayOf(retryDate) &&
+    String(d.store_id || '') === String(delivery.store_id || '') &&
+    !['failed', 'cancelled'].includes(String(d.status || ''))
+  );
+  if (!candidates.length) return null;
+  const byOrder = (a, b) => (Number(a.stop_order) || 9999) - (Number(b.stop_order) || 9999);
+  const sameDriver = candidates.filter((d) => String(d.driver_id || '') === String(delivery.driver_id || ''));
+  const pool = sameDriver.length ? sameDriver : candidates;
+  const active = pool
+    .filter((d) => !['completed', 'failed', 'cancelled'].includes(String(d.status || '')))
+    .sort(byOrder);
+  if (active.length) return active[0].stop_id || active[0].puid || null;
+  const finished = pool.filter((d) => String(d.status || '') === 'completed').sort(byOrder);
+  return finished.length ? (finished[0].stop_id || finished[0].puid || null) : null;
+}
+
 export function buildRetryDelivery(delivery, nextTrackingNumber, deliveryDate = delivery?.delivery_date, forcedDate = null) {
   const now = new Date();
   const localTodayDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -437,7 +464,10 @@ export function buildRetryDelivery(delivery, nextTrackingNumber, deliveryDate = 
     delivery_date: effectiveDeliveryDate,
     status: "in_transit",
     tracking_number: String(nextTrackingNumber),
-    ...(isFreshDate ? { delivery_time_start: nowPlus5Str, delivery_time_eta: nowPlus5Str } : {}),
+    // OWNER RULE (Nov 30 2026): a retry moved to another date gets NO start
+    // time (and no window), so the optimizer is free to slot it into the best
+    // order on that day instead of inheriting the failed stop's window.
+    ...(isFreshDate ? { delivery_time_start: null, delivery_time_eta: null, delivery_time_end: null } : {}),
     // OWNER RULE (Nov 29 2026): the redelivery note carries the ORIGINAL
     // failed date and keeps the current notes —
     // "[Redelivery] From Today" / "[Redelivery] From Nov 28, 26" then the notes.

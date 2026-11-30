@@ -27,7 +27,7 @@ import { fabControlEvents } from '../utils/fabControlEvents';
 import { parseLocalTimestamp } from '../utils/timeRoundingHelper';
 import { parseAnchorToMinutes } from '../utils/etaCascadeUtil';
 import { generateUniqueSID } from '../dashboard/DashboardHelpers';
-import { buildRetryDelivery, collapseExpandedStopCardsForDriver, getCurrentLocalTimeString, getDriverRouteDeliveries, getNextActiveDelivery, getNextTrackingNumberInGroup, incrementTrackingNumber, optimizeRouteAndApplyNextDelivery, refreshDriverRoute, reorderActiveRouteLocally, setAndCenterNextDelivery, syncDriverLocationToStop, waitForRouteTransitionSettle, withPausedDriverLocationPoller } from "./stopCardActionHelpers";
+import { buildRetryDelivery, resolveRetryPickupStopId, collapseExpandedStopCardsForDriver, getCurrentLocalTimeString, getDriverRouteDeliveries, getNextActiveDelivery, getNextTrackingNumberInGroup, incrementTrackingNumber, optimizeRouteAndApplyNextDelivery, refreshDriverRoute, reorderActiveRouteLocally, setAndCenterNextDelivery, syncDriverLocationToStop, waitForRouteTransitionSettle, withPausedDriverLocationPoller } from "./stopCardActionHelpers";
 import { runWithDeliveryActionLock } from '../utils/deliveryActionLock';
 import { pauseOfflineSync, resumeOfflineSync } from '../utils/offlineSync';
 import { pauseRealtimeSync, resumeRealtimeSync } from '../utils/realtimeSync';
@@ -108,7 +108,31 @@ export function useStopCardStartActions({
           const retryDraft = buildRetryDelivery(delivery, retryTrackingNumber, delivery.delivery_date, _retryTargetDate);
           const retryDate = retryDraft.delivery_date;
           const retryDateDeliveries = allDeliveries.filter((d) => d && d.driver_id === delivery.driver_id && d.delivery_date === retryDate);
-          const newRetryDelivery = await createDeliveryLocal({ ...retryDraft, stop_id: generateUniqueSID(retryDateDeliveries), puid: delivery.puid || delivery.stop_id || null, ampm_deliveries: delivery.ampm_deliveries, tracking_number: String(retryTrackingNumber), _skipPickupCreation: true });
+          // OWNER RULE (Nov 30 2026): when the retry moves to another date it
+          // must point at a pickup (PUID) that exists on THAT date — an active
+          // one if any are still open, else the first finished one. Nothing on
+          // the new date yet -> ensure the driver's pickup is created for it.
+          const _retryDay = String(retryDate || '').slice(0, 10);
+          const _isNewDate = _retryDay && _retryDay !== String(delivery.delivery_date || '').slice(0, 10);
+          let _retryPuid = delivery.puid || delivery.stop_id || null;
+          if (_isNewDate) {
+            _retryPuid = resolveRetryPickupStopId({ delivery, retryDate: _retryDay, allDeliveries });
+            if (!_retryPuid) {
+              try {
+                const _pickupRes = await base44.functions.invoke('ensurePickupForDelivery', {
+                  storeId: delivery.store_id,
+                  deliveryDate: _retryDay,
+                  driverId: delivery.driver_id,
+                  ...(delivery.ampm_deliveries ? { ampmDeliveries: delivery.ampm_deliveries } : {}),
+                  allowCreateIfMissing: true
+                });
+                _retryPuid = _pickupRes?.data?.pickup?.stop_id || _pickupRes?.data?.pickup?.puid || null;
+              } catch (_pickupErr) {
+                console.warn('⚠️ [Retry] pickup lookup failed for', _retryDay, _pickupErr?.message || _pickupErr);
+              }
+            }
+          }
+          const newRetryDelivery = await createDeliveryLocal({ ...retryDraft, stop_id: generateUniqueSID(retryDateDeliveries), puid: _retryPuid, ampm_deliveries: delivery.ampm_deliveries, tracking_number: String(retryTrackingNumber), _skipPickupCreation: true });
           const retryDeliveryId = newRetryDelivery?.id || newRetryDelivery?.data?.id || null;
           const highestStopOrder = retryDateDeliveries.reduce((max, item) => Math.max(max, Number(item?.stop_order || 0)), 0);
           if (retryDeliveryId) {
