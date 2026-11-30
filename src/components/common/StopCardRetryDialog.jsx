@@ -94,11 +94,11 @@ export default function StopCardRetryDialog({
                   </div>
                   }
                 </div>
-                {redeliveryCarriedNotes(delivery) &&
-                <div className="mt-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-1 text-xs text-body whitespace-pre-line break-words hidden">
-                  <span className="font-semibold">then the existing notes ([FAILED] lines stay on the failed stop):</span>{'\n'}{redeliveryCarriedNotes(delivery)}
-                </div>
-                }
+                
+
+
+
+                
                 
 
 
