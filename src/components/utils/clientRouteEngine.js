@@ -1086,7 +1086,9 @@ let _inheritedWindowCount = 0;
     const _glat = Number(_driverAppUser?.current_latitude);
     const _glng = Number(_driverAppUser?.current_longitude);
     const _gAt = Date.parse(_driverAppUser?.location_updated_at || '');
-    const _fresh = Number.isFinite(_gAt) && (Date.now() - _gAt) <= 10 * 60 * 1000;
+    // Zone-less local timestamps can parse slightly in the future: compare on
+    // absolute distance (owner report Nov 30 2026, sitting in the Hamptons lot).
+    const _fresh = Number.isFinite(_gAt) && Math.abs(Date.now() - _gAt) <= 10 * 60 * 1000;
     if (!latestFinishedCoords && !_anchorIsNewer && _dutyOk && _fresh
       && Number.isFinite(_glat) && Number.isFinite(_glng) && Math.abs(_glat) > 0.0001 && Math.abs(_glng) > 0.0001
       && deliveryDate === _todayStr) {

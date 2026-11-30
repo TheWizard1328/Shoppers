@@ -400,16 +400,45 @@ export const buildServerOptimizeRequest = async ({
   // home rule, so drawn geometry never jumps with a ping.
   let _liveArrivalOrigin = null;
   if (!origin && completed.length === 0 && deliveryDate === edmontonTodayStr()) {
-    const _dutyOk = ['on_duty', 'online'].includes(String(driverAppUser?.driver_status || '').toLowerCase());
-    const _glat = Number(driverAppUser?.current_latitude);
-    const _glng = Number(driverAppUser?.current_longitude);
-    const _gAt = Date.parse(driverAppUser?.location_updated_at || '');
-    const _fresh = Number.isFinite(_gAt) && (Date.now() - _gAt) <= 10 * 60 * 1000;
-    if (_dutyOk && _fresh && Number.isFinite(_glat) && Number.isFinite(_glng)
-      && Math.abs(_glat) > 0.0001 && Math.abs(_glng) > 0.0001) {
-      origin = { lat: _glat, lng: _glng };
-      _liveArrivalOrigin = { lat: _glat, lng: _glng };
-      console.warn(`[serverOptimizationMode] LIVE ARRIVAL ANCHOR: sequencing origin = live GPS (${_glat.toFixed(5)},${_glng.toFixed(5)}) instead of home`);
+    // OWNER REPORT (Nov 30 2026): "it's still optimizing Hamptons to 11:10, the
+    // exact time I would arrive leaving from home — yet I am sitting in the
+    // parking lot." The gate read current_latitude/location_updated_at off the
+    // LOCAL appUsers array, which is an IDB snapshot: it carried a home fix (or a
+    // stale one), so the live anchor never opened and origin fell back to home.
+    // A missing/stale fix now triggers ONE capped DB read of this driver's AppUser
+    // before giving up on the live anchor.
+    const _pickLive = (u) => {
+      const dutyOk = ['on_duty', 'online'].includes(String(u?.driver_status || '').toLowerCase());
+      const glat = Number(u?.current_latitude);
+      const glng = Number(u?.current_longitude);
+      const gAt = Date.parse(u?.location_updated_at || '');
+      // Timestamps are written as local time WITHOUT a zone, so a same-day fix can
+      // parse slightly in the future; compare on absolute distance.
+      const fresh = Number.isFinite(gAt) && Math.abs(Date.now() - gAt) <= 10 * 60 * 1000;
+      if (dutyOk && fresh && Number.isFinite(glat) && Number.isFinite(glng)
+        && Math.abs(glat) > 0.0001 && Math.abs(glng) > 0.0001) return { lat: glat, lng: glng };
+      return null;
+    };
+    let _live = _pickLive(driverAppUser);
+    if (!_live) {
+      try {
+        const { base44 } = await import('@/api/base44Client');
+        const dbRows = await Promise.race([
+          base44.entities.AppUser.filter({ user_id: driverId }).catch(() => []),
+          new Promise((res) => setTimeout(() => res([]), 6000)),
+        ]);
+        const freshRow = Array.isArray(dbRows) && dbRows.length > 0 ? dbRows[0] : null;
+        if (freshRow) {
+          driverAppUser = { ...driverAppUser, ...freshRow };
+          _live = _pickLive(driverAppUser);
+          if (_live) console.warn(`[serverOptimizationMode] LIVE ARRIVAL ANCHOR: live GPS resolved via DB fallback (local appUsers snapshot had no fresh fix)`);
+        }
+      } catch (_) { /* keep home */ }
+    }
+    if (_live) {
+      origin = { lat: _live.lat, lng: _live.lng };
+      _liveArrivalOrigin = { lat: _live.lat, lng: _live.lng };
+      console.warn(`[serverOptimizationMode] LIVE ARRIVAL ANCHOR: sequencing origin = live GPS (${_live.lat.toFixed(5)},${_live.lng.toFixed(5)}) instead of home`);
     }
   }
   if (!origin && home) origin = home;
