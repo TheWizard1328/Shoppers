@@ -6,7 +6,7 @@ import { smartRefreshManager } from '@/components/utils/smartRefreshManager';
 import { offlineDB } from '@/components/utils/offlineDatabase';
 import { performRouteOptimization } from '@/components/utils/routeOptimizationCoordinator';
 import { broadcastMutation } from '@/components/utils/realtimeSync';
-import { getNextTrackingNumberInGroup } from '@/components/common/stopCardActionHelpers';
+import { appendDatedNote, getNextTrackingNumberInGroup, stampNoteDate } from '@/components/common/stopCardActionHelpers';
 import {
   resolveReturnKmOverride,
   buildReturnDeliveryData,
@@ -123,6 +123,16 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       if (originalDelivery?.fridge_item === true && existingReturn?.fridge_item !== true) mergePatch.fridge_item = true;
       if (originalDelivery?.oversized === true && existingReturn?.oversized !== true) mergePatch.oversized = true;
       const updated = await updateDeliveryLocal(existingReturn.id, mergePatch, { skipSmartRefresh: true });
+      // OWNER RULE (Nov 29 2026): the delivery that was marked Return gets a
+      // dated note — "Returned: [Nov 29, 26]" — so the failed list knows it is
+      // handled and the driver sees it on the card.
+      {
+        const _retNote = appendDatedNote(originalDelivery?.delivery_notes, 'Returned:', `[${stampNoteDate()}]`);
+        if (_retNote !== String(originalDelivery?.delivery_notes || '').trim()) {
+          updateDeliveryLocal(originalDelivery.id, { delivery_notes: _retNote }, { skipSmartRefresh: true }).catch(() => null);
+          base44.entities.Delivery.update(originalDelivery.id, { delivery_notes: _retNote }).catch(() => null);
+        }
+      }
 
       invalidate('Delivery');
       window.dispatchEvent(new CustomEvent('deliveriesUpdated', { detail: { triggeredBy: 'return_merged', driverId: originalDelivery.driver_id, deliveryDate: existingReturn.delivery_date || routeDate } }));
@@ -313,6 +323,17 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
             Promise.allSettled(writeBatch.slice(i, i + CHUNK).map(({ id, data }) => base44.entities.Delivery.update(id, data).catch(() => {})));
           }
         });
+      }
+
+      // OWNER RULE (Nov 29 2026): the delivery that was marked Return carries a
+      // dated note — "Returned: [Nov 29, 26]" — so the failed-delivery list
+      // knows it is handled and the driver sees it on the card.
+      {
+        const _retNote = appendDatedNote(originalDelivery?.delivery_notes, 'Returned:', `[${stampNoteDate()}]`);
+        if (_retNote !== String(originalDelivery?.delivery_notes || '').trim()) {
+          updateDeliveryLocal(originalDelivery.id, { delivery_notes: _retNote }, { skipSmartRefresh: true }).catch(() => null);
+          base44.entities.Delivery.update(originalDelivery.id, { delivery_notes: _retNote }).catch(() => null);
+        }
       }
 
       // Ordered WS broadcast — affected IDs sent lowest → highest stop_order so

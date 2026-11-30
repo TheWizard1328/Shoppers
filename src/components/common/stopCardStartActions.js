@@ -14,6 +14,7 @@ import { useCallback } from "react";
 import { restartStatusForDelivery } from '@/components/utils/deliveryTypeUtils';
 import { clearPendingBreadcrumbsForDelivery, getPendingBreadcrumbsForDelivery } from './pendingBreadcrumbsStubs';
 import { toast } from "sonner";
+import { appendDatedNote, stampNoteDate } from './stopCardActionHelpers';
 import { base44 } from "@/api/base44Client";
 import { setDriverStatus } from "@/functions/setDriverStatus";
 import { reopenDutyOnRestart } from "@/components/utils/reopenDutyOnRestart";
@@ -124,6 +125,15 @@ export function useStopCardStartActions({
             // failed original is cleared to 0 (its amount is kept on
             // cod_retried_amount for audit) — otherwise the failed card keeps
             // advertising money to collect that the retry is already carrying.
+            // OWNER RULE (Nov 29 2026): clicking Retry also stamps the FAILED
+            // original's driver notes — "[RETRIED] [Nov 29, 26]" — so the
+            // failed-delivery list can tell retried apart from untouched.
+            const _retryNoteStamp = appendDatedNote(delivery.delivery_notes, '[RETRIED]', `[${stampNoteDate()}]`);
+            if (_retryNoteStamp !== String(delivery.delivery_notes || '').trim()) {
+              const _notePatch = { delivery_notes: _retryNoteStamp };
+              updateDeliveryLocal(delivery.id, _notePatch, { skipSmartRefresh: true }).catch(() => null);
+              base44.entities.Delivery.update(delivery.id, _notePatch).catch(() => null);
+            }
             const _retryStamp = {
               cod_retried_at: new Date().toISOString(),
               ...(retryDeliveryId ? { cod_retry_delivery_id: retryDeliveryId } : {}),

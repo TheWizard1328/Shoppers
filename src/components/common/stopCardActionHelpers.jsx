@@ -335,6 +335,22 @@ export function getNextTrackingNumberInGroup(trackingNumber, allDeliveries, driv
   return existingTRsInGroup.length > 0 ? Math.max(...existingTRsInGroup) + 1 : groupStart;
 }
 
+// Owner rule (Nov 29 2026): driver notes carry a short stamped date, e.g.
+// "Nov 29, 26". Used by [Redelivery], [RETRIED] and Returned: stamps.
+export function stampNoteDate(value = new Date()) {
+  const d = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(d.getTime())) return '';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' });
+}
+
+// Appends one dated token to an existing notes string, never twice.
+export function appendDatedNote(existingNotes, token, dateStr) {
+  const base = String(existingNotes || '').trim();
+  if (base.includes(token)) return base;
+  const line = `${token} ${dateStr}`.trim();
+  return base ? `${base}\n${line}` : line;
+}
+
 export function buildRetryDelivery(delivery, nextTrackingNumber, deliveryDate = delivery?.delivery_date) {
   const now = new Date();
   const localTodayDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -357,7 +373,10 @@ export function buildRetryDelivery(delivery, nextTrackingNumber, deliveryDate = 
     status: "in_transit",
     tracking_number: String(nextTrackingNumber),
     ...(isFreshDate ? { delivery_time_start: nowPlus5Str, delivery_time_eta: nowPlus5Str } : {}),
-    delivery_notes: "[Redelivery]",
+    // OWNER RULE (Nov 29 2026): the redelivery note carries its date —
+    // "[Redelivery] From Today" when the retry lands on today's route, else
+    // "[Redelivery] Nov 28, 26" with the date the retry is actually for.
+    delivery_notes: `[Redelivery] ${effectiveDeliveryDate === localTodayDate ? 'From Today' : stampNoteDate(`${effectiveDeliveryDate}T12:00:00`)}`,
     arrival_time: null,
     actual_delivery_time: null,
     isNextDelivery: false,

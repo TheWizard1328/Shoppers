@@ -545,6 +545,14 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
     if (st?.id && loc) storeToLoc.set(String(st.id), loc);
   });
   const byLoc = new Map();
+  // Every (card, gross/settled) pair the delivery pass credits, so the
+  // unlinked-arrival pass below never counts the same money twice.
+  const creditedKeys = new Set();
+  const markCredited = (locId, grossC, settledC) => {
+    if (!locId) return;
+    if (grossC > 0) creditedKeys.add(`${locId}|g|${grossC}`);
+    if (settledC > 0) creditedKeys.add(`${locId}|s|${settledC}`);
+  };
   const aggFor = (locId) => {
     if (!byLoc.has(locId)) byLoc.set(locId, { gross: 0, fees: 0, loan: 0, folder: 0, credits: 0, count: 0, lastAt: null });
     return byLoc.get(locId);
@@ -636,6 +644,7 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
           const settledC = Math.max(0, grossC - feeC - loanC - folderC);
           agg.gross += grossC; agg.fees += feeC; agg.loan += loanC; agg.folder += folderC;
           agg.credits += settledC; agg.count += 1;
+          markCredited(locId, grossC, settledC);
           const refundOcc = String(d?.cod_refunded_at || '');
           if (refundOcc && String(agg.lastAt || '') < refundOcc) agg.lastAt = refundOcc;
         }
@@ -652,6 +661,7 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
         const settledC = Math.max(0, grossC - feeC - loanC - folderC);
         agg.gross += grossC; agg.fees += feeC; agg.loan += loanC; agg.folder += folderC;
         agg.credits += settledC; agg.count += 1;
+        markCredited(locId, grossC, settledC);
         const refundOcc = String(d?.cod_refunded_at || '');
         if (refundOcc && String(agg.lastAt || '') < refundOcc) agg.lastAt = refundOcc;
       }
@@ -671,6 +681,7 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
         const settledC = Number.isFinite(r?.settled_cents) ? Math.round(Number(r.settled_cents)) : Math.max(0, grossC - feeC - loanC - folderC);
         agg.gross += grossC; agg.fees += feeC; agg.loan += loanC; agg.folder += folderC;
         agg.credits += settledC; agg.count += 1;
+        markCredited(locId, grossC, settledC);
         const occ = String(r?.occurred_at || '');
         if (occ && String(agg.lastAt || '') < occ) agg.lastAt = occ;
       }
@@ -722,6 +733,7 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
       agg.gross += grossC; agg.fees += feeC; agg.loan += loanC; agg.folder += folderC;
       agg.credits += settledC;
       agg.count += 1;
+      markCredited(locId, grossC, settledC);
     }
     const doneAt = String(d.actual_delivery_time || '');
     if (doneAt && String(agg.lastAt || '') < doneAt) agg.lastAt = doneAt;
@@ -798,6 +810,52 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
       if (at && String(aggR.lastAt || '') < at) aggR.lastAt = at;
     }
   } catch { /* page still renders without the refund credit */ }
+
+  // UNLINKED CARD ARRIVALS (owner report Nov 29 2026: the Bonnie Doon card was
+  // short by exactly the first Card Transfer, a $59.42 ring for a patient from
+  // a store with no Square card). A card sale whose ledger row never got a
+  // delivery link is invisible to the delivery-credit pass above, so the money
+  // sat in Card Transfers (since true-up) and never reached a card balance.
+  // Credit each store_topup arrival that no delivery credit already accounts
+  // for, onto the card it actually landed on.
+  try {
+    const tuIso = cfg?.trued_up_at || null;
+    if (tuIso) {
+      let transferRows = [];
+      const cachedT = await freshLedgerWindows(cfg, userId);
+      if (cachedT && cachedT.transfers_since === tuIso && cachedT.fetched?.transfers) {
+        transferRows = cachedT.transfers || [];
+      } else {
+        for (let page = 0; page < 20; page++) {
+          const list = await base44.entities.SquareLedgerEntry.filter(
+            { entry_kind: 'store_topup', occurred_at: { $gte: tuIso } },
+            'created_date', 500, page * 500
+          ).catch(() => []);
+          transferRows.push(...(list || []));
+          if ((list || []).length < 500) break;
+        }
+        transferRows = dedupeBySquareId(transferRows);
+        writeLedgerCache({ trued_up_at: tuIso, transfers_since: tuIso, transfers: transferRows }, userId);
+      }
+      for (const r of transferRows) {
+        const locId = String(r?.location_id || '');
+        if (!locId) continue;
+        const settledC = Math.round(Number(r?.settled_cents ?? r?.amount_cents ?? 0));
+        if (!(settledC > 0)) continue;
+        const feeC = Math.round(Number(r?.fee_cents || 0));
+        const loanC = Math.round(Number(r?.loan_cents || 0));
+        const folderC = Math.round(Number(r?.folder_cents || 0));
+        const grossC = settledC + feeC + loanC + folderC;
+        if (creditedKeys.has(`${locId}|g|${grossC}`) || creditedKeys.has(`${locId}|s|${settledC}`)) continue;
+        const agg = aggFor(locId);
+        agg.gross += grossC; agg.fees += feeC; agg.loan += loanC; agg.folder += folderC;
+        agg.credits += settledC; agg.count += 1;
+        const occ = String(r?.occurred_at || '');
+        if (occ && String(agg.lastAt || '') < occ) agg.lastAt = occ;
+        markCredited(locId, grossC, settledC);
+      }
+    }
+  } catch { /* the transfers panel still shows these arrivals */ }
 
   for (const agg of byLoc.values()) {
     // Accumulators are integer cents — divide once at the boundary.
