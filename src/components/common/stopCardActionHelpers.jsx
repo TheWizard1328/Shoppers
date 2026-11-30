@@ -383,8 +383,16 @@ export function redeliveryNoteText(delivery, retryDateKey) {
 
 export function retriedStampText(retryDateKey) {
   const key = String(retryDateKey || '').slice(0, 10);
-  const label = !key || key === localDateKey() ? 'Today' : stampNoteDate(`${key}T12:00:00`);
-  return `[Retried] From ${label}`;
+  const today = localDateKey();
+  const tomorrowDate = new Date();
+  tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+  const tomorrow = localDateKey(tomorrowDate);
+  // OWNER RULE (Nov 30 2026): the failed stop's stamp reads
+  // "[Retried] Later Today", "[Retried] Tomorrow" or "[Retried] Dec 2, 26".
+  const label = !key || key === today
+    ? 'Later Today'
+    : key === tomorrow ? 'Tomorrow' : stampNoteDate(`${key}T12:00:00`);
+  return `[Retried] ${label}`;
 }
 
 // Appends one dated token to an existing notes string, never twice.
