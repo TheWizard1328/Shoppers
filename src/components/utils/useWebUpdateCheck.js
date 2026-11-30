@@ -286,7 +286,28 @@ export function useWebUpdateCheck() {
       // auto-update reloaded the app on it. No backend or repo comparison runs
       // on a preview surface any more.
       if (isPreviewSurface()) {
-        setHasUpdate(false);
+        // OWNER REPORT (Nov 30 2026): "none of my devices received the in-app
+        // message bubble saying that there's an update available for this
+        // version 004." w3 dropped the repo comparison to stop the phantom
+        // balloon, but the preview auth gate 401s the bundle's own
+        // /version.json, so that removed EVERY preview balloon with it. The
+        // safe signal is the repo count with the workflow's own commit
+        // accounted for: build-apk.yml pushes exactly one chore commit after
+        // each successful build (publish apk-release.json + reset the web
+        // digit), so GitHub HEAD normally sits ONE ahead of the count baked
+        // into this bundle. A real new push is two or more ahead — that
+        // announces the update, and it cannot flap because the number only
+        // moves when a commit lands.
+        try {
+          const r = await base44.functions.invoke('getRepoPushCount', {});
+          const d = r?.data || r;
+          if (cancelled || !mountedRef.current) return;
+          const repoPush = Number(d?.pushCount);
+          const isNewer = repoPush > 0 && BUILT_PUSH_COUNT > 0 && repoPush > BUILT_PUSH_COUNT + 1;
+          setHasUpdate(isNewer);
+        } catch {
+          setHasUpdate(false);
+        }
         return;
       }
       try {
