@@ -3255,12 +3255,23 @@ async function _handleFutureRoute({ optimizableDeliveries, storeMap, patientMap,
   const _IN_HAND_STATUSES = ['en_route', 'in_transit'];
   const addedDeliveryIds = new Set();
   const blocks = [];
+  // OWNER RULE (Nov 30 2026, w7): inside a pickup block the order is always
+  // PICKUP -> in-hand stops (Return, then Retry) -> pending stops. An in-hand
+  // stop used to break out of its pickup block as a standalone block anchored at
+  // its own start, so a retry at 09:05 landed AFTER the whole Kingsway block
+  // (pickup 09:00 + 11 pending stops) and picked up an ETA of 10:00 — the
+  // pickup's window END. In-hand stops with a pickup on this route now stay in
+  // that block directly behind the pickup; only orphans stand alone.
   for (const pickup of normalizedPickups) {
+    const _blockDels = sortedDeliveries.filter((d) => d.puid === pickup.stop_id);
+    const _inHandDels = _blockDels
+      .filter((d) => _IN_HAND_STATUSES.includes(String(d.status || '').toLowerCase()))
+      .sort((a, b) => (Number(a.stop_order) || 99999) - (Number(b.stop_order) || 99999));
+    const _pendingDels = _blockDels.filter(
+      (d) => !_IN_HAND_STATUSES.includes(String(d.status || '').toLowerCase())
+    );
     const items = [{ delivery: pickup, isPickup: true }];
-    for (const del of sortedDeliveries.filter(
-      (d) => d.puid === pickup.stop_id
-        && !_IN_HAND_STATUSES.includes(String(d.status || '').toLowerCase())
-    )) {
+    for (const del of [..._inHandDels, ..._pendingDels]) {
       items.push({ delivery: del, isPickup: false });
       addedDeliveryIds.add(del.id);
     }
@@ -3270,6 +3281,23 @@ async function _handleFutureRoute({ optimizableDeliveries, storeMap, patientMap,
     if (addedDeliveryIds.has(del.id)) continue;
     blocks.push({ startMin: parseTimeToMinutes(del.delivery_time_start || '99:99'), items: [{ delivery: del, isPickup: false }] });
   }
+  // RETRY-TRACE (owner request Nov 30 2026): show the block composition the
+  // future fast path produced, so a retry/return landing in the wrong place is
+  // visible without guesswork.
+  if (/retry|return/i.test(String(source || ''))) {
+    try {
+      console.warn('[clientRouteEngine] fast-path blocks', {
+        source,
+        blocks: blocks.map((b) => b.items.map((it) => ({
+          trk: it.delivery?.tracking_number,
+          status: it.delivery?.status,
+          start: it.delivery?.delivery_time_start,
+          pickup: !!it.isPickup,
+        }))),
+      });
+    } catch (_) { /* logging must never throw */ }
+  }
+
   // OWNER SPEC (Oct 9 2026) — a start window means "deliverable ANY TIME
   // AFTER this time", never "deliver AS CLOSE TO THIS TIME AS POSSIBLE":
   //   (1) PAST/OPEN windows are not anchors. On today's pre-start route
