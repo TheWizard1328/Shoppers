@@ -1,6 +1,6 @@
 import { formatCurrency as formatCurrencyCAD, formatPayrollAmount as formatPayrollAmountShared } from '@/components/utils/currencyFormat';
 import { getDeliveryTypeFlags } from '@/components/utils/deliveryTypeUtils';
-import React, { useMemo, useState, useEffect, useRef, useCallback, forwardRef, useImperativeHandle } from 'react';
+import React, { useMemo, useState, useEffect, useLayoutEffect, useRef, useCallback, forwardRef, useImperativeHandle } from 'react';
 import { getAppSettingRows } from '@/components/utils/appSettingsCache';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -23,6 +23,7 @@ import { userHasRole, isAppOwner } from '../utils/userRoles';
 import { notifyDriverConfirmedPayroll, notifyAdminApprovedPayroll } from '../utils/deliveryMessaging';
 import { calculateYtdPayroll } from '../utils/payrollYtdCalculator';
 import PayrollMobileCard from './PayrollMobileCard';
+import AddToPaidDialog from './AddToPaidDialog';
 import LeftStatsAndNotes from './LeftStatsAndNotes';
 import { AppFeeAllDriversDialog } from './AppFeeDialogs';
 import { syncPayrollRecordsWithLiveData } from '../utils/payrollEntitySync';
@@ -100,6 +101,38 @@ const parsePaidAmount = (value, fallback = 0) => {
   return Number.isFinite(parsed) ? parsed : fallback;
 };
 
+/**
+ * ColumnDivider — the thin vertical rule between the Period and YTD columns.
+ * OWNER REQUEST (Nov 29 2026): the rule must stop at the bottom of the Net row
+ * instead of stretching down the taller YTD column. A flex child stretches to
+ * the tallest sibling, so measure from the top of the shared flex parent down
+ * to the Period Net row and pin that height on the divider.
+ */
+function ColumnDivider({ targetSelector }) {
+  const dividerRef = useRef(null);
+  useLayoutEffect(() => {
+    const el = dividerRef.current;
+    const parent = el?.parentElement;
+    if (!el || !parent) return;
+    const target = parent.querySelector(targetSelector);
+    if (!target) return;
+    const sync = () => {
+      const parentTop = parent.getBoundingClientRect().top;
+      const targetBottom = target.getBoundingClientRect().bottom;
+      el.style.height = `${Math.max(0, Math.round(targetBottom - parentTop))}px`;
+    };
+    sync();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(sync) : null;
+    if (observer) { observer.observe(parent); observer.observe(target); }
+    window.addEventListener('resize', sync);
+    return () => {
+      if (observer) observer.disconnect();
+      window.removeEventListener('resize', sync);
+    };
+  }, [targetSelector]);
+  return <div ref={dividerRef} style={{ width: '1px', background: 'var(--border-slate-300)', alignSelf: 'flex-start', flex: '0 0 1px' }} />;
+}
+
 const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   deliveries,
   drivers,
@@ -139,6 +172,10 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   const [adminMetricsFeeTotals, setAdminMetricsFeeTotals] = useState(null);
   const [activeInputField, setActiveInputField] = useState(null);
   const [paidDrafts, setPaidDrafts] = useState({});
+  // PAID FIELD UX (owner Nov 29 2026): comma-grouped display while the box is
+  // not focused, and a + button that opens AddToPaidDialog.
+  const [paidFocusedKey, setPaidFocusedKey] = useState(null);
+  const [addPaidTarget, setAddPaidTarget] = useState(null);
   // OWING-ONLY FILTER (owner request Nov 21 2026): show just the drivers who
   // still have money owing this period. Pure view filter over the same rows.
   const [owingOnly, setOwingOnly] = useState(false);
@@ -953,6 +990,22 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
     const cents = parseInt(cleaned, 10) || 0;
     return (cents / 100).toFixed(2);
   };
+
+  // ONE writer for the Paid box (owner Nov 29 2026): the input's onBlur and the
+  // + Add-to-Paid dialog both land here, so the draft, the edit overlay, the
+  // refresh pause and the server save stay identical on both paths.
+  const persistPaidAmount = async (key, nextPaidAmount) => {
+    const amount = Number(nextPaidAmount) || 0;
+    const formattedPaidAmount = amount.toFixed(2);
+    setPaidDrafts((prev) => ({ ...prev, [key]: formattedPaidAmount }));
+    setDriverEdits((prev) => ({
+      ...prev,
+      [key]: { ...prev[key], paidAmount: formattedPaidAmount }
+    }));
+    paidRefreshPauseRef.current[key] = false;
+    skipNextAutoSyncRef.current = true;
+    await savePayrollChanges(key, { paid_amount: amount });
+  };
   const roundPayrollData = (data) => {
     const rounded = { ...data };
     ['gross_pay', 'net_pay', 'total_deductions', 'bonus_pay', 'app_fee_amount', 'paid_amount', 'tax_amount', 'pay_rate_per_delivery', 'extra_km_rate', 'extra_km_limit', 'oversized_item_rate', 'total_extra_km'].forEach((f) => {if (rounded[f] != null) rounded[f] = Math.round(rounded[f] * 100) / 100;});
@@ -1642,6 +1695,23 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
         </DialogContent>
       </Dialog>
 
+      {/* Add to Paid dialog (owner Nov 29 2026): the small + beside the Paid box.
+          currentPaid is read at render time from the live draft so a value typed
+          into the box a moment earlier is already included in the total. */}
+      {addPaidTarget &&
+        <AddToPaidDialog
+          open={true}
+          onOpenChange={(open) => !open && setAddPaidTarget(null)}
+          driverName={addPaidTarget.driverName}
+          currentPaid={parsePaidAmount(getPaidDraftValue(addPaidTarget.driverKey, addPaidTarget.fallback), addPaidTarget.fallback)}
+          onConfirm={async (amountToAdd) => {
+            const base = parsePaidAmount(getPaidDraftValue(addPaidTarget.driverKey, addPaidTarget.fallback), addPaidTarget.fallback);
+            const next = Math.round((base + Number(amountToAdd || 0)) * 100) / 100;
+            await persistPaidAmount(addPaidTarget.driverKey, next);
+            toast.success(`Added $${formatPayrollAmount(amountToAdd)} — paid is now $${formatPayrollAmount(next)}`);
+          }} />
+      }
+
       {/* Deduction Manager Overlay Dialog */}
       {deductionOverlayDriverId && driverEdits[deductionOverlayDriverId] &&
         <Dialog open={true} onOpenChange={(open) => !open && setDeductionOverlayDriverId(null)}>
@@ -2232,7 +2302,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                             <tr style={{ borderTop: '1px solid var(--border-slate-300)' }}>
                               <td colSpan="3" className="pt-1"></td>
                             </tr>
-                            <tr className="text-lg font-bold text-emerald-600">
+                            <tr className="text-lg font-bold text-emerald-600" data-period-net-row="true">
                               <td className="text-left pr-2">Net:</td>
                               <td className="text-right pr-0.5">$</td>
                               <td className="text-right" style={{ width: '60px' }}>{formatPayrollAmount(getPeriodNetAmount({ grandTotal: data.grandTotal || 0, taxAmount: data.taxAmount || 0, deductions: edit.deductions || [], bonusPay: edit.bonusPay || 0, appFeeAmount: isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0 }))}</td>
@@ -2243,37 +2313,48 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                               <td className="text-right">$</td>
                               <td className="pr-1">
                                 {isAdmin || isDriver && selectedDriverId === currentUser?.id ?
-                                    <Input
-                                      type="text"
-                                      inputMode="numeric"
-                                      value={getPaidDraftValue(driverKey, parsePaidAmount(edit.paidAmount, (data.grandTotal || 0) + (data.taxAmount || 0) - sumDeductionAmounts(edit.deductions || []) + (edit.bonusPay || 0) + (isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0)))}
-                                      onFocus={(e) => {
-                                        paidRefreshPauseRef.current[driverKey] = true;
-                                        e.target.select();
-                                      }}
-                                      onChange={(e) => {
-                                        const formattedValue = formatCentsInput(e.target.value);
-                                        setPaidDrafts((prev) => ({ ...prev, [driverKey]: formattedValue }));
-                                        updateEdit({ paidAmount: formattedValue });
-                                      }}
-                                      onBlur={async (e) => {
-                                        const fallbackAmount = (data.grandTotal || 0) + (data.taxAmount || 0) - sumDeductionAmounts(edit.deductions || []) + (edit.bonusPay || 0) + (isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0);
-                                        const nextPaidAmount = parsePaidAmount(e.target.value, fallbackAmount);
-                                        const formattedPaidAmount = nextPaidAmount.toFixed(2);
-                                        setPaidDrafts((prev) => ({ ...prev, [driverKey]: formattedPaidAmount }));
-                                        setDriverEdits((prev) => ({
-                                          ...prev,
-                                          [driverKey]: { ...prev[driverKey], paidAmount: formattedPaidAmount }
-                                        }));
-                                        paidRefreshPauseRef.current[driverKey] = false;
-                                        skipNextAutoSyncRef.current = true;
-                                        await savePayrollChanges(driverKey, {
-                                          paid_amount: nextPaidAmount
-                                        });
-                                      }} className="flex rounded-md border px-1 py-1 text-base shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-md h-7 min-h-0 text-right font-semibold w-[80px]" /> :
+                                    (() => {
+                                      // PAID FIELD (owner Nov 29 2026): comma-grouped when the box
+                                      // is not focused, raw digits while it is, and a small + that
+                                      // opens AddToPaidDialog to add to what was already received.
+                                      const paidFallback = (data.grandTotal || 0) + (data.taxAmount || 0) - sumDeductionAmounts(edit.deductions || []) + (edit.bonusPay || 0) + (isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0);
+                                      const paidRaw = getPaidDraftValue(driverKey, parsePaidAmount(edit.paidAmount, paidFallback));
+                                      const paidValue = parsePaidAmount(paidRaw, paidFallback);
+                                      const paidIsFocused = paidFocusedKey === driverKey;
+                                      return (
+                                        <div className="flex items-center justify-end gap-1">
+                                          <Input
+                                            type="text"
+                                            inputMode="numeric"
+                                            value={paidIsFocused ? paidRaw : formatPayrollAmount(paidValue)}
+                                            onFocus={(e) => {
+                                              paidRefreshPauseRef.current[driverKey] = true;
+                                              setPaidFocusedKey(driverKey);
+                                              e.target.select();
+                                            }}
+                                            onChange={(e) => {
+                                              const formattedValue = formatCentsInput(e.target.value);
+                                              setPaidDrafts((prev) => ({ ...prev, [driverKey]: formattedValue }));
+                                              updateEdit({ paidAmount: formattedValue });
+                                            }}
+                                            onBlur={async (e) => {
+                                              setPaidFocusedKey((prev) => (prev === driverKey ? null : prev));
+                                              await persistPaidAmount(driverKey, parsePaidAmount(e.target.value, paidFallback));
+                                            }}
+                                            className="flex rounded-md border px-1 py-1 text-base shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-md h-7 min-h-0 text-right font-semibold w-[78px]" />
+                                          <button
+                                            type="button"
+                                            onClick={() => setAddPaidTarget({ driverKey, driverName: data.driver?.full_name || data.driver?.user_name || 'this driver', fallback: paidFallback })}
+                                            title="Add an amount to what has already been paid"
+                                            aria-label="Add to paid amount"
+                                            className="h-5 w-5 shrink-0 rounded border flex items-center justify-center text-[13px] font-bold leading-none cursor-pointer hover:bg-slate-100"
+                                            style={{ borderColor: 'var(--border-slate-300)' }}>
 
-
-
+                                            +
+                                          </button>
+                                        </div>
+                                      );
+                                    })() :
                                     <div className="h-7 min-h-0 w-[60px] flex items-center justify-end text-right font-semibold">
                                     {formatPayrollAmount(parsePaidAmount(
                                         edit.paidAmount,
@@ -2314,7 +2395,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                         </table>
                       </div>
 
-                      <div style={{ width: '1px', background: 'var(--border-slate-300)' }}></div>
+                      <ColumnDivider targetSelector='[data-period-net-row="true"]' />
 
                       <div className="flex flex-col">
                         <div className="font-bold text-center mb-1 pb-1 border-b" style={{ borderColor: 'var(--border-slate-300)' }}>YTD</div>

@@ -4,6 +4,8 @@ import { base44 } from '@/api/base44Client';
 import { useUser } from '../utils/UserContext';
 import { getPeriodNetAmount, sumDeductionAmounts } from './payrollSummaryCalculations';
 import { applyStillOwedToNotes } from './stillOwedNote';
+import { formatPayrollAmount } from '@/components/utils/currencyFormat';
+import AddToPaidDialog from './AddToPaidDialog';
 
 /**
  * Mobile-friendly payroll card for displaying driver payroll
@@ -44,6 +46,10 @@ export default function PayrollMobileCard({
   const [isSavingAdmin, setIsSavingAdmin] = useState(false);
   const [isSavingDriver, setIsSavingDriver] = useState(false);
   const [paidDraft, setPaidDraft] = useState('0.00');
+  // PAID FIELD UX (owner Nov 29 2026): comma-grouped when unfocused, raw while
+  // editing, and a small + that opens AddToPaidDialog for a top-up payment.
+  const [paidFocused, setPaidFocused] = useState(false);
+  const [showAddPaid, setShowAddPaid] = useState(false);
 
   const toLocalYMD = (d) => {
     const y = d.getFullYear();
@@ -312,27 +318,40 @@ export default function PayrollMobileCard({
             <div className="text-right pr-0.5">$</div>
             <div className="text-right font-semibold">
               {(isAdmin || currentUser?.id === data.driver.id) ? (
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={paidDraft}
-                  onChange={(e) => setPaidDraft(e.target.value.replace(/[^0-9.]/g, ''))}
-                  onBlur={async () => {
-                    const nextPaidAmount = Number.parseFloat(paidDraft || '0') || 0;
-                    const formatted = nextPaidAmount.toFixed(2);
-                    setPaidDraft(formatted);
-                    if (payrollRecordId && onPaidAmountSave) {
-                      await onPaidAmountSave(data.driver.id, nextPaidAmount);
-                      setPayrollRecord((prev) => prev ? { ...prev, paid_amount: nextPaidAmount } : prev);
-                      // Keep the local notes textarea in sync with the
-                      // "Still Owed" line the save just wrote server-side —
-                      // same util, same math, zero drift.
-                      const owedLocal = applyStillOwedToNotes(driverNotes, periodNet, nextPaidAmount);
-                      if (owedLocal.changed) setDriverNotes(owedLocal.notes);
-                    }
-                  }}
-                  className="h-7 w-full min-w-0 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-1 text-right font-semibold text-slate-900 dark:text-slate-100"
-                />
+                <div className="flex items-center justify-end gap-1">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={paidFocused ? paidDraft : formatPayrollAmount(Number.parseFloat(paidDraft || '0') || 0)}
+                    onFocus={(e) => { setPaidFocused(true); e.target.select(); }}
+                    onChange={(e) => setPaidDraft(e.target.value.replace(/[^0-9.]/g, ''))}
+                    onBlur={async () => {
+                      setPaidFocused(false);
+                      const nextPaidAmount = Number.parseFloat(paidDraft || '0') || 0;
+                      const formatted = nextPaidAmount.toFixed(2);
+                      setPaidDraft(formatted);
+                      if (payrollRecordId && onPaidAmountSave) {
+                        await onPaidAmountSave(data.driver.id, nextPaidAmount);
+                        setPayrollRecord((prev) => prev ? { ...prev, paid_amount: nextPaidAmount } : prev);
+                        // Keep the local notes textarea in sync with the
+                        // "Still Owed" line the save just wrote server-side —
+                        // same util, same math, zero drift.
+                        const owedLocal = applyStillOwedToNotes(driverNotes, periodNet, nextPaidAmount);
+                        if (owedLocal.changed) setDriverNotes(owedLocal.notes);
+                      }
+                    }}
+                    className="h-7 w-full min-w-0 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-1 text-right font-semibold text-slate-900 dark:text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAddPaid(true)}
+                    title="Add an amount to what has already been paid"
+                    aria-label="Add to paid amount"
+                    className="h-5 w-5 shrink-0 rounded border border-slate-300 dark:border-slate-600 flex items-center justify-center text-[13px] font-bold leading-none">
+
+                    +
+                  </button>
+                </div>
               ) : (
                 paidAmountValue.toFixed(2)
               )}
@@ -341,6 +360,23 @@ export default function PayrollMobileCard({
             <div></div>
           </div>
           }
+
+          {/* Add to Paid dialog (owner Nov 29 2026) */}
+          <AddToPaidDialog
+            open={showAddPaid}
+            onOpenChange={setShowAddPaid}
+            driverName={data.driver?.full_name || data.driver?.user_name || 'this driver'}
+            currentPaid={Number.parseFloat(paidDraft || '0') || 0}
+            onConfirm={async (amountToAdd) => {
+              const next = Math.round(((Number.parseFloat(paidDraft || '0') || 0) + Number(amountToAdd || 0)) * 100) / 100;
+              setPaidDraft(next.toFixed(2));
+              if (payrollRecordId && onPaidAmountSave) {
+                await onPaidAmountSave(data.driver.id, next);
+                setPayrollRecord((prev) => prev ? { ...prev, paid_amount: next } : prev);
+                const owedLocal = applyStillOwedToNotes(driverNotes, periodNet, next);
+                if (owedLocal.changed) setDriverNotes(owedLocal.notes);
+              }
+            }} />
 
           {/* Inline Notes (hidden from exports) */}
           <div data-notes-section="true" className="mt-3 space-y-3">
