@@ -129,7 +129,9 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       // dated note — "Returned: [Nov 29, 26]" — so the failed list knows it is
       // handled and the driver sees it on the card.
       {
-        const _retNote = appendDatedNote(originalDelivery?.delivery_notes, '[Returned]', `[${stampNoteLabel()}]`);
+        // OWNER RULE (Nov 30 2026): the stamp names the day the RETURN was
+        // placed (Today / Tomorrow's date), matching the confirm dialog.
+        const _retNote = appendDatedNote(originalDelivery?.delivery_notes, '[Returned]', `[${stampNoteLabel(new Date(`${String(routeDate).slice(0, 10)}T12:00:00`))}]`);
         if (_retNote !== String(originalDelivery?.delivery_notes || '').trim()) {
           updateDeliveryLocal(originalDelivery.id, { delivery_notes: _retNote }, { skipSmartRefresh: true }).catch(() => null);
           base44.entities.Delivery.update(originalDelivery.id, { delivery_notes: _retNote }).catch(() => null);
@@ -331,7 +333,9 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       // dated note — "Returned: [Nov 29, 26]" — so the failed-delivery list
       // knows it is handled and the driver sees it on the card.
       {
-        const _retNote = appendDatedNote(originalDelivery?.delivery_notes, '[Returned]', `[${stampNoteLabel()}]`);
+        // OWNER RULE (Nov 30 2026): the stamp names the day the RETURN was
+        // placed (Today / Tomorrow's date), matching the confirm dialog.
+        const _retNote = appendDatedNote(originalDelivery?.delivery_notes, '[Returned]', `[${stampNoteLabel(new Date(`${String(routeDate).slice(0, 10)}T12:00:00`))}]`);
         if (_retNote !== String(originalDelivery?.delivery_notes || '').trim()) {
           updateDeliveryLocal(originalDelivery.id, { delivery_notes: _retNote }, { skipSmartRefresh: true }).catch(() => null);
           base44.entities.Delivery.update(originalDelivery.id, { delivery_notes: _retNote }).catch(() => null);
