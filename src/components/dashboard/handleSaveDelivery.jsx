@@ -257,14 +257,16 @@ export async function handleSaveDelivery(deliveryData, ctx) {
           // Owner request (Nov 9 2026): Update must resequence TR#s for the same
           // Store + Date + Driver by distance from store.
           try {
-            const { resequenceTrackingNumbersForScope } = await import('@/components/utils/recalculateTrackingNumbersLocal');
-            await resequenceTrackingNumbersForScope({
+            const { resequencePendingTrackingNumbers } = await import('@/components/utils/recalculateTrackingNumbersLocal');
+            await resequencePendingTrackingNumbers({
               deliveryDate: deliveryData.delivery_date || editingDelivery.delivery_date,
               driverId: deliveryData.driver_id || editingDelivery.driver_id,
+              user: currentUser,
               stores,
               patients,
               updateDeliveriesLocally,
               updateDeliveryLocal,
+              fallbackDeliveries: deliveries,
             });
           } catch (_) { /* TR resequence is best-effort */ }
 

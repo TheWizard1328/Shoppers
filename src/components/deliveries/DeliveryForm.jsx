@@ -1573,11 +1573,10 @@ export default function DeliveryForm({
   // dates; an ADMIN resequences every driver on that date.
   const runResequencePolicy = useCallback(async ({ prevDeliveryDate = '', prevDriverId = '', deliveryDate, driverId } = {}) => {
     try {
-      const { resequenceAfterSave } = await import('@/components/utils/recalculateTrackingNumbersLocal');
-      const roles = Array.isArray(currentUser?.app_roles) ? currentUser.app_roles : [];
-      const isAdmin = roles.includes('admin') || currentUser?.role === 'admin';
-      await resequenceAfterSave({
-        isAdmin,
+      const { resequencePendingTrackingNumbers } = await import('@/components/utils/recalculateTrackingNumbersLocal');
+      await resequencePendingTrackingNumbers({
+        user: currentUser,
+        storeIds: currentUser?.store_ids,
         deliveryDate: deliveryDate || formData.delivery_date,
         driverId: driverId || formData.driver_id,
         prevDeliveryDate,
@@ -1585,7 +1584,6 @@ export default function DeliveryForm({
         stores,
         patients,
         updateDeliveryLocal,
-        companyId: formData.company_id || currentUser?.company_id || null,
         fallbackDeliveries: [...(allDeliveries || []), ...(stagedDeliveries || [])],
       });
     } catch (_) { /* best effort */ }

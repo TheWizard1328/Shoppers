@@ -178,13 +178,27 @@ export function recalculateTrackingNumbersLocal({ deliveries, stores, patients }
           if (so !== 0) return so;
         }
 
-        // For remaining non-finished stops: sort by distance from store (closest first)
-        if (!aFinished && !bFinished && hasStoreCoords) {
-          const coordsA = resolveDeliveryCoords(a, patientMap);
-          const coordsB = resolveDeliveryCoords(b, patientMap);
-          if (coordsA && coordsB) {
-            const distA = haversineKm(storeLat, storeLon, coordsA.lat, coordsA.lon);
-            const distB = haversineKm(storeLat, storeLon, coordsB.lat, coordsB.lon);
+        // For remaining non-finished stops: sort by distance from their ASSIGNED
+        // store first (owner rule Nov 30 2026) — the delivery's own store wins over
+        // the pickup's store, so a stop sitting on another store's pickup still
+        // measures from the store it is actually assigned to.
+        if (!aFinished && !bFinished) {
+          const _coordsFor = (d) => {
+            const own = storeMap.get(d.store_id);
+            const ownLat = own ? Number(own.latitude) : null;
+            const ownLon = own ? Number(own.longitude) : null;
+            const useOwn = Number.isFinite(ownLat) && Number.isFinite(ownLon);
+            const coords = resolveDeliveryCoords(d, patientMap);
+            if (!coords) return null;
+            if (useOwn) return { lat: coords.lat, lon: coords.lon, sLat: ownLat, sLon: ownLon };
+            if (hasStoreCoords) return { lat: coords.lat, lon: coords.lon, sLat: storeLat, sLon: storeLon };
+            return null;
+          };
+          const ca = _coordsFor(a);
+          const cb = _coordsFor(b);
+          if (ca && cb) {
+            const distA = haversineKm(ca.sLat, ca.sLon, ca.lat, ca.lon);
+            const distB = haversineKm(cb.sLat, cb.sLon, cb.lat, cb.lon);
             if (Math.abs(distA - distB) > 0.01) return distA - distB;
           }
         }
@@ -302,6 +316,54 @@ export async function resequenceTrackingNumbersForScope({
     const scope = (all || []).filter((d) => isPersistedDelivery(d)
       && normalizeDateKey(d.delivery_date) === dateKey
       && String(d.driver_id || '') === String(driverId || ''));
+    if (!scope.length) return [];
+    const updates = recalculateTrackingNumbersLocal({ deliveries: scope, stores, patients });
+    if (!updates.length) return [];
+    await applyTrackingNumberUpdates({ updates, allDeliveries: scope, updateDeliveriesLocally, updateDeliveryLocal });
+    return updates;
+  } catch (_) {
+    return [];
+  }
+}
+
+/**
+ * OWNER RULE (Nov 30 2026): pending TR resequencing scope follows the user's role.
+ *   admin      -> every pending stop on the date (all drivers, all stores)
+ *   dispatcher -> only the pending stops belonging to THEIR stores
+ *   driver     -> only their own pending stops
+ * Pending stops are ordered by distance from their assigned store first, then
+ * numbered inside each pickup block.
+ */
+export async function resequencePendingTrackingNumbers({
+  deliveryDate, driverId = '', user = null, storeIds = [],
+  stores, patients, updateDeliveriesLocally, updateDeliveryLocal,
+  fallbackDeliveries = [],
+}) {
+  const dateKey = normalizeDateKey(deliveryDate);
+  if (!dateKey) return [];
+  try {
+    const { offlineDB } = await import('./offlineDatabase');
+    let all = [];
+    try { all = await offlineDB.getAll(offlineDB.STORES.DELIVERIES); } catch (_) { all = []; }
+    all = mergeDeliveryPool(all, fallbackDeliveries);
+    let scope = (all || []).filter((d) => isPersistedDelivery(d)
+      && normalizeDateKey(d.delivery_date) === dateKey);
+    if (!scope.length) return [];
+    const roles = Array.isArray(user?.app_roles) ? user.app_roles : [];
+    const isAdmin = roles.includes('admin') || user?.role === 'admin';
+    const isDispatcher = roles.includes('dispatcher');
+    const userStores = (Array.isArray(storeIds) && storeIds.length
+      ? storeIds
+      : Array.isArray(user?.store_ids) ? user.store_ids : []).map(String).filter(Boolean);
+    if (isAdmin) {
+      // every driver and store on that date
+    } else if (isDispatcher) {
+      const mine = scope.filter((d) => userStores.includes(String(d.store_id || '')));
+      if (mine.length) scope = mine;
+    } else {
+      const uid = String(user?.id || '');
+      scope = scope.filter((d) => String(d.driver_id || '') === String(driverId || uid));
+    }
     if (!scope.length) return [];
     const updates = recalculateTrackingNumbersLocal({ deliveries: scope, stores, patients });
     if (!updates.length) return [];

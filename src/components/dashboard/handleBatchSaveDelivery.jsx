@@ -604,13 +604,14 @@ export const handleBatchSaveDelivery = async ({
   // Owner request (Nov 9 2026): Done must resequence every TR# for the same
   // Store + Date + Driver by distance from store, from the complete saved set.
   try {
-    const { resequenceTrackingNumbersForScope } = await import('@/components/utils/recalculateTrackingNumbersLocal');
+    const { resequencePendingTrackingNumbers } = await import('@/components/utils/recalculateTrackingNumbersLocal');
     // OWNER FIX (Nov 30 2026): Done only read the IDB pool, so the stops it had
     // just created were often not in it yet and nothing was renumbered. The
     // complete saved set from this batch is now handed in as the fallback pool.
-    const _trUpdates = await resequenceTrackingNumbersForScope({
+    const _trUpdates = await resequencePendingTrackingNumbers({
       deliveryDate: batchDeliveryDate,
       driverId: batchDriverId,
+      user: currentUser,
       stores,
       patients,
       updateDeliveriesLocally,
