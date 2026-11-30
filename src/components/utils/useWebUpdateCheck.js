@@ -81,7 +81,13 @@ const isPlatformServedHost = () => {
   try {
     const host = String(window?.location?.hostname || '').toLowerCase();
     if (!host) return false;
-    if (/^preview--/.test(host)) return false;
+    // OWNER BUG (Nov 30 2026): his tablet APK and PWA showed the update balloon
+    // and green arrow while his PHONE APK showed nothing. The phone lands on the
+    // preview SANDBOX host (preview-sandbox--<appId>.base44.app, see UserContext
+    // PREVIEW_HOST), which does not start with 'preview--' and therefore matched
+    // the platform-served pattern — the check was disabled there entirely. Every
+    // preview surface (preview-- and preview-sandbox--) must keep polling.
+    if (/^preview/.test(host)) return false;
     return /\.base44\.(app|com)$/.test(host);
   } catch (_) {
     return false;
