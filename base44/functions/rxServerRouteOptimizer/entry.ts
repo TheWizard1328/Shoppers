@@ -239,6 +239,96 @@ const enforceWindowBands = (stops: any[], nowMin: number) => {
   return keyed.sort((a, b) => a.b - b.b || a.i - b.i).map((x) => x.st);
 };
 
+// ── IDLE-WAIT FILL (owner report Nov 30 2026, CLIENT PARITY) ────────────────
+// "Two stops within walking distance of the Hamptons store are optimized to after
+// 2:00pm when they should be stops two and three, and my Callingwood pickup
+// (12:00-13:00) has an ETA of 3:26." The client engine has fillUnopenedWindowWait;
+// the server had only the band guard, so HERE's order stood whenever no band was
+// inverted. A single stop with a 13:30 floor parked at position 3 then made the
+// ladder idle ~2h15 and every later stop inherited it: the two 0.55km stops fell
+// to 14:56/15:03 and the 12:00-13:00 pickup to 15:26, missing its window.
+// Same rule as the client: a start time is a FLOOR, so rotate stops that are
+// serviceable before the not-yet-open stop in front of it, only as far as the
+// idle it removes and only while the windowed stop still lands inside its window.
+const OPEN_WAIT_MIN_SRV = 8;
+const fillUnopenedWindowWaitServer = (stops: any[], nowMin: number) => {
+  if (!Array.isArray(stops) || stops.length < 2 || !Number.isFinite(nowMin)) return stops;
+  const now = nowMin;
+  const startOf = (st: any) => { const m = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart); return Number.isFinite(m) ? (m as number) : null; };
+  const endOf = (st: any) => { const m = parseTimeToMinutes(st?.windowEnd ?? st?.windowEndRaw); return Number.isFinite(m) ? (m as number) : null; };
+  const idOf = (st: any) => String(st?.stopId || st?.id || '');
+  const svc = (st: any) => Math.round(Number(st?.extraTime || (st?.isPickup ? 15 : 5)));
+  const travel = (a: any, b: any) => (a && b && Number.isFinite(Number(a.lat)) && Number.isFinite(Number(b.lat)))
+    ? Math.ceil((crowFliesKm(Number(a.lat), Number(a.lng), Number(b.lat), Number(b.lng)) / 40) * 60 * 1.3) : 0;
+  const isPickupStop = (st: any) => st?.isPickup === true || !st?.patientId;
+  const pickupIdxOf = (st: any, order: any[]) => {
+    const pid = String(st?.puid || st?.stopId || '');
+    if (!pid) return -1;
+    for (let k = 0; k < order.length; k += 1) {
+      const c = order[k];
+      if (c && isPickupStop(c) && String(c.stopId || c.puid || '') === pid) return k;
+    }
+    return -1;
+  };
+  const servableBefore = (st: any, limitMin: number | null) => {
+    const s = startOf(st);
+    if (!Number.isFinite(s)) return true;
+    if (!Number.isFinite(limitMin)) return (s as number) <= now + 1;
+    return (s as number) <= (limitMin as number) + 1;
+  };
+  let order = stops.slice();
+  const arrivals = (o: any[]) => {
+    const out: number[] = [];
+    let t = now;
+    for (let i = 0; i < o.length; i += 1) {
+      t += i === 0 ? 0 : travel(o[i - 1], o[i]);
+      out[i] = t;
+      t += svc(o[i]);
+    }
+    return out;
+  };
+  let arr = arrivals(order);
+  let changed = false;
+  for (let i = 0; i < order.length - 1; i += 1) {
+    const ws = startOf(order[i]);
+    if (!Number.isFinite(ws) || (ws as number) <= now + 1) continue;
+    if (!((ws as number) - arr[i] >= OPEN_WAIT_MIN_SRV)) continue;
+    const we = endOf(order[i]);
+    let pos = i;
+    let moved = 0;
+    while (pos + 1 < order.length) {
+      const nxt = order[pos + 1];
+      if (!servableBefore(nxt, ws)) break;
+      if (!isPickupStop(nxt)) {
+        const st = String(nxt?.status || '').toLowerCase();
+        const inHand = ['en_route', 'in_transit'].includes(st);
+        if (!inHand) {
+          if (st !== 'pending') break;
+          const pIdx = pickupIdxOf(nxt, order);
+          if (!(pIdx >= 0 && pIdx < pos)) break;
+        }
+      }
+      const trial = order.slice();
+      const [self] = trial.splice(pos, 1);
+      trial.splice(pos + 1, 0, self);
+      const trialArr = arrivals(trial);
+      const landed = trialArr[pos + 1];
+      if (Number.isFinite(we) && landed > (we as number) - 2) break;
+      order = trial;
+      arr = trialArr;
+      pos += 1;
+      moved += 1;
+      changed = true;
+      if (landed >= (ws as number) - 5) break;
+    }
+    if (moved > 0) i = pos;
+  }
+  if (changed) {
+    console.log(`[rxServerRouteOptimizer] [StartFloor] idle-wait fill moved ${order.length ? 'stops' : ''} ahead of not-yet-open stops (owner rule Nov 26)`);
+  }
+  return order;
+};
+
 async function callHereSequence({ origin, stops, home, destination, mode = 'car', apiKey, deliveryDate, currentMinutes, includeTimeWindows, routePrefs = null, routeIsToday = false, windowSway = 0 }) {
   const params = new URLSearchParams();
   params.set('apiKey', apiKey);
@@ -274,13 +364,14 @@ async function callHereSequence({ origin, stops, home, destination, mode = 'car'
   // Fix: shift the whole expired group forward by ONE offset so the RELATIVE
   // ladder survives. The earliest expired window opens now; later ones keep
   // their original spacing. Real constraints (windows still open) are untouched.
-  const _expiredStarts = routeIsToday
-    ? stops
-        .filter((s) => s.windowStartExpired === true)
-        .map((s) => parseTimeToMinutes(s.windowStartRaw ?? s.windowStart))
-        .filter((m) => Number.isFinite(m))
-    : [];
-  const _expiredShift = _expiredStarts.length > 0 ? currentMinutes - Math.min(..._expiredStarts) : 0;
+  // SUPERSEDED (owner report Nov 30 2026): "any stops that have time window start
+  // times that are in the past are being pushed till after all the stops that have
+  // time windows that are later in the day." The old ONE-offset shift moved the whole
+  // expired group FORWARD by (now - earliest expired start), so a stop whose start
+  // was 10:28 got handed to HERE as 13:09 whenever another expired stop opened at
+  // 08:00 — past-window stops therefore sorted AFTER genuinely later windows. A
+  // past start is a floor that is already MET: clamp it to now and let the window
+  // band guard keep the intended ladder.
 
   stops.forEach((stop, index) => {
     const segments = [`${stop.stopId || stop.id};${stop.lat},${stop.lng}`];
@@ -309,10 +400,9 @@ async function callHereSequence({ origin, stops, home, destination, mode = 'car'
         // producing two different orders. Future dates keep their real windows.
         if (routeIsToday) {
           if (Number.isFinite(openMin) && openMin < currentMinutes) {
-            // Time-wravel the expired window onto today instead of flattening
-            // it to "now": the ladder between stops is the actual instruction.
-            openMin = _expiredShift > 0 ? openMin + _expiredShift : currentMinutes;
-            if (Number.isFinite(closeMin) && _expiredShift > 0) closeMin = closeMin + _expiredShift;
+            // PAST START = FLOOR ALREADY MET (owner rule Nov 30 2026): open now,
+            // never shifted forward behind later windows.
+            openMin = currentMinutes;
           }
           if (Number.isFinite(closeMin) && closeMin <= currentMinutes) closeMin = null;
         }
@@ -842,7 +932,11 @@ Deno.serve(async (req) => {
         throw new Error(`sequence resolution incomplete (${resolved.length}/${pool.length})`);
       }
       // Window ladder guard: never let a 5:00 PM stop sit ahead of a 2:00 PM one.
-      return enforceWindowBands(resolved, currentMinutes);
+      const _bandedSrv = enforceWindowBands(resolved, currentMinutes);
+      // IDLE-WAIT FILL (Nov 30 2026): never idle at a not-yet-open stop while
+      // stops in front of it could be served — the two Hamptons stops 0.55km from
+      // the store and the 12:00-13:00 Callingwood pickup.
+      return fillUnopenedWindowWaitServer(_bandedSrv, currentMinutes);
     };
 
     // Nearest-neighbor crow-flies fallback ordering (shared by both legs).

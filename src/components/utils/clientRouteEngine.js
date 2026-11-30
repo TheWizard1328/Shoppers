@@ -477,17 +477,10 @@ async function callHereSequence({ sequenceStart, stopsToSequence, resolvedHomePo
     params.set('end', `driverHome;${resolvedHomePosition.lat},${resolvedHomePosition.lng}`);
   }
 
-  // ONE shift offset for the expired-window ladder (see the clamp below).
-  const _expiredShift = (() => {
-    if (!Number.isFinite(currentMinutes)) return 0;
-    // Expired stops keep their ORIGINAL start (windowStartExpired flag), so the
-    // ladder is built from real patient times, not the collapsed "now".
-    const expired = stopsToSequence
-      .filter((st) => st.windowStartExpired === true)
-      .map((st) => parseTimeToMinutes(st.windowStart))
-      .filter((m) => Number.isFinite(m));
-    return expired.length > 0 ? currentMinutes - Math.min(...expired) : 0;
-  })();
+  // SUPERSEDED (owner report Nov 30 2026, server parity): the old single shift
+  // offset moved every expired window FORWARD by (now - earliest expired start), so
+  // a 10:28 start became 13:09 and past-window stops sorted after later windows.
+  // A past start is a floor already met: clamp to now (see below).
 
   stopsToSequence.forEach((stop, index) => {
     const segments = [`${stop.delivery.stop_id || stop.delivery.delivery_id || stop.delivery.id};${stop.lat},${stop.lng}`];
@@ -526,14 +519,11 @@ async function callHereSequence({ sequenceStart, stopsToSequence, resolvedHomePo
       if (!isPickupStop || _pickupHasRealWindow) {
         const nowMin = Number.isFinite(currentMinutes) ? currentMinutes : parseTimeToMinutes(currentLocalTime || '');
         let openMin = parseTimeToMinutes(stop.windowStart);
-        // EXPIRED WINDOW LADDER (owner report Nov 4 2026, PARITY with
-        // rxServerRouteOptimizer): retrying yesterday's failed stops runs
-        // already-expired windows on today's route. Collapsing each one to
-        // "now" erased the pharmacy's intended order (Beverly before
-        // Londonderry) and HERE sequenced by distance. Shift the expired group
-        // forward by ONE offset so the relative ladder survives.
+        // PAST START = FLOOR ALREADY MET (owner report Nov 30 2026): open now.
+        // Never shifted forward, which used to park past-window stops behind every
+        // later window on the day. The window band guard keeps the real ladder.
         if (Number.isFinite(openMin) && Number.isFinite(nowMin) && openMin < nowMin) {
-          openMin = _expiredShift > 0 ? openMin + _expiredShift : nowMin;
+          openMin = nowMin;
         }
         if (Number.isFinite(openMin)) openMin = Math.max(0, openMin - WINDOW_SWAY_MINUTES);
         let closeMin = parseTimeToMinutes(stop.windowEnd);
