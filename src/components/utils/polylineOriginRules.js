@@ -114,6 +114,12 @@ export const resolvePolylineOrigin = ({
     log('home also sits at the destination — origin falls through to live GPS');
   }
 
+  // OWNER RULE (Nov 30 2026): "the current leg polyline must NOT originate from
+  // the driver's current location — it originates from the most recent finished
+  // stop, with any deviation points, then the driver's current location as
+  // waypoints." Live GPS is therefore never an origin. With no finished stop and
+  // no home, return none and let the generator keep the stored leg; the live GPS
+  // still reaches the geometry as a via point.
   if (valid(gpsPosition?.lat, gpsPosition?.lon)) {
     const gps = { lat: Number(gpsPosition.lat), lon: Number(gpsPosition.lon) };
     // OWNER REPORT (Oct 29 2026, stop 13): pressing Start happens ON ARRIVAL, so
@@ -126,7 +132,8 @@ export const resolvePolylineOrigin = ({
       log(`live GPS sits at the destination (${haversineKm(gps.lat, gps.lon, dest.lat, dest.lon).toFixed(3)}km) — no usable origin, keeping the stored leg`);
       return { origin: null, source: 'gps_at_destination' };
     }
-    return { origin: gps, source: 'live_gps' };
+    log('live GPS is a VIA point for the current leg, never its origin — keeping the stored leg (owner rule Nov 30 2026)');
+    return { origin: null, source: 'gps_is_via_only' };
   }
 
   return { origin: null, source: 'none' };

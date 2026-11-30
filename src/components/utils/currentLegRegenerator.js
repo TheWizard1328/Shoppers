@@ -219,14 +219,12 @@ async function _regenCurrentLegPolylineInner({
     const _legKm = haversineKm(Number(origin.lat), Number(origin.lon), Number(stopCoords.lat), Number(stopCoords.lng));
     if (Number.isFinite(_legKm) && _legKm < 0.15) {
       const _gpsKm = haversineKm(Number(gps.latitude), Number(gps.longitude), Number(stopCoords.lat), Number(stopCoords.lng));
-      if (Number.isFinite(_gpsKm) && _gpsKm > 0.2) {
-        console.warn(`[currentLegRegenerator] resolved origin sits on the stop (${_legKm.toFixed(3)}km) — re-anchoring at live GPS (${_gpsKm.toFixed(2)}km away) to avoid a stop→stop loop`);
-        origin = { lat: Number(gps.latitude), lon: Number(gps.longitude) };
-        originSource = 'live_gps_reanchor';
-      } else {
-        console.warn(`[currentLegRegenerator] origin and stop coincide (${_legKm.toFixed(3)}km) with the driver already at the stop — keeping the existing leg, no request`);
-        return { success: false, reason: 'degenerate_leg_origin_at_stop' };
-      }
+      // OWNER RULE (Nov 30 2026): the current leg never originates at the live
+      // GPS. When the resolved origin sits on the stop, keep the stored leg
+      // instead of re-anchoring at the driver's position (GPS still rides along
+      // as a via point).
+      console.warn(`[currentLegRegenerator] origin and stop coincide (${_legKm.toFixed(3)}km, GPS ${Number.isFinite(_gpsKm) ? _gpsKm.toFixed(2) : '?'}km away) — keeping the existing leg, no GPS re-anchor (owner rule Nov 30 2026)`);
+      return { success: false, reason: 'degenerate_leg_origin_at_stop' };
     }
   }
 
