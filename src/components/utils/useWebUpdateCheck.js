@@ -260,6 +260,8 @@ export function useWebUpdateCheck() {
         // landed, clear the attempt history so future updates prompt normally.
         clearUpdateAttempts();
         setHasUpdate(false);
+        // Preview serves this bundle itself, so an equal build IS current there.
+        if (isPreviewSurface()) return;
         // The relative fetch may be the device's own cached copy — confirm the
         // published build once through the backend.
         await checkViaBackend();
@@ -271,18 +273,20 @@ export function useWebUpdateCheck() {
     };
 
     const checkViaBackend = async () => {
-      // Preview surfaces: compare against the repo's own commit count, never the
-      // live published bundle (which is always behind the owner's preview).
+      // Preview surfaces: the deployment's OWN /version.json (the relative
+      // fetch above) is the only authority. It is served by the same host that
+      // serves the bundle, so when it reports current the device IS current.
+      //
+      // OWNER REPORT (Nov 30 2026): "both keep restarting every 5 minutes idle
+      // or flashing update is available when there is no update." w2 compared
+      // the preview surface against GitHub's HEAD commit count, which is ahead
+      // of the deployed bundle by every commit pushed after that build (the
+      // workflow's own chore commits included). So the poll cleared the badge
+      // and this fallback set it straight back, every 60s, and the idle
+      // auto-update reloaded the app on it. No backend or repo comparison runs
+      // on a preview surface any more.
       if (isPreviewSurface()) {
-        try {
-          const r = await base44.functions.invoke('getRepoPushCount', {});
-          const d = r?.data || r;
-          if (cancelled || !mountedRef.current) return;
-          const repoPush = Number(d?.pushCount);
-          setHasUpdate(Boolean(repoPush > 0 && BUILT_PUSH_COUNT > 0 && repoPush > BUILT_PUSH_COUNT));
-        } catch {
-          setHasUpdate(false);
-        }
+        setHasUpdate(false);
         return;
       }
       try {
