@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useState } from "react";
 import ReactDOM from "react-dom";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
-import { AlertTriangle, X, Receipt, Pill } from "lucide-react";
+import { AlertTriangle, X, Receipt, Pill, User } from "lucide-react";
 import BarcodeThumb from "@/components/deliveries/BarcodeThumb";
+import { generateDriverColor, getContrastColor } from "@/components/utils/colorGenerator";
+import { useAppData } from "@/components/utils/AppDataContext";
 import { loadFailedRefundMarksMap } from "@/components/square/useSquareBalancesSummary";
 
 // OWNER RULE (Nov 29 2026): a failed COD delivery that has not been marked
@@ -19,7 +21,36 @@ function dayKey(value) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function fmtDate(value) {
+  const key = String(value || '').slice(0, 10);
+  const d = new Date(`${key}T12:00:00`);
+  if (!Number.isFinite(d.getTime())) return key || '—';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' });
+}
+
+function fmtTime(value) {
+  if (!value) return '';
+  if (typeof value === 'string' && /^\d{2}:\d{2}/.test(value)) {
+    const [h, m] = value.split(':').map(Number);
+    const d = new Date();
+    d.setHours(h, m, 0, 0);
+    return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  }
+  const d = new Date(value);
+  return Number.isFinite(d.getTime()) ? d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '';
+}
+
+// "Attempted on: Nov 29, 26 - 3:42 PM"
+function attemptedAt(delivery) {
+  const datePart = fmtDate(delivery?.delivery_date);
+  const time = fmtTime(delivery?.actual_delivery_time) || fmtTime(delivery?.updated_date) || fmtTime(delivery?.created_date);
+  return time ? `${datePart} - ${time}` : datePart;
+}
+
 export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAdmin }) {
+  const appData = useAppData?.() || {};
+  const patientsList = appData.patients || [];
+  const driversList = appData.drivers || appData.appUsers || [];
   const [rows, setRows] = useState([]);
   const [open, setOpen] = useState(false);
   const allowed = Boolean(isDispatcher || isAdmin || currentUser?.role === 'admin');
@@ -54,8 +85,32 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
     };
     load();
     const id = setInterval(load, 120000);
-    return () => { cancelled = true; clearInterval(id); };
+    // OWNER RULE (Nov 29 2026): the warning and its dialog stay live over the
+    // websocket — any delivery change or a refund mark on Square Balances
+    // (AppSettings write) reloads the list immediately.
+    const onWs = () => { if (!cancelled) load(); };
+    window.addEventListener('deliveriesUpdated', onWs);
+    window.addEventListener('appSettingsUpdated', onWs);
+    window.addEventListener('squareBalancesChanged', onWs);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+      window.removeEventListener('deliveriesUpdated', onWs);
+      window.removeEventListener('appSettingsUpdated', onWs);
+      window.removeEventListener('squareBalancesChanged', onWs);
+    };
   }, [allowed]);
+
+  const nameOf = (d) => {
+    if (d.patient_name) return d.patient_name;
+    const p = patientsList.find((x) => x && (x.id === d.patient_id || x.patient_id === d.patient_id));
+    return p?.full_name || [p?.first_name, p?.last_name].filter(Boolean).join(' ') || 'Patient';
+  };
+  const driverOf = (d) => {
+    if (d.driver_name) return d.driver_name;
+    const u = driversList.find((x) => x && (x.user_id === d.driver_id || x.id === d.driver_id));
+    return u?.user_name || u?.full_name || 'Unassigned';
+  };
 
   const sorted = useMemo(() => rows.slice().sort((a, b) => String(b.delivery_date || '').localeCompare(String(a.delivery_date || ''))), [rows]);
 
@@ -64,14 +119,13 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
   return (
     <>
       <div
-        className="fixed top-0 left-0 right-0 z-[9000] flex items-center justify-center gap-2 px-3 py-2 text-sm font-semibold text-white bg-red-600 cursor-pointer shadow-lg"
+        className="fixed top-2 left-1/2 -translate-x-1/2 z-[9000] flex items-center gap-2 px-4 py-1.5 text-sm font-semibold text-white bg-red-600 rounded-full cursor-pointer shadow-lg whitespace-nowrap"
         onClick={() => setOpen(true)}
         role="button"
         aria-label="Failed COD refunds needed"
       >
         <AlertTriangle className="w-4 h-4" />
         {sorted.length} failed COD{sorted.length === 1 ? '' : 's'} need a refund
-        <span className="font-normal opacity-90">· tap for patient details</span>
       </div>
 
       {open && ReactDOM.createPortal(
@@ -101,14 +155,29 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                   <div key={d.id} className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="font-semibold truncate">{d.patient_name || 'Patient'}</div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400">
-                          Delivered {String(d.delivery_date || '').slice(0, 10)}{d.tracking_number ? ` · TR# ${d.tracking_number}` : ''}
+                        <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                          Attempted on: {attemptedAt(d)}
                         </div>
+                        {d.tracking_number ? (
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">TR# {d.tracking_number}</div>
+                        ) : null}
                       </div>
                       <div className="text-right shrink-0">
                         <div className="font-bold text-red-600">${amount.toFixed(2)}</div>
                         <div className="text-[11px] text-slate-500">COD to refund</div>
+                        <div className="mt-1 text-sm font-semibold text-body truncate max-w-[190px]">
+                          {nameOf(d)}
+                        </div>
+                        {(() => {
+                          const dn = driverOf(d);
+                          const bg = dn !== 'Unassigned' ? generateDriverColor(dn) : '#94a3b8';
+                          return (
+                            <div className="mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium" style={{ background: bg, color: getContrastColor(bg) }}>
+                              <User className="w-3 h-3" />
+                              {dn}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                     {rx.length > 0 && (
