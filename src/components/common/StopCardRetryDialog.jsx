@@ -50,10 +50,10 @@ export default function StopCardRetryDialog({
     <div
       className="fixed inset-0 flex items-center justify-center"
       style={{ background: 'rgba(0, 0, 0, 0.6)', zIndex: 999999, pointerEvents: 'auto' }}
-        onClick={(e) => e.stopPropagation()}
-        onMouseDown={(e) => e.stopPropagation()}
-        onPointerDown={(e) => e.stopPropagation()}
-        onTouchStart={(e) => e.stopPropagation()}>
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      onTouchStart={(e) => e.stopPropagation()}>
       <div
         role="dialog"
         aria-modal="true"
@@ -69,9 +69,9 @@ export default function StopCardRetryDialog({
 
         <div className="space-y-3 mb-6 text-sm">
           <p className="text-slate-600 dark:text-slate-400">
-            {pastDate
-              ? 'This stop failed on an earlier day. Confirm puts the retry back on today\u2019s route:'
-              : 'A new delivery is created for this failed stop. Choose the day it goes out:'}
+            {pastDate ?
+            'This stop failed on an earlier day. Confirm puts the retry back on today\u2019s route:' :
+            'A new delivery is created for this failed stop. Choose the day it goes out:'}
           </p>
           <div className="rounded-lg p-3 space-y-2" style={{ background: 'var(--bg-slate-50)' }}>
             <div><span className="font-semibold text-body-2">Patient: {patient?.full_name || delivery.patient_name || 'Unknown'}</span></div>
@@ -95,7 +95,7 @@ export default function StopCardRetryDialog({
                   }
                 </div>
                 {redeliveryCarriedNotes(delivery) &&
-                <div className="mt-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-1 text-xs text-body whitespace-pre-line break-words">
+                <div className="mt-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-1 text-xs text-body whitespace-pre-line break-words hidden">
                   <span className="font-semibold">then the existing notes ([FAILED] lines stay on the failed stop):</span>{'\n'}{redeliveryCarriedNotes(delivery)}
                 </div>
                 }
