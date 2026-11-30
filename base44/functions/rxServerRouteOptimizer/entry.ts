@@ -250,6 +250,57 @@ const enforceWindowBands = (stops: any[], nowMin: number) => {
 // Same rule as the client: a start time is a FLOOR, so rotate stops that are
 // serviceable before the not-yet-open stop in front of it, only as far as the
 // idle it removes and only while the windowed stop still lands inside its window.
+// ── PICKUP WINDOW RESCUE (owner report Nov 30 2026) ─────────────────────────
+// "Now the client side looks pretty good so what's wrong with the server side":
+// the server order put every Hamptons stop (floors 13:00, 13:30, 13:30...) ahead
+// of the Callingwood pickup (12:00-13:00), so Callingwood landed at 14:50 and its
+// pending stops at 15:00+. A start time is a FLOOR, so a stop whose floor is LATER
+// than a pickup's own window start has no business sitting in front of that pickup
+// when the pickup would otherwise miss its window end. Walk the ladder; when a
+// pickup would land past its window end, pull it (and nothing else) forward past
+// each stop in front of it whose floor is later than the pickup's start, stopping
+// as soon as the pickup fits. Pending stops stay behind THEIR OWN pickup because
+// only the pickup moves; the pinned first stop (slot 0) never moves.
+const rescueLatePickupsServer = (stops: any[], nowMin: number) => {
+  if (!Array.isArray(stops) || stops.length < 3 || !Number.isFinite(nowMin)) return stops;
+  const startOf = (st: any) => { const m = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart); return Number.isFinite(m) ? (m as number) : null; };
+  const endOf = (st: any) => { const m = parseTimeToMinutes(st?.windowEnd ?? st?.windowEndRaw); return Number.isFinite(m) ? (m as number) : null; };
+  const svc = (st: any) => Math.round(Number(st?.extraTime || (st?.isPickup ? 15 : 5)));
+  const travel = (a: any, b: any) => (a && b && Number.isFinite(Number(a.lat)) && Number.isFinite(Number(b.lat)))
+    ? Math.ceil((crowFliesKm(Number(a.lat), Number(a.lng), Number(b.lat), Number(b.lng)) / 40) * 60 * 1.3) : 0;
+  const arrivals = (o: any[]) => {
+    const out: number[] = []; let t = nowMin;
+    for (let i = 0; i < o.length; i += 1) { t += i === 0 ? 0 : travel(o[i - 1], o[i]); out[i] = t; t += svc(o[i]); }
+    return out;
+  };
+  let order = stops.slice();
+  let moved = false;
+  for (let guard = 0; guard < order.length; guard += 1) {
+    const arr = arrivals(order);
+    const idx = order.findIndex((st, i) => i > 1 && (st?.isPickup === true || !st?.patientId)
+      && Number.isFinite(endOf(st)) && arr[i] > (endOf(st) as number) - 2);
+    if (idx < 0) break;
+    const pk = order[idx];
+    const pkStart = startOf(pk);
+    let target = idx;
+    // never above slot 1 (slot 0 is the pinned/started stop) and never past a stop
+    // whose floor is at or before the pickup's own window start.
+    while (target - 1 >= 1) {
+      const prev = order[target - 1];
+      const ps = startOf(prev);
+      if (Number.isFinite(pkStart) && Number.isFinite(ps) && (ps as number) <= (pkStart as number)) break;
+      target -= 1;
+      const trial = order.slice(); trial.splice(idx, 1); trial.splice(target, 0, pk);
+      if (arrivals(trial)[target] <= (endOf(pk) as number) - 2) break;
+    }
+    if (target === idx) break;
+    const trial = order.slice(); trial.splice(idx, 1); trial.splice(target, 0, pk);
+    order = trial; moved = true;
+  }
+  if (moved) console.log('[rxServerRouteOptimizer] [PickupRescue] pulled a pickup ahead of later-floor stops so it lands inside its window');
+  return order;
+};
+
 const OPEN_WAIT_MIN_SRV = 8;
 const fillUnopenedWindowWaitServer = (stops: any[], nowMin: number) => {
   if (!Array.isArray(stops) || stops.length < 2 || !Number.isFinite(nowMin)) return stops;
@@ -936,7 +987,7 @@ Deno.serve(async (req) => {
       // IDLE-WAIT FILL (Nov 30 2026): never idle at a not-yet-open stop while
       // stops in front of it could be served — the two Hamptons stops 0.55km from
       // the store and the 12:00-13:00 Callingwood pickup.
-      return fillUnopenedWindowWaitServer(_bandedSrv, currentMinutes);
+      return rescueLatePickupsServer(fillUnopenedWindowWaitServer(_bandedSrv, currentMinutes), currentMinutes);
     };
 
     // Nearest-neighbor crow-flies fallback ordering (shared by both legs).
