@@ -104,12 +104,12 @@ export default function StopCardRetryDialog({
                 <div className="mt-1 space-y-1">
                   <div className="text-xs text-body">
                     <span className="inline-block min-w-[70px] font-semibold text-green-700 dark:text-green-400">Today:</span>
-                    {retriedStampText(isoDay(0))}
+                    {retriedStampText(delivery.delivery_date)}
                   </div>
                   {!pastDate &&
                   <div className="text-xs text-body">
                     <span className="inline-block min-w-[70px] font-semibold text-blue-700 dark:text-blue-400">Tomorrow:</span>
-                    {retriedStampText(isoDay(1))}
+                    {retriedStampText(delivery.delivery_date)}
                   </div>
                   }
                 </div>

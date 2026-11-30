@@ -512,7 +512,9 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
           // Retry gate: any unfinished return in the window still blocks Retry.
           futureReturnExists = true;
           // Return-button gate: only non-today returns on this driver's route block.
-          if (d.driver_id === delivery.driver_id && dDateValue !== todayValue) blockingReturnExists = true;
+          // OWNER FIX (Nov 30 2026): only a FUTURE return blocks the button — a
+          // stale return left on a past day must not lock Return out after midnight.
+          if (d.driver_id === delivery.driver_id && dDateValue > todayValue) blockingReturnExists = true;
         }
         if (
           d.delivery_date === delivery.delivery_date &&

@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Undo2 } from "lucide-react";
 import { formatPhoneNumber } from '../utils/phoneFormatter';
 import { getDriverDisplayName } from '../utils/driverUtils';
-import { stampNoteLabel } from './stopCardActionHelpers';
+import { failedDayStampPhrase } from './stopCardActionHelpers';
 
 // OWNER RULE (Nov 30 2026): the Return confirm dialog mirrors the Retry one —
 // same info block, same exact-notes preview, same button style (Tomorrow blue,
@@ -32,9 +32,8 @@ const todayDate = () => isoDay(0);
 const tomorrowDate = () => isoDay(1);
 
 // Exactly what handleCreateReturn appends to the FAILED stop's notes.
-function returnedStamp(dateKey) {
-  const d = new Date(`${String(dateKey).slice(0, 10)}T12:00:00`);
-  return `[Returned] [${stampNoteLabel(d)}]`;
+function returnedStamp(failedDateKey) {
+  return `[Returned] [${failedDayStampPhrase(failedDateKey) || 'Today'}]`;
 }
 
 function isPastDeliveryDate(delivery) {
@@ -130,12 +129,12 @@ export default function StopCardReturnDialog({
                     <div className="mt-1 space-y-1">
                       <div className="text-xs text-body">
                         <span className="inline-block min-w-[70px] font-semibold text-green-700 dark:text-green-400">Today:</span>
-                        {returnedStamp(todayDate())}
+                        {returnedStamp(delivery?.delivery_date)}
                       </div>
                       {!pastDate &&
                       <div className="text-xs text-body">
                         <span className="inline-block min-w-[70px] font-semibold text-blue-700 dark:text-blue-400">Tomorrow:</span>
-                        {returnedStamp(tomorrowDate())}
+                        {returnedStamp(delivery?.delivery_date)}
                       </div>
                       }
                     </div>

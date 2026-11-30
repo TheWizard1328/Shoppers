@@ -392,18 +392,26 @@ export function redeliveryNoteText(delivery, retryDateKey) {
   return base ? `${head}\n${base}` : head;
 }
 
-export function retriedStampText(retryDateKey) {
-  const key = String(retryDateKey || '').slice(0, 10);
+// OWNER RULE (Nov 30 2026): the stamp describes the ORIGINAL failed stop's own
+// day, not the retry's target day. A stop that failed yesterday reads
+// "[Retried] From Yesterday" no matter when the retry goes out.
+export function failedDayStampPhrase(failedDateKey) {
+  const key = String(failedDateKey || '').slice(0, 10);
+  if (!key) return null;
   const today = localDateKey();
-  const tomorrowDate = new Date();
-  tomorrowDate.setDate(tomorrowDate.getDate() + 1);
-  const tomorrow = localDateKey(tomorrowDate);
-  // OWNER RULE (Nov 30 2026): the failed stop's stamp reads
-  // "[Retried] Later Today", "[Retried] Tomorrow" or "[Retried] Dec 2, 26".
-  const label = !key || key === today
-    ? 'Later Today'
-    : key === tomorrow ? 'Tomorrow' : stampNoteDate(`${key}T12:00:00`);
-  return `[Retried] ${label}`;
+  const y = new Date();
+  y.setDate(y.getDate() - 1);
+  const yesterday = localDateKey(y);
+  if (key === today) return 'Today';
+  if (key === yesterday) return 'From Yesterday';
+  return `From ${stampNoteDate(`${key}T12:00:00`)}`;
+}
+
+export function retriedStampText(failedDateKey) {
+  const phrase = failedDayStampPhrase(failedDateKey);
+  // Same-day failures keep the familiar "Later Today" wording.
+  if (!phrase || phrase === 'Today') return '[Retried] Later Today';
+  return `[Retried] ${phrase}`;
 }
 
 // Appends one dated token to an existing notes string, never twice.
