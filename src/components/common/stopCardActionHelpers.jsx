@@ -431,7 +431,10 @@ export function placeNewActiveStopAfterPickup({ dayDeliveries = [], newStop, anc
     .sort((a, b) => orderOf(a) - orderOf(b));
   const pickupKey = String(newStop.puid || newStop.stop_id || '');
   const pickupIdx = others.findIndex((d) => !d.patient_id && String(d.stop_id || d.puid || '') === pickupKey);
-  const insertAt = pickupIdx >= 0 ? pickupIdx + 1 : 0;
+  // OWNER FIX (Nov 30 2026): if the pickup is not in this list we must NOT move
+  // the stop at all — inserting at 0 put the retry/return BEFORE the pickup.
+  if (pickupIdx < 0) return { ordered: null, orderUpdates: [] };
+  const insertAt = pickupIdx + 1;
   const ordered = [...others.slice(0, insertAt), newStop, ...others.slice(insertAt)];
   const orderUpdates = [];
   ordered.forEach((d, i) => {

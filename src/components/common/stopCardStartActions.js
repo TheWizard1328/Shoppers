@@ -274,6 +274,7 @@ export function useStopCardStartActions({
               const _newRow = { ...retryDraft, id: retryDeliveryId, status: 'in_transit', delivery_date: retryDate, stop_order: 9999 };
               const _dayRows = [...(_freshRows || []).filter((d) => d && d.id !== retryDeliveryId), _newRow];
               const { ordered, orderUpdates } = placeNewActiveStopAfterPickup({ dayDeliveries: _dayRows, newStop: _newRow });
+              if (!ordered) throw new Error('pickup not on this route');
               const _anchor = parseAnchorToMinutes(ordered?.[0]?.delivery_time_start) ?? parseAnchorToMinutes(ordered?.[0]?.delivery_time_eta);
               const _etaUpdates = Number.isFinite(_anchor)
                 ? computeCascadeEtas({ anchorMinutes: _anchor, stops: (ordered || []).map((d) => ({ id: d.id, estimated_duration_minutes: d.estimated_duration_minutes, delivery_time_start: d.delivery_time_start, patient_id: d.patient_id, is_pickup: !d.patient_id })) })

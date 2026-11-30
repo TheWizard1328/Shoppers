@@ -314,6 +314,7 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
         const _newRow = (finalDeliveries || []).find((d) => d?.id === _newReturnId);
         if (_newRow) {
           const { ordered, orderUpdates } = placeNewActiveStopAfterPickup({ dayDeliveries: finalDeliveries, newStop: { ..._newRow, stop_order: 9999 } });
+          if (!ordered) throw new Error('pickup not on this route');
           const _anchor = parseAnchorToMinutes(ordered?.[0]?.delivery_time_start) ?? parseAnchorToMinutes(ordered?.[0]?.delivery_time_eta);
           const _etas = Number.isFinite(_anchor)
             ? computeCascadeEtas({ anchorMinutes: _anchor, stops: (ordered || []).map((d) => ({ id: d.id, estimated_duration_minutes: d.estimated_duration_minutes, delivery_time_start: d.delivery_time_start, patient_id: d.patient_id, is_pickup: !d.patient_id })) })

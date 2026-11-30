@@ -487,6 +487,30 @@ export default function DashboardBulkEditControls({
         });
       } catch (_) {/* non-critical */}
 
+      // OWNER RULE (Nov 30 2026): deleting stops must re-optimize the route and
+      // redraw its polylines, exactly like the manual optimize FAB. This path
+      // never called the optimizer, so the remaining stops kept their old order
+      // and stale legs after a bulk delete.
+      try {
+        const _optDriverId = allToDelete[0]?.driver_id;
+        const _optDate = allToDelete[0]?.delivery_date;
+        if (_optDriverId && _optDate) {
+          const { performRouteOptimization } = await import('@/components/utils/routeOptimizationCoordinator');
+          await performRouteOptimization({
+            driverId: _optDriverId,
+            deliveryDate: _optDate,
+            source: 'bulk_delete',
+            bypassDriverStatus: true,
+            preserveExistingOrder: false,
+            awaitServerWrite: true,
+            forceRegenerate: true,
+            includePendingPolylines: true
+          });
+        }
+      } catch (_optErr) {
+        console.warn('⚠️ [BulkDelete] Re-optimization failed:', _optErr?.message || _optErr);
+      }
+
       await refreshData?.();
 
       // After batch delete, check if the affected driver has zero active/pending stops.
