@@ -2198,9 +2198,6 @@ const finalDataHasCompleteTxMirror = (res, rows) =>
     items = items.filter((item) => {
       const linkedDelivery = deliveryById.get(item.delivery_id);
       if (linkedDelivery?.status === 'pending') return false;
-      // Same patient + same amount already carried by a newer retry — the
-      // failed row's item is a duplicate, not a second COD.
-      if (linkedDelivery && _dedupedFailedIds.has(String(linkedDelivery.id))) return false;
       // Durable collected stamp: purge-on-collection deleted the settled tx
       // rows, so transactions can't prove collection for these — the Delivery
       // flag is the authority. Without this, collected CODs with leftover
@@ -2582,9 +2579,8 @@ const finalDataHasCompleteTxMirror = (res, rows) =>
 
   const filteredCatalogRows = useMemo(() => {
     // OWNER RULE (Nov 30 2026): a retried failed COD keeps its amount now, so
-    // the same patient+amount must never appear twice on this page. Hide the
-    // FAILED row's catalog item when a NEWER same-patient, same-amount
-    // delivery (the retry) exists and is still active or completed.
+    // the same patient+amount must never appear twice: hide the FAILED row's
+    // catalog item when a newer same-patient/same-amount retry exists.
     const _newestActiveByPatientAmt = new Map();
     const _failedCandidates = [];
     for (const _d of deliveries || []) {
@@ -2604,7 +2600,6 @@ const finalDataHasCompleteTxMirror = (res, rows) =>
     );
     const rows = (catalogItems || []).
     filter((item) => {
-      // Resolve the linked delivery first so we can filter by the store it's actually assigned to
       const linkedDelivery = item.delivery_id ? deliveries.find((d) => d?.id === item.delivery_id) : null;
       // Filter by the store the delivery is assigned to (not the Square Location ID)
       if (selectedStoreFilter && selectedStoreFilter !== 'all') {
@@ -2613,6 +2608,7 @@ const finalDataHasCompleteTxMirror = (res, rows) =>
         return false;
       }
       if (linkedDelivery?.status === 'pending') return false;
+      if (linkedDelivery && _dedupedFailedIds.has(String(linkedDelivery.id))) return false;
       // Exclude if the linked delivery was paid by Debit/Credit (manual override — no Square transaction needed)
       if (linkedDelivery && isManualCardOverride(linkedDelivery)) return false;
       // Archived CODs have no catalog item — the backend deletes it and this guard

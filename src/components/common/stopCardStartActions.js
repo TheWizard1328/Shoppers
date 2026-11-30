@@ -132,6 +132,17 @@ export function useStopCardStartActions({
           const retryDate = retryDraft.delivery_date;
           const _retryDay = String(retryDate || '').slice(0, 10);
           const _isNewDate = !!_retryDay && _retryDay !== String(delivery.delivery_date || '').slice(0, 10);
+          // OWNER REPORT (Nov 30 2026): a retry to another day was handed only
+          // TODAY's loaded list, so the optimizer sequenced a ONE-stop route and
+          // stamped an ETA of "now". Read the DESTINATION day's real route
+          // (server truth merged with local rows) and use it for the pickup,
+          // tracking number, stop order and the optimization itself.
+          // Declared BEFORE the trace below: the trace reports its length, and
+          // reading it first threw "Cannot access 'retryDateDeliveries' before
+          // initialization" (temporal dead zone) and killed every Retry click.
+          let retryDateDeliveries = (allDeliveries || []).filter((d) => d &&
+            String(d.driver_id || '') === String(delivery.driver_id || '') &&
+            String(d.delivery_date || '').slice(0, 10) === _retryDay);
           retryTrace('3. retry draft built', {
             draft: {
               delivery_date: retryDraft?.delivery_date,
@@ -147,14 +158,6 @@ export function useStopCardStartActions({
             isNewDate: _isNewDate,
             localDayRows: retryDateDeliveries.length,
           });
-          // OWNER REPORT (Nov 30 2026): a retry to another day was handed only
-          // TODAY's loaded list, so the optimizer sequenced a ONE-stop route and
-          // stamped an ETA of "now". Read the DESTINATION day's real route
-          // (server truth merged with local rows) and use it for the pickup,
-          // tracking number, stop order and the optimization itself.
-          let retryDateDeliveries = (allDeliveries || []).filter((d) => d &&
-            String(d.driver_id || '') === String(delivery.driver_id || '') &&
-            String(d.delivery_date || '').slice(0, 10) === _retryDay);
           if (_isNewDate) {
             try {
               const _srvRows = await base44.entities.Delivery.filter(
