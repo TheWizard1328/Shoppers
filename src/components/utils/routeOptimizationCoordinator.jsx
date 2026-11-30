@@ -23,6 +23,7 @@ import { optimizeRouteClientSide } from '@/components/utils/clientRouteEngine';
 import { recalculateTrackingNumbersLocal } from '@/components/utils/recalculateTrackingNumbersLocal';
 import { getAllLocations, isInterStoreDelivery } from '@/components/utils/interStoreDisplayName';
 import { cancelDeferredReoptimization } from '@/components/utils/deferredRouteReoptimization';
+import { retryTrace, retryTraceRoute } from '@/components/utils/retryTrace';
 
 /**
  * Core route optimization engine (client-side).
@@ -994,11 +995,38 @@ const _transferQuietUntil = new Map();
 
 export async function performRouteOptimization(params) {
   const _t0 = Date.now();
+  const _traceRetry = String(params?.source || '') === 'retry';
+  if (_traceRetry) {
+    retryTrace('COORD 1. performRouteOptimization called', {
+      source: params?.source,
+      driverId: params?.driverId,
+      deliveryDate: params?.deliveryDate,
+      rowsHandedIn: Array.isArray(params?.deliveries) ? params.deliveries.length : 0,
+      sequenceActiveOnly: !!params?.sequenceActiveOnly,
+      awaitServerWrite: !!params?.awaitServerWrite,
+      includePendingPolylines: !!params?.includePendingPolylines,
+      bypassDriverStatus: !!params?.bypassDriverStatus,
+    });
+  }
   let result;
   try {
     result = await _performRouteOptimizationInner(params);
   } catch (e) {
     result = { success: false, error: e?.message || String(e) };
+    if (_traceRetry) retryTrace('!! COORD threw', { error: result.error });
+  }
+  if (_traceRetry) {
+    retryTrace('COORD 9. performRouteOptimization returned', {
+      success: result?.success,
+      skipped: result?.skipped,
+      reason: result?.reason,
+      error: result?.error,
+      ms: Date.now() - _t0,
+      freshRows: Array.isArray(result?.freshDeliveries) ? result.freshDeliveries.length : 0,
+    });
+    if (Array.isArray(result?.freshDeliveries) && result.freshDeliveries.length) {
+      retryTraceRoute('COORD 9b. final order', result.freshDeliveries);
+    }
   }
   // Owner spec (Sep 24 2026): a fresher optimization just ran for this route —
   // absorb any pending deferred window-edit reoptimization that was scheduled

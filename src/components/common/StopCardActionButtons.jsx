@@ -17,6 +17,7 @@ import StopCardRetryDialog from "./StopCardRetryDialog";
 import { shouldUseRegularTiming, computeRetroTiming, useRetroTiming } from '../utils/timeRoundingHelper';
 import { performSaveAndCompleteCOD } from './stopCardCodSaveComplete';
 import { useArrivalRecheck } from './useArrivalRecheck';
+import { retryTrace } from '@/components/utils/retryTrace';
 
 // Generate the Square item name: "MM/DD(StoreAbbr)-PatientName"
 const generateSquareItemName = (delivery, patient, store) => {
@@ -415,11 +416,39 @@ export default function StopCardActionButtons(props) {
           store={store}
           isRetrying={isRetrying}
           handleCancelRetry={() => setShowRetryConfirm(false)}
-          handleConfirmRetry={(targetDate) => { setShowRetryConfirm(false); handleRetryDelivery(null, { targetDate }); }}
+          handleConfirmRetry={(targetDate) => {
+            retryTrace('DIALOG CONFIRMED', {
+              targetDate,
+              failedId: delivery?.id,
+              failedDate: delivery?.delivery_date,
+              patient: delivery?.patient_name || delivery?.patient_id,
+              canRetry,
+              hasCompletedDelivery,
+              isFailing,
+              isRetrying,
+              isProcessingBackground,
+            });
+            setShowRetryConfirm(false);
+            handleRetryDelivery(null, { targetDate });
+          }}
         />
         <div className="flex items-center gap-2 w-full relative z-20">
           {onStatusUpdate &&
-          <Button data-stopcard-action="retry" type="button" onPointerDownCapture={(e) => { e.preventDefault?.(); e.stopPropagation?.(); setShowRetryConfirm(true); }} onMouseDown={blockCardToggle} onTouchStart={blockCardToggle} onClick={blockCardToggle} size="sm" className="bg-blue-600 hover:bg-blue-700 h-10 !text-white text-sm flex-1 relative z-30 pointer-events-auto" disabled={isRetrying || isProcessingBackground || !canRetry || hasCompletedDelivery || isFailing}>
+          <Button data-stopcard-action="retry" type="button" onPointerDownCapture={(e) => {
+            e.preventDefault?.();
+            e.stopPropagation?.();
+            retryTrace('RETRY BUTTON pressed', {
+              failedId: delivery?.id,
+              failedDate: delivery?.delivery_date,
+              failedStatus: delivery?.status,
+              patient: delivery?.patient_name || delivery?.patient_id,
+              disabled: isRetrying || isProcessingBackground || !canRetry || hasCompletedDelivery || isFailing,
+              canRetry,
+              hasCompletedDelivery,
+              isFailing,
+            });
+            setShowRetryConfirm(true);
+          }} onMouseDown={blockCardToggle} onTouchStart={blockCardToggle} onClick={blockCardToggle} size="sm" className="bg-blue-600 hover:bg-blue-700 h-10 !text-white text-sm flex-1 relative z-30 pointer-events-auto" disabled={isRetrying || isProcessingBackground || !canRetry || hasCompletedDelivery || isFailing}>
               {isRetrying || isProcessingBackground ? <Loader2 className="w-4 h-4 md:w-3 md:h-3 mr-1 !text-white animate-spin" /> : <RotateCcw className="w-4 h-4 md:w-3 md:h-3 mr-1 !text-white" />}
               <span className="text-white">Retry</span>
             </Button>

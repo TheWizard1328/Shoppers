@@ -40,6 +40,7 @@ import { lockDeliveryFields, unlockDeliveryFields } from '../utils/completionLoc
 import { START_ACTION_NAME } from './stopCardActionStatusHelpers';
 import { getCyclingMarkerDisplayInfo } from '../utils/deliveryTypeUtils';
 import { pickupFloorStart } from '../utils/returnDeliveryBuilder';
+import { retryTrace, retryTraceRoute, retryRowSummary } from '@/components/utils/retryTrace';
 
 export function useStopCardStartActions({
   // ── Route / context ──
@@ -88,6 +89,22 @@ export function useStopCardStartActions({
   setIsStarting,
 }) {
   const handleRetryDelivery = useCallback(async (e, options = {}) => {
+    retryTrace('1. handleRetryDelivery called', {
+      options,
+      clickedToday: options?.targetDate || '(none)',
+      failedId: delivery?.id,
+      failedDate: delivery?.delivery_date,
+      failedStatus: delivery?.status,
+      patient: delivery?.patient_name || delivery?.patient_id,
+      store: delivery?.store_id,
+      driver: delivery?.driver_id,
+      puid: delivery?.puid,
+      stopId: delivery?.stop_id,
+      start: delivery?.delivery_time_start,
+      eta: delivery?.delivery_time_eta,
+      trk: delivery?.tracking_number,
+      notes: delivery?.delivery_notes,
+    });
     if (e) blockCardToggle(e, { keepExpanded: true });
     // OWNER RULE (Nov 29 2026): the Retry confirm dialog chooses the day —
     // 'today' keeps it on today's route, 'tomorrow' moves it to tomorrow.
@@ -97,6 +114,11 @@ export function useStopCardStartActions({
     const _retryTargetDate = options?.targetDate
       ? `${_d.getFullYear()}-${_pad2(_d.getMonth() + 1)}-${_pad2(_d.getDate())}`
       : null;
+    retryTrace('2. target date resolved', {
+      chosen: options?.targetDate || '(none)',
+      retryTargetDate: _retryTargetDate,
+      failedDate: delivery?.delivery_date,
+    });
     const lockResult = await runWithDeliveryActionLock('retry_delivery', async () => {
       pauseOfflineSync('delivery_actions');
       fabControlEvents.deactivateFAB();
@@ -110,6 +132,21 @@ export function useStopCardStartActions({
           const retryDate = retryDraft.delivery_date;
           const _retryDay = String(retryDate || '').slice(0, 10);
           const _isNewDate = !!_retryDay && _retryDay !== String(delivery.delivery_date || '').slice(0, 10);
+          retryTrace('3. retry draft built', {
+            draft: {
+              delivery_date: retryDraft?.delivery_date,
+              status: retryDraft?.status,
+              puid: retryDraft?.puid,
+              store_id: retryDraft?.store_id,
+              driver_id: retryDraft?.driver_id,
+              delivery_time_start: retryDraft?.delivery_time_start,
+              delivery_time_eta: retryDraft?.delivery_time_eta,
+              delivery_notes: retryDraft?.delivery_notes,
+            },
+            retryDate,
+            isNewDate: _isNewDate,
+            localDayRows: retryDateDeliveries.length,
+          });
           // OWNER REPORT (Nov 30 2026): a retry to another day was handed only
           // TODAY's loaded list, so the optimizer sequenced a ONE-stop route and
           // stamped an ETA of "now". Read the DESTINATION day's real route
@@ -126,8 +163,14 @@ export function useStopCardStartActions({
               const _byId = new Map(retryDateDeliveries.map((d) => [String(d.id), d]));
               for (const _r of (_srvRows || [])) if (_r?.id) _byId.set(String(_r.id), _r);
               retryDateDeliveries = [..._byId.values()];
+              retryTrace('4. destination-day route read from server', {
+                day: _retryDay,
+                rows: retryDateDeliveries.length,
+                pickups: retryDateDeliveries.filter((d) => d && !d.patient_id).length,
+              });
             } catch (_dayErr) {
               console.warn('⚠️ [Retry] destination-day route read failed:', _dayErr?.message || _dayErr);
+              retryTrace('!! destination-day route read FAILED', { message: _dayErr?.message || String(_dayErr) });
             }
           }
           // OWNER RULE (Nov 30 2026): when the retry moves to another date it
@@ -152,6 +195,12 @@ export function useStopCardStartActions({
               }
             }
           }
+          retryTrace('5. pickup / PUID resolved', {
+            puid: _retryPuid,
+            fromFailedStop: _retryPuid && String(_retryPuid) === String(delivery.puid || delivery.stop_id || ''),
+            sameDayPickups: retryDateDeliveries.filter((d) => d && !d.patient_id)
+              .map((d) => ({ sid: d.stop_id, start: d.delivery_time_start, status: d.status })),
+          });
           // OWNER RULE (Nov 30 2026): a retry moved to another date sits right
           // behind its own pickup — floor its start at the pickup window + 5 so
           // the ETA ladder cannot drag it hours later (a blank start made the
@@ -174,6 +223,12 @@ export function useStopCardStartActions({
               store: (typeof store !== 'undefined' ? store : null)
             }) || _tenOrNow;
           }
+          retryTrace('6. start time floor chosen', {
+            now: _nowHHMM,
+            tenOrNow: _tenOrNow,
+            floorStart: _retryFloorStart,
+            path: _isNewDate ? 'Paths 2-4 (pickup +5)' : 'Path 1 (start now)',
+          });
           // Tracking numbers follow the DESTINATION day's route, not today's.
           const retryTrackingNumber = getNextTrackingNumberInGroup(
             delivery.tracking_number,
@@ -193,6 +248,16 @@ export function useStopCardStartActions({
             _skipPickupCreation: true
           });
           const retryDeliveryId = newRetryDelivery?.id || newRetryDelivery?.data?.id || null;
+          retryTrace('7. retry record created', {
+            retryDeliveryId,
+            trackingNumber: retryTrackingNumber,
+            start: _retryFloorStart,
+            eta: _retryFloorStart,
+            puid: _retryPuid,
+            store_id: delivery.store_id,
+            date: retryDate,
+            createFailed: !retryDeliveryId,
+          });
           const highestStopOrder = retryDateDeliveries.reduce((max, item) => Math.max(max, Number(item?.stop_order || 0)), 0);
           if (retryDeliveryId) {
             await updateDeliveryLocal(retryDeliveryId, { stop_order: highestStopOrder + 1, isNextDelivery: false }, { skipSmartRefresh: true });
@@ -215,11 +280,20 @@ export function useStopCardStartActions({
             const _retriedLine = retriedStampText(delivery.delivery_date, _stampTarget);
             const _baseFailedNotes = String(delivery.delivery_notes || '').trim();
             const _retryNoteStamp = _baseFailedNotes.includes('[Retried]') ? _baseFailedNotes : (_baseFailedNotes ? `${_baseFailedNotes}\n${_retriedLine}` : _retriedLine);
+            retryTrace('8. stamp text for the FAILED stop', {
+              stampTarget: _stampTarget,
+              stampLine: _retriedLine,
+              willWrite: _retryNoteStamp !== String(delivery.delivery_notes || '').trim(),
+            });
             if (_retryNoteStamp !== String(delivery.delivery_notes || '').trim()) {
               const _notePatch = { delivery_notes: _retryNoteStamp };
               updateDeliveryLocal(delivery.id, _notePatch, { skipSmartRefresh: true }).catch(() => null);
               base44.entities.Delivery.update(delivery.id, _notePatch).catch(() => null);
             }
+          retryTrace('9. COD handling', {
+            codRequired: Number(delivery.cod_total_amount_required) || 0,
+            branch: (delivery.cod_total_amount_required || 0) > 0 ? 'stamp COD on original + retry' : 'skipped (no COD)',
+          });
           if ((delivery.cod_total_amount_required || 0) > 0) {
             // Original becomes terminal on retry — reconciler removes its item.
             syncDeliverySquareCod(delivery.id, { status: 'failed' });
@@ -267,6 +341,16 @@ export function useStopCardStartActions({
               ...(retryDateDeliveries || []).filter((d) => d && d.id !== retryDeliveryId),
               ...(retryDeliveryId ? [{ ...retryDraft, id: retryDeliveryId, delivery_date: retryDate, status: 'in_transit', stop_order: highestStopOrder + 1 }] : [])
             ];
+            retryTrace('10. route list handed to the optimizer', {
+              date: retryDate,
+              rows: _retryRouteDeliveries.length,
+              retryStopId: retryDeliveryId,
+              retryStopStart: _retryFloorStart,
+              pickups: _retryRouteDeliveries.filter((d) => d && !d.patient_id).length,
+              inHand: _retryRouteDeliveries.filter((d) => d && ['en_route', 'in_transit'].includes(String(d.status || ''))).length,
+              pending: _retryRouteDeliveries.filter((d) => d && String(d.status || '') === 'pending').length,
+            });
+            retryTraceRoute('10b. route BEFORE optimize', _retryRouteDeliveries);
             const retryCoordResult = await performRouteOptimization({
               driverId: delivery.driver_id,
               deliveryDate: retryDate,
@@ -287,6 +371,18 @@ export function useStopCardStartActions({
               // stops need planned polylines too, exactly like the manual FAB.
               includePendingPolylines: !!_isNewDate,
             });
+            retryTrace('11. optimizer result', {
+              success: retryCoordResult?.success,
+              skipped: retryCoordResult?.skipped,
+              reason: retryCoordResult?.reason,
+              freshRows: Array.isArray(retryCoordResult?.freshDeliveries) ? retryCoordResult.freshDeliveries.length : 0,
+              engine: retryCoordResult?.engine || retryCoordResult?.usedEngine || null,
+            });
+            if (Array.isArray(retryCoordResult?.freshDeliveries) && retryCoordResult.freshDeliveries.length) {
+              retryTraceRoute('11b. route AFTER optimize', retryCoordResult.freshDeliveries);
+              const _mine = retryCoordResult.freshDeliveries.find((d) => String(d?.id) === String(retryDeliveryId));
+              retryTrace('11c. THE RETRY STOP after optimize', retryRowSummary(_mine));
+            }
             if (retryCoordResult?.success && Array.isArray(retryCoordResult.freshDeliveries) && retryCoordResult.freshDeliveries.length > 0) {
               updateDeliveriesLocally(retryCoordResult.freshDeliveries, false);
             }
@@ -298,6 +394,7 @@ export function useStopCardStartActions({
             window.dispatchEvent(new CustomEvent('deliveriesUpdated', { detail: { triggeredBy: 'retryOptimized', driverId: delivery.driver_id, deliveryDate: retryDate, alreadyOptimized: true, preserveLocalState: true, freshDeliveries: retryCoordResult?.freshDeliveries } }));
           } catch (retryOptErr) {
             console.warn('⚠️ [Retry] Route optimization failed:', retryOptErr?.message || retryOptErr);
+            retryTrace('!! OPTIMIZE THREW', { message: retryOptErr?.message || String(retryOptErr) });
           } finally {
             window.dispatchEvent(new CustomEvent('routeOptimizationComplete', { detail: { source: 'retry', driverId: delivery.driver_id, deliveryDate: retryDate } }));
           }
@@ -309,7 +406,12 @@ export function useStopCardStartActions({
         resetActionLocks(true);
       }
     });
-    if (lockResult?.skipped) return;
+    retryTrace('LOCK RESULT', lockResult);
+    if (lockResult?.skipped) {
+      retryTrace('!! RETRY ABORTED — delivery action lock skipped (another action is running)');
+      return;
+    }
+    retryTrace('16. retry flow finished');
   }, [allDeliveries, appUsers, blockCardToggle, delivery, displayName, ensureDriverOnline, forceRefreshDriverDeliveries, isPickup, patient?.full_name, patients, resetActionLocks, setIsProcessingBackground, setIsRetrying, store, stores, updateDeliveriesLocally, userHasRole, currentUser]);
 
   const restartCurrentDelivery = useCallback(async () => {

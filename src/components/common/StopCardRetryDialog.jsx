@@ -5,6 +5,7 @@ import { RotateCcw } from "lucide-react";
 import { redeliveryHead, redeliveryCarriedNotes, retriedStampText } from './stopCardActionHelpers';
 import { formatPhoneNumber } from '../utils/phoneFormatter';
 import { getDriverDisplayName } from '../utils/driverUtils';
+import { retryTrace } from '@/components/utils/retryTrace';
 
 // OWNER RULE (Nov 29 2026): the Retry button opens a confirm dialog so the
 // driver picks the day — Retry for Tomorrow, Confirm for Today, or Cancel.
@@ -42,6 +43,14 @@ export default function StopCardRetryDialog({
 }) {
   if (!showRetryConfirm || !delivery) return null;
   const pastDate = isPastDeliveryDate(delivery);
+  retryTrace('DIALOG OPENED', {
+    failedId: delivery?.id,
+    failedDate: delivery?.delivery_date,
+    failedStatus: delivery?.status,
+    patient: delivery?.patient_name || delivery?.patient_id,
+    pastDate,
+    rowsShown: pastDate ? 'Confirm only' : 'Tomorrow + Today',
+  });
 
   // OWNER FIX (Nov 30 2026): React portals bubble events through the REACT
   // tree, so a click on the backdrop reached the stop card behind it and
