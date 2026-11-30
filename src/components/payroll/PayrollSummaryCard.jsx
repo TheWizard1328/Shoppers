@@ -111,35 +111,52 @@ const parsePaidAmount = (value, fallback = 0) => {
 function ColumnDivider({ targetSelector, anchorSelector, children }) {
   const dividerRef = useRef(null);
   const childRef = useRef(null);
+  const syncRef = useRef(() => {});
   useLayoutEffect(() => {
     const el = dividerRef.current;
     const parent = el?.parentElement;
     if (!el || !parent) return;
-    const target = parent.querySelector(targetSelector);
-    if (!target) return;
-    const anchor = anchorSelector ? parent.querySelector(anchorSelector) : null;
     const sync = () => {
+      const target = parent.querySelector(targetSelector);
+      if (!target) return;
       const parentBox = parent.getBoundingClientRect();
       const targetBox = target.getBoundingClientRect();
       el.style.height = `${Math.max(0, Math.round(targetBox.bottom - parentBox.top))}px`;
+      const anchor = anchorSelector ? parent.querySelector(anchorSelector) : null;
       if (anchor && childRef.current) {
         const anchorBox = anchor.getBoundingClientRect();
         childRef.current.style.top = `${Math.round(anchorBox.top + anchorBox.height / 2 - parentBox.top)}px`;
       }
     };
+    syncRef.current = sync;
     sync();
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(sync) : null;
-    if (observer) { observer.observe(parent); observer.observe(target); }
+    if (observer) {
+      observer.observe(parent);
+      const t = parent.querySelector(targetSelector);
+      if (t) observer.observe(t);
+    }
     window.addEventListener('resize', sync);
+    // Late layout: the Paid row (and its + button) can appear after the first
+    // paint once payroll permissions/finalize state settle.
+    const frame = requestAnimationFrame(sync);
+    const timers = [setTimeout(sync, 250), setTimeout(sync, 900)];
     return () => {
       if (observer) observer.disconnect();
       window.removeEventListener('resize', sync);
+      cancelAnimationFrame(frame);
+      timers.forEach(clearTimeout);
     };
   }, [targetSelector, anchorSelector]);
   return (
     <div ref={dividerRef} style={{ width: '1px', background: 'var(--border-slate-300)', alignSelf: 'flex-start', flex: '0 0 1px', position: 'relative' }}>
       {children ?
-        <div ref={childRef} style={{ position: 'absolute', left: '5px', transform: 'translateY(-50%)' }}>{children}</div> :
+        <div
+          ref={(node) => {
+            childRef.current = node;
+            if (node) syncRef.current();
+          }}
+          style={{ position: 'absolute', left: '5px', top: '0px', transform: 'translateY(-50%)' }}>{children}</div> :
         null}
     </div>);
 
