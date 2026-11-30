@@ -77,6 +77,21 @@ const maybeAutoReloadPreview = (buildId) => {
  *
  * Preview (`preview--…`) and the real deployment origins keep polling.
  */
+// OWNER REPORT (Nov 30 2026): "the APK is still constantly saying there is an
+// update to the web version when there is not" while both surfaces ran 2.33.001
+// and showed +2. The owner's APK and PWA run the PREVIEW deployment, so the LIVE
+// bundle is always behind them; when the WebView cannot read its own
+// version.json the check fell back to the LIVE published build and its web digit
+// (25) looked newer than the freshly reset one (1) forever. On a preview surface
+// the LIVE build is never an update source — only the repo's own push count.
+const isPreviewSurface = () => {
+  try {
+    return /preview/i.test(String(window?.location?.hostname || ''));
+  } catch (_) {
+    return false;
+  }
+};
+
 const isPlatformServedHost = () => {
   try {
     const host = String(window?.location?.hostname || '').toLowerCase();
@@ -256,6 +271,20 @@ export function useWebUpdateCheck() {
     };
 
     const checkViaBackend = async () => {
+      // Preview surfaces: compare against the repo's own commit count, never the
+      // live published bundle (which is always behind the owner's preview).
+      if (isPreviewSurface()) {
+        try {
+          const r = await base44.functions.invoke('getRepoPushCount', {});
+          const d = r?.data || r;
+          if (cancelled || !mountedRef.current) return;
+          const repoPush = Number(d?.pushCount);
+          setHasUpdate(Boolean(repoPush > 0 && BUILT_PUSH_COUNT > 0 && repoPush > BUILT_PUSH_COUNT));
+        } catch {
+          setHasUpdate(false);
+        }
+        return;
+      }
       try {
         const res = await base44.functions.invoke('getPublishedBuildInfo', {});
         const data = res?.data || res;
