@@ -15,6 +15,15 @@ function isoDay(offsetDays = 0) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+// OWNER RULE (Nov 30 2026): once midnight has passed for the failed
+// delivery's own date, "Tomorrow" no longer makes sense — the retry goes back
+// on TODAY's route, so the dialog offers only Confirm / Cancel.
+function isPastDeliveryDate(delivery) {
+  const key = String(delivery?.delivery_date || '').slice(0, 10);
+  if (!key) return false;
+  return key < isoDay(0);
+}
+
 export default function StopCardRetryDialog({
   showRetryConfirm,
   delivery,
@@ -26,6 +35,7 @@ export default function StopCardRetryDialog({
   handleConfirmRetry
 }) {
   if (!showRetryConfirm || !delivery) return null;
+  const pastDate = isPastDeliveryDate(delivery);
 
   // OWNER FIX (Nov 30 2026): React portals bubble events through the REACT
   // tree, so a click on the backdrop reached the stop card behind it and
@@ -53,7 +63,9 @@ export default function StopCardRetryDialog({
 
         <div className="space-y-3 mb-6 text-sm">
           <p className="text-slate-600 dark:text-slate-400">
-            A new delivery is created for this failed stop. Choose the day it goes out:
+            {pastDate
+              ? 'This stop failed on an earlier day. Confirm puts the retry back on today\u2019s route:'
+              : 'A new delivery is created for this failed stop. Choose the day it goes out:'}
           </p>
           <div className="rounded-lg p-3 space-y-2" style={{ background: 'var(--bg-slate-50)' }}>
             <div><span className="font-semibold text-body-2">Patient: {patient?.full_name || delivery.patient_name || 'Unknown'}</span></div>
@@ -69,10 +81,12 @@ export default function StopCardRetryDialog({
                     <span className="inline-block min-w-[70px] font-semibold text-green-700 dark:text-green-400">Today:</span>
                     {redeliveryHead(delivery, isoDay(0))}
                   </div>
+                  {!pastDate &&
                   <div className="text-xs text-body">
                     <span className="inline-block min-w-[70px] font-semibold text-blue-700 dark:text-blue-400">Tomorrow:</span>
                     {redeliveryHead(delivery, isoDay(1))}
                   </div>
+                  }
                 </div>
                 {redeliveryCarriedNotes(delivery) &&
                 <div className="mt-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-1 text-xs text-body whitespace-pre-line break-words">
@@ -92,10 +106,12 @@ export default function StopCardRetryDialog({
                     <span className="inline-block min-w-[70px] font-semibold text-green-700 dark:text-green-400">Today:</span>
                     {retriedStampText(isoDay(0))}
                   </div>
+                  {!pastDate &&
                   <div className="text-xs text-body">
                     <span className="inline-block min-w-[70px] font-semibold text-blue-700 dark:text-blue-400">Tomorrow:</span>
                     {retriedStampText(isoDay(1))}
                   </div>
+                  }
                 </div>
               </div>
             </div>
@@ -106,11 +122,13 @@ export default function StopCardRetryDialog({
           <Button variant="outline" className="flex-1" onClick={handleCancelRetry} disabled={isRetrying}>
             Cancel
           </Button>
+          {!pastDate &&
           <Button className="flex-1 bg-blue-600 hover:bg-blue-700 text-white" onClick={() => handleConfirmRetry('tomorrow')} disabled={isRetrying}>
             Tomorrow
           </Button>
+          }
           <Button className="flex-1 bg-green-600 hover:bg-green-700 text-white" onClick={() => handleConfirmRetry('today')} disabled={isRetrying}>
-            Today
+            {pastDate ? 'Confirm' : 'Today'}
           </Button>
         </div>
       </div>
