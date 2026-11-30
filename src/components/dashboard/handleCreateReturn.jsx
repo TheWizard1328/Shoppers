@@ -186,7 +186,12 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
         console.warn('[CREATE RETURN] route-date read failed:', _srvErr?.message || _srvErr);
       }
     }
-    const _dayPickupRows = _dayRows.filter((d) => !d.patient_id);
+    // OWNER FIX (Nov 30 2026): the pickup must belong to THIS store — taking the
+    // first live pickup on the day handed the return a 17:00 window from another
+    // store and stamped 17:05.
+    const _storeKey = String(finalStoreId || originalDelivery.store_id || '');
+    const _dayPickupRows = _dayRows.filter((d) => !d.patient_id
+      && (!_storeKey || String(d.store_id || '') === _storeKey || !d.store_id));
     const _assignedPickup = _dayPickupRows.find((p) => String(p.stop_id || p.puid || '') === String(puid || ''))
       || _dayPickupRows.find((p) => ['en_route', 'in_transit'].includes(String(p.status || '').toLowerCase()))
       || _dayPickupRows[0] || null;
