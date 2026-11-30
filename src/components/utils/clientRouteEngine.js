@@ -3076,6 +3076,16 @@ async function _handleFutureRoute({ optimizableDeliveries, storeMap, patientMap,
       } else if (!d.delivery_time_start && Number.isFinite(pickupStartMin)) {
         newStart = formatMinutesToTime(pickupStartMin + 5);
       }
+      // OWNER RULE (Nov 30 2026): a stop with a BLANK start is floored IN MEMORY
+      // at its own pickup's start + 5 — on ANY date, for the future-route sort
+      // too. This is the rule that was missing here: `_notToday` above kept a
+      // blank start blank, so every windowless pending stop sorted with 99:99
+      // and piled up behind the one stop in its block that did carry a window
+      // (Melissa Goberdhan 11:30). Nothing is persisted; only this sort uses it.
+      if (!String(d.delivery_time_start || '').trim() && Number.isFinite(pickupStartMin)) {
+        newStart = formatMinutesToTime(pickupStartMin + 5);
+        newEnd = null;
+      }
       return {
         ...d,
         delivery_time_start: newStart || d.delivery_time_start,
