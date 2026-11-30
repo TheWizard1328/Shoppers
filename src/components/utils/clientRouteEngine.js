@@ -995,7 +995,11 @@ let _inheritedWindowCount = 0;
   // make HERE sequencing calls — just sort stops chronologically by their
   // delivery_time_start window. Patient time windows are synced onto deliveries first;
   // patients without a time window inherit their pickup's delivery_time_start + 5 min.
-  if (isFutureRoute && !routeOfficiallyStarted && !preserveExistingOrder
+  // OWNER RULE (Nov 30 2026): the MANUAL optimize FAB runs the FULL optimizer
+  // even for a future date — HERE sequencing included. The chronological
+  // sort-only fast path is for every OTHER future-route optimization.
+  const _isManualOptimizeRun = /manual/.test(String(source || '').toLowerCase());
+  if (isFutureRoute && !routeOfficiallyStarted && !preserveExistingOrder && !_isManualOptimizeRun
        && !cyclingSegmentOnly && !drivingSegmentOnly && cyclingMarkers.length === 0) {
     // Origin for future-route planned polylines = the selected driver's HOME location.
     // The route begins at home; every stop (including the first pickup) receives an
@@ -3095,8 +3099,26 @@ async function _handleFutureRoute({ optimizableDeliveries, storeMap, patientMap,
       };
     });
 
-  // 3. Sort all patient deliveries chronologically by their corrected delivery_time_start
-  const sortedDeliveries = normalizedDeliveries.slice().sort((a, b) =>
+  // 3. ORDER (owner rule Nov 30 2026): pending stops are first sorted by their
+  //    DISTANCE FROM THE STORE, blank starts are floored at the pickup start +5
+  //    (already done above, in memory only), and the list is then re-sorted by
+  //    start time. Equal floors therefore keep the nearest-first order.
+  const _distFromStore = (d) => {
+    const patient = d.patient_id ? patientMap.get(d.patient_id) : null;
+    const own = Number(patient?.distance_from_store);
+    if (Number.isFinite(own) && own > 0) return own;
+    const store = storeMap.get(d.store_id);
+    const stLat = Number(store?.latitude);
+    const stLng = Number(store?.longitude);
+    if (!Number.isFinite(stLat) || !Number.isFinite(stLng)) return Number.MAX_SAFE_INTEGER;
+    const coords = getDeliveryCoords(d, patientMap, storeMap);
+    const dLat = Number(coords?.lat);
+    const dLng = Number(coords?.lon ?? coords?.lng);
+    if (!Number.isFinite(dLat) || !Number.isFinite(dLng)) return Number.MAX_SAFE_INTEGER;
+    return calculateCrowFliesDistance(stLat, stLng, dLat, dLng);
+  };
+  const byStoreDistance = normalizedDeliveries.slice().sort((a, b) => _distFromStore(a) - _distFromStore(b));
+  const sortedDeliveries = byStoreDistance.slice().sort((a, b) =>
     parseTimeToMinutes(a.delivery_time_start || '99:99') -
     parseTimeToMinutes(b.delivery_time_start || '99:99')
   );
