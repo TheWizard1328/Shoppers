@@ -494,11 +494,17 @@ export async function generateRoutePolylines({
   });
   const _TERMINAL = new Set(['completed', 'failed', 'cancelled']);
   const _startMarkerIdx = _markerFlags.findIndex((m) => m.isStart);
-  const _endMarkerIdx = _markerFlags.findIndex((m, i) => m.isEnd && i > _startMarkerIdx);
-  // The loop is live while its END marker is unfinished — the start marker being
-  // finished does not end it (owner: "if the cycling start marker is finished then
-  // we just use the most recent finished stop as the origin for that cycling loop").
-  const _cyclingLoopActive = _startMarkerIdx > -1 && _endMarkerIdx > _startMarkerIdx
+  // OWNER RULE (Nov 30 2026): "the cycling end marker is the destination for the
+  // cycling loop and the origin for the remaining section of the route after the
+  // loop, so it's the cycling loop that generates the polyline for the end
+  // marker." The loop therefore stays live while an UNFINISHED end marker exists,
+  // even when the start marker is already completed and no longer in the list —
+  // requiring a start marker here made the end marker a driving stop, so no
+  // bicycle leg was ever drawn into it.
+  let _endMarkerIdx = -1;
+  _markerFlags.forEach((m, i) => { if (m.isEnd && !_TERMINAL.has(m.status)) _endMarkerIdx = i; });
+  const _cyclingLoopActive = _endMarkerIdx > -1
+    && (_startMarkerIdx < 0 || _endMarkerIdx > _startMarkerIdx)
     && !_TERMINAL.has(_markerFlags[_endMarkerIdx].status);
   const _cyclingStartPoint = _startMarkerIdx > -1
     ? { lat: Number(_orderedStops[_startMarkerIdx].lat), lon: Number(_orderedStops[_startMarkerIdx].lng) }
@@ -517,7 +523,7 @@ export async function generateRoutePolylines({
       // dragged an active Callingwood pickup and an active Hamptons driving stop
       // into the bicycle leg and drew cycling polylines to them.
       if (idx === _endMarkerIdx) return 'cycling';
-      if (idx > _startMarkerIdx && idx <= _endMarkerIdx) {
+      if ((_startMarkerIdx < 0 || idx > _startMarkerIdx) && idx < _endMarkerIdx) {
         const own = String(delivery?.transport_mode || '').toLowerCase();
         if (own === 'cycling') return 'cycling';
         if (own === 'pedestrian') return 'pedestrian';
