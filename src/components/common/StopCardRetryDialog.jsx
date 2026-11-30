@@ -23,23 +23,23 @@ export default function StopCardRetryDialog({
   store,
   isRetrying,
   handleCancelRetry,
-  handleConfirmRetry,
+  handleConfirmRetry
 }) {
   if (!showRetryConfirm || !delivery) return null;
 
   return ReactDOM.createPortal(
     <div
       className="fixed inset-0 flex items-center justify-center"
-      style={{ background: 'rgba(0, 0, 0, 0.6)', zIndex: 999999, pointerEvents: 'auto' }}
-    >
+      style={{ background: 'rgba(0, 0, 0, 0.6)', zIndex: 999999, pointerEvents: 'auto' }}>
+      
       <div
         role="dialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
-        className="rounded-lg shadow-xl p-6 max-w-md w-full mx-4 bg-surface"
-      >
+        className="rounded-lg shadow-xl p-6 max-w-md w-full mx-4 bg-surface">
+        
         <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
           <RotateCcw className="w-5 h-5 text-blue-600" />
           Confirm Retry
@@ -69,7 +69,7 @@ export default function StopCardRetryDialog({
                   </div>
                 </div>
                 {String(delivery.delivery_notes || '').trim() &&
-                <div className="mt-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-1 text-xs text-body whitespace-pre-line break-words">
+                <div className="mt-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-1 text-xs text-body whitespace-pre-line break-words hidden">
                   <span className="font-semibold">then the current notes:</span>{'\n'}{String(delivery.delivery_notes || '').trim()}
                 </div>
                 }
