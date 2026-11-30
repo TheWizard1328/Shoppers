@@ -2249,9 +2249,9 @@ export default function DriverPayroll() {
           </div>
         )}
         {/* Header */}
-        <div className="bg-[var(--bg-slate-50)]/95 pt-1 pb-1 sticky top-0 z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 backdrop-blur supports-[backdrop-filter]:bg-[var(--bg-slate-50)]/75 w-full min-w-0 overflow-x-hidden">
+        <div className="bg-[var(--bg-slate-50)]/95 pt-1 pb-1 sticky top-0 z-10 flex flex-col min-[480px]:flex-row min-[480px]:flex-wrap min-[480px]:items-center lg:flex-nowrap lg:items-center lg:justify-between gap-2 backdrop-blur supports-[backdrop-filter]:bg-[var(--bg-slate-50)]/75 w-full min-w-0 overflow-x-hidden">
           {/* Row 1 (Mobile) / Left section (Desktop) */}
-          <div className="flex items-center gap-3 justify-between w-full lg:w-auto">
+          <div className="flex items-center gap-3 justify-between w-full min-[480px]:w-auto min-[480px]:flex-1 lg:w-auto lg:flex-none">
             <div className="flex items-center gap-2 min-w-0 flex-1 lg:flex-initial lg:gap-3">
               <DollarSign className="w-6 h-6 lg:w-8 lg:h-8 text-emerald-600 flex-shrink-0" />
               <h1 className="text-lg lg:text-2xl font-bold truncate lg:min-w-[200px] text-body">Driver Payroll</h1>
@@ -2323,7 +2323,7 @@ export default function DriverPayroll() {
           </div>
           
           {/* Row 2 (Mobile centered) / Middle section (Desktop) */}
-          <div className="flex flex-row items-center gap-2 justify-center w-full">
+          <div className="flex flex-row items-center gap-2 justify-center w-full min-[480px]:w-auto min-[480px]:justify-start lg:w-full lg:justify-center">
             {/* City, Year, Driver Dropdowns */}
             <div className="flex items-center gap-2">
               {/* City Filter — desktop only now; mobile version moved next to header title above */}

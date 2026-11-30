@@ -215,7 +215,7 @@ export default function PayrollMobileCard({
             <div></div>
             <div></div>
             <div className="text-right">Period</div>
-            <div></div>
+            <div style={{ borderLeft: '1px solid var(--border-slate-300)' }}></div>
             <div className="text-right">YTD</div>
           </div>
 
@@ -224,7 +224,7 @@ export default function PayrollMobileCard({
             <div className="text-left text-label">Gross:</div>
             <div className="text-right pr-0.5 text-label">$</div>
             <div className="text-right font-semibold">{periodGross.toFixed(2)}</div>
-            <div className="text-right pr-0.5 text-label">$</div>
+            <div className="text-right pr-0.5 text-label" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>$</div>
             <div className="text-right font-semibold">{(ytdDataByDriver[data.driver.id]?.ytdGrossPay || 0).toFixed(2)}</div>
           </div>
 
@@ -234,7 +234,7 @@ export default function PayrollMobileCard({
             <div className="text-left text-label">Tax:</div>
             <div className="text-right pr-0.5 text-label">$</div>
             <div className="text-right font-semibold">{periodTax.toFixed(2)}</div>
-            <div className="text-right pr-0.5 text-label">$</div>
+            <div className="text-right pr-0.5 text-label" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>$</div>
             <div className="text-right font-semibold">{(ytdDataByDriver[data.driver.id]?.ytdTaxAmount || 0).toFixed(2)}</div>
           </div>
           }
@@ -258,7 +258,7 @@ export default function PayrollMobileCard({
               </div>
               <div className="text-right pr-0.5">{isNeg ? '+$' : '-$'}</div>
               <div className="text-right font-semibold">{Math.abs(periodDeductions).toFixed(2)}</div>
-              <div className="text-right pr-0.5" style={{ color: isYtdNeg ? '#16a34a' : '#ef4444' }}>{isYtdNeg ? '+$' : '-$'}</div>
+              <div className="text-right pr-0.5" style={{ color: isYtdNeg ? '#16a34a' : '#ef4444', borderLeft: '1px solid var(--border-slate-300)' }}>{isYtdNeg ? '+$' : '-$'}</div>
               <div className="text-right font-semibold" style={{ color: isYtdNeg ? '#16a34a' : '#ef4444' }}>{Math.abs(ytdDed).toFixed(2)}</div>
             </div>
             );
@@ -279,7 +279,7 @@ export default function PayrollMobileCard({
               </div>
               <div className="text-right pr-0.5">+$</div>
               <div className="text-right font-semibold">{(bonusAmount || 0).toFixed(2)}</div>
-              <div className="text-right pr-0.5">+$</div>
+              <div className="text-right pr-0.5" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>+$</div>
               <div className="text-right font-semibold">{(ytdDataByDriver[data.driver.id]?.ytdBonusAmount || 0).toFixed(2)}</div>
             </div>
           }
@@ -298,7 +298,7 @@ export default function PayrollMobileCard({
               </div>
               <div className="text-right pr-0.5">+$</div>
               <div className="text-right font-semibold">{(appFeeAmount || 0).toFixed(2)}</div>
-              <div className="text-right pr-0.5">+$</div>
+              <div className="text-right pr-0.5" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>+$</div>
               <div className="text-right font-semibold">{(ytdDataByDriver[data.driver.id]?.ytdAppFeeAmount || 0).toFixed(2)}</div>
             </div>
           }
@@ -308,7 +308,7 @@ export default function PayrollMobileCard({
             <div className="text-left">Net:</div>
             <div className="text-right pr-0.5">$</div>
             <div className="text-right">{periodNet.toFixed(2)}</div>
-            <div className="text-right pr-0.5">$</div>
+            <div className="text-right pr-0.5" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>$</div>
             <div className="text-right">{(ytdDataByDriver[data.driver.id]?.ytdNetPay || 0).toFixed(2)}</div>
           </div>
 
@@ -316,7 +316,7 @@ export default function PayrollMobileCard({
           <div className="grid gap-1 text-label" style={{ gridTemplateColumns: '1fr 22px 60px 22px 60px' }}>
             <div className="text-left">Paid:</div>
             <div className="text-right pr-0.5">$</div>
-            <div className="text-right font-semibold">
+            <div className="text-right font-semibold" style={{ gridColumn: '3 / 6' }}>
               {(isAdmin || currentUser?.id === data.driver.id) ? (
                 <div className="flex items-center justify-end gap-1">
                   <input
@@ -340,7 +340,7 @@ export default function PayrollMobileCard({
                         if (owedLocal.changed) setDriverNotes(owedLocal.notes);
                       }
                     }}
-                    className="h-7 w-full min-w-0 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-1 text-right font-semibold text-slate-900 dark:text-slate-100"
+                    className="h-6 w-full min-w-0 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-1 py-0 text-xs leading-none text-right font-semibold text-slate-900 dark:text-slate-100"
                   />
                   <button
                     type="button"
@@ -356,8 +356,6 @@ export default function PayrollMobileCard({
                 paidAmountValue.toFixed(2)
               )}
             </div>
-            <div></div>
-            <div></div>
           </div>
           }
 
