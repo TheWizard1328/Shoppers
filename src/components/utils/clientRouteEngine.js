@@ -326,11 +326,35 @@ export function fillUnopenedWindowWait(stops, legs, nowMin) {
   };
   // Only stops that owe nothing to a pickup can be pulled forward: a pickup or
   // an in-hand stop. A pending delivery stays behind its own store pickup.
-  const freeToMove = (st) => {
+  // OWNER RULE (Nov 30 2026): a PENDING delivery may also fill the wait — it
+  // just has to stay behind its own pickup. Before this, every pending stop
+  // piled up behind a single pending stop that happened to carry a later
+  // window start (Melissa Goberdhan 11:30), because pending stops could never
+  // move and the unopened stop's floor dragged the whole tail with it.
+  const pickupIdOf = (st) => String(st?.delivery?.puid || st?.delivery?.stop_id || '');
+  const pickupIdxOf = (st) => {
+    const pid = pickupIdOf(st);
+    if (!pid) return -1;
+    for (let k = 0; k < order.length; k += 1) {
+      const cand = order[k];
+      if (!cand) continue;
+      const cd = cand.delivery || {};
+      if ((cand.isPickup === true || !cd.patient_id) && String(cd.stop_id || cd.puid || '') === pid) return k;
+    }
+    return -1;
+  };
+  const freeToMove = (st, windowedPos) => {
     if (!st) return false;
     const d = st.delivery || {};
     if (st.isPickup === true || !d.patient_id) return true;
-    return ['en_route', 'in_transit'].includes(String(d.status || '').toLowerCase());
+    const status = String(d.status || '').toLowerCase();
+    if (['en_route', 'in_transit'].includes(status)) return true;
+    if (status === 'pending') {
+      const pIdx = pickupIdxOf(st);
+      // Its pickup must already be ahead of the unopened stop we are moving past.
+      return pIdx >= 0 && pIdx < windowedPos;
+    }
+    return false;
   };
 
   // HERE's own duration is reused whenever a pair survives the reorder; a new
@@ -383,7 +407,7 @@ export function fillUnopenedWindowWait(stops, legs, nowMin) {
     // long as the windowed stop still lands inside its own window.
     while (pos + 1 < order.length) {
       const nxt = order[pos + 1];
-      if (!servableNow(nxt) || !freeToMove(nxt)) break;
+      if (!servableNow(nxt) || !freeToMove(nxt, pos)) break;
       const trial = order.slice();
       const [self] = trial.splice(pos, 1);
       trial.splice(pos + 1, 0, self);
