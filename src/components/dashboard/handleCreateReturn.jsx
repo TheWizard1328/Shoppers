@@ -254,6 +254,10 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
         source: 'return',
         bypassDriverStatus: true,
         clearNextDeliveryLock: true,
+        // OWNER RULE (Nov 30 2026): the new return is an ACTIVE stop — it
+        // sequences with the current active stops only; pending stops have no
+        // bearing on its position.
+        sequenceActiveOnly: true,
         skipServerWrite: true
       });
 

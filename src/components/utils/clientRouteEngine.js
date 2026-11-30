@@ -630,6 +630,7 @@ export async function optimizeRouteClientSide({
   polylineApiKey = null,
   clearNextDeliveryLock = false,
   includePendingPolylines = false,
+  sequenceActiveOnly = false,
   // Stop ids whose deviation_waypoints must survive this run untouched (owner
   // report Nov 19 2026: correcting a patient's address on the in-transit stop
   // wiped the driven path). Callers pass the stops the driver is already
@@ -1156,9 +1157,21 @@ let _inheritedWindowCount = 0;
     ? (explicitNextIsActive ? explicitNextStop : (implicitNextStop || null))
     : null;
   const routeOriginStop = lockedNextStop || null;
-  const stopsToSequence = routeOriginStop
+  let stopsToSequence = routeOriginStop
     ? orderedOptimizationStops.filter(s => s.delivery.id !== routeOriginStop.delivery.id)
     : orderedOptimizationStops;
+  // OWNER RULE (Nov 30 2026): a retry/return run sequences the ACTIVE stops
+  // only. Pending stops are set aside here and appended after the sequenced
+  // actives, so a pending stop's window can never drag a new active stop
+  // behind it. Numbering still covers the whole route (they are re-added).
+  const _pendingAsideStops = sequenceActiveOnly
+    ? stopsToSequence.filter((s) => String(s.delivery?.status || '').toLowerCase() === 'pending')
+    : [];
+  if (_pendingAsideStops.length > 0) {
+    const _asideIds = new Set(_pendingAsideStops.map((s) => s.delivery.id));
+    stopsToSequence = stopsToSequence.filter((s) => !_asideIds.has(s.delivery.id));
+    console.warn(`[clientRouteEngine] ${source} — active-only sequencing: ${_pendingAsideStops.length} pending stop(s) set aside (no bearing on the order)`);
+  }
   console.log(`[clientRouteEngine] ${source} — isNextDelivery lock: explicit=${explicitNextStop?.delivery.id || 'none'}(active=${explicitNextIsActive}), implicit=${implicitNextStop?.delivery.id || 'none'}, locked=${lockedNextStop?.delivery.id || 'none'}`);
 
   let usedTimeWindows = true;
@@ -1537,6 +1550,23 @@ let _inheritedWindowCount = 0;
             ...finalLegs
           ]
         : finalLegs;
+    }
+  }
+
+  // OWNER RULE (Nov 30 2026): the pending stops set aside above are appended
+  // AFTER the sequenced active stops, in their existing order, so they keep
+  // their place on the route without influencing the new active stop.
+  if (_pendingAsideStops.length > 0) {
+    const _asideSorted = _pendingAsideStops.slice().sort((a, b) =>
+      (Number(a.delivery?.stop_order) || 9999) - (Number(b.delivery?.stop_order) || 9999));
+    let _prevAside = routeStops[routeStops.length - 1] || null;
+    for (const _st of _asideSorted) {
+      if (routeStops.some((x) => x.delivery?.id === _st.delivery?.id)) continue;
+      const _from = _prevAside ? { lat: _prevAside.lat, lng: _prevAside.lng } : null;
+      const _km = _from ? calculateCrowFliesDistance(_from.lat, _from.lng, _st.lat, _st.lng) : 0;
+      routeStops.push(_st);
+      directionsLegs.push({ duration: Math.ceil((_km / 40) * 60 * 60 * 1.3), distance: _km * 1000 });
+      _prevAside = _st;
     }
   }
 

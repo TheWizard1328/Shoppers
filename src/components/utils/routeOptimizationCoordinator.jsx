@@ -97,6 +97,9 @@ async function _performRouteOptimizationInner({
   // normally polyline-free until accepted). Manual FAB passes true so the whole
   // future route path is visible before the driver starts the day.
   includePendingPolylines = false,
+  // OWNER RULE (Nov 30 2026): retry/return runs sequence the ACTIVE stops only;
+  // pending stops are appended after them and never influence the new stop.
+  sequenceActiveOnly = false,
   forceRegenerate = false,
   clearNextDeliveryLock = false,
   skipServerWrite = false,
@@ -539,6 +542,7 @@ async function _performRouteOptimizationInner({
         excludeStopIds,
         startingStopOrder,
         includePendingPolylines,
+        sequenceActiveOnly,
         preserveDeviationStopIds,
       }).catch((err) => {
         // Full message + stack head — remoteLogger JSON-stringifies Error

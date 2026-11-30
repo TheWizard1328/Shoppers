@@ -257,6 +257,10 @@ export function useStopCardStartActions({
               preserveExistingOrder: false,
               awaitServerWrite: true,
               forceRegenerate: false,
+              // OWNER RULE (Nov 30 2026): the new retry is an ACTIVE stop — it
+              // sequences with the current active stops only; pending stops
+              // have no bearing on its position.
+              sequenceActiveOnly: true,
               // A retry moved to another day is a FUTURE route: its pending
               // stops need planned polylines too, exactly like the manual FAB.
               includePendingPolylines: !!_isNewDate,
