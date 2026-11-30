@@ -2,7 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom";
 import { Button } from "@/components/ui/button";
 import { RotateCcw } from "lucide-react";
-import { redeliveryHead, retriedStampText } from './stopCardActionHelpers';
+import { redeliveryHead, redeliveryCarriedNotes, retriedStampText } from './stopCardActionHelpers';
 import { formatPhoneNumber } from '../utils/phoneFormatter';
 import { getDriverDisplayName } from '../utils/driverUtils';
 
@@ -74,6 +74,11 @@ export default function StopCardRetryDialog({
                     {redeliveryHead(delivery, isoDay(1))}
                   </div>
                 </div>
+                {redeliveryCarriedNotes(delivery) &&
+                <div className="mt-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-1 text-xs text-body whitespace-pre-line break-words">
+                  <span className="font-semibold">then the existing notes ([FAILED] lines stay on the failed stop):</span>{'\n'}{redeliveryCarriedNotes(delivery)}
+                </div>
+                }
                 
 
 

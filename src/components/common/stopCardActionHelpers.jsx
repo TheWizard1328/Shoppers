@@ -375,9 +375,20 @@ export function redeliveryHead(delivery, retryDateKey) {
   return `[Redelivery] From ${fromLabel}`;
 }
 
+// OWNER RULE (Nov 30 2026): the retry delivery must NOT carry the original's
+// [FAILED] reason lines — that history stays on the failed stop only.
+export function redeliveryCarriedNotes(delivery) {
+  return String(delivery?.delivery_notes || '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !/^\[?failed\]?\b/i.test(line))
+    .join('\n')
+    .trim();
+}
+
 export function redeliveryNoteText(delivery, retryDateKey) {
   const head = redeliveryHead(delivery, retryDateKey);
-  const base = String(delivery?.delivery_notes || '').trim();
+  const base = redeliveryCarriedNotes(delivery);
   return base ? `${head}\n${base}` : head;
 }
 
