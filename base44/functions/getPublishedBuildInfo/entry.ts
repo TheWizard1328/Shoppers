@@ -15,10 +15,32 @@ const LIVE_HOSTS = [
   'https://www.wizardworxx.com',
 ];
 
+// ALLOWLISTED EXTRA HOSTS (owner report Nov 30 2026): the owner's APK and PWA
+// both run the PREVIEW path, but the APK's WebView could not read its own
+// /version.json (preview auth gate), so the sidebar (+N) fell back to the
+// WEB_VERSION digit difference and read (+10) where the PWA read (+21). The
+// client can now ask for the RUNNING deployment's version.json by host, read
+// server-side. Only these hosts are ever fetched.
+const EXTRA_HOSTS = [
+  'https://preview--rx-deliver-2408a9d6.base44.app',
+  'https://preview-sandbox--68570f3cd01bfa2d2408a9d6.base44.app',
+];
+
 Deno.serve(async (req) => {
   try {
+    let requestedHost = null;
+    try {
+      const body = await req.json();
+      const raw = String(body?.host || '').trim();
+      if (raw) {
+        const norm = raw.replace(/\/+$/, '');
+        if (EXTRA_HOSTS.includes(norm)) requestedHost = norm;
+        else return Response.json({ error: `host not allowed: ${norm}` }, { status: 400 });
+      }
+    } catch (_) { /* no body — live lookup */ }
+
     let lastError = null;
-    for (const host of LIVE_HOSTS) {
+    for (const host of (requestedHost ? [requestedHost] : LIVE_HOSTS)) {
       try {
         const res = await fetch(`${host}/version.json?cb=${Date.now()}`, {
           headers: { 'Cache-Control': 'no-cache' },

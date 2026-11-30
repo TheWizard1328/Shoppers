@@ -41,6 +41,22 @@ const writeMirror = (digits) => {
   try { if (digits) localStorage.setItem(MIRROR_KEY, JSON.stringify(digits)); } catch { /* ignore */ }
 };
 
+// PUSH-COUNT MIRROR (owner report Nov 30 2026): the APK showed (+10) while the
+// PWA showed (+21). A failed backend lookup returned null, which collapsed the
+// badge onto the WEB_VERSION digit difference (19 - 9 = 10). The last good LIVE
+// push count is mirrored without a TTL so a blip can never re-inflate or deflate
+// the badge.
+const PUSH_MIRROR_KEY = 'rxdeliver_live_push_count';
+const readPushMirror = () => {
+  try {
+    const n = Number(localStorage.getItem(PUSH_MIRROR_KEY));
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch { return null; }
+};
+const writePushMirror = (n) => {
+  try { if (Number.isFinite(n) && n > 0) localStorage.setItem(PUSH_MIRROR_KEY, String(n)); } catch { /* ignore */ }
+};
+
 const readCache = () => {
   try {
     const raw = localStorage.getItem(CACHE_KEY);
@@ -94,7 +110,8 @@ export const getPublishedApkDigitSync = () => {
 export const getPublishedPushSync = () => {
   const cached = readCache();
   const p = Number(cached?.pushCount);
-  return Number.isFinite(p) && p > 0 ? p : null;
+  if (Number.isFinite(p) && p > 0) { writePushMirror(p); return p; }
+  return readPushMirror();
 };
 
 /**
@@ -114,6 +131,7 @@ export async function fetchPublishedPushCount({ force = false } = {}) {
     const data = res?.data || res;
     const pushCount = Number(data?.pushCount);
     if (!Number.isFinite(pushCount) || pushCount <= 0) return getPublishedPushSync();
+    writePushMirror(pushCount);
     writeCache({
       buildNumber: Number(data?.buildNumber) || Number(cached?.buildNumber) || 0,
       webVersion: Number(data?.webVersion) || 0, apkDigit: Number(data?.apkDigit) || 0,

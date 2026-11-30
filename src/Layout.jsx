@@ -445,10 +445,28 @@ export default function Layout({ children, currentPageName }) {
     if (!isOwnerDevice) return;
     let cancelled = false;
     (async () => {
+      // OWNER REPORT (Nov 30 2026): the PWA read (+21) while the APK read
+      // (+10) on the SAME preview bundle. (+10) is exactly WEB_VERSION(19) minus
+      // the live web digit (9), i.e. the digit fallback — so the APK never
+      // resolved its own served push count and fell through. A same-origin
+      // fetch can fail inside the WebView (preview auth gate, CDN cache), so:
+      // retry it, then read the RUNNING deployment's version.json through the
+      // backend function (server-side, no CORS/cookie limits).
+      for (let attempt = 0; attempt < 3 && !cancelled; attempt++) {
+        try {
+          const res = await fetch(`/version.json?ts=${Date.now()}-${attempt}`, { cache: 'no-store', credentials: 'include' });
+          if (res.ok) {
+            const data = await res.json();
+            const n = Number(data?.pushCount);
+            if (Number.isFinite(n) && n > 0) { if (!cancelled) setOwnDeployPushCount(n); return; }
+          }
+        } catch (_) { /* retry */ }
+        await new Promise((r) => setTimeout(r, 1200));
+      }
       try {
-        const res = await fetch(`/version.json?ts=${Date.now()}`, { cache: 'no-store' });
-        if (!res.ok) return;
-        const data = await res.json();
+        const origin = (typeof window !== 'undefined' && window.location?.origin) || '';
+        const res = await base44.functions.invoke('getPublishedBuildInfo', { host: origin });
+        const data = res?.data || res;
         const n = Number(data?.pushCount);
         if (!cancelled && Number.isFinite(n) && n > 0) setOwnDeployPushCount(n);
       } catch (_) { /* best-effort */ }
