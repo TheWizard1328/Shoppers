@@ -2198,6 +2198,9 @@ const finalDataHasCompleteTxMirror = (res, rows) =>
     items = items.filter((item) => {
       const linkedDelivery = deliveryById.get(item.delivery_id);
       if (linkedDelivery?.status === 'pending') return false;
+      // Same patient + same amount already carried by a newer retry — the
+      // failed row's item is a duplicate, not a second COD.
+      if (linkedDelivery && _dedupedFailedIds.has(String(linkedDelivery.id))) return false;
       // Durable collected stamp: purge-on-collection deleted the settled tx
       // rows, so transactions can't prove collection for these — the Delivery
       // flag is the authority. Without this, collected CODs with leftover
@@ -2578,6 +2581,27 @@ const finalDataHasCompleteTxMirror = (res, rows) =>
   }, [allTransactions, lookbackStart, visibleLocationIds, selectedStoreFilter, selectedDriverFilter, selectedDriverUserIds, locationConfigs, stores, drivers, getTransactionSearchNames, getTransactionFilterDate, getTransactionEffectiveDateString, findMatchingDeliveryForTransaction, visibleSquareLocationConfigIds, getDriverColorForId]);
 
   const filteredCatalogRows = useMemo(() => {
+    // OWNER RULE (Nov 30 2026): a retried failed COD keeps its amount now, so
+    // the same patient+amount must never appear twice on this page. Hide the
+    // FAILED row's catalog item when a NEWER same-patient, same-amount
+    // delivery (the retry) exists and is still active or completed.
+    const _newestActiveByPatientAmt = new Map();
+    const _failedCandidates = [];
+    for (const _d of deliveries || []) {
+      const _amt = Math.round(Number(_d?.cod_total_amount_required || 0) * 100);
+      if (!(_amt > 0) || !_d?.patient_id) continue;
+      const _k = `${_d.patient_id}|${_amt}`;
+      const _t = new Date(_d.created_date || 0).getTime();
+      const _st = String(_d.status || '');
+      if (_st === 'failed') {
+        _failedCandidates.push({ id: String(_d.id || ''), k: _k, t: _t });
+      } else if (['pending', 'in_transit', 'en_route', 'completed'].includes(_st)) {
+        if (_t > (_newestActiveByPatientAmt.get(_k) || 0)) _newestActiveByPatientAmt.set(_k, _t);
+      }
+    }
+    const _dedupedFailedIds = new Set(
+      _failedCandidates.filter((f) => (_newestActiveByPatientAmt.get(f.k) || 0) > f.t).map((f) => f.id)
+    );
     const rows = (catalogItems || []).
     filter((item) => {
       // Resolve the linked delivery first so we can filter by the store it's actually assigned to

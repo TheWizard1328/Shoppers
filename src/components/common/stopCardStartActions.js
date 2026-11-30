@@ -146,11 +146,13 @@ export function useStopCardStartActions({
               updateDeliveryLocal(delivery.id, _notePatch, { skipSmartRefresh: true }).catch(() => null);
               base44.entities.Delivery.update(delivery.id, _notePatch).catch(() => null);
             }
+            // OWNER RULE (Nov 30 2026): Retry no longer clears the failed
+            // delivery's COD amount to collect — the failed stop keeps its
+            // amount (the COD pages dedupe the same patient+amount instead).
             const _retryStamp = {
               cod_retried_at: new Date().toISOString(),
               ...(retryDeliveryId ? { cod_retry_delivery_id: retryDeliveryId } : {}),
-              cod_retried_amount: Number(delivery.cod_total_amount_required) || 0,
-              cod_total_amount_required: 0
+              cod_retried_amount: Number(delivery.cod_total_amount_required) || 0
             };
             updateDeliveryLocal(delivery.id, _retryStamp, { skipSmartRefresh: true }).catch(() => null);
             base44.entities.Delivery.update(delivery.id, _retryStamp).catch(() => null);
