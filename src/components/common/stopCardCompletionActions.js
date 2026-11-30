@@ -464,6 +464,9 @@ export function useStopCardCompletionActions({
           stores,
           appUsers,
           source: 'accept_all',
+          // OWNER RULE (Nov 30 2026): Accept All is the ONLY path allowed to
+          // write delivery start times onto pending stops.
+          allowPendingStartWrite: true,
           bypassDriverStatus: true,
           recalcTrackingNumbers: true,   // TR# computed inside coordinator, merged atomically with stop_order
           recalcTrackingStoreId: delivery.store_id,  // Only WRITE TR#s for this store — see all for collision detection

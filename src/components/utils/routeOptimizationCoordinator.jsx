@@ -100,6 +100,9 @@ async function _performRouteOptimizationInner({
   // OWNER RULE (Nov 30 2026): retry/return runs sequence the ACTIVE stops only;
   // pending stops are appended after them and never influence the new stop.
   sequenceActiveOnly = false,
+  // OWNER RULE (Nov 30 2026): only Accept All may persist delivery start times
+  // onto pending stops; every other run floors them in memory only.
+  allowPendingStartWrite = false,
   forceRegenerate = false,
   clearNextDeliveryLock = false,
   skipServerWrite = false,
@@ -543,6 +546,7 @@ async function _performRouteOptimizationInner({
         startingStopOrder,
         includePendingPolylines,
         sequenceActiveOnly,
+        allowPendingStartWrite,
         preserveDeviationStopIds,
       }).catch((err) => {
         // Full message + stack head — remoteLogger JSON-stringifies Error

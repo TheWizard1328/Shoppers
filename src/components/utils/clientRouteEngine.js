@@ -631,6 +631,9 @@ export async function optimizeRouteClientSide({
   clearNextDeliveryLock = false,
   includePendingPolylines = false,
   sequenceActiveOnly = false,
+  // OWNER RULE (Nov 30 2026): ONLY the Accept All path may write delivery start
+  // times onto pending stops. Every other run floors a blank start IN MEMORY.
+  allowPendingStartWrite = false,
   // Stop ids whose deviation_waypoints must survive this run untouched (owner
   // report Nov 19 2026: correcting a patient's address on the in-transit stop
   // wiped the driven path). Callers pass the stops the driver is already
@@ -2988,7 +2991,7 @@ let _inheritedWindowCount = 0;
     const _deviationWaypoints = deviationTransferChanges.get(stop.id);
     if (_deviationWaypoints) updateData.deviation_waypoints = _deviationWaypoints;
 
-    if (pendingStartTime) {
+    if (pendingStartTime && allowPendingStartWrite) {
       updateData.delivery_time_start = pendingStartTime;
       stop.delivery_time_start = pendingStartTime;
     }
@@ -3000,7 +3003,7 @@ let _inheritedWindowCount = 0;
     // ONLY when the delivery's own field is blank. The old version stamped the
     // patient window unconditionally for pending stops, overwriting per-
     // delivery windows a dispatcher had explicitly set.
-    if (stop.patient_id && isPending && !_isTransferredOtherDate(stop)) {
+    if (allowPendingStartWrite && stop.patient_id && isPending && !_isTransferredOtherDate(stop)) {
       const patient = patientMap.get(stop.patient_id);
       if (patient) {
         if (patient.time_window_start && !stop.delivery_time_start) {
