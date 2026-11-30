@@ -202,16 +202,18 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                       </div>
                     </div>
                     {(() => {
+                      // OWNER RULE (Nov 29 2026): keep the driver's carriage
+                      // returns as separate lines, never joined with a dot.
                       const cleanNotes = String(d.delivery_notes || '')
-                        .split('\n')
+                        .split(/\r?\n/)
                         .map((line) => line.replace(/\[(Retried|Returned|Redelivery)\]\s*\[[^\]]*\]/gi, '').trim())
                         .filter(Boolean)
-                        .join(' · ');
+                        .join('\n');
                       if (!cleanNotes) return null;
                       return (
                         <div className="rounded bg-slate-50 dark:bg-slate-800/60 px-2 py-1">
                           <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">Delivery notes</div>
-                          <div className="text-xs text-body break-words">{cleanNotes}</div>
+                          <div className="text-xs text-body break-words whitespace-pre-line">{cleanNotes}</div>
                         </div>
                       );
                     })()}
