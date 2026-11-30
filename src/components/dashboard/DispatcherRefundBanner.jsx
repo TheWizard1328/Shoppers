@@ -80,7 +80,25 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
           if (String(d.cod_returned_at || '')) return false;
           return true;
         });
-        if (!cancelled) setRows(needed);
+        // OWNER RULE (Nov 29 2026): never show "Patient" when a name exists.
+        // Deliveries outside the loaded window have no patient record in app
+        // data, so resolve any still-missing name straight from the server.
+        const localName = (d) => {
+          if (d.patient_name) return d.patient_name;
+          const p = patientsList.find((x) => x && (x.id === d.patient_id || x.patient_id === d.patient_id));
+          return p?.full_name || [p?.first_name, p?.last_name].filter(Boolean).join(' ') || '';
+        };
+        const fetched = {};
+        const missingIds = [...new Set(needed.filter((d) => !localName(d)).map((d) => d.patient_id).filter(Boolean))];
+        await Promise.all(missingIds.slice(0, 40).map(async (pid) => {
+          try {
+            const p = await base44.entities.Patient.get(pid);
+            fetched[pid] = p?.full_name || [p?.first_name, p?.last_name].filter(Boolean).join(' ') || '';
+          } catch { /* leave blank */ }
+        }));
+        if (!cancelled) {
+          setRows(needed.map((d) => ({ ...d, _patientLabel: localName(d) || fetched[d.patient_id] || '' })));
+        }
       } catch { /* banner is advisory */ }
     };
     load();
@@ -102,6 +120,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
   }, [allowed]);
 
   const nameOf = (d) => {
+    if (d._patientLabel) return d._patientLabel;
     if (d.patient_name) return d.patient_name;
     const p = patientsList.find((x) => x && (x.id === d.patient_id || x.patient_id === d.patient_id));
     return p?.full_name || [p?.first_name, p?.last_name].filter(Boolean).join(' ') || 'Patient';
@@ -126,6 +145,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
       >
         <AlertTriangle className="w-4 h-4" />
         {sorted.length} failed COD{sorted.length === 1 ? '' : 's'} need a refund
+        <span className="font-normal opacity-90">· Click for more info</span>
       </div>
 
       {open && ReactDOM.createPortal(
@@ -155,6 +175,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                   <div key={d.id} className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
+                        <div className="text-sm font-semibold text-body truncate max-w-[240px]">{nameOf(d)}</div>
                         <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                           Attempted on: {attemptedAt(d)}
                         </div>
@@ -165,9 +186,6 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                       <div className="text-right shrink-0">
                         <div className="font-bold text-red-600">${amount.toFixed(2)}</div>
                         <div className="text-[11px] text-slate-500">COD to refund</div>
-                        <div className="mt-1 text-sm font-semibold text-body truncate max-w-[190px]">
-                          {nameOf(d)}
-                        </div>
                         {(() => {
                           const dn = driverOf(d);
                           const bg = dn !== 'Unassigned' ? generateDriverColor(dn) : '#94a3b8';
