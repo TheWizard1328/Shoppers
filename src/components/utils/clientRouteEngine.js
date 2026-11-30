@@ -324,6 +324,17 @@ export function fillUnopenedWindowWait(stops, legs, nowMin) {
     const s = startOf(st);
     return !Number.isFinite(s) || s <= now + 1;
   };
+  // OWNER FIX (Nov 30 2026): a start is a FLOOR, so "can this stop be served
+  // before the unopened stop we are moving it past" is the real question — not
+  // "can it be served right now". A pickup-derived floor (09:20) is NOT
+  // servable at 00:36 yet, which blocked every fill and left one 11:30 stop
+  // holding the whole tail behind it.
+  const servableBefore = (st, limitMin) => {
+    const s = startOf(st);
+    if (!Number.isFinite(s)) return true;
+    if (!Number.isFinite(limitMin)) return s <= now + 1;
+    return s <= limitMin + 1;
+  };
   // Only stops that owe nothing to a pickup can be pulled forward: a pickup or
   // an in-hand stop. A pending delivery stays behind its own store pickup.
   // OWNER RULE (Nov 30 2026): a PENDING delivery may also fill the wait — it
@@ -407,7 +418,7 @@ export function fillUnopenedWindowWait(stops, legs, nowMin) {
     // long as the windowed stop still lands inside its own window.
     while (pos + 1 < order.length) {
       const nxt = order[pos + 1];
-      if (!servableNow(nxt) || !freeToMove(nxt, pos)) break;
+      if (!servableBefore(nxt, ws) || !freeToMove(nxt, pos)) break;
       const trial = order.slice();
       const [self] = trial.splice(pos, 1);
       trial.splice(pos + 1, 0, self);
