@@ -94,16 +94,9 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
     // pickup that exists on THAT date, and its start comes from THAT pickup —
     // never from the failed delivery and never from the store default.
     const _routeDayKey = String(routeDate).slice(0, 10);
-    const _dayPickups = (deliveries || []).filter((d) => d && !d.patient_id
-      && String(d.delivery_date || '').slice(0, 10) === _routeDayKey);
-    const _pickupForDate = _dayPickups.find((p) => String(p.stop_id || p.puid || '') === String(originalDelivery.puid || ''))
-      || _dayPickups.find((p) => p.store_id === finalStoreId && ['en_route', 'in_transit'].includes(String(p.status || '').toLowerCase()))
-      || _dayPickups.find((p) => p.store_id === finalStoreId)
-      || null;
     if (String(routeDate).slice(0, 10) !== String(originalDelivery.delivery_date || '').slice(0, 10)) {
       const _dayPickup = resolveRetryPickupStopId({ delivery: originalDelivery, retryDate: routeDate, allDeliveries: deliveries });
       if (_dayPickup) puid = _dayPickup;
-      else if (_pickupForDate) puid = String(_pickupForDate.stop_id || _pickupForDate.puid || puid);
     }
     let finalStoreId = originalDelivery.store_id;
     let finalAmpm = originalDelivery.ampm_deliveries;
@@ -178,9 +171,27 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
 
     // OWNER RULE (Nov 30 2026): the return's time floor comes from its OWN
     // pickup on the route date (start + 5), never from the failed delivery.
-    const _parentPickupForWindow = (deliveries || []).find((d) => d && !d.patient_id
-      && String(d.delivery_date || '').slice(0, 10) === _routeDayKey
-      && String(d.stop_id || d.puid || '') === String(puid || '')) || _pickupForDate || null;
+    // The `deliveries` prop can hold the FAILED day's list, so when the route
+    // date has no pickup in it, read that date's rows from the server.
+    let _dayRows = (deliveries || []).filter((d) => d && d.driver_id === driverId
+      && String(d.delivery_date || '').slice(0, 10) === _routeDayKey);
+    if (!_dayRows.some((d) => !d.patient_id)) {
+      try {
+        const _srvRows = await base44.entities.Delivery.filter(
+          { driver_id: driverId, delivery_date: routeDate }, '-created_date', 300);
+        const _seen = new Set(_dayRows.map((d) => d.id));
+        for (const r of (_srvRows || [])) if (r && !_seen.has(r.id)) _dayRows.push(r);
+        console.warn(`[CREATE RETURN] route-date rows read from server: ${_dayRows.length}`);
+      } catch (_srvErr) {
+        console.warn('[CREATE RETURN] route-date read failed:', _srvErr?.message || _srvErr);
+      }
+    }
+    const _dayPickupRows = _dayRows.filter((d) => !d.patient_id);
+    const _assignedPickup = _dayPickupRows.find((p) => String(p.stop_id || p.puid || '') === String(puid || ''))
+      || _dayPickupRows.find((p) => ['en_route', 'in_transit'].includes(String(p.status || '').toLowerCase()))
+      || _dayPickupRows[0] || null;
+    if (_assignedPickup) puid = String(_assignedPickup.stop_id || _assignedPickup.puid || puid);
+    const _parentPickupForWindow = _assignedPickup;
     const returnDeliveryData = buildReturnDeliveryData({
       originalDelivery, returnPatient, store, routeDate, routeDateDeliveries,
       finalStoreId, finalAmpm, currentUser, generateUniqueSID, nextTrackingNumber, patients,
