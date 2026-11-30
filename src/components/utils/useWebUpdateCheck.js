@@ -157,6 +157,18 @@ const serverIsNewer = (server) => {
   // bundle is already current, whatever the push counters say (a stale or
   // cached version.json, or a bundle built from a different HEAD). Only a
   // strictly newer web digit or APK build counts as an update.
+  // OWNER REPORT (Nov 30 2026): "the APK keeps telling me there's an update
+  // available for the web version when there is not, because it rolled the web
+  // version back to 000 when I updated the APK." A bundle built by the APK
+  // workflow carries WEB_VERSION 0 by design, so EVERY served web digit looked
+  // higher and the balloon never cleared. A zero web digit means the counter
+  // was just reset, so it cannot be compared — only a higher push count counts.
+  if (WEB_VERSION === 0) {
+    const sp = Number(server.pushCount);
+    if (!Number.isFinite(sp) || sp <= 0) return false;
+    if (BUILT_PUSH_COUNT > 0) return sp > BUILT_PUSH_COUNT;
+    return false;
+  }
   const sWeb = Number(server.webVersion);
   const sBuild = Number(server.buildNumber);
   if (Number.isFinite(sWeb) && sWeb > 0 && sWeb <= WEB_VERSION) {

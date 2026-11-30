@@ -466,6 +466,18 @@ export default function Layout({ children, currentPageName }) {
         } catch (_) { /* retry */ }
         await new Promise((r) => setTimeout(r, 1200));
       }
+      // FINAL fallback (owner report Nov 30 2026): the APK cannot read its own
+      // version.json at all, so GitHub's HEAD commit count decides. It needs no
+      // preview auth, so the APK and the PWA end up on the same number.
+      for (let attempt = 0; attempt < 2 && !cancelled; attempt++) {
+        try {
+          const res = await base44.functions.invoke('getRepoPushCount', {});
+          const data = res?.data || res;
+          const n = Number(data?.pushCount);
+          if (Number.isFinite(n) && n > 0) { if (!cancelled) setOwnDeployPushCount(n); return; }
+        } catch (_) { /* retry */ }
+        await new Promise((r) => setTimeout(r, 1200));
+      }
       for (let attempt = 0; attempt < 2 && !cancelled; attempt++) {
         try {
           const res = await fetch(`/version.json?ts=${Date.now()}-${attempt}`, { cache: 'no-store', credentials: 'include' });
