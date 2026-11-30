@@ -61,9 +61,9 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
     const load = async () => {
       try {
         const [failed, marks] = await Promise.all([
-          base44.entities.Delivery.filter({ status: 'failed' }, '-delivery_date', 200).catch(() => []),
-          loadFailedRefundMarksMap().catch(() => ({})),
-        ]);
+        base44.entities.Delivery.filter({ status: 'failed' }, '-delivery_date', 200).catch(() => []),
+        loadFailedRefundMarksMap().catch(() => ({}))]
+        );
         const floor = new Date();
         floor.setDate(floor.getDate() - LOOKBACK_DAYS);
         const floorKey = dayKey(floor);
@@ -73,10 +73,10 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
           if (!(amount > 0)) return false;
           const dateKey = String(d.delivery_date || '').slice(0, 10);
           if (!dateKey || dateKey < floorKey) return false;
-          if (marks?.[String(d.id)]) return false;          // already marked refunded
+          if (marks?.[String(d.id)]) return false; // already marked refunded
           if (String(d.cod_refunded_at || '')) return false;
           const notes = String(d.delivery_notes || '');
-          if (/\[Returned\]/i.test(notes)) return false;     // return recorded
+          if (/\[Returned\]/i.test(notes)) return false; // return recorded
           if (String(d.cod_returned_at || '')) return false;
           return true;
         });
@@ -94,19 +94,19 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
           try {
             const p = await base44.entities.Patient.get(pid);
             fetched[pid] = p?.full_name || [p?.first_name, p?.last_name].filter(Boolean).join(' ') || '';
-          } catch { /* leave blank */ }
+          } catch {/* leave blank */}
         }));
         if (!cancelled) {
           setRows(needed.map((d) => ({ ...d, _patientLabel: localName(d) || fetched[d.patient_id] || '' })));
         }
-      } catch { /* banner is advisory */ }
+      } catch {/* banner is advisory */}
     };
     load();
     const id = setInterval(load, 120000);
     // OWNER RULE (Nov 29 2026): the warning and its dialog stay live over the
     // websocket — any delivery change or a refund mark on Square Balances
     // (AppSettings write) reloads the list immediately.
-    const onWs = () => { if (!cancelled) load(); };
+    const onWs = () => {if (!cancelled) load();};
     window.addEventListener('deliveriesUpdated', onWs);
     window.addEventListener('appSettingsUpdated', onWs);
     window.addEventListener('squareBalancesChanged', onWs);
@@ -141,8 +141,8 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
         className="fixed top-2 left-1/2 -translate-x-1/2 z-[9000] flex items-center gap-2 px-4 py-1.5 text-sm font-semibold text-white bg-red-600 rounded-full cursor-pointer shadow-lg whitespace-nowrap"
         onClick={() => setOpen(true)}
         role="button"
-        aria-label="Failed COD refunds needed"
-      >
+        aria-label="Failed COD refunds needed">
+        
         <AlertTriangle className="w-4 h-4" />
         {sorted.length} failed COD{sorted.length === 1 ? '' : 's'} need a refund
         <span className="font-normal opacity-90">· Click for more info</span>
@@ -154,8 +154,8 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="rounded-lg shadow-xl p-5 max-w-2xl w-full mx-4 max-h-[86vh] overflow-y-auto bg-surface"
-          >
+            className="rounded-lg shadow-xl p-5 max-w-2xl w-full mx-4 max-h-[86vh] overflow-y-auto bg-surface">
+            
             <div className="flex items-start justify-between mb-3">
               <h3 className="text-lg font-semibold flex items-center gap-2">
                 <AlertTriangle className="w-5 h-5 text-red-600" />
@@ -175,13 +175,13 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                   <div key={d.id} className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <div className="text-sm font-semibold text-body truncate max-w-[240px]">{nameOf(d)}</div>
+                        <div className="font-semibold text-body truncate max-w-[240px] text-lg">{nameOf(d)}</div>
                         <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                           Attempted on: {attemptedAt(d)}
                         </div>
-                        {d.tracking_number ? (
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400">TR# {d.tracking_number}</div>
-                        ) : null}
+                        {d.tracking_number ?
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">TR# {d.tracking_number}</div> :
+                        null}
                       </div>
                       <div className="text-right shrink-0">
                         <div className="font-bold text-red-600">${amount.toFixed(2)}</div>
@@ -193,40 +193,40 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                             <div className="mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium" style={{ background: bg, color: getContrastColor(bg) }}>
                               <User className="w-3 h-3" />
                               {dn}
-                            </div>
-                          );
+                            </div>);
+
                         })()}
                       </div>
                     </div>
-                    {rx.length > 0 && (
-                      <div>
+                    {rx.length > 0 &&
+                    <div>
                         <div className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1"><Pill className="w-3 h-3" /> Rx barcodes</div>
                         <div className="flex flex-wrap gap-2">
-                          {rx.map((v, i) => (
-                            <div key={`rx-${i}`} className="rounded border border-slate-200 dark:border-slate-700 bg-white p-1">
+                          {rx.map((v, i) =>
+                        <div key={`rx-${i}`} className="rounded border border-slate-200 dark:border-slate-700 bg-white p-1">
                               <BarcodeThumb value={v} height={32} />
                             </div>
-                          ))}
+                        )}
                         </div>
                       </div>
-                    )}
-                    {receipt.length > 0 && (
-                      <div>
+                    }
+                    {receipt.length > 0 &&
+                    <div>
                         <div className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1"><Receipt className="w-3 h-3" /> Receipt barcodes</div>
                         <div className="flex flex-wrap gap-2">
-                          {receipt.map((v, i) => (
-                            <div key={`rc-${i}`} className="rounded border border-slate-200 dark:border-slate-700 bg-white p-1">
+                          {receipt.map((v, i) =>
+                        <div key={`rc-${i}`} className="rounded border border-slate-200 dark:border-slate-700 bg-white p-1">
                               <BarcodeThumb value={v} height={32} />
                             </div>
-                          ))}
+                        )}
                         </div>
                       </div>
-                    )}
-                    {rx.length === 0 && receipt.length === 0 && (
-                      <div className="text-xs italic text-slate-400">No barcode images on this delivery.</div>
-                    )}
-                  </div>
-                );
+                    }
+                    {rx.length === 0 && receipt.length === 0 &&
+                    <div className="text-xs italic text-slate-400">No barcode images on this delivery.</div>
+                    }
+                  </div>);
+
               })}
             </div>
             <div className="flex justify-end mt-4">
@@ -236,6 +236,6 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
         </div>,
         document.body
       )}
-    </>
-  );
+    </>);
+
 }
