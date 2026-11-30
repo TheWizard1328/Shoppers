@@ -150,6 +150,18 @@ const serverIsNewer = (server) => {
   //
   // The git commit count is monotonic and travels in version.json. When BOTH
   // sides carry it, it alone decides — any push, web-only included, is newer.
+  // OWNER REPORT (Nov 30 2026): the APK re-prompted "update available" on
+  // EVERY reboot for a build that did not exist — it already ran web 21 while
+  // the served push count sat a few ahead. WEB_VERSION moves on every web push,
+  // so a server whose webVersion is not HIGHER than this bundle's proves the
+  // bundle is already current, whatever the push counters say (a stale or
+  // cached version.json, or a bundle built from a different HEAD). Only a
+  // strictly newer web digit or APK build counts as an update.
+  const sWeb = Number(server.webVersion);
+  const sBuild = Number(server.buildNumber);
+  if (Number.isFinite(sWeb) && sWeb > 0 && sWeb <= WEB_VERSION) {
+    if (!Number.isFinite(sBuild) || sBuild <= BUILD_NUMBER) return false;
+  }
   const serverPushes = Number(server.pushCount);
   if (BUILT_PUSH_COUNT > 0 && Number.isFinite(serverPushes) && serverPushes > 0) {
     return serverPushes > BUILT_PUSH_COUNT;

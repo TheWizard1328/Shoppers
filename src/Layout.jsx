@@ -464,8 +464,14 @@ export default function Layout({ children, currentPageName }) {
         await new Promise((r) => setTimeout(r, 1200));
       }
       try {
-        const origin = (typeof window !== 'undefined' && window.location?.origin) || '';
-        const res = await base44.functions.invoke('getPublishedBuildInfo', { host: origin });
+        // OWNER REPORT (Nov 30 2026): the APK badge read (+12) while the PWA
+        // read (+23) on the same preview bundle — (+12) is exactly web 21 minus
+        // the live digit 9, so the APK never resolved a served count. Asking the
+        // backend for THIS device's own origin was ambiguous (the APK boots on
+        // one host and hops to another). Ask for the PREVIEW deployment
+        // explicitly so every owner surface reads the same number.
+        const PREVIEW_ORIGIN = 'https://preview--rx-deliver-2408a9d6.base44.app';
+        const res = await base44.functions.invoke('getPublishedBuildInfo', { host: PREVIEW_ORIGIN });
         const data = res?.data || res;
         const n = Number(data?.pushCount);
         if (!cancelled && Number.isFinite(n) && n > 0) setOwnDeployPushCount(n);
