@@ -68,11 +68,11 @@ export default function StopCardRetryDialog({
                     {redeliveryHead(delivery, isoDay(1))}
                   </div>
                 </div>
-                {String(delivery.delivery_notes || '').trim() &&
-                <div className="mt-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-1 text-xs text-body whitespace-pre-line break-words hidden">
-                  <span className="font-semibold">then the current notes:</span>{'\n'}{String(delivery.delivery_notes || '').trim()}
-                </div>
-                }
+                
+
+
+
+                
               </div>
               <div>
                 <span className="font-semibold text-body-2">Original notes get:</span>
