@@ -1,5 +1,4 @@
 import DashboardView from '@/components/dashboard/DashboardView';
-import DispatcherRefundBanner from '@/components/dashboard/DispatcherRefundBanner';
 
 function DashboardLoadingScreen({ isFiltersReady }) {
   return (
@@ -19,10 +18,5 @@ export default function DashboardScreen(props) {
     return <DashboardLoadingScreen isFiltersReady={props.isFiltersReady} />;
   }
 
-  return (
-    <>
-      <DispatcherRefundBanner currentUser={props.currentUser} isDispatcher={props.isDispatcher} isAdmin={props.isAdmin} />
-      <DashboardView {...props} />
-    </>
-  );
+  return <DashboardView {...props} />;
 }

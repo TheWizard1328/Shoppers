@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import SquareBalancesView from "@/components/square/SquareBalancesView";
+import DispatcherRefundBanner from "@/components/dashboard/DispatcherRefundBanner";
 import { useUser } from "@/components/utils/UserContext";
 import { userHasRole, isAppOwner } from "@/components/utils/userRoles";
 import { base44 } from "@/api/base44Client";
@@ -63,6 +64,14 @@ export default function SquareBalances() {
             {currentUser && isAppOwner(currentUser) &&
             <p className="text-slate-500 dark:text-slate-400 mt-1">Card, loan and folder estimates — true-up from real Square numbers</p>
             }
+            {/* OWNER RULE (Nov 29 2026): the refund warning lives only here, in
+                the page header under the title — never floating over the phone's
+                status bar / camera cutout. */}
+            <DispatcherRefundBanner
+              inline
+              currentUser={currentUser}
+              isDispatcher={userHasRole(currentUser, 'dispatcher')}
+              isAdmin={userHasRole(currentUser, 'admin')} />
           </div>
         </div>
         {visibleLocationIds === undefined ?

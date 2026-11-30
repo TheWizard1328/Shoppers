@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { AlertTriangle, X, Receipt, Pill, User } from "lucide-react";
 import BarcodeThumb from "@/components/deliveries/BarcodeThumb";
 import { generateDriverColor, getContrastColor } from "@/components/utils/colorGenerator";
+import { isAppOwner, userHasRole } from "@/components/utils/userRoles";
 import { useAppData } from "@/components/utils/AppDataContext";
 import { loadFailedRefundMarksMap } from "@/components/square/useSquareBalancesSummary";
 
@@ -47,13 +48,19 @@ function attemptedAt(delivery) {
   return time ? `${datePart} - ${time}` : datePart;
 }
 
-export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAdmin }) {
+export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAdmin, inline = false }) {
   const appData = useAppData?.() || {};
   const patientsList = appData.patients || [];
   const driversList = appData.drivers || appData.appUsers || [];
   const [rows, setRows] = useState([]);
   const [open, setOpen] = useState(false);
-  const allowed = Boolean(isDispatcher || isAdmin || currentUser?.role === 'admin');
+  // OWNER RULE (Nov 29 2026): drivers never see this, the App Owner sees every
+  // store, and a store dispatcher only sees failed deliveries for their stores.
+  const owner = isAppOwner(currentUser);
+  const admin = Boolean(isAdmin) || userHasRole(currentUser, 'admin');
+  const driver = userHasRole(currentUser, 'driver');
+  const allowed = !driver && Boolean(owner || admin || isDispatcher || userHasRole(currentUser, 'dispatcher'));
+  const myStoreIds = owner || admin ? null : (currentUser?.store_ids || []).map(String).filter(Boolean);
 
   useEffect(() => {
     if (!allowed) return;
@@ -81,6 +88,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
           // the retry, so it must not appear as needing a refund.
           if (/\[Retried\]/i.test(notes)) return false;
           if (String(d.cod_returned_at || '')) return false;
+          if (myStoreIds && !myStoreIds.includes(String(d.store_id || ''))) return false;
           return true;
         });
         // OWNER RULE (Nov 29 2026): never show "Patient" when a name exists.
@@ -120,7 +128,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
       window.removeEventListener('appSettingsUpdated', onWs);
       window.removeEventListener('squareBalancesChanged', onWs);
     };
-  }, [allowed]);
+  }, [allowed, (myStoreIds || []).join(',')]);
 
   const nameOf = (d) => {
     if (d._patientLabel) return d._patientLabel;
@@ -141,7 +149,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
   return (
     <>
       <div
-        className="fixed top-2 left-1/2 -translate-x-1/2 z-[9000] flex items-center gap-2 px-4 py-1.5 text-sm font-semibold text-white bg-red-600 rounded-full cursor-pointer shadow-lg whitespace-nowrap"
+        className={`${inline ? 'mx-auto w-fit my-2' : 'fixed top-2 left-1/2 -translate-x-1/2 z-[9000]'} flex items-center gap-2 px-4 py-1.5 text-sm font-semibold text-white bg-red-600 rounded-full cursor-pointer shadow-lg whitespace-nowrap`}
         onClick={() => setOpen(true)}
         role="button"
         aria-label="Failed COD refunds needed"
