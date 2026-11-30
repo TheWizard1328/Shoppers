@@ -961,6 +961,14 @@ export async function optimizeRouteAndApplyNextDelivery({
     }
 
     const refreshedDriverDeliveries = await base44.entities.Delivery.filter({ driver_id: driverId, delivery_date: deliveryDate });
+    // OWNER REPORT (Nov 30 2026): after pressing Start the route looked unchanged for
+    // a couple of minutes until smartRefreshManager happened to run, so it read as
+    // "nothing is working" and drivers kept pressing Start (burning API calls). Apply
+    // the optimized snapshot the moment the optimizer returns, instead of waiting for
+    // a background refresh.
+    if (typeof updateDeliveriesLocally === 'function' && Array.isArray(refreshedDriverDeliveries) && refreshedDriverDeliveries.length) {
+      try { updateDeliveriesLocally(refreshedDriverDeliveries, false); } catch (_) { /* non-fatal */ }
+    }
     const firstEligibleActiveStop = (refreshedDriverDeliveries || [])
       .filter((item) => item && (
         !['completed', 'failed', 'cancelled', 'pending'].includes(item.status) ||
