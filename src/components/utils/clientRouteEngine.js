@@ -1570,6 +1570,46 @@ let _inheritedWindowCount = 0;
     }
   }
 
+  // OWNER RULE (Nov 30 2026): inside a pickup's own block, the IN-HAND stops
+  // (en_route / in_transit, e.g. a new retry or return) come BEFORE that
+  // pickup's pending stops. Block order is untouched, so the Kingsway pending
+  // stops stay in the Kingsway block instead of moving to the end of the day.
+  if (routeStops.length > 1) {
+    const _isPendingStop = (st) => String(st?.delivery?.status || '').toLowerCase() === 'pending';
+    const _blockKey = (st) => String(st?.delivery?.puid || st?.delivery?.stop_id || st?.delivery?.id || '');
+    const _blocks = new Map();
+    const _blockOrder = [];
+    for (const st of routeStops) {
+      const k = _blockKey(st);
+      if (!_blocks.has(k)) { _blocks.set(k, []); _blockOrder.push(k); }
+      _blocks.get(k).push(st);
+    }
+    let _changed = false;
+    const _rebuilt = [];
+    for (const k of _blockOrder) {
+      const arr = _blocks.get(k);
+      const act = arr.filter((st) => !_isPendingStop(st));
+      const pen = arr.filter(_isPendingStop);
+      if (act.length > 0 && pen.length > 0) {
+        const firstPending = arr.findIndex(_isPendingStop);
+        const lastActive = arr.map((st, i) => (!_isPendingStop(st) ? i : -1)).filter((i) => i >= 0).pop();
+        if (firstPending < lastActive) _changed = true;
+      }
+      _rebuilt.push(...act, ...pen);
+    }
+    if (_changed) {
+      routeStops = _rebuilt;
+      directionsLegs = [];
+      let _prevStop = null;
+      for (const _st of routeStops) {
+        const _km = _prevStop ? calculateCrowFliesDistance(_prevStop.lat, _prevStop.lng, _st.lat, _st.lng) : 0;
+        directionsLegs.push({ duration: Math.ceil((_km / 40) * 60 * 60 * 1.3), distance: _km * 1000 });
+        _prevStop = _st;
+      }
+      console.warn(`[clientRouteEngine] ${source} — in-hand stops placed ahead of pending stops inside their pickup block`);
+    }
+  }
+
   // ── Enforce cycling marker positional constraints ────────────────────────
   // Markers are already sequenced by HERE along with other stops.
   // "Fixed" means only positional: Start marker must be the ORIGIN of the cycling

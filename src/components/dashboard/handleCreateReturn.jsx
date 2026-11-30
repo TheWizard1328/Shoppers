@@ -90,9 +90,20 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
     // pickup that exists on THAT date (the failed delivery's pickup belongs to
     // the failed day, which left the return unanchored and parked hours late).
     let puid = originalDelivery.puid;
+    // OWNER RULE (Nov 30 2026): a return placed on ANOTHER date must link to a
+    // pickup that exists on THAT date, and its start comes from THAT pickup —
+    // never from the failed delivery and never from the store default.
+    const _routeDayKey = String(routeDate).slice(0, 10);
+    const _dayPickups = (deliveries || []).filter((d) => d && !d.patient_id
+      && String(d.delivery_date || '').slice(0, 10) === _routeDayKey);
+    const _pickupForDate = _dayPickups.find((p) => String(p.stop_id || p.puid || '') === String(originalDelivery.puid || ''))
+      || _dayPickups.find((p) => p.store_id === finalStoreId && ['en_route', 'in_transit'].includes(String(p.status || '').toLowerCase()))
+      || _dayPickups.find((p) => p.store_id === finalStoreId)
+      || null;
     if (String(routeDate).slice(0, 10) !== String(originalDelivery.delivery_date || '').slice(0, 10)) {
       const _dayPickup = resolveRetryPickupStopId({ delivery: originalDelivery, retryDate: routeDate, allDeliveries: deliveries });
       if (_dayPickup) puid = _dayPickup;
+      else if (_pickupForDate) puid = String(_pickupForDate.stop_id || _pickupForDate.puid || puid);
     }
     let finalStoreId = originalDelivery.store_id;
     let finalAmpm = originalDelivery.ampm_deliveries;
@@ -167,13 +178,16 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
 
     // OWNER RULE (Nov 30 2026): the return's time floor comes from its OWN
     // pickup on the route date (start + 5), never from the failed delivery.
-    const _parentPickupForWindow = (deliveries || []).find((d) => d && !d.patient_id &&
-      String(d.stop_id || d.puid || '') === String(puid || '')) || null;
+    const _parentPickupForWindow = (deliveries || []).find((d) => d && !d.patient_id
+      && String(d.delivery_date || '').slice(0, 10) === _routeDayKey
+      && String(d.stop_id || d.puid || '') === String(puid || '')) || _pickupForDate || null;
     const returnDeliveryData = buildReturnDeliveryData({
       originalDelivery, returnPatient, store, routeDate, routeDateDeliveries,
       finalStoreId, finalAmpm, currentUser, generateUniqueSID, nextTrackingNumber, patients,
       preferredTravelMode: resolvedTravelMode,
-      pickupWindowStart: _parentPickupForWindow?.delivery_time_start || store?.delivery_time_start || null
+      // No store fallback: the store default is what made the return read 11:05.
+      pickupWindowStart: _parentPickupForWindow?.delivery_time_start
+        || _parentPickupForWindow?.delivery_time_eta || null
     });
 
     // STEP 1 — Create the return locally (IDB + UI, temp ID, no server write)
