@@ -1,11 +1,11 @@
 {
-  "buildNumber": 391,
-  "successCount": 346,
-  "apkUpdates": 29,
-  "releaseVersion": "2.29.0",
-  "apkDigit": 29,
-  "apkFileName": "rxdeliver-v2.29.0-b391.apk",
-  "apkUrl": "https://github.com/TheWizard1328/Shoppers/releases/download/apk-latest/rxdeliver-v2.29.0-b391.apk",
-  "publishedAt": "2026-11-29T23:51:12Z",
+  "buildNumber": 392,
+  "successCount": 347,
+  "apkUpdates": 30,
+  "releaseVersion": "2.30.0",
+  "apkDigit": 30,
+  "apkFileName": "rxdeliver-v2.30.0-b392.apk",
+  "apkUrl": "https://github.com/TheWizard1328/Shoppers/releases/download/apk-latest/rxdeliver-v2.30.0-b392.apk",
+  "publishedAt": "2026-11-30T13:14:54Z",
   "notes": "Written by .github/workflows/build-apk.yml on every successful APK build. Read by src/components/utils/useBuildInfo.js from the app's own origin so update detection never depends on the GitHub API rate limit."
 }
