@@ -418,17 +418,28 @@ function _localKey(offsetDays = 0) {
 function _shortDate(key) {
   return stampNoteDate(`${String(key).slice(0, 10)}T12:00:00`);
 }
+function _addDays(key, n) {
+  const [y, m, d] = String(key).slice(0, 10).split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  dt.setDate(dt.getDate() + n);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+// OWNER 4-PATH RULE (Nov 30 2026):
+//   Path 1 failed today + Today          -> "Later Today" / "[Today]"
+//   Path 2 failed today + Tomorrow       -> "Tomorrow"
+//   Path 3 failed yesterday + Confirm    -> "Tomorrow"
+//   Path 4 failed 2+ days ago + Confirm  -> the CURRENT date
+// i.e. the stamp names the day AFTER the failed stop (Tomorrow), today when the
+// retry stays on the failed day, and the current date when it is older.
 function _daySuffix(failedDateKey, targetDateKey, { sameDayToday = '[Today]', laterToday = '[Today]' } = {}) {
   const failed = String(failedDateKey || '').slice(0, 10);
   const target = String(targetDateKey || '').slice(0, 10) || _localKey(0);
   const today = _localKey(0);
-  const yesterday = _localKey(-1);
+  if (failed && target === failed) return failed === today ? sameDayToday : laterToday;
+  if (failed && target === _addDays(failed, 1)) return 'Tomorrow';
+  if (failed && failed < _addDays(target, -1)) return _shortDate(target);
   if (target === _localKey(1)) return 'Tomorrow';
-  if (target === today) {
-    if (!failed || failed === today) return sameDayToday;
-    // More than a day past -> the current date; yesterday -> the today wording.
-    return failed < yesterday ? _shortDate(today) : laterToday;
-  }
+  if (target === today) return laterToday;
   return _shortDate(target);
 }
 

@@ -157,13 +157,22 @@ export function useStopCardStartActions({
           // the ETA ladder cannot drag it hours later (a blank start made the
           // chain treat it as unanchored and it landed before another store's
           // pickup instead).
-          let _retryFloorStart = null;
+          const _nowD = new Date();
+          const _nowHHMM = `${String(_nowD.getHours()).padStart(2, '0')}:${String(_nowD.getMinutes()).padStart(2, '0')}`;
+          // OWNER 4-PATH RULE (Nov 30 2026):
+          //  Path 1 (same day) -> start NOW.
+          //  Paths 2-4 -> the first pickup for the SAME STORE on the target date
+          //  +5; when the day has no pickup rows, the driver's default pickups for
+          //  that date (the store's own weekday window); when neither exists,
+          //  10:00 or now, whichever is later.
+          const _tenOrNow = (_nowHHMM > '10:00') ? _nowHHMM : '10:00';
+          let _retryFloorStart = _nowHHMM;
           if (_isNewDate) {
             _retryFloorStart = resolvePickupFloorStart({
               storeId: delivery.store_id,
               dayDeliveries: retryDateDeliveries,
               store: (typeof store !== 'undefined' ? store : null)
-            });
+            }) || _tenOrNow;
           }
           // Tracking numbers follow the DESTINATION day's route, not today's.
           const retryTrackingNumber = getNextTrackingNumberInGroup(
@@ -178,7 +187,9 @@ export function useStopCardStartActions({
             puid: _retryPuid,
             ampm_deliveries: delivery.ampm_deliveries,
             tracking_number: String(retryTrackingNumber),
-            ...(_isNewDate ? { delivery_time_start: _retryFloorStart, delivery_time_eta: _retryFloorStart, delivery_time_end: null } : {}),
+            delivery_time_start: _retryFloorStart,
+            delivery_time_eta: _retryFloorStart,
+            delivery_time_end: null,
             _skipPickupCreation: true
           });
           const retryDeliveryId = newRetryDelivery?.id || newRetryDelivery?.data?.id || null;
@@ -187,24 +198,9 @@ export function useStopCardStartActions({
             await updateDeliveryLocal(retryDeliveryId, { stop_order: highestStopOrder + 1, isNextDelivery: false }, { skipSmartRefresh: true });
             await base44.entities.Delivery.update(retryDeliveryId, { stop_order: highestStopOrder + 1, isNextDelivery: false }).catch(() => null);
           }
-          if ((delivery.cod_total_amount_required || 0) > 0) {
-            // Original becomes terminal on retry — reconciler removes its item.
-            syncDeliverySquareCod(delivery.id, { status: 'failed' });
-            // Retry delivery is active with a COD — reconciler creates its item.
-            if (retryDeliveryId && !isPickup) syncDeliverySquareCod(retryDeliveryId, { status: 'in_transit', cod_total_amount_required: delivery.cod_total_amount_required, patient_name: patient?.full_name || delivery.patient_name || '', delivery_date: retryDate, store_id: delivery.store_id });
-            // SQUARE BALANCES (owner rule, Oct 8 2026): the RETRY delivery now
-            // carries this COD — stamp the ORIGINAL so the balances math never
-            // deducts the same amount twice (original + retry both 'failed'/
-            // 'in_transit' would double-count the amount off the card).
-            // cod_retried_at excludes the original from the Uncollected lists
-            // and from computePendingCodDeduction; cod_retry_delivery_id is the
-            // audit trail to the retry that owns the COD now.
-            // OWNER RULE (Nov 27 2026): "upon clicking the Retry button the COD
-            // amount to collect for the Failed delivery is cleared after the
-            // retry delivery is created." The retry now owns the COD, so the
-            // failed original is cleared to 0 (its amount is kept on
-            // cod_retried_amount for audit) — otherwise the failed card keeps
-            // advertising money to collect that the retry is already carrying.
+            // OWNER FIX (Nov 30 2026): the stamp was written INSIDE the COD
+            // branch, so a retry of a no-COD stop (Rhonda, Nov 29) never got a
+            // [Retried] note at all. It now always writes.
             // OWNER RULE (Nov 29 2026): clicking Retry also stamps the FAILED
             // original's driver notes — "[RETRIED] [Nov 29, 26]" — so the
             // failed-delivery list can tell retried apart from untouched.
@@ -224,6 +220,24 @@ export function useStopCardStartActions({
               updateDeliveryLocal(delivery.id, _notePatch, { skipSmartRefresh: true }).catch(() => null);
               base44.entities.Delivery.update(delivery.id, _notePatch).catch(() => null);
             }
+          if ((delivery.cod_total_amount_required || 0) > 0) {
+            // Original becomes terminal on retry — reconciler removes its item.
+            syncDeliverySquareCod(delivery.id, { status: 'failed' });
+            // Retry delivery is active with a COD — reconciler creates its item.
+            if (retryDeliveryId && !isPickup) syncDeliverySquareCod(retryDeliveryId, { status: 'in_transit', cod_total_amount_required: delivery.cod_total_amount_required, patient_name: patient?.full_name || delivery.patient_name || '', delivery_date: retryDate, store_id: delivery.store_id });
+            // SQUARE BALANCES (owner rule, Oct 8 2026): the RETRY delivery now
+            // carries this COD — stamp the ORIGINAL so the balances math never
+            // deducts the same amount twice (original + retry both 'failed'/
+            // 'in_transit' would double-count the amount off the card).
+            // cod_retried_at excludes the original from the Uncollected lists
+            // and from computePendingCodDeduction; cod_retry_delivery_id is the
+            // audit trail to the retry that owns the COD now.
+            // OWNER RULE (Nov 27 2026): "upon clicking the Retry button the COD
+            // amount to collect for the Failed delivery is cleared after the
+            // retry delivery is created." The retry now owns the COD, so the
+            // failed original is cleared to 0 (its amount is kept on
+            // cod_retried_amount for audit) — otherwise the failed card keeps
+            // advertising money to collect that the retry is already carrying.
             // OWNER RULE (Nov 30 2026): Retry no longer clears the failed
             // delivery's COD amount to collect — the failed stop keeps its
             // amount (the COD pages dedupe the same patient+amount instead).
