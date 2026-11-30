@@ -6,7 +6,7 @@ import { smartRefreshManager } from '@/components/utils/smartRefreshManager';
 import { offlineDB } from '@/components/utils/offlineDatabase';
 import { performRouteOptimization } from '@/components/utils/routeOptimizationCoordinator';
 import { broadcastMutation } from '@/components/utils/realtimeSync';
-import { appendDatedNote, getNextTrackingNumberInGroup, stampNoteDate } from '@/components/common/stopCardActionHelpers';
+import { appendDatedNote, getNextTrackingNumberInGroup, stampNoteLabel } from '@/components/common/stopCardActionHelpers';
 import {
   resolveReturnKmOverride,
   buildReturnDeliveryData,
@@ -60,7 +60,7 @@ const ECHO_SUPPRESSION_MS = 90 * 1000;
  *      server writes for the re-sequenced stops, then ordered WS broadcasts
  *      (stop_order ascending).
  */
-export async function handleCreateReturn({ originalDelivery, returnPatient, store }, {
+export async function handleCreateReturn({ originalDelivery, returnPatient, store, targetDate = null }, {
   currentUser, deliveries, patients, appUsers, setIsEntityUpdating, forceRefreshDriverDeliveries, updateDeliveriesLocally, preferredTravelMode
 }) {
   // Re-entrancy guard: if this driver+date already has a return flow running,
@@ -80,7 +80,9 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
   await new Promise((resolve) => setTimeout(resolve, 100));
 
   try {
-    const routeDate = getEdmDate();
+    // OWNER RULE (Nov 29 2026): the Return confirm dialog can place the return
+    // on TOMORROW's route; "Confirm Today" passes today's date.
+    const routeDate = targetDate || getEdmDate();
 
     // ── Shared resolution: parent pickup for store/ampm context ──
     const puid = originalDelivery.puid;
@@ -127,7 +129,7 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       // dated note — "Returned: [Nov 29, 26]" — so the failed list knows it is
       // handled and the driver sees it on the card.
       {
-        const _retNote = appendDatedNote(originalDelivery?.delivery_notes, 'Returned:', `[${stampNoteDate()}]`);
+        const _retNote = appendDatedNote(originalDelivery?.delivery_notes, '[Returned]', `[${stampNoteLabel()}]`);
         if (_retNote !== String(originalDelivery?.delivery_notes || '').trim()) {
           updateDeliveryLocal(originalDelivery.id, { delivery_notes: _retNote }, { skipSmartRefresh: true }).catch(() => null);
           base44.entities.Delivery.update(originalDelivery.id, { delivery_notes: _retNote }).catch(() => null);
@@ -329,7 +331,7 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       // dated note — "Returned: [Nov 29, 26]" — so the failed-delivery list
       // knows it is handled and the driver sees it on the card.
       {
-        const _retNote = appendDatedNote(originalDelivery?.delivery_notes, 'Returned:', `[${stampNoteDate()}]`);
+        const _retNote = appendDatedNote(originalDelivery?.delivery_notes, '[Returned]', `[${stampNoteLabel()}]`);
         if (_retNote !== String(originalDelivery?.delivery_notes || '').trim()) {
           updateDeliveryLocal(originalDelivery.id, { delivery_notes: _retNote }, { skipSmartRefresh: true }).catch(() => null);
           base44.entities.Delivery.update(originalDelivery.id, { delivery_notes: _retNote }).catch(() => null);

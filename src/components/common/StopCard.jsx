@@ -1570,6 +1570,7 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
             isStarting={isStarting}
             isRetrying={isRetrying}
             handleRetryDelivery={handleRetryDeliveryWithBle}
+            driver={driver}
             canRetry={canRetry}
             hasFutureRetry={hasFutureRetry}
             hasCompletedDelivery={hasCompletedDelivery}

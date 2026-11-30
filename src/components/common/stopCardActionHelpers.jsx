@@ -343,6 +343,16 @@ export function stampNoteDate(value = new Date()) {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' });
 }
 
+// Owner rule (Nov 29 2026): notes read "[Retried] [Today]" or
+// "[Returned] [Nov 30, 26]" — today is spelled Today, other days get the date.
+export function stampNoteLabel(value = new Date()) {
+  const d = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(d.getTime())) return 'Today';
+  const now = new Date();
+  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  return sameDay ? 'Today' : stampNoteDate(d);
+}
+
 // Appends one dated token to an existing notes string, never twice.
 export function appendDatedNote(existingNotes, token, dateStr) {
   const base = String(existingNotes || '').trim();
@@ -351,11 +361,13 @@ export function appendDatedNote(existingNotes, token, dateStr) {
   return base ? `${base}\n${line}` : line;
 }
 
-export function buildRetryDelivery(delivery, nextTrackingNumber, deliveryDate = delivery?.delivery_date) {
+export function buildRetryDelivery(delivery, nextTrackingNumber, deliveryDate = delivery?.delivery_date, forcedDate = null) {
   const now = new Date();
   const localTodayDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const currentHour = now.getHours();
-  const effectiveDeliveryDate = currentHour < 21 ? localTodayDate : (deliveryDate || delivery?.delivery_date || localTodayDate);
+  // OWNER RULE (Nov 29 2026): the Retry confirm dialog picks the day, so an
+  // explicit forcedDate (today / tomorrow) always wins over the 9pm rule.
+  const effectiveDeliveryDate = forcedDate || (currentHour < 21 ? localTodayDate : (deliveryDate || delivery?.delivery_date || localTodayDate));
 
   // Fresh-day redelivery gets a FRESH time window: now+5min. When the retry
   // lands on a different date than the original (e.g. failed yesterday →

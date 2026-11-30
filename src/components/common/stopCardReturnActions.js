@@ -64,7 +64,7 @@ export function useStopCardReturnActions({
     }
   }, [allDeliveries, blockCardToggle, delivery, isPreparingReturn, patients, setExistingReturn, setIsPreparingReturn, setReturnPatient, setShowReturnConfirm, showReturnConfirm, store, stores]);
 
-  const handleConfirmReturn = useCallback(async (e) => {
+  const handleConfirmReturn = useCallback(async (e, targetDate = null) => {
     e?.preventDefault?.();
     e?.stopPropagation?.();
     if (!onCreateReturn || !returnPatient || isCreatingReturn) return;
@@ -73,7 +73,7 @@ export function useStopCardReturnActions({
     const resolvedStore = store || stores.find((s) => s && s.id === delivery?.store_id);
     let createdReturnResult = null;
     try {
-      createdReturnResult = await onCreateReturn({ originalDelivery: delivery, returnPatient: selectedReturnPatient, store: resolvedStore, _skipPickupCreation: true });
+      createdReturnResult = await onCreateReturn({ originalDelivery: delivery, returnPatient: selectedReturnPatient, store: resolvedStore, targetDate, _skipPickupCreation: true });
       // handleCreateReturn returns { merged: boolean, delivery } — unwrap for the
       // background tasks below (COD cleanup + driver notification run in both paths).
       const createdReturnDelivery = createdReturnResult?.delivery || createdReturnResult;

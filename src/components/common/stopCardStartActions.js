@@ -14,7 +14,7 @@ import { useCallback } from "react";
 import { restartStatusForDelivery } from '@/components/utils/deliveryTypeUtils';
 import { clearPendingBreadcrumbsForDelivery, getPendingBreadcrumbsForDelivery } from './pendingBreadcrumbsStubs';
 import { toast } from "sonner";
-import { appendDatedNote, stampNoteDate } from './stopCardActionHelpers';
+import { appendDatedNote, stampNoteLabel } from './stopCardActionHelpers';
 import { base44 } from "@/api/base44Client";
 import { setDriverStatus } from "@/functions/setDriverStatus";
 import { reopenDutyOnRestart } from "@/components/utils/reopenDutyOnRestart";
@@ -86,8 +86,16 @@ export function useStopCardStartActions({
   setIsRetrying,
   setIsStarting,
 }) {
-  const handleRetryDelivery = useCallback(async (e) => {
-    blockCardToggle(e, { keepExpanded: true });
+  const handleRetryDelivery = useCallback(async (e, options = {}) => {
+    if (e) blockCardToggle(e, { keepExpanded: true });
+    // OWNER RULE (Nov 29 2026): the Retry confirm dialog chooses the day —
+    // 'today' keeps it on today's route, 'tomorrow' moves it to tomorrow.
+    const _pad2 = (n) => String(n).padStart(2, '0');
+    const _d = new Date();
+    if (options?.targetDate === 'tomorrow') _d.setDate(_d.getDate() + 1);
+    const _retryTargetDate = options?.targetDate
+      ? `${_d.getFullYear()}-${_pad2(_d.getMonth() + 1)}-${_pad2(_d.getDate())}`
+      : null;
     const lockResult = await runWithDeliveryActionLock('retry_delivery', async () => {
       pauseOfflineSync('delivery_actions');
       fabControlEvents.deactivateFAB();
@@ -97,7 +105,7 @@ export function useStopCardStartActions({
         await withPausedDriverLocationPoller(async () => {
           await new Promise((resolve) => setTimeout(resolve, 50));
           const retryTrackingNumber = getNextTrackingNumberInGroup(delivery.tracking_number, allDeliveries, delivery.driver_id, delivery.delivery_date);
-          const retryDraft = buildRetryDelivery(delivery, retryTrackingNumber);
+          const retryDraft = buildRetryDelivery(delivery, retryTrackingNumber, delivery.delivery_date, _retryTargetDate);
           const retryDate = retryDraft.delivery_date;
           const retryDateDeliveries = allDeliveries.filter((d) => d && d.driver_id === delivery.driver_id && d.delivery_date === retryDate);
           const newRetryDelivery = await createDeliveryLocal({ ...retryDraft, stop_id: generateUniqueSID(retryDateDeliveries), puid: delivery.puid || delivery.stop_id || null, ampm_deliveries: delivery.ampm_deliveries, tracking_number: String(retryTrackingNumber), _skipPickupCreation: true });
@@ -128,7 +136,7 @@ export function useStopCardStartActions({
             // OWNER RULE (Nov 29 2026): clicking Retry also stamps the FAILED
             // original's driver notes — "[RETRIED] [Nov 29, 26]" — so the
             // failed-delivery list can tell retried apart from untouched.
-            const _retryNoteStamp = appendDatedNote(delivery.delivery_notes, '[RETRIED]', `[${stampNoteDate()}]`);
+            const _retryNoteStamp = appendDatedNote(delivery.delivery_notes, '[Retried]', `[${stampNoteLabel()}]`);
             if (_retryNoteStamp !== String(delivery.delivery_notes || '').trim()) {
               const _notePatch = { delivery_notes: _retryNoteStamp };
               updateDeliveryLocal(delivery.id, _notePatch, { skipSmartRefresh: true }).catch(() => null);

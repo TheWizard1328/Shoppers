@@ -17,6 +17,15 @@ function parseReturnNames(notes) {
   return names;
 }
 
+// Local Edmonton-style date keys for the Return confirm choices.
+function isoDay(offsetDays = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+const todayDate = () => isoDay(0);
+const tomorrowDate = () => isoDay(1);
+
 export default function StopCardReturnDialog({
   showReturnConfirm,
   returnPatient,
@@ -97,13 +106,18 @@ export default function StopCardReturnDialog({
           </div>
         </div>
 
-        <div className="flex gap-3">
+        {/* OWNER RULE (Nov 29 2026): the driver confirms the day — Return for
+            Tomorrow, Confirm for Today, or Cancel. */}
+        <div className="flex gap-2">
           <Button variant="outline" className="flex-1" onClick={handleCancelReturn} disabled={isCreatingReturn}>
             Cancel
           </Button>
-          <Button className="flex-1 bg-orange-600 hover:bg-orange-700" onClick={handleConfirmReturn} disabled={isCreatingReturn}>
+          <Button className="flex-1 bg-slate-600 hover:bg-slate-700" onClick={() => handleConfirmReturn(null, tomorrowDate())} disabled={isCreatingReturn}>
             {isCreatingReturn ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Undo2 className="w-4 h-4 mr-2" />}
-            {isMerge ? 'Add To Return' : 'Create Return'}
+            Return Tomorrow
+          </Button>
+          <Button className="flex-1 bg-orange-600 hover:bg-orange-700" onClick={() => handleConfirmReturn(null, todayDate())} disabled={isCreatingReturn}>
+            {isMerge ? 'Add To Return' : 'Confirm Today'}
           </Button>
         </div>
       </div>
