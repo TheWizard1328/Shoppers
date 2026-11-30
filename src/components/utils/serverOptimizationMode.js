@@ -391,6 +391,27 @@ export const buildServerOptimizeRequest = async ({
       if (c) origin = c;
     }
   }
+  // LIVE ARRIVAL ANCHOR (owner report Nov 30 2026): "the optimizer only takes the
+  // driver's home to the first stop on a route that has not been started instead of
+  // the driver's location to the current stop — Hamptons says 10:49 while I am
+  // sitting in its parking lot." With nothing finished yet the tour really starts
+  // where the driver IS. On duty + a fresh (<10 min) GPS fix + today's route =>
+  // sequence and time from the live fix. The POLYLINE origin below keeps its own
+  // home rule, so drawn geometry never jumps with a ping.
+  let _liveArrivalOrigin = null;
+  if (!origin && completed.length === 0 && deliveryDate === edmontonTodayStr()) {
+    const _dutyOk = ['on_duty', 'online'].includes(String(driverAppUser?.driver_status || '').toLowerCase());
+    const _glat = Number(driverAppUser?.current_latitude);
+    const _glng = Number(driverAppUser?.current_longitude);
+    const _gAt = Date.parse(driverAppUser?.location_updated_at || '');
+    const _fresh = Number.isFinite(_gAt) && (Date.now() - _gAt) <= 10 * 60 * 1000;
+    if (_dutyOk && _fresh && Number.isFinite(_glat) && Number.isFinite(_glng)
+      && Math.abs(_glat) > 0.0001 && Math.abs(_glng) > 0.0001) {
+      origin = { lat: _glat, lng: _glng };
+      _liveArrivalOrigin = { lat: _glat, lng: _glng };
+      console.warn(`[serverOptimizationMode] LIVE ARRIVAL ANCHOR: sequencing origin = live GPS (${_glat.toFixed(5)},${_glng.toFixed(5)}) instead of home`);
+    }
+  }
   if (!origin && home) origin = home;
   if (!origin) {
     const firstActive = active.slice().sort((a, b) => (Number(a?.stop_order) || 99999) - (Number(b?.stop_order) || 99999))[0];
@@ -650,6 +671,7 @@ export const buildServerOptimizeRequest = async ({
       // engines produce identical ETAs (owner report Nov 16 2026).
       winterPadFactor: winterPadFactor ?? null,
       origin: { lat: origin.lat, lng: origin.lng },
+      ...(_liveArrivalOrigin ? { liveArrivalOrigin: _liveArrivalOrigin } : {}),
       ...(polylineOrigin ? { polylineOrigin: { lat: polylineOrigin.lat, lng: polylineOrigin.lng } } : {}),
       home,
       startOrder,

@@ -631,6 +631,7 @@ Deno.serve(async (req) => {
       driverId, driverName = null, deliveryDate, currentMinutes,
       winterPadFactor = null, // winter-mode ETA multiplier, sent by the client
       origin, home = null, startOrder = 0,
+      liveArrivalOrigin = null,
       stops = [],
       options = {},
     } = payload || {};
@@ -1451,6 +1452,23 @@ Deno.serve(async (req) => {
         const prev = i > 0 ? orderedStops[i - 1] : null;
         const seg = sectionByStopId.get(stop.id) || null;
         const from = prev || origin || null;
+        // LIVE ARRIVAL ANCHOR (owner report Nov 30 2026): with nothing finished, the
+        // first stop's drawn section runs HOME -> stop, which made a pickup the
+        // driver is parked beside read 10:49. Its ETA travel is live GPS -> stop.
+        // Geometry is untouched; only the first stop's TRAVEL MINUTES change.
+        if (i === 0 && liveArrivalOrigin && Number.isFinite(Number(liveArrivalOrigin.lat)) && Number.isFinite(Number(liveArrivalOrigin.lng))) {
+          const _kmLive = codecCrowFliesKm(Number(liveArrivalOrigin.lat), Number(liveArrivalOrigin.lng), Number(stop.lat), Number(stop.lng));
+          if (Number.isFinite(_kmLive)) {
+            return sharedLegTravelMinutesFrom({
+              freshMinutes: null,
+              freshLegSeconds: null,
+              nearPreviousStop: _kmLive < 0.05,
+              mode: String(stop.transportMode || 'driving'),
+              winterPadFactor: winterPadFactor,
+              crowFliesKmValue: _kmLive,
+            });
+          }
+        }
         const km = from && stop
           ? codecCrowFliesKm(Number(from.lat), Number(from.lon ?? from.lng), Number(stop.lat), Number(stop.lng))
           : null;

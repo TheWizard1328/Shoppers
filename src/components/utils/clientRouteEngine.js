@@ -1080,6 +1080,31 @@ let _inheritedWindowCount = 0;
     locationSource = 'home';
   }
 
+  // ── LIVE ARRIVAL ANCHOR (owner report Nov 30 2026) ────────────────────────
+  // "The route optimizer only takes the driver's HOME to the first stop on a route
+  // that has not been started, instead of the driver's location to the current
+  // stop. My Hamptons pickup says 10:49 but I am sitting in the parking lot."
+  // On a route with NOTHING finished yet, the only origin was home, so the first
+  // leg (and every ETA after it) was home -> first stop even though the driver is
+  // already standing at the store. When the driver is ON DUTY with a FRESH GPS fix
+  // (under 10 min) and no stop is finished, the SEQUENCING / ETA origin is the live
+  // fix. The drawn polyline origin keeps its own rule (home), so planned geometry
+  // does not jump with every ping.
+  let _liveGpsOrigin = null;
+  try {
+    const _dutyOk = ['on_duty', 'online'].includes(String(_driverAppUser?.driver_status || '').toLowerCase());
+    const _glat = Number(_driverAppUser?.current_latitude);
+    const _glng = Number(_driverAppUser?.current_longitude);
+    const _gAt = Date.parse(_driverAppUser?.location_updated_at || '');
+    const _fresh = Number.isFinite(_gAt) && (Date.now() - _gAt) <= 10 * 60 * 1000;
+    if (!latestFinishedCoords && !_anchorIsNewer && _dutyOk && _fresh
+      && Number.isFinite(_glat) && Number.isFinite(_glng) && Math.abs(_glat) > 0.0001 && Math.abs(_glng) > 0.0001
+      && deliveryDate === _todayStr) {
+      _liveGpsOrigin = { lat: _glat, lng: _glng };
+      console.warn(`[clientRouteEngine] ${source} — LIVE ARRIVAL ANCHOR: sequencing/ETA origin = live GPS (${_glat.toFixed(5)},${_glng.toFixed(5)}) instead of ${locationSource || 'none'}`);
+    }
+  } catch (_) { /* best-effort */ }
+
   // Explicit segment-only overrides (cycling/driving regeneration) pass a
   // hand-picked origin that is a stop location, not a live GPS fix.
   if (cyclingSegmentOnly && cyclingOrigin?.lat != null && (cyclingOrigin?.lon ?? cyclingOrigin?.lng) != null) {
@@ -1521,7 +1546,9 @@ let _inheritedWindowCount = 0;
       // (same formula as the old bucket connectors); preserved transitions keep
       // HERE's real leg data. The polyline pass that follows rebuilds ETAs/distances
       // from real road geometry, so placeholders never surface to drivers.
-      const seqOrigin = routeOriginStop ? { lat: routeOriginStop.lat, lng: routeOriginStop.lng } : currentPosition;
+      // LIVE ARRIVAL ANCHOR (Nov 30 2026): with nothing finished yet the driver's live
+      // GPS, not home, is where the tour really starts.
+      const seqOrigin = routeOriginStop ? { lat: routeOriginStop.lat, lng: routeOriginStop.lng } : (_liveGpsOrigin || currentPosition);
       const hereMode = cyclingSegmentOnly ? cyclingHereMode : hereTransportMode;
 
       const hasTimeWindows = stopsToSequence.some(s =>
@@ -1549,7 +1576,7 @@ let _inheritedWindowCount = 0;
       routeStops = [...routeStops, ...finalStops];
       directionsLegs = routeOriginStop
         ? [
-            (() => { const d = calculateCrowFliesDistance(currentPosition.lat, currentPosition.lng, routeOriginStop.lat, routeOriginStop.lng); return { duration: Math.ceil((d / 40) * 60 * 60 * 1.3), distance: d * 1000 }; })(),
+            (() => { const _o = _liveGpsOrigin || currentPosition; const d = calculateCrowFliesDistance(_o.lat, _o.lng, routeOriginStop.lat, routeOriginStop.lng); return { duration: Math.ceil((d / 40) * 60 * 60 * 1.3), distance: d * 1000 }; })(),
             ...finalLegs
           ]
         : finalLegs;
@@ -2539,6 +2566,21 @@ let _inheritedWindowCount = 0;
         const seg = segmentPolylineByDeliveryId.get(d.id) || null;
         // Cycling markers without a generated segment are pure anchors.
         if (d.is_cycling_marker && !seg) return 0;
+        // LIVE ARRIVAL ANCHOR (owner report Nov 30 2026): the first stop's drawn
+        // segment runs HOME -> stop, which made a pickup the driver is parked
+        // beside read 10:49. Its ETA travel is live GPS -> stop; geometry is untouched.
+        if (i === 0 && _liveGpsOrigin && Number.isFinite(Number(stop.lat)) && Number.isFinite(Number(stop.lng))) {
+          const _kmLive = calculateCrowFliesDistance(_liveGpsOrigin.lat, _liveGpsOrigin.lng, stop.lat, stop.lng);
+          return getLegTravelMinutes({
+            stop,
+            leg: null,
+            segmentPolyline: null,
+            nearPreviousStop: _kmLive < 0.05,
+            legMode: String(d.transport_mode || effectiveTravelMode || 'driving'),
+            winterPadFactor: _winterPad,
+            crowFliesKmValue: _kmLive,
+          });
+        }
         const prev = i > 0 ? routeStops[i - 1] : null;
         const hasPrev = prev && Number.isFinite(Number(prev.lat)) && Number.isFinite(Number(prev.lng)) && Number.isFinite(Number(stop.lat));
         const km = hasPrev
