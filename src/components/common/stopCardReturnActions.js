@@ -11,6 +11,7 @@ import { updateDeliveryLocal } from '../utils/offlineMutations';
 import { findExistingReturnDelivery, getEdmontonDate } from '@/components/utils/returnDeliveryBuilder';
 import { notifyDriverReturn } from "../utils/deliveryMessaging";
 import { dispatchStopCardActionCollapse } from '../utils/stopCardCollapseManager';
+import { toast } from 'sonner';
 
 export function useStopCardReturnActions({
   allDeliveries,
@@ -36,6 +37,40 @@ export function useStopCardReturnActions({
   existingReturn,
   setExistingReturn,
 }) {
+  // OWNER FIX (Nov 30 2026): Return must behave like Retry — never die
+  // silently. The store's "<Store> Return" patient record was looked up in the
+  // loaded patient window only, so when it was missing the button did nothing.
+  // Now: local list -> server read -> create the record if it truly is absent.
+  const resolveReturnPatientRecord = useCallback(async (resolvedStore) => {
+    const returnPatientName = `${String(resolvedStore?.name || '').replace(/-/g, ' ')} Return`;
+    const storeId = delivery?.store_id;
+    const local = (patients || []).find((p) => p && p.full_name === returnPatientName && p.store_id === storeId);
+    if (local) return local;
+    try {
+      const rows = await base44.entities.Patient.filter({ full_name: returnPatientName, store_id: storeId }, '-created_date', 5);
+      const server = (rows || []).find((p) => p && p.store_id === storeId);
+      if (server) return server;
+    } catch (err) {
+      console.warn('[Return] return-patient server read failed:', err?.message || err);
+    }
+    try {
+      const created = await base44.entities.Patient.create({
+        full_name: returnPatientName,
+        store_id: storeId,
+        address: resolvedStore?.address || 'N/A',
+        ...(resolvedStore?.phone ? { phone: resolvedStore.phone } : {}),
+        ...(resolvedStore?.city_id ? { city_id: resolvedStore.city_id } : {})
+      });
+      if (created?.id) {
+        toast.success(`Created the ${returnPatientName} stop record`);
+        return created;
+      }
+    } catch (err) {
+      console.error('[Return] return-patient create failed:', err?.message || err);
+    }
+    return null;
+  }, [delivery?.store_id, patients]);
+
   const handleReturnClick = useCallback(async (e) => {
     e?.preventDefault?.();
     e?.stopPropagation?.();
@@ -44,10 +79,15 @@ export function useStopCardReturnActions({
     setIsPreparingReturn(true);
     try {
       const resolvedStore = store || stores.find((s) => s && s.id === delivery?.store_id);
-      if (!delivery || !resolvedStore) return;
-      const returnPatientName = `${resolvedStore.name.replace(/-/g, ' ')} Return`;
-      const foundReturnPatient = patients.find((p) => p && p.full_name === returnPatientName && p.store_id === delivery.store_id);
-      if (!foundReturnPatient) return;
+      if (!delivery || !resolvedStore) {
+        toast.error('Return needs a delivery and its store');
+        return;
+      }
+      const foundReturnPatient = await resolveReturnPatientRecord(resolvedStore);
+      if (!foundReturnPatient) {
+        toast.error('Could not open the store Return stop');
+        return;
+      }
       // If the driver's route already has an incomplete return stop for this store,
       // the dialog switches to "add to existing return" mode (merge instead of create).
       const foundExistingReturn = findExistingReturnDelivery({
@@ -62,12 +102,20 @@ export function useStopCardReturnActions({
     } finally {
       setIsPreparingReturn(false);
     }
-  }, [allDeliveries, blockCardToggle, delivery, isPreparingReturn, patients, setExistingReturn, setIsPreparingReturn, setReturnPatient, setShowReturnConfirm, showReturnConfirm, store, stores]);
+  }, [allDeliveries, blockCardToggle, delivery, isPreparingReturn, patients, resolveReturnPatientRecord, setExistingReturn, setIsPreparingReturn, setReturnPatient, setShowReturnConfirm, showReturnConfirm, store, stores]);
 
   const handleConfirmReturn = useCallback(async (e, targetDate = null) => {
     e?.preventDefault?.();
     e?.stopPropagation?.();
-    if (!onCreateReturn || !returnPatient || isCreatingReturn) return;
+    if (!onCreateReturn) {
+      toast.error('Return is unavailable on this card');
+      return;
+    }
+    if (!returnPatient) {
+      toast.error('Return stop could not be resolved');
+      return;
+    }
+    if (isCreatingReturn) return;
     setIsCreatingReturn(true);
     const selectedReturnPatient = returnPatient;
     const resolvedStore = store || stores.find((s) => s && s.id === delivery?.store_id);
@@ -109,6 +157,14 @@ export function useStopCardReturnActions({
           await Promise.allSettled(backgroundTasks);
         } catch {}
       });
+    } catch (err) {
+      // OWNER FIX (Nov 30 2026): a failed return used to throw with no
+      // feedback, leaving the dialog up and the button looking dead.
+      console.error('[Return] create failed:', err);
+      toast.error(`Return failed: ${err?.message || 'unknown error'}`);
+      setShowReturnConfirm(false);
+      setReturnPatient(null);
+      setExistingReturn(null);
     } finally {
       setIsCreatingReturn(false);
     }
