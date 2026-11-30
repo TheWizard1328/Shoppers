@@ -152,6 +152,18 @@ async function flushBuffered(entityName) {
   const buf = eventBuffers[entityName];
   if (!buf || buf.size === 0) { if (flushTimers[entityName]) { clearTimeout(flushTimers[entityName]); flushTimers[entityName] = null; } return; }
   const items = Array.from(buf.values());
+
+  // WS-PULSE counter (owner report Nov 30 2026): every flush that lands while a
+  // route optimization is running is counted and its ids recorded, so the
+  // coordinator can report "one final push" vs "one push per changed stop".
+  try {
+    if (typeof window !== 'undefined' && window.__wsPulse && window.__wsPulse.until > Date.now()) {
+      window.__wsPulse.flushes += 1;
+      for (const _it of items) {
+        if (_it?.data?.id) window.__wsPulse.ids.push(_it.data.id);
+      }
+    }
+  } catch (_) { /* logging only */ }
   buf.clear();
   if (flushTimers[entityName]) { clearTimeout(flushTimers[entityName]); flushTimers[entityName] = null; }
 

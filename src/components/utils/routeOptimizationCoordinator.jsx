@@ -718,18 +718,31 @@ async function _performRouteOptimizationInner({
           console.log(`[RouteOptimization] ${source} — skipServerWrite=true, deferring server commit to caller (${optimizeData.writeBatch.length} updates)`);
         } else {
           const _commitFallback = async (e) => {
-            console.warn(`[RouteOptimization] ${source} — bulkUpdateDeliveries failed, falling back to individual writes:`, e?.message);
+            console.warn(`[RouteOptimization] ${source} — bulkUpdateDeliveries failed, retrying in SILENT chunks (never per-record user writes):`, e?.message);
             // Fallback: individual writes in parallel batches of 20.
             // Report per-update outcomes so the awaited path can detect a total
             // commit failure (device offline) — previously every failure was
             // swallowed silently and callers reported success with a stale server.
+            // OWNER FIX (Nov 30 2026): this fallback used USER-scoped per-record
+            // updates, and each one broadcast its own WS event — that is a
+            // per-item UI update storm on every other device. Chunks now go
+            // through the same SILENT service-role path as the primary commit;
+            // only a chunk that itself fails drops to per-record writes.
             const CHUNK_SIZE = 20;
             let _okCount = 0, _failCount = 0;
             for (let i = 0; i < optimizeData.writeBatch.length; i += CHUNK_SIZE) {
               const chunk = optimizeData.writeBatch.slice(i, i + CHUNK_SIZE);
-              await Promise.all(chunk.map(async ({ id, data }) => {
-                try { await base44.entities.Delivery.update(id, data); _okCount++; } catch (_) { _failCount++; }
-              })).catch(() => {});
+              try {
+                const _res = await base44.functions.invoke('bulkUpdateDeliveries', { updates: chunk, silent: true });
+                const _p = _res?.data || _res || {};
+                _okCount += (_p.updatedCount != null ? _p.updatedCount : chunk.length - (Array.isArray(_p.failedIds) ? _p.failedIds.length : 0));
+                _failCount += Array.isArray(_p.failedIds) ? _p.failedIds.length : 0;
+              } catch (_chunkErr) {
+                console.warn(`[RouteOptimization] ${source} — silent chunk commit failed, per-record last resort:`, _chunkErr?.message);
+                await Promise.all(chunk.map(async ({ id, data }) => {
+                  try { await base44.entities.Delivery.update(id, data); _okCount++; } catch (_) { _failCount++; }
+                })).catch(() => {});
+              }
             }
             if (_failCount > 0) console.warn(`[RouteOptimization] ${source} — fallback commit: ${_okCount} ok, ${_failCount} failed`);
             return { okCount: _okCount, failCount: _failCount };
@@ -777,6 +790,12 @@ async function _performRouteOptimizationInner({
                 const { fireRouteCommitMarker } = await import('./routeCommitMarker');
                 const _markerId = (optimizeData.writeBatch.find((w) => w?.data?.isNextDelivery === true) || optimizeData.writeBatch[0])?.id || null;
                 if (_markerId) await fireRouteCommitMarker(_markerId, optimizeData.writeBatch.length);
+              } catch (_) {}
+              try {
+                const _pulse = window.__wsPulse;
+                if (_pulse) {
+                  console.warn(`[WS-PULSE] ${source} — commit path=SILENT BULK, ${optimizeData.writeBatch.length} record(s); remote WS: ${_pulse.flushes} flush(es) covering ${new Set(_pulse.ids).size} id(s) in ${Math.round((Date.now() - _pulse.start) / 1000)}s`, { ids: Array.from(new Set(_pulse.ids)).slice(0, 40) });
+                }
               } catch (_) {}
               return _remaining.length === 0;
             })
@@ -996,6 +1015,15 @@ const _transferQuietUntil = new Map();
 export async function performRouteOptimization(params) {
   const _t0 = Date.now();
   const _traceRetry = String(params?.source || '') === 'retry';
+  // WS-PULSE (owner report Nov 30 2026: "multiple UI updates during server-path
+  // optimizations, like one WS notification per changed item"): count every
+  // incoming Delivery WS event and every realtime flush that lands while an
+  // optimization is running, so the storm can be attributed instead of guessed.
+  try {
+    if (typeof window !== 'undefined') {
+      window.__wsPulse = { source: params?.source || 'unknown', start: _t0, until: _t0 + 180000, flushes: 0, ids: [] };
+    }
+  } catch (_) {}
   if (_traceRetry) {
     retryTrace('COORD 1. performRouteOptimization called', {
       source: params?.source,
