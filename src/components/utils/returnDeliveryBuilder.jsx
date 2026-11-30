@@ -55,6 +55,8 @@ export function buildReturnDeliveryData({ originalDelivery, originalPatient, ret
     driver_id: originalDelivery?.driver_id,
     driver_name: originalDelivery?.driver_name,
     delivery_date: routeDate,
+    // OWNER RULE (Nov 30 2026): a return is a store run — its start comes from
+    // its OWN pickup (+5), never from the failed delivery's window.
     delivery_time_start: pickupFloorStart(pickupWindowStart),
     delivery_time_end: null,
     status: 'in_transit',

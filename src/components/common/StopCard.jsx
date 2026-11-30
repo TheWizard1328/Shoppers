@@ -532,9 +532,11 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
 
   const canRetry = useMemo(() => {
     if (!delivery || delivery.status !== 'failed' || isPickup || !patient) return true;
-    if (hasFutureReturn || hasFutureRetry || hasCompletedDelivery) return false;
+    // OWNER RULE (Nov 30 2026): a Return stop must not block Retry — the two
+    // actions are independent. Only a completed stop or an existing RETRY does.
+    if (hasFutureRetry || hasCompletedDelivery) return false;
     return true;
-  }, [delivery, patient, isPickup, hasFutureReturn, hasFutureRetry, hasCompletedDelivery]);
+  }, [delivery, patient, isPickup, hasFutureRetry, hasCompletedDelivery]);
 
   useEffect(() => {
     if (delivery?.status !== 'failed' || isPickup) return;

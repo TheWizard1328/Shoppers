@@ -6,7 +6,7 @@ import { smartRefreshManager } from '@/components/utils/smartRefreshManager';
 import { offlineDB } from '@/components/utils/offlineDatabase';
 import { performRouteOptimization } from '@/components/utils/routeOptimizationCoordinator';
 import { broadcastMutation } from '@/components/utils/realtimeSync';
-import { appendDatedNote, getNextTrackingNumberInGroup, stampNoteLabel, returnedStampText } from '@/components/common/stopCardActionHelpers';
+import { appendDatedNote, getNextTrackingNumberInGroup, stampNoteLabel, returnedStampSuffix } from '@/components/common/stopCardActionHelpers';
 import {
   resolveReturnKmOverride,
   buildReturnDeliveryData,
@@ -139,7 +139,7 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       {
         // OWNER RULE (Nov 30 2026): the stamp names the day the RETURN was
         // placed (Today / Tomorrow's date), matching the confirm dialog.
-        const _retNote = appendDatedNote(originalDelivery?.delivery_notes, '[Returned]', returnedStampText(originalDelivery?.delivery_date));
+        const _retNote = appendDatedNote(originalDelivery?.delivery_notes, '[Returned]', returnedStampSuffix(originalDelivery?.delivery_date));
         if (_retNote !== String(originalDelivery?.delivery_notes || '').trim()) {
           updateDeliveryLocal(originalDelivery.id, { delivery_notes: _retNote }, { skipSmartRefresh: true }).catch(() => null);
           base44.entities.Delivery.update(originalDelivery.id, { delivery_notes: _retNote }).catch(() => null);
@@ -352,7 +352,7 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       {
         // OWNER RULE (Nov 30 2026): the stamp names the day the RETURN was
         // placed (Today / Tomorrow's date), matching the confirm dialog.
-        const _retNote = appendDatedNote(originalDelivery?.delivery_notes, '[Returned]', returnedStampText(originalDelivery?.delivery_date));
+        const _retNote = appendDatedNote(originalDelivery?.delivery_notes, '[Returned]', returnedStampSuffix(originalDelivery?.delivery_date));
         if (_retNote !== String(originalDelivery?.delivery_notes || '').trim()) {
           updateDeliveryLocal(originalDelivery.id, { delivery_notes: _retNote }, { skipSmartRefresh: true }).catch(() => null);
           base44.entities.Delivery.update(originalDelivery.id, { delivery_notes: _retNote }).catch(() => null);

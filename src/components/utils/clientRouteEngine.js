@@ -1570,31 +1570,6 @@ let _inheritedWindowCount = 0;
     }
   }
 
-  // OWNER RULE (Nov 30 2026): on a route nobody has started yet, the ACTIVE
-  // stops (pickups, en_route, in_transit) are served BEFORE the pending ones —
-  // pending stops never get a say in where an active stop lands. This is a
-  // stable partition, so both groups keep their sequenced order.
-  if (!routeOfficiallyStarted && routeStops.length > 1) {
-    const _isPendingStop = (st) => String(st?.delivery?.status || '').toLowerCase() === 'pending';
-    const _actives = routeStops.filter((st) => !_isPendingStop(st));
-    const _pendings = routeStops.filter(_isPendingStop);
-    if (_actives.length > 0 && _pendings.length > 0) {
-      const _reordered = [..._actives, ..._pendings];
-      const _sameOrder = _reordered.every((st, i) => st === routeStops[i]);
-      if (!_sameOrder) {
-        routeStops = _reordered;
-        directionsLegs = [];
-        let _prev = null;
-        for (const _st of routeStops) {
-          const _km = _prev ? calculateCrowFliesDistance(_prev.lat, _prev.lng, _st.lat, _st.lng) : 0;
-          directionsLegs.push({ duration: Math.ceil((_km / 40) * 60 * 60 * 1.3), distance: _km * 1000 });
-          _prev = _st;
-        }
-        console.warn(`[clientRouteEngine] ${source} — unstarted route: ${_actives.length} active stop(s) placed ahead of ${_pendings.length} pending stop(s)`);
-      }
-    }
-  }
-
   // ── Enforce cycling marker positional constraints ────────────────────────
   // Markers are already sequenced by HERE along with other stops.
   // "Fixed" means only positional: Start marker must be the ORIGIN of the cycling

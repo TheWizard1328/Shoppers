@@ -414,6 +414,13 @@ export function returnedStampText(failedDateKey) {
   return `[Returned] ${phrase}`;
 }
 
+// Suffix only — appendDatedNote already writes the "[Returned]" token.
+export function returnedStampSuffix(failedDateKey) {
+  const phrase = failedDayStampPhrase(failedDateKey);
+  if (!phrase || phrase === 'Today') return '[Today]';
+  return phrase;
+}
+
 export function retriedStampText(failedDateKey) {
   const phrase = failedDayStampPhrase(failedDateKey);
   // Same-day failures keep the familiar "Later Today" wording.
