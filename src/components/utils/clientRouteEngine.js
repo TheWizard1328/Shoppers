@@ -275,6 +275,58 @@ const WINDOW_BAND_GRACE_MIN = 30;
 // keep the optimizer's ETA; beyond it the window start is used (owner rule
 // Nov 27 2026).
 const PICKUP_ETA_EARLY_GRACE_MIN = 60;
+// ── PICKUP WINDOW RESCUE (client parity with the server, owner report Nov 30 2026) ──
+// "Callingwood has a pickup window of 12 to 1 pm, yet four Hamptons stops with
+// 1:30+ start times are sequenced first, forcing Callingwood to 14:35." A pickup
+// whose window CLOSES before the ladder reaches it must move ahead of the stops
+// whose floors are later than the pickup's own window start. Only the pickup
+// moves, so its own pending stops stay behind it, and slot 0 (the pinned/started
+// stop) never moves.
+const rescueLatePickups = (stops, nowMin) => {
+  if (!Array.isArray(stops) || stops.length < 3 || !Number.isFinite(nowMin)) return stops;
+  const startOf = (st) => { const m = parseTimeToMinutes(st?.delivery?.delivery_time_start ?? st?.windowStartRaw ?? st?.windowStart ?? st?.delivery_time_start); return Number.isFinite(m) ? m : null; };
+  const endOf = (st) => { const m = parseTimeToMinutes(st?.delivery?.delivery_time_end ?? st?.windowEnd ?? st?.windowEndRaw ?? st?.delivery_time_end); return Number.isFinite(m) ? m : null; };
+  const isPickupOf = (st) => st?.isPickup === true || st?.__isPickup === true || (!st?.delivery?.patient_id && !st?.patient_id);
+  const svc = (st) => Math.round(Number(st?.delivery?.extra_time ?? st?.extraTime ?? (isPickupOf(st) ? 15 : 5)));
+  const coordsOf = (st) => {
+    const lat = Number(st?.delivery?.latitude ?? st?.lat); const lng = Number(st?.delivery?.longitude ?? st?.lng);
+    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+  };
+  const travel = (a, b) => {
+    const ca = coordsOf(a); const cb = coordsOf(b);
+    if (!ca || !cb) return 0;
+    return Math.ceil((calculateCrowFliesDistance(ca.lat, ca.lng, cb.lat, cb.lng) / 40) * 60 * 1.3);
+  };
+  const arrivals = (o) => {
+    const out = []; let t = nowMin;
+    for (let i = 0; i < o.length; i += 1) { t += i === 0 ? 0 : travel(o[i - 1], o[i]); out[i] = t; t += svc(o[i]); }
+    return out;
+  };
+  let order = stops.slice();
+  let moved = false;
+  for (let guard = 0; guard < order.length; guard += 1) {
+    const arr = arrivals(order);
+    const idx = order.findIndex((st, i) => i > 1 && isPickupOf(st) && Number.isFinite(endOf(st)) && arr[i] > endOf(st) - 2);
+    if (idx < 0) break;
+    const pk = order[idx];
+    const pkStart = startOf(pk);
+    let target = idx;
+    while (target - 1 >= 1) {
+      const prev = order[target - 1];
+      const ps = startOf(prev);
+      if (Number.isFinite(pkStart) && Number.isFinite(ps) && ps <= pkStart) break;
+      target -= 1;
+      const trial = order.slice(); trial.splice(idx, 1); trial.splice(target, 0, pk);
+      if (arrivals(trial)[target] <= endOf(pk) - 2) break;
+    }
+    if (target === idx) break;
+    const trial = order.slice(); trial.splice(idx, 1); trial.splice(target, 0, pk);
+    order = trial; moved = true;
+  }
+  if (moved) console.warn('[clientRouteEngine] [PickupRescue] pulled a pickup ahead of later-floor stops so it lands inside its window');
+  return order;
+};
+
 const enforceWindowBands = (stops, nowMin) => {
   if (!Array.isArray(stops) || stops.length < 2) return stops;
   const windowOf = (st) => {
@@ -1401,7 +1453,10 @@ let _inheritedWindowCount = 0;
     // fill the idle wait at a not-yet-open stop with the stops behind it.
     const _banded = enforceWindowBands(ordered.map(i => i.stop), currentMinutes);
     const _filled = fillUnopenedWindowWait(_banded, legs, currentMinutes);
-    return { orderedStops: _filled.stops, legs: _filled.legs };
+    // A pickup must never be pushed past its own window close by stops whose
+    // floors are later than the pickup's start (owner report Nov 30 2026).
+    const _rescued = rescueLatePickups(_filled.stops, currentMinutes);
+    return { orderedStops: _rescued, legs: _filled.legs };
   };
 
   if (preserveExistingOrder) {

@@ -1555,6 +1555,16 @@ Deno.serve(async (req) => {
       }
     }
 
+    // ── 4a1. PICKUP WINDOW RESCUE, LAST WORD ─────────────────────────────────
+    // Runs again after every ordering pass (not only inside resolveSequence), so
+    // no later pass can bury a pickup behind stops whose floors are later than
+    // its window start. Slot 0 stays pinned.
+    try {
+      orderedStops = rescueLatePickupsServer(orderedStops, currentMinutes);
+    } catch (rescueErr: any) {
+      console.warn(`[rxServerRouteOptimizer] final pickup rescue skipped: ${rescueErr?.message || rescueErr}`);
+    }
+
     // ── 4a2. FLOOR CHRONOLOGY GUARD (owner report Nov 30 2026) ───────────────
     // "Stops with time windows later in the day are forcing stops with start times
     // before now after them: a stop picked up at 10:30 lands behind a stop with a
