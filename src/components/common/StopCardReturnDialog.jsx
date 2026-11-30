@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Undo2 } from "lucide-react";
 import { formatPhoneNumber } from '../utils/phoneFormatter';
 import { getDriverDisplayName } from '../utils/driverUtils';
-import { failedDayStampPhrase } from './stopCardActionHelpers';
+import { returnedStampText } from './stopCardActionHelpers';
 
 // OWNER RULE (Nov 30 2026): the Return confirm dialog mirrors the Retry one —
 // same info block, same exact-notes preview, same button style (Tomorrow blue,
@@ -33,7 +33,7 @@ const tomorrowDate = () => isoDay(1);
 
 // Exactly what handleCreateReturn appends to the FAILED stop's notes.
 function returnedStamp(failedDateKey) {
-  return `[Returned] [${failedDayStampPhrase(failedDateKey) || 'Today'}]`;
+  return returnedStampText(failedDateKey);
 }
 
 function isPastDeliveryDate(delivery) {

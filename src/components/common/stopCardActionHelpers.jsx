@@ -407,6 +407,13 @@ export function failedDayStampPhrase(failedDateKey) {
   return `From ${stampNoteDate(`${key}T12:00:00`)}`;
 }
 
+// The exact token written to the failed stop's notes for a Return.
+export function returnedStampText(failedDateKey) {
+  const phrase = failedDayStampPhrase(failedDateKey);
+  if (!phrase || phrase === 'Today') return '[Returned] [Today]';
+  return `[Returned] ${phrase}`;
+}
+
 export function retriedStampText(failedDateKey) {
   const phrase = failedDayStampPhrase(failedDateKey);
   // Same-day failures keep the familiar "Later Today" wording.
