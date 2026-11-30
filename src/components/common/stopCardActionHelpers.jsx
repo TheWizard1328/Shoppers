@@ -950,6 +950,12 @@ export async function optimizeRouteAndApplyNextDelivery({
         driverId,
         deliveryDate,
         source: 'next_delivery_sync',
+        // OWNER REPORT (Nov 30 2026): "I click Start on Claudette Paris, 2 minutes
+        // away, and it gives her ETA 16:34 at stop order five." The engine pins the
+        // stop that carries isNextDelivery, but on a Start that flag has not been
+        // written yet, so the OLD next stop got pinned and the started stop was
+        // sequenced like any other. Hand the started stop to the engine explicitly.
+        startDeliveryId: fallbackNextDeliveryId || null,
       }).catch(() => null);
       optimizeData = optimizeResponse?.optimizeData || optimizeResponse || optimizeData;
     }

@@ -92,6 +92,7 @@ async function _performRouteOptimizationInner({
   drivingOrigin = null,
   excludeStopIds = [],
   startingStopOrder = null,
+  startDeliveryId = null,
   recalcTrackingNumbers = false,
   recalcTrackingStoreId = null,
   // Future routes: also generate planned polylines for PENDING stops (they are
@@ -471,6 +472,17 @@ async function _performRouteOptimizationInner({
       // spec (chain = last completed stop -> driver live GPS via -> new order,
       // every active stop's leg regenerated incl. the dragged stop, ETA
       // ladder, isNextDelivery stamp) so the client engine stays deletable.
+      // A stop the driver just pressed Start on is the pinned next stop even
+      // though its isNextDelivery flag has not been written yet (owner report
+      // Nov 30 2026: Claudette, 2 min away, came back as stop 5 at 16:34).
+      if (startDeliveryId) {
+        resolvedDeliveries = (resolvedDeliveries || []).map((d) => {
+          if (!d) return d;
+          if (d.id === startDeliveryId) return { ...d, isNextDelivery: true };
+          if (d.isNextDelivery) return { ...d, isNextDelivery: false };
+          return d;
+        });
+      }
       if (_activeEngine === 'server' && !forceClientEngine
         && !cyclingSegmentOnly && !drivingSegmentOnly && !skipPolyline
         && !(excludeStopIds || []).length && !orderedDeliveryIds) {

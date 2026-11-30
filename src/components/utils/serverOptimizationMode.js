@@ -384,8 +384,12 @@ export const buildServerOptimizeRequest = async ({
     const c = getDeliveryCoords(explicitNext, patientMap, storeMap);
     if (c) origin = c;
   }
+  // A finished PICKUP is not "the route has started" for anchoring purposes: the
+  // driver who completed the Hamptons pickup is still standing in that lot, and
+  // anchoring at the pickup's pin must not pre-empt the live GPS fix below.
+  const _finishedDeliveries = completed.filter((d) => !!d.patient_id);
   if (!origin) {
-    const latestFinished = getLatestFinishedDelivery(completed);
+    const latestFinished = getLatestFinishedDelivery(_finishedDeliveries);
     if (latestFinished) {
       const c = getDeliveryCoords(latestFinished, patientMap, storeMap);
       if (c) origin = c;
@@ -398,8 +402,30 @@ export const buildServerOptimizeRequest = async ({
   // where the driver IS. On duty + a fresh (<10 min) GPS fix + today's route =>
   // sequence and time from the live fix. The POLYLINE origin below keeps its own
   // home rule, so drawn geometry never jumps with a ping.
+  // Edmonton wall-clock comparison for a zone-less GPS stamp (see _pickLive).
+  const _isFreshEdmontonFix = (ts) => {
+    const raw = String(ts || '').trim();
+    if (!raw) return false;
+    if (/[zZ]$|[+-]\d{2}:?\d{2}$/.test(raw)) {
+      const t = Date.parse(raw);
+      return Number.isFinite(t) && Math.abs(Date.now() - t) <= 10 * 60 * 1000;
+    }
+    const toMin = (str) => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(str);
+      return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) / 60000 : null;
+    };
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Edmonton', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hour12: false,
+    }).formatToParts(new Date());
+    const g = (t) => parts.find((x) => x.type === t)?.value;
+    const nowMin = toMin(`${g('year')}-${g('month')}-${g('day')}T${g('hour')}:${g('minute')}`);
+    const fixMin = toMin(raw);
+    if (!Number.isFinite(nowMin) || !Number.isFinite(fixMin)) return false;
+    return Math.abs(nowMin - fixMin) <= 10;
+  };
   let _liveArrivalOrigin = null;
-  if (!origin && completed.length === 0 && deliveryDate === edmontonTodayStr()) {
+  if (!origin && _finishedDeliveries.length === 0 && deliveryDate === edmontonTodayStr()) {
     // OWNER REPORT (Nov 30 2026): "it's still optimizing Hamptons to 11:10, the
     // exact time I would arrive leaving from home — yet I am sitting in the
     // parking lot." The gate read current_latitude/location_updated_at off the
@@ -411,10 +437,12 @@ export const buildServerOptimizeRequest = async ({
       const dutyOk = ['on_duty', 'online'].includes(String(u?.driver_status || '').toLowerCase());
       const glat = Number(u?.current_latitude);
       const glng = Number(u?.current_longitude);
-      const gAt = Date.parse(u?.location_updated_at || '');
-      // Timestamps are written as local time WITHOUT a zone, so a same-day fix can
-      // parse slightly in the future; compare on absolute distance.
-      const fresh = Number.isFinite(gAt) && Math.abs(Date.now() - gAt) <= 10 * 60 * 1000;
+      // FRESHNESS ON WALL CLOCK (owner report Nov 30 2026): location_updated_at is
+      // written as Edmonton local time with NO zone ("2026-11-30T10:47:00"), so
+      // Date.parse reads it in the DEVICE's zone. On a device set to UTC that is a
+      // 6-hour-old fix, the anchor silently failed, and the route timed from home.
+      // Compare the wall clock in Edmonton instead, whichever zone the device uses.
+      const fresh = _isFreshEdmontonFix(u?.location_updated_at);
       if (dutyOk && fresh && Number.isFinite(glat) && Number.isFinite(glng)
         && Math.abs(glat) > 0.0001 && Math.abs(glng) > 0.0001) return { lat: glat, lng: glng };
       return null;

@@ -1023,7 +1023,12 @@ let _inheritedWindowCount = 0;
   }
 
   // ── Determine current position (origin) ───────────────────────────────────
-  const latestFinishedDelivery = getLatestFinishedDelivery(completedDeliveries);
+  // A finished PICKUP does not mean the route has started for anchoring: the driver
+  // who completed the Hamptons pickup is still in that lot, so it must not pre-empt
+  // the live GPS fix (owner report Nov 30 2026).
+  const _finishedForAnchor = (Array.isArray(completedDeliveries) ? completedDeliveries : [])
+    .filter((d) => !!d?.patient_id);
+  const latestFinishedDelivery = getLatestFinishedDelivery(_finishedForAnchor);
   const explicitNextDelivery = incompleteDeliveries.find(d => d?.isNextDelivery === true) || null;
   const latestFinishedCoords = latestFinishedDelivery ? getDeliveryCoords(latestFinishedDelivery, patientMap, storeMap) : null;
   console.log(`[clientRouteEngine] ${source} — home=${_driverAppUser.home_latitude != null ? `(${_driverAppUser.home_latitude},${_driverAppUser.home_longitude})` : 'null'}, travelMode=${preferredTravelMode}`);
@@ -1085,10 +1090,31 @@ let _inheritedWindowCount = 0;
     const _dutyOk = ['on_duty', 'online'].includes(String(_driverAppUser?.driver_status || '').toLowerCase());
     const _glat = Number(_driverAppUser?.current_latitude);
     const _glng = Number(_driverAppUser?.current_longitude);
-    const _gAt = Date.parse(_driverAppUser?.location_updated_at || '');
-    // Zone-less local timestamps can parse slightly in the future: compare on
-    // absolute distance (owner report Nov 30 2026, sitting in the Hamptons lot).
-    const _fresh = Number.isFinite(_gAt) && Math.abs(Date.now() - _gAt) <= 10 * 60 * 1000;
+    // FRESHNESS ON EDMONTON WALL CLOCK: location_updated_at has no zone, so
+    // Date.parse reads it in the DEVICE's zone — a device set to UTC saw a 6-hour
+    // old fix and the anchor failed, timing the route from home (Nov 30 2026).
+    const _isFreshFix = (ts) => {
+      const raw = String(ts || '').trim();
+      if (!raw) return false;
+      if (/[zZ]$|[+-]\d{2}:?\d{2}$/.test(raw)) {
+        const t = Date.parse(raw);
+        return Number.isFinite(t) && Math.abs(Date.now() - t) <= 10 * 60 * 1000;
+      }
+      const toMin = (str) => {
+        const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(str);
+        return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) / 60000 : null;
+      };
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Edmonton', year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', hour12: false,
+      }).formatToParts(new Date());
+      const g = (t) => parts.find((x) => x.type === t)?.value;
+      const nowMin = toMin(`${g('year')}-${g('month')}-${g('day')}T${g('hour')}:${g('minute')}`);
+      const fixMin = toMin(raw);
+      if (!Number.isFinite(nowMin) || !Number.isFinite(fixMin)) return false;
+      return Math.abs(nowMin - fixMin) <= 10;
+    };
+    const _fresh = _isFreshFix(_driverAppUser?.location_updated_at);
     if (!latestFinishedCoords && !_anchorIsNewer && _dutyOk && _fresh
       && Number.isFinite(_glat) && Number.isFinite(_glng) && Math.abs(_glat) > 0.0001 && Math.abs(_glng) > 0.0001
       && deliveryDate === _todayStr) {
