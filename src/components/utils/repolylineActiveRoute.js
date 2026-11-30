@@ -17,7 +17,8 @@
  * was just sequenced.
  */
 
-import { encodeGooglePolyline } from './routePolylineGenerator';
+import { encodeGooglePolyline, getMultiStopRouteHere } from './routePolylineGenerator';
+import { resolvePolylineOrigin } from './polylineOriginRules';
 import { buildSequentialLegs } from './sequentialPolylineBuilder';
 import { getDeliveryCoords } from './clientRouteEngine';
 
@@ -64,24 +65,29 @@ export async function repolylineActiveRoute({
   if (active.length === 0) return out;
   out.stops = active.length;
 
-  // 2. Origin: the most recent finished stop (highest stop_order among finished).
-  const finishedOriginStop = merged
-    .filter((d) => d && FINISHED_STATUSES.has(String(d.status || '').toLowerCase()) && coordsOf(d))
-    .sort((a, b) => (Number(b.stop_order) || 0) - (Number(a.stop_order) || 0))[0] || null;
-  const originPoint = finishedOriginStop ? coordsOf(finishedOriginStop) : null;
-
-  // 3. The driver's live position rides on the first leg when he is not at a stop.
-  //    The generator drops it itself when the driver already sits on the stop
-  //    (shared 50 m rule), so no extra guessing here.
+  // 2. Driver record, home and live position.
+  //    OWNER REPORT (Nov 30 2026): "after accepting my stops at Beverly the
+  //    polyline from the last finished stop to Beverly got cleared and is
+  //    basically just from my current location to Beverly... Why does this keep
+  //    happening". It kept happening because THIS module put the live GPS at the
+  //    head of the chain (`origin: liveVia ? liveVia : originPoint`), so every
+  //    post-optimization repolyline replaced the real current leg with a stub
+  //    from wherever the driver was parked. The owner rule is explicit: the
+  //    current leg originates at the most recent finished stop, runs through
+  //    that stop's deviation points, then the live position as a WAYPOINT, and
+  //    ends at the stop. Live GPS is never an origin.
+  const driverRec = (appUsers || []).find((au) => String(au?.user_id || '') === String(driverId) || String(au?.id) === String(driverId)) || null;
   let liveVia = null;
   if (currentLocation && Number.isFinite(Number(currentLocation.lat))) {
     liveVia = { lat: Number(currentLocation.lat), lon: Number(currentLocation.lng ?? currentLocation.lon) };
   } else {
-    const rec = (appUsers || []).find((au) => String(au?.user_id || '') === String(driverId) || String(au?.id || '') === String(driverId)) || null;
-    const lat = Number(rec?.current_latitude);
-    const lng = Number(rec?.current_longitude);
+    const lat = Number(driverRec?.current_latitude);
+    const lng = Number(driverRec?.current_longitude);
     if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) liveVia = { lat, lon: lng };
   }
+  const homePosition = (Number.isFinite(Number(driverRec?.home_latitude)) && Number.isFinite(Number(driverRec?.home_longitude)) && Number(driverRec?.home_latitude) !== 0)
+    ? { lat: Number(driverRec.home_latitude), lon: Number(driverRec.home_longitude) }
+    : null;
 
   // OWNER RULE (Nov 24 + Nov 27 2026): a PENDING stop is never a polyline leg and
   // never an anchor. The chain is finished origin -> en_route/in_transit stops in
@@ -105,60 +111,108 @@ export async function repolylineActiveRoute({
   });
   if (chain.length === 0) { out.legs = patches.size; return out; }
 
-  try {
-    // OWNER INSTRUCTION (Nov 27 2026): "just build the polylines from the origin
-    // to the destination with all the waypoints in between... there is only one
-    // order the polylines should be generated in and that is the stop order
-    // number for each stop." The sequential builder takes the order and returns
-    // one leg per stop by position. No anchor rules, no pending rules, no
-    // co-located rules, no reuse.
-    const { legs } = await buildSequentialLegs({
-      stops: chain.map((c) => ({
-        id: c.delivery.id,
-        lat: c.lat,
-        lng: c.lng,
-        stopOrder: Number(c.delivery.stop_order) || 0,
-        transportMode: c.delivery.transport_mode || 'driving',
-      })),
-      // The driver's real position is the head of the chain; otherwise the most
-      // recent finished stop is.
-      origin: liveVia
-        ? { lat: liveVia.lat, lon: liveVia.lon }
-        : (originPoint ? { lat: Number(originPoint.lat), lon: Number(originPoint.lon ?? originPoint.lng) } : null),
-      hereApiKey,
-      driverId,
-      userName,
-      source,
-    });
+  // 3. Origin of record: the most recent finished stop that is NOT sitting on the
+  //    first active stop (a finished stop in the same parking lot as the stop we
+  //    are heading to can only paint a round trip), else home, else none — in
+  //    which case the stored current leg is left alone.
+  const firstStop = chain[0];
+  const _originPick = resolvePolylineOrigin({
+    finishedDeliveries: merged,
+    resolveCoords: coordsOf,
+    homePosition,
+    firstTargetCoords: { lat: firstStop.lat, lon: firstStop.lng },
+    gpsPosition: liveVia,
+    log: (msg) => console.debug(`[FullRepolyline] ${source} — origin: ${msg}`),
+  });
+  const originPoint = _originPick.origin;
 
+  const _legPatch = (delivery, seg, encoded) => ({
+    encoded_polyline: encoded,
+    polyline_from_order: Number(delivery.stop_order) || null,
+    ...(Number.isFinite(Number(seg?.estimatedDistanceKm)) ? { estimated_distance_km: Number(seg.estimatedDistanceKm) } : {}),
+    ...(Number.isFinite(Number(seg?.estimatedDurationMinutes)) ? { estimated_duration_minutes: Number(seg.estimatedDurationMinutes) } : {}),
+    ...(seg?.transportMode ? { transport_mode: seg.transportMode } : {}),
+  });
+
+  try {
     let _fallbackCount = 0;
-    for (let ci = 0; ci < chain.length; ci += 1) {
-      const { delivery, lat, lng } = chain[ci];
-      const seg = legs.get(delivery.id) || null;
-      let encoded = seg?.encodedPolyline || null;
-      if (!encoded) {
-        const prev = ci > 0 ? chain[ci - 1] : null;
-        const pLat = prev ? Number(prev.lat) : (liveVia ? liveVia.lat : Number(originPoint?.lat));
-        const pLng = prev ? Number(prev.lng) : (liveVia ? liveVia.lon : Number(originPoint?.lon ?? originPoint?.lng));
-        if ([pLat, pLng, Number(lat), Number(lng)].every(Number.isFinite)) {
-          encoded = encodeGooglePolyline([[pLat, pLng], [Number(lat), Number(lng)]]);
-          _fallbackCount += 1;
-        }
-      }
-      if (!encoded) continue;
-      patches.set(delivery.id, {
-        encoded_polyline: encoded,
-        polyline_from_order: Number(delivery.stop_order) || null,
-        ...(Number.isFinite(Number(seg?.estimatedDistanceKm)) ? { estimated_distance_km: Number(seg.estimatedDistanceKm) } : {}),
-        ...(Number.isFinite(Number(seg?.estimatedDurationMinutes)) ? { estimated_duration_minutes: Number(seg.estimatedDurationMinutes) } : {}),
-        ...(seg?.transportMode ? { transport_mode: seg.transportMode } : {}),
+
+    // ── The current leg: origin → the stop's deviation vias → live GPS → stop ──
+    if (originPoint) {
+      const vias = [];
+      const rawDev = Array.isArray(firstStop.delivery?.deviation_waypoints) ? firstStop.delivery.deviation_waypoints : [];
+      rawDev.forEach((v) => {
+        const vLat = Number(v?.lat);
+        const vLon = Number(v?.lng ?? v?.lon);
+        if (Number.isFinite(vLat) && Number.isFinite(vLon)) vias.push({ lat: vLat, lon: vLon });
       });
+      if (liveVia) vias.push(liveVia);
+      const pts = [{ lat: Number(originPoint.lat), lon: Number(originPoint.lon ?? originPoint.lng) }, ...vias, { lat: firstStop.lat, lon: firstStop.lng }];
+      const _mode = String(firstStop.delivery?.transport_mode || 'driving');
+      let sec = null;
+      try {
+        const res = await getMultiStopRouteHere(pts, _mode, hereApiKey, { driverId, userName, logPurpose: `Current leg (${source})` });
+        sec = Array.isArray(res?.sections) ? res.sections[0] : null;
+      } catch (_) {
+        sec = null;
+      }
+      let encoded = sec?.encoded_polyline || null;
+      if (!encoded) {
+        encoded = encodeGooglePolyline(pts.map((pt) => [pt.lat, pt.lon]));
+        _fallbackCount += 1;
+      }
+      patches.set(firstStop.delivery.id, _legPatch(firstStop.delivery, sec ? {
+        estimatedDistanceKm: sec.estimated_distance_km,
+        estimatedDurationMinutes: sec.estimated_duration_minutes,
+        transportMode: _mode,
+      } : { transportMode: _mode }, encoded));
+    } else {
+      console.warn(`[FullRepolyline] ${source} — no usable origin (${_originPick.source}); keeping the stored current leg for ${String(firstStop.delivery?.id || '').slice(0, 8)}`);
     }
+
+    // ── Remaining legs: every other active stop in stop_order, chained from the
+    //    stop before it (the first one chains from the current stop itself) ─────
+    const rest = chain.slice(1);
+    if (rest.length > 0) {
+      const { legs } = await buildSequentialLegs({
+        stops: rest.map((c) => ({
+          id: c.delivery.id,
+          lat: c.lat,
+          lng: c.lng,
+          stopOrder: Number(c.delivery.stop_order) || 0,
+          transportMode: c.delivery.transport_mode || 'driving',
+        })),
+        origin: { lat: firstStop.lat, lon: firstStop.lng },
+        hereApiKey,
+        driverId,
+        userName,
+        source,
+      });
+
+      for (let ci = 0; ci < rest.length; ci += 1) {
+        const { delivery, lat, lng } = rest[ci];
+        const seg = legs.get(delivery.id) || null;
+        let encoded = seg?.encodedPolyline || null;
+        if (!encoded) {
+          const prev = ci > 0 ? rest[ci - 1] : firstStop;
+          const pLat = Number(prev.lat);
+          const pLng = Number(prev.lng);
+          if ([pLat, pLng, Number(lat), Number(lng)].every(Number.isFinite)) {
+            encoded = encodeGooglePolyline([[pLat, pLng], [Number(lat), Number(lng)]]);
+            _fallbackCount += 1;
+          }
+        }
+        if (!encoded) continue;
+        patches.set(delivery.id, _legPatch(delivery, seg, encoded));
+      }
+    }
+
     out.legs = patches.size;
     if (_fallbackCount > 0) {
       console.warn(`[FullRepolyline] ${source} — ${_fallbackCount} leg(s) had no provider section and were drawn straight from their real predecessor (stale legs replaced)`);
     }
-    console.log(`[FullRepolyline] ${source} — ${out.legs}/${chain.length} active stop leg(s) redrawn from origin ${originPoint ? `${Number(originPoint.lat).toFixed(5)},${Number(originPoint.lon ?? originPoint.lng).toFixed(5)}` : 'none'}${liveVia ? ' + live GPS' : ''}`);
+    console.log(`[FullRepolyline] ${source} — ${out.legs}/${chain.length} active stop leg(s) redrawn from origin ${originPoint ? `${Number(originPoint.lat).toFixed(5)},${Number(originPoint.lon ?? originPoint.lng).toFixed(5)} (${_originPick.source})` : 'none — stored current leg kept'}${liveVia ? ' with live GPS as a via' : ''}`);
+
   } catch (err) {
     console.warn(`[FullRepolyline] ${source} — full active-set repolyline failed:`, err?.message || err);
   }
