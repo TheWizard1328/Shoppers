@@ -52,6 +52,27 @@ export const handleBatchSaveDelivery = async ({
 
   if (!stagedDeliveries || stagedDeliveries.length === 0) {
     console.warn('[AddToRoute] ⚠️ No staged deliveries found!');
+    // OWNER FIX (Nov 30 2026): Done must resequence the pending TR#s from their
+    // pickups even when the form added or edited nothing — the early return used
+    // to skip the whole resequence.
+    try {
+      const { resequencePendingTrackingNumbers } = await import('@/components/utils/recalculateTrackingNumbersLocal');
+      const _u = await resequencePendingTrackingNumbers({
+        deliveryDate: deliveryData?.delivery_date || deliveryData?.deliveryDate || format(selectedDate, 'yyyy-MM-dd'),
+        driverId: deliveryData?.driver_id || '',
+        user: currentUser,
+        stores,
+        patients,
+        updateDeliveriesLocally,
+        updateDeliveryLocal,
+        fallbackDeliveries: [],
+      });
+      console.log('[AddToRoute] Done (no staged stops) TR resequence:', Array.isArray(_u) ? _u.length : 0, 'updates');
+    } catch (err) {
+      console.warn('[AddToRoute] Done TR resequence failed:', err?.message || err);
+    }
+    setShowDeliveryForm(false);
+    setEditingDelivery(null);
     return { createdDeliveries: [] };
   }
 

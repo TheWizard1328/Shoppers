@@ -1066,6 +1066,49 @@ Deno.serve(async (req) => {
       console.warn(`[rxServerRouteOptimizer] in-hand pickup bypass skipped: ${inHandErr?.message || inHandErr}`);
     }
 
+    // ── 3e2. IN-HAND STOPS TAKE THE PICKUP+5 SLOT (owner rule Nov 30 2026) ──
+    // A newly created Retry/Return is en_route/in_transit with start = pickup+5,
+    // but HERE parked it after ALL of its pickup's pending stops (start 09:05,
+    // ETA 09:55). Inside each pickup block the order must be: pickup, then its
+    // in-hand stops (Return before Retry by their existing stop_order), then its
+    // pending stops. Nothing else moves.
+    try {
+      const _INHAND = new Set(['en_route', 'in_transit']);
+      const _inHand = (st: any) => !!st?.patientId && _INHAND.has(String(st?.status || '').toLowerCase());
+      const _byPuid = new Map<string, any[]>();
+      for (const st of orderedStops) {
+        if (!_inHand(st)) continue;
+        const k = String(st?.puid || '');
+        if (!k) continue;
+        if (!_byPuid.has(k)) _byPuid.set(k, []);
+        _byPuid.get(k)!.push(st);
+      }
+      if (_byPuid.size > 0) {
+        const _movedIds = new Set<string>();
+        for (const list of _byPuid.values()) for (const st of list) _movedIds.add(String(st?.id));
+        const _stripped = orderedStops.filter((st) => !_movedIds.has(String(st?.id)));
+        const _out: any[] = [];
+        for (const st of _stripped) {
+          _out.push(st);
+          if (st?.isPickup) {
+            const list = _byPuid.get(String(st?.stopId || ''));
+            if (list && list.length) {
+              list.slice().sort((a, b) => (Number(a?.currentStopOrder) || 99999) - (Number(b?.currentStopOrder) || 99999))
+                .forEach((x) => _out.push(x));
+              _byPuid.delete(String(st?.stopId || ''));
+            }
+          }
+        }
+        // Orphans (their pickup is not on the route) keep their sequenced position.
+        for (const st of orderedStops) {
+          if (_movedIds.has(String(st?.id)) && !_out.includes(st)) _out.push(st);
+        }
+        if (_out.length === orderedStops.length) orderedStops = _out;
+      }
+    } catch (inHandSlotErr: any) {
+      console.warn(`[rxServerRouteOptimizer] in-hand pickup slot pass skipped: ${inHandSlotErr?.message || inHandSlotErr}`);
+    }
+
     // ── 3f. CYCLING BLOCK STRUCTURE (owner report Nov 3 2026) ────────────────
     // The loop is ONE block: [start marker] → [cycling stops] → [end marker],
     // and every driving stop comes AFTER the end marker. Each pass above (bands,
