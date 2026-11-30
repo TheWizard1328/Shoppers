@@ -17,10 +17,16 @@ export default async function expireDocAccessRequests(req: any) {
     let expiredCount = 0;
 
     // Find all approved requests that should be expired
-    const approvedRequests = await base44.asServiceRole.entities.DocAccessRequest.list({
-      filter: { status: 'approved' },
-      limit: 500
-    });
+    // NOTE: entities.<X>.list() takes (sort, limit) — it does NOT accept a
+    // { filter, limit } object. Passing one made the SDK reject the request and
+    // the whole function returned 500 "Request failed with status code 400",
+    // which auto-paused the Expire Doc Access Requests workflow on Nov 3 2026
+    // and left approved doc requests unexpired. Use filter(query, sort, limit).
+    const approvedRequests = await base44.asServiceRole.entities.DocAccessRequest.filter(
+      { status: 'approved' },
+      '-requested_at',
+      500
+    );
 
     for (const req of (approvedRequests || [])) {
       let shouldExpire = false;
