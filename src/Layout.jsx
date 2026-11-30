@@ -445,14 +445,28 @@ export default function Layout({ children, currentPageName }) {
     if (!isOwnerDevice) return;
     let cancelled = false;
     (async () => {
-      // OWNER REPORT (Nov 30 2026): the PWA read (+21) while the APK read
-      // (+10) on the SAME preview bundle. (+10) is exactly WEB_VERSION(19) minus
-      // the live web digit (9), i.e. the digit fallback — so the APK never
-      // resolved its own served push count and fell through. A same-origin
-      // fetch can fail inside the WebView (preview auth gate, CDN cache), so:
-      // retry it, then read the RUNNING deployment's version.json through the
-      // backend function (server-side, no CORS/cookie limits).
-      for (let attempt = 0; attempt < 3 && !cancelled; attempt++) {
+      // OWNER REPORT (Nov 30 2026): the PWA read (+24) while both APKs read
+      // (+13) on the same preview bundle. (+13) is exactly WEB_VERSION(22) minus
+      // the live digit (9) — the digit fallback — so the APKs never resolved a
+      // served push count. The APK lands on the preview SANDBOX
+      // (preview-sandbox--...), a separate deployment that rebuilds on its own
+      // schedule, so its own /version.json lags the real preview bundle by a
+      // dozen pushes and the badge disagreed with the PWA.
+      // The count is therefore read from the CANONICAL preview deployment
+      // through the backend (server-side, no CORS or WebView limits), which is
+      // the same number on every owner surface. Own-origin fetch is only the
+      // fallback when the backend lookup fails.
+      const PREVIEW_ORIGIN = 'https://preview--rx-deliver-2408a9d6.base44.app';
+      for (let attempt = 0; attempt < 2 && !cancelled; attempt++) {
+        try {
+          const res = await base44.functions.invoke('getPublishedBuildInfo', { host: PREVIEW_ORIGIN });
+          const data = res?.data || res;
+          const n = Number(data?.pushCount);
+          if (Number.isFinite(n) && n > 0) { if (!cancelled) setOwnDeployPushCount(n); return; }
+        } catch (_) { /* retry */ }
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+      for (let attempt = 0; attempt < 2 && !cancelled; attempt++) {
         try {
           const res = await fetch(`/version.json?ts=${Date.now()}-${attempt}`, { cache: 'no-store', credentials: 'include' });
           if (res.ok) {
@@ -463,19 +477,6 @@ export default function Layout({ children, currentPageName }) {
         } catch (_) { /* retry */ }
         await new Promise((r) => setTimeout(r, 1200));
       }
-      try {
-        // OWNER REPORT (Nov 30 2026): the APK badge read (+12) while the PWA
-        // read (+23) on the same preview bundle — (+12) is exactly web 21 minus
-        // the live digit 9, so the APK never resolved a served count. Asking the
-        // backend for THIS device's own origin was ambiguous (the APK boots on
-        // one host and hops to another). Ask for the PREVIEW deployment
-        // explicitly so every owner surface reads the same number.
-        const PREVIEW_ORIGIN = 'https://preview--rx-deliver-2408a9d6.base44.app';
-        const res = await base44.functions.invoke('getPublishedBuildInfo', { host: PREVIEW_ORIGIN });
-        const data = res?.data || res;
-        const n = Number(data?.pushCount);
-        if (!cancelled && Number.isFinite(n) && n > 0) setOwnDeployPushCount(n);
-      } catch (_) { /* best-effort */ }
     })();
     return () => { cancelled = true; };
   }, [isOwnerDevice]);
