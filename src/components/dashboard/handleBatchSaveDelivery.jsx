@@ -605,15 +605,22 @@ export const handleBatchSaveDelivery = async ({
   // Store + Date + Driver by distance from store, from the complete saved set.
   try {
     const { resequenceTrackingNumbersForScope } = await import('@/components/utils/recalculateTrackingNumbersLocal');
-    await resequenceTrackingNumbersForScope({
+    // OWNER FIX (Nov 30 2026): Done only read the IDB pool, so the stops it had
+    // just created were often not in it yet and nothing was renumbered. The
+    // complete saved set from this batch is now handed in as the fallback pool.
+    const _trUpdates = await resequenceTrackingNumbersForScope({
       deliveryDate: batchDeliveryDate,
       driverId: batchDriverId,
       stores,
       patients,
       updateDeliveriesLocally,
       updateDeliveryLocal,
+      fallbackDeliveries: allProcessedDeliveries,
     });
-  } catch (_) { /* TR resequence is best-effort */ }
+    console.log('[AddToRoute] Done TR resequence:', Array.isArray(_trUpdates) ? _trUpdates.length : 0, 'updates');
+  } catch (err) {
+    console.warn('[AddToRoute] Done TR resequence failed:', err?.message || err);
+  }
 
   // Return the created patient deliveries (with real IDs) so the caller can wire the
   // "Acknowledge" push-notification action button with valid delivery_ids. Without this,
