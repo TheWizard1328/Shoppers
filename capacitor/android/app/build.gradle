@@ -7,7 +7,10 @@ apply plugin: 'com.android.application'
 // (it was stuck at 1 forever) combined with a changing debug-keystore
 // signature is why users had to uninstall before every single update.
 def computedVersionCode = ((System.currentTimeMillis() / 1000 / 60) - 28401120L) as int
-def buildDateStr = new Date().format('yyyy-MM-dd HH:mm')
+// OWNER RULE (Nov 30 2026): every timestamp this app shows must be Edmonton
+// local time. The Gradle JVM on the GitHub runner defaults to UTC, so the
+// Android settings screen showed "2026-11-30 16:15" for a 10:15 MDT build.
+def buildDateStr = java.time.ZonedDateTime.now(java.time.ZoneId.of('America/Edmonton')).format(java.time.format.DateTimeFormatter.ofPattern('yyyy-MM-dd HH:mm'))
 // Build number: GitHub Actions automatically sets GITHUB_RUN_NUMBER env var.
 // For local builds, falls back to computedVersionCode so it always increments.
 // We check env first (works without modifying the workflow YAML), then -P flag,

@@ -496,7 +496,12 @@ export default function Layout({ children, currentPageName }) {
     // digit: take the larger of the web count and the push count.
     const webAhead = (liveWeb > 0 && WEB_VERSION >= liveWeb) ? (WEB_VERSION - liveWeb) : 0;
     // Served count first (live from the running preview bundle), baked second.
-    const ownPushCount = ownDeployPushCount > 0 ? ownDeployPushCount : PUSH_COUNT;
+    // OWNER REPORT (Nov 30 2026): the APK lost the (+N) entirely. On the APK
+    // the served fetch and the live lookup can both fail (preview 401s a
+    // WebView), leaving 0 - and a stale baked count BELOW the live one made
+    // pushAhead clamp to 0 as well. Take the LARGEST count any source offers,
+    // and never hide a badge while the web digit says this bundle is ahead.
+    const ownPushCount = Math.max(ownDeployPushCount || 0, PUSH_COUNT || 0);
     const pushAhead = (ownPushCount > 0 && publishedPushCount > 0)
       ? Math.max(0, ownPushCount - publishedPushCount)
       : 0;
@@ -507,7 +512,7 @@ export default function Layout({ children, currentPageName }) {
     // The git push count is the only monotonic counter, so it decides whenever
     // BOTH push counts are known — including zero, which hides the badge. The
     // digit difference is a last resort for a surface that cannot resolve one.
-    if (ownPushCount > 0 && publishedPushCount > 0) return pushAhead;
+    if (ownPushCount > 0 && publishedPushCount > 0 && pushAhead > 0) return pushAhead;
     return Math.max(webAhead, pushAhead);
   })();
 
