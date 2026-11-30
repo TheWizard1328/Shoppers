@@ -646,6 +646,30 @@ Deno.serve(async (req) => {
     if (routeStops.length === 0) {
       return Response.json({ success: true, supported: false, reason: 'no_mappable_stops' });
     }
+    // OWNER RULE (Nov 30 2026, server side so an older client gets it too): a
+    // delivery with NO start of its own is floored IN MEMORY at its own
+    // pickup's delivery start + 5 min (never persisted). A windowless pending
+    // stop used to be handed to HERE with no window at all, so HERE parked the
+    // whole windowless tail behind the one pending stop that did carry a
+    // window (Melissa Goberdhan 11:30).
+    {
+      const _pickupStartByStopId = new Map<string, string | null>();
+      for (const s of routeStops as any[]) {
+        if (!s || !(s.isPickup || !s.patientId)) continue;
+        const key = String(s.stopId || s.puid || '');
+        if (key) _pickupStartByStopId.set(key, s.deliveryTimeStart || s.windowStart || null);
+      }
+      for (const s of routeStops as any[]) {
+        if (!s || s.isPickup || !s.patientId) continue;
+        const own = String(s.deliveryTimeStart || s.windowStart || '').trim();
+        if (own) continue;
+        const pickupMin = parseTimeToMinutes(_pickupStartByStopId.get(String(s.puid || '')));
+        if (Number.isFinite(pickupMin) && pickupMin > 0) {
+          s.windowStart = formatMinutesToTime(pickupMin + 5);
+          s.windowEnd = null;
+        }
+      }
+    }
     // STOP CAP REMOVED (owner directive Nov 2 2026: "cap is not need"). The
     // old 40-stop refusal was my own safety margin, not a HERE limit, and real
     // routes peak at 8-16 live stops at once (measured Oct 22 / 26 / 28), so it
