@@ -438,7 +438,11 @@ export default function Layout({ children, currentPageName }) {
   // this origin when the baked one is missing.
   const [ownDeployPushCount, setOwnDeployPushCount] = useState(0);
   useEffect(() => {
-    if (!isOwnerDevice || PUSH_COUNT > 0) return;
+    // OWNER NOTE (Nov 30 2026): the APK and the PWA for Robert both run the
+    // PREVIEW path, so the served version.json always describes the bundle that
+    // is actually running. Fetch it even when the bundle carries a baked
+    // PUSH_COUNT — a baked count is frozen at APK build time and goes stale.
+    if (!isOwnerDevice) return;
     let cancelled = false;
     (async () => {
       try {
@@ -459,16 +463,19 @@ export default function Layout({ children, currentPageName }) {
     const bundleApk = BAKED_APK_DIGIT > 0
       ? BAKED_APK_DIGIT
       : apkUpdatesFromSuccessCount(latestBuild?.successCount ?? 0);
-    if (liveWeb > 0 && liveApk > 0 && bundleApk === liveApk && WEB_VERSION >= liveWeb) {
-      return WEB_VERSION - liveWeb;
-    }
-    // Baked count when the build provided one, otherwise the count this
-    // deployment reports in its own version.json (editor preview).
-    const ownPushCount = PUSH_COUNT > 0 ? PUSH_COUNT : ownDeployPushCount;
-    if (ownPushCount > 0 && publishedPushCount > 0) {
-      return Math.max(0, ownPushCount - publishedPushCount);
-    }
-    return 0;
+    // OWNER BUG (Nov 30 2026): the APK showed no "(+N)" while the PWA showed
+    // "(+20)". The web count was gated on bundleApk === liveApk, so an installed
+    // APK built before the newest APK build fell through to the baked push count,
+    // which is frozen at build time and came out at 0. The APK loads the preview
+    // web bundle, so the web-version difference is valid regardless of the APK
+    // digit: take the larger of the web count and the push count.
+    const webAhead = (liveWeb > 0 && WEB_VERSION >= liveWeb) ? (WEB_VERSION - liveWeb) : 0;
+    // Served count first (live from the running preview bundle), baked second.
+    const ownPushCount = ownDeployPushCount > 0 ? ownDeployPushCount : PUSH_COUNT;
+    const pushAhead = (ownPushCount > 0 && publishedPushCount > 0)
+      ? Math.max(0, ownPushCount - publishedPushCount)
+      : 0;
+    return Math.max(webAhead, pushAhead);
   })();
 
   // Load the saved audience corrections on the owner device (non-owners never
