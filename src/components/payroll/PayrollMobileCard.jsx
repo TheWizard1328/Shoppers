@@ -340,7 +340,7 @@ export default function PayrollMobileCard({
                         if (owedLocal.changed) setDriverNotes(owedLocal.notes);
                       }
                     }}
-                    className="h-5 w-full min-w-0 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-1 py-0 text-[11px] leading-none text-right font-semibold text-slate-900 dark:text-slate-100"
+                    className="h-[18px] w-full min-w-0 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-1 py-0 text-[11px] leading-none text-right font-semibold text-slate-900 dark:text-slate-100"
                   />
                 </div>
               ) : (
@@ -354,7 +354,7 @@ export default function PayrollMobileCard({
                   onClick={() => setShowAddPaid(true)}
                   title="Add an amount to what has already been paid"
                   aria-label="Add to paid amount"
-                  className="h-5 w-5 shrink-0 rounded border border-slate-300 dark:border-slate-600 flex items-center justify-center text-[13px] font-bold leading-none">
+                  className="h-[18px] w-[18px] shrink-0 rounded border border-slate-300 dark:border-slate-600 flex items-center justify-center text-[11px] font-bold leading-none">
 
                   +
                 </button> :

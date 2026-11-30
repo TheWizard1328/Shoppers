@@ -2375,7 +2375,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                               setPaidFocusedKey((prev) => (prev === driverKey ? null : prev));
                                               await persistPaidAmount(driverKey, parsePaidAmount(e.target.value, paidFallback));
                                             }}
-                                            className="flex rounded-md border px-1 py-1 text-base shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-md h-7 min-h-0 w-full text-right font-semibold" />
+                                            className="flex rounded-md border px-1 py-1 text-base shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-md h-[18px] min-h-0 w-full px-1 py-0 text-[11px] leading-none text-right font-semibold" />
                                         </div>
                                       );
                                     })() :
