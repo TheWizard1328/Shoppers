@@ -673,7 +673,7 @@ export default function AppSidebar({
                 }}>
             <DollarSign className="w-5 h-5" />
             <span className="font-semibold">COD's to Collect</span>
-            {(() => {const bal = calculateRouteCodBalance(deliveries, globalFilters.getSelectedDriverId(), globalFilters.getSelectedDate());return <Badge variant="secondary" className="ml-auto justify-center w-auto px-2 rounded-[10px]" style={{ background: bal > 0 ? '#fef3c7' : 'var(--bg-slate-200)', color: bal > 0 ? '#92400e' : 'var(--text-slate-600)' }}>${bal.toFixed(2)}</Badge>;})()}
+            {(() => {const _selDrvId = globalFilters.getSelectedDriverId();const _selDrvName = (appUsers || []).find(u => String(u?.id) === String(_selDrvId))?.full_name || (drivers || []).find(d => String(d?.id) === String(_selDrvId))?.full_name || null;const bal = calculateRouteCodBalance(deliveries, _selDrvId, globalFilters.getSelectedDate(), _selDrvName);return <Badge variant="secondary" className="ml-auto justify-center w-auto px-2 rounded-[10px]" style={{ background: bal > 0 ? '#fef3c7' : 'var(--bg-slate-200)', color: bal > 0 ? '#92400e' : 'var(--text-slate-600)' }}>${bal.toFixed(2)}</Badge>;})()}
             </Link>
               }
 

@@ -68,13 +68,26 @@ export const calculateUserCodTotal = (currentUser, catalogItems = [], locationCo
  * @param {string} dateStr - Selected date string (YYYY-MM-DD)
  * @returns {number} - Outstanding COD balance
  */
-export const calculateRouteCodBalance = (deliveries = [], driverId, dateStr) => {
+export const calculateRouteCodBalance = (deliveries = [], driverId, dateStr, driverName = null) => {
   if (!deliveries || deliveries.length === 0) return 0;
 
   let relevant = deliveries.filter(d => d && d.cod_total_amount_required > 0 && !['failed', 'cancelled'].includes(d.status));
 
+  // OWNER RULE (Nov 30 2026): the sidebar badge is per SELECTED driver. Delivery
+  // rows carry driver_id (AppUser id) but some rows only have driver_name, and the
+  // selected id does not always equal the id stored on the row — matching the id
+  // alone left the badge summing every driver's CODs. Match the id, and fall back
+  // to the selected driver's name (full or first name) so a selection can never
+  // collapse back to the whole day.
+  const _selName = String(driverName || '').trim().toLowerCase();
+  const _selFirst = _selName.split(/\s+/)[0] || '';
   if (driverId && driverId !== 'all') {
-    relevant = relevant.filter(d => d.driver_id === driverId);
+    relevant = relevant.filter((d) => {
+      if (String(d.driver_id || '') === String(driverId)) return true;
+      const dn = String(d.driver_name || '').trim().toLowerCase();
+      if (!dn || !_selName) return false;
+      return dn === _selName || dn === _selFirst || _selName === dn || _selName.startsWith(dn);
+    });
   }
   if (dateStr) {
     const date = typeof dateStr === 'string' ? dateStr : (dateStr instanceof Date ? edmontonTodayKey(dateStr) : null);
