@@ -125,6 +125,25 @@ export const UserProvider = ({ children, initialUser = null }) => {
         // cross-origin navigation inside the WebView.
         const currentHost = window.location.hostname;
         if (currentHost === targetHost) return; // Already on the correct domain
+
+        // OWNER RULE (Nov 30 2026): "the app owner should always load to
+        // preview." A sign-in on a fresh install (or after a role change) boots
+        // LIVE because no env preference was saved yet, and a leftover
+        // preview-blocked flag from an earlier failed launch kept it there until
+        // a full close. So on an owner sign-in, clear that flag and retry the
+        // preview hop ONCE per app session: the mint decides the outcome (it
+        // hops on success, re-sets the flag and stays on live when preview is
+        // really down), and the once-per-session guard makes a loop impossible.
+        if (_previewBlocked && env === 'preview') {
+          const _retryKey = 'rxdeliver_preview_retry_once';
+          if (sessionStorage.getItem(_retryKey) !== '1') {
+            sessionStorage.setItem(_retryKey, '1');
+            _previewBlocked = false;
+            await Preferences.set({ key: 'rxdeliver_preview_blocked', value: 'false' }).catch(() => {});
+            console.log('📱 [Capacitor] Owner sign-in — cleared the preview block, retrying the preview hop once this session');
+          }
+        }
+
         if (env === 'preview' && _previewBlocked) {
           console.warn('📱 [Capacitor] Preview sandbox unreachable at boot — staying on LIVE (no hop, no loop)');
           return;
