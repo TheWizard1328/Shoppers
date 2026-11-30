@@ -149,17 +149,12 @@ export function splitDegenerateLegs(points = []) {
   const requestPoints = [];
   for (let i = 0; i < pts.length; i += 1) {
     if (i > 0) {
-      // OWNER RULE (Nov 30 2026): stops 7 and 8 sit across one parking lot and
-      // got NO polyline because the old 50 m threshold collapsed them. A cluster
-      // means the SAME GPS point (the co-located epsilon), never a nearby one, so
-      // only a truly identical point collapses and every distinct stop keeps its
-      // own leg.
-      const a = pts[i - 1];
-      const b = pts[i];
-      const samePoint = Number.isFinite(a.lat) && Number.isFinite(a.lon) && Number.isFinite(b.lat) && Number.isFinite(b.lon)
-        && Math.abs(a.lat - b.lat) <= CO_LOCATED_EPSILON_DEG
-        && Math.abs(a.lon - b.lon) <= CO_LOCATED_EPSILON_DEG;
-      degenerate.push(samePoint);
+      // REVERTED (Nov 30 2026): treating every non-identical pair as a real leg
+      // let an arrived driver's GPS-to-stop leg (~50 m) through as a genuine
+      // request, which replaced the whole current-leg chain with a stub and
+      // visually DELETED the active leg. Back to the distance threshold.
+      const d = crowFliesKm(pts[i - 1], pts[i]);
+      degenerate.push(Number.isFinite(d) && d <= DEGENERATE_LEG_KM);
     }
     if (i === 0 || degenerate[i - 1] === false) requestPoints.push(pts[i]);
   }
