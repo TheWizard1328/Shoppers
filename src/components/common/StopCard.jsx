@@ -974,7 +974,11 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
   const handleStartActionWithBle    = useCallback((e) => handleStartAction(e), [handleStartAction]);
   const handleCompleteActionWithBle = useCallback((e) => { dispatchBleReconnect(); return handleCompleteAction(e); }, [dispatchBleReconnect, handleCompleteAction]);
   const handleFailureConfirmWithBle = useCallback((...args) => { dispatchBleReconnect(); return handleFailureConfirm(...args); }, [dispatchBleReconnect, handleFailureConfirm]);
-  const handleRetryDeliveryWithBle  = useCallback((e) => { dispatchBleReconnect(); return handleRetryDelivery(e);  }, [dispatchBleReconnect, handleRetryDelivery]);
+  // OWNER BUG (Nov 30 2026): this wrapper only forwarded the event, so the
+  // confirm dialog's { targetDate } option never reached handleRetryDelivery —
+  // Retry Tomorrow fell back to the original failed date (today). Forward
+  // every argument.
+  const handleRetryDeliveryWithBle  = useCallback((...args) => { dispatchBleReconnect(); return handleRetryDelivery(...args); }, [dispatchBleReconnect, handleRetryDelivery]);
   const handleReturnClickWithBle    = useCallback((e) => { dispatchBleReconnect(); return handleReturnClick(e);    }, [dispatchBleReconnect, handleReturnClick]);
   const restartWithBle              = useCallback((...args) => { dispatchBleReconnect(); return restartCurrentDelivery(...args); }, [dispatchBleReconnect, restartCurrentDelivery]);
 
