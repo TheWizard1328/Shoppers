@@ -159,7 +159,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
             <div className="flex items-start justify-between mb-3">
               <h3 className="text-lg font-semibold flex items-center gap-2">
                 <AlertTriangle className="w-5 h-5 text-red-600" />
-                Failed CODs needing a refund
+                Failed CODs needing a refunds
               </h3>
               <Button variant="ghost" size="sm" onClick={() => setOpen(false)}><X className="w-4 h-4" /></Button>
             </div>
