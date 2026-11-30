@@ -1628,6 +1628,30 @@ Deno.serve(async (req) => {
       }
     }
 
+    // ── 4c. CYCLING BLOCK, FINAL WORD (owner report Nov 30 2026) ─────────────
+    // "One pickup and two stops are marked cycling and optimized in the right
+    // order, but then the cycling END marker is placed at the end of the remaining
+    // pending stops." The rescue and floor-chronology passes added today run AFTER
+    // the cycling block pass and can pull non-cycling pending stops (floored at
+    // their pickup +5) ahead of the end marker. Re-assert the loop LAST so it is
+    // always [start marker] cycling stops [end marker], with every driving stop
+    // after the end marker.
+    try {
+      const _cycIds = orderedStops.map((st: any) => String(st?.id)).join(',');
+      orderedStops = sharedEnforceCyclingBlock(orderedStops, {
+        idOf: (st: any) => st?.id,
+        notesOf: (st: any) => st?.deliveryNotes,
+        isMarkerOf: (st: any) => st?.isCyclingMarker === true,
+        transportModeOf: (st: any) => st?.transportMode,
+        statusOf: (st: any) => st?.status,
+      });
+      if (_cycIds !== orderedStops.map((st: any) => String(st?.id)).join(',')) {
+        console.warn('[rxServerRouteOptimizer] cycling block re-asserted after the rescue/chronology passes');
+      }
+    } catch (cycErr: any) {
+      console.warn(`[rxServerRouteOptimizer] final cycling block restore skipped: ${cycErr?.message || cycErr}`);
+    }
+
     // ── 5. ETA chain — SHARED LADDER (routeRules.buildEtaChain) ─────────────
     // OWNER REPORT (Nov 16 2026): back-to-back re-optimizations of the same
     // route from the same stop produced completely different ETAs for every
