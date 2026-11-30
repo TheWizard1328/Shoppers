@@ -14,7 +14,7 @@ import { useCallback } from "react";
 import { restartStatusForDelivery } from '@/components/utils/deliveryTypeUtils';
 import { clearPendingBreadcrumbsForDelivery, getPendingBreadcrumbsForDelivery } from './pendingBreadcrumbsStubs';
 import { toast } from "sonner";
-import { appendDatedNote, stampNoteLabel, retriedStampText } from './stopCardActionHelpers';
+import { appendDatedNote, stampNoteLabel, retriedStampText, resolvePickupFloorStart } from './stopCardActionHelpers';
 import { base44 } from "@/api/base44Client";
 import { setDriverStatus } from "@/functions/setDriverStatus";
 import { reopenDutyOnRestart } from "@/components/utils/reopenDutyOnRestart";
@@ -159,9 +159,11 @@ export function useStopCardStartActions({
           // pickup instead).
           let _retryFloorStart = null;
           if (_isNewDate) {
-            const _pickupRow = (retryDateDeliveries || []).find((d) => d && !d.patient_id &&
-              String(d.stop_id || d.puid || '') === String(_retryPuid || '')) || null;
-            _retryFloorStart = pickupFloorStart(_pickupRow?.delivery_time_start);
+            _retryFloorStart = resolvePickupFloorStart({
+              storeId: delivery.store_id,
+              dayDeliveries: retryDateDeliveries,
+              store: (typeof store !== 'undefined' ? store : null)
+            });
           }
           // Tracking numbers follow the DESTINATION day's route, not today's.
           const retryTrackingNumber = getNextTrackingNumberInGroup(

@@ -466,6 +466,33 @@ export function placeNewActiveStopAfterPickup({ dayDeliveries = [], newStop, anc
   return { ordered, orderUpdates };
 }
 
+// OWNER RULE (Nov 30 2026): a store has ONE pickup window per weekday (Kingsway
+// weekday 9-10am), so every new Retry or Return must start at that window +5 —
+// 09:05 — no matter which pickup row happens to be on the day. Take the EARLIEST
+// store-scoped pickup start on that date, then the store's own weekday window.
+export function resolvePickupFloorStart({ storeId, dayDeliveries = [], store = null, padMinutes = 5 }) {
+  const key = String(storeId || '');
+  const starts = (dayDeliveries || [])
+    .filter((d) => d && !d.patient_id && (!key || String(d.store_id || '') === key))
+    .map((d) => String(d.delivery_time_start || d.delivery_time_eta || '').trim())
+    .filter((v) => /^\d{1,2}:\d{2}$/.test(v))
+    .sort();
+  if (starts.length) return pickupFloorStart(starts[0], padMinutes);
+  const storeStart = String(
+    store?.weekday_am_start || store?.delivery_time_start || store?.am_start || ''
+  ).trim();
+  if (/^\d{1,2}:\d{2}$/.test(storeStart)) return pickupFloorStart(storeStart, padMinutes);
+  return null;
+}
+
+function pickupFloorStart(value, padMinutes = 5) {
+  const raw = String(value || '').trim();
+  const [h, m] = raw.split(':').map(Number);
+  if (!Number.isFinite(h)) return null;
+  const total = h * 60 + (Number.isFinite(m) ? m : 0) + padMinutes;
+  return `${String(Math.floor(total / 60) % 24).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
 export function resolveRetryPickupStopId({ delivery, retryDate, allDeliveries = [] }) {
   if (!delivery || !retryDate) return null;
   const dayOf = (v) => String(v || '').slice(0, 10);

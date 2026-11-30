@@ -6,7 +6,7 @@ import { smartRefreshManager } from '@/components/utils/smartRefreshManager';
 import { offlineDB } from '@/components/utils/offlineDatabase';
 import { performRouteOptimization } from '@/components/utils/routeOptimizationCoordinator';
 import { broadcastMutation } from '@/components/utils/realtimeSync';
-import { appendDatedNote, getNextTrackingNumberInGroup, stampNoteLabel, returnedStampSuffix } from '@/components/common/stopCardActionHelpers';
+import { appendDatedNote, getNextTrackingNumberInGroup, stampNoteLabel, returnedStampSuffix, resolvePickupFloorStart } from '@/components/common/stopCardActionHelpers';
 import {
   resolveReturnKmOverride,
   buildReturnDeliveryData,
@@ -202,8 +202,19 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       finalStoreId, finalAmpm, currentUser, generateUniqueSID, nextTrackingNumber, patients,
       preferredTravelMode: resolvedTravelMode,
       // No store fallback: the store default is what made the return read 11:05.
-      pickupWindowStart: _parentPickupForWindow?.delivery_time_start
-        || _parentPickupForWindow?.delivery_time_eta || null
+      // OWNER RULE (Nov 30 2026): Kingsway has ONE weekday pickup window
+      // (9-10am), so a return starts at 09:05 — take the earliest store-scoped
+      // pickup start on the date, else the store's own weekday window.
+      pickupWindowStart: (() => {
+        const _floor = resolvePickupFloorStart({
+          storeId: finalStoreId || originalDelivery?.store_id,
+          dayDeliveries: _dayRows,
+          store: store || null,
+          padMinutes: 0
+        });
+        return _floor || _parentPickupForWindow?.delivery_time_start
+          || _parentPickupForWindow?.delivery_time_eta || null;
+      })()
     });
 
     // STEP 1 — Create the return locally (IDB + UI, temp ID, no server write)
