@@ -104,19 +104,38 @@ export function useStopCardStartActions({
       try {
         await withPausedDriverLocationPoller(async () => {
           await new Promise((resolve) => setTimeout(resolve, 50));
-          const retryTrackingNumber = getNextTrackingNumberInGroup(delivery.tracking_number, allDeliveries, delivery.driver_id, delivery.delivery_date);
-          const retryDraft = buildRetryDelivery(delivery, retryTrackingNumber, delivery.delivery_date, _retryTargetDate);
+          const _plannedRetryDay = String(_retryTargetDate || delivery.delivery_date || '').slice(0, 10);
+          const retryDraft = buildRetryDelivery(delivery, delivery.tracking_number, delivery.delivery_date, _retryTargetDate);
           const retryDate = retryDraft.delivery_date;
-          const retryDateDeliveries = allDeliveries.filter((d) => d && d.driver_id === delivery.driver_id && d.delivery_date === retryDate);
+          const _retryDay = String(retryDate || '').slice(0, 10);
+          const _isNewDate = !!_retryDay && _retryDay !== String(delivery.delivery_date || '').slice(0, 10);
+          // OWNER REPORT (Nov 30 2026): a retry to another day was handed only
+          // TODAY's loaded list, so the optimizer sequenced a ONE-stop route and
+          // stamped an ETA of "now". Read the DESTINATION day's real route
+          // (server truth merged with local rows) and use it for the pickup,
+          // tracking number, stop order and the optimization itself.
+          let retryDateDeliveries = (allDeliveries || []).filter((d) => d &&
+            String(d.driver_id || '') === String(delivery.driver_id || '') &&
+            String(d.delivery_date || '').slice(0, 10) === _retryDay);
+          if (_isNewDate) {
+            try {
+              const _srvRows = await base44.entities.Delivery.filter(
+                { driver_id: delivery.driver_id, delivery_date: _retryDay }, '-created_date', 500
+              );
+              const _byId = new Map(retryDateDeliveries.map((d) => [String(d.id), d]));
+              for (const _r of (_srvRows || [])) if (_r?.id) _byId.set(String(_r.id), _r);
+              retryDateDeliveries = [..._byId.values()];
+            } catch (_dayErr) {
+              console.warn('⚠️ [Retry] destination-day route read failed:', _dayErr?.message || _dayErr);
+            }
+          }
           // OWNER RULE (Nov 30 2026): when the retry moves to another date it
           // must point at a pickup (PUID) that exists on THAT date — an active
           // one if any are still open, else the first finished one. Nothing on
           // the new date yet -> ensure the driver's pickup is created for it.
-          const _retryDay = String(retryDate || '').slice(0, 10);
-          const _isNewDate = _retryDay && _retryDay !== String(delivery.delivery_date || '').slice(0, 10);
           let _retryPuid = delivery.puid || delivery.stop_id || null;
           if (_isNewDate) {
-            _retryPuid = resolveRetryPickupStopId({ delivery, retryDate: _retryDay, allDeliveries });
+            _retryPuid = resolveRetryPickupStopId({ delivery, retryDate: _retryDay, allDeliveries: retryDateDeliveries });
             if (!_retryPuid) {
               try {
                 const _pickupRes = await base44.functions.invoke('ensurePickupForDelivery', {
@@ -132,6 +151,13 @@ export function useStopCardStartActions({
               }
             }
           }
+          // Tracking numbers follow the DESTINATION day's route, not today's.
+          const retryTrackingNumber = getNextTrackingNumberInGroup(
+            delivery.tracking_number,
+            retryDateDeliveries.length ? retryDateDeliveries : allDeliveries,
+            delivery.driver_id,
+            _retryDay || _plannedRetryDay
+          );
           const newRetryDelivery = await createDeliveryLocal({ ...retryDraft, stop_id: generateUniqueSID(retryDateDeliveries), puid: _retryPuid, ampm_deliveries: delivery.ampm_deliveries, tracking_number: String(retryTrackingNumber), _skipPickupCreation: true });
           const retryDeliveryId = newRetryDelivery?.id || newRetryDelivery?.data?.id || null;
           const highestStopOrder = retryDateDeliveries.reduce((max, item) => Math.max(max, Number(item?.stop_order || 0)), 0);
@@ -196,10 +222,7 @@ export function useStopCardStartActions({
             // list (with the brand-new retry in it) also stops the coordinator
             // from optimizing a stale server snapshot that lacks the retry.
             const _retryRouteDeliveries = [
-              ...(allDeliveries || []).filter((d) => d &&
-                String(d.driver_id || '') === String(delivery.driver_id || '') &&
-                String(d.delivery_date || '').slice(0, 10) === _retryDay &&
-                d.id !== retryDeliveryId),
+              ...(retryDateDeliveries || []).filter((d) => d && d.id !== retryDeliveryId),
               ...(retryDeliveryId ? [{ ...retryDraft, id: retryDeliveryId, delivery_date: retryDate, status: 'in_transit', stop_order: highestStopOrder + 1 }] : [])
             ];
             const retryCoordResult = await performRouteOptimization({
@@ -220,6 +243,11 @@ export function useStopCardStartActions({
             });
             if (retryCoordResult?.success && Array.isArray(retryCoordResult.freshDeliveries) && retryCoordResult.freshDeliveries.length > 0) {
               updateDeliveriesLocally(retryCoordResult.freshDeliveries, false);
+            }
+            // The KITT bar is scoped to the date on screen, so a future-day run
+            // is invisible there — tell the user it happened.
+            if (_isNewDate && retryCoordResult?.success && !retryCoordResult?.skipped) {
+              toast.success(`Route re-optimized for ${_retryDay}`);
             }
             window.dispatchEvent(new CustomEvent('deliveriesUpdated', { detail: { triggeredBy: 'retryOptimized', driverId: delivery.driver_id, deliveryDate: retryDate, alreadyOptimized: true, preserveLocalState: true, freshDeliveries: retryCoordResult?.freshDeliveries } }));
           } catch (retryOptErr) {
