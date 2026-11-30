@@ -781,6 +781,21 @@ let _inheritedWindowCount = 0;
     const patient = delivery.patient_id ? patientMap.get(delivery.patient_id) : null;
     let windowStart = snapWindow(getEffectiveWindowStart(delivery, patient));
     let windowEnd = snapWindow(getEffectiveWindowEnd(delivery, patient));
+    // OWNER RULE (Nov 30 2026): a delivery with NO start of its own is floored
+    // IN MEMORY at its own pickup's window start + 5 (never persisted). The
+    // patient's standing window fallback gave windowless pending stops a later
+    // start (11:30) and the sequencer pushed every other pending stop behind
+    // that single stop.
+    if (delivery.patient_id && delivery.puid && pickupWindowByStopId.has(delivery.puid)) {
+      const _ownStartRaw = String(delivery.delivery_time_start || delivery.time_window_start || '').trim();
+      if (!_ownStartRaw) {
+        const _pMin = parseTimeToMinutes(pickupWindowByStopId.get(delivery.puid)?.start);
+        if (Number.isFinite(_pMin) && _pMin > 0) {
+          windowStart = snapWindow(formatMinutesToTime(_pMin + 5));
+          windowEnd = null;
+        }
+      }
+    }
 
     // ── PICKUP-WINDOW INHERITANCE (today/shared path) ─────────────────────
     // Applies ONLY to deliveries with NO window of their own (no patient window,

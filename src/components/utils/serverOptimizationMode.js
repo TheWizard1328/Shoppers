@@ -537,12 +537,30 @@ export const buildServerOptimizeRequest = async ({
     // route is optimized. The server payload carried that fallback too.
     const _transferredOtherDate = String(d.delivery_notes || '').includes('Delivery Transferred')
       && !String(d.delivery_time_start || '').trim();
-    let windowStart = _transferredOtherDate ? null : ((patient?.time_window_start && _pickupDerived)
-      ? patient.time_window_start
-      : (d.delivery_time_start || d.time_window_start || patient?.time_window_start || null));
-    let windowEnd = _transferredOtherDate ? null : ((patient?.time_window_end && _pickupDerived)
-      ? patient.time_window_end
-      : (d.delivery_time_end || d.time_window_end || patient?.time_window_end || null));
+    // OWNER RULE (Nov 30 2026): a BLANK start no longer falls back to the
+    // patient's standing window — in memory it becomes its OWN PICKUP's
+    // delivery start + 5 min (never persisted). The patient fallback handed
+    // windowless pending stops a later window (e.g. 11:30), and the sequencer
+    // dutifully parked every other pending stop behind that one.
+    const _pickupStartPlus5 = (() => {
+      if (!_pickupRow) return null;
+      const mins = [_pickupRow.delivery_time_start, _pickupRow.delivery_time_eta, _pickupRow.estimated_arrival]
+        .map((t) => parseTimeToMinutesLocal(t))
+        .filter((m) => Number.isFinite(m) && m > 0);
+      return mins.length ? formatMinutesToTimeLocal(Math.min(...mins) + 5) : null;
+    })();
+    const _blankOwnStart = !_ownWinStart && !String(d.time_window_start || '').trim();
+    const _usePickupFloor = !_transferredOtherDate && _blankOwnStart && !!_pickupStartPlus5;
+    let windowStart = _transferredOtherDate ? null
+      : _usePickupFloor ? _pickupStartPlus5
+      : ((patient?.time_window_start && _pickupDerived)
+        ? patient.time_window_start
+        : (d.delivery_time_start || d.time_window_start || patient?.time_window_start || null));
+    let windowEnd = _transferredOtherDate ? null
+      : _usePickupFloor ? null
+      : ((patient?.time_window_end && _pickupDerived)
+        ? patient.time_window_end
+        : (d.delivery_time_end || d.time_window_end || patient?.time_window_end || null));
     // ── PAST-WINDOW CLAMP + EXPIRED-END DROP (client parity, owner report
     // Nov 3 2026). clientRouteEngine collapses a past windowStart to 'now' on
     // today's routes and DROPS a windowEnd that has already passed ('fully
