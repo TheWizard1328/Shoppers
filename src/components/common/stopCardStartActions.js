@@ -188,11 +188,35 @@ export function useStopCardStartActions({
           // whichever date the retry delivery was actually assigned to.
           window.dispatchEvent(new CustomEvent('routeOptimizationStarted', { detail: { source: 'retry', driverId: delivery.driver_id, deliveryDate: retryDate } }));
           try {
+            // OWNER RULE (Nov 30 2026): the destination day's route must be
+            // re-optimized with the SAME rules the manual optimize FAB uses —
+            // the whole route for that driver+date (pickups included), the
+            // configured engine, windows/start-floor rules, and planned
+            // polylines for a future day's pending stops. Passing the route
+            // list (with the brand-new retry in it) also stops the coordinator
+            // from optimizing a stale server snapshot that lacks the retry.
+            const _retryRouteDeliveries = [
+              ...(allDeliveries || []).filter((d) => d &&
+                String(d.driver_id || '') === String(delivery.driver_id || '') &&
+                String(d.delivery_date || '').slice(0, 10) === _retryDay &&
+                d.id !== retryDeliveryId),
+              ...(retryDeliveryId ? [{ ...retryDraft, id: retryDeliveryId, delivery_date: retryDate, status: 'in_transit', stop_order: highestStopOrder + 1 }] : [])
+            ];
             const retryCoordResult = await performRouteOptimization({
               driverId: delivery.driver_id,
               deliveryDate: retryDate,
+              deliveries: _retryRouteDeliveries,
+              patients: patients || null,
+              stores: stores || null,
+              appUsers: appUsers || null,
               source: 'retry',
+              bypassDriverStatus: true,
+              preserveExistingOrder: false,
               awaitServerWrite: true,
+              forceRegenerate: false,
+              // A retry moved to another day is a FUTURE route: its pending
+              // stops need planned polylines too, exactly like the manual FAB.
+              includePendingPolylines: !!_isNewDate,
             });
             if (retryCoordResult?.success && Array.isArray(retryCoordResult.freshDeliveries) && retryCoordResult.freshDeliveries.length > 0) {
               updateDeliveriesLocally(retryCoordResult.freshDeliveries, false);
@@ -212,7 +236,7 @@ export function useStopCardStartActions({
       }
     });
     if (lockResult?.skipped) return;
-  }, [allDeliveries, appUsers, blockCardToggle, delivery, displayName, ensureDriverOnline, forceRefreshDriverDeliveries, isPickup, patient?.full_name, resetActionLocks, setIsProcessingBackground, setIsRetrying, store, updateDeliveriesLocally, userHasRole, currentUser]);
+  }, [allDeliveries, appUsers, blockCardToggle, delivery, displayName, ensureDriverOnline, forceRefreshDriverDeliveries, isPickup, patient?.full_name, patients, resetActionLocks, setIsProcessingBackground, setIsRetrying, store, stores, updateDeliveriesLocally, userHasRole, currentUser]);
 
   const restartCurrentDelivery = useCallback(async () => {
     const lockResult = await runWithDeliveryActionLock('restart_delivery', async () => {
