@@ -27,11 +27,17 @@ export default function StopCardRetryDialog({
 }) {
   if (!showRetryConfirm || !delivery) return null;
 
+  // OWNER FIX (Nov 30 2026): React portals bubble events through the REACT
+  // tree, so a click on the backdrop reached the stop card behind it and
+  // toggled its expansion. The backdrop swallows its own presses.
   return ReactDOM.createPortal(
     <div
       className="fixed inset-0 flex items-center justify-center"
-      style={{ background: 'rgba(0, 0, 0, 0.6)', zIndex: 999999, pointerEvents: 'auto' }}>
-      
+      style={{ background: 'rgba(0, 0, 0, 0.6)', zIndex: 999999, pointerEvents: 'auto' }}
+        onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        onPointerDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}>
       <div
         role="dialog"
         aria-modal="true"
