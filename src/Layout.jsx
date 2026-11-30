@@ -500,6 +500,14 @@ export default function Layout({ children, currentPageName }) {
     const pushAhead = (ownPushCount > 0 && publishedPushCount > 0)
       ? Math.max(0, ownPushCount - publishedPushCount)
       : 0;
+    // OWNER RULE (Nov 30 2026): the (+N) must be right on the APK and the PWA
+    // alike, and TWO APK builds landed inside this count. WEB_VERSION is reset
+    // to 0 by every successful APK build, so the digit difference is not
+    // comparable across builds (22 - 9 read +13 while the real count was +24).
+    // The git push count is the only monotonic counter, so it decides whenever
+    // BOTH push counts are known — including zero, which hides the badge. The
+    // digit difference is a last resort for a surface that cannot resolve one.
+    if (ownPushCount > 0 && publishedPushCount > 0) return pushAhead;
     return Math.max(webAhead, pushAhead);
   })();
 
