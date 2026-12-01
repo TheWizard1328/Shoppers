@@ -11,6 +11,7 @@ import { isMobileDevice as checkIsMobileDevice, getUserAgentInfo } from './devic
 import { liveDistanceTracker } from './liveDistanceTracker';
 import { getCurrentDevice, updateDeviceLastActive } from './deviceManager';
 import { arrivalTimeDetector } from './arrivalTimeDetector';
+import { checkAutoDutyOnArrival } from './autoDutyOnArrival';
 import { proximityForegroundTrigger } from './proximityForegroundTrigger';
 import { getLocationProvider } from './locationProviders';
 import { getCapacitorPlatform, getNativeLocationAuthorization, isCapacitorNativeApp, requestNativeLocationAuthorization } from './locationProviders/capacitorRuntime';
@@ -997,6 +998,35 @@ class LocationTracker {
         proximityForegroundTrigger
           .processLocationUpdate(latitude, longitude, this.currentUser.id, _todayEdmonton)
           .catch((pfErr) => console.warn('⚠️ [LocationTracker] Proximity foreground trigger failed:', pfErr?.message || pfErr));
+      }
+
+      // ── OFF-DUTY / ON-BREAK ARRIVAL → AUTO ON DUTY (owner request Dec 1 2026) ──
+      // The block above only runs while on duty, so an off-duty or on-break driver
+      // got no arrival stamp, no immersive exit and no duty change. This is the same
+      // arrival detection, widened: it evaluates ONLY the single flagged
+      // isNextDelivery stop, requires proof of arrival (arrival_time already stamped,
+      // or a 30s dwell inside the geofence so driving past never clocks them in), and
+      // then flips on duty through the real setDriverStatus backend.
+      // Runs on the first fix after boot, on every heartbeat, and after a foreground
+      // resume (the web-only refresh also lands here via updateLocationInDatabase).
+      if (this.driverStatus !== 'on_duty' && this.currentUser?.id && this.isPrimaryDevice) {
+        const _dutyDate = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' });
+        checkAutoDutyOnArrival({
+          latitude,
+          longitude,
+          driverId: this.currentUser.id,
+          deliveryDate: _dutyDate,
+          trigger: this._autoDutyCheckedOnce ? 'heartbeat' : 'boot',
+        })
+          .then((res) => {
+            if (!res?.flipped) return;
+            // Snap this tracker to on duty so the on-duty arrival, ETA refresh and
+            // breadcrumb paths resume on the very next tick without a reload.
+            this.driverStatus = 'on_duty';
+            if (this.currentUser) this.currentUser.driver_status = 'on_duty';
+          })
+          .catch((adErr) => console.warn('⚠️ [LocationTracker] Auto on-duty check failed:', adErr?.message || adErr))
+          .finally(() => { this._autoDutyCheckedOnce = true; });
       }
 
       // Type 1 polyline regeneration is handled by explicit route-change flows only.
