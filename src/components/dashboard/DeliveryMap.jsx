@@ -319,6 +319,8 @@ function DeliveryMap({
     // the map swings back instead of jumping. One shared path for the FAB click,
     // the phase/lock fallback and the compass tap.
     let animating = false;
+    let animStart = 0;
+    let heldLoggedAt = 0;
     const goNorth = (duration = 340) => {
       const m = headingMapRef.current;
       manualRotation = false;
@@ -339,6 +341,7 @@ function DeliveryMap({
         return;
       }
       animating = true;
+      animStart = Date.now();
       const t0 = nowMs();
       const ease = (t) => 1 - Math.pow(1 - t, 3);
       const frame = () => {
@@ -359,16 +362,35 @@ function DeliveryMap({
     const step = () => {
       const map = headingMapRef.current;
       if (!map || typeof map.setBearing !== "function") return;
-      if (animating) return;   // let the north-up swing finish undisturbed
+      if (animating) {
+        // OWNER REPORT (Dec 1 2026): "it stopped rotating at these two moments".
+        // A north-up swing that never gets its last animation frame (throttled or
+        // occluded tab) left `animating` true forever, which killed every later
+        // rotation for the rest of the session. The swing is 340 ms, so anything
+        // still flagged after 1.5 s is abandoned.
+        if (Date.now() - animStart > 1500) { animating = false; applied = 0; }
+        else return;   // let the north-up swing finish undisturbed
+      }
       const phase = readPhase();
       const locked = readLocked();
-      const phase2Locked = phase === 2 && locked;
+      // HEADS-UP IS A PHASE-2 BEHAVIOUR, NOT A LOCK BEHAVIOUR (owner report
+      // Dec 1 2026: the turn/arrival rotation stopped while the zoom kept
+      // working). `isMapViewLocked` is only a short "don't let the map's own
+      // echo fight the user" window and it flips false on a manual pan or a lock
+      // timeout while the map is STILL in Phase 2 - gating the bearing on it
+      // meant one unlock silenced the turn preview and the arrival rotation for
+      // the rest of the drive, because the phase never changed to re-arm it.
+      const inPhase2 = phase === 2;
       const leftPhase2 = prevPhase === 2 && phase !== 2;
-      const justUnlocked = prevLocked === true && locked === false;
-      const enteredPhase2 = phase2Locked && (prevPhase !== 2 || prevLocked !== true);
+      const enteredPhase2 = inPhase2 && prevPhase !== 2;
+      const userControlling = (() => {
+        try {
+          return (window._userMapControlUntil || 0) > Date.now() || window._isUserTouchingMap === true;
+        } catch { return false; }
+      })();
       prevPhase = phase;
       prevLocked = locked;
-      if (leftPhase2 || justUnlocked) {
+      if (leftPhase2) {
         // North-up fallback, once, on the transition only, animated.
         goNorth();
         return;
@@ -378,9 +400,20 @@ function DeliveryMap({
         manualRotation = false;
         lockedKey = null;
       }
-      if (manualRotation) return;   // hold whatever the driver pinched to
-      if (!phase2Locked) return;    // outside Phase 2 the map stays where it is
       const headingState = getMapHeading() || {};
+      // Diagnostics for the "rotation stopped" report: only a held heading is
+      // logged (never a quiet tick), at most once every 30 s.
+      const heldHeading = headingState.heading != null;
+      const logHeld = (why) => {
+        if (!heldHeading) return;
+        const nowMs = Date.now();
+        if (nowMs - heldLoggedAt < 30000) return;
+        heldLoggedAt = nowMs;
+        console.warn(`[HeadsUp] held (${why}) phase=${phase} locked=${locked} manual=${manualRotation} user=${userControlling}`);
+      };
+      if (manualRotation) { logHeld('driver pinched'); return; }   // hold whatever the driver pinched to
+      if (!inPhase2) { logHeld('not phase 2'); return; }           // outside Phase 2 the map stays where it is
+      if (userControlling) { logHeld('driver panning'); return; }
       const heading = headingState.heading;
       const key = headingState.key;
       let target = null;
