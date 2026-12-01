@@ -87,16 +87,33 @@ function saveCachedBuildInfo(info) {
 // pharmacy's shared WiFi IP were exhausting the 60/hr anonymous limit, so
 // driver phones never learned a new build existed and the update arrow
 // never appeared.
+// OWNER FIX (Dec 1 2026): 11 "GitHub API rate limit low" warnings in one hour
+// on 2 devices. Every poll spent 2 unauthenticated calls, and several devices
+// share one pharmacy IP, so the 60/hr budget drained and the warning repeated
+// on every 5-minute tick. The own-origin apk-release.json already carries the
+// release, so GitHub is only a fallback: once it reports a low budget (or
+// answers 403) GitHub is left ALONE for 30 minutes and the warning is logged
+// once per window instead of every poll.
+const GITHUB_COOLDOWN_MS = 30 * 60 * 1000;
+let _githubCooldownUntil = 0;
+
 async function fetchGithubCached(url, etag, { minRemaining = 5 } = {}) {
+  if (Date.now() < _githubCooldownUntil) return null; // cooling down — stay silent
   try {
     const headers = {};
     if (etag) headers['If-None-Match'] = etag;
     const r = await fetch(url, { headers });
     if (r.status === 304) return { notModified: true };
+    if (r.status === 403) {
+      _githubCooldownUntil = Date.now() + GITHUB_COOLDOWN_MS;
+      console.warn('⚠️ [BuildInfo] GitHub API refused (403) — using the own-origin release file for 30 min');
+      return null;
+    }
     if (!r.ok) return null;
     const remaining = parseInt(r.headers.get('X-RateLimit-Remaining') || '999', 10);
     if (remaining <= minRemaining) {
-      console.warn(`⚠️ [BuildInfo] GitHub API rate limit low (${remaining} remaining) — skipping this poll`);
+      _githubCooldownUntil = Date.now() + GITHUB_COOLDOWN_MS;
+      console.warn(`⚠️ [BuildInfo] GitHub API rate limit low (${remaining} remaining) — pausing GitHub polls for 30 min, own-origin release file still read`);
       return null;
     }
     const json = await r.json();

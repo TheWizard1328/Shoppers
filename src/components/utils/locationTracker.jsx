@@ -1747,13 +1747,25 @@ class LocationTracker {
         this.breadcrumbWatchdog = setInterval(async () => {
           if (!this.isTracking || !this._isBreadcrumbStatusActive()) return;
           const now = Date.now();
-          const timeSinceLastCrumb = now - (this.lastBreadcrumbTickAt || this.lastBreadcrumbSavedAt || 0);
-          if (timeSinceLastCrumb > 7000) {
+          // OWNER FIX (Dec 1 2026): Sharuk's phone logged a gap of
+          // 1,796,140,329s (57 years). The reference timestamp was never set, so
+          // the subtraction ran against 0 and reported the whole epoch as a
+          // "gap". Only a real, sane reference may produce a gap: unset, zero,
+          // future (clock skew) or older than 6h all mean "no usable reference",
+          // which seeds the timer and forces ONE fix without pretending it is a
+          // gap of any length.
+          const _lastCrumbAt = Number(this.lastBreadcrumbTickAt || this.lastBreadcrumbSavedAt || 0);
+          const _rawGap = _lastCrumbAt > 0 ? now - _lastCrumbAt : NaN;
+          const _gapSane = Number.isFinite(_rawGap) && _rawGap >= 0 && _rawGap <= 6 * 60 * 60 * 1000;
+          const timeSinceLastCrumb = _gapSane ? _rawGap : null;
+          if (timeSinceLastCrumb === null || timeSinceLastCrumb > 7000) {
             // While the lock is known to be down, the gap warning is the same
             // condition the collector already reported once — stay quiet.
             const _lockDown = Date.now() < Number(this._breadcrumbFixCooldownUntil || 0);
             if (!_lockDown) {
-              console.warn(`🍞 [Breadcrumb Watchdog] Gap detected — ${Math.round(timeSinceLastCrumb / 1000)}s since last breadcrumb. Forcing fresh GPS fix.`);
+              console.warn(timeSinceLastCrumb === null
+                ? '🍞 [Breadcrumb Watchdog] No usable breadcrumb timestamp (unset or clock-skewed) — forcing one fresh fix and seeding the timer.'
+                : `🍞 [Breadcrumb Watchdog] Gap detected — ${Math.round(timeSinceLastCrumb / 1000)}s since last breadcrumb. Forcing fresh GPS fix.`);
             }
             try {
               const freshPos = await this._breadcrumbFixWithBackoff();
@@ -1769,6 +1781,9 @@ class LocationTracker {
               // Reset the gate so collectBreadcrumb doesn't skip it
               this.lastBreadcrumbSavedAt = 0;
               await this.collectBreadcrumb(freshPos.coords.latitude, freshPos.coords.longitude, now, freshPos.coords.accuracy);
+              // Seed the watchdog reference with a REAL timestamp so a missing
+              // one can never turn into an epoch-sized "gap" again.
+              this.lastBreadcrumbTickAt = now;
             } catch (e) {
               console.warn('🍞 [Breadcrumb Watchdog] Force fix failed:', e?.message);
             }
