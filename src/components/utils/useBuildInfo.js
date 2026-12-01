@@ -97,6 +97,23 @@ function saveCachedBuildInfo(info) {
 const GITHUB_COOLDOWN_MS = 30 * 60 * 1000;
 let _githubCooldownUntil = 0;
 
+// OWNER RULE (Dec 1 2026): "only mobile devices should be polling for the
+// newest APK and only those mobile that are android devices." The APK can only
+// be installed on Android, so iOS, desktops and store dashboards have no reason
+// to spend the shared GitHub budget. They still read the deployment's own
+// apk-release.json (same origin, no rate limit) so the build label and version
+// stay correct everywhere.
+function shouldPollGithubForApk() {
+  try {
+    if (isCapacitorNativeApp()) return getCapacitorPlatform() === 'android';
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+    if (/Android/i.test(ua)) return true;   // Android phone or tablet browser/PWA
+    return false;                            // iOS, Windows, macOS, Linux
+  } catch {
+    return false;
+  }
+}
+
 async function fetchGithubCached(url, etag, { minRemaining = 5 } = {}) {
   if (Date.now() < _githubCooldownUntil) return null; // cooling down — stay silent
   try {
@@ -163,9 +180,12 @@ export function useLatestApkBuildInfo() {
       // Both sources are now read together and the HIGHER build number wins, so
       // the download page and the update badge always name the newest APK that
       // can actually be downloaded, whichever deployment this device runs on.
+      const pollGithub = shouldPollGithubForApk();
       const [own, releaseRes] = await Promise.all([
         fetchOwnApkRelease(),
-        fetchGithubCached('https://api.github.com/repos/TheWizard1328/Shoppers/releases/tags/apk-latest', cached?.etagRelease),
+        pollGithub
+          ? fetchGithubCached('https://api.github.com/repos/TheWizard1328/Shoppers/releases/tags/apk-latest', cached?.etagRelease)
+          : Promise.resolve(null),
       ]);
       if (cancelled) return;
 
@@ -222,7 +242,7 @@ export function useLatestApkBuildInfo() {
         });
         // A GitHub-resolved release still needs the successful-run count for the
         // APK digit fallback; the own-origin file already carries it.
-        if (newest === ghInfo || newest.buildNumber === ghInfo?.buildNumber) {
+        if (pollGithub && (newest === ghInfo || newest.buildNumber === ghInfo?.buildNumber)) {
           const runsRes = await fetchGithubCached('https://api.github.com/repos/TheWizard1328/Shoppers/actions/workflows/build-apk.yml/runs?status=success&per_page=1', cached?.etagRuns);
           const runsData = runsRes?.notModified ? null : runsRes?.json || null;
           if (runsData && !cancelled) {
