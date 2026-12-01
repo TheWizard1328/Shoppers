@@ -823,6 +823,17 @@ export const runServerSideOptimization = async (buildArgs) => {
   // coordinator falls back to the CLIENT engine. Abandoning the late result
   // is safe: the server function performs ZERO route-data writes (returns a
   // writeBatch that only THIS client commits — never received, never applied).
+  // ── ENGINE PARITY PROBE (owner report Dec 1 2026) ────────────────────────
+  // "both engines produced two completely different route optimizations with
+  // the exact same stops and time windows". Log the request signature and the
+  // order the server came back with, in the same shape the client engine logs
+  // ([SeqParity] client ...), so one double run can be diffed line for line.
+  try {
+    const _rqStops = Array.isArray(request?.stops) ? request.stops : [];
+    const _rqSig = _rqStops.map((st) => `${String(st?.stopId || st?.id || '').slice(-4)}:${st?.windowStart || '-'}/${st?.windowEnd || '-'}`).join(' ');
+    console.warn(`[SeqParity] server-request now=${request?.currentMinutes} pref=${request?.routePrefs?.routePreference || 'unset'} traffic=${request?.routePrefs?.trafficAware === true ? 'on' : 'off'} n=${_rqStops.length} origin=${request?.origin?.lat?.toFixed?.(5) ?? '?'},${request?.origin?.lng?.toFixed?.(5) ?? '?'} date=${request?.deliveryDate} explicitNext=${request?.options?.explicitNextDeliveryId || 'none'}`);
+    console.warn(`[SeqParity] server-request windows ${_rqSig}`);
+  } catch (_) {}
   const SERVER_INVOKE_TIMEOUT_MS = 45000; // > server's own 25s HERE caps
   const invokePromise = Promise.resolve().then(() => base44.functions.invoke('rxServerRouteOptimizer', request));
   invokePromise.catch(() => {}); // suppress the late rejection when the race already timed out
@@ -868,6 +879,10 @@ export const runServerSideOptimization = async (buildArgs) => {
   }
   _consecutiveServerFailures = 0;
   _serverBackoffUntil = 0;
+  // ENGINE PARITY PROBE — the order the server actually returned.
+  try {
+    console.warn(`[SeqParity] server order=${(result.orderedDeliveryIds || []).join(',')} fallbackOrdering=${result.usedFallbackOrdering === true ? 'YES' : 'no'}`);
+  } catch (_) {}
   return {
     supported: true,
     success: true,

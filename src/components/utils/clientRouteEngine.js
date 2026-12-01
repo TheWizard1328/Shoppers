@@ -1456,6 +1456,19 @@ let _inheritedWindowCount = 0;
     // A pickup must never be pushed past its own window close by stops whose
     // floors are later than the pickup's start (owner report Nov 30 2026).
     const _rescued = rescueLatePickups(_filled.stops, currentMinutes);
+    // ── ENGINE PARITY PROBE (owner report Dec 1 2026) ──────────────────────
+    // "both engines produced two completely different route optimizations with
+    // the exact same stops and time windows". The two engines build their own
+    // HERE payload, so the only way to prove where they diverge is to log the
+    // SAME signature on both sides: departure, search mode, sway, window count
+    // and the final order. console.warn survives release builds and lands in
+    // RemoteLogEntry, so a double run can be diffed line for line.
+    try {
+      const _sigOrder = _rescued.map((st) => String(st?.delivery?.stop_id || st?.delivery?.id || '')).join(',');
+      const _sigWin = _rescued.map((st) => `${String(st?.delivery?.stop_id || st?.delivery?.id || '').slice(-4)}:${st?.windowStart || '-'}/${st?.windowEnd || '-'}`).join(' ');
+      console.warn(`[SeqParity] client depart=${buildLocalIso(deliveryDate, currentLocalTime || formatMinutesToTime(currentMinutes))} pref=${getPolylineRoutePrefs()?.routePreference || 'fastest'} traffic=${getPolylineRoutePrefs()?.trafficAware === true ? 'on' : 'off'} sway=${windowSway} now=${currentMinutes} n=${_rescued.length} origin=${origin?.lat?.toFixed(5)},${origin?.lng?.toFixed(5)} order=${_sigOrder}`);
+      console.warn(`[SeqParity] client windows ${_sigWin}`);
+    } catch (_) {}
     return { orderedStops: _rescued, legs: _filled.legs };
   };
 
