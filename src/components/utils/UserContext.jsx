@@ -170,8 +170,27 @@ export const UserProvider = ({ children, initialUser = null }) => {
             const res = await base44.functions.invoke('previewEmbedUrl', {});
             const embedUrl = res?.data?.embed_url;
             if (!embedUrl) throw new Error(res?.data?.error || 'no embed_url returned');
+            // OWNER RULE (Nov 30 2026): the APK and the PWA must load the SAME
+            // preview deployment, preview--rx-deliver-…, never the builder
+            // sandbox. Base44's mint hands back a preview-sandbox link, but the
+            // one-time ticket it carries is app-scoped, not host-scoped: pointed
+            // at the preview host it 302s, sets preview_session THERE and serves
+            // the real preview build (verified Nov 30: /version.json b118.w6,
+            // pushCount 6744, while the sandbox answered 503 asleep). So keep the
+            // ticket and swap the origin.
+            let hopUrl = embedUrl;
+            try {
+              const _u = new URL(embedUrl);
+              if (_u.hostname !== PREVIEW_HOST) {
+                const _from = _u.hostname;
+                _u.protocol = 'https:';
+                _u.hostname = PREVIEW_HOST;
+                hopUrl = _u.toString();
+                console.log(`📱 [Capacitor] Preview hop ${_from} → ${PREVIEW_HOST} (minted ticket preserved)`);
+              }
+            } catch (_) {}
             await Preferences.set({ key: 'rxdeliver_preview_blocked', value: 'false' });
-            window.location.replace(embedUrl);
+            window.location.replace(hopUrl);
             return;
           } catch (mintErr) {
             console.warn('[Capacitor] Preview mint failed — staying on LIVE:', mintErr?.message);

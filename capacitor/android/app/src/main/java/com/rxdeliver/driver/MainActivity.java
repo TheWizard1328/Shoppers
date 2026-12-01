@@ -834,13 +834,20 @@ public class MainActivity extends BridgeActivity {
         // sandbox, boot the sandbox directly (instant, no flash). Otherwise boot
         // LIVE first — the app always starts — and UserContext mints an embed
         // link through the owner-only previewEmbedUrl function and hops over.
-        String PREVIEW_SANDBOX = "https://preview-sandbox--68570f3cd01bfa2d2408a9d6.base44.app/";
+        // OWNER RULE (Nov 30 2026): the APK must boot the SAME preview
+        // deployment the PWA uses, https://preview--rx-deliver-2408a9d6.base44.app,
+        // NEVER the builder sandbox preview-sandbox--<appId>: the sandbox serves a
+        // different build (version/build counts disagree with the PWA) and it is
+        // the host that shows "Preview is starting up". The minted embed ticket is
+        // app-scoped, so UserContext now points it at this host and the
+        // preview_session cookie lands here, which is what this boot reads.
+        String PREVIEW_URL = "https://preview--rx-deliver-2408a9d6.base44.app/";
         String LIVE_URL = "https://rxdeliver.wizardworxx.com";
         String serverUrl;
         if ("preview".equals(env)) {
             String previewCookies = null;
             try {
-                previewCookies = android.webkit.CookieManager.getInstance().getCookie(PREVIEW_SANDBOX);
+                previewCookies = android.webkit.CookieManager.getInstance().getCookie(PREVIEW_URL);
             } catch (Throwable ignored) {}
             // OWNER REPORT (Nov 30 2026): the phone sat on a blank screen ~10s and then
             // looped Base44's "Preview is starting up" page, because a STALE
@@ -853,10 +860,10 @@ public class MainActivity extends BridgeActivity {
                     final boolean[] ok = new boolean[] { false };
                     Thread probe = new Thread(() -> {
                         try {
-                            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(PREVIEW_SANDBOX).openConnection();
+                            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(PREVIEW_URL).openConnection();
                             c.setConnectTimeout(3000);
                             c.setReadTimeout(3000);
-                            c.setRequestProperty("Cookie", android.webkit.CookieManager.getInstance().getCookie(PREVIEW_SANDBOX));
+                            c.setRequestProperty("Cookie", android.webkit.CookieManager.getInstance().getCookie(PREVIEW_URL));
                             c.setInstanceFollowRedirects(false);
                             int code = c.getResponseCode();
                             ok[0] = code >= 200 && code < 400;
@@ -869,15 +876,15 @@ public class MainActivity extends BridgeActivity {
                 } catch (Throwable ignored) { }
             }
             if (sandboxUp) {
-                serverUrl = PREVIEW_SANDBOX;
+                serverUrl = PREVIEW_URL;
                 try { prefs.edit().putString("rxdeliver_preview_blocked", "false").apply(); } catch (Throwable ignored) {}
-                android.util.Log.i("RxDeliver", "Booting PREVIEW sandbox (cookie present and sandbox answered)");
+                android.util.Log.i("RxDeliver", "Booting PREVIEW deployment preview--rx-deliver (cookie present and host answered)");
             } else {
                 // Record the block so UserContext does not hop back into the dead
                 // sandbox after this LIVE boot (that hop was the repeat loop).
                 try { prefs.edit().putString("rxdeliver_preview_blocked", "true").apply(); } catch (Throwable ignored) {}
                 serverUrl = LIVE_URL;
-                android.util.Log.i("RxDeliver", "Preview not usable (no cookie or sandbox down) — booting LIVE so JS can mint a preview link");
+                android.util.Log.i("RxDeliver", "Preview not usable (no cookie or preview host down) — booting LIVE so JS can mint a preview link");
             }
         } else {
             serverUrl = LIVE_URL;
