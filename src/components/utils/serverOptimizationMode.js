@@ -23,7 +23,7 @@ import { getWinterModeSettings } from './winterModeSettings';
 import { base44 } from '@/api/base44Client';
 import { isAppOwner } from './userRoles';
 import { getDeliveryCoords, getLatestFinishedDelivery } from './clientRouteEngine';
-import { pickPolylineOrigin, polylineEndPoint } from '../../../base44/functions/rxServerRouteOptimizer/routeRules.js';
+import { pickPolylineOrigin, polylineEndPoint, seedNearestNeighborOrder as sharedSeedNearestNeighborOrder } from '../../../base44/functions/rxServerRouteOptimizer/routeRules.js';
 
 const MODE_CACHE_TTL_MS = 60 * 1000;
 let _cachedMode = { mode: 'client', at: 0, checked: false };
@@ -308,7 +308,7 @@ export const buildServerOptimizeRequest = async ({
     IN_FLIGHT_STATUSES.includes(String(d.status || '').toLowerCase()));
   const _pendingStops = driverDeliveries.filter(d =>
     String(d.status || '').toLowerCase() === 'pending');
-  const active = [..._inFlight, ..._pendingStops];
+  let active = [..._inFlight, ..._pendingStops];
   if (active.length === 0) return { supported: false, reason: 'no_active_stops' };
 
   let driverAppUser = (appUsers || []).find(au => au?.user_id === driverId || au?.id === driverId) || {};
@@ -320,6 +320,33 @@ export const buildServerOptimizeRequest = async ({
     console.warn(`[serverOptimizationMode] AppUser match REJECTED (user_id=${driverAppUser.user_id} != driverId=${driverId}) — treating as not found`);
     driverAppUser = {};
   }
+  // ── SEQUENCER INPUT SEED (owner rule Dec 1 2026) ──────────────────────────
+  // The sequencer keeps the INPUT order of stops that share a window floor, so a
+  // tied group (three stops all at 18:00) comes back in whatever order this list
+  // was in — the dashboard's stop_order — and a wrong order is never repaired.
+  // Seed the list nearest-first from the driver's current location and let the
+  // sequencer's answer stand: no distance-from-store ordering (Accept All only),
+  // and no post-sequencing tie-break.
+  try {
+    if (active.length > 1) {
+      const _seedLat = Number(driverAppUser?.current_latitude);
+      const _seedLng = Number(driverAppUser?.current_longitude);
+      const _seedOrigin = Number.isFinite(_seedLat) && Number.isFinite(_seedLng)
+        ? { lat: _seedLat, lng: _seedLng } : null;
+      const _homeLat = Number(driverAppUser?.home_latitude);
+      const _homeLng = Number(driverAppUser?.home_longitude);
+      const _seedHome = Number.isFinite(_homeLat) && Number.isFinite(_homeLng) ? { lat: _homeLat, lng: _homeLng } : null;
+      const _seeded = sharedSeedNearestNeighborOrder(active, _seedOrigin, (d) => getDeliveryCoords(d, patientMap, storeMap), _seedHome);
+      if (_seeded.length === active.length) {
+        const _moved = _seeded.some((d, i) => d !== active[i]);
+        active = _seeded;
+        if (_moved) console.log(`[serverOptimizationMode] sequencer input seeded nearest-first from ${_seedOrigin ? 'the driver position' : 'the first stop'} (${active.length} stop(s))`);
+      }
+    }
+  } catch (_seedErr) {
+    console.warn(`[serverOptimizationMode] sequencer seed skipped (non-fatal):`, _seedErr?.message || _seedErr);
+  }
+
   // OWNER REPORT (Oct 27 2026): the server builder had NO DB fallback — a
   // stale/empty appUsers array left home=null, polylineOrigin=null, and the
   // server anchored the current leg at the driver's LIVE GPS (parking-lot

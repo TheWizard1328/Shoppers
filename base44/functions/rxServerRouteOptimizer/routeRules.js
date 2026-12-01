@@ -1283,6 +1283,96 @@ export function legTravelMinutesFrom({
   return LEG_FALLBACK_MINUTES;
 }
 
+// ── SEQUENCER INPUT SEED (owner rule Dec 1 2026) ────────────────────────────
+// The sequencer keeps the INPUT order of stops that share the same window floor
+// (their cost is identical in its model), so a tied group is never repaired by
+// sequencing alone — whatever order the waypoint list arrived in is the order
+// that comes back. Proof (Dec 1 2026, Robert's route): three 18:00 stops arrived
+// as 35,36,37 and HERE returned 35,36,37 even though 34->37->36->35 is 8 km
+// shorter. The fix is NOT a post-sequencing tie-break (that would be
+// "unsequencing the stops") and NOT distance-from-store (that is Accept-All
+// grouping only): the waypoint list is seeded as a nearest-neighbour chain from
+// the driver's current location, so a tied group already arrives in a sensible
+// order and the sequencer's own answer stands untouched.
+export function seedNearestNeighborOrder(stops = [], origin = null, coordsOf = null, destination = null) {
+  const list = Array.isArray(stops) ? stops.slice() : [];
+  if (list.length < 2) return list;
+  const coordOf = (st) => {
+    const c = coordsOf ? coordsOf(st) : null;
+    const lat = Number(c?.lat);
+    const lng = Number(c?.lng ?? c?.lon);
+    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+  };
+  const km = (a, b) => {
+    if (!a || !b) return 0;
+    const dLat = (b.lat - a.lat) * 111;
+    const dLng = (b.lng - a.lng) * 111 * Math.cos(((a.lat + b.lat) / 2) * Math.PI / 180);
+    return Math.hypot(dLat, dLng);
+  };
+  let startPt = null;
+  const oLat = Number(origin?.lat);
+  const oLng = Number(origin?.lng ?? origin?.lon);
+  if (Number.isFinite(oLat) && Number.isFinite(oLng)) startPt = { lat: oLat, lng: oLng };
+  if (!startPt) startPt = list.map(coordOf).find(Boolean) || null;
+  if (!startPt) return list;
+
+  // 1. Greedy nearest-neighbour chain from the start point.
+  const remaining = list.slice();
+  const chain = [];
+  let cur = startPt;
+  while (remaining.length > 0) {
+    let best = -1;
+    let bestKm = Infinity;
+    for (let i = 0; i < remaining.length; i++) {
+      const c = coordOf(remaining[i]);
+      if (!c) { if (best === -1) best = i; continue; }
+      const d = km(cur, c);
+      if (d < bestKm) { bestKm = d; best = i; }
+    }
+    if (best === -1) best = 0;
+    const picked = remaining.splice(best, 1)[0];
+    chain.push(picked);
+    cur = coordOf(picked) || cur;
+  }
+
+  // 2. 2-opt improvement on the OPEN path (start fixed, destination fixed when
+  //    given). Greedy NN alone can be a few km worse than the geometric best
+  //    (real data Dec 1 2026: it hoisted a northeast stop to the end of its
+  //    group), and the sequencer keeps a tied group's input order, so the seed
+  //    itself has to be good.
+  const endPt = destination ? { lat: Number(destination.lat), lng: Number(destination.lng ?? destination.lon) } : null;
+  const fixedEnd = endPt && Number.isFinite(endPt.lat) && Number.isFinite(endPt.lng) ? endPt : null;
+  const ptOf = (st) => coordOf(st) || { lat: startPt.lat, lng: startPt.lng };
+  const legCost = (a, b) => km(a, b);
+  const totalCost = (arr) => {
+    let t = 0;
+    let prev = startPt;
+    for (const st of arr) { const c = ptOf(st); t += legCost(prev, c); prev = c; }
+    if (fixedEnd) t += legCost(prev, fixedEnd);
+    return t;
+  };
+  const n = chain.length;
+  if (n >= 3) {
+    let best = chain.slice();
+    let bestCost = totalCost(best);
+    let improved = true;
+    let guard = 0;
+    while (improved && guard < 40) {
+      improved = false;
+      guard++;
+      for (let i = 0; i < n - 1; i++) {
+        for (let k = i + 1; k < n; k++) {
+          const cand = best.slice(0, i).concat(best.slice(i, k + 1).reverse(), best.slice(k + 1));
+          const cost = totalCost(cand);
+          if (cost < bestCost - 1e-9) { best = cand; bestCost = cost; improved = true; }
+        }
+      }
+    }
+    return best;
+  }
+  return chain;
+}
+
 // The single set of window fields a floor may come from, in priority order.
 export function windowFloorMinutesOf({ windowStart = null, deliveryTimeStart = null, timeWindowStart = null } = {}) {
   for (const raw of [windowStart, deliveryTimeStart, timeWindowStart]) {

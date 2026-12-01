@@ -21,6 +21,7 @@ import {
   windowFloorMinutesOf as sharedWindowFloorMinutesOf,
   parseTimeToMinutes as sharedParseTimeToMinutes,
   coLocatedStopIds,
+  seedNearestNeighborOrder as sharedSeedNearestNeighborOrder,
 } from '../../../base44/functions/rxServerRouteOptimizer/routeRules.js';
 import { edmontonNowMinutes, edmontonNowHHmm, edmontonTodayKey, edmontonOffsetStringForWallDate } from './albertaTime';
 import { getLegTravelMinutes, SAME_ADDRESS_TRAVEL_MINUTES } from './legTravelMinutes';
@@ -1272,6 +1273,31 @@ let _inheritedWindowCount = 0;
     const _asideIds = new Set(_pendingAsideStops.map((s) => s.delivery.id));
     stopsToSequence = stopsToSequence.filter((s) => !_asideIds.has(s.delivery.id));
     console.warn(`[clientRouteEngine] ${source} — active-only sequencing: ${_pendingAsideStops.length} pending stop(s) set aside (no bearing on the order)`);
+  }
+  // OWNER RULE (Dec 1 2026): seed the waypoint list as a nearest-neighbour chain
+  // from the driver's current location before it reaches the sequencer. HERE
+  // keeps the input order of stops that share a window floor, so a tied group
+  // (three stops all at 18:00) otherwise comes back in whatever order the
+  // dashboard happened to hold. This is a SEED, not a tie-break: the sequencer's
+  // returned order is still written untouched, and no distance-from-store
+  // ordering is used here (that belongs to the Accept All grouping only).
+  try {
+    if (stopsToSequence.length > 1) {
+      const _seedOrigin = _liveGpsOrigin || currentPosition || null;
+      const _seeded = sharedSeedNearestNeighborOrder(
+        stopsToSequence,
+        _seedOrigin,
+        (st) => ({ lat: st?.lat, lng: st?.lng }),
+        resolvedHomePosition || null,
+      );
+      if (_seeded.length === stopsToSequence.length) {
+        const _moved = _seeded.some((st, i) => st !== stopsToSequence[i]);
+        stopsToSequence = _seeded;
+        if (_moved) console.log(`[clientRouteEngine] ${source} — sequencer input seeded nearest-first from ${_seedOrigin ? 'the driver position' : 'the first stop'} (${_seeded.length} stop(s))`);
+      }
+    }
+  } catch (_seedErr) {
+    console.warn(`[clientRouteEngine] ${source} — sequencer seed skipped (non-fatal):`, _seedErr?.message || _seedErr);
   }
   console.log(`[clientRouteEngine] ${source} — isNextDelivery lock: explicit=${explicitNextStop?.delivery.id || 'none'}(active=${explicitNextIsActive}), implicit=${implicitNextStop?.delivery.id || 'none'}, locked=${lockedNextStop?.delivery.id || 'none'}`);
 
@@ -3363,10 +3389,21 @@ async function _handleFutureRoute({ optimizableDeliveries, storeMap, patientMap,
     if (!Number.isFinite(dLat) || !Number.isFinite(dLng)) return Number.MAX_SAFE_INTEGER;
     return calculateCrowFliesDistance(stLat, stLng, dLat, dLng);
   };
-  const byStoreDistance = normalizedDeliveries.slice().sort((a, b) => _distFromStore(a) - _distFromStore(b));
-  const sortedDeliveries = byStoreDistance.slice().sort((a, b) =>
+  // OWNER RULE (Dec 1 2026): NO distance-from-store ordering in the sequencer.
+  // Distance from a stop's own store only ever groups stops in the Accept All
+  // flow; using it to order a route is "just unsequencing the stops" — three
+  // 18:00 stops from three different stores came out 9.1/9.4/12.1 km apart and
+  // 8 km worse than the geometric order. The fast path now orders by the start
+  // floor ONLY (stable, so equal floors keep the incoming order) and seeds the
+  // list nearest-first from the driver's location.
+  const _byStart = normalizedDeliveries.slice().sort((a, b) =>
     parseTimeToMinutes(a.delivery_time_start || '99:99') -
     parseTimeToMinutes(b.delivery_time_start || '99:99')
+  );
+  const sortedDeliveries = sharedSeedNearestNeighborOrder(
+    _byStart,
+    null, // no live GPS on the fast path: the chain starts at the first stop's coords
+    (d) => getDeliveryCoords(d, patientMap, storeMap),
   );
 
   // 4. Build ordered stop list via TIME-SORTED BLOCKS (fixed Oct 1 2026).
