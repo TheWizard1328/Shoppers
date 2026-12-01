@@ -23,7 +23,11 @@ export const TURN_PREVIEW_DEFAULTS = {
   // OWNER REQUEST (Oct 29 2026): the turn zoom now tops out at 16, so the gate
   // moves with it — a preview only starts when the view is further out than the
   // zoom the preview would settle at, otherwise it would be a no-op.
-  entryZoomBelow: 15,
+  // OWNER REPORT (Dec 1 2026): a corner still needs framing when the Phase 2
+  // view happens to sit between 15 and 16 (a nearby next stop pins the fit
+  // tight), which the old 15 gate silently refused. The gate now matches the
+  // preview zoom itself, so the preview starts whenever it would not zoom OUT.
+  entryZoomBelow: 16,
 
   // The tight view used while a preview is active (bound via maxZoom).
   // OWNER REQUEST (Oct 29 2026): the auto zoom-in on a direction change was far

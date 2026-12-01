@@ -21,7 +21,7 @@ import { useUser } from '@/components/utils/UserContext';
 import { useAppData } from '@/components/utils/AppDataContext';
 import { optimizeRoute } from '@/components/utils/routeOptimizer';
 import { determinePolylineSegment, fetchPolylineForSegment, decodeGooglePolyline } from "@/components/utils/dynamicPolylineManager";
-import { createTurnPreviewController, bearingDeg } from "@/components/utils/turnAutoZoom";
+import { createTurnPreviewController, bearingDeg, buildLegProfile, nearestOnLeg } from "@/components/utils/turnAutoZoom";
 import { setMapHeading } from "@/components/utils/mapHeading";
 import { driverLocationPoller } from "@/components/utils/driverLocationPoller";
 
@@ -1833,9 +1833,34 @@ function Dashboard() {
               const _tpToday = deliveriesRef.current.filter((d) =>
                 d && d.delivery_date === _tpDateStr && d.driver_id === _tpDriverId && d.encoded_polyline && !['completed', 'failed', 'cancelled', 'pending'].includes(d.status)
               );
-              // The leg the driver is actually driving: the active stop first,
-              // then the flagged next stop as a fallback.
-              _tpStop = _tpToday.find((d) => d.isNextDelivery === true) || _tpToday[0] || null;
+              // OWNER REPORT (Dec 1 2026): "I just came up to a right hand turn
+              // and the map did not rotate and zoom in". The old pick was
+              // `flagged || _tpToday[0]`, i.e. the LOWEST stop_order. With no
+              // next flag set (today's route had none) that is an arbitrary leg
+              // - Robert's was stop 34, whose leg ENDED 109 m away, so the
+              // preview measured a leg he had already driven and reported
+              // 'no_turn_in_range' while he was actually approaching a corner on
+              // a different leg. Now: the flagged stop wins, otherwise the leg
+              // the driver is physically ON and has not finished is used.
+              _tpStop = _tpToday.find((d) => d.isNextDelivery === true) || null;
+              if (!_tpStop && _tpToday.length > 1) {
+                let _best = null;
+                for (const _d of _tpToday) {
+                  try {
+                    const _pts = decodeGooglePolyline(_d.encoded_polyline);
+                    if (!Array.isArray(_pts) || _pts.length < 2) continue;
+                    const _prof = buildLegProfile(_pts);
+                    const _near = nearestOnLeg(_prof, fabTargetDriverLocation.latitude, fabTargetDriverLocation.longitude);
+                    if (!Number.isFinite(_near.distM) || _near.distM > 60) continue; // not on this leg
+                    const _remaining = _prof.total - _near.cumM;
+                    if (_remaining < 15) continue;                                    // already at its end
+                    const _score = _near.distM + Math.min(_remaining, 2000) * 0.01;
+                    if (!_best || _score < _best.score) _best = { d: _d, score: _score };
+                  } catch (_) { /* skip an unreadable leg */ }
+                }
+                if (_best) _tpStop = _best.d;
+              }
+              if (!_tpStop) _tpStop = _tpToday[0] || null;
             }
             let _tpPoints = null;
             if (_tpStop?.encoded_polyline) {
@@ -1900,6 +1925,16 @@ function Dashboard() {
               // No turn preview and not on approach: release the heads-up
               // rotation so the map eases back to north-up.
               setMapHeading(null);
+              // DIAGNOSTIC (owner report Dec 1 2026, "the map did not rotate and
+              // zoom in to that turn"): console.log is stripped in production, so
+              // the decline reason is emitted as a warn at most once every 5 min.
+              try {
+                const _nowL = Date.now();
+                if (_nowL - Number(window.__tazLogAt || 0) > 300000) {
+                  window.__tazLogAt = _nowL;
+                  console.warn(`[TurnAutoZoom] idle reason=${_tpRes?.reason || 'none'} zoom=${window.__currentMapZoom} stop=${_tpStop?.stop_order ?? '-'} legPts=${_tpPoints?.length ?? 0} offLeg=${Math.round(_tpRes?.nearestDistM ?? -1)}m`);
+                }
+              } catch (_) { /* diagnostics never break the preview */ }
             }
           } catch (e) {
             setMapHeading(null);
