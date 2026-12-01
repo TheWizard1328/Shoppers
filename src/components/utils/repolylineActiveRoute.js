@@ -17,7 +17,8 @@
  * was just sequenced.
  */
 
-import { encodeGooglePolyline, getMultiStopRouteHere } from './routePolylineGenerator';
+import { encodeGooglePolyline, getMultiStopRouteByProvider } from './routePolylineGenerator';
+import { getOrFetchPolylineConfig } from './polylineKeyStore';
 import { resolvePolylineOrigin } from './polylineOriginRules';
 import { buildSequentialLegs } from './sequentialPolylineBuilder';
 import { getDeliveryCoords } from './clientRouteEngine';
@@ -134,6 +135,26 @@ export async function repolylineActiveRoute({
     ...(seg?.transportMode ? { transport_mode: seg.transportMode } : {}),
   });
 
+  // ── POLYLINE PROVIDER FROM ADMIN UTILITIES (owner rule, Dec 1 2026) ─────────
+  // "Every which way the app works, any sequencing and polyline generation
+  // always uses the Admin Utilities settings for the API keys." This module used
+  // to call HERE Router directly for every leg, so a Google-configured app
+  // (the current setting) spent HERE quota here and drew with the wrong provider.
+  // Callers may pass the config; when they do not, it is resolved here so no
+  // path can bypass the setting.
+  let _provider = polylineProvider;
+  let _polyKey = polylineApiKey;
+  if (!_polyKey) {
+    try {
+      const _cfg = await getOrFetchPolylineConfig();
+      if (_cfg?.provider) _provider = _cfg.provider;
+      if (_cfg?.apiKey) _polyKey = _cfg.apiKey;
+    } catch (_cfgErr) {
+      console.warn(`[FullRepolyline] ${source} — polyline config resolve failed, using ${_provider}:`, _cfgErr?.message || _cfgErr);
+    }
+  }
+  console.log(`[FullRepolyline] ${source} — polyline provider=${_provider}${_provider === 'google' ? `, googleKey=${_polyKey ? 'set' : 'MISSING'}` : ''}`);
+
   try {
     let _fallbackCount = 0;
     let _keptStoredCount = 0;
@@ -160,7 +181,14 @@ export async function repolylineActiveRoute({
       //   2. still nothing -> keep the stored leg (no patch) and say why.
       const _hereLeg = async (legPts, tag) => {
         try {
-          const res = await getMultiStopRouteHere(legPts, _mode, hereApiKey, { driverId, userName, logPurpose: `Current leg (${source})${tag}` });
+          const res = await getMultiStopRouteByProvider(legPts, _mode, {
+            provider: _provider,
+            polylineApiKey: _polyKey,
+            hereApiKey,
+            driverId,
+            userName,
+            logPurpose: `Current leg (${source})${tag}`,
+          });
           const first = Array.isArray(res?.sections) ? res.sections[0] : null;
           // usedFallbackPolyline means HERE gave no geometry and the helper drew a
           // crow-flies line itself; that is not a usable provider section.
@@ -209,6 +237,8 @@ export async function repolylineActiveRoute({
         })),
         origin: { lat: firstStop.lat, lon: firstStop.lng },
         hereApiKey,
+        polylineProvider: _provider,
+        polylineApiKey: _polyKey,
         driverId,
         userName,
         source,

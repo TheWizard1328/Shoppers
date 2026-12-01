@@ -228,6 +228,41 @@ function mergeGooglePolylines(first, second) {
 
 // ─── HERE API: multi-stop route ──────────────────────────────────────────────
 
+/**
+ * ONE POLYLINE PROVIDER DISPATCHER (owner rule, Dec 1 2026)
+ *
+ * "Every which way the app works, any sequencing and polyline generation always
+ * uses the Admin Utilities settings for the API keys."
+ *
+ * Admin Utilities has TWO independent slots — one for ROUTE SEQUENCING (HERE
+ * findsequence2) and one for POLYLINE GENERATION (HERE or Google). The polyline
+ * slot is currently Google. Several call sites still called HERE directly, so a
+ * Google-configured app was quietly spending HERE quota and mixing providers.
+ * Every polyline request must come through here and pass the resolved config.
+ *
+ * provider 'google' + a key -> Google Directions. Anything else -> HERE Router v8
+ * with the resolved HERE routing key (the caller passes it, the key store owns it).
+ */
+export async function getMultiStopRouteByProvider(points, transportMode, {
+  provider = 'here',
+  polylineApiKey = null,
+  hereApiKey = null,
+  driverId = null,
+  userName = null,
+  logPurpose = null,
+} = {}) {
+  const _useGoogle = provider === 'google' && !!polylineApiKey;
+  if (_useGoogle) {
+    return getMultiStopRouteGoogle(points, transportMode, polylineApiKey, {
+      driverId,
+      userName,
+      purpose: logPurpose,
+      ...getPolylineRoutePrefs(),
+    });
+  }
+  return getMultiStopRouteHere(points, transportMode, hereApiKey, { driverId, userName, logPurpose });
+}
+
 export async function getMultiStopRouteHere(points, transportMode, hereApiKey, { driverId = null, userName = null, logPurpose = null } = {}) {
   const validPoints = (points || []).filter((p) => Number.isFinite(p?.lat) && Number.isFinite(p?.lon));
   if (validPoints.length < 2) return { sections: [], usedFallbackPolyline: false };
@@ -1180,11 +1215,17 @@ export async function generateRoutePolylines({
         { lat: _curLat, lon: _curLng },
       ];
       try {
-        const _curRes = await getMultiStopRouteHere(
+        const _curRes = await getMultiStopRouteByProvider(
           _curPoints,
           resolveMode(_curStop.delivery),
-          hereApiKey,
-          { driverId, userName, logPurpose: `Current leg — origin → stop ${_curStop.delivery?.stop_order ?? ''}`.trim() }
+          {
+            provider: polylineProvider,
+            polylineApiKey,
+            hereApiKey,
+            driverId,
+            userName,
+            logPurpose: `Current leg — origin → stop ${_curStop.delivery?.stop_order ?? ''}`.trim(),
+          }
         );
         const _curSection = (_curRes?.sections || [])[_curPoints.length - 2] || null;
         let _curEncoded = _curSection?.encoded_polyline || null;

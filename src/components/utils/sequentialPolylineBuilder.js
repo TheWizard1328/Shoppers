@@ -19,25 +19,32 @@
  * checks, no reuse. Position in, position out.
  */
 
-import { getMultiStopRouteHere } from './routePolylineGenerator';
+import { getMultiStopRouteByProvider } from './routePolylineGenerator';
 
 /**
  * @param {object}   params
  * @param {Array}    params.stops        - [{ id, lat, lng, stopOrder, transportMode }]
  * @param {object}   [params.origin]     - { lat, lon } the driver's real position, else null
  * @param {string}   params.hereApiKey
+ * @param {string}   [params.polylineProvider] - 'here' | 'google' from Admin Utilities
+ * @param {string}   [params.polylineApiKey]   - Google key when that slot is Google
  * @returns {Promise<{ legs: Map<string, object> }>} legs keyed by stop id, in stop order
  */
 export async function buildSequentialLegs({
   stops = [],
   origin = null,
   hereApiKey = null,
+  polylineProvider = 'here',
+  polylineApiKey = null,
   driverId = null,
   userName = null,
   source = 'optimizer',
 } = {}) {
   const legs = new Map();
-  if (!hereApiKey) return { legs };
+  // OWNER RULE (Dec 1 2026): the polyline provider is whatever Admin Utilities
+  // says (currently Google), so a Google slot must not need a HERE key to run.
+  const _useGoogle = polylineProvider === 'google' && !!polylineApiKey;
+  if (!_useGoogle && !hereApiKey) return { legs };
 
   const ordered = (stops || [])
     .filter((s) => s && Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng)))
@@ -67,7 +74,10 @@ export async function buildSequentialLegs({
 
     let sections = [];
     try {
-      const res = await getMultiStopRouteHere(groupPoints, mode, hereApiKey, {
+      const res = await getMultiStopRouteByProvider(groupPoints, mode, {
+        provider: polylineProvider,
+        polylineApiKey,
+        hereApiKey,
         driverId,
         userName,
         logPurpose: `Sequential legs ${i}-${end} (${source})`,

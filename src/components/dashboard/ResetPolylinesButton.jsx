@@ -7,6 +7,8 @@ import { offlineDB } from "@/components/utils/offlineDatabase";
 import { smartRefreshManager } from "@/components/utils/smartRefreshManager";
 import { loadBreadcrumbsForDriver } from "@/components/utils/breadcrumbsManager";
 import { getOrFetchHereApiKey } from "@/components/utils/hereApiKeyStore";
+import { getOrFetchPolylineConfig } from "@/components/utils/polylineKeyStore";
+import { getMultiStopRouteByProvider } from "@/components/utils/routePolylineGenerator";
 import { getInterStoreLocationSync, isInterStoreDelivery } from "@/components/utils/interStoreDisplayName";
 import { Loader2, RotateCcw } from "lucide-react";
 import { useOptimizationEngineMode } from '@/components/utils/serverOptimizationMode';
@@ -225,57 +227,36 @@ function buildPointChain(fromPoint, stops) {
  * Returns an array of { encoded_polyline, estimated_distance_km, estimated_duration_minutes }
  * — one entry per leg (N points → N-1 legs).
  */
-async function callHereMultiStop(points, transportMode, hereApiKey, logCtx = {}, chainInfo = null) {
+async function callHereMultiStop(points, transportMode, hereApiKey, logCtx = {}, chainInfo = null, polylineProvider = 'here', polylineApiKey = null) {
   const { driverId = null, userName = null } = logCtx || {};
   const valid = (points || []).filter(p => Number.isFinite(p?.lat) && Number.isFinite(p?.lon));
   if (valid.length < 2) return [];
 
-  const hereMode = transportMode === 'cycling' ? 'bicycle'
-    : transportMode === 'pedestrian' ? 'pedestrian' : 'car';
-
-  const params = new URLSearchParams();
-  params.set('apiKey', hereApiKey);
-  params.set('transportMode', hereMode);
-  params.set('origin', `${valid[0].lat},${valid[0].lon}`);
-  params.set('destination', `${valid[valid.length - 1].lat},${valid[valid.length - 1].lon}`);
-  params.set('return', 'polyline,summary');
-  valid.slice(1, -1).forEach(p => params.append('via', `${p.lat},${p.lon}`));
-
-  const resp = await fetch(`https://router.hereapi.com/v8/routes?${params.toString()}`, {
-    signal: AbortSignal.timeout(20000), headers: { accept: 'application/json' }
+  // Provider comes from Admin Utilities (see the resolve block above); the shared
+  // dispatcher handles HERE vs Google, the logging row and the degenerate-leg
+  // expansion, so this button can never bypass the configured provider.
+  const res = await getMultiStopRouteByProvider(valid, transportMode, {
+    provider: polylineProvider,
+    polylineApiKey,
+    hereApiKey,
+    driverId,
+    userName,
+    logPurpose: `ResetPolylines — ${valid.length - 1} leg(s), mode=${transportMode}`,
   });
-  const data = await resp.json().catch(() => null);
-  const sections = data?.routes?.[0]?.sections || [];
-
-  // Log the API call
-  base44.entities.GoogleAPILog.create({
-    timestamp: new Date().toISOString(),
-    api_type: 'Directions (HERE)',
-    purpose: `ResetPolylines — ${valid.length - 1} leg(s), mode=${hereMode}`,
-    function_name: 'ResetPolylinesButton',
-    user_id: driverId || null,
-    user_name: userName || null,
-    metadata: { provider: 'HERE', source: 'reset_polylines', call_count: 1 },
-  }).catch(() => {});
+  const sections = Array.isArray(res?.sections) ? res.sections : [];
 
   // Per-leg results: one entry per consecutive point pair, with fallbacks.
   const perLeg = valid.slice(0, -1).map((fromPt, i) => {
     const sec = sections[i] || {};
-    let polyline = null;
-    if (typeof sec.polyline === 'string') {
-      const coords = decodeHereFlexiblePolyline(sec.polyline);
-      if (coords.length > 1) polyline = encodeGooglePolyline(coords);
-    }
-    if (!polyline && typeof sec.encoded_polyline === 'string') polyline = sec.encoded_polyline;
+    let polyline = sec.encoded_polyline || null;
     if (!polyline) {
       const toPt = valid[i + 1];
       polyline = encodeGooglePolyline([[fromPt.lat, fromPt.lon], [toPt.lat, toPt.lon]]);
     }
-    const summary = sec.summary || {};
     return {
       encoded_polyline: polyline,
-      estimated_distance_km: summary.length ? Number((summary.length / 1000).toFixed(3)) : null,
-      estimated_duration_minutes: summary.duration ? Math.ceil(summary.duration / 60) : null,
+      estimated_distance_km: sec.estimated_distance_km ?? null,
+      estimated_duration_minutes: sec.estimated_duration_minutes ?? null,
     };
   });
 
@@ -700,6 +681,26 @@ export default function ResetPolylinesButton({
       try { hereApiKey = await getOrFetchHereApiKey(); } catch (_) {}
     }
 
+    // ── POLYLINE PROVIDER FROM ADMIN UTILITIES (owner rule, Dec 1 2026) ──────
+    // "Any sequencing and polyline generation always uses the Admin Utilities
+    // settings for the API keys." This button used to call HERE Router directly,
+    // so with the polylines slot set to Google it still spent HERE quota and drew
+    // with the wrong provider. The provider now comes from the settings, and a
+    // Google slot runs with no HERE key at all.
+    let polylineProvider = 'here';
+    let polylineApiKey = null;
+    if (!allStopsSealed) {
+      try {
+        const _cfg = await getOrFetchPolylineConfig();
+        polylineProvider = _cfg?.provider || 'here';
+        polylineApiKey = _cfg?.apiKey || null;
+      } catch (_cfgErr) {
+        console.warn('[ResetPolylines] polyline config resolve failed, using HERE:', _cfgErr?.message || _cfgErr);
+      }
+    }
+    const _polyAvailable = (polylineProvider === 'google' && !!polylineApiKey) || !!hereApiKey;
+    console.log(`[ResetPolylines] polyline provider=${polylineProvider}, ready=${_polyAvailable}`);
+
     // Collect updates — we'll batch-write at the end of each pass
     const pendingUpdates = new Map(); // deliveryId → partial update object
 
@@ -794,7 +795,7 @@ export default function ResetPolylinesButton({
       ? routeStops.filter(d => TERMINAL_FOR_CHAIN.includes(String(d.status || '').toLowerCase()))
       : sorted;
 
-    if (!allStopsSealed && hereApiKey && (!serverBaseline || _clientChainStops.length >= 1)) {
+    if (!allStopsSealed && _polyAvailable && (!serverBaseline || _clientChainStops.length >= 1)) {
       // Build waypoint list: origin first, then each stop in order
       const originPoint = homePosition
         ? { lat: homePosition.latitude, lon: homePosition.longitude }
@@ -815,7 +816,7 @@ export default function ResetPolylinesButton({
         deviationViasTotal += deviaTotal;
         console.log(`[ResetPolylinesButton] Pass 1 — ${chain.points.length} routing points (${deviaTotal} deviation via(s))`);
         try {
-          const results = await callHereMultiStop(chain.points, 'driving', hereApiKey, polylineLogCtx, chain.info);
+          const results = await callHereMultiStop(chain.points, 'driving', hereApiKey, polylineLogCtx, chain.info, polylineProvider, polylineApiKey);
           const drawnByStop = [];
           results.forEach((r, j) => {
             if (!r?.deliveryId || !r?.encoded_polyline) return;
@@ -872,7 +873,7 @@ export default function ResetPolylinesButton({
     // Find Start/End marker pairs and re-polyline each loop in a single HERE call (bicycle mode).
     const cyclingMarkers = sorted.filter(d => d.is_cycling_marker);
 
-    if (!allStopsSealed && cyclingMarkers.length >= 2 && hereApiKey) {
+    if (!allStopsSealed && cyclingMarkers.length >= 2 && _polyAvailable) {
       const startMarkers = cyclingMarkers.filter(m =>
         (m.delivery_notes || '').toLowerCase().includes('start')
       );
@@ -915,7 +916,7 @@ export default function ResetPolylinesButton({
         // Deviation-aware loop chain: stop[0] → (deviation vias) → stop[1] → ...
         const chain = buildPointChain(loopPoints[0], loopPoints.slice(1));
         try {
-          const results = await callHereMultiStop(chain.points, 'cycling', hereApiKey, polylineLogCtx, chain.info);
+          const results = await callHereMultiStop(chain.points, 'cycling', hereApiKey, polylineLogCtx, chain.info, polylineProvider, polylineApiKey);
           results.forEach(r => {
             if (!r?.deliveryId || !r?.encoded_polyline) return;
             mergeUpdate(r.deliveryId, {
