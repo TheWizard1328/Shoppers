@@ -158,6 +158,12 @@ export default function MapController({
       const rawZoom = mapInstance.getZoom();
       window.__mapCurrentCenter = newCenter;
       window.__mapCurrentZoom = rawZoom;
+      // OWNER REPORT (Dec 1 2026): the turn auto-zoom's entry gate read
+      // window.__currentMapZoom, which was ONLY stamped in zoomend - so on a
+      // freshly loaded page whose first fit does not change the zoom, the value
+      // stayed undefined, the gate treated it as NaN and every corner was
+      // declined with 'zoom_too_close' for the whole drive. Stamp it here too.
+      window.__currentMapZoom = Math.round(rawZoom * 10) / 10;
       // No state echo: the moveend → setMapCenter → setView path caused a 500ms
       // drift-back stutter whenever a passive trigger (GPS, smart refresh) bumped
       // the Dashboard's mapViewTrigger after the user's pan settled. The fitBounds
