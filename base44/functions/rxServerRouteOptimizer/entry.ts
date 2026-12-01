@@ -321,11 +321,15 @@ const fillUnopenedWindowWaitServer = (stops: any[], nowMin: number) => {
     }
     return -1;
   };
+  // OWNER RULE (Dec 1 2026): strictly-earlier floors only. Equal floors are a
+  // tie the SEQUENCER owns, so the idle-wait fill must never rotate stops that
+  // share the unopened stop's own floor — that is what turned 34-37-36-35 into
+  // 34-36-35-37 on Robert's Tuesday route (client parity, same rule).
   const servableBefore = (st: any, limitMin: number | null) => {
     const s = startOf(st);
     if (!Number.isFinite(s)) return true;
     if (!Number.isFinite(limitMin)) return (s as number) <= now + 1;
-    return (s as number) <= (limitMin as number) + 1;
+    return (s as number) <= (limitMin as number) - 1;
   };
   let order = stops.slice();
   const arrivals = (o: any[]) => {

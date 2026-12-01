@@ -382,11 +382,18 @@ export function fillUnopenedWindowWait(stops, legs, nowMin) {
   // "can it be served right now". A pickup-derived floor (09:20) is NOT
   // servable at 00:36 yet, which blocked every fill and left one 11:30 stop
   // holding the whole tail behind it.
+  // OWNER RULE (Dec 1 2026): a stop may only fill a wait if its floor is
+  // STRICTLY EARLIER than the not-yet-open stop it moves past. Equal floors are
+  // a tie the SEQUENCER owns ("deliver on or after" floors are not
+  // appointments), so rotating equals is a post-sequencing re-sort that
+  // unsequences the route. Proof: three 18:00 stops sequenced as 34-37-36-35
+  // came back as 34-36-35-37 (about 6 km of backtracking) purely because 37 was
+  // "unopened" and the other two were "servable before" it.
   const servableBefore = (st, limitMin) => {
     const s = startOf(st);
     if (!Number.isFinite(s)) return true;
     if (!Number.isFinite(limitMin)) return s <= now + 1;
-    return s <= limitMin + 1;
+    return s <= limitMin - 1;
   };
   // Only stops that owe nothing to a pickup can be pulled forward: a pickup or
   // an in-hand stop. A pending delivery stays behind its own store pickup.
