@@ -109,9 +109,25 @@ function readPanelRect() {
       };
       cards.sort((a, b) => (zOf(b) - zOf(a)) || (b.r.height - a.r.height));
       const front = cards[0].r;
-      const top = front.top;
       const bottom = Math.max(...cards.map(({ r }) => r.bottom));
-      return { top, height: bottom - top, containerBottom: readContainerBottom() };
+      // OWNER REPORT (Dec 1 2026): on a DISPATCHER rail the row sat at the
+      // SHORTEST card's top, so any taller unexpanded card that scrolled past
+      // covered the map-cycle FAB (cards are z 10070, the FAB row is z 100).
+      // A side-by-side rail is bottom-aligned, so the tallest card's top edge is
+      // the highest one: use min(top) and the row rides just above EVERY
+      // unexpanded card. A FANNED/STACKED rail keeps the front-card rule from
+      // Nov 26 2026 — there the taller card can be one tucked behind the front
+      // card, and following it lifted the row away from the card the eye sees.
+      const overlapX = (a, b) => a.left < b.right - 4 && b.left < a.right - 4;
+      const fanned = cards.some((a, i) => cards.some((b, j) => j > i && overlapX(a.r, b.r)));
+      // Only cards actually on screen horizontally may lift the row: on a phone
+      // carousel an off-screen card can be much taller, and following it would
+      // leave a dead gap above the single visible card.
+      const onScreen = cards.filter(({ r }) => r.right > 0 && r.left < window.innerWidth);
+      const pool = onScreen.length ? onScreen : cards;
+      const top = fanned ? front.top : Math.min(...pool.map(({ r }) => r.top));
+      const poolBottom = fanned ? bottom : Math.max(...pool.map(({ r }) => r.bottom));
+      return { top, height: poolBottom - top, containerBottom: readContainerBottom() };
     }
 
     // The panel container's own box: its layout does not move while child cards
