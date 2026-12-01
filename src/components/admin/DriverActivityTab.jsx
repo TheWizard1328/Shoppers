@@ -428,7 +428,7 @@ export default function DriverActivityTab({ appUsers = [], cities = [], stores =
       const { offlineDB } = await import('../utils/offlineDatabase');
       const [idbActivity, idbDeliveries] = await Promise.all([
         offlineDB.getAll(offlineDB.STORES.DRIVER_DAILY_ACTIVITY).catch(() => []),
-        offlineDB.getAll(offlineDB.STORES.DELIVERIES).catch(() => []),
+        offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDate).catch(() => []),
       ]);
       data = (idbActivity || []).filter((r) => r?.activity_date === selectedDate);
       dels = (idbDeliveries || []).filter((r) => r?.delivery_date === selectedDate);

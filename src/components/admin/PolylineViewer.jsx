@@ -599,7 +599,7 @@ export default function PolylineViewer({ users = [] }) {
       } else {
         const { offlineDB } = await import('../utils/offlineDatabase');
         const [dels, crumbs] = await Promise.all([
-          offlineDB.getAll(offlineDB.STORES.DELIVERIES),
+          offlineDB.getDeliveriesChunkedByMonth(12),
           offlineDB.getAll(offlineDB.STORES.DELIVERY_BREADCRUMBS).catch(() => []),
         ]);
         setDeliveries(dels || []);

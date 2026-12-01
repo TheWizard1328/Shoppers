@@ -1382,6 +1382,39 @@ const getDeliveriesByDateRange = async (fromDate, toDate) => {
 };
 
 /**
+ * Deliveries over a long span, read ONE CALENDAR MONTH AT A TIME through the
+ * delivery_date index (owner directive Dec 1 2026: "reports that need more than
+ * a 30-day window ... can it just read chunks like one month at a time").
+ * A report that needs a year used to open one giant read over the whole store,
+ * decrypt every row inside a single 6s budget and time out on tablets; here each
+ * month is its own small indexed read, the loop yields to the main thread between
+ * chunks so the UI keeps painting, and a slow month only loses that month.
+ */
+const getDeliveriesChunkedByMonth = async (months = 12, onChunk = null) => {
+  const span = Math.min(24, Math.max(1, Number(months) || 12));
+  const key = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const now = new Date();
+  const all = [];
+  for (let i = span - 1; i >= 0; i -= 1) {
+    const start = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const end = new Date(now.getFullYear(), now.getMonth() - i + 1, 0);
+    let rows = [];
+    try {
+      rows = await getDeliveriesByDateRange(key(start), key(end));
+    } catch (error) {
+      console.warn('[OfflineDB] month chunk failed:', key(start), error?.message || error);
+      rows = [];
+    }
+    if (Array.isArray(rows) && rows.length) {
+      all.push(...rows);
+      if (onChunk) { try { onChunk(rows); } catch (_) { /* consumer error must not stop the sweep */ } }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  return all;
+};
+
+/**
  * Deliveries from the last `days` days, read through the delivery_date index.
  * OWNER DIRECTIVE (Dec 1 2026): "for the stores and dispatchers let's index it
  * to the last 30 days for the reads instead of read all". Store dashboards and
@@ -2619,6 +2652,7 @@ export const offlineDB = {
   getRecordsInIndexRange,
   getDeliveriesByDateRange,
   getRecentDeliveries,
+  getDeliveriesChunkedByMonth,
   getDeliveriesSortedByDate,
   clearStore,
   replaceAllRecords,

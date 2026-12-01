@@ -1388,7 +1388,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       const driverNameByDelivery = new Map();
       const refundedDeliveryIds = new Set();
       try {
-        const allDel = await offlineDB.getAll(offlineDB.STORES.DELIVERIES);
+        // Month-at-a-time (owner directive Dec 1 2026): the COD map only needs
+        // id -> driver stamps, and a year of rows read in one go timed out.
+        const allDel = await offlineDB.getDeliveriesChunkedByMonth(12);
         (allDel || []).forEach((dd) => {
           // A refunded COD's register item must not resurface as a Pending row.
           if (dd?.id && dd?.cod_refunded_at) refundedDeliveryIds.add(String(dd.id));

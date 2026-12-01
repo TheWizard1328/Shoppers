@@ -120,7 +120,7 @@ export async function applyDateTransferWindows({ existing, updates }) {
 
   let all = [];
   try {
-    all = (await offlineDB.getAll(offlineDB.STORES.DELIVERIES)) || [];
+    all = (await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, newDate)) || [];
   } catch (_) { all = []; }
 
   const onDate = all.filter((d) => d && d.id !== selfId && dayOf(d.delivery_date) === newDate);
