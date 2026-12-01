@@ -231,7 +231,7 @@ export default function DispatcherLocationGate() {
 
   return (
     <div
-      className="fixed inset-0 z-[21000] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[62000] flex items-center justify-center p-4"
       style={{ background: 'rgba(15, 23, 42, 0.97)' }}
     >
       <div className="w-full max-w-sm rounded-2xl bg-slate-800 border border-slate-700 p-6 text-center shadow-2xl">

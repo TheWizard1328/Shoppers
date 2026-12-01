@@ -113,6 +113,13 @@ export const getLayoutStyles = ({ branding, sidebarWidth }) => `
           .app-container.chrome-mobile .app-sidebar { position:fixed !important; left:0 !important; top:var(--drawer-top, calc(var(--app-inset-top) + 64px)) !important; bottom:0 !important; padding-top:0 !important; padding-bottom:var(--drawer-bottom, 0px) !important; width:280px !important; max-width:80vw !important; z-index:50000 !important; transform:translateX(-100%) !important; transition:transform 0.3s cubic-bezier(0.4, 0, 0.2, 1) !important; background:var(--bg-white) !important; box-shadow:4px 0 12px var(--shadow-color) !important; flex-shrink:0 !important;  box-sizing:border-box !important; }
           /* Bottom nav must stay above the full-height drawer (owner Nov 16 2026) so it is
              visible and tappable while the drawer is open. */
+          /* Z TIERS (owner report Nov 30 2026 19:51): the chrome above is forced to
+             51000 !important, so every pop-up that used the old 10001/10002 band
+             (APK download banner, Enable Notifications card, the location gate,
+             idle warning, reconcile and optimization toasts) was painted BEHIND
+             the header and the bottom nav. Those floating notices now sit at
+             62000: above the chrome, below the New Patient form (65000) and the
+             settings menu (99999). Never park a floating notice under 51000. */
           .app-container.chrome-mobile [data-mobile-bottom-nav],
           .app-container.tablet-portrait [data-mobile-bottom-nav] { position:relative; z-index:51000 !important; }
           .app-container.chrome-mobile .app-sidebar.sidebar-open { transform:translateX(0) !important; box-shadow:4px 0 12px var(--shadow-color) !important; }

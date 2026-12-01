@@ -521,7 +521,7 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
   // in-app answer banner (the push can be missed; this always works)
   if (!prompt) return null;
   return (
-    <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[10050] w-[92vw] max-w-sm rounded-xl border border-amber-300 bg-amber-50 shadow-xl p-3 dark:bg-amber-950 dark:border-amber-700">
+    <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[62000] w-[92vw] max-w-sm rounded-xl border border-amber-300 bg-amber-50 shadow-xl p-3 dark:bg-amber-950 dark:border-amber-700">
       <div className="text-sm font-semibold text-amber-900 dark:text-amber-100">{prompt.question}</div>
       <div className="text-[11px] text-amber-700 dark:text-amber-300 mt-1">
         Auto-applies in {Math.max(0, Math.ceil((prompt.deadline - Date.now()) / 60000))} min if you don't answer.
