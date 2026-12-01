@@ -118,7 +118,15 @@ function readPanelRect() {
       // unexpanded card. A FANNED/STACKED rail keeps the front-card rule from
       // Nov 26 2026 — there the taller card can be one tucked behind the front
       // card, and following it lifted the row away from the card the eye sees.
-      const overlapX = (a, b) => a.left < b.right - 4 && b.left < a.right - 4;
+      // A real stack overlaps by a large fraction of a card; a horizontal rail
+      // separated by gap-1.5 never does. The old >4px test treated any nudge as
+      // a fan and kept the short front card's top, which is the bug the owner
+      // kept seeing on a dispatcher rail.
+      const overlapX = (a, b) => {
+        const ov = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const narrow = Math.min(a.width, b.width);
+        return narrow > 0 && ov > narrow * 0.25;
+      };
       const fanned = cards.some((a, i) => cards.some((b, j) => j > i && overlapX(a.r, b.r)));
       // Only cards actually on screen horizontally may lift the row: on a phone
       // carousel an off-screen card can be much taller, and following it would
@@ -127,7 +135,25 @@ function readPanelRect() {
       const pool = onScreen.length ? onScreen : cards;
       const top = fanned ? front.top : Math.min(...pool.map(({ r }) => r.top));
       const poolBottom = fanned ? bottom : Math.max(...pool.map(({ r }) => r.bottom));
-      return { top, height: poolBottom - top, containerBottom: readContainerBottom() };
+      // OWNER REPORT (Dec 1 2026): the row still sat behind the cards after w10.
+      // `height` was card-derived (tallest card), while the caller compares it
+      // with the STRIP's remembered height — so a rail whose tallest card is
+      // taller than the strip's offsetHeight looked "expanded" and the hook held
+      // its old, too-low value. Report the strip's own height for that test.
+      let stripHeight = null;
+      try {
+        const strip = document.querySelector('[data-stop-cards-strip]');
+        if (strip) {
+          const sr = strip.getBoundingClientRect();
+          if (sr && sr.height > 10) stripHeight = sr.height;
+        }
+      } catch { /* ignore */ }
+      return {
+        top,
+        height: stripHeight != null ? stripHeight : (poolBottom - top),
+        cardTopHeight: poolBottom - top,
+        containerBottom: readContainerBottom()
+      };
     }
 
     // The panel container's own box: its layout does not move while child cards

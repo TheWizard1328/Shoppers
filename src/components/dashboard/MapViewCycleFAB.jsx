@@ -303,7 +303,13 @@ export default function MapViewCycleFAB({
       transition={{ type: "spring", stiffness: 260, damping: 20 }}
       className="z-[100]"
       data-map-cycle-fab="true"
-      style={{ position: fabPosition, bottom: `${bottomPixels}px`, right: `${rightPixels}px`, pointerEvents: hideForExpandedCard ? 'none' : 'auto' }}>
+      /* OWNER REPORT (Dec 1 2026): dispatchers could not CLICK the map-cycle
+         FAB — a taller stop card painted over it (cards are z 10070 inside their
+         own wrapper, this row was z 100). The row now paints above the collapsed
+         cards, so a card can never swallow the button; an EXPANDED card still
+         wins (z drops back to 100 and pointer events are off), which is the
+         long-standing rule. */
+      style={{ position: fabPosition, bottom: `${bottomPixels}px`, right: `${rightPixels}px`, zIndex: hideForExpandedCard ? 100 : 10080, pointerEvents: hideForExpandedCard ? 'none' : 'auto' }}>
       
       <motion.div
         animate={isFlashing ? { scale: [1, 1.2, 1], opacity: [1, 0.6, 1] } : { scale: 1, opacity: 1 }}

@@ -151,11 +151,13 @@ export default function TorchFAB({
           exit={{ scale: 0, opacity: 0 }}
           transition={{ type: 'spring', stiffness: 260, damping: 20 }}
           className="z-[100]"
+          /* Same as the map-cycle FAB: above the collapsed cards, under an expanded one. */
           data-torch-fab="true"
           style={{
             position: 'absolute',
             bottom: `${bottomPx}px`,
             right: `${rightPx}px`,
+            zIndex: hideForExpandedCard ? 100 : 10080,
             pointerEvents: hideForExpandedCard ? 'none' : 'auto',
           }}
         >
