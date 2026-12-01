@@ -8,7 +8,7 @@ let lastPostDeliverySyncKey = null;
 let lastPostDeliverySyncAt = 0;
 
 const shouldCatchBackgroundDeliveryError = (currentUser) => {
-  const isLiveApp = typeof window !== 'undefined' && !window.location.hostname.includes('preview-sandbox');
+  const isLiveApp = typeof window !== 'undefined' && !window.location.hostname.includes('preview');
   return isLiveApp && !isAppOwner(currentUser);
 };
 

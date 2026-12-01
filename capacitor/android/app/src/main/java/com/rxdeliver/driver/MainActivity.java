@@ -811,6 +811,54 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+
+    /**
+     * Mint a preview sign-in ticket natively (owner rule Nov 30 2026: the APK
+     * owner never falls back to the live path). Uses the owner-only
+     * previewEmbedUrl backend function with the access token the WebView hands to
+     * the native layer (rxdeliver_token). The returned embed link points at the
+     * builder sandbox, but its one-time ticket is app-scoped, so the origin is
+     * swapped to the real preview deployment. Returns null on any failure.
+     */
+    private String mintPreviewHop(SharedPreferences prefs) {
+        try {
+            String token = prefs.getString("rxdeliver_token", null);
+            if (token == null || token.isEmpty()) return null;
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
+                "https://base44.app/api/apps/68570f3cd01bfa2d2408a9d6/functions/previewEmbedUrl").openConnection();
+            c.setConnectTimeout(6000);
+            c.setReadTimeout(8000);
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Authorization", "Bearer " + token);
+            c.setRequestProperty("Content-Type", "application/json");
+            c.getOutputStream().write("{}".getBytes("UTF-8"));
+            int code = c.getResponseCode();
+            if (code < 200 || code >= 300) { c.disconnect(); return null; }
+            java.io.InputStream is = c.getInputStream();
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = is.read(buf)) > 0) bo.write(buf, 0, n);
+            is.close();
+            c.disconnect();
+            String body = new String(bo.toByteArray(), "UTF-8");
+            int i = body.indexOf("\"embed_url\":\"");
+            if (i < 0) return null;
+            int s0 = i + 12;
+            int e0 = body.indexOf('"', s0);
+            if (e0 < 0) return null;
+            String embed = body.substring(s0, e0).replace("\\/", "/");
+            java.net.URI u = java.net.URI.create(embed);
+            java.net.URI hop = new java.net.URI("https", null,
+                "preview--rx-deliver-2408a9d6.base44.app", -1, u.getPath(), u.getQuery(), u.getFragment());
+            return hop.toString();
+        } catch (Throwable t) {
+            android.util.Log.w("RxDeliver", "Native preview mint failed: " + t);
+            return null;
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         // Event-type notification channels (custom sounds via Android settings)
@@ -845,47 +893,80 @@ public class MainActivity extends BridgeActivity {
         String LIVE_URL = "https://rxdeliver.wizardworxx.com";
         String serverUrl;
         if ("preview".equals(env)) {
+            // OWNER RULE (Nov 30 2026, latest): in the APK the owner must NEVER
+            // see the live path — not on a cold start, not after a failed launch.
+            // The old logic booted LIVE whenever the preview_session cookie was
+            // missing or the host did not answer, which is exactly why a restart
+            // came back on live. Now the owner always boots the preview host, and
+            // when the cookie is missing or the host is not answering yet, a
+            // ticket is minted NATIVELY (same owner-only previewEmbedUrl function
+            // the WebView uses) and loaded directly, so the preview app comes up
+            // without a live detour. LIVE_URL is never used in this branch.
             String previewCookies = null;
             try {
                 previewCookies = android.webkit.CookieManager.getInstance().getCookie(PREVIEW_URL);
             } catch (Throwable ignored) {}
-            // OWNER REPORT (Nov 30 2026): the phone sat on a blank screen ~10s and then
-            // looped Base44's "Preview is starting up" page, because a STALE
-            // preview_session cookie made us boot a sleeping/401 sandbox. A cookie is
-            // not proof the sandbox is up, so probe it first (3s cap). Anything but a
-            // 2xx/3xx answer boots LIVE, and JS re-mints a fresh link later.
-            boolean sandboxUp = false;
-            if (previewCookies != null && previewCookies.contains("preview_session")) {
+            boolean haveSession = previewCookies != null && previewCookies.contains("preview_session");
+            boolean hostUp = false;
+            if (haveSession) {
                 try {
                     final boolean[] ok = new boolean[] { false };
                     Thread probe = new Thread(() -> {
-                        try {
-                            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(PREVIEW_URL).openConnection();
-                            c.setConnectTimeout(3000);
-                            c.setReadTimeout(3000);
-                            c.setRequestProperty("Cookie", android.webkit.CookieManager.getInstance().getCookie(PREVIEW_URL));
-                            c.setInstanceFollowRedirects(false);
-                            int code = c.getResponseCode();
-                            ok[0] = code >= 200 && code < 400;
-                            c.disconnect();
-                        } catch (Throwable ignored) { }
+                        // OWNER REPORT (Nov 30 2026): resuming from the background
+                        // landed on Base44's orange "Preview is starting up" page
+                        // and sat there. That page is served by Base44's proxy
+                        // while the preview container boots, so the probe now
+                        // retries for ~20s and treats that page as NOT up (the
+                        // caller then mints a fresh ticket instead of trusting a
+                        // 200 that is really a wake-up screen).
+                        for (int attempt = 0; attempt < 6 && !ok[0]; attempt++) {
+                            try {
+                                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(PREVIEW_URL).openConnection();
+                                c.setConnectTimeout(3000);
+                                c.setReadTimeout(3000);
+                                c.setRequestProperty("Cookie", android.webkit.CookieManager.getInstance().getCookie(PREVIEW_URL));
+                                c.setInstanceFollowRedirects(false);
+                                int code = c.getResponseCode();
+                                boolean good = code >= 200 && code < 400;
+                                if (good) {
+                                    java.io.InputStream is = c.getInputStream();
+                                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                                    byte[] buf = new byte[4096];
+                                    int n;
+                                    while ((n = is.read(buf)) > 0) bo.write(buf, 0, n);
+                                    is.close();
+                                    String body = new String(bo.toByteArray(), "UTF-8").toLowerCase();
+                                    if (body.contains("starting up") || body.contains("preview is starting")) good = false;
+                                }
+                                ok[0] = good;
+                                c.disconnect();
+                            } catch (Throwable ignored) { }
+                            if (!ok[0]) {
+                                try { Thread.sleep(3000); } catch (InterruptedException ignored) { }
+                            }
+                        }
                     });
                     probe.start();
-                    probe.join(3500);
-                    sandboxUp = ok[0];
+                    probe.join(22000);
+                    hostUp = ok[0];
                 } catch (Throwable ignored) { }
             }
-            if (sandboxUp) {
+            if (haveSession && hostUp) {
                 serverUrl = PREVIEW_URL;
-                try { prefs.edit().putString("rxdeliver_preview_blocked", "false").apply(); } catch (Throwable ignored) {}
                 android.util.Log.i("RxDeliver", "Booting PREVIEW deployment preview--rx-deliver (cookie present and host answered)");
             } else {
-                // Record the block so UserContext does not hop back into the dead
-                // sandbox after this LIVE boot (that hop was the repeat loop).
-                try { prefs.edit().putString("rxdeliver_preview_blocked", "true").apply(); } catch (Throwable ignored) {}
-                serverUrl = LIVE_URL;
-                android.util.Log.i("RxDeliver", "Preview not usable (no cookie or preview host down) — booting LIVE so JS can mint a preview link");
+                String hop = mintPreviewHop(prefs);
+                if (hop != null) {
+                    serverUrl = hop;
+                    android.util.Log.i("RxDeliver", "Booting PREVIEW via a natively minted ticket (no usable cookie/host)");
+                } else {
+                    // Last resort: still the preview host, never live. A 401 page
+                    // here is recoverable — the next cold start mints again.
+                    serverUrl = PREVIEW_URL;
+                    android.util.Log.i("RxDeliver", "Booting PREVIEW host without a fresh ticket (mint unavailable)");
+                }
             }
+            try { prefs.edit().putString("rxdeliver_preview_blocked", "false").apply(); } catch (Throwable ignored) {}
         } else {
             serverUrl = LIVE_URL;
         }

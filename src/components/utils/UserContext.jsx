@@ -24,15 +24,16 @@ const UserContext = (() => {
 // Native APK dynamic environment routing — must match MainActivity.java's
 // serverUrl values exactly (minus the trailing slash on preview).
 const LIVE_HOST = 'rxdeliver.wizardworxx.com';
-// OWNER FIX (Nov 29 2026): Base44's preview host MOVED. The old
-// preview--rx-deliver-2408a9d6.base44.app now answers every request with
-// "Unauthorized: Invalid or missing preview authentication", while the real
-// preview sandbox is preview-sandbox--<appId>.base44.app. That sandbox is
-// credentialed too, but loading a freshly minted embed link on it once sets a
-// preview_session cookie, and cookies DO persist in the Android WebView — so the
-// APK can reach the preview after all. The link is minted server-side by the
-// owner-only previewEmbedUrl function (the Apps API key never reaches the client).
-const PREVIEW_HOST = 'preview-sandbox--68570f3cd01bfa2d2408a9d6.base44.app';
+// OWNER RULE (Nov 30 2026): the APK must load the SAME preview deployment the
+// PWA uses, https://preview--rx-deliver-2408a9d6.base44.app, NEVER the builder
+// sandbox preview-sandbox--<appId>. The sandbox serves a different build (its
+// version and build counts disagree with the PWA) and it is the host that shows
+// the orange "Preview is starting up" page. This constant is the single source
+// of truth for the hop target: Base44's mint hands back a preview-sandbox link,
+// but the one-time ticket it carries is APP-scoped, not host-scoped, so it can
+// be re-pointed here (verified Nov 30: 302 → preview_session cookie → 200, and
+// /version.json served the real preview build).
+const PREVIEW_HOST = 'preview--rx-deliver-2408a9d6.base44.app';
 
 export const UserProvider = ({ children, initialUser = null }) => {
   const [currentUser, setCurrentUser] = useState(initialUser);
@@ -91,63 +92,27 @@ export const UserProvider = ({ children, initialUser = null }) => {
         const env = _isAppOwner ? 'preview' : 'live';
         const targetHost = env === 'preview' ? PREVIEW_HOST : LIVE_HOST;
 
-        // OWNER REPORT (Nov 30 2026): the phone looped Base44's "Preview is
-        // starting up" page. MainActivity now probes the sandbox at boot and
-        // records rxdeliver_preview_blocked when it is not usable; while that
-        // flag is set this effect must NOT hop back to preview — the app stays
-        // on LIVE (fully working) and the next cold start re-probes. Landing on
-        // the sandbox successfully clears the flag so preview testing resumes.
-        let _previewBlocked = false;
-        try {
-          const _pb = await Preferences.get({ key: 'rxdeliver_preview_blocked' });
-          _previewBlocked = String(_pb?.value || '') === 'true';
-        } catch (_) {}
-        if (window.location.hostname === PREVIEW_HOST && _previewBlocked) {
-          await Preferences.set({ key: 'rxdeliver_preview_blocked', value: 'false' }).catch(() => {});
-          _previewBlocked = false;
-          console.log('📱 [Capacitor] Preview sandbox is up — cleared the preview block flag');
-        }
-
+        // OWNER RULE (Nov 30 2026, latest): in the APK the owner must NEVER see
+        // the live path. The old preview-blocked flag parked him on LIVE after a
+        // failed launch (that is why a restart came back on live), so the flag is
+        // cleared here and the hop below always runs. MainActivity now boots the
+        // preview host unconditionally for the owner, so this is a second line of
+        // defence rather than the main route.
+        await Preferences.set({ key: 'rxdeliver_preview_blocked', value: 'false' }).catch(() => {});
         await Preferences.set({ key: 'rxdeliver_env', value: env });
-        // App really booted on this env — release MainActivity's preview guard.
         await Preferences.set({ key: 'rxdeliver_preview_boot_pending', value: 'false' });
         console.log(`📱 [Capacitor] Stored env preference: ${env}`);
 
-        // CRITICAL: The stored preference only takes effect on the NEXT cold
-        // start — MainActivity.java reads it BEFORE the WebView loads. Without
-        // this check, an AppOwner who logs in while the WebView happens to be
-        // pinned to the LIVE domain (e.g. first install, or after a role
-        // change) stays on LIVE until they fully kill and reopen the app.
-        // Instead, if the current domain doesn't match the target env,
-        // redirect immediately by carrying the access token across origins —
-        // the same hand-off mechanism the OAuth deep-link callback uses.
-        // capacitor.config.json's allowNavigation explicitly permits this
-        // cross-origin navigation inside the WebView.
+        // Hand the access token to the native layer so MainActivity can mint a
+        // preview ticket itself on a cold start with no preview_session cookie
+        // (that mint is what keeps the owner off the live path entirely).
+        try {
+          const _tok = localStorage.getItem('base44_access_token') || localStorage.getItem('token');
+          if (_tok) await Preferences.set({ key: 'rxdeliver_token', value: _tok });
+        } catch (_) {}
+
         const currentHost = window.location.hostname;
         if (currentHost === targetHost) return; // Already on the correct domain
-
-        // OWNER RULE (Nov 30 2026): "the app owner should always load to
-        // preview." A sign-in on a fresh install (or after a role change) boots
-        // LIVE because no env preference was saved yet, and a leftover
-        // preview-blocked flag from an earlier failed launch kept it there until
-        // a full close. So on an owner sign-in, clear that flag and retry the
-        // preview hop ONCE per app session: the mint decides the outcome (it
-        // hops on success, re-sets the flag and stays on live when preview is
-        // really down), and the once-per-session guard makes a loop impossible.
-        if (_previewBlocked && env === 'preview') {
-          const _retryKey = 'rxdeliver_preview_retry_once';
-          if (sessionStorage.getItem(_retryKey) !== '1') {
-            sessionStorage.setItem(_retryKey, '1');
-            _previewBlocked = false;
-            await Preferences.set({ key: 'rxdeliver_preview_blocked', value: 'false' }).catch(() => {});
-            console.log('📱 [Capacitor] Owner sign-in — cleared the preview block, retrying the preview hop once this session');
-          }
-        }
-
-        if (env === 'preview' && _previewBlocked) {
-          console.warn('📱 [Capacitor] Preview sandbox unreachable at boot — staying on LIVE (no hop, no loop)');
-          return;
-        }
 
         // Avoid redirect loops — only attempt once per env value per app session
         const redirectFlagKey = 'rxdeliver_env_redirect_done';
@@ -193,9 +158,17 @@ export const UserProvider = ({ children, initialUser = null }) => {
             window.location.replace(hopUrl);
             return;
           } catch (mintErr) {
-            console.warn('[Capacitor] Preview mint failed — staying on LIVE:', mintErr?.message);
-            await Preferences.set({ key: 'rxdeliver_preview_blocked', value: 'true' }).catch(() => {});
-            await Preferences.set({ key: 'rxdeliver_env', value: 'live' }).catch(() => {});
+            // OWNER RULE (Nov 30 2026): the owner never lands on live, so a failed
+            // mint retries instead of falling back. rxdeliver_env stays 'preview'
+            // so the next cold start boots the preview host too.
+            console.warn('[Capacitor] Preview mint failed — will retry (never falling back to live):', mintErr?.message);
+            await Preferences.set({ key: 'rxdeliver_env', value: 'preview' }).catch(() => {});
+            let tries = Number(sessionStorage.getItem('rxdeliver_mint_tries') || '0');
+            if (tries < 6) {
+              sessionStorage.setItem('rxdeliver_mint_tries', String(tries + 1));
+              sessionStorage.removeItem('rxdeliver_env_redirect_done');
+              setTimeout(() => { window.location.reload(); }, 8000);
+            }
             return;
           }
         }

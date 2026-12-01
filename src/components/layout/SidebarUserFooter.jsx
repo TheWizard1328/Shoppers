@@ -636,11 +636,22 @@ export default function SidebarUserFooter({
             <div className="flex-1 min-w-0">
               <p className="font-semibold text-sm truncate flex items-center gap-1 text-body">
                 {getDriverDisplayName(currentUser)}
-                {isAppOwner(currentUser) && (
-                  <span className="text-[10px] font-semibold px-1 py-0 rounded-full bg-slate-200 text-slate-600 flex-shrink-0" title="Current build environment">
-                    {getEnvironmentLabel()}
-                  </span>
-                )}
+                {isAppOwner(currentUser) && (() => {
+                  // OWNER REQUEST (Nov 30 2026): tell the two paths apart at a
+                  // glance — GREEN for the live path, BLUE for the preview path.
+                  // Solid fills with white bold text so the label stays readable
+                  // on both the light and dark panel.
+                  const _lbl = getEnvironmentLabel();
+                  const _live = _lbl === '(Live)';
+                  const _prev = _lbl === '(Prev)';
+                  return (
+                    <span
+                      className={`text-[10px] font-bold px-1.5 py-0 rounded-full flex-shrink-0 text-white ${_live ? 'bg-emerald-600' : _prev ? 'bg-blue-600' : 'bg-slate-600'}`}
+                      title={_live ? 'Live path — published production build' : _prev ? 'Preview path — test build, not published' : 'Editor build'}>
+                      {_live ? 'live' : _prev ? 'prev' : 'prod'}
+                    </span>
+                  );
+                })()}
                 {currentUser?.__testModeActive && (
                   <span className="text-[10px] font-bold px-1.5 py-0 rounded-full bg-red-600 text-white flex-shrink-0" title="Acting as dispatcher — tap avatar to exit">
                     TEST
