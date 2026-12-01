@@ -597,10 +597,17 @@ export default function PolylineViewer({ users = [] }) {
         setDeliveries(dels || []);
         setBreadcrumbs(crumbs || []);
       } else {
+        // ONE DAY AT A TIME (owner directive Dec 1 2026): the viewer opens on the
+        // current date (or the last chosen one), so it only ever needs that day's
+        // rows. Read the selected date range through the delivery_date index and
+        // pull the next day when the dates change - never the whole store, never a
+        // 12-month sweep held in memory. With no filter set, fall back to today.
         const { offlineDB } = await import('../utils/offlineDatabase');
+        const from = dateFrom || dateTo || localToday();
+        const to = dateTo || dateFrom || from;
         const [dels, crumbs] = await Promise.all([
-          offlineDB.getDeliveriesChunkedByMonth(12),
-          offlineDB.getAll(offlineDB.STORES.DELIVERY_BREADCRUMBS).catch(() => []),
+          offlineDB.getDeliveriesByDateRange(from, to),
+          offlineDB.getRecordsInIndexRange(offlineDB.STORES.DELIVERY_BREADCRUMBS, 'delivery_date', from, to).catch(() => []),
         ]);
         setDeliveries(dels || []);
         setBreadcrumbs(crumbs || []);
