@@ -1626,6 +1626,32 @@ Deno.serve(async (req) => {
       console.warn(`[rxServerRouteOptimizer] floor chronology guard skipped: ${chronErr?.message || chronErr}`);
     }
 
+    // ── 4a3. RE-ASSERT THE PICKUP RULES AFTER THE FLOOR GUARD (owner report
+    // Dec 1 2026): "there's a few pending stops for the Hamptons pickup that are
+    // before the pickup". The 4a2 floor guard sorts the whole route by window
+    // start floor and knows nothing about pickups, so a pending Hamptons stop
+    // floored at 12:00 (s5B) and one at 13:30 (Xaw) jumped AHEAD of the Hamptons
+    // pickup floored at 13:45 - positions 2 and 6 with the pickup at 8. That is
+    // the backtracking order the owner sees on the server engine. The two shared
+    // pickup constraints run again here, after every reordering pass, so nothing
+    // can leave a pending stop in front of the pickup that hands it the meds.
+    try {
+      orderedStops = sharedEnforcePickupBeforePending(orderedStops, {});
+      orderedStops = sharedEnforceIspBeforeIsd(orderedStops, {});
+      orderedStops = sharedEnforceInHandBeforePickup(orderedStops, {
+        idOf: (st: any) => st?.id,
+        patientOf: (st: any) => st?.patientId,
+        puidOf: (st: any) => st?.puid,
+        statusOf: (st: any) => st?.status,
+        isPickupOf: (st: any) => !!st?.isPickup,
+        pickupKeyOf: (st: any) => st?.stopId,
+        startOf: (st: any) => st?.deliveryTimeStart,
+      });
+      console.warn('[rxServerRouteOptimizer] pickup constraints re-asserted after the floor chronology guard');
+    } catch (reAssertErr: any) {
+      console.warn(`[rxServerRouteOptimizer] pickup re-assert skipped: ${reAssertErr?.message || reAssertErr}`);
+    }
+
     // ── 4b. HARD RE-ASSERT THE PINNED NEXT STOP ──────────────────────────────
     // OWNER REPORT (Nov 30 2026): "the optimizer is trying to put the pending
     // stops all ahead of the rest, totally ignoring the isNextDelivery stop I am

@@ -1471,7 +1471,11 @@ let _inheritedWindowCount = 0;
       const _sigWin = _rescued.map((st) => `${String(st?.delivery?.stop_id || st?.delivery?.id || '').slice(-4)}:${st?.windowStart || '-'}/${st?.windowEnd || '-'}`).join(' ');
       console.warn(`[SeqParity] client depart=${buildLocalIso(deliveryDate, currentLocalTime || formatMinutesToTime(currentMinutes))} pref=${getPolylineRoutePrefs()?.routePreference || 'fastest'} traffic=${getPolylineRoutePrefs()?.trafficAware === true ? 'on' : 'off'} sway=${windowSway} now=${currentMinutes} n=${_rescued.length} origin=${origin?.lat?.toFixed(5)},${origin?.lng?.toFixed(5)} order=${_sigOrder}`);
       console.warn(`[SeqParity] client windows ${_sigWin}`);
-    } catch (_) {}
+    } catch (_sigErr) {
+      // A swallowed error here is why the client signature was missing from the
+      // Dec 1 double run and only the server side could be diffed. Never silent.
+      console.warn(`[SeqParity] client signature failed: ${_sigErr?.message || _sigErr}`);
+    }
     return { orderedStops: _rescued, legs: _filled.legs };
   };
 
