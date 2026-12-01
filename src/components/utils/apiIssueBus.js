@@ -42,6 +42,14 @@ export const publishApiIssue = (error) => {
     // Auth refresh noise & aborted requests are not actionable
     if (error?.code === 'ERR_CANCELED') return;
     const target = describeTarget(cfg.url, cfg.method);
+    // BACKGROUND-ONLY POLLS never raise the balloon (owner report Nov 30 2026
+    // 19:38): getRepoPushCount answered "github 403" (the anonymous GitHub API
+    // quota, shared by the whole serverless egress) and the owner's phone showed
+    // an ERROR box for a cosmetic (+N) badge. The function now returns its last
+    // good count instead of an error, and its failures stay off the balloon
+    // whatever happens: a stale (+N) is never worth an on-screen error.
+    const SILENT_BACKGROUND_FNS = new Set(['getRepoPushCount', 'getPublishedBuildInfo']);
+    if (target.type === 'function' && SILENT_BACKGROUND_FNS.has(target.name)) return;
     const kind = isRate ? 'rate_limit' : 'error';
     const key = `${kind}:${target.type}:${target.name}:${target.method}`;
     const now = Date.now();
