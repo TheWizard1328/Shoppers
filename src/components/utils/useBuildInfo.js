@@ -140,135 +140,160 @@ async function fetchGithubCached(url, etag, { minRemaining = 5 } = {}) {
   }
 }
 
+// ── ONE SHARED POLLER (owner approval Dec 1 2026) ──────────────────────────
+// "Yes go ahead and merge them." useLatestApkBuildInfo is called by Layout,
+// AppSidebar, GlobalOverlays -> DomainMigrationNotice, and Settings. Each call
+// used to start its OWN 5-minute interval, so one device made up to 3-4
+// identical GitHub round trips per tick (~72 calls/hour) against GitHub's
+// 60/hour PER IP budget shared by every pharmacy device. There is now ONE
+// module timer, ONE in-flight request and ONE subscriber set: every hook
+// instance reads the same value and re-renders when it changes.
+const _shared = { buildInfo: null, timer: null, inflight: null, subscribers: new Set() };
+
+function emitSharedBuildInfo(next) {
+  if (!next) return;
+  const prev = _shared.buildInfo;
+  _shared.buildInfo = next;
+  // Same values → keep the newest metadata but skip the re-render.
+  if (prev && prev.buildNumber === next.buildNumber && prev.releaseVersion === next.releaseVersion && prev.dateStr === next.dateStr) return;
+  _shared.subscribers.forEach((fn) => { try { fn(next); } catch {} });
+}
+
+async function sharedFetchBuildInfo() {
+  // One request per tick no matter how many components asked for it.
+  if (_shared.inflight) return _shared.inflight;
+  _shared.inflight = (async () => {
+    try {
+    const cached = loadCachedBuildInfo();
+
+    // OWN ORIGIN + GITHUB, NEWEST WINS (owner report Nov 30 2026 19:34):
+    // "even after several refreshes I'm still only seeing 2.33 in the APK
+    // download page" while 2.34.0 b396 had already been released twice.
+    //
+    // ROOT CAUSE: this read the deployment's own apk-release.json and RETURNED
+    // on it. That file is only as fresh as the last PUBLISH of the deployment
+    // the device is running, and a device stuck on the LIVE domain reads live's
+    // frozen copy (b395 / v2.33.0) however many times it refreshes. The repo
+    // file and the GitHub release were both newer.
+    //
+    // Both sources are now read together and the HIGHER build number wins, so
+    // the download page and the update badge always name the newest APK that
+    // can actually be downloaded, whichever deployment this device runs on.
+    const pollGithub = shouldPollGithubForApk();
+    const [own, releaseRes] = await Promise.all([
+      fetchOwnApkRelease(),
+      pollGithub
+        ? fetchGithubCached('https://api.github.com/repos/TheWizard1328/Shoppers/releases/tags/apk-latest', cached?.etagRelease)
+        : Promise.resolve(null),
+    ]);
+
+    const releaseData = releaseRes?.notModified ? null : releaseRes?.json || null;
+    let ghInfo = null;
+    if (releaseData) {
+      const rawDate = releaseData.published_at || releaseData.created_at || null;
+      const asset = (releaseData.assets || []).find((a) => a.name && a.name.endsWith('.apk'));
+      const m = /v(\d+\.\d+\.\d+)/.exec(asset?.name || '');
+      ghInfo = {
+        dateStr: rawDate
+          ? new Date(rawDate).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+          : (cached?.dateStr || ''),
+        buildNumber: Number(releaseData.id ? (/b(\d+)\.apk/.exec(asset?.name || '') || [])[1] : 0) || cached?.buildNumber || null,
+        apkUrl: asset?.browser_download_url || null,
+        releaseVersion: m ? m[1] : null,
+        publishedAt: rawDate,
+        etagRelease: releaseRes.etag || cached?.etagRelease || null,
+      };
+    }
+
+    let ownInfo = null;
+    if (own) {
+      const rawDate = own.publishedAt || null;
+      ownInfo = {
+        dateStr: rawDate
+          ? new Date(rawDate).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+          : (cached?.dateStr || ''),
+        buildNumber: Number(own.buildNumber),
+        successCount: Number.isFinite(Number(own.successCount)) ? Number(own.successCount) : (cached?.successCount ?? null),
+        apkUrl: own.apkUrl || cached?.apkUrl || null,
+        releaseVersion: own.releaseVersion || cached?.releaseVersion || null,
+        publishedAt: rawDate || cached?.publishedAt || null,
+        etagRelease: cached?.etagRelease || null,
+        etagRuns: cached?.etagRuns || null,
+      };
+    }
+
+    const pickNewest = () => {
+      if (ownInfo && ghInfo) {
+        const o = Number(ownInfo.buildNumber) || 0;
+        const g = Number(ghInfo.buildNumber) || 0;
+        if (g > o) return { ...ghInfo, successCount: ownInfo.successCount ?? cached?.successCount ?? null };
+        return ownInfo;
+      }
+      return ownInfo || ghInfo;
+    };
+    const newest = pickNewest();
+    if (newest) {
+      saveCachedBuildInfo({ ...newest, successCount: newest.successCount ?? cached?.successCount ?? null });
+      emitSharedBuildInfo({ ...newest, successCount: newest.successCount ?? cached?.successCount ?? null });
+      // A GitHub-resolved release still needs the successful-run count for the
+      // APK digit fallback; the own-origin file already carries it.
+      if (pollGithub && (newest === ghInfo || newest.buildNumber === ghInfo?.buildNumber)) {
+        const runsRes = await fetchGithubCached('https://api.github.com/repos/TheWizard1328/Shoppers/actions/workflows/build-apk.yml/runs?status=success&per_page=1', cached?.etagRuns);
+        const runsData = runsRes?.notModified ? null : runsRes?.json || null;
+        if (runsData) {
+          const successCount = Number.isFinite(Number(runsData.total_count)) ? Number(runsData.total_count) : null;
+          const runNum = runsData.workflow_runs?.[0]?.run_number || null;
+          const merged = { ...newest, successCount: successCount ?? newest.successCount, buildNumber: Math.max(Number(newest.buildNumber) || 0, Number(runNum) || 0) || newest.buildNumber, etagRuns: runsRes.etag || null };
+          saveCachedBuildInfo(merged);
+          emitSharedBuildInfo(merged);
+        }
+      }
+      return;
+    }
+
+
+    // 304 (not modified) → keep the cached value for that endpoint; 200 →
+    // take the fresh value. null (rate-limited/error) → also keep cached.
+    // Both sources were empty (rate-limited / network error): keep the cached
+    // state — the cached build number is still valid for badge comparison.
+    } finally {
+      _shared.inflight = null;
+    }
+  })();
+  return _shared.inflight;
+}
+
+function startSharedPolling() {
+  if (_shared.timer) return;
+  // Play Store builds still skip it — Google Play manages updates there.
+  if (isPlayStoreBuild()) return;
+  sharedFetchBuildInfo();
+  _shared.timer = setInterval(() => { sharedFetchBuildInfo(); }, POLL_INTERVAL);
+}
+
+function stopSharedPolling() {
+  if (_shared.timer) {
+    clearInterval(_shared.timer);
+    _shared.timer = null;
+  }
+}
+
 export function useLatestApkBuildInfo() {
   // Initialize from cache so the badge shows immediately on mount (before the
   // network fetch completes). This fixes the "badge never appears" issue when
   // GitHub API is rate-limited.
-  const [buildInfo, setBuildInfo] = useState(() => loadCachedBuildInfo());
+  const [buildInfo, setBuildInfo] = useState(() => _shared.buildInfo || loadCachedBuildInfo());
 
   useEffect(() => {
-    let cancelled = false;
-    let timer = null;
-
-    // Poll GitHub for the latest successful APK build so the sidebar version
-    // badge stays accurate everywhere: native sideloaded Android AND web/PWA
-    // (browser + installed PWA). Web has no "installed version" of its own
-    // (useInstalledAppVersion only resolves via Capacitor's App.getInfo()),
-    // so without this fetch the sidebar falls back to the stale, manually-set
-    // AppSettings.appVersion field — which is how web/PWA ended up stuck on
-    // "v1.0.3" while the APK correctly showed the live "v1.0.329" build number.
-    // Safe to run on every platform: fetchGithubCached uses ETag conditional
-    // requests (304 responses are FREE against GitHub's rate limit) plus a
-    // 1-hour localStorage cache, so multiple devices/tabs behind the same
-    // pharmacy WiFi IP still only cost one real API call per cache window.
-    // Play Store builds still skip it — Google Play manages updates there.
-    if (isPlayStoreBuild()) return;
-
-    const fetchData = async () => {
-      const cached = loadCachedBuildInfo();
-
-      // OWN ORIGIN + GITHUB, NEWEST WINS (owner report Nov 30 2026 19:34):
-      // "even after several refreshes I'm still only seeing 2.33 in the APK
-      // download page" while 2.34.0 b396 had already been released twice.
-      //
-      // ROOT CAUSE: this read the deployment's own apk-release.json and RETURNED
-      // on it. That file is only as fresh as the last PUBLISH of the deployment
-      // the device is running, and a device stuck on the LIVE domain reads live's
-      // frozen copy (b395 / v2.33.0) however many times it refreshes. The repo
-      // file and the GitHub release were both newer.
-      //
-      // Both sources are now read together and the HIGHER build number wins, so
-      // the download page and the update badge always name the newest APK that
-      // can actually be downloaded, whichever deployment this device runs on.
-      const pollGithub = shouldPollGithubForApk();
-      const [own, releaseRes] = await Promise.all([
-        fetchOwnApkRelease(),
-        pollGithub
-          ? fetchGithubCached('https://api.github.com/repos/TheWizard1328/Shoppers/releases/tags/apk-latest', cached?.etagRelease)
-          : Promise.resolve(null),
-      ]);
-      if (cancelled) return;
-
-      const releaseData = releaseRes?.notModified ? null : releaseRes?.json || null;
-      let ghInfo = null;
-      if (releaseData) {
-        const rawDate = releaseData.published_at || releaseData.created_at || null;
-        const asset = (releaseData.assets || []).find((a) => a.name && a.name.endsWith('.apk'));
-        const m = /v(\d+\.\d+\.\d+)/.exec(asset?.name || '');
-        ghInfo = {
-          dateStr: rawDate
-            ? new Date(rawDate).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })
-            : (cached?.dateStr || ''),
-          buildNumber: Number(releaseData.id ? (/b(\d+)\.apk/.exec(asset?.name || '') || [])[1] : 0) || cached?.buildNumber || null,
-          apkUrl: asset?.browser_download_url || null,
-          releaseVersion: m ? m[1] : null,
-          publishedAt: rawDate,
-          etagRelease: releaseRes.etag || cached?.etagRelease || null,
-        };
-      }
-
-      let ownInfo = null;
-      if (own) {
-        const rawDate = own.publishedAt || null;
-        ownInfo = {
-          dateStr: rawDate
-            ? new Date(rawDate).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })
-            : (cached?.dateStr || ''),
-          buildNumber: Number(own.buildNumber),
-          successCount: Number.isFinite(Number(own.successCount)) ? Number(own.successCount) : (cached?.successCount ?? null),
-          apkUrl: own.apkUrl || cached?.apkUrl || null,
-          releaseVersion: own.releaseVersion || cached?.releaseVersion || null,
-          publishedAt: rawDate || cached?.publishedAt || null,
-          etagRelease: cached?.etagRelease || null,
-          etagRuns: cached?.etagRuns || null,
-        };
-      }
-
-      const pickNewest = () => {
-        if (ownInfo && ghInfo) {
-          const o = Number(ownInfo.buildNumber) || 0;
-          const g = Number(ghInfo.buildNumber) || 0;
-          if (g > o) return { ...ghInfo, successCount: ownInfo.successCount ?? cached?.successCount ?? null };
-          return ownInfo;
-        }
-        return ownInfo || ghInfo;
-      };
-      const newest = pickNewest();
-      if (newest) {
-        saveCachedBuildInfo({ ...newest, successCount: newest.successCount ?? cached?.successCount ?? null });
-        setBuildInfo((prev) => {
-          if (prev && prev.buildNumber === newest.buildNumber && prev.releaseVersion === newest.releaseVersion && prev.dateStr === newest.dateStr) return prev;
-          return { ...newest, successCount: newest.successCount ?? cached?.successCount ?? null };
-        });
-        // A GitHub-resolved release still needs the successful-run count for the
-        // APK digit fallback; the own-origin file already carries it.
-        if (pollGithub && (newest === ghInfo || newest.buildNumber === ghInfo?.buildNumber)) {
-          const runsRes = await fetchGithubCached('https://api.github.com/repos/TheWizard1328/Shoppers/actions/workflows/build-apk.yml/runs?status=success&per_page=1', cached?.etagRuns);
-          const runsData = runsRes?.notModified ? null : runsRes?.json || null;
-          if (runsData && !cancelled) {
-            const successCount = Number.isFinite(Number(runsData.total_count)) ? Number(runsData.total_count) : null;
-            const runNum = runsData.workflow_runs?.[0]?.run_number || null;
-            const merged = { ...newest, successCount: successCount ?? newest.successCount, buildNumber: Math.max(Number(newest.buildNumber) || 0, Number(runNum) || 0) || newest.buildNumber, etagRuns: runsRes.etag || null };
-            saveCachedBuildInfo(merged);
-            setBuildInfo((prev) => (prev && prev.buildNumber === merged.buildNumber && prev.releaseVersion === merged.releaseVersion ? prev : merged));
-          }
-        }
-        return;
-      }
-
-
-      // 304 (not modified) → keep the cached value for that endpoint; 200 →
-      // take the fresh value. null (rate-limited/error) → also keep cached.
-      // Both sources were empty (rate-limited / network error): keep the cached
-      // state — the cached build number is still valid for badge comparison.
-    };
-
-    fetchData();
-    timer = setInterval(fetchData, POLL_INTERVAL);
-
+    const sub = (next) => setBuildInfo(next || null);
+    _shared.subscribers.add(sub);
+    // Another mount may have finished a fetch between render and subscribe.
+    if (_shared.buildInfo) setBuildInfo(_shared.buildInfo);
+    startSharedPolling();
     return () => {
-      cancelled = true;
-      if (timer) clearInterval(timer);
+      _shared.subscribers.delete(sub);
+      // Keep the shared poller alive only while something is still listening.
+      if (_shared.subscribers.size === 0) stopSharedPolling();
     };
   }, []);
 
