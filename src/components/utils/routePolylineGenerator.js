@@ -19,7 +19,7 @@ import { isPolylineEligibleStop as sharedIsPolylineEligible, hasPendingCyclingLo
 import { haversineKm } from './geoUtils';
 import { getMultiStopRouteGoogle } from '@/components/utils/clientRouteGoogle';
 import { getPolylineRoutePrefs } from '@/components/utils/polylineRoutePrefs';
-import { getWinterModeSettings, winterAdjustedTravelMode } from '@/components/utils/winterModeSettings';
+import { winterAdjustedTravelMode } from '@/components/utils/winterModeSettings';
 import { getCyclingMarkerDisplayInfo } from '@/components/utils/deliveryTypeUtils';
 
 /**
@@ -483,16 +483,10 @@ export async function generateRoutePolylines({
   const polylineByDeliveryId = new Map();
   if (!hereApiKey) return polylineByDeliveryId;
 
-  // Winter Mode: pad fresh leg durations by the admin-configured factor.
-  // Applied ONLY to freshly-computed durations (HERE/Google/crow-flies) —
-  // never to stored values, so repeated regenerations never compound the pad.
-  // Cycling-mode legs are untouched (winter mode does not alter cycling logic).
-  const winter = await getWinterModeSettings().catch(() => null);
-  const _winterPad = (minutes, mode) => {
-    if (!winter?.enabled || !minutes || Number(minutes) <= 0) return minutes ? Number(minutes) : null;
-    if (mode === 'cycling') return Number(minutes);
-    return Math.ceil(Number(minutes) * winter.eta_factor);
-  };
+  // WINTER MODE (owner rule Dec 1 2026): a generated leg stores its RAW
+  // provider duration. The winter pad is applied once, by the shared ETA ladder,
+  // to the CURRENT leg only — pre-padding every stored leg here multiplied the
+  // whole route by the factor because the ladder chains from stop to stop.
 
   // ── CYCLING LOOP PASSES (owner spec Nov 13 2026) ──────────────────────────
   // The loop is drawn as exactly two passes, decided from the MARKERS' positions
@@ -1166,7 +1160,7 @@ export async function generateRoutePolylines({
         } catch (_snapErr) { /* geometry left as the provider returned it */ }
       }
 
-      const _winterDurationMinutes = _winterPad(metricDuration, group.mode);
+      const _winterDurationMinutes = metricDuration;
       polylineByDeliveryId.set(stop.delivery.id, {
         encodedPolyline: encoded,
         estimatedDistanceKm: metricDistance,
@@ -1253,7 +1247,7 @@ export async function generateRoutePolylines({
               ? Number(_curSection.estimated_distance_km)
               : (Number.isFinite(Number(_prevCur.estimatedDistanceKm)) ? Number(_prevCur.estimatedDistanceKm) : Number(_directKm.toFixed(3))),
             estimatedDurationMinutes: Number.isFinite(Number(_curSection?.estimated_duration_minutes))
-              ? _winterPad(Number(_curSection.estimated_duration_minutes), resolveMode(_curStop.delivery))
+              ? Number(_curSection.estimated_duration_minutes)
               : _prevCur.estimatedDurationMinutes,
             transportMode: resolveMode(_curStop.delivery),
           });

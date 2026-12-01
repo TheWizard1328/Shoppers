@@ -2685,7 +2685,10 @@ let _inheritedWindowCount = 0;
           segmentPolyline: seg,
           nearPreviousStop: hasPrev && km < 0.05,
           legMode: String(d.transport_mode || effectiveTravelMode || 'driving'),
-          winterPadFactor: _winterPad,
+          // OWNER RULE (Dec 1 2026): winter padding belongs to the CURRENT leg
+          // only. Every later stop inherits the shift through the ladder, so
+          // padding them again multiplied the whole route by the factor.
+          winterPadFactor: null,
           crowFliesKmValue: km,
         });
       },

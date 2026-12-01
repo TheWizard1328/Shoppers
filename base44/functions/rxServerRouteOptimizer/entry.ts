@@ -1770,7 +1770,9 @@ Deno.serve(async (req) => {
             { lat: Number(stop.lat), lng: Number(stop.lng) },
           ),
           mode: String(stop.transportMode || 'driving'),
-          winterPadFactor: winterPadFactor,
+          // OWNER RULE (Dec 1 2026): winter padding belongs to the CURRENT leg
+          // only — every later stop inherits the shift through the ladder.
+          winterPadFactor: null,
           crowFliesKmValue: Number.isFinite(km) ? km : null,
         });
       },

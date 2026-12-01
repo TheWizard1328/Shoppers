@@ -1214,7 +1214,8 @@ export function resolveTransferStart({ point, origin, skeleton, options }) {
 // ONE RULE NOW. Order of preference for a leg's travel minutes:
 //   1. the fresh provider section duration for that stop (ceil),
 //   2. same-address predecessor (within SAME_ADDRESS_KM) -> 2 minutes,
-//   3. the fresh sequenced leg duration (ceil) with the winter pad applied,
+//   3. the fresh sequenced leg duration (ceil), winter-padded only on the
+//      CURRENT leg (see WINTER_CURRENT_LEG_BUFFER_MINUTES below),
 //   4. crow-flies at the mode speed (ceil, minimum 2 minutes),
 //   5. LEG_FALLBACK_MINUTES.
 // A stored estimated_duration_minutes is NEVER used: it describes the stop's
@@ -1235,6 +1236,28 @@ export function legSpeedKmh(mode) {
   return MODE_SPEED_KMH[String(mode || 'driving').toLowerCase()] ?? MODE_SPEED_KMH.driving;
 }
 
+// ── WINTER MODE: the pad belongs to the CURRENT LEG ONLY ────────────────────
+// OWNER RULE (Dec 1 2026): "the winter mode extra padding should only affect the
+// current active next stop's ETA as this technically affects every stop after it
+// as well by the same amount. by padding every stop it is inflating the entire
+// route way too much ... so it would be the current leg's ETA + (5 min * winter
+// buffer%) or (ETA minutes from driver's GPS to patient + 5 min) * winter
+// buffer%. I am thinking the second may be better."
+// The second formula is implemented. Every downstream stop already inherits the
+// shift because the ladder chains from the previous stop's ETA, so padding them
+// again multiplied the whole route by the factor instead of moving it once.
+// Callers MUST pass winterPadFactor for the current (first) leg only.
+export const WINTER_CURRENT_LEG_BUFFER_MINUTES = 5;
+
+export function winterPaddedCurrentLegMinutes(minutes, winterPadFactor, mode = 'driving') {
+  const m = Number(minutes);
+  if (!Number.isFinite(m) || m <= 0) return minutes;
+  const pad = Number(winterPadFactor);
+  if (!Number.isFinite(pad) || pad <= 0) return m;
+  if (isCyclingTravelMode(mode)) return m; // winter mode never alters cycling legs
+  return Math.ceil((m + WINTER_CURRENT_LEG_BUFFER_MINUTES) * pad);
+}
+
 export function legTravelMinutesFrom({
   freshMinutes = null,
   freshLegSeconds = null,
@@ -1244,18 +1267,18 @@ export function legTravelMinutesFrom({
   crowFliesKmValue = null,
 } = {}) {
   const fresh = Number(freshMinutes);
-  if (Number.isFinite(fresh) && fresh > 0) return Math.ceil(fresh);
+  if (Number.isFinite(fresh) && fresh > 0) {
+    return winterPaddedCurrentLegMinutes(Math.ceil(fresh), winterPadFactor, mode);
+  }
   if (nearPreviousStop) return SAME_ADDRESS_TRAVEL_MINUTES;
   const secs = Number(freshLegSeconds);
   if (Number.isFinite(secs) && secs > 0) {
-    let minutes = Math.ceil(secs / 60);
-    const pad = Number(winterPadFactor);
-    if (Number.isFinite(pad) && pad > 0 && !isCyclingTravelMode(mode)) minutes = Math.ceil(minutes * pad);
-    return minutes;
+    return winterPaddedCurrentLegMinutes(Math.ceil(secs / 60), winterPadFactor, mode);
   }
   const km = Number(crowFliesKmValue);
   if (Number.isFinite(km) && km >= 0) {
-    return Math.max(2, Math.ceil((km / legSpeedKmh(mode)) * 60));
+    const base = Math.max(2, Math.ceil((km / legSpeedKmh(mode)) * 60));
+    return winterPaddedCurrentLegMinutes(base, winterPadFactor, mode);
   }
   return LEG_FALLBACK_MINUTES;
 }

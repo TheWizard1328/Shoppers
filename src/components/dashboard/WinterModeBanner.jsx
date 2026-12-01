@@ -72,7 +72,7 @@ function WinterModeBanner() {
       <span className="flex-1 leading-snug">
         <span className="font-bold uppercase tracking-wide text-sky-900 dark:text-sky-200">Winter mode active</span>
         <span className="block text-[12px] font-medium text-slate-700 dark:text-slate-200">
-          ETAs padded {padPct}% &amp; arrival radius {winter.arrival_radius_m}m for GPS drift
+          Next-stop ETA padded {padPct}% &amp; arrival radius {winter.arrival_radius_m}m for GPS drift
         </span>
       </span>
       <button
