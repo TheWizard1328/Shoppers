@@ -344,6 +344,13 @@ async function handleBriefing(base44, params = {}) {
   const coldThresholdMinC = Number.isFinite(Number(_winterRaw.cold_threshold_min_c))
     ? Number(_winterRaw.cold_threshold_min_c)
     : Number.isFinite(Number(_winterRaw.cold_threshold_c)) ? Number(_winterRaw.cold_threshold_c) : -15;
+  // OWNER RULE Dec 1 2026: the briefing is the winter-mode thermostat. Winter mode
+  // turns itself ON when the day's forecast low is at or below the "Enable" setting
+  // (currently -15) and OFF once the temperature is at or above the "Disable" setting
+  // (currently -5). Both numbers come from winter_mode, never hardcoded, and the band
+  // between them is a hysteresis hold: whatever state it is in stays put.
+  const coldThresholdMaxC = Number.isFinite(Number(_winterRaw.cold_threshold_max_c))
+    ? Number(_winterRaw.cold_threshold_max_c) : -5;
   const overrideMap = new Map();
   for (const o of (overrides?.data || overrides || [])) {
     const rec = unwrapEntityRecord(o) || o;
@@ -568,6 +575,60 @@ async function handleBriefing(base44, params = {}) {
     }
   }
 
+  // 7. WINTER MODE AUTO TOGGLE (owner rule Dec 1 2026)
+  // The morning briefing is the thermostat: day low at/below the Enable setting
+  // turns winter mode ON; the live temperature at/above the Disable setting turns
+  // it OFF; anything in between leaves the current state alone (hysteresis, so a
+  // -8 afternoon does not flap the mode back and forth). Thresholds are read from
+  // winter_mode every run, so changing them in Admin Utilities changes the rule.
+  const winterAuto = {
+    thresholds: { enable_at_or_below_c: coldThresholdMinC, disable_at_or_above_c: coldThresholdMaxC },
+    day_low_c: null, current_c: null, city: null,
+    enabled_before: _winterRaw?.enabled === true,
+    enabled_after: _winterRaw?.enabled === true,
+    changed: false, reason: null, error: null,
+  };
+  if (!dryRun) {
+    try {
+      const _row = appSettingsRows?.[0] || null;
+      const _withWeather = (briefings || []).filter((b) => b?.weather && Number.isFinite(Number(b.weather.low)));
+      if (_row?.id && _withWeather.length > 0) {
+        // Day low across every city the briefing covers — the coldest place any
+        // driver will work today is what justifies winter mode.
+        const dayLow = Math.min(..._withWeather.map((b) => Number(b.weather.low)));
+        // Live temperature from the app's primary city (cities[0]) when it has a
+        // briefing, else the first driver's city: one reading decides the exit.
+        const _primary = _withWeather.find((b) => b.city_id && b.city_id === cities?.[0]?.id) || _withWeather[0];
+        const currentC = Number.isFinite(Number(_primary?.weather?.temp)) ? Number(_primary.weather.temp) : null;
+        winterAuto.day_low_c = dayLow;
+        winterAuto.current_c = currentC;
+        winterAuto.city = _primary?.city || null;
+        let next = null;
+        if (dayLow <= coldThresholdMinC) {
+          next = true;
+          winterAuto.reason = `day low ${dayLow}C at or below ${coldThresholdMinC}C`;
+        } else if (currentC !== null && currentC >= coldThresholdMaxC) {
+          next = false;
+          winterAuto.reason = `current ${currentC}C at or above ${coldThresholdMaxC}C`;
+        } else {
+          winterAuto.reason = `holding ${_winterRaw?.enabled === true ? 'on' : 'off'} (low ${dayLow}C, now ${currentC}C)`;
+        }
+        if (next !== null && next !== (_winterRaw?.enabled === true)) {
+          const nextWinter = { ...(_winterRaw || {}), enabled: next, auto_toggled_at: new Date().toISOString(), auto_reason: winterAuto.reason };
+          await base44.asServiceRole.entities.AppSettings.update(_row.id, {
+            setting_value: { ...(_row.setting_value || {}), winter_mode: nextWinter },
+          });
+          winterAuto.enabled_after = next;
+          winterAuto.changed = true;
+          console.log('[weather-briefing] winter mode auto-toggled to', next, '-', winterAuto.reason);
+        }
+      }
+    } catch (err) {
+      winterAuto.error = err?.message || String(err);
+      console.log('[weather-briefing] winter mode auto-toggle failed:', winterAuto.error);
+    }
+  }
+
   return {
     success: true,
     dry_run: dryRun,
@@ -578,6 +639,7 @@ async function handleBriefing(base44, params = {}) {
     drivers: briefings,
     pushes,
     dashboard_weather_seeding: weatherSettings,
+    winter_mode_auto: winterAuto,
     duration_ms: Date.now() - startedAt,
   };
 }
