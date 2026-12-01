@@ -296,7 +296,7 @@ class CityFilteredRealtimeSync {
 
               const allSelectedDateDeliveries = selectedDate
                 ? await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDate)
-                : await offlineDB.getAll(offlineDB.STORES.DELIVERIES);
+                : await offlineDB.getRecentDeliveries(30);
 
              const scopedDeliveries = (allSelectedDateDeliveries || []).filter((delivery) => {
                if (!delivery) return false;

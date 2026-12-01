@@ -1382,6 +1382,31 @@ const getDeliveriesByDateRange = async (fromDate, toDate) => {
 };
 
 /**
+ * Deliveries from the last `days` days, read through the delivery_date index.
+ * OWNER DIRECTIVE (Dec 1 2026): "for the stores and dispatchers let's index it
+ * to the last 30 days for the reads instead of read all". Store dashboards and
+ * dispatcher views were getAll()-ing the WHOLE deliveries store, which keeps a
+ * full year of PHI, so a 6s read timed out on The-Tablet (10 timeouts) and the
+ * Londonderry Surface (5) during the 1-2 PM hour. Every caller below only ever
+ * needed the current route or the visible window, so it now walks the date index
+ * from today-30d forward: no full scan, no decrypting a year of rows.
+ * Falls back to the date range the store already knows how to read.
+ */
+const getRecentDeliveries = async (days = 30) => {
+  try {
+    const span = Math.max(1, Number(days) || 30);
+    const now = new Date();
+    const from = new Date(now.getTime() - span * 24 * 60 * 60 * 1000);
+    const key = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const rows = await getDeliveriesByDateRange(key(from), key(now));
+    return Array.isArray(rows) ? rows : [];
+  } catch (error) {
+    console.warn('[OfflineDB] getRecentDeliveries failed:', error?.message || error);
+    return [];
+  }
+};
+
+/**
  * Get all deliveries sorted by delivery_date in descending order (most recent first)
  */
 const getDeliveriesSortedByDate = async (limit = null) => {
@@ -2593,6 +2618,7 @@ export const offlineDB = {
   getByCompoundIndex,
   getRecordsInIndexRange,
   getDeliveriesByDateRange,
+  getRecentDeliveries,
   getDeliveriesSortedByDate,
   clearStore,
   replaceAllRecords,

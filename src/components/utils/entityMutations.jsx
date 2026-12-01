@@ -1121,7 +1121,9 @@ export const batchDeleteDeliveries = async (deliveryIds, options = {}) => {
     console.log(`🗑️ [EntityMutations] Batch deleting ${deliveryIds.length} deliveries...`);
     
     // STEP 1: Check which deliveries exist in IndexedDB and delete them
-    const offlineDeliveries = await offlineDB.getAll(offlineDB.STORES.DELIVERIES);
+    // Only the ids matter here, so read those keys instead of the whole store
+    // (owner directive Dec 1 2026: no read-all on store/dispatcher paths).
+    const offlineDeliveries = await offlineDB.getByIds(offlineDB.STORES.DELIVERIES, deliveryIds);
     const existingOfflineIds = new Set(offlineDeliveries.map(d => d.id));
     const idsToDeleteOffline = deliveryIds.filter(id => existingOfflineIds.has(id));
     

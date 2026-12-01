@@ -1983,7 +1983,7 @@ export default function DeliveryForm({
       // selected city, so the panel normally needs no query of its own. Only when the
       // pool still has nothing do we ask the server for pending posts from this date on.
       try {
-        const cached = await offlineDB.getAll(offlineDB.STORES.DELIVERIES);
+        const cached = await offlineDB.getRecentDeliveries(30);
         if (Array.isArray(cached) && cached.length) {
           const byId = new Map();
           [...cached, ...pool].forEach((row) => { if (row && (row.id || row.delivery_id)) byId.set(row.id || row.delivery_id, row); });

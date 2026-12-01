@@ -537,7 +537,11 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
           // the mirror is empty (fresh device).
           let allRouteDeliveries = [];
           try {
-            const rows = await offlineDB.getAll(offlineDB.STORES.DELIVERIES);
+            // 30-day indexed read (owner directive Dec 1 2026): the row we want
+            // is this driver's stop on optimizerDate, so read that date's bucket.
+            const rows = optimizerDate
+              ? await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, optimizerDate)
+              : await offlineDB.getRecentDeliveries(30);
             allRouteDeliveries = (rows || []).filter(
               (d) => d && d.driver_id === effectiveUser.id && d.delivery_date === optimizerDate
             );

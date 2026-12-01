@@ -112,7 +112,7 @@ export async function clearTerminalNextFlags({
   try {
     if (!driverId || !deliveryDate) return cleared;
     let list = Array.isArray(deliveries) ? deliveries : null;
-    if (!list) list = await offlineDB.getAll(offlineDB.STORES.DELIVERIES);
+    if (!list) list = await offlineDB.getRecentDeliveries(30);
     const stale = (list || []).filter(
       (d) => d && d.id && d.isNextDelivery === true &&
         d.driver_id === driverId && d.delivery_date === deliveryDate &&
@@ -163,7 +163,7 @@ export async function clearDuplicateNextFlags({
   try {
     if (!driverId || !deliveryDate) return cleared;
     let list = Array.isArray(deliveries) ? deliveries : null;
-    if (!list) list = await offlineDB.getAll(offlineDB.STORES.DELIVERIES);
+    if (!list) list = await offlineDB.getRecentDeliveries(30);
     const flagged = (list || []).filter(
       (d) => d && d.id && d.isNextDelivery === true &&
         d.driver_id === driverId && d.delivery_date === deliveryDate
@@ -289,7 +289,7 @@ export async function ensureRouteHasNextStop({
     // A duplicate sweep just changed flags — always re-read so the check below
     // sees the healed route instead of the caller's stale snapshot.
     if (!list || _dupCleared.length > 0) {
-      list = await offlineDB.getAll(offlineDB.STORES.DELIVERIES);
+      list = await offlineDB.getRecentDeliveries(30);
     }
     const route = (list || []).filter(
       (d) => d && d.driver_id === driverId && d.delivery_date === deliveryDate

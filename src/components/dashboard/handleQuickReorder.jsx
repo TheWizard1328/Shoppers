@@ -23,7 +23,8 @@ export async function handleQuickReorder(reorderUpdates, selectedDate, currentUs
   // engine "preserve" the STALE pre-drag order, regenerating every leg for
   // the wrong route and reverting the manual drag.
   const { offlineDB: _odb } = await import('@/components/utils/offlineDatabase');
-  const _idbAll = (await _odb.getAll(_odb.STORES.DELIVERIES).catch(() => [])) || [];
+  // 30-day indexed read (owner directive Dec 1 2026): only this route's date is used.
+  const _idbAll = (await _odb.getByDate(_odb.STORES.DELIVERIES, deliveryDate).catch(() => [])) || [];
   const _scoped = _idbAll.filter(
     (d) => d && String(d.driver_id) === String(currentUser.id) && d.delivery_date === deliveryDate
   );
