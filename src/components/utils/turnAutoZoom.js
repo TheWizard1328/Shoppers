@@ -308,6 +308,11 @@ export const analyzeLegTurns = ({ points, driverLat, driverLng, options } = {}) 
   // accurate and stops a soft pre-corner vertex from masking the true turn.
   const aheadEnd = indexAtDistance(profile, nearI, progressM + opt.lookAheadMeters);
   let upcoming = null;
+  // DIAGNOSTIC (owner report Dec 1 2026): the sharpest heading change seen in
+  // the look-ahead window, whether or not it qualifies as a turn. It rides back
+  // with the result so a declined preview can report "the leg really does bend
+  // 92 deg at 140 m" instead of a bare no_turn_in_range.
+  let sharpestAhead = null;
   const clusterGapM = opt.bearingWindowMeters * 2;
   for (let i = nearI + 1; i <= aheadEnd; i++) {
     if (i <= 0 || i >= profile.points.length - 1) continue;
@@ -315,6 +320,9 @@ export const analyzeLegTurns = ({ points, driverLat, driverLng, options } = {}) 
     const aheadM = profile.cum[i] - progressM;
     if (aheadM < opt.minAheadMeters) continue;
     const angle = turnAngleAt(profile, i, opt.bearingWindowMeters);
+    if (!sharpestAhead || angle > sharpestAhead.angleDeg) {
+      sharpestAhead = { angleDeg: angle, aheadM };
+    }
     if (angle < opt.minTurnDegrees) continue;
     if (!upcoming) {
       upcoming = { index: i, cumM: profile.cum[i], aheadM, lat: profile.points[i][0], lon: profile.points[i][1], angleDeg: angle };
@@ -336,7 +344,7 @@ export const analyzeLegTurns = ({ points, driverLat, driverLng, options } = {}) 
   const passed = scan(backStart, nearI - 1);
 
   if (upcoming && upcoming.aheadM > opt.lookAheadMeters) upcoming = null;
-  return { progressM, totalM: profile.total, upcoming, passed, nearestDistM, profile };
+  return { progressM, totalM: profile.total, upcoming, passed, nearestDistM, profile, sharpestAhead };
 };
 
 /**
@@ -484,7 +492,7 @@ export const evaluateTurnPreview = ({
     if (a.passed && Math.abs(a.passed.aheadM) <= opt.releasePastMeters) {
       return { active: true, turn: a.passed, aheadM: a.passed.aheadM, progressM: a.progressM, bounds: boundsFor(a.passed), reason: 'holding_past' };
     }
-    return { active: false, turn: null, bounds: null, reason: 'no_turn_in_range' };
+    return { active: false, turn: null, bounds: null, reason: 'no_turn_in_range', sharpest: a.sharpestAhead || null };
   }
 
   const t = a.upcoming;
@@ -598,7 +606,7 @@ export const createTurnPreviewController = (options) => {
 
       // Bounds come back on every active tick (entry and hold) so the caller
       // simply substitutes them for the Phase 2 bounds; null means "normal".
-      return { bounds: res.bounds, reason: res.reason, turn: res.turn, arrival };
+      return { bounds: res.bounds, reason: res.reason, turn: res.turn, arrival, sharpest: res.sharpest || null };
     },
   };
 };

@@ -1932,7 +1932,8 @@ function Dashboard() {
                 const _nowL = Date.now();
                 if (_nowL - Number(window.__tazLogAt || 0) > 300000) {
                   window.__tazLogAt = _nowL;
-                  console.warn(`[TurnAutoZoom] idle reason=${_tpRes?.reason || 'none'} zoom=${window.__currentMapZoom} stop=${_tpStop?.stop_order ?? '-'} legPts=${_tpPoints?.length ?? 0} offLeg=${Math.round(_tpRes?.nearestDistM ?? -1)}m`);
+                  const _sh = _tpRes?.sharpest;
+                  console.warn(`[TurnAutoZoom] idle reason=${_tpRes?.reason || 'none'} zoom=${window.__currentMapZoom} stop=${_tpStop?.stop_order ?? '-'} legPts=${_tpPoints?.length ?? 0} offLeg=${Math.round(_tpRes?.nearestDistM ?? -1)}m sharpDeg=${_sh ? Math.round(_sh.angleDeg) : '-'} sharpM=${_sh ? Math.round(_sh.aheadM) : '-'} phase=${window.__fabPhase} locked=${window.__fabIsLocked} userCtl=${(window._userMapControlUntil || 0) > Date.now()}`);
                 }
               } catch (_) { /* diagnostics never break the preview */ }
             }
