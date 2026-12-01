@@ -196,42 +196,36 @@ function UnifiedRoutePolylines({
   // canvas renderer owns its pane: the `pane` prop on each <Polyline> is ignored
   // once `renderer` is passed, so every line landed in overlayPane and painted
   // in insertion order (remaining/planned legs pushed after the current leg).
-  // The current leg now gets its OWN canvas bound to currentLegPane (zIndex 620,
-  // above routeBasePane 430 / completedBreadcrumbPane 460, below the driver
-  // marker 630 and COD badge 690 panes).
+  // The current leg now gets its OWN canvas lifted above the shared one inside
+  // the same overlayPane, so it paints on top of every other route line AND
+  // still rotates with the map.
   const currentLegRenderer = useRef(null);
   const [rendererReady, setRendererReady] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   const [localDriverTravelModes, setLocalDriverTravelModes] = useState({});
 
-  // Init canvas renderer
+  // Init canvas renderers
   useEffect(() => {
     if (!map || canvasRenderer.current) return;
-    let tries = 0;
-    let retryTimer = null;
     const init = () => {
       if (canvasRenderer.current) return;
-      // The current-leg canvas needs its pane to exist BEFORE it is created (a
-      // Renderer appends its canvas to getPane(); a missing pane throws, and
-      // creating it here would be overwritten when DeliveryMap's
-      // <Pane name="currentLegPane"> mounts). Wait for it, briefly.
-      if (!map.getPane('currentLegPane')) {
-        tries += 1;
-        if (tries <= 40) { retryTimer = setTimeout(init, 50); return; }
-        // Fallback: no pane available (a map without DeliveryMap's pane stack) —
-        // draw in overlayPane as before rather than rendering nothing.
-        console.warn('[UnifiedRoutePolylines] currentLegPane missing — current leg falls back to overlayPane');
-      }
-      const _hasPane = !!map.getPane('currentLegPane');
+      // OWNER REPORT (Dec 1 2026): "when the map gets rotated ... that new canvas
+      // does not rotate with the rest". leaflet-rotate splits the map into
+      // rotatePane (tilePane + overlayPane) and norotatePane (markers/popups), and
+      // a CUSTOM pane is a child of mapPane — outside rotatePane — so a canvas in
+      // it never turns with the map. The current-leg canvas therefore lives in the
+      // SAME (rotated) overlayPane as every other route line and is lifted above
+      // them with z-index on its own container, so it still paints on top of any
+      // dashed future leg it crosses while rotating exactly like the rest.
       canvasRenderer.current = L.canvas({ padding: 0.5, tolerance: 5 });
-      currentLegRenderer.current = _hasPane
-        ? L.canvas({ padding: 0.5, tolerance: 5, pane: 'currentLegPane' })
-        : L.canvas({ padding: 0.5, tolerance: 5 });
+      currentLegRenderer.current = L.canvas({ padding: 0.5, tolerance: 5 });
+      map.addLayer(currentLegRenderer.current);
+      const container = currentLegRenderer.current.getContainer?.();
+      if (container) container.style.zIndex = "2";
       setRendererReady(true);
     };
     if (map._loaded) init();
-    else { map.once("load", init); return () => { map.off("load", init); if (retryTimer) clearTimeout(retryTimer); }; }
-    return () => { if (retryTimer) clearTimeout(retryTimer); };
+    else { map.once("load", init); return () => map.off("load", init); }
   }, [map]);
 
   // Event listeners for invalidation
@@ -378,7 +372,7 @@ function UnifiedRoutePolylines({
   const lines = [];
   const seenKeys = new Set();
   const renderer = rendererReady ? canvasRenderer.current : undefined;
-  // Current leg paints in its own canvas on currentLegPane — always on top.
+  // Current leg paints in its own canvas (same rotated pane, higher z-index).
   const currentLegCanvas = rendererReady ? currentLegRenderer.current : undefined;
 
   driverStops.forEach((stops, driverId) => {
