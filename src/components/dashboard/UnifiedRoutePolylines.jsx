@@ -4,9 +4,7 @@
  * Single polyline renderer implementing the consolidated route styling rules:
  *
  * ACTIVE ROUTE:
- *   - Finished stops  → stored leg kept VISIBLE as history (owner report Dec 1 2026:
- *                       the leg vanished the moment a stop was finished, even though
- *                       encoded_polyline was still on the record)
+ *   - Finished stops  → no polyline (suppressed — only shown when entire route is completed)
  *   - Pending stops   → no polyline (suppressed)
  *   - Current leg     → Blue, ALWAYS solid (dash pattern never varies by AM/PM)
  *   - Incomplete/non-pending legs → Driver-specific color (or Green for cycling)
@@ -498,47 +496,6 @@ function UnifiedRoutePolylines({
           }
         }
       }
-    }
-
-    // ── FINISHED legs on an ACTIVE route (owner report Dec 1 2026) ────────
-    // "as a driver finishes a stop the current stop polyline leg seems to be
-    // disappearing. The encoded polyline data is there but it is not showing on
-    // the map." The completion write PRESERVES encoded_polyline (it only nulls
-    // finished_leg_encoded_polyline), so the leg is still on the record — the
-    // display was suppressed for finished stops on an active route, which made
-    // the leg vanish the instant the stop was completed. Draw it as history:
-    // driver color, solid, softer than the blue current leg.
-    if (hasFinished) {
-      const orderedAllFinished = [...stops.complete, ...stops.incomplete]
-        .sort((a, b) => (Number(a.stop_order) || 0) - (Number(b.stop_order) || 0));
-      [...stops.complete]
-        .sort((a, b) => (Number(a.stop_order) || 0) - (Number(b.stop_order) || 0))
-        .forEach((stop) => {
-          let coords = cachedDecodePolyline(stop.encoded_polyline, stop);
-          let isFallback = false;
-          if (!coords) {
-            const idx = orderedAllFinished.findIndex((s) => s?.id === stop.id);
-            const prev = idx > 0 ? orderedAllFinished[idx - 1] : null;
-            if (prev) { coords = makeFallback(prev, stop); isFallback = true; }
-          }
-          if (!coords) return;
-          const mode = getStopMode(stop, driverId, orderedAllFinished);
-          const isCycling = mode === "cycling";
-          const color = isCycling ? CYCLING_COLOR : getDriverColor(driverId);
-          const style = getTravelModeLineStyle(mode, color, stop.ampm_deliveries === "PM");
-          const key = `finished-active-${driverId}-${stop.id}`;
-          if (seenKeys.has(key)) return;
-          seenKeys.add(key);
-          lines.push(
-            <Polyline
-              key={`unified-finished-active-line-${driverId}-${stop.id}`}
-              positions={coords}
-              renderer={renderer}
-              pathOptions={{ ...style, color, weight: 3, opacity: isFallback ? 0.35 : 0.5, lineJoin: "round", lineCap: "round" }}
-              pane="routeBasePane"
-            />
-          );
-        });
     }
 
     // Remaining legs (after current stop) → driver color or cycling green.
