@@ -93,51 +93,35 @@ function readPanelRect() {
     // value; only a settled card top is ever trusted.
     if (cardsAreAnimating()) return { settling: true };
 
-    // OWNER REPORT (Nov 26 2026): "they were all in the right spot for the other
-    // drivers but got raised up for me for Robert." With a fanned/stacked rail the
-    // min() of every card's top follows the TALLEST card, which can be one tucked
-    // BEHIND the front card — so a view whose back card is ~20px taller lifted the
-    // row away from the card the eye actually sees. Use the FRONT card (highest
-    // z-index, tallest on a tie): that is the top edge the owner is aligning to.
+    // OWNER RULE (Dec 1 2026, final): ONE height, set once the cards have
+    // rendered, taken from the TALLEST card in the stack — never a per-card
+    // reading. Following the cards on screen made the FAB, the temp bar and the
+    // compass slide up and down as taller cards scrolled past. The strip is a
+    // bottom-aligned flex row whose own height IS the tallest card, and its top
+    // edge does not move when the rail scrolls horizontally, so it is the stable
+    // anchor. Cards are only a fallback for when the strip cannot be measured.
+    const stripEl = document.querySelector('[data-stop-cards-strip]');
+    if (stripEl) {
+      const sr = stripEl.getBoundingClientRect();
+      if (sr && sr.height > 10 && sr.width > 10) {
+        return {
+          top: sr.top,
+          height: sr.height,
+          cardTopHeight: sr.height,
+          containerBottom: readContainerBottom()
+        };
+      }
+    }
+
     const cards = Array.from(document.querySelectorAll('[id^="stop-card-"]'))
       .map((el) => ({ el, r: el.getBoundingClientRect() }))
       .filter(({ r }) => r && r.height > 10 && r.width > 20 && r.top < window.innerHeight - 4);
     if (cards.length) {
-      const zOf = ({ el }) => {
-        const z = parseInt(window.getComputedStyle(el).zIndex, 10);
-        return Number.isFinite(z) ? z : 0;
-      };
-      cards.sort((a, b) => (zOf(b) - zOf(a)) || (b.r.height - a.r.height));
+      // No strip: the tallest card in the WHOLE stack decides, so the row cannot
+      // move while the rail scrolls.
+      const top = Math.min(...cards.map(({ r }) => r.top));
       const bottom = Math.max(...cards.map(({ r }) => r.bottom));
-      // OWNER RULE (Dec 1 2026, latest): the row must ride above EVERY
-      // unexpanded card, in every layout. The Nov 26 front-card rule (used for a
-      // fanned/stacked rail) and the w10 overlap test both kept a SHORTER card's
-      // top on a dispatcher rail, so the row sat over the taller cards. The
-      // tallest card wins now, full stop — only cards actually on screen
-      // horizontally count, so an off-screen phone card cannot leave a dead gap.
-      const onScreen = cards.filter(({ r }) => r.right > 0 && r.left < window.innerWidth);
-      const pool = onScreen.length ? onScreen : cards;
-      const top = Math.min(...pool.map(({ r }) => r.top));
-      const poolBottom = Math.max(...pool.map(({ r }) => r.bottom));
-      // OWNER REPORT (Dec 1 2026): the row still sat behind the cards after w10.
-      // `height` was card-derived (tallest card), while the caller compares it
-      // with the STRIP's remembered height — so a rail whose tallest card is
-      // taller than the strip's offsetHeight looked "expanded" and the hook held
-      // its old, too-low value. Report the strip's own height for that test.
-      let stripHeight = null;
-      try {
-        const strip = document.querySelector('[data-stop-cards-strip]');
-        if (strip) {
-          const sr = strip.getBoundingClientRect();
-          if (sr && sr.height > 10) stripHeight = sr.height;
-        }
-      } catch { /* ignore */ }
-      return {
-        top,
-        height: stripHeight != null ? stripHeight : (poolBottom - top),
-        cardTopHeight: poolBottom - top,
-        containerBottom: readContainerBottom()
-      };
+      return { top, height: bottom - top, cardTopHeight: bottom - top, containerBottom: readContainerBottom() };
     }
 
     // The panel container's own box: its layout does not move while child cards
@@ -196,13 +180,11 @@ export function usePanelBottomPx(fallbackPx = 0, gapPx = 5, collapsedHeightPx = 
         // faded out in that state anyway (FABControls hides them).
         next = lockedRef.current ?? (live && live > 0 ? live : fallbackPx);
       } else if (live != null && live > 0) {
-        // OWNER REPORT (Dec 1 2026): the row sat ON TOP of the cards instead of
-        // above them. The old "grown" guard compared the live strip height with
-        // the REMEMBERED collapsed height and, whenever the strip had simply got
-        // taller than that stale number, held the old too-low value forever — the
-        // row then painted over the cards (it only became visible once the z
-        // order changed). The explicit expand event is the only expansion signal
-        // now: follow the live card top whenever no card is open.
+        // OWNER RULE (Dec 1 2026, final): ONE height. It is the strip's own
+        // height (= the tallest card in the whole stack), measured once the cards
+        // are rendered and collapsed. The strip's box does not change while the
+        // rail scrolls sideways, so the row stays put as cards pass; it only
+        // re-measures when the card set or the window really changes size.
         next = live;
         lockedRef.current = next;
       } else if (rect && rect.settling) {
