@@ -1,5 +1,18 @@
 import { TEMP_MONITORING_DISABLED } from '@/components/utils/tempFeatureFlag';
 import { filterDeleted } from './deletedDeliveryRegistry';
+
+/**
+ * BOOT GRACE CLOCK (owner report Dec 1 2026, w32).
+ * A cached-session boot replays the entire boot request queue in its first
+ * seconds, and the heaviest item - the 5000-row priority Delivery.filter - used
+ * to fire straight away. On the Meadows device at 2:52 PM the app had just lost
+ * the platform (app state check + socket connect_error) and that filter then hit
+ * the queue's 15s budget while the device was still decrypting IDB. For the first
+ * minute after boot we serve the selected date from IDB and leave the server
+ * delta to the next pass (no stamp is written, so nothing is skipped).
+ */
+const BOOT_AT = Date.now();
+const BOOT_GRACE_MS = 60 * 1000;
 /**
  * Offline Sync Manager v3 - Timestamp-Based Sync with Date-Range Delivery Syncing
  * 
@@ -405,20 +418,35 @@ export const loadPriorityData = async (selectedDateStr, cityId = null, filters =
     const dStamp = await readSyncStamp(dStampKey);
     const fetchFilter = { ...deliveryFilter };
     if (dStamp) fetchFilter.updated_date = { $gte: overlapIso(dStamp) };
-    const serverDeliveries = await queueEntityRequest(() => Delivery.filter(fetchFilter, '-updated_date', 5000), 'Delivery.filter:priority')
-      .catch((err) => {
-        if (isRateLimitError(err)) {
-          notifySyncStatus({ status: 'error', error: 'Delivery sync rate-limited — aborting boot pass (WebSockets will catch up)' });
-          console.warn('⏸️ [PrioritySync] Rate-limited on Delivery delta fetch — aborting pass without stamp updates');
-          return { __rateLimited: true };
-        }
-        throw err;
-      });
-    if (serverDeliveries && serverDeliveries.__rateLimited) {
-      return { error: 'rate_limited', aborted: true };
+    // BOOT GRACE (w32): inside the first minute, if IDB already holds this date,
+    // answer from IDB and skip the heavy server filter + its write entirely.
+    let serverDeliveries = null;
+    let servedFromIdb = false;
+    const bootGraceMs = Date.now() - BOOT_AT;
+    if (bootGraceMs < BOOT_GRACE_MS) {
+      const localRows = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDateStr).catch(() => []);
+      if (Array.isArray(localRows) && localRows.length > 0) {
+        servedFromIdb = true;
+        console.log(`[PrioritySync] boot grace (${Math.round(bootGraceMs / 1000)}s) — ${localRows.length} ${selectedDateStr} deliveries served from IDB; server delta deferred to the next pass`);
+        notifySyncStatus({ status: 'syncing', entity: 'Deliveries', progress: 55, count: localRows.length });
+      }
+    }
+    if (!servedFromIdb) {
+      serverDeliveries = await queueEntityRequest(() => Delivery.filter(fetchFilter, '-updated_date', 5000), 'Delivery.filter:priority')
+        .catch((err) => {
+          if (isRateLimitError(err)) {
+            notifySyncStatus({ status: 'error', error: 'Delivery sync rate-limited — aborting boot pass (WebSockets will catch up)' });
+            console.warn('⏸️ [PrioritySync] Rate-limited on Delivery delta fetch — aborting pass without stamp updates');
+            return { __rateLimited: true };
+          }
+          throw err;
+        });
+      if (serverDeliveries && serverDeliveries.__rateLimited) {
+        return { error: 'rate_limited', aborted: true };
+      }
     }
     let deliveriesPartial = !!dStamp;
-    const deliveries = filterDeleted(await applyPendingEntityMutations({
+    const deliveries = servedFromIdb ? [] : filterDeleted(await applyPendingEntityMutations({
       entityName: 'Delivery',
       serverRows: serverDeliveries || [],
       storeName: offlineDB.STORES.DELIVERIES,
@@ -432,7 +460,11 @@ export const loadPriorityData = async (selectedDateStr, cityId = null, filters =
     if (deliveries && deliveries.length > 0) {
       await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, deliveries);
     }
-    await offlineDB.updateSyncStatus(dStampKey, { status: 'synced', recordCount: (deliveries || []).length });
+    // No stamp write on the IDB-served boot path: the next pass must still pull
+    // the real delta (a stamp here would make it look already synced).
+    if (!servedFromIdb) {
+      await offlineDB.updateSyncStatus(dStampKey, { status: 'synced', recordCount: (deliveries || []).length });
+    }
     invalidateEntityCache('Delivery');
     notifySyncStatus({ status: 'syncing', entity: 'Deliveries', progress: 55, count: deliveries.length });
     await new Promise(r => setTimeout(r, BATCH_COOLDOWN));
