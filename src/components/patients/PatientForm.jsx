@@ -1320,7 +1320,8 @@ export default function PatientForm({
                         patient={patient || { ...formData, id: formData.id }}
                         store={assignedStoreForBadges}
                         currentUser={currentUser}
-                        disabled={disableOtherFieldsDuringAddressLookup} />
+                        disabled={disableOtherFieldsDuringAddressLookup}
+                        onDistanceUpdated={(km) => setFormData((prev) => ({ ...prev, distance_from_store: km }))} />
                     </div>
                     <Select
                       value={formData.store_id}
@@ -1375,9 +1376,7 @@ export default function PatientForm({
                       <AddressActionBadges
                           patient={patient || { ...formData, id: formData.id }}
                           store={assignedStoreForBadges}
-                          currentUser={currentUser}
-                          showMapPin={false}
-                          onDistanceUpdated={(km) => setFormData((prev) => ({ ...prev, distance_from_store: km }))} />
+                          currentUser={currentUser} />
                         
                       {patient && !duplicateMode && onCreateDuplicate &&
                         <span
@@ -1918,7 +1917,8 @@ export default function PatientForm({
                         patient={patient || { ...formData, id: formData.id }}
                         store={assignedStoreForBadges}
                         currentUser={currentUser}
-                        disabled={disableOtherFieldsDuringAddressLookup} />
+                        disabled={disableOtherFieldsDuringAddressLookup}
+                        onDistanceUpdated={(km) => setFormData((prev) => ({ ...prev, distance_from_store: km }))} />
                     </div>
                     <Select
                       value={formData.store_id}
@@ -2098,9 +2098,7 @@ export default function PatientForm({
                       <AddressActionBadges
                           patient={patient || { ...formData, id: formData.id }}
                           store={assignedStoreForBadges}
-                          currentUser={currentUser}
-                          showMapPin={false}
-                          onDistanceUpdated={(km) => setFormData((prev) => ({ ...prev, distance_from_store: km }))} />
+                          currentUser={currentUser} />
                         
                       {patient && !duplicateMode && onCreateDuplicate &&
                         <span

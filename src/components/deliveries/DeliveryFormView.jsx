@@ -1795,7 +1795,8 @@ export default function DeliveryFormView({
                               isCompletionStatus={isCompletionStatus} completionTime={completionTime} setCompletionTime={setCompletionTime}
                               availableStores={availableStores} allDeliveries={allDeliveries} patientDistanceKm={effectivePatientDistanceKm}
                               currentUser={currentUser} setSelectedPickupOption={setSelectedPickupOption} mapPatient={selectedPatient}
-                              isCyclingMarker={!!delivery?.is_cycling_marker} />
+                              isCyclingMarker={!!delivery?.is_cycling_marker}
+                              showDistanceRefresh onDistanceUpdated={setRefreshedPatientKm} />
                           
                             </div>
 
@@ -1808,9 +1809,7 @@ export default function DeliveryFormView({
                                       <AddressActionBadges
                                       patient={selectedPatient} store={badgeStore} polylineDelivery={delivery}
                                       delivery={delivery ? { id: delivery.id, delivery_date: formData.delivery_date || delivery.delivery_date, paid_km_override: formData.paid_km_override } : null}
-                                      currentUser={currentUser} disabled={isSaving} showMapPin={false}
-                                      onDistanceUpdated={setRefreshedPatientKm}
-                                      onPaidKmOverrideCleared={() => setFormData((prev) => ({ ...prev, paid_km_override: null }))} />
+                                      currentUser={currentUser} disabled={isSaving} />
                                     
                                       {delivery && selectedPatient && handleNewAddressPatient && (() => {
                                       const isLocked = ['completed', 'failed', 'cancelled'].includes(formData.status);
@@ -2050,7 +2049,8 @@ export default function DeliveryFormView({
                             isCompletionStatus={isCompletionStatus} completionTime={completionTime} setCompletionTime={setCompletionTime}
                             availableStores={availableStores} allDeliveries={allDeliveries} patientDistanceKm={effectivePatientDistanceKm}
                             currentUser={currentUser} setSelectedPickupOption={setSelectedPickupOption} mapPatient={selectedPatient}
-                            isCyclingMarker={!!delivery?.is_cycling_marker} />
+                            isCyclingMarker={!!delivery?.is_cycling_marker}
+                            showDistanceRefresh onDistanceUpdated={setRefreshedPatientKm} />
                         
                           </div>
 
@@ -2090,9 +2090,7 @@ export default function DeliveryFormView({
                                     <AddressActionBadges
                                     patient={selectedPatient} store={badgeStore} polylineDelivery={delivery}
                                     delivery={delivery ? { id: delivery.id, delivery_date: formData.delivery_date || delivery.delivery_date, paid_km_override: formData.paid_km_override } : null}
-                                    currentUser={currentUser} disabled={isSaving} showMapPin={false}
-                                    onDistanceUpdated={setRefreshedPatientKm}
-                                    onPaidKmOverrideCleared={() => setFormData((prev) => ({ ...prev, paid_km_override: null }))} />
+                                    currentUser={currentUser} disabled={isSaving} />
                                   
                                     {delivery && selectedPatient && handleNewAddressPatient && (() => {
                                     const isLocked = ['completed', 'failed', 'cancelled'].includes(formData.status);

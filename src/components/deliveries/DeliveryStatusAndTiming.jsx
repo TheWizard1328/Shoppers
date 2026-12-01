@@ -1,6 +1,7 @@
 import React, { useRef, useEffect } from "react";
 import { Label } from "@/components/ui/label";
 import DistanceFromStoreBadge from '@/components/common/DistanceFromStoreBadge';
+import DistanceRefreshBadge from '@/components/common/DistanceRefreshBadge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { format } from "date-fns";
 import { edmontonNowHHmm, edmontonTodayKey } from '../utils/albertaTime';
@@ -53,7 +54,9 @@ export default function DeliveryStatusAndTiming({
   setSelectedPickupOption,
   isCyclingMarker = false,
   patientDistanceKm = null,
-  mapPatient = null // patient whose GPS pin sits beside the Distance from store badge (owner request Dec 1 2026)
+  mapPatient = null, // patient whose distance the refresh chip re-measures (owner request Dec 1 2026)
+  showDistanceRefresh = false, // true when this form shows the refresh-distance chip on the Store row
+  onDistanceUpdated
 }) {
   const completionTimeRef = useRef(null);
 
@@ -218,15 +221,15 @@ export default function DeliveryStatusAndTiming({
             disabled={isSaving}
             mapOnly />
           }
-          {!showStoreBadge && mapPatient &&
-          <AddressActionBadges
+          {!showStoreBadge && showDistanceRefresh && mapPatient &&
+          <DistanceRefreshBadge
             patient={mapPatient}
             store={badgeStoreForPickup}
-            polylineDelivery={delivery || null}
             delivery={delivery ? { id: delivery.id, delivery_date: formData?.delivery_date || delivery.delivery_date, paid_km_override: formData?.paid_km_override } : null}
             currentUser={currentUser}
             disabled={isSaving}
-            mapOnly />
+            onDistanceUpdated={onDistanceUpdated}
+            onPaidKmOverrideCleared={() => setFormData((prev) => ({ ...prev, paid_km_override: null }))} />
           }
           <DistanceFromStoreBadge distanceKm={patientDistanceKm} />
         </div>
