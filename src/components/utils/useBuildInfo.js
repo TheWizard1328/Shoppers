@@ -133,13 +133,47 @@ export function useLatestApkBuildInfo() {
     const fetchData = async () => {
       const cached = loadCachedBuildInfo();
 
-      // OWN ORIGIN FIRST (Nov 10 2026): the deployment publishes the newest APK
-      // release as static JSON. No GitHub API, no per-IP budget, no 429 void.
-      const own = await fetchOwnApkRelease();
+      // OWN ORIGIN + GITHUB, NEWEST WINS (owner report Nov 30 2026 19:34):
+      // "even after several refreshes I'm still only seeing 2.33 in the APK
+      // download page" while 2.34.0 b396 had already been released twice.
+      //
+      // ROOT CAUSE: this read the deployment's own apk-release.json and RETURNED
+      // on it. That file is only as fresh as the last PUBLISH of the deployment
+      // the device is running, and a device stuck on the LIVE domain reads live's
+      // frozen copy (b395 / v2.33.0) however many times it refreshes. The repo
+      // file and the GitHub release were both newer.
+      //
+      // Both sources are now read together and the HIGHER build number wins, so
+      // the download page and the update badge always name the newest APK that
+      // can actually be downloaded, whichever deployment this device runs on.
+      const [own, releaseRes] = await Promise.all([
+        fetchOwnApkRelease(),
+        fetchGithubCached('https://api.github.com/repos/TheWizard1328/Shoppers/releases/tags/apk-latest', cached?.etagRelease),
+      ]);
       if (cancelled) return;
+
+      const releaseData = releaseRes?.notModified ? null : releaseRes?.json || null;
+      let ghInfo = null;
+      if (releaseData) {
+        const rawDate = releaseData.published_at || releaseData.created_at || null;
+        const asset = (releaseData.assets || []).find((a) => a.name && a.name.endsWith('.apk'));
+        const m = /v(\d+\.\d+\.\d+)/.exec(asset?.name || '');
+        ghInfo = {
+          dateStr: rawDate
+            ? new Date(rawDate).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+            : (cached?.dateStr || ''),
+          buildNumber: Number(releaseData.id ? (/b(\d+)\.apk/.exec(asset?.name || '') || [])[1] : 0) || cached?.buildNumber || null,
+          apkUrl: asset?.browser_download_url || null,
+          releaseVersion: m ? m[1] : null,
+          publishedAt: rawDate,
+          etagRelease: releaseRes.etag || cached?.etagRelease || null,
+        };
+      }
+
+      let ownInfo = null;
       if (own) {
         const rawDate = own.publishedAt || null;
-        const ownInfo = {
+        ownInfo = {
           dateStr: rawDate
             ? new Date(rawDate).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })
             : (cached?.dateStr || ''),
@@ -151,77 +185,45 @@ export function useLatestApkBuildInfo() {
           etagRelease: cached?.etagRelease || null,
           etagRuns: cached?.etagRuns || null,
         };
-        saveCachedBuildInfo(ownInfo);
-        setBuildInfo((prev) => {
-          if (prev && prev.buildNumber === ownInfo.buildNumber && prev.releaseVersion === ownInfo.releaseVersion && prev.dateStr === ownInfo.dateStr) return prev;
+      }
+
+      const pickNewest = () => {
+        if (ownInfo && ghInfo) {
+          const o = Number(ownInfo.buildNumber) || 0;
+          const g = Number(ghInfo.buildNumber) || 0;
+          if (g > o) return { ...ghInfo, successCount: ownInfo.successCount ?? cached?.successCount ?? null };
           return ownInfo;
+        }
+        return ownInfo || ghInfo;
+      };
+      const newest = pickNewest();
+      if (newest) {
+        saveCachedBuildInfo({ ...newest, successCount: newest.successCount ?? cached?.successCount ?? null });
+        setBuildInfo((prev) => {
+          if (prev && prev.buildNumber === newest.buildNumber && prev.releaseVersion === newest.releaseVersion && prev.dateStr === newest.dateStr) return prev;
+          return { ...newest, successCount: newest.successCount ?? cached?.successCount ?? null };
         });
+        // A GitHub-resolved release still needs the successful-run count for the
+        // APK digit fallback; the own-origin file already carries it.
+        if (newest === ghInfo || newest.buildNumber === ghInfo?.buildNumber) {
+          const runsRes = await fetchGithubCached('https://api.github.com/repos/TheWizard1328/Shoppers/actions/workflows/build-apk.yml/runs?status=success&per_page=1', cached?.etagRuns);
+          const runsData = runsRes?.notModified ? null : runsRes?.json || null;
+          if (runsData && !cancelled) {
+            const successCount = Number.isFinite(Number(runsData.total_count)) ? Number(runsData.total_count) : null;
+            const runNum = runsData.workflow_runs?.[0]?.run_number || null;
+            const merged = { ...newest, successCount: successCount ?? newest.successCount, buildNumber: Math.max(Number(newest.buildNumber) || 0, Number(runNum) || 0) || newest.buildNumber, etagRuns: runsRes.etag || null };
+            saveCachedBuildInfo(merged);
+            setBuildInfo((prev) => (prev && prev.buildNumber === merged.buildNumber && prev.releaseVersion === merged.releaseVersion ? prev : merged));
+          }
+        }
         return;
       }
 
-      const [releaseRes, runsRes] = await Promise.all([
-        fetchGithubCached('https://api.github.com/repos/TheWizard1328/Shoppers/releases/tags/apk-latest', cached?.etagRelease),
-        fetchGithubCached('https://api.github.com/repos/TheWizard1328/Shoppers/actions/workflows/build-apk.yml/runs?status=success&per_page=1', cached?.etagRuns),
-      ]);
-      if (cancelled) return;
 
       // 304 (not modified) → keep the cached value for that endpoint; 200 →
       // take the fresh value. null (rate-limited/error) → also keep cached.
-      let dateStr = cached?.dateStr || '';
-      let buildNumber = cached?.buildNumber || null;
-      let successCount = cached?.successCount || null;
-      let apkUrl = cached?.apkUrl || null;
-      let releaseVersion = cached?.releaseVersion || null;
-      let publishedAt = cached?.publishedAt || null;
-      let etagRelease = cached?.etagRelease || null;
-      let etagRuns = cached?.etagRuns || null;
-
-      const releaseData = releaseRes?.notModified ? null : releaseRes?.json || null;
-      if (releaseData) {
-        const rawDate = releaseData.published_at || releaseData.created_at || null;
-        dateStr = rawDate
-          ? new Date(rawDate).toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })
-          : '';
-        const asset = (releaseData.assets || []).find((a) => a.name && a.name.endsWith('.apk'));
-        apkUrl = asset?.browser_download_url || null;
-        // OWNER REPORT (Oct 19 2026): sidebar said v1.5.336 while the Settings
-        // download section said v1.6.336 — but the downloaded file was
-        // v1.5.336. Root cause: the workflow bakes the APK version from the
-        // count of COMPLETED successful runs at build time (excluding itself:
-        // run 347 baked v1.5.336), while the display computed from the LIVE
-        // total_count AFTER that run succeeded (322 → 1.6) — always one ahead
-        // of what's actually downloadable. The display now derives from the
-        // RELEASE ASSET NAME (rxdeliver-v1.5.336-b347.apk), so sidebar,
-        // Settings and the downloaded APK all show the same version.
-        releaseVersion = (() => { const m = /v(\d+\.\d+\.\d+)/.exec(asset?.name || ''); return m ? m[1] : null; })();
-        publishedAt = rawDate || publishedAt;
-        etagRelease = releaseRes.etag || etagRelease;
-      }
-      const runsData = runsRes?.notModified ? null : runsRes?.json || null;
-      if (runsData) {
-        buildNumber = runsData.workflow_runs?.[0]?.run_number || buildNumber;
-        // total_count = successful build-apk.yml runs; drives the APK_UPDATES
-        // digit. A 304 means no new runs, so the cached count stays valid.
-        successCount = Number.isFinite(Number(runsData.total_count)) ? runsData.total_count : successCount;
-        etagRuns = runsRes.etag || etagRuns;
-      }
-
-      // If we got valid data, update cache and state
-      if (buildNumber != null || apkUrl != null) {
-        const newInfo = { dateStr, buildNumber, successCount, apkUrl, releaseVersion, publishedAt, etagRelease, etagRuns };
-        saveCachedBuildInfo(newInfo);
-        if (!cancelled) {
-          setBuildInfo((prev) => {
-            if (prev && prev.buildNumber === buildNumber && prev.dateStr === dateStr && prev.apkUrl === apkUrl && prev.releaseVersion === releaseVersion) {
-              return prev;
-            }
-            return newInfo;
-          });
-        }
-      }
-      // If both calls returned null (rate-limited or network error), keep the
-      // cached state — don't clear it. The cached build number is still valid
-      // for badge comparison.
+      // Both sources were empty (rate-limited / network error): keep the cached
+      // state — the cached build number is still valid for badge comparison.
     };
 
     fetchData();
