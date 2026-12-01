@@ -1,3 +1,4 @@
+import { setGatePwaPromptOpen } from '@/components/utils/firstRunGate';
 import React, { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { X, Download, Smartphone } from 'lucide-react';
@@ -6,6 +7,10 @@ import { motion, AnimatePresence } from 'framer-motion';
 export default function PWAInstallPrompt({ storageKey = 'pwa_install_dismissed' }) {
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [showPrompt, setShowPrompt] = useState(false);
+  // FIRST-RUN ORDER (owner Nov 30 2026): keep the AI assistant closed while the
+  // install prompt is up.
+  useEffect(() => { setGatePwaPromptOpen(showPrompt); }, [showPrompt]);
+
   // OWNER REPORT (Nov 25 2026): the Install panel sat at inset-bottom + 1rem,
   // which on a phone is exactly where the mobile bottom nav lives, so the nav
   // row (Dashboard / Balances / Patients / Routes) was half hidden behind the

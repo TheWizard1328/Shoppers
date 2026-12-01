@@ -4,6 +4,7 @@ import { X, Bell } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { initPushNotifications } from '@/components/utils/pushNotifications';
 import { isNativePushAvailable, checkNativePushPermission } from '@/components/utils/nativePushNotifications';
+import { setGatePushPromptOpen } from '@/components/utils/firstRunGate';
 
 const STORAGE_KEY = 'push_prompt_dismissed';
 
@@ -27,6 +28,10 @@ export default function PushNotificationPrompt({ userId }) {
     };
     checkPermission();
   }, [userId]);
+
+  // FIRST-RUN ORDER (owner Nov 30 2026): while this card is up the AI assistant
+  // must stay closed, so the grant is handled before the guide opens.
+  useEffect(() => { setGatePushPromptOpen(show); }, [show]);
 
   const handleAllow = async () => {
     setShow(false);

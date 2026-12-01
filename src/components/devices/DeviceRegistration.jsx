@@ -262,7 +262,16 @@ export default function DeviceRegistration({ currentUser, onDeviceRegistered }) 
 
   return (
     <Dialog open={showDialog} onOpenChange={() => {}}>
-      <DialogContent className="max-w-md" onPointerDownOutside={(e) => e.preventDefault()} style={{ borderColor: 'var(--border-slate-300)' }} className="bg-surface">
+      {/* OWNER RULE (Nov 30 2026): registration is the FIRST thing the owner
+          must handle on a fresh device, so it sits above every other overlay —
+          the AI assistant panel is z 10060 and the stock dialog is 10001, which
+          is why the guide used to cover this form. 67000 is above the AI panel
+          and the New Patient form, below the settings menu. */}
+      <DialogContent
+        className="max-w-md bg-surface z-[67000]"
+        overlayClassName="z-[67000]"
+        onPointerDownOutside={(e) => e.preventDefault()}
+        style={{ borderColor: 'var(--border-slate-300)' }}>
         <DialogHeader>
           <DialogTitle className="text-body">Device Registration</DialogTitle>
           <DialogDescription className="text-label">

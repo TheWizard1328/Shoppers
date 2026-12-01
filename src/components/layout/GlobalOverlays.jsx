@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import ConnectionRecoveryBanner from './ConnectionRecoveryBanner';
 import MobileOverlayBackHandler from './MobileOverlayBackHandler';
 import PWAInstallPrompt from '../common/PWAInstallPrompt';
@@ -8,6 +9,9 @@ import DriverAvailabilityPrompt from './DriverAvailabilityPrompt';
 import AppIssueSupport from './AppIssueSupport';
 import CitySelectionPopup from '../cities/CitySelectionPopup';
 import DeviceRegistration from '../devices/DeviceRegistration';
+// FIRST-RUN ORDER (owner Nov 30 2026): registration -> first-boot notices and
+// grants -> AI assistant window. These report each step to the shared gate.
+import { setGateDeviceRegistered, setGateCitySelectionOpen } from '@/components/utils/firstRunGate';
 import MessagingPanel from '../messaging/MessagingPanel';
 import InviteQRCodeModal from '../common/InviteQRCodeModal';
 import ConflictManager from '../dashboard/ConflictManager';
@@ -22,6 +26,18 @@ import { useDevice } from '../utils/DeviceContext';
  * All floating modals/panels/banners extracted from Layout.jsx.
  * None of these affect the main layout structure.
  */
+// Publishes the two blocking first-run steps to firstRunGate. Rendered first so
+// the gate knows the state before the guide's first attempt.
+function FirstRunStepReporter({ deviceRegistered, citySelectionOpen }) {
+  useEffect(() => {
+    setGateDeviceRegistered(deviceRegistered === true);
+  }, [deviceRegistered]);
+  useEffect(() => {
+    setGateCitySelectionOpen(citySelectionOpen === true);
+  }, [citySelectionOpen]);
+  return null;
+}
+
 export default function GlobalOverlays({
   // device / layout isTabletPortrait,
   sidebarOpen, showMessaging, showInviteQRModal,
@@ -76,6 +92,9 @@ export default function GlobalOverlays({
         currentUser={currentUser}
         onCitySelected={handleCitySelected} />
       }
+
+      {/* FIRST-RUN ORDER: publish this step so GuideAssistant waits. */}
+      <FirstRunStepReporter deviceRegistered={deviceRegistered} citySelectionOpen={showCitySelectionPopup} />
 
       {/* Device Registration - Shows existing devices or option to create new - ALL USERS */}
       {!showCitySelectionPopup && !deviceRegistered && currentUser &&

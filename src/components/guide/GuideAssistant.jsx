@@ -28,6 +28,7 @@ import { askRxAssist, notifyOwnerOfEscalation, isRxAssistLikelyUnavailable } fro
 const STORAGE_KEY = 'rxdeliver_guide_seen';
 const CONVERSATION_KEY = 'rxdeliver_guide_conversation';
 const DAILY_GREETING_KEY = 'rxdeliver_guide_daily_greeting_v4';
+import { isFirstRunSetupComplete, FIRST_RUN_EVENT } from '@/components/utils/firstRunGate';
 
 
 const MOTIVATIONAL_QUOTES = [
@@ -536,28 +537,49 @@ export default function GuideAssistant() {
       }
     } catch { /* ignore */ }
 
-    // Small delay so data (deliveries, patients) has time to load
-    // before generating the greeting, and to avoid jarring instant popup.
-    const timer = setTimeout(() => {
-      // Double-check in case user manually opened during the delay
-      if (!isOpen) {
-        setIsOpen(true);
-        setShowPulse(false);
-        try { localStorage.setItem(STORAGE_KEY, 'true'); } catch { /* ignore */ }
-        setHasSeenIntro(true);
+    // OWNER RULE (Nov 30 2026): the AI window opens LAST on a first run. The
+    // guide used to open on an 800 ms timer, so on a fresh device it painted
+    // over the Device Registration form (its panel is z 10060, above every
+    // dialog) and the owner had to dismiss it to register. It now waits for
+    // firstRunGate: device registration handled, then city selection and the
+    // notification / PWA install prompts answered, then this window.
+    let opened = false;
+    const tryOpen = () => {
+      if (opened || isOpen) return true;
+      // Opened by hand this session (button / openGuideAssistant) — never barge in.
+      if (window.__rxGuideManuallyOpened) { opened = true; return true; }
+      if (!isFirstRunSetupComplete()) return false;
+      opened = true;
+      setIsOpen(true);
+      setShowPulse(false);
+      try { localStorage.setItem(STORAGE_KEY, 'true'); } catch { /* ignore */ }
+      setHasSeenIntro(true);
 
-        const greetingMessages = generateDailyGreeting();
-        for (const msg of greetingMessages) {
-          addBotMessage(msg.text, msg.actions);
-        }
-        markDailyGreetingShown();
-        if (!greetingMessages.some((m) => m.actions && m.actions.length > 0)) {
-          setShowQuickActions(true);
-        }
+      const greetingMessages = generateDailyGreeting();
+      for (const msg of greetingMessages) {
+        addBotMessage(msg.text, msg.actions);
       }
-    }, 800);
+      markDailyGreetingShown();
+      if (!greetingMessages.some((m) => m.actions && m.actions.length > 0)) {
+        setShowQuickActions(true);
+      }
+      return true;
+    };
 
-    return () => clearTimeout(timer);
+    // Poll while a blocking first-run step is still open (cheap, no timers per
+    // step), plus react instantly when a surface reports it finished.
+    let timer = null;
+    const onStep = () => { if (tryOpen() && timer) { clearInterval(timer); timer = null; } };
+    window.addEventListener(FIRST_RUN_EVENT, onStep);
+    timer = setInterval(onStep, 1200);
+    // Give the map a moment before the first attempt so data has loaded.
+    const kick = setTimeout(onStep, 800);
+
+    return () => {
+      clearTimeout(kick);
+      if (timer) clearInterval(timer);
+      window.removeEventListener(FIRST_RUN_EVENT, onStep);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1050,6 +1072,7 @@ export default function GuideAssistant() {
 
   // ── Open/close handler ───────────────────────────────────────────
   const handleOpen = useCallback(() => {
+    window.__rxGuideManuallyOpened = true;
     setIsOpen(true);
     setShowPulse(false);
     try { localStorage.setItem(STORAGE_KEY, 'true'); } catch { /* ignore */ }
