@@ -1919,10 +1919,14 @@ export default function DriverPayroll() {
       try {
         // Oct 15 fix: the store is 'payroll' (offlineDB.STORES.PAYROLL) — the old
         // 'payroll_records' name threw "object store was not found" on EVERY device.
-        // OWNER SPEC (Nov 30 2026): read only THIS year's pay periods by index
-        // instead of the whole payroll store (the full scan was a 5-6s stall).
+        // OWNER SPEC (Nov 30 2026): read only the CURRENT pay period (plus the
+        // one before it, which the preferred-period check compares against) by
+        // index, never the whole payroll store — the full scan was a 5-6s stall.
+        const _pIdx = idxClose >= 0 && periods[idxClose] ? idxClose : Math.max(0, periods.length - 1);
+        const _pFrom = toLocalYMD((periods[Math.max(0, _pIdx - 1)] || periods[_pIdx] || {}).start) || `${year}-01-01`;
+        const _pTo = toLocalYMD((periods[_pIdx] || {}).end) || `${year}-12-31`;
         const offlinePayrolls = await Promise.race([
-          offlineDB.getRecordsInIndexRange(offlineDB.STORES.PAYROLL, 'pay_period_start', `${year}-01-01`, `${year}-12-31`),
+          offlineDB.getRecordsInIndexRange(offlineDB.STORES.PAYROLL, 'pay_period_start', _pFrom, _pTo),
           new Promise((_, rej) => setTimeout(() => rej(new Error('offlineDB payroll range read timed out')), 5000))
         ]).catch(() => []) || [];
         determinedPeriodIndex = determinePreferredPayrollPeriodIndex({

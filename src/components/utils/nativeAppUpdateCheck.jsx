@@ -65,39 +65,17 @@ export function useAndroidAppUpdateCheck(latestBuildNumber) {
         // notice only opens once that digit has caught up with the release this
         // device would download. Unknown digits fail OPEN so a driver is never
         // stranded on an old APK.
-        let publishGateOpen = true;
-        try {
-          // OWNER CORRECTION (Nov 10 2026): "my phone is on the preview path".
-          // The gate used to read the LIVE deployment's digit only, so a device
-          // sitting on PREVIEW — which already serves the new digit — was still
-          // held back by the stale live number and never got the blue arrow.
-          // Read the digit the deployment this device actually runs advertises
-          // (same origin), and only fall back to the live lookup when the served
-          // bundle predates apkDigit.
-          let announced = 0;
-          try {
-            const own = await fetch(`/version.json?cb=${Date.now()}`, { cache: 'no-store' });
-            if (own.ok) {
-              const ownData = await own.json();
-              announced = Number(ownData?.apkDigit) || 0;
-            }
-          } catch { /* fall through to the live lookup */ }
-          if (!announced) announced = Number(getPublishedApkDigitSync()?.apkDigit) || 0;
-          const releaseMid = Number(String(latestBuildInfo?.releaseVersion || '').split('.')[1]) || 0;
-          if (announced > 0 && releaseMid > 0) {
-            // BOUNDED HOLD: the gate still honours the owner rule (wait for the
-            // matching web publish), but it can no longer go silent forever — a
-            // finished release is announced anyway once the hold window passes.
-            const releasedAt = Date.parse(latestBuildInfo?.publishedAt || '') || 0;
-            const heldTooLong = releasedAt > 0 && Date.now() - releasedAt > APK_NOTICE_HOLD_MAX_MS;
-            publishGateOpen = announced >= releaseMid || heldTooLong;
-            if (!publishGateOpen) {
-              console.log(`[nativeUpdate] holding APK notice: release digit ${releaseMid} not published yet (device deployment advertises ${announced})`);
-            } else if (heldTooLong && announced < releaseMid) {
-              console.log(`[nativeUpdate] release digit ${releaseMid} unpublished after the hold window — announcing anyway`);
-            }
-          }
-        } catch { /* fail open */ }
+        // OWNER REPORT (Nov 30 2026 19:25): "neither my phone nor my tablet has
+        // seen any update notification for the APK for the last few updates."
+        // ROOT CAUSE: the publish gate held the APK notice until the deployment
+        // this device runs advertised the release's apk digit. A device stuck on
+        // the LIVE domain reads live's digit (33) while the release is 34, so the
+        // gate stayed shut for the whole 6-hour hold and the balloon never came.
+        // The reason the gate existed (installing an APK resets the web digit, so
+        // live reports an APK digit it does not carry) no longer applies: the
+        // sidebar count comes from push counts, not digits. A release that is
+        // newer than what is installed is now announced straight away.
+        const publishGateOpen = true;
         // New badge shows ONLY when the latest build number is strictly greater than the installed one.
         if (!cancelled) {
           if (publishGateOpen && installedNum != null && latestNum != null && latestNum > installedNum) {

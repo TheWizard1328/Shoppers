@@ -178,20 +178,30 @@ const serverIsNewer = (server) => {
   // workflow carries WEB_VERSION 0 by design, so EVERY served web digit looked
   // higher and the balloon never cleared. A zero web digit means the counter
   // was just reset, so it cannot be compared — only a higher push count counts.
-  if (WEB_VERSION === 0) {
-    const sp = Number(server.pushCount);
-    if (!Number.isFinite(sp) || sp <= 0) return false;
-    if (BUILT_PUSH_COUNT > 0) return sp > BUILT_PUSH_COUNT;
-    return false;
+  // OWNER REPORT (Nov 30 2026 19:25): "my phone and my tablet in the APK are
+  // showing 2.33.003 +3 but my tablet PWA is showing 2.34.001, and neither has
+  // seen any update notification for the last few updates."
+  //
+  // ROOT CAUSE: the guard below compared the served WEB digit to this bundle's
+  // WEB_VERSION and declared "current" whenever the served digit was not HIGHER.
+  // An APK build resets WEB_VERSION to 0 in the repo, so the very next web push
+  // serves a digit (1) that is LOWER than a device still running the pre-build
+  // bundle (7). Every real update after an APK build was therefore suppressed
+  // forever: no balloon, no green arrow, nothing to tap. The digit is a
+  // per-build counter, not a sequence — it can go DOWN.
+  //
+  // The git push count is the only counter that never goes down, and both sides
+  // carry it (the bundle bakes it, /version.json publishes it from the same
+  // build), so it alone decides whenever it is present. A digit comparison is
+  // kept only as a last resort for a deploy that predates pushCount.
+  const serverPushes = Number(server.pushCount);
+  if (BUILT_PUSH_COUNT > 0 && Number.isFinite(serverPushes) && serverPushes > 0) {
+    return serverPushes > BUILT_PUSH_COUNT;
   }
   const sWeb = Number(server.webVersion);
   const sBuild = Number(server.buildNumber);
   if (Number.isFinite(sWeb) && sWeb > 0 && sWeb <= WEB_VERSION) {
     if (!Number.isFinite(sBuild) || sBuild <= BUILD_NUMBER) return false;
-  }
-  const serverPushes = Number(server.pushCount);
-  if (BUILT_PUSH_COUNT > 0 && Number.isFinite(serverPushes) && serverPushes > 0) {
-    return serverPushes > BUILT_PUSH_COUNT;
   }
   // Older deploys (or a bundle built without git) fall back to BUILD_NUMBER.
   const sBn = Number(server.buildNumber);
