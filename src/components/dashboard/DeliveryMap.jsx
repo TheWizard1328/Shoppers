@@ -2323,6 +2323,25 @@ function DeliveryMap({
     map.setView(newCenter, targetZoom, { animate: true });
   }, [map, currentZoom, isMobile, effectiveTopOverlayHeight, areStopCardsVisible, stopCardsHeight, immersiveHidden]);
 
+  // ── EXPANDED-CARD CENTER (owner request Dec 1 2026) ───────────────────────
+  // Expanding a stop card used to do nothing to the map. The owner wants the
+  // phone to centre that stop's marker exactly as a marker tap does, and the
+  // wider layouts to fit the stop AND its originating store into the map area
+  // that is still visible above the expanded card. Exposed on window because
+  // the card state lives in Dashboard.jsx, not here.
+  useEffect(() => {
+    window.__rxPanToStopPoint = (lat, lng) => {
+      const _lat = Number(lat);
+      const _lng = Number(lng);
+      if (!Number.isFinite(_lat) || !Number.isFinite(_lng)) return false;
+      panToMarkerOffset(_lat, _lng);
+      return true;
+    };
+    return () => {
+      try { delete window.__rxPanToStopPoint; } catch (_) { /* ignore */ }
+    };
+  }, [panToMarkerOffset]);
+
   // Owner directive Oct 15 2026: tapping ANY map marker temporarily disables
   // immersive mode. MapSection listens for this event and runs the same 30s
   // override used by the double-tap (onImmersiveMapTap -> forceShowUI).

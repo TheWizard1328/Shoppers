@@ -2722,8 +2722,47 @@ function Dashboard() {
       setHighlightedCardId(delivery.id);
       cardExpandedAtRef.current = Date.now();
 
-      // Card expand — do NOT touch lock state. No map update on card expand/collapse.
-      // The map stays exactly where it is; only the card UI changes.
+      // Card expand — do not touch the FAB lock state. The MAP does follow the
+      // card again (owner request Dec 1 2026): on a phone it centres that
+      // stop's marker exactly like a marker tap, and on wider screens it fits
+      // the stop AND its originating store into the map area left visible above
+      // the expanded card. Delayed so the card has finished growing and
+      // getMapPadding() reads the EXPANDED height, not the collapsed strip.
+      try {
+        const _stopPatient = delivery.patient_id
+          ? patients.find((p) => p && p.id === delivery.patient_id)
+          : null;
+        const _stopStore = delivery.store_id
+          ? stores.find((st) => st && st.id === delivery.store_id)
+          : null;
+        const _stopLat = Number(_stopPatient?.latitude ?? _stopStore?.latitude);
+        const _stopLng = Number(_stopPatient?.longitude ?? _stopStore?.longitude);
+        const _hasStop = Number.isFinite(_stopLat) && Number.isFinite(_stopLng) && (_stopLat !== 0 || _stopLng !== 0);
+        const _originLat = Number(_stopStore?.latitude);
+        const _originLng = Number(_stopStore?.longitude);
+        const _hasOrigin = Number.isFinite(_originLat) && Number.isFinite(_originLng)
+          && (_originLat !== 0 || _originLng !== 0)
+          && !(Math.abs(_originLat - _stopLat) < 1e-6 && Math.abs(_originLng - _stopLng) < 1e-6);
+        if (_hasStop) {
+          setTimeout(() => {
+            if (isMobile || !_hasOrigin) {
+              // PHONE (and any card with no separate store): behave exactly like
+              // a marker tap — the shared pan helper keeps it clear of the
+              // expanded card and zooms to the same floor a tap uses.
+              window.__rxPanToStopPoint?.(_stopLat, _stopLng);
+              return;
+            }
+            // WIDER SCREENS: stop marker + originating store, inside the map
+            // area the expanded card leaves visible.
+            const _padding = typeof getMapPadding === 'function' ? getMapPadding(false) : {};
+            setShouldFitBounds({
+              bounds: [[_stopLat, _stopLng], [_originLat, _originLng]],
+              options: { ...(_padding || {}), maxZoom: 17.5, animate: true, duration: 0.35 }
+            });
+            setMapCenter(null); setMapZoom(null);
+          }, 360);
+        }
+      } catch (_cardMapErr) { /* card expand must never break the click */ }
 
       // CRITICAL: Auto-center card in horizontal scroll - increased delay for reliability
       setTimeout(() => {
@@ -2733,7 +2772,7 @@ function Dashboard() {
         }
       }, 300);
     }
-    }, [selectedCardId, previousMapState]);
+    }, [selectedCardId, previousMapState, isMobile, patients, stores, getMapPadding, setShouldFitBounds, setMapCenter, setMapZoom]);
 
   const handleSaveDeliveryRef = useRef(null);
   const handleSaveDelivery = useCallback(async (deliveryData) => {
