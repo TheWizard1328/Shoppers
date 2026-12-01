@@ -41,11 +41,10 @@ export function usePayrollBadge(currentUser, appUsers, dataLoaded) {
       try {
         if (!forceFresh) {
           // 1. Try offline DB first
-          const allPayrolls = await offlineDB.getAll(offlineDB.STORES.PAYROLL);
-          const driverPayrolls = (allPayrolls || []).filter(p => p && p.driver_id === did);
-          const match = driverPayrolls.find(p =>
-            p.pay_period_start <= selectedDate && p.pay_period_end >= selectedDate
-          );
+          // OWNER SPEC (Nov 30 2026): the badge only needs THIS driver's pay
+          // period, so read it by index instead of getAll(payroll). The full
+          // store scan was one of the two 6s IDB timeouts on dashboard boot.
+          const match = await offlineDB.getPayrollForDriverPeriod(did, selectedDate);
           if (match) {
             // OWNER SPEC (Oct 26 2026): a matched pay period with $0 (or negative)
             // must STILL show — the old `|| null` zero-eater hid the badge for $0.

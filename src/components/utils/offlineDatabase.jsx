@@ -1141,6 +1141,54 @@ const getByIds = async (storeName, ids) => {
   }
 };
 
+// ── SCOPED READS (owner spec Nov 30 2026) ──────────────────────────────────
+// The dashboard used to getAll(PATIENTS) and getAll(PAYROLL) on every boot and
+// every refresh event. Those two full scans were the 6s IDB timeouts at 6:26 PM
+// (patients + payroll), so the owner set the scope:
+//   • patients: ONLY the patients that belong to the deliveries in scope —
+//     the selected date, all drivers (or one driver when a driver filter is on).
+//     That is the least data that still feeds the sidebar, the map and the
+//     patient search, so no full scan is ever needed.
+//   • payroll:  ONLY the selected driver's records for the pay period that
+//     covers the selected date (what the sidebar and bottom tab show).
+// Both use indexes that already exist (deliveries.delivery_date / date_driver,
+// payroll.driver_id) and decrypt only the rows returned.
+
+// Patients for an arbitrary delivery set already in hand.
+const getPatientsForDeliveries = async (deliveries) => {
+  try {
+    const ids = [...new Set((deliveries || []).map((d) => d && d.patient_id).filter(Boolean))];
+    if (!ids.length) return [];
+    return await getByIds(STORES.PATIENTS, ids);
+  } catch {
+    return [];
+  }
+};
+
+// Patients for one date's deliveries (all drivers unless driverId is given).
+const getPatientsForDate = async (dateKey, driverId = null) => {
+  if (!dateKey) return [];
+  try {
+    const deliveries = driverId
+      ? await getByCompoundIndex(STORES.DELIVERIES, 'date_driver', [dateKey, String(driverId)])
+      : await getByIndex(STORES.DELIVERIES, 'delivery_date', dateKey);
+    return await getPatientsForDeliveries(deliveries);
+  } catch {
+    return [];
+  }
+};
+
+// One driver's payroll row for the period covering dateKey (null when none).
+const getPayrollForDriverPeriod = async (driverId, dateKey) => {
+  if (!driverId || !dateKey) return null;
+  try {
+    const rows = await getByIndex(STORES.PAYROLL, 'driver_id', String(driverId));
+    return (rows || []).find((p) => p && p.pay_period_start <= dateKey && p.pay_period_end >= dateKey) || null;
+  } catch {
+    return null;
+  }
+};
+
 const getAll = async (storeName) => {
   try {
     // If write transactions are in progress (boot sync, pull-to-sync), wait
@@ -1240,6 +1288,36 @@ const getByIndex = async (storeName, indexName, value) => {
       };
       request.onerror = () => reject(request.error);
     }), GETALL_TIMEOUT_MS, `IDB getByIndex(${storeName}.${indexName})`);
+  } catch (error) {
+    return [];
+  }
+};
+
+/**
+ * Get records whose index value falls inside [lower, upper].
+ * Used to read one year of payroll by pay_period_start instead of the whole
+ * store (owner spec Nov 30 2026: the payroll page only needs the current year's
+ * periods, the sidebar only the period covering the selected date).
+ */
+const getRecordsInIndexRange = async (storeName, indexName, lower, upper) => {
+  try {
+    const db = await openDatabase();
+    const transaction = db.transaction([storeName], 'readonly');
+    const store = transaction.objectStore(storeName);
+    const index = store.index(indexName);
+    const range = IDBKeyRange.bound(lower, upper);
+    return await withTimeout(new Promise((resolve, reject) => {
+      const request = index.getAll(range);
+      request.onsuccess = async () => {
+        const results = request.result;
+        if (isPHIStore(storeName)) {
+          resolve(await decryptRecords(results));
+        } else {
+          resolve(results);
+        }
+      };
+      request.onerror = () => reject(request.error);
+    }), GETALL_TIMEOUT_MS, `IDB getRecordsInIndexRange(${storeName}.${indexName})`);
   } catch (error) {
     return [];
   }
@@ -2503,6 +2581,9 @@ export const offlineDB = {
   bulkSave,
   getAll,
   getByIds,
+  getPatientsForDeliveries,
+  getPatientsForDate,
+  getPayrollForDriverPeriod,
   countStore,
   getAllStrict,
   waitForWritesToDrain,
@@ -2510,6 +2591,7 @@ export const offlineDB = {
   getByIndex,
   getByDate,
   getByCompoundIndex,
+  getRecordsInIndexRange,
   getDeliveriesByDateRange,
   getDeliveriesSortedByDate,
   clearStore,

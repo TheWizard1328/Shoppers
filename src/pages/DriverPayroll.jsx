@@ -1567,7 +1567,9 @@ export default function DriverPayroll() {
     try {
       const neededIds = new Set(fresh.map((d) => d.patient_id).filter(Boolean));
       if (neededIds.size > 0) {
-        const localPatients = await offlineDB.getAll(offlineDB.STORES.PATIENTS);
+        // OWNER SPEC (Nov 30 2026): fetch ONLY the patients these stops need
+        // by key, instead of scanning the whole patient store for the period.
+        const localPatients = await offlineDB.getByIds(offlineDB.STORES.PATIENTS, [...neededIds]);
         freshPatients = (localPatients || [])
           .filter((p) => p && neededIds.has(p.id))
           .map((p) => ({
@@ -1917,9 +1919,11 @@ export default function DriverPayroll() {
       try {
         // Oct 15 fix: the store is 'payroll' (offlineDB.STORES.PAYROLL) — the old
         // 'payroll_records' name threw "object store was not found" on EVERY device.
+        // OWNER SPEC (Nov 30 2026): read only THIS year's pay periods by index
+        // instead of the whole payroll store (the full scan was a 5-6s stall).
         const offlinePayrolls = await Promise.race([
-          offlineDB.getAll(offlineDB.STORES.PAYROLL),
-          new Promise((_, rej) => setTimeout(() => rej(new Error('offlineDB getAll PAYROLL timed out')), 5000))
+          offlineDB.getRecordsInIndexRange(offlineDB.STORES.PAYROLL, 'pay_period_start', `${year}-01-01`, `${year}-12-31`),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('offlineDB payroll range read timed out')), 5000))
         ]).catch(() => []) || [];
         determinedPeriodIndex = determinePreferredPayrollPeriodIndex({
           periods,

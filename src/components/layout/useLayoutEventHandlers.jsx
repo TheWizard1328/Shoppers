@@ -670,7 +670,10 @@ export function useLayoutEventHandlers({
     // Update patients state when patientDbPrioritySync finishes syncing fresh data
     const handleOfflinePatientsRefreshed = async () => {
       try {
-        const freshPatients = await offlineDB.getAll(offlineDB.STORES.PATIENTS).catch(() => []);
+        // OWNER SPEC (Nov 30 2026): the selected date's patients only.
+        const freshPatients = await offlineDB.getPatientsForDate(
+          globalFilters.getSelectedDate() || format(new Date(), 'yyyy-MM-dd')
+        ).catch(() => []);
         if (freshPatients && freshPatients.length > 0) {
           setPatients((prev) => {
             const merged = mergePatients(prev, freshPatients);

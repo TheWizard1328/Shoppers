@@ -297,7 +297,10 @@ export default function SmartRefreshIndicator({ inline = false, onManualRefresh 
       // UI update from offline DB
       try {
         const { offlineDB } = await import('../utils/offlineDatabase');
-        const freshPatients = await offlineDB.getAll(offlineDB.STORES.PATIENTS);
+        // OWNER SPEC (Nov 30 2026): scope to the selected date's deliveries
+        // instead of a full patient-store scan.
+        const { globalFilters: _gf } = await import('../utils/globalFilters');
+        const freshPatients = await offlineDB.getPatientsForDate(_gf.getSelectedDate());
         // CRITICAL (Sep 6 2026): This used to dispatch a patients-only
         // `pullToSyncDataReady` event. The Dashboard's handler treats ANY such event
         // as a delivery refresh: it nulls the current polyline, clears driver routes,

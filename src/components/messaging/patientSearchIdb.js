@@ -98,7 +98,9 @@ export async function searchPatientsIdb({ user, query, dateStr, mode, driverId, 
     }
 
     // ── DISPATCHER / ADMIN ──
-    const allPatients = await offlineDB.getAll(offlineDB.STORES.PATIENTS).catch(() => []);
+    // OWNER SPEC (Nov 30 2026): search the patients on the selected date's
+    // deliveries (all drivers) instead of scanning the whole patient store.
+    const allPatients = await offlineDB.getPatientsForDate(searchDate).catch(() => []);
     const storeIds = staffStoreIds(user);
     const scoped = staffSeesAllStores(user) || storeIds.length === 0
       ? allPatients

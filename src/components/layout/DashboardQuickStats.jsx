@@ -38,10 +38,13 @@ const getMonthDeliverySliceForStats = async (monthStr) => {
 // Return-address patient keys: one IDB patient scan per 10 min (cached) —
 // return detection needs the whole patient DB, which is no longer in memory.
 let _returnKeysCache = null; // { keys, at }
-const getReturnPatientKeysForStats = async () => {
+const getReturnPatientKeysForStats = async (monthStr, rows) => {
   const now = Date.now();
-  if (_returnKeysCache && (now - _returnKeysCache.at) < 600000) return _returnKeysCache.keys;
-  const allPatients = await offlineDB.getAll(offlineDB.STORES.PATIENTS).catch(() => []);
+  const cacheKey = `${monthStr}:${(rows || []).length}`;
+  if (_returnKeysCache && _returnKeysCache.cacheKey === cacheKey && (now - _returnKeysCache.at) < 600000) return _returnKeysCache.keys;
+  // OWNER SPEC (Nov 30 2026): return detection only needs the patients on the
+  // deliveries in scope (this month's slice), never the whole patient store.
+  const allPatients = await offlineDB.getPatientsForDeliveries(rows).catch(() => []);
   const keys = new Set();
   (allPatients || []).forEach((p) => {
     if (p && isReturnAddress(p.address)) {
@@ -49,7 +52,7 @@ const getReturnPatientKeysForStats = async () => {
       if (p.patient_id) keys.add(p.patient_id);
     }
   });
-  _returnKeysCache = { keys, at: now };
+  _returnKeysCache = { cacheKey, keys, at: now };
   return keys;
 };
 
@@ -129,7 +132,7 @@ export default function DashboardQuickStats({ currentUser, storeIds = [], isMobi
           return;
         }
 
-        const returnPatientKeys = await getReturnPatientKeysForStats();
+        const returnPatientKeys = await getReturnPatientKeysForStats(monthStr, allDeliveries);
         if (!isMountedRef.current) return;
         const isReturnDelivery = (d) => d?.patient_id && returnPatientKeys.has(d.patient_id);
 
