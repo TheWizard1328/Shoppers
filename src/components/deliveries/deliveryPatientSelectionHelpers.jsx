@@ -163,6 +163,9 @@ export const buildDuplicatePatientDraft = ({
     phone_secondary: '',
     last_delivery_date: '',  // Clear so first-time delivery checkbox works
     delivery_history: [],
+    // OWNER RULE (Dec 1 2026): a NEW patient file created while adding a delivery
+    // is always active, never a copy of the source record's inactive status.
+    status: 'active',
     _duplicateSource: true,
     _isNew: true
   };
@@ -287,6 +290,10 @@ export const buildNewAddressPatientDraft = ({
       last_delivery_date: '',  // Clear so first-time delivery checkbox works
       delivery_history: [],
       distance_from_store: null,
+      // OWNER RULE (Dec 1 2026): "if the patient is inactive and we change the
+      // address upon adding the delivery, the new status must be active instead
+      // of inactive like the previous file was." The new file is a live patient.
+      status: 'active',
       _newAddressSource: true,
       _isNew: true,
       _focusAddress: shouldAutoFocusFields

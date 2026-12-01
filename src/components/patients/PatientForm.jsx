@@ -333,6 +333,11 @@ export default function PatientForm({
         newPID = generatePatientId(allPatientsRef.current.map((p) => p.patient_id));
       }
 
+      const _isNewPatientRecord = duplicateMode === 'newAddress'
+        || duplicateMode === 'duplicate'
+        || duplicateMode === 'transfer'
+        || patient?._isNew === true
+        || !patient?.id;
       setFormData({
         patient_id: newPID,
         full_name: duplicateMode === 'duplicate' ? "" : patient.full_name || "",
@@ -345,7 +350,13 @@ export default function PatientForm({
         store_id: patient.store_id || "",
         time_window_start: patient.time_window_start || "",
         time_window_end: patient.time_window_end || "",
-        status: patient.status || "active",
+        // OWNER RULE (Dec 1 2026): a patient being ADDED TO A ROUTE is always
+        // active. newAddress / duplicate / transfer all create a NEW patient
+        // file from an existing one, and this line used to carry the source
+        // record's status across — so changing the address while adding a
+        // delivery produced a brand-new record that was already inactive,
+        // exactly like the file it came from. A new file is a live patient.
+        status: _isNewPatientRecord ? "active" : (patient.status || "active"),
         latitude: duplicateMode === 'newAddress' ? null : patient.latitude || null,
         longitude: duplicateMode === 'newAddress' ? null : patient.longitude || null,
         distance_from_store: duplicateMode === 'newAddress' ? null : patient.distance_from_store || null,
