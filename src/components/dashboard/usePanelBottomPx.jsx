@@ -108,33 +108,17 @@ function readPanelRect() {
         return Number.isFinite(z) ? z : 0;
       };
       cards.sort((a, b) => (zOf(b) - zOf(a)) || (b.r.height - a.r.height));
-      const front = cards[0].r;
       const bottom = Math.max(...cards.map(({ r }) => r.bottom));
-      // OWNER REPORT (Dec 1 2026): on a DISPATCHER rail the row sat at the
-      // SHORTEST card's top, so any taller unexpanded card that scrolled past
-      // covered the map-cycle FAB (cards are z 10070, the FAB row is z 100).
-      // A side-by-side rail is bottom-aligned, so the tallest card's top edge is
-      // the highest one: use min(top) and the row rides just above EVERY
-      // unexpanded card. A FANNED/STACKED rail keeps the front-card rule from
-      // Nov 26 2026 — there the taller card can be one tucked behind the front
-      // card, and following it lifted the row away from the card the eye sees.
-      // A real stack overlaps by a large fraction of a card; a horizontal rail
-      // separated by gap-1.5 never does. The old >4px test treated any nudge as
-      // a fan and kept the short front card's top, which is the bug the owner
-      // kept seeing on a dispatcher rail.
-      const overlapX = (a, b) => {
-        const ov = Math.min(a.right, b.right) - Math.max(a.left, b.left);
-        const narrow = Math.min(a.width, b.width);
-        return narrow > 0 && ov > narrow * 0.25;
-      };
-      const fanned = cards.some((a, i) => cards.some((b, j) => j > i && overlapX(a.r, b.r)));
-      // Only cards actually on screen horizontally may lift the row: on a phone
-      // carousel an off-screen card can be much taller, and following it would
-      // leave a dead gap above the single visible card.
+      // OWNER RULE (Dec 1 2026, latest): the row must ride above EVERY
+      // unexpanded card, in every layout. The Nov 26 front-card rule (used for a
+      // fanned/stacked rail) and the w10 overlap test both kept a SHORTER card's
+      // top on a dispatcher rail, so the row sat over the taller cards. The
+      // tallest card wins now, full stop — only cards actually on screen
+      // horizontally count, so an off-screen phone card cannot leave a dead gap.
       const onScreen = cards.filter(({ r }) => r.right > 0 && r.left < window.innerWidth);
       const pool = onScreen.length ? onScreen : cards;
-      const top = fanned ? front.top : Math.min(...pool.map(({ r }) => r.top));
-      const poolBottom = fanned ? bottom : Math.max(...pool.map(({ r }) => r.bottom));
+      const top = Math.min(...pool.map(({ r }) => r.top));
+      const poolBottom = Math.max(...pool.map(({ r }) => r.bottom));
       // OWNER REPORT (Dec 1 2026): the row still sat behind the cards after w10.
       // `height` was card-derived (tallest card), while the caller compares it
       // with the STRIP's remembered height — so a rail whose tallest card is
@@ -203,28 +187,31 @@ export function usePanelBottomPx(fallbackPx = 0, gapPx = 5, collapsedHeightPx = 
 
     const compute = () => {
       const rect = readPanelRect();
+      const live = rect && !rect.settling
+        ? Math.round(rect.containerBottom - rect.top + gapPx - CARD_VISIBLE_DROP_PX)
+        : null;
       let next;
       if (expandedRef.current) {
-        // A card is open — hold the locked (collapsed) value, never ride up.
-        next = lockedRef.current ?? fallbackPx;
+        // A card is open — hold the collapsed value, never ride up. The FABs are
+        // faded out in that state anyway (FABControls hides them).
+        next = lockedRef.current ?? (live && live > 0 ? live : fallbackPx);
+      } else if (live != null && live > 0) {
+        // OWNER REPORT (Dec 1 2026): the row sat ON TOP of the cards instead of
+        // above them. The old "grown" guard compared the live strip height with
+        // the REMEMBERED collapsed height and, whenever the strip had simply got
+        // taller than that stale number, held the old too-low value forever — the
+        // row then painted over the cards (it only became visible once the z
+        // order changed). The explicit expand event is the only expansion signal
+        // now: follow the live card top whenever no card is open.
+        next = live;
+        lockedRef.current = next;
       } else if (rect && rect.settling) {
         // Cards are sliding in (driver switch / reload): keep the last settled
         // value; never lock a mid-animation reading. Re-check shortly after.
         next = lockedRef.current ?? fallbackPx;
         setTimeout(schedule, 120);
-      } else if (!rect) {
-        next = lockedRef.current ?? fallbackPx;
       } else {
-        const grown = collapsedHeightPx > 0 && rect.height > collapsedHeightPx + 12;
-        if (grown) {
-          // The panel is taller than the remembered collapsed height even though
-          // no expand event was seen — trust the remembered height and hold.
-          next = lockedRef.current ?? fallbackPx;
-        } else {
-          const measured = Math.round(rect.containerBottom - rect.top + gapPx - CARD_VISIBLE_DROP_PX);
-          next = measured > 0 ? measured : fallbackPx;
-          lockedRef.current = next;
-        }
+        next = lockedRef.current ?? fallbackPx;
       }
       setPx((prev) => (prev === next ? prev : next));
     };
