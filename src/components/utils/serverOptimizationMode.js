@@ -53,6 +53,24 @@ const resolveAuthUser = async () => {
   }
 };
 
+// ── ONE SETTINGS ROW WINS (owner report Dec 1 2026) ────────────────────────
+// "Both should be using these route optimization settings from within the app's
+// route optimization settings." Two 'route_optimization' rows existed (one
+// 'best', one stale 'fastest' with serverSideOptimization true), and every
+// reader took rows[0] — whichever the API happened to return — so the engine
+// choice and the HERE search could differ between two runs of the same route.
+// The duplicate is gone; this picker keeps it that way: the MOST RECENTLY
+// UPDATED row is the one the settings panel last saved, so a stray duplicate
+// can never win again.
+const pickRouteOptimizationRow = (rows) => {
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  return rows.slice().sort((a, b) => {
+    const ta = Date.parse(a?.updated_date || a?.created_date || 0) || 0;
+    const tb = Date.parse(b?.updated_date || b?.created_date || 0) || 0;
+    return tb - ta;
+  })[0];
+};
+
 export const getActiveOptimizationEngine = async (currentUser = null) => {
   const user = currentUser || (await resolveAuthUser());
   if (!user || !isAppOwner(user)) return 'client';
@@ -61,7 +79,7 @@ export const getActiveOptimizationEngine = async (currentUser = null) => {
   }
   try {
     const rows = await getAppSettingRows('route_optimization');
-    const value = rows?.[0]?.setting_value || {};
+    const value = pickRouteOptimizationRow(rows)?.setting_value || {};
     const armed = value?.serverSideOptimization === true;
     _cachedMode = { mode: armed ? 'server' : 'client', at: Date.now(), checked: true };
     return _cachedMode.mode;
@@ -83,7 +101,7 @@ export const toggleActiveOptimizationEngine = async (currentUser = null) => {
   if (!user || !isAppOwner(user)) return null;
   try {
     const rows = await refreshAppSetting('route_optimization');
-    const row = rows?.[0];
+    const row = pickRouteOptimizationRow(rows);
     if (!row?.id) return null;
     const value = { ...(row.setting_value || {}) };
     const nextArmed = value.serverSideOptimization !== true;
@@ -122,7 +140,7 @@ export const forceResolveOptimizationMode = async (currentUser = null) => {
   if (!user || !isAppOwner(user)) return 'client';
   try {
     const rows = await refreshAppSetting('route_optimization');
-    const value = rows?.[0]?.setting_value || {};
+    const value = pickRouteOptimizationRow(rows)?.setting_value || {};
     const armed = value?.serverSideOptimization === true;
     const mode = armed ? 'server' : 'client';
     _cachedMode = { mode, at: Date.now(), checked: true };

@@ -890,7 +890,17 @@ Deno.serve(async (req) => {
     if (!routePrefs) {
       try {
         const sRows = await base44.entities.AppSettings.filter({ setting_key: 'route_optimization' });
-        const sVal = sRows?.[0]?.setting_value;
+        // ONE SETTINGS ROW WINS (owner report Dec 1 2026): two rows existed (one
+        // 'best', one stale 'fastest' with serverSideOptimization true) and this
+        // read took whichever came back first, so a server run could search with
+        // fastest/time while the client used best/quality — two different orders
+        // for the same stops. Take the row the settings panel saved last.
+        const _sPick = (Array.isArray(sRows) ? sRows.slice() : []).sort((a: any, b: any) => {
+          const ta = Date.parse(a?.updated_date || a?.created_date || 0) || 0;
+          const tb = Date.parse(b?.updated_date || b?.created_date || 0) || 0;
+          return tb - ta;
+        })[0];
+        const sVal = _sPick?.setting_value;
         if (sVal && typeof sVal === 'object') {
           routePrefs = {
             routePreference: sVal.polylineRoutePreference,
