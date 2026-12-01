@@ -43,6 +43,7 @@ const PUSH_DEDUP_KEY = 'square_low_balance_alert';
 // Fresh-compute imports (owner report Nov 25 2026): a push must quote the number
 // the Square Balances page shows, never a stale pipeline snapshot.
 import { refreshSquareBalancesNow, getSquareBalancesSnapshot } from './useSquareBalancesSummary';
+import { isEditorHostInstance } from '../utils/deviceManager';
 const DISMISS_TTL_MS = 24 * 60 * 60 * 1000;   // dismissal lasts a day (or until the state worsens)
 const PUSH_CARD_COOLDOWN_MS = 60 * 60 * 1000; // min gap between pushes for one card (owner spec Oct 13 2026)
 const PUSH_BALANCE_CHANGE_MIN = 5;            // $ — DOWNWARD drop that warrants a push (jitter never fires)
@@ -347,6 +348,20 @@ export default function SquareLowBalanceAlert({ ready, byLocId, currentUser, sid
   const fp = useMemo(() => (lowCards.length > 0 ? lowBalanceFingerprint(lowCards) : ''), [lowCards]);
 
   const [dismissed, setDismissed] = useState(() => readDismissed());
+  // HOST GATE (owner directive Dec 1 2026): "It should only be the desktop editor
+  // that does these checks for the square information and balances." Only
+  // THE-DESKTOP(Editor) may verify balances and push; every other owner device
+  // (phone, tablet, laptop) stays silent, which removes the multi-device burst
+  // at its source. The lookup is IDB-cached, so the steady state costs nothing.
+  const [isComputeHost, setComputeHost] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    if (!isOwner || !currentUser?.id) { setComputeHost(false); return undefined; }
+    isEditorHostInstance(currentUser.id)
+      .then((v) => { if (alive) setComputeHost(!!v); })
+      .catch(() => { if (alive) setComputeHost(false); });
+    return () => { alive = false; };
+  }, [isOwner, currentUser?.id]);
   const lowCardsRef = useRef(lowCards);
   lowCardsRef.current = lowCards;
 
@@ -363,7 +378,7 @@ export default function SquareLowBalanceAlert({ ready, byLocId, currentUser, sid
     [lowCards]
   );
   useEffect(() => {
-    if (!isOwner || !fp || !currentUser?.id) return undefined;
+    if (!isOwner || !isComputeHost || !fp || !currentUser?.id) return undefined;
     let cancelled = false;
     (async () => {
       try {
@@ -466,7 +481,7 @@ export default function SquareLowBalanceAlert({ ready, byLocId, currentUser, sid
     })();
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOwner, fp, currentUser?.id, lowCardsKey]);
+  }, [isOwner, isComputeHost, fp, currentUser?.id, lowCardsKey]);
 
   if (!isOwner || lowCards.length === 0) return null;
 
