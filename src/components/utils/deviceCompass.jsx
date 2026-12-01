@@ -143,7 +143,16 @@ function onCourseFix(pos) {
   if (debug) debug.bias = Math.round(bias);
 }
 
+// OWNER REPORT (Nov 30 2026 20:02): the phone froze at the phase-1 auto zoom. The
+// calibration watch is a second GPS subscription opened the instant the compass
+// mounts, i.e. during map boot, so it is deferred until the map has settled.
+let courseStartTimer = null;
 function startCourseCalibration() {
+  if (courseWatchId != null || courseStartTimer != null) return;
+  courseStartTimer = setTimeout(() => { courseStartTimer = null; openCourseWatch(); }, 15000);
+}
+
+function openCourseWatch() {
   if (courseWatchId != null) return;
   try {
     if (typeof navigator === 'undefined' || !navigator.geolocation) return;

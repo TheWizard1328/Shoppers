@@ -22,7 +22,18 @@ import { startDeviceCompass, requestCompassPermission, getCompassHeading, getCom
  * The readout is polled at 100ms (the bearing is latched per turn, so this is
  * cheap) with a short CSS ease so a bearing change reads as a swing, not a jump.
  */
-const POLL_MS = 100;
+// OWNER REPORT (Nov 30 2026 20:02): the phone APK froze right at the phase-1
+// auto zoom (10.4x badge) on 2.34.005 while the tablet, which has no
+// magnetometer and so never changed this state, was fine. The needle called
+// setRotation(-heading) every 100 ms with a fresh float, so a phone with a live
+// sensor re-rendered this button ten times a second and restarted its 180 ms
+// CSS transition each time, on top of the zoom animation and the marker rebuild
+// at the zoom band. It now polls at 250 ms, ignores changes under 2 degrees,
+// and stands still for the first seconds after mount and while the map is
+// mid-animation.
+const POLL_MS = 250;
+const MIN_STEP_DEG = 2;
+const BOOT_QUIET_MS = 6000;
 
 function readBearing() {
   try {
@@ -64,23 +75,39 @@ export default function MapNorthCompass({ visible = false, alwaysShowWhenRotated
   }, []);
 
   useEffect(() => {
+    const mountedAt = Date.now();
+    const apply = (next) => {
+      // Functional update returning the SAME value bails out of the render.
+      setRotation((prev) => {
+        let d = Math.abs(next - prev) % 360;
+        if (d > 180) d = 360 - d;
+        return d < MIN_STEP_DEG ? prev : next;
+      });
+    };
     const tick = () => {
+      // Hold still while the map boots / auto-zooms (phase 1) so the needle
+      // never competes with the zoom animation and the marker rebuild.
+      if (Date.now() - mountedAt < BOOT_QUIET_MS) return;
+      try {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        const since = Date.now() - (window._lastProgrammaticMapMove || 0);
+        if (since < 1500) return;
+      } catch { /* no window */ }
       const heading = getCompassHeading();
       if (heading != null) {
         // Compass heading H = the device's top edge faces H. North therefore
         // sits at -H on screen, so the red tip swings to true north.
-        setRotation(-heading);
+        apply(-heading);
         // A relative-only sensor (no magnetometer reference) is dimmed: the
         // needle still moves, but it cannot honestly claim true north.
         const dbg = getCompassDebug();
         setSource(dbg && dbg.source === 'relative' ? 'relative' : 'device');
       } else {
         // Fallback: screen angle of north = -mapBearing.
-        setRotation(-readBearing());
+        apply(-readBearing());
         setSource('map');
       }
     };
-    tick();
     const timer = setInterval(tick, POLL_MS);
     return () => clearInterval(timer);
   }, []);
