@@ -81,9 +81,16 @@ export default function DashboardDialogs({
         && (window.innerWidth <= 1024 || (window.matchMedia?.('(pointer: coarse)').matches ?? false));
       const bottomEdge = hasNav ? Math.round(nv.top) : vv;
       const height = Math.max(240, bottomEdge - top);
+      // Distance from the viewport bottom up to the nav's top edge. The panel is
+      // anchored with top + bottom instead of top + height so its bottom edge is
+      // pinned to the nav (or the viewport) and cannot land short, which is what
+      // left the empty strip under the footer (owner report Dec 1 2026).
+      const bottomOffset = Math.max(0, vv - bottomEdge);
       setPanelHasNav(hasNav);
       setPanelFill(mobileLike && height > 0);
-      setPanelBox((prev) => (prev && prev.top === top && prev.height === height ? prev : { top, height }));
+      setPanelBox((prev) => (prev && prev.top === top && prev.height === height && prev.bottomOffset === bottomOffset
+        ? prev
+        : { top, height, bottomOffset }));
     };
     read();
     window.addEventListener('resize', read);
@@ -196,8 +203,9 @@ export default function DashboardDialogs({
             ...(_panelFill && _panelBox
               // PHONE / TABLET WITH A BOTTOM NAV: full-bleed, exact pixel height
               // between the header's bottom edge and the nav's top edge.
-              ? { top: `${_panelBox.top}px`, left: 0, right: 0, bottom: 'auto', width: '100%',
-                  maxWidth: 'none', height: `${_panelBox.height}px`, maxHeight: 'none',
+              ? { top: `${_panelBox.top}px`, left: 0, right: 0,
+                  bottom: `${_panelBox.bottomOffset || 0}px`, width: '100%',
+                  maxWidth: 'none', height: 'auto', maxHeight: 'none',
                   transform: 'none', borderRadius: 0 }
               // TABLET LANDSCAPE / PC: centred card sized to content, capped at 90vh.
               : { maxHeight: '90vh' }),
