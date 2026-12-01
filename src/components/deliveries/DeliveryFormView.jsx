@@ -1795,7 +1795,7 @@ export default function DeliveryFormView({
                               isCompletionStatus={isCompletionStatus} completionTime={completionTime} setCompletionTime={setCompletionTime}
                               availableStores={availableStores} allDeliveries={allDeliveries} patientDistanceKm={effectivePatientDistanceKm}
                               currentUser={currentUser} setSelectedPickupOption={setSelectedPickupOption} mapPatient={selectedPatient}
-                              isCyclingMarker={!!delivery?.is_cycling_marker}
+                              isCyclingMarker={!!delivery?.is_cycling_marker} badgeStore={badgeStore}
                               showDistanceRefresh onDistanceUpdated={setRefreshedPatientKm} />
                           
                             </div>
@@ -2049,7 +2049,7 @@ export default function DeliveryFormView({
                             isCompletionStatus={isCompletionStatus} completionTime={completionTime} setCompletionTime={setCompletionTime}
                             availableStores={availableStores} allDeliveries={allDeliveries} patientDistanceKm={effectivePatientDistanceKm}
                             currentUser={currentUser} setSelectedPickupOption={setSelectedPickupOption} mapPatient={selectedPatient}
-                            isCyclingMarker={!!delivery?.is_cycling_marker}
+                            isCyclingMarker={!!delivery?.is_cycling_marker} badgeStore={badgeStore}
                             showDistanceRefresh onDistanceUpdated={setRefreshedPatientKm} />
                         
                           </div>

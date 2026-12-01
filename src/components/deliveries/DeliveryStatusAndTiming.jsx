@@ -56,6 +56,7 @@ export default function DeliveryStatusAndTiming({
   patientDistanceKm = null,
   mapPatient = null, // patient whose distance the refresh chip re-measures (owner request Dec 1 2026)
   showDistanceRefresh = false, // true when this form shows the refresh-distance chip on the Store row
+  badgeStore = null, // the REAL Store record (with latitude/longitude) behind the selected store
   onDistanceUpdated
 }) {
   const completionTimeRef = useRef(null);
@@ -224,7 +225,7 @@ export default function DeliveryStatusAndTiming({
           {!showStoreBadge && showDistanceRefresh && mapPatient &&
           <DistanceRefreshBadge
             patient={mapPatient}
-            store={badgeStoreForPickup}
+            store={badgeStore || badgeStoreForPickup}
             delivery={delivery ? { id: delivery.id, delivery_date: formData?.delivery_date || delivery.delivery_date, paid_km_override: formData?.paid_km_override } : null}
             currentUser={currentUser}
             disabled={isSaving}
