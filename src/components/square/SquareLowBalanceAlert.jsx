@@ -47,6 +47,20 @@ const DISMISS_TTL_MS = 24 * 60 * 60 * 1000;   // dismissal lasts a day (or until
 const PUSH_CARD_COOLDOWN_MS = 60 * 60 * 1000; // min gap between pushes for one card (owner spec Oct 13 2026)
 const PUSH_BALANCE_CHANGE_MIN = 5;            // $ — DOWNWARD drop that warrants a push (jitter never fires)
 const PUSH_STAGGER_MAX_MS = 15000;            // random boot stagger so only ONE owner device claims a send
+// BURST GUARDS (owner report Dec 1 2026): "I keep getting push notifications and
+// in-app messages for low Square balances every minute or two ... I just got two
+// while dictating this message", and later "multiple notifications read aloud to
+// me but I only see one in my notification shade". Every owner device (phone,
+// tablet, desktop) evaluates the SAME low state at the same moment, and the old
+// claim-then-send wrote the claim and sent without re-reading it, so all of them
+// announced. The shared notification tag then collapsed the cards into ONE shade
+// entry while each send was still spoken aloud. Fixes: a claim is now verified
+// after a settle delay so exactly one device sends, a global gap stops bursts of
+// any kind, and a card's push memory outlives its low state so a balance that
+// dips out of "low" and back in cannot bypass its own cooldown.
+const PUSH_CLAIM_SETTLE_MS = 2000;            // wait, then re-read the claim to see who won
+const PUSH_GLOBAL_COOLDOWN_MS = 15 * 60 * 1000; // never two low-balance pushes within 15 min
+const PUSH_CARD_MEMORY_MS = 24 * 60 * 60 * 1000; // remember a card's last push for 24h
 const RESHOW_MS_MOBILE = 60 * 60 * 1000;      // mobile re-pop while the state stays low (owner spec Oct 13 2026)
 const AUTO_HIDE_MS = 12000;
 const BALLOON_WIDTH = 262;
@@ -275,19 +289,35 @@ export function isBalloonDismissed(lowCards, dismissed) {
 // sentAt, others keep their last push time).
 export function computeLowBalancePushes(cards, prevCards, now = Date.now()) {
   const list = cards || [];
-  const pushCards = list.filter((c) => {
-    const prev = prevCards?.[c.locId] || null;
+  const record = (prevCards && typeof prevCards === 'object') ? prevCards : {};
+  const lowIds = new Set(list.map((c) => c.locId));
+  // Global gap: however many cards are low, at most one low-balance push per
+  // window. This is what stops a burst from several owner devices or from a
+  // balance that wobbles around the low line.
+  const lastGlobal = Number(record.__lastSentAt || 0);
+  const globalBlocked = lastGlobal > 0 && now - lastGlobal < PUSH_GLOBAL_COOLDOWN_MS;
+  const pushCards = globalBlocked ? [] : list.filter((c) => {
+    const prev = record[c.locId] || null;
     if (!prev) return true; // first detection of this low card
     const drop = Number(prev.balance) - Number(c.balance);
     if (drop < PUSH_BALANCE_CHANGE_MIN) return false; // unchanged or rising
     return now - Number(prev.sentAt || 0) >= PUSH_CARD_COOLDOWN_MS;
   });
   const nextCards = {};
+  // Carry forward the memory of cards that are not low RIGHT NOW (24h): a card
+  // that flickers out of the low set and back in keeps its cooldown instead of
+  // looking like a brand-new low card and pushing again.
+  for (const [id, v] of Object.entries(record)) {
+    if (id === '__lastSentAt' || lowIds.has(id)) continue;
+    if (now - Number(v?.sentAt || 0) < PUSH_CARD_MEMORY_MS) nextCards[id] = v;
+  }
   for (const c of list) {
-    const prev = prevCards?.[c.locId] || null;
+    const prev = record[c.locId] || null;
     const pushed = pushCards.some((pc) => pc.locId === c.locId);
     nextCards[c.locId] = { balance: Math.round(Number(c.balance) * 100) / 100, sentAt: pushed ? now : Number(prev?.sentAt || 0) };
   }
+  if (pushCards.length > 0) nextCards.__lastSentAt = now;
+  else if (lastGlobal > 0) nextCards.__lastSentAt = lastGlobal;
   return { pushCards, nextCards };
 }
 
@@ -392,14 +422,26 @@ export default function SquareLowBalanceAlert({ ready, byLocId, currentUser, sid
         // stay silent. If the push fails, roll the claim back so the next
         // boot retries instead of being marked done.
         const prevValue = rec?.setting_value || null;
-        const payload = { cards: nextCards, updatedAt: now };
+        // CLAIM, THEN VERIFY (owner report Dec 1 2026): write the claim, give the
+        // other owner devices a moment to overwrite it, then re-read. Only the
+        // device whose token is still on the record sends, so one low balance
+        // announces ONCE no matter how many owner devices are open.
+        const claimToken = `${currentUser.id}:${now}:${Math.random().toString(36).slice(2, 8)}`;
+        const payload = { cards: nextCards, updatedAt: now, claim: { token: claimToken, at: now } };
         let createdId = null;
         if (rec?.id) await base44.entities.AppSettings.update(rec.id, { setting_value: payload });
         else {
           const created = await base44.entities.AppSettings.create({ setting_key: PUSH_DEDUP_KEY, setting_value: payload });
           createdId = created?.id || null;
         }
+        await new Promise((r) => { setTimeout(r, PUSH_CLAIM_SETTLE_MS); });
         if (cancelled) return;
+        const verify = await readPushDedupRecord();
+        const claimWinner = verify.ok ? verify.rec?.setting_value?.claim?.token : null;
+        if (!verify.ok || claimWinner !== claimToken) {
+          console.log('[SquareLowBalance] another owner device claimed this alert — staying silent');
+          return;
+        }
         const res = await sendPushForNotification({
           receiverId: currentUser.id,
           senderName: 'RxDeliver',

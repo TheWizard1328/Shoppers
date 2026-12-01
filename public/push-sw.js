@@ -68,6 +68,10 @@ self.addEventListener('push', (event) => {
     // Default tag collapses RxDeliver pushes into the newest one instead of
     // stacking a wall of notifications (backlog or busy periods).
     tag: data.tag || 'rxdeliver',
+    // renotify:false — a replacement for the same tag must never re-alert. TalkBack
+    // was reading every replacement aloud while the shade still showed one card
+    // (owner report Dec 1 2026).
+    renotify: false,
     requireInteraction: !!data.requireInteraction,
   };
 
