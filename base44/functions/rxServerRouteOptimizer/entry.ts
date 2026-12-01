@@ -771,11 +771,19 @@ Deno.serve(async (req) => {
     const {
       driverId, driverName = null, deliveryDate, currentMinutes,
       winterPadFactor = null, // winter-mode ETA multiplier, sent by the client
+      // WINTER MODE (owner rule Dec 1 2026): while winter mode is on the client
+      // sends winterMode:true and every cycling leg is sequenced and drawn as
+      // PEDESTRIAN (walking) - a bicycle route is not rideable in ice and snow.
+      winterMode = false,
       origin, home = null, startOrder = 0,
       liveArrivalOrigin = null,
       stops = [],
       options = {},
     } = payload || {};
+
+    // Declared ONCE here (TDZ guard: the cycling sequence pass uses it far above
+    // the polyline section that first needed it).
+    const _winterMode = winterMode === true;
 
     if (!driverId || !deliveryDate || !Number.isFinite(Number(currentMinutes))) {
       return Response.json({ success: true, supported: false, reason: 'missing_driver_date_or_time' });
@@ -1079,7 +1087,7 @@ Deno.serve(async (req) => {
         try {
           const seqResult = await sequenceWithRetry({
             origin, stops: cyclingPool, destination: { lat: _endMarker.lat, lng: _endMarker.lng },
-            mode: 'bicycle', apiKey, deliveryDate, currentMinutes, includeTimeWindows, routePrefs,
+            mode: _winterMode ? 'pedestrian' : 'bicycle', apiKey, deliveryDate, currentMinutes, includeTimeWindows, routePrefs,
           });
           orderedCycling = resolveSequence(seqResult, cyclingPool);
           hereCalls++;
@@ -1308,9 +1316,13 @@ Deno.serve(async (req) => {
     // the END marker are bicycle; legs into driving stops are car). Consecutive
     // legs sharing a mode go through ONE Router call — a mixed route costs two
     // calls total, a pure driving route stays ONE (unchanged phase-1 behavior).
-    const legModeFor = (stop) => stop.isCyclingMarker
-      ? (String(stop.deliveryNotes || '').toLowerCase().includes('start') || !_cyclingLoopPending ? 'car' : 'bicycle')
-      : (String(stop.transportMode || '').toLowerCase() === 'cycling' && _cyclingLoopPending ? 'bicycle' : 'car');
+    // Winter mode substitutes walking for every bicycle leg (see _winterMode above).
+    const legModeFor = (stop) => {
+      const raw = stop.isCyclingMarker
+        ? (String(stop.deliveryNotes || '').toLowerCase().includes('start') || !_cyclingLoopPending ? 'car' : 'bicycle')
+        : (String(stop.transportMode || '').toLowerCase() === 'cycling' && _cyclingLoopPending ? 'bicycle' : 'car');
+      return _winterMode && raw === 'bicycle' ? 'pedestrian' : raw;
+    };
     // CLIENT PARITY (routePolylineGenerator.js ~line 285): ONLY en_route /
     // in_transit stops (+ cycling markers + cycling-mode stops) receive
     // polylines. Pending stops are NOT part of the chain — legs bridge
@@ -1825,7 +1837,7 @@ Deno.serve(async (req) => {
         stop_order: newOrder,
         delivery_time_eta: stageEtaMap.get(stop.id) || null,
         ...(isNextStop ? { isNextDelivery: true } : { isNextDelivery: false }),
-        transport_mode: legModeFor(stop) === 'bicycle' ? 'cycling' : 'driving',
+        transport_mode: legModeFor(stop) === 'bicycle' ? 'cycling' : (legModeFor(stop) === 'pedestrian' ? 'pedestrian' : 'driving'),
         ...(statusToWrite ? { status: statusToWrite } : {}),
         travel_dist: isPending ? null : (logicalDistanceKm != null ? logicalDistanceKm : null),
         ...(!isPending && logicalDurationMinutes != null ? { estimated_duration_minutes: logicalDurationMinutes } : {}),

@@ -52,7 +52,12 @@ export const ROUTE_PREFERENCE_VALUES = ['fastest', 'shortest', 'best'];
 
 export function resolveSequenceSearch({ routePreference, trafficAware, transportMode = 'car' } = {}) {
   const pref = ROUTE_PREFERENCE_VALUES.includes(routePreference) ? routePreference : 'fastest';
-  const traffic = trafficAware === true;
+  // HERE's traffic flag is a CAR concept. WINTER MODE (owner rule Dec 1 2026)
+  // routes cycling legs as pedestrian, and asking for traffic on a pedestrian
+  // search is not valid, so it is dropped for every non-car mode here - one rule
+  // for both engines (this file is the shared resolver).
+  const _isCarMode = String(transportMode || 'car') === 'car';
+  const traffic = trafficAware === true && _isCarMode;
   if (pref === 'shortest') {
     return { preference: pref, traffic: false, mode: `shortest;${transportMode}`, improveFor: 'distance' };
   }

@@ -730,10 +730,12 @@ export const buildServerOptimizeRequest = async ({
   });
 
   let winterPadFactor = null;
+  let winterModeEnabled = false;
   try {
     const winter = await getWinterModeSettings();
+    winterModeEnabled = winter?.enabled === true;
     if (winter?.enabled && Number(winter.eta_factor) > 0) winterPadFactor = Number(winter.eta_factor);
-  } catch (_) { winterPadFactor = null; }
+  } catch (_) { winterPadFactor = null; winterModeEnabled = false; }
 
   return {
     supported: true,
@@ -745,6 +747,9 @@ export const buildServerOptimizeRequest = async ({
       // Winter-mode ETA pad, same value the client ladder applies, so the two
       // engines produce identical ETAs (owner report Nov 16 2026).
       winterPadFactor: winterPadFactor ?? null,
+      // WINTER MODE (owner rule Dec 1 2026): tells the server engine to sequence
+      // and draw every cycling leg as walking, matching the client engine.
+      winterMode: winterModeEnabled,
       origin: { lat: origin.lat, lng: origin.lng },
       ...(_liveArrivalOrigin ? { liveArrivalOrigin: _liveArrivalOrigin } : {}),
       ...(polylineOrigin ? { polylineOrigin: { lat: polylineOrigin.lat, lng: polylineOrigin.lng } } : {}),

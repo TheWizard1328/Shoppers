@@ -89,6 +89,35 @@ export function getCachedWinterModeSync() {
   return _cached || DEFAULT_WINTER_MODE;
 }
 
+/**
+ * ── WINTER MODE SWAPS CYCLING FOR WALKING (owner rule, Dec 1 2026) ───────────
+ * "When it's active cycling travel mode becomes walking travel mode and thus any
+ * route optimizations in polyline generations uses walking mode instead of
+ * cycling when winter is activated."
+ *
+ * A bicycle route in ice and snow is not rideable, so while winter mode is on
+ * every cycling leg is routed and timed as PEDESTRIAN (walking). Applied in one
+ * place per side so both engines and every polyline path agree:
+ *   - client polyline modes (routePolylineGenerator.resolveMode)
+ *   - Google Directions requests (clientRouteGoogle)
+ *   - ETA ladder (legTravelMinutes -> routeRules.legTravelMinutesFrom)
+ *   - client engine HERE sequencing (cyclingHereMode / 'bicycle' leg)
+ *   - server engine (rxServerRouteOptimizer legModeFor + cycling sequence pass)
+ * The stop's stored transport_mode is NEVER rewritten: this is a routing-time
+ * substitution only, so turning winter mode off restores cycling exactly.
+ */
+export const WINTER_SUBSTITUTE_FOR_CYCLING = 'pedestrian';
+
+export function isWinterModeEnabledSync() {
+  return getCachedWinterModeSync()?.enabled === true;
+}
+
+export function winterAdjustedTravelMode(mode, enabled = isWinterModeEnabledSync()) {
+  const m = String(mode || '').toLowerCase();
+  if (enabled && m === 'cycling') return WINTER_SUBSTITUTE_FOR_CYCLING;
+  return m || 'driving';
+}
+
 // Auto-invalidate when an admin saves app settings (AppSettingsPanel dispatch).
 if (typeof window !== 'undefined') {
   window.addEventListener?.('appSettingsUpdated', () => invalidateWinterModeCache());

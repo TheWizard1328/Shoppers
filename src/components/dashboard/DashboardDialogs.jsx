@@ -177,7 +177,10 @@ export default function DashboardDialogs({
 
       <Dialog open={showOptimizationSettings} onOpenChange={setShowOptimizationSettings}>
         <DialogContent
-          className="max-w-2xl p-0 z-[62000] flex flex-col overflow-hidden"
+          // OWNER REQUEST (Dec 1 2026): the X is gone from this panel - the
+          // static footer's Cancel button is the way out. [&>button.absolute]
+          // targets only DialogContent's own built-in close button.
+          className="max-w-2xl p-0 z-[62000] flex flex-col overflow-hidden [&>button.absolute]:hidden"
           style={{
             display: 'flex', flexDirection: 'column', minHeight: 0,
             ...(_panelHasNav && _panelBox

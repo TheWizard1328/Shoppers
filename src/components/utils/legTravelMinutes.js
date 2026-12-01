@@ -10,6 +10,7 @@ import {
   SAME_ADDRESS_TRAVEL_MINUTES as SHARED_SAME_ADDRESS_TRAVEL_MINUTES,
   legTravelMinutesFrom,
 } from '../../../base44/functions/rxServerRouteOptimizer/routeRules.js';
+import { winterAdjustedTravelMode } from './winterModeSettings';
 
 export const SAME_ADDRESS_TRAVEL_MINUTES = SHARED_SAME_ADDRESS_TRAVEL_MINUTES;
 
@@ -23,7 +24,8 @@ export const getLegTravelMinutes = ({
     freshMinutes,
     freshLegSeconds: preferLeg ? freshLegSeconds : freshLegSeconds,
     nearPreviousStop,
-    mode: legMode,
+    // WINTER MODE (owner rule Dec 1 2026): cycling legs are timed at walking speed.
+    mode: winterAdjustedTravelMode(legMode),
     winterPadFactor,
     crowFliesKmValue,
   });

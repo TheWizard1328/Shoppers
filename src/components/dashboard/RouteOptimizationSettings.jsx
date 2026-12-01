@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useRef } from "react";
 import { getAppSettingRows, getFreshAppSettingRows } from '@/components/utils/appSettingsCache';
+import { getWinterModeSettings, invalidateWinterModeCache, DEFAULT_WINTER_MODE } from '@/components/utils/winterModeSettings';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Settings, MapPin, Clock, Truck, Target, Save, RotateCcw, Navigation, AlertTriangle, Route as RouteIcon, Gauge } from "lucide-react";
-import { userHasRole } from "../utils/userRoles";
+import { Settings, MapPin, Clock, Truck, Target, Save, RotateCcw, Navigation, AlertTriangle, Route as RouteIcon, Gauge, Snowflake } from "lucide-react";
+import { userHasRole, isAppOwner } from "../utils/userRoles";
 import { locationTracker } from "../utils/locationTracker";
 import { base44 } from "@/api/base44Client";
 import { loadUserSettings, saveSetting } from "../utils/userSettingsManager";
@@ -113,7 +114,12 @@ export const getRouteOptimizationSettings = () => {
 
 export default function RouteOptimizationSettings({ onClose, currentUser , fullBleed = false }) {
   const isOwner = currentUser?.role === 'admin';
+  const isAppOwnerUser = isAppOwner(currentUser);
   const [settings, setSettings] = useState(getStoredSettings());
+  // Winter mode master toggle (owner only). The rest of the winter settings stay
+  // in Admin Utilities; this reads and writes only winter_mode.enabled.
+  const [winterModeEnabled, setWinterModeEnabled] = useState(false);
+  const [winterModeBusy, setWinterModeBusy] = useState(false);
   const [isDetectingLocation, setIsDetectingLocation] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [breadcrumbsEnabled, setBreadcrumbsEnabled] = useState(false);
@@ -291,6 +297,60 @@ export default function RouteOptimizationSettings({ onClose, currentUser , fullB
     loadBreadcrumbsSettings();
   }, [currentUser?.id]);
 
+  // ── WINTER MODE: read the current master toggle ──────────────────────────
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const w = await getWinterModeSettings({ force: true });
+        if (!cancelled) setWinterModeEnabled(w?.enabled === true);
+      } catch (_) { /* keep false */ }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  /**
+   * Flip winter mode for the WHOLE app. Writes winter_mode.enabled into the same
+   * AppSettings row Admin Utilities owns (refresh_intervals), preserving every
+   * other winter field, then busts the cache so the next optimization and every
+   * polyline generation sees it immediately.
+   */
+  const handleWinterModeToggle = async (next) => {
+    const want = next === true;
+    setWinterModeEnabled(want);
+    setWinterModeBusy(true);
+    try {
+      const rows = await getFreshAppSettingRows('refresh_intervals');
+      const row = rows?.[0];
+      const existing = (row?.setting_value?.winter_mode && typeof row.setting_value.winter_mode === 'object')
+        ? row.setting_value.winter_mode
+        : {};
+      const mergedWinter = { ...DEFAULT_WINTER_MODE, ...existing, enabled: want };
+      const nextValue = { ...(row?.setting_value || {}), winter_mode: mergedWinter };
+      if (row?.id) {
+        await base44.entities.AppSettings.update(row.id, { setting_value: nextValue });
+      } else {
+        await base44.entities.AppSettings.create({
+          setting_key: 'refresh_intervals',
+          setting_value: nextValue,
+          description: 'Refresh intervals and winter mode settings',
+        });
+      }
+      invalidateWinterModeCache();
+      await getWinterModeSettings({ force: true }).catch(() => null);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('appSettingsUpdated'));
+        window.dispatchEvent(new CustomEvent('winterModeChanged', { detail: { enabled: want } }));
+      }
+      console.log(`[RouteOptimizationSettings] winter mode ${want ? 'ENABLED' : 'DISABLED'} for all drivers`);
+    } catch (e) {
+      console.error('[RouteOptimizationSettings] winter mode save failed:', e?.message || e);
+      setWinterModeEnabled(!want); // revert the switch
+    } finally {
+      setWinterModeBusy(false);
+    }
+  };
+
   return (
     <Card className={`w-full max-w-none flex flex-col overflow-hidden flex-1 min-h-0${fullBleed ? ' rounded-none border-0 shadow-none' : ''}`}>
       <CardHeader className="border-b border-slate-200 dark:border-slate-700 shrink-0">
@@ -299,24 +359,9 @@ export default function RouteOptimizationSettings({ onClose, currentUser , fullB
             <Settings className="w-5 h-5 text-emerald-600" />
             Route Optimization Settings
           </CardTitle>
-          <div className="px-3 flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleReset}
-              className="gap-2">
-              <RotateCcw className="w-3.5 h-3.5" />
-              Reset
-            </Button>
-            <Button
-              size="sm"
-              onClick={handleSave}
-              disabled={!hasUnsavedChanges}
-              className="bg-emerald-600 hover:bg-emerald-700 gap-2">
-              <Save className="w-3.5 h-3.5" />
-              Save
-            </Button>
-          </div>
+          {/* OWNER REQUEST (Dec 1 2026): Reset / Cancel / Save moved out of the
+              header into a static footer, right aligned, and the dialog's X was
+              removed - the footer's Cancel is the only way out now. */}
         </div>
       </CardHeader>
 
@@ -352,6 +397,33 @@ export default function RouteOptimizationSettings({ onClose, currentUser , fullB
               onCheckedChange={(v) => handleSettingChange('polylineTrafficAware', v)}
             />
           </div>
+
+          {/* ── WINTER MODE (owner request Dec 1 2026) ────────────────────────
+              The winter settings themselves stay in Admin Utilities (AppSettings
+              refresh_intervals > winter_mode: eta factor, GPS snap, arrival
+              radius, cold thresholds, breadcrumb gate). This is only the master
+              on/off, moved here so the owner can flip it quickly. App-owner only,
+              but it applies to every driver's routing and optimization.
+              Winter mode also routes and times every cycling leg as WALKING. */}
+          {isAppOwnerUser && (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50/50 dark:bg-sky-950/20 p-3">
+              <div className="space-y-1">
+                <Label htmlFor="winterMode" className="text-sm flex items-center gap-2">
+                  <Snowflake className="w-3.5 h-3.5" />
+                  Winter mode
+                </Label>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Pads ETAs and routes cycling legs as walking. Applies to all drivers.
+                </p>
+              </div>
+              <Switch
+                id="winterMode"
+                checked={winterModeEnabled === true}
+                disabled={winterModeBusy}
+                onCheckedChange={handleWinterModeToggle}
+              />
+            </div>
+          )}
 
           <div className="grid grid-cols-3 gap-3">
             {[
@@ -756,6 +828,33 @@ export default function RouteOptimizationSettings({ onClose, currentUser , fullB
           </div>
         }
       </CardContent>
+
+      {/* STATIC FOOTER (owner request Dec 1 2026): always visible, never scrolls
+          with the settings, right aligned: Reset, Cancel, green Save. */}
+      <div className="shrink-0 border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-3 flex items-center justify-end gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={handleReset}
+          className="gap-2">
+          <RotateCcw className="w-3.5 h-3.5" />
+          Reset
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => { if (onClose) onClose(); }}>
+          Cancel
+        </Button>
+        <Button
+          size="sm"
+          onClick={handleSave}
+          disabled={!hasUnsavedChanges}
+          className="bg-emerald-600 hover:bg-emerald-700 gap-2">
+          <Save className="w-3.5 h-3.5" />
+          Save
+        </Button>
+      </div>
     </Card>);
 
 }

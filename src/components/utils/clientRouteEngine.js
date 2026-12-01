@@ -28,7 +28,7 @@ import { base44 } from '@/api/base44Client';
 import { getInterStoreLocationSync, isInterStoreDelivery } from '@/components/utils/interStoreDisplayName';
 import { generateRoutePolylines, decodeGooglePolyline } from '@/components/utils/routePolylineGenerator';
 import { filterDeleted } from './deletedDeliveryRegistry';
-import { getWinterModeSettings } from '@/components/utils/winterModeSettings';
+import { getWinterModeSettings, winterAdjustedTravelMode } from '@/components/utils/winterModeSettings';
 import { getPolylineRoutePrefs } from '@/components/utils/polylineRoutePrefs';
 /**
  * clientRouteEngine.js
@@ -767,7 +767,10 @@ export async function optimizeRouteClientSide({
   const effectiveTravelMode = preferredTravelMode === 'cycling' ? 'driving' : preferredTravelMode;
   const hereTransportMode = effectiveTravelMode === 'pedestrian' ? 'pedestrian' : 'car';
   // When optimizing a cycling-only segment, use bicycle mode for HERE sequencing
-  const cyclingHereMode = cyclingSegmentOnly ? 'bicycle' : hereTransportMode;
+  // WINTER MODE (owner rule Dec 1 2026): cycling legs sequence as WALKING.
+  const cyclingHereMode = winterAdjustedTravelMode(cyclingSegmentOnly ? 'cycling' : effectiveTravelMode) === 'pedestrian'
+    ? 'pedestrian'
+    : (cyclingSegmentOnly ? 'bicycle' : hereTransportMode);
 
   // Current time in Edmonton
   // SHARED Alberta rule (albertaTime): 'now' must be the province wall clock,
@@ -1543,7 +1546,7 @@ let _inheritedWindowCount = 0;
         sequenceStart: cyclingLegOrigin,
         stops: cyclingPool,
         origin: cyclingLegOrigin,
-        hereMode: 'bicycle',
+        hereMode: winterAdjustedTravelMode('cycling') === 'pedestrian' ? 'pedestrian' : 'bicycle',
         destination: cyclingDest
       });
 

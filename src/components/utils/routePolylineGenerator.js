@@ -19,7 +19,7 @@ import { isPolylineEligibleStop as sharedIsPolylineEligible, hasPendingCyclingLo
 import { haversineKm } from './geoUtils';
 import { getMultiStopRouteGoogle } from '@/components/utils/clientRouteGoogle';
 import { getPolylineRoutePrefs } from '@/components/utils/polylineRoutePrefs';
-import { getWinterModeSettings } from '@/components/utils/winterModeSettings';
+import { getWinterModeSettings, winterAdjustedTravelMode } from '@/components/utils/winterModeSettings';
 import { getCyclingMarkerDisplayInfo } from '@/components/utils/deliveryTypeUtils';
 
 /**
@@ -545,7 +545,12 @@ export async function generateRoutePolylines({
     ? { lat: Number(_orderedStops[_startMarkerIdx].lat), lon: Number(_orderedStops[_startMarkerIdx].lng) }
     : null;
 
-  const resolveMode = (delivery) => {
+  // WINTER MODE (owner rule Dec 1 2026): cycling legs are routed and timed as
+  // WALKING while winter mode is on. Applied to the mode this generator hands the
+  // provider, so HERE/Google draw a pedestrian route; the stop's stored
+  // transport_mode is never rewritten.
+  const _winterCyclingAsWalking = (mode) => winterAdjustedTravelMode(mode);
+  const _resolveModeRaw = (delivery) => {
     const idx = _idxById.has(String(delivery?.id)) ? _idxById.get(String(delivery?.id)) : -1;
     const isMarker = delivery?.is_cycling_marker === true;
 
@@ -576,6 +581,9 @@ export async function generateRoutePolylines({
     if (raw === 'pedestrian') return 'pedestrian';
     return 'driving';
   };
+  // Every mode this generator sends to a provider passes through here, so winter
+  // mode swaps a cycling leg to pedestrian in ONE place (owner rule Dec 1 2026).
+  const resolveMode = (delivery) => _winterCyclingAsWalking(_resolveModeRaw(delivery));
 
   // Eligible stops: en_route + in_transit, plus cycling markers (even if pending),
   // plus cycling-segment cycling stops. Pending non-marker stops get NO polylines

@@ -45,6 +45,13 @@ function encodeGooglePolyline(points) {
  * @param {{driverId?:string, userName?:string, purpose?:string}} _opts purpose is forwarded to the backend for the Maps API usage log
  */
 export async function getMultiStopRouteGoogle(points, transportMode, _googleApiKey, _opts = {}) {
+  // WINTER MODE (owner rule Dec 1 2026): a cycling leg is routed as WALKING while
+  // winter mode is on, so Google gets 'pedestrian' (-> walking) instead of bicycle.
+  // Imported lazily to keep this module dependency-light.
+  try {
+    const { winterAdjustedTravelMode } = await import('@/components/utils/winterModeSettings');
+    transportMode = winterAdjustedTravelMode(transportMode);
+  } catch (_) { /* keep the given mode */ }
   const validPoints = (points || []).filter((p) => Number.isFinite(p?.lat) && Number.isFinite(p?.lon));
   if (validPoints.length < 2) return { sections: [], usedFallbackPolyline: false };
 
