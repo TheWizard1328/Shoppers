@@ -1791,13 +1791,10 @@ export default function DeliveryFormView({
                           
                               <DeliveryStatusAndTiming
                               formData={formData} setFormData={setFormData}
-                              delivery={delivery} isPickupMode={isPickupMode} isSaving={isSaving}
-                              showStoreBadge={isPickupMode}
-                              isCompletionStatus={isCompletionStatus}
-                              completionTime={completionTime} setCompletionTime={setCompletionTime}
-                              availableStores={availableStores} allDeliveries={allDeliveries}
-                              patientDistanceKm={effectivePatientDistanceKm}
-                              currentUser={currentUser} setSelectedPickupOption={setSelectedPickupOption}
+                              delivery={delivery} isPickupMode={isPickupMode} isSaving={isSaving} showStoreBadge={isPickupMode}
+                              isCompletionStatus={isCompletionStatus} completionTime={completionTime} setCompletionTime={setCompletionTime}
+                              availableStores={availableStores} allDeliveries={allDeliveries} patientDistanceKm={effectivePatientDistanceKm}
+                              currentUser={currentUser} setSelectedPickupOption={setSelectedPickupOption} mapPatient={selectedPatient}
                               isCyclingMarker={!!delivery?.is_cycling_marker} />
                           
                             </div>
@@ -1809,16 +1806,9 @@ export default function DeliveryFormView({
                                     <Label className="text-sm font-semibold text-body">Address</Label>
                                     <div className="flex items-center gap-1 shrink-0">
                                       <AddressActionBadges
-                                      patient={selectedPatient}
-                                      store={badgeStore}
-                                      polylineDelivery={delivery}
-                                      delivery={delivery ? {
-                                        id: delivery.id,
-                                        delivery_date: formData.delivery_date || delivery.delivery_date,
-                                        paid_km_override: formData.paid_km_override,
-                                      } : null}
-                                      currentUser={currentUser}
-                                      disabled={isSaving}
+                                      patient={selectedPatient} store={badgeStore} polylineDelivery={delivery}
+                                      delivery={delivery ? { id: delivery.id, delivery_date: formData.delivery_date || delivery.delivery_date, paid_km_override: formData.paid_km_override } : null}
+                                      currentUser={currentUser} disabled={isSaving} showMapPin={false}
                                       onDistanceUpdated={setRefreshedPatientKm}
                                       onPaidKmOverrideCleared={() => setFormData((prev) => ({ ...prev, paid_km_override: null }))} />
                                     
@@ -2056,13 +2046,10 @@ export default function DeliveryFormView({
                           <div className={`space-y-2 p-3 rounded-lg border ${delivery && !userHasRole(currentUser, 'admin') && ['completed', 'failed', 'cancelled'].includes(formData.status) ? 'opacity-50 pointer-events-none' : ''} border-surface`} style={{ background: 'var(--bg-slate-50)' }}>
                             <DeliveryStatusAndTiming
                             formData={formData} setFormData={setFormData}
-                            delivery={delivery} isPickupMode={isPickupMode} isSaving={isSaving}
-                            showStoreBadge={isPickupMode}
-                            isCompletionStatus={isCompletionStatus}
-                            completionTime={completionTime} setCompletionTime={setCompletionTime}
-                            availableStores={availableStores} allDeliveries={allDeliveries}
-                            patientDistanceKm={effectivePatientDistanceKm}
-                            currentUser={currentUser} setSelectedPickupOption={setSelectedPickupOption}
+                            delivery={delivery} isPickupMode={isPickupMode} isSaving={isSaving} showStoreBadge={isPickupMode}
+                            isCompletionStatus={isCompletionStatus} completionTime={completionTime} setCompletionTime={setCompletionTime}
+                            availableStores={availableStores} allDeliveries={allDeliveries} patientDistanceKm={effectivePatientDistanceKm}
+                            currentUser={currentUser} setSelectedPickupOption={setSelectedPickupOption} mapPatient={selectedPatient}
                             isCyclingMarker={!!delivery?.is_cycling_marker} />
                         
                           </div>
@@ -2101,16 +2088,9 @@ export default function DeliveryFormView({
                                   <Label className="text-sm font-semibold text-body">Patient Address</Label>
                                   <div className="flex items-center gap-1 shrink-0">
                                     <AddressActionBadges
-                                    patient={selectedPatient}
-                                    store={badgeStore}
-                                    polylineDelivery={delivery}
-                                    delivery={delivery ? {
-                                        id: delivery.id,
-                                        delivery_date: formData.delivery_date || delivery.delivery_date,
-                                        paid_km_override: formData.paid_km_override,
-                                      } : null}
-                                    currentUser={currentUser}
-                                    disabled={isSaving}
+                                    patient={selectedPatient} store={badgeStore} polylineDelivery={delivery}
+                                    delivery={delivery ? { id: delivery.id, delivery_date: formData.delivery_date || delivery.delivery_date, paid_km_override: formData.paid_km_override } : null}
+                                    currentUser={currentUser} disabled={isSaving} showMapPin={false}
                                     onDistanceUpdated={setRefreshedPatientKm}
                                     onPaidKmOverrideCleared={() => setFormData((prev) => ({ ...prev, paid_km_override: null }))} />
                                   

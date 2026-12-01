@@ -24,7 +24,7 @@ import { realtimeSync } from "@/components/utils/realtimeSync";
 import { base44 } from "@/api/base44Client";
 import { createPatientLocal, updatePatientLocal } from '../utils/entityMutations';
 import AddressActionBadges from '../common/AddressActionBadges';
-import DistanceFromStoreBadge from '../common/DistanceFromStoreBadge';
+import StoreDistanceBadges from './StoreDistanceBadges';
 import { offlineDB } from '../utils/offlineDatabase';
 import { canAutoFocusFormFields } from '@/components/utils/deviceUtils';
 import { globalFilters } from '@/components/utils/globalFilters';
@@ -1315,7 +1315,12 @@ export default function PatientForm({
                   <div className="col-span-6 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <Label htmlFor="store_id" className="text-sm font-medium text-body">Store *</Label>
-                      <DistanceFromStoreBadge distanceKm={formData.distance_from_store} />
+                      <StoreDistanceBadges
+                        distanceKm={formData.distance_from_store}
+                        patient={patient || { ...formData, id: formData.id }}
+                        store={assignedStoreForBadges}
+                        currentUser={currentUser}
+                        disabled={disableOtherFieldsDuringAddressLookup} />
                     </div>
                     <Select
                       value={formData.store_id}
@@ -1371,6 +1376,7 @@ export default function PatientForm({
                           patient={patient || { ...formData, id: formData.id }}
                           store={assignedStoreForBadges}
                           currentUser={currentUser}
+                          showMapPin={false}
                           onDistanceUpdated={(km) => setFormData((prev) => ({ ...prev, distance_from_store: km }))} />
                         
                       {patient && !duplicateMode && onCreateDuplicate &&
@@ -1907,7 +1913,12 @@ export default function PatientForm({
                   <div className="col-span-1 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <Label htmlFor="store_id" className="text-sm font-medium text-body">Store *</Label>
-                      <DistanceFromStoreBadge distanceKm={formData.distance_from_store} />
+                      <StoreDistanceBadges
+                        distanceKm={formData.distance_from_store}
+                        patient={patient || { ...formData, id: formData.id }}
+                        store={assignedStoreForBadges}
+                        currentUser={currentUser}
+                        disabled={disableOtherFieldsDuringAddressLookup} />
                     </div>
                     <Select
                       value={formData.store_id}
@@ -2088,6 +2099,7 @@ export default function PatientForm({
                           patient={patient || { ...formData, id: formData.id }}
                           store={assignedStoreForBadges}
                           currentUser={currentUser}
+                          showMapPin={false}
                           onDistanceUpdated={(km) => setFormData((prev) => ({ ...prev, distance_from_store: km }))} />
                         
                       {patient && !duplicateMode && onCreateDuplicate &&

@@ -52,7 +52,8 @@ export default function DeliveryStatusAndTiming({
   currentUser,
   setSelectedPickupOption,
   isCyclingMarker = false,
-  patientDistanceKm = null
+  patientDistanceKm = null,
+  mapPatient = null // patient whose GPS pin sits beside the Distance from store badge (owner request Dec 1 2026)
 }) {
   const completionTimeRef = useRef(null);
 
@@ -195,9 +196,8 @@ export default function DeliveryStatusAndTiming({
     </div>;
 
 
-  const badgeStoreForPickup = showStoreBadge
-    ? ((availableStores || []).find((st) => String(st?.id) === String(formData?.store_id)) || null)
-    : null;
+  // The store behind the GPS pin badge (pickup row, and now the delivery store row).
+  const badgeStoreForPickup = (availableStores || []).find((st) => String(st?.id) === String(formData?.store_id)) || null;
 
   const storeSelect =
   <div className="flex-1 space-y-1">
@@ -211,6 +211,16 @@ export default function DeliveryStatusAndTiming({
           {showStoreBadge &&
           <AddressActionBadges
             patient={null}
+            store={badgeStoreForPickup}
+            polylineDelivery={delivery || null}
+            delivery={delivery ? { id: delivery.id, delivery_date: formData?.delivery_date || delivery.delivery_date, paid_km_override: formData?.paid_km_override } : null}
+            currentUser={currentUser}
+            disabled={isSaving}
+            mapOnly />
+          }
+          {!showStoreBadge && mapPatient &&
+          <AddressActionBadges
+            patient={mapPatient}
             store={badgeStoreForPickup}
             polylineDelivery={delivery || null}
             delivery={delivery ? { id: delivery.id, delivery_date: formData?.delivery_date || delivery.delivery_date, paid_km_override: formData?.paid_km_override } : null}
