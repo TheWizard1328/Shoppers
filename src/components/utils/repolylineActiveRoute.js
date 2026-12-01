@@ -136,6 +136,7 @@ export async function repolylineActiveRoute({
 
   try {
     let _fallbackCount = 0;
+    let _keptStoredCount = 0;
 
     // ── The current leg: origin → the stop's deviation vias → live GPS → stop ──
     if (originPoint) {
@@ -149,23 +150,47 @@ export async function repolylineActiveRoute({
       if (liveVia) vias.push(liveVia);
       const pts = [{ lat: Number(originPoint.lat), lon: Number(originPoint.lon ?? originPoint.lng) }, ...vias, { lat: firstStop.lat, lon: firstStop.lng }];
       const _mode = String(firstStop.delivery?.transport_mode || 'driving');
-      let sec = null;
-      try {
-        const res = await getMultiStopRouteHere(pts, _mode, hereApiKey, { driverId, userName, logPurpose: `Current leg (${source})` });
-        sec = Array.isArray(res?.sections) ? res.sections[0] : null;
-      } catch (_) {
-        sec = null;
+      // OWNER REPORT (Dec 1 2026): "the manual re-optimize caused the straight
+      // lines and the route deviation corrected it". When HERE answered empty or
+      // threw for the current leg, this branch encoded origin -> via -> stop as a
+      // straight line and WROTE it over the good road leg, until the deviation
+      // monitor redrew it. A straight line is never a leg worth persisting:
+      //   1. retry once WITHOUT the live-GPS via (a via sitting on or near the
+      //      route collapses the call),
+      //   2. still nothing -> keep the stored leg (no patch) and say why.
+      const _hereLeg = async (legPts, tag) => {
+        try {
+          const res = await getMultiStopRouteHere(legPts, _mode, hereApiKey, { driverId, userName, logPurpose: `Current leg (${source})${tag}` });
+          const first = Array.isArray(res?.sections) ? res.sections[0] : null;
+          // usedFallbackPolyline means HERE gave no geometry and the helper drew a
+          // crow-flies line itself; that is not a usable provider section.
+          if (res?.usedFallbackPolyline) return { sec: null, why: `${tag || 'first try'}: HERE returned no section (straight stub discarded)` };
+          return { sec: first?.encoded_polyline ? first : null, why: first?.encoded_polyline ? null : `${tag || 'first try'}: empty section` };
+        } catch (e) {
+          return { sec: null, why: `${tag || 'first try'}: ${e?.name || 'Error'} ${String(e?.message || e).slice(0, 80)}` };
+        }
+      };
+      let _try = await _hereLeg(pts, '');
+      let sec = _try.sec;
+      const _whys = [];
+      if (_try.why) _whys.push(_try.why);
+      if (!sec && vias.length > 0) {
+        const noViaPts = [pts[0], pts[pts.length - 1]];
+        _try = await _hereLeg(noViaPts, ' (retry, no vias)');
+        sec = _try.sec;
+        if (_try.why) _whys.push(_try.why);
       }
-      let encoded = sec?.encoded_polyline || null;
-      if (!encoded) {
-        encoded = encodeGooglePolyline(pts.map((pt) => [pt.lat, pt.lon]));
-        _fallbackCount += 1;
+      const encoded = sec?.encoded_polyline || null;
+      if (encoded) {
+        patches.set(firstStop.delivery.id, _legPatch(firstStop.delivery, {
+          estimatedDistanceKm: sec.estimated_distance_km,
+          estimatedDurationMinutes: sec.estimated_duration_minutes,
+          transportMode: _mode,
+        }, encoded));
+      } else {
+        _keptStoredCount += 1;
+        console.warn(`[FullRepolyline] ${source} — current leg for ${String(firstStop.delivery?.id || '').slice(0, 8)} could not be drawn on roads (${_whys.join(' | ') || 'no reason'}); KEEPING the stored leg instead of a straight line`);
       }
-      patches.set(firstStop.delivery.id, _legPatch(firstStop.delivery, sec ? {
-        estimatedDistanceKm: sec.estimated_distance_km,
-        estimatedDurationMinutes: sec.estimated_duration_minutes,
-        transportMode: _mode,
-      } : { transportMode: _mode }, encoded));
     } else {
       console.warn(`[FullRepolyline] ${source} — no usable origin (${_originPick.source}); keeping the stored current leg for ${String(firstStop.delivery?.id || '').slice(0, 8)}`);
     }
@@ -194,6 +219,14 @@ export async function repolylineActiveRoute({
         const seg = legs.get(delivery.id) || null;
         let encoded = seg?.encodedPolyline || null;
         if (!encoded) {
+          // Same rule as the current leg: never persist a crow-flies line over a
+          // leg that already exists. A stop that has NO stored leg at all still
+          // gets the straight stub so it is not left blank.
+          if (delivery.encoded_polyline) {
+            _keptStoredCount += 1;
+            console.warn(`[FullRepolyline] ${source} — stop ${String(delivery.id || '').slice(0, 8)} (#${delivery.stop_order}) had no provider section; KEEPING its stored leg instead of a straight line`);
+            continue;
+          }
           const prev = ci > 0 ? rest[ci - 1] : firstStop;
           const pLat = Number(prev.lat);
           const pLng = Number(prev.lng);
@@ -209,7 +242,10 @@ export async function repolylineActiveRoute({
 
     out.legs = patches.size;
     if (_fallbackCount > 0) {
-      console.warn(`[FullRepolyline] ${source} — ${_fallbackCount} leg(s) had no provider section and were drawn straight from their real predecessor (stale legs replaced)`);
+      console.warn(`[FullRepolyline] ${source} — ${_fallbackCount} leg(s) had no provider section and no stored leg, so they were drawn straight from their real predecessor`);
+    }
+    if (_keptStoredCount > 0) {
+      console.warn(`[FullRepolyline] ${source} — ${_keptStoredCount} leg(s) had no provider section; their stored road legs were kept (no straight lines written)`);
     }
     console.log(`[FullRepolyline] ${source} — ${out.legs}/${chain.length} active stop leg(s) redrawn from origin ${originPoint ? `${Number(originPoint.lat).toFixed(5)},${Number(originPoint.lon ?? originPoint.lng).toFixed(5)} (${_originPick.source})` : 'none — stored current leg kept'}${liveVia ? ' with live GPS as a via' : ''}`);
 

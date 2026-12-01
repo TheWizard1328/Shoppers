@@ -29,6 +29,34 @@ const normalizeNativeError = (error) => {
   return { code: 2, message: error?.message || 'Native location error' };
 };
 
+// ── ASK FOR ALWAYS-ON GPS ONCE, NOT ON EVERY RESTART (owner report Dec 1 2026) ──
+// "Every time the app restarts it keeps asking me to reactivate the always-on
+// GPS." Every start passed requestPermissions: true, so the plugin re-ran its
+// permission flow on each launch even when location was already granted.
+// Now the CURRENT grant is read first (checkPermissions never prompts):
+//   - already granted      -> requestPermissions:false, the service just starts
+//   - not asked / prompt   -> ask once
+//   - denied               -> remembered for this install, no re-prompt loop;
+//                             the tracker keeps running on web GPS instead.
+// An explicit options.requestPermissions (e.g. the Enable GPS button) still wins.
+const PERM_DENIED_KEY = 'rxdeliver_native_gps_perm_denied';
+
+const _readDenied = () => { try { return localStorage.getItem(PERM_DENIED_KEY) === '1'; } catch (_) { return false; } };
+const _writeDenied = (v) => { try { if (v) localStorage.setItem(PERM_DENIED_KEY, '1'); else localStorage.removeItem(PERM_DENIED_KEY); } catch (_) {} };
+
+const resolveRequestPermissions = async (explicit) => {
+  if (typeof explicit === 'boolean') return explicit; // the user pressed a button
+  try {
+    const cur = await CapGoGeolocation.checkPermissions();
+    const loc = String(cur?.location || '').toLowerCase();
+    if (loc === 'granted') { _writeDenied(false); return false; }
+    if (loc === 'denied' && _readDenied()) return false; // already refused once: do not nag
+    return true; // never asked (prompt) -> ask once
+  } catch (_) {
+    return !_readDenied();
+  }
+};
+
 /**
  * NativeLocationProvider — wraps @capgo/background-geolocation (Capacitor 8).
  *
@@ -49,6 +77,20 @@ class NativeLocationProvider {
   }
 
   isAvailable() {
+    // OWNER HOURLY CHECK (Dec 1 2026): Robert's APK predates the background-GPS
+    // plugin, so the JS object exists but the native side is not registered and
+    // every start threw "BackgroundGeolocation plugin is not implemented on
+    // android". Ask Capacitor whether the native plugin is really registered, and
+    // remember a failure so the tracker uses web GPS without a throw per start.
+    try {
+      if (window?.__rxBgGeoUnimplemented === true) return false;
+      const cap = window?.Capacitor;
+      if (cap && typeof cap.isPluginAvailable === 'function' && !cap.isPluginAvailable('BackgroundGeolocation')) {
+        window.__rxBgGeoUnimplemented = true;
+        console.warn('📱 [NativeProvider] BackgroundGeolocation is not registered in this APK build — using web GPS (install the latest APK for background tracking)');
+        return false;
+      }
+    } catch (_) {}
     return (
       isCapacitorNativeApp() &&
       !!CapGoGeolocation &&
@@ -105,6 +147,7 @@ class NativeLocationProvider {
     }
 
     await ensureBackgroundNotificationPermission();
+    const _oneShotRequestPerm = await resolveRequestPermissions(options.requestPermissions);
 
     return await new Promise((resolve, reject) => {
       let settled = false;
@@ -131,7 +174,7 @@ class NativeLocationProvider {
 
       CapGoGeolocation.start(
         {
-          requestPermissions: options.requestPermissions ?? true,
+          requestPermissions: _oneShotRequestPerm,
           stale: true, // Allow stale for one-shot — faster than waiting for fresh
           distanceFilter: 0,
         },
@@ -237,6 +280,8 @@ class NativeLocationProvider {
     this._callback = (location, error) => {
       if (error) {
         console.error('📱 [NativeProvider] watchPosition error:', error?.code, error?.message);
+        if (error?.code === 'NOT_AUTHORIZED' || error?.code === 'PERMISSION_DENIED') _writeDenied(true);
+        if (/not implemented|unimplemented/i.test(String(error?.message || ''))) { try { window.__rxBgGeoUnimplemented = true; } catch (_) {} }
         onError?.(normalizeNativeError(error));
         return;
       }
@@ -260,7 +305,7 @@ class NativeLocationProvider {
     // the server. With url+headers, the plugin POSTs each fix directly from
     // native code, bypassing the WebView entirely.
     const startOpts = {
-      requestPermissions: options.requestPermissions ?? true,
+      requestPermissions: await resolveRequestPermissions(options.requestPermissions),
       stale: false,
       distanceFilter: options.distanceFilter ?? 10, // Sep 18 2026: 10m default — no fixes while parked (battery)
       backgroundTitle: options.backgroundTitle || 'RxDeliver — Active Delivery',
