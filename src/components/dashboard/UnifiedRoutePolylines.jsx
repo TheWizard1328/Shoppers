@@ -190,6 +190,16 @@ function UnifiedRoutePolylines({
 }) {
   const map = useMap();
   const canvasRenderer = useRef(null);
+  // OWNER RULE (Dec 1 2026): the CURRENT LEG (solid blue) must always paint on
+  // top of every other polyline it crosses or runs beside — the dashed future
+  // legs used to cover it because ALL lines share ONE canvas renderer, and a
+  // canvas renderer owns its pane: the `pane` prop on each <Polyline> is ignored
+  // once `renderer` is passed, so every line landed in overlayPane and painted
+  // in insertion order (remaining/planned legs pushed after the current leg).
+  // The current leg now gets its OWN canvas bound to currentLegPane (zIndex 620,
+  // above routeBasePane 430 / completedBreadcrumbPane 460, below the driver
+  // marker 630 and COD badge 690 panes).
+  const currentLegRenderer = useRef(null);
   const [rendererReady, setRendererReady] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   const [localDriverTravelModes, setLocalDriverTravelModes] = useState({});
@@ -197,14 +207,31 @@ function UnifiedRoutePolylines({
   // Init canvas renderer
   useEffect(() => {
     if (!map || canvasRenderer.current) return;
+    let tries = 0;
+    let retryTimer = null;
     const init = () => {
-      if (!canvasRenderer.current) {
-        canvasRenderer.current = L.canvas({ padding: 0.5, tolerance: 5 });
-        setRendererReady(true);
+      if (canvasRenderer.current) return;
+      // The current-leg canvas needs its pane to exist BEFORE it is created (a
+      // Renderer appends its canvas to getPane(); a missing pane throws, and
+      // creating it here would be overwritten when DeliveryMap's
+      // <Pane name="currentLegPane"> mounts). Wait for it, briefly.
+      if (!map.getPane('currentLegPane')) {
+        tries += 1;
+        if (tries <= 40) { retryTimer = setTimeout(init, 50); return; }
+        // Fallback: no pane available (a map without DeliveryMap's pane stack) —
+        // draw in overlayPane as before rather than rendering nothing.
+        console.warn('[UnifiedRoutePolylines] currentLegPane missing — current leg falls back to overlayPane');
       }
+      const _hasPane = !!map.getPane('currentLegPane');
+      canvasRenderer.current = L.canvas({ padding: 0.5, tolerance: 5 });
+      currentLegRenderer.current = _hasPane
+        ? L.canvas({ padding: 0.5, tolerance: 5, pane: 'currentLegPane' })
+        : L.canvas({ padding: 0.5, tolerance: 5 });
+      setRendererReady(true);
     };
     if (map._loaded) init();
-    else { map.once("load", init); return () => map.off("load", init); }
+    else { map.once("load", init); return () => { map.off("load", init); if (retryTimer) clearTimeout(retryTimer); }; }
+    return () => { if (retryTimer) clearTimeout(retryTimer); };
   }, [map]);
 
   // Event listeners for invalidation
@@ -351,6 +378,8 @@ function UnifiedRoutePolylines({
   const lines = [];
   const seenKeys = new Set();
   const renderer = rendererReady ? canvasRenderer.current : undefined;
+  // Current leg paints in its own canvas on currentLegPane — always on top.
+  const currentLegCanvas = rendererReady ? currentLegRenderer.current : undefined;
 
   driverStops.forEach((stops, driverId) => {
     if (!showAll && selectedDriverId && selectedDriverId !== "all" && driverId !== selectedDriverId) return;
@@ -473,7 +502,7 @@ function UnifiedRoutePolylines({
               <Polyline
                 key={`unified-current-line-${driverId}-${currentStop.id}`}
                 positions={coords}
-                renderer={renderer}
+                renderer={currentLegCanvas}
                 pathOptions={{
                   ...style,
                   color: CURRENT_LEG_COLOR,
