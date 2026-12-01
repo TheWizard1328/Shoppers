@@ -61,6 +61,7 @@ export default function DashboardDialogs({
   // a slow poll so late chrome layout cannot leave a gap.
   const [_panelBox, setPanelBox] = useState(null);
   const [_panelHasNav, setPanelHasNav] = useState(false);
+  const [_panelFill, setPanelFill] = useState(false);
   useEffect(() => {
     if (!showOptimizationSettings || typeof window === 'undefined') { setPanelBox(null); return undefined; }
     const read = () => {
@@ -70,9 +71,18 @@ export default function DashboardDialogs({
       const nv = document.querySelector('[data-mobile-bottom-nav]')?.getBoundingClientRect();
       const hasNav = !!nv && nv.top > vv * 0.35;
       const top = hd && hd.bottom > 0 && hd.bottom < vv * 0.45 ? Math.round(hd.bottom) : 0;
+      // OWNER REPORT (Dec 1 2026): a strip of empty space sat between the panel's
+      // footer and the bottom nav. The pixel box was only applied when a bottom nav
+      // was found; without one the panel fell back to a centred, content-sized
+      // 90vh card, so the leftover height showed as that gap. On a phone/tablet the
+      // panel now ALWAYS fills header-bottom -> nav-top (or the viewport bottom when
+      // there is no nav), so nothing is left over. Desktop keeps the centred card.
+      const mobileLike = typeof window !== 'undefined'
+        && (window.innerWidth <= 1024 || (window.matchMedia?.('(pointer: coarse)').matches ?? false));
       const bottomEdge = hasNav ? Math.round(nv.top) : vv;
       const height = Math.max(240, bottomEdge - top);
       setPanelHasNav(hasNav);
+      setPanelFill(mobileLike && height > 0);
       setPanelBox((prev) => (prev && prev.top === top && prev.height === height ? prev : { top, height }));
     };
     read();
@@ -183,7 +193,7 @@ export default function DashboardDialogs({
           className="max-w-2xl p-0 z-[62000] flex flex-col overflow-hidden [&>button.absolute]:hidden"
           style={{
             display: 'flex', flexDirection: 'column', minHeight: 0,
-            ...(_panelHasNav && _panelBox
+            ...(_panelFill && _panelBox
               // PHONE / TABLET WITH A BOTTOM NAV: full-bleed, exact pixel height
               // between the header's bottom edge and the nav's top edge.
               ? { top: `${_panelBox.top}px`, left: 0, right: 0, bottom: 'auto', width: '100%',
@@ -193,7 +203,7 @@ export default function DashboardDialogs({
               : { maxHeight: '90vh' }),
           }}>
 
-          <RouteOptimizationSettings onClose={() => setShowOptimizationSettings(false)} currentUser={currentUser} fullBleed={_panelHasNav && !!_panelBox} />
+          <RouteOptimizationSettings onClose={() => setShowOptimizationSettings(false)} currentUser={currentUser} fullBleed={_panelFill && !!_panelBox} />
         </DialogContent>
       </Dialog>
 

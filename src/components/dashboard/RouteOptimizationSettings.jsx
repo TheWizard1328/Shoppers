@@ -352,7 +352,7 @@ export default function RouteOptimizationSettings({ onClose, currentUser , fullB
   };
 
   return (
-    <Card className={`w-full max-w-none flex flex-col overflow-hidden flex-1 min-h-0${fullBleed ? ' rounded-none border-0 shadow-none' : ''}`}>
+    <Card className={`w-full max-w-none flex flex-col overflow-hidden flex-1 min-h-0${fullBleed ? ' rounded-none border-0 shadow-none h-full' : ''}`}>
       <CardHeader className="border-b border-slate-200 dark:border-slate-700 shrink-0">
         <div className="flex items-center justify-between">
           <CardTitle className="flex items-center gap-2">
