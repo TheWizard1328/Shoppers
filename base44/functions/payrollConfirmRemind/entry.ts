@@ -360,6 +360,30 @@ Deno.serve(async (req) => {
       groups.get(key).rows.push(d);
     }
 
+    // A driver with no company_id must not become his own one-man admin group:
+    // fold him into the city's company group when that city has exactly one.
+    const companiesByCity = new Map<string, Set<string>>();
+    for (const d of rows) {
+      if (!d.city_id || !d.company_id || d.deliveries <= 0) continue;
+      const set = companiesByCity.get(String(d.city_id)) || new Set<string>();
+      set.add(String(d.company_id));
+      companiesByCity.set(String(d.city_id), set);
+    }
+    for (const d of rows) {
+      if (!d.city_id || d.company_id || d.deliveries <= 0) continue;
+      const only = companiesByCity.get(String(d.city_id));
+      if (!only || only.size !== 1) continue;
+      const companyId = [...only][0];
+      const fromKey = `${d.city_id}|none`;
+      const toKey = `${d.city_id}|${companyId}`;
+      const from = groups.get(fromKey);
+      if (!from) continue;
+      if (!groups.has(toKey)) groups.set(toKey, { city_id: d.city_id, company_id: companyId, rows: [] });
+      groups.get(toKey).rows.push(d);
+      from.rows = from.rows.filter((x: any) => x !== d);
+      if (!from.rows.length) groups.delete(fromKey);
+    }
+
     const adminMessages: any[] = [];
     for (const [key, g] of groups) {
       const gRows = g.rows;
