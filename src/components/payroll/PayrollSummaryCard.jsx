@@ -509,7 +509,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
               pay_period_start: periodStartStr, pay_period_end: periodEndStr, pay_period_type: driverPayCycle,
               total_deliveries: driverData?.totalDeliveries || 0, total_extra_km: driverData?.totalExtraKm || 0,
               total_oversized_deliveries: driverData?.oversizedCount || 0, total_after_hours_deliveries: driverData?.afterHoursCount || 0,
-              gross_pay: driverData?.grossPay || 0, net_pay: getPeriodNetAmount({ grandTotal: driverData?.grandTotal || 0, taxAmount: driverData?.taxAmount || 0, bonusPay: 0, deductions: driverData?.deductionsArray || [], appFeeAmount: periodAppFeeAmount }),
+              gross_pay: getPeriodNetAmount({ grandTotal: driverData?.grandTotal || 0, taxAmount: driverData?.taxAmount || 0, bonusPay: 0, deductions: driverData?.deductionsArray || [], appFeeAmount: periodAppFeeAmount }), net_pay: driverData?.grandTotal || 0,
               total_deductions: driverData?.deductions || 0, deductions: driverData?.deductionsArray || [],
               bonus_pay: 0, app_fee_percentage: 0, app_fee_amount: periodAppFeeAmount,
               tax_amount: driverData?.taxAmount || 0, pay_rate_per_delivery: driverData?.payRate || 0,
@@ -624,8 +624,9 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
             total_extra_km: driverData.totalExtraKm,
             total_oversized_deliveries: driverData.oversizedCount,
             total_after_hours_deliveries: driverData.afterHoursCount || 0,
-            gross_pay: driverData.grossPay,
-            net_pay: getPeriodNetAmount({ grandTotal: driverData.grandTotal, taxAmount: driverData.taxAmount, bonusPay: 0, deductions: driverData.deductionsArray || [], appFeeAmount: saveAppFeeAmount }),
+            // gross_pay = amount to be paid (UI Net row); net_pay = the Gross row
+            gross_pay: getPeriodNetAmount({ grandTotal: driverData.grandTotal, taxAmount: driverData.taxAmount, bonusPay: 0, deductions: driverData.deductionsArray || [], appFeeAmount: saveAppFeeAmount }),
+            net_pay: driverData.grandTotal,
             total_deductions: driverData.deductions,
             deductions: driverData.deductionsArray,
             bonus_pay: 0,
@@ -838,7 +839,11 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
         }
       }
       const edit = driverEdits[driverData.driver.id] || {};
-      const finalizeAppFeeAmount = countBillableDeliveries(driverData.driver.id) * (edit.appFeePercent || 0) / 100;
+      // Same app-fee source the Net row shows, so the confirmed record matches
+      // the number the driver just agreed to.
+      const finalizeAppFeeAmount = isPeriodEndOfMonth
+        ? (edit.appFeeAmount || calculateAppFeeAmount(driverData.driver.id, edit.appFeePercent || 0))
+        : 0;
       const finalizedNetPay = getPeriodNetAmount({
         grandTotal: driverData.grandTotal,
         taxAmount: driverData.taxAmount,
@@ -856,7 +861,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
         pay_period_start: periodStartStr, pay_period_end: periodEndStr, pay_period_type: finalizePayCycle,
         total_deliveries: driverData.totalDeliveries, total_extra_km: driverData.totalExtraKm,
         total_oversized_deliveries: driverData.oversizedCount, total_after_hours_deliveries: driverData.afterHoursCount || 0,
-        gross_pay: driverData.grossPay, net_pay: finalizedNetPay,
+        gross_pay: finalizedNetPay, net_pay: driverData.grandTotal,
         total_deductions: driverData.deductions, deductions: driverData.deductionsArray,
         bonus_pay: edit.bonusPay || 0, app_fee_percentage: edit.appFeePercent || 0, app_fee_amount: finalizeAppFeeAmount, paid_amount: finalizedPaidAmount,
         tax_amount: driverData.taxAmount, pay_rate_per_delivery: driverData.payRate,
@@ -1345,7 +1350,6 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
     const { bonus, appFee } = driverPayExtras(driverId);
     return (d.grandTotal || 0) + (d.taxAmount || 0) - deductions + bonus + appFee;
   };
-  const myPayExtras = driverPayExtras(currentUser?.id);
   const myNetPay = driverNetAmount(currentUser?.id);
 
   const grandTotalNet = driversWithDeliveries.reduce((sum, d) => sum + driverNetAmount(d.driver.id), 0);
@@ -1521,11 +1525,25 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
           }));
         }
       }
-    }, { forceFinalized: forceFinalizedOnceRef.current }).finally(() => {
+    }, {
+      forceFinalized: forceFinalizedOnceRef.current,
+      // OWNER FIX Dec 2 2026: hand the sync the live bonus and app fee so the
+      // stored gross_pay is the true amount to be paid, the same number the Net
+      // row and the confirm banner show.
+      getLiveExtras: (driverId) => {
+        const edit = driverEdits[driverId] || {};
+        return {
+          bonusPay: Number(edit.bonusPay) || 0,
+          appFeeAmount: isPeriodEndOfMonth
+            ? (edit.appFeeAmount || calculateAppFeeAmount(driverId, edit.appFeePercent || 0))
+            : 0,
+        };
+      },
+    }).finally(() => {
       forceFinalizedOnceRef.current = false;
       syncInProgressRef.current = false;
     });
-  }, [payrollData, payrollRecords, periodStartStr, periodEndStr, forceFinalizedSyncToken]);
+  }, [payrollData, payrollRecords, periodStartStr, periodEndStr, forceFinalizedSyncToken, driverEdits, isPeriodEndOfMonth, calculateAppFeeAmount]);
 
   // ── OWING-ONLY VIEW (owner request Nov 21 2026) ──────────────────────────
   // The payroll page already carries every number the arrears reminder needs:
@@ -1759,14 +1777,6 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
               You are confirming your payroll for <strong>{currentPeriod?.label}</strong>.
               <br /><br />
               <strong>Amount to be paid:</strong> {formatCurrency(myNetPay)}
-              {(myPayExtras.bonus > 0 || myPayExtras.appFee > 0) &&
-                <>
-                  <br />
-                  <span className="text-xs">
-                    Includes bonus {formatCurrency(myPayExtras.bonus)} and app fees {formatCurrency(myPayExtras.appFee)}
-                  </span>
-                </>
-                }
               <br /><br />
               Please review your deliveries and pay above before confirming. Once confirmed, you will not be able to edit any stops for this pay period.
             </DialogDescription>

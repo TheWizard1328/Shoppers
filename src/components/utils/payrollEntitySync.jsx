@@ -7,7 +7,7 @@
  * drift and updates the entity so that the database always reflects what the UI shows.
  */
 import { base44 } from '@/api/base44Client';
-import { sumDeductionAmounts } from '@/components/payroll/payrollSummaryCalculations';
+import { sumDeductionAmounts, getPeriodNetAmount } from '@/components/payroll/payrollSummaryCalculations';
 import { applyRecurringOverrides } from '@/components/utils/deductionHelpers';
 
 // Round currency values to 2 decimals
@@ -27,6 +27,11 @@ export async function syncPayrollRecordsWithLiveData(payrollData, getDriverPayro
   // { forceFinalized: true } from the manual-refresh path only — background
   // syncs keep the freeze so confirmed amounts can't drift on their own.
   const forceFinalized = options.forceFinalized === true;
+  // OWNER FIX Dec 2 2026: gross_pay must hold the AMOUNT TO BE PAID (the UI Net
+  // row), not grandTotal + tax - deductions with bonus and app fee left out. The
+  // banner, the arrears job and the confirm dialog all read that one number, and
+  // Robert's Nov 16-30 record sat at $2009.06 while the page showed $2725.17.
+  const getLiveExtras = typeof options.getLiveExtras === 'function' ? options.getLiveExtras : null;
   if (!payrollData || payrollData.length === 0) return;
 
   const updatedRecords = [];
@@ -62,12 +67,23 @@ export async function syncPayrollRecordsWithLiveData(payrollData, getDriverPayro
       // deductions + total_deductions ARE synced to AppUser.deductions as the source
       // of truth — otherwise a newly-added recurring deduction on the driver's
       // AppUser would never propagate into existing draft Payroll records.
+      const extras = (getLiveExtras && getLiveExtras(data.driver.id)) || {};
+      const liveBonusPay = round2(Number(extras.bonusPay) || 0);
+      const liveAppFeeAmount = round2(Number(extras.appFeeAmount) || 0);
+
       const liveValues = {
         total_deliveries: data.totalDeliveries,
         total_extra_km: round2(data.totalExtraKm),
         total_oversized_deliveries: data.oversizedCount,
         total_after_hours_deliveries: data.afterHoursCount || 0,
-        gross_pay: round2(data.grossPay),
+        // gross_pay = the true amount to be paid (the UI Net row)
+        gross_pay: round2(getPeriodNetAmount({
+          grandTotal: data.grandTotal || 0,
+          taxAmount: data.taxAmount || 0,
+          bonusPay: liveBonusPay,
+          deductions: data.deductionsArray || [],
+          appFeeAmount: liveAppFeeAmount,
+        })),
         net_pay: round2(data.grandTotal),
         tax_amount: round2(data.taxAmount),
         pay_rate_per_delivery: round2(data.payRate),
@@ -76,6 +92,14 @@ export async function syncPayrollRecordsWithLiveData(payrollData, getDriverPayro
         oversized_item_rate: round2(data.oversizedRate),
         gst_hst_enabled: data.gstHstEnabled || false,
       };
+
+      // Draft records mirror what the page shows, so the bonus and app fee that
+      // feed gross_pay above are stored too. Finalized/paid rows keep whatever
+      // the admin locked in.
+      if (recordStatus === 'draft') {
+        liveValues.bonus_pay = liveBonusPay;
+        liveValues.app_fee_amount = liveAppFeeAmount;
+      }
 
       for (const [key, liveVal] of Object.entries(liveValues)) {
         const storedVal = typeof liveVal === 'boolean' ? (record[key] || false) : round2(record[key]);
