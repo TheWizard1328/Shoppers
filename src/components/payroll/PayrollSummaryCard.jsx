@@ -1079,6 +1079,38 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
 
   const isAdminFinalized = useMemo(() => driversWithDeliveriesIds.length > 0 && driversWithDeliveriesIds.every((id) => {const r = getDriverPayrollRecord(id);return r?.status === 'admin_finalized' || r?.status === 'paid';}), [driversWithDeliveriesIds, payrollRecords]);
 
+  // OWNER SPEC (Dec 1 2026): the admin payroll push opens this page with
+  // ?finalize=1. Landing here must ARM the finalize flow — the Finalize All
+  // dialog already open — or, when another admin got there first, say the
+  // payroll is already finalized instead of showing a dead button. The push
+  // itself never finalizes anything.
+  const [alreadyFinalizedNotice, setAlreadyFinalizedNotice] = useState(false);
+  const autoFinalizeHandledRef = useRef(false);
+  useEffect(() => {
+    if (autoFinalizeHandledRef.current) return;
+    if (!currentPeriod || !Array.isArray(payrollData) || payrollData.length === 0) return;
+    let wantsFinalize = false;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      wantsFinalize = params.get('finalize') === '1';
+      if (wantsFinalize) {
+        params.delete('finalize');
+        const qs = params.toString();
+        window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
+      }
+    } catch { /* ignore */ }
+    autoFinalizeHandledRef.current = true;
+    if (!wantsFinalize || !isAdmin) return;
+    const rows = payrollData.filter((d) => (d.totalDeliveries || 0) > 0);
+    const allFinalized = rows.length > 0 && rows.every((d) => {
+      const rec = getDriverPayrollRecord(d.driver.id);
+      return ['admin_finalized', 'paid'].includes(String(rec?.status || ''));
+    });
+    if (allFinalized) setAlreadyFinalizedNotice(true);
+    else setShowConfirmDialog(true);
+  }, [currentPeriod, payrollData, isAdmin, getDriverPayrollRecord]);
+
+
   const selectedMonthIndex = currentPeriod?.start?.getMonth?.() ?? null;
   const monthlyAppFeeBaseTotal = useMemo(() => {
     if (selectedMonthIndex == null) return 0;
@@ -2088,6 +2120,26 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
           sumAllDriversAppFeePercent={sumAllDriversAppFeePercent} calculateAppFeeAmount={calculateAppFeeAmount}
           totalMonthlyAppFees={monthlyAppFeeBaseTotal}
           appFeesPerDelivery={appFeesPerDelivery} extraAppFeePercent={extraAppFeePercent} getDriverPayrollRecord={getDriverPayrollRecord} />
+
+      {/* Already finalized by another admin — the push link still lands here. */}
+      <Dialog open={alreadyFinalizedNotice} onOpenChange={setAlreadyFinalizedNotice}>
+        <DialogContent className="bg-surface border-surface">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-body">
+              <CheckCircle className="w-5 h-5 text-emerald-500" />
+              Payroll already finalized
+            </DialogTitle>
+            <DialogDescription className="text-label">
+              {currentPeriod?.label} was already finalized by another admin, so there is nothing left to finalize.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button onClick={() => setAlreadyFinalizedNotice(false)} className="bg-emerald-600 hover:bg-emerald-700 text-white">
+              OK
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={showConfirmDialog && isAdmin && !(userHasRole(currentUser, 'driver') && selectedDriverId === currentUser?.id)} onOpenChange={setShowConfirmDialog}>
         <DialogContent className="bg-surface border-surface">

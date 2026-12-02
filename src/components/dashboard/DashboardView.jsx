@@ -8,6 +8,7 @@ import { isAppOwner } from '@/components/utils/userRoles';
 import { useInterStoreLocation, useInterStoreDisplayName, isInterStoreDelivery } from '@/components/utils/interStoreDisplayName';
 import SnapshotTimeline from "@/components/snapshot/SnapshotTimeline";
 import WinterModeBanner from "@/components/dashboard/WinterModeBanner";
+import PayrollConfirmBanner from "@/components/payroll/PayrollConfirmBanner";
 import DashboardWeatherBar from "@/components/dashboard/DashboardWeatherBar";
 import DashboardStatsPanel from "@/features/dashboard/components/DashboardStatsPanel";
 import DashboardMapSection from "@/features/dashboard/components/DashboardMapSection";
@@ -388,6 +389,10 @@ function DashboardView({
 
       {/* Winter Mode — padded ETAs + wider GPS-drift tolerances while enabled */}
       <WinterModeBanner />
+
+      {/* Payroll confirmation — persistent until the driver confirms, the paid
+          amount reaches the amount owed, or an admin finalizes (owner Dec 1 2026) */}
+      <PayrollConfirmBanner currentUser={currentUser} />
 
       {isSnapshotModeActive && isAppOwner(currentUser) &&
         <div className="absolute left-0 top-0 bottom-0 z-[250]">

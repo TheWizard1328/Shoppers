@@ -795,6 +795,54 @@ self.addEventListener('notificationclick', (event) => {
     return;
   }
 
+  // ─── Payroll confirm / finalize from the push (owner spec Dec 1 2026) ─────
+  // confirm_payroll confirms the driver's own payroll straight from the button;
+  // finalize_payroll opens the payroll page with the finalize flow armed (the
+  // admin still confirms in the dialog — a push never finalizes by itself).
+  if (action === 'confirm_payroll' || action === 'finalize_payroll') {
+    event.notification.close();
+    const notifData = event.notification.data || {};
+    event.waitUntil((async () => {
+      if (action === 'finalize_payroll') {
+        const fullUrl = resolvePwaUrl(notifData.url || '/DriverPayroll?finalize=1');
+        const list = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const client of list) {
+          if (client.url.startsWith(self.registration.scope) && 'focus' in client) {
+            if ('navigate' in client) client.navigate(fullUrl).catch(() => {});
+            return client.focus();
+          }
+        }
+        if (clients.openWindow) return clients.openWindow(fullUrl);
+        return;
+      }
+
+      const ok = await callBackendFunction('handleNotificationAction', {
+        action: 'confirm_payroll',
+        payroll_id: notifData.payroll_id
+      });
+      const periodEnd = notifData.period_end || '';
+      await self.registration.showNotification(
+        ok ? 'Payroll confirmed' : 'Could not confirm payroll',
+        {
+          body: ok
+            ? `Thanks. Your payroll${periodEnd ? ` for the period ending ${periodEnd}` : ''} is confirmed.`
+            : 'Open RxDeliver and confirm from the payroll page.',
+          icon: ICON_192,
+          badge: ICON_192,
+          tag: 'payroll-confirm-result',
+          data: { url: '/DriverPayroll' }
+        }
+      ).catch(() => {});
+      const list = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of list) {
+        if (client.url.startsWith(self.registration.scope)) {
+          client.postMessage({ type: 'notification_action', action, result: ok, payroll_id: notifData.payroll_id });
+        }
+      }
+    })());
+    return;
+  }
+
   if (action === 'mark_read' || action === 'acknowledge' || action === 'reply' || action === 'update_now' || action === 'availability_yes' || action === 'availability_no') {
     event.notification.close();
 

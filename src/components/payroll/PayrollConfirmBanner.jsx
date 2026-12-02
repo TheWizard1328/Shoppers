@@ -1,0 +1,154 @@
+/**
+ * PayrollConfirmBanner — persistent "confirm your payroll" strip.
+ *
+ * OWNER SPEC (Dec 1 2026): "just like the winter mode notification at the top of
+ * the screen add a persistent confirm payroll notification with a confirm button
+ * that when clicked on will confirm payroll and if the notification is clicked it
+ * will open the payroll page."
+ *
+ * Rules:
+ *  - Shows only to a driver whose latest FINISHED pay cycle is still unconfirmed:
+ *    status draft AND the recorded paid amount is below the amount to be paid
+ *    (Payroll stores gross/net SWAPPED — gross_pay IS the true net owed).
+ *  - Persistent: no X, no auto-dismiss. It clears only when the driver confirms,
+ *    the paid amount reaches the amount owed, or an admin finalizes.
+ *  - Confirm confirms in place (same write as the payroll page button); tapping
+ *    the text opens the payroll page.
+ */
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { base44 } from '@/api/base44Client';
+import { toast } from 'sonner';
+import { userHasRole } from '@/components/utils/userRoles';
+import { freezePayrollKmOverrides } from '@/components/payroll/freezePayrollKmOverrides';
+import { edmontonTodayKey } from '@/components/utils/albertaTime';
+
+const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+const money = (v) => `$${(Number(v) || 0).toFixed(2)}`;
+const dayOnly = (v) => String(v || '').slice(0, 10);
+
+const daysSince = (dayKey, todayKey) => {
+  const a = new Date(`${dayKey}T00:00:00Z`).getTime();
+  const b = new Date(`${todayKey}T00:00:00Z`).getTime();
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+  return Math.round((b - a) / 86400000);
+};
+
+function PayrollConfirmBanner({ currentUser }) {
+  const navigate = useNavigate();
+  const [target, setTarget] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const aliveRef = useRef(true);
+
+  const driverId = currentUser?.id;
+  const isDriver = !!driverId && userHasRole(currentUser, 'driver');
+
+  const load = useCallback(async () => {
+    if (!isDriver) return;
+    try {
+      const today = edmontonTodayKey();
+      const rows = await base44.entities.Payroll.filter({ driver_id: driverId }, '-pay_period_end', 12);
+      const finished = (rows || [])
+        .filter((r) => {
+          const end = dayOnly(r?.pay_period_end);
+          return !!end && end < today && daysSince(end, today) <= 7;
+        })
+        .sort((a, b) => (dayOnly(a.pay_period_end) < dayOnly(b.pay_period_end) ? 1 : -1));
+      const rec = finished[0];
+      if (!rec) { if (aliveRef.current) setTarget(null); return; }
+      const status = String(rec.status || 'draft');
+      if (['driver_finalized', 'admin_finalized', 'paid'].includes(status)) {
+        if (aliveRef.current) setTarget(null);
+        return;
+      }
+      const net = round2(rec.gross_pay);        // SWAPPED: gross_pay IS the true net
+      const paid = rec.paid_amount === null || rec.paid_amount === undefined || rec.paid_amount === ''
+        ? 0
+        : round2(rec.paid_amount);
+      if (net > 0 && paid >= net - 0.005) {     // paid in full — nothing to confirm
+        if (aliveRef.current) setTarget(null);
+        return;
+      }
+      if (aliveRef.current) setTarget({ ...rec, _net: net, _paid: paid });
+    } catch { /* silent — the banner must never break the dashboard */ }
+  }, [driverId, isDriver]);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    load();
+    const onVis = () => { if (document.visibilityState === 'visible') load(); };
+    const onPayroll = () => load();
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('payrollUpdated', onPayroll);
+    const timer = setInterval(load, 10 * 60 * 1000);
+    return () => {
+      aliveRef.current = false;
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('payrollUpdated', onPayroll);
+      clearInterval(timer);
+    };
+  }, [load]);
+
+  const confirm = async (e) => {
+    e?.stopPropagation?.();
+    if (!target || busy) return;
+    setBusy(true);
+    try {
+      // Owner spec Nov 1 2026: freeze the paid km overrides before the payroll
+      // write, so a later patient-km edit cannot move a confirmed payroll.
+      await freezePayrollKmOverrides({
+        driverId: target.driver_id,
+        periodStart: dayOnly(target.pay_period_start),
+        periodEnd: dayOnly(target.pay_period_end),
+      });
+      await base44.entities.Payroll.update(target.id, {
+        status: 'driver_finalized',
+        driver_finalized_at: new Date().toISOString(),
+      });
+      setTarget(null);
+      window.dispatchEvent(new Event('payrollUpdated'));
+      toast.success('Payroll confirmed');
+    } catch (err) {
+      toast.error('Could not confirm payroll. Open the payroll page.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!isDriver || !target) return null;
+
+  const span = `${dayOnly(target.pay_period_start)} to ${dayOnly(target.pay_period_end)}`;
+
+  return (
+    <div
+      data-testid="payroll-confirm-banner"
+      role="status"
+      className="mx-auto flex items-center gap-2.5 rounded-xl border-2 border-emerald-400/80 bg-gradient-to-r from-emerald-50 via-green-50 to-emerald-50 px-3.5 py-2 text-[13px] text-slate-900 shadow-md shadow-emerald-900/10 ring-1 ring-emerald-300/60 dark:border-emerald-500/70 dark:from-slate-800 dark:via-slate-800 dark:to-slate-900 dark:text-emerald-50 dark:shadow-black/40 dark:ring-emerald-500/30"
+      style={{ width: 'min(95vw, 370px)' }}
+    >
+      <span aria-hidden className="text-base leading-none">💵</span>
+      <button
+        type="button"
+        onClick={() => navigate('/DriverPayroll')}
+        className="flex-1 text-left leading-snug"
+      >
+        <span className="font-bold uppercase tracking-wide text-emerald-900 dark:text-emerald-200">
+          Confirm your payroll
+        </span>
+        <span className="block text-[12px] font-medium text-slate-700 dark:text-slate-200">
+          {span} · {money(target._net)} to be paid
+        </span>
+      </button>
+      <button
+        type="button"
+        onClick={confirm}
+        disabled={busy}
+        className="ml-1 shrink-0 rounded-md bg-emerald-600 px-2.5 py-1 text-[12px] font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-60"
+      >
+        {busy ? 'Confirming…' : 'Confirm'}
+      </button>
+    </div>
+  );
+}
+
+export default memo(PayrollConfirmBanner);

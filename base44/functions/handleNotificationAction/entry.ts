@@ -23,7 +23,7 @@ export default async function(req: Request): Promise<Response> {
     const user = await base44.auth.me();
     if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const { action, message_id, delivery_ids } = await req.json();
+    const { action, message_id, delivery_ids, payroll_id } = await req.json();
 
     // ── mark_read: mark a message as read ──────────────────────────────────
     if (action === 'mark_read' && message_id) {
@@ -144,6 +144,49 @@ export default async function(req: Request): Promise<Response> {
       await base44.asServiceRole.entities.Delivery.bulkUpdate(updatePayload).catch(() => {});
 
       return Response.json({ ok: true, action: 'acknowledge', notified: notifiedCount });
+    }
+
+    // ── confirm_payroll: the driver confirms their own payroll from a push ──
+    // OWNER SPEC Dec 1 2026: the payroll reminder push carries a Confirm button
+    // on devices that support notification actions, so the driver can confirm
+    // without opening the app. This is the same status write the in-app Confirm
+    // button makes; it never finalizes an admin-approved or paid cycle, and a
+    // driver can only ever confirm their OWN record (checked against auth).
+    if (action === 'confirm_payroll' && payroll_id) {
+      let record: any = null;
+      try {
+        const rows = await base44.asServiceRole.entities.Payroll.filter({ id: payroll_id });
+        record = rows?.[0] || null;
+      } catch { /* treat as not found */ }
+      if (!record) {
+        return Response.json({ ok: true, action: 'confirm_payroll', skipped: 'not_found' });
+      }
+      if (String(record.driver_id) !== String(user.id)) {
+        return Response.json({ ok: false, action: 'confirm_payroll', error: 'not_your_payroll' }, { status: 403 });
+      }
+      const status = String(record.status || 'draft');
+      if (['driver_finalized', 'admin_finalized', 'paid'].includes(status)) {
+        return Response.json({ ok: true, action: 'confirm_payroll', already: true, status });
+      }
+      await base44.entities.Payroll.update(record.id, {
+        status: 'driver_finalized',
+        driver_finalized_at: new Date().toISOString(),
+      });
+      // Owner spec Nov 1 2026: freeze the paid km overrides for this driver +
+      // cycle so a later patient-km edit cannot move a confirmed payroll. The
+      // in-app path freezes before the write; from a push we freeze right after,
+      // and a failure never blocks the confirmation (same rule as the app).
+      await base44.functions.invoke('freezePayrollKmOverrides', {
+        driver_id: record.driver_id,
+        period_start: String(record.pay_period_start || '').slice(0, 10),
+        period_end: String(record.pay_period_end || '').slice(0, 10),
+      }).catch(() => {});
+      return Response.json({
+        ok: true,
+        action: 'confirm_payroll',
+        status: 'driver_finalized',
+        period_end: String(record.pay_period_end || '').slice(0, 10),
+      });
     }
 
     return Response.json({ error: 'Unknown action or missing parameters' }, { status: 400 });

@@ -291,8 +291,13 @@ Deno.serve(async (req) => {
       // was recorded and the rest is short. The owner wants the two counted
       // separately ("2 owing, 1 unpaid").
       const isUnpaid = paid <= 0.005;
+      // OWNER SPEC (Dec 1 2026): Riyaz's not-fully-paid reminders only start
+      // once the driver has CONFIRMED that payroll. Confirmation is the payroll
+      // status — finalize auto-confirms unconfirmed drivers, so nobody is lost.
+      const confirmed = ['driver_finalized', 'admin_finalized', 'paid']
+        .includes(String(r.status || 'draft'));
       owed.push({
-        driver_id: driverId, driver_name: name, cycle,
+        driver_id: driverId, driver_name: name, cycle, confirmed,
         period_start: dayOnly(r.pay_period_start), period_end: dayOnly(r.pay_period_end),
         net_owed: net, paid, owed: stillOwed,
         unpaid: isUnpaid, owing: !isUnpaid,
@@ -331,12 +336,19 @@ Deno.serve(async (req) => {
     if (owingCount) parts.push(`${owingCount} owing`);
     if (unpaidCount) parts.push(`${unpaidCount} unpaid`);
 
-    const riyazTitle = owed.length
-      ? `Payroll ${owed[0].period_start} to ${owed[0].period_end}: ${parts.join(', ')} (${money(totalOwed)})`
-      : 'Payroll: nobody owes money';
-    const riyazBody = owed.length
-      ? owed.map((d) => `${d.driver_name} ${d.unpaid ? 'unpaid' : 'owing'} ${money(d.owed)}`).join(', ')
-      : 'Every driver in this period is paid in full.';
+    // Riyaz is only told about drivers who have CONFIRMED their payroll, so he
+    // never chases a figure the driver has not agreed to yet.
+    const riyazOwed = owed.filter((d) => d.confirmed);
+    const riyazTotal = round2(riyazOwed.reduce((sum, d) => round2(sum + d.owed), 0));
+    const riyazParts = [];
+    if (riyazOwed.filter((d) => d.owing).length) riyazParts.push(`${riyazOwed.filter((d) => d.owing).length} owing`);
+    if (riyazOwed.filter((d) => d.unpaid).length) riyazParts.push(`${riyazOwed.filter((d) => d.unpaid).length} unpaid`);
+    const riyazTitle = riyazOwed.length
+      ? `Payroll ${riyazOwed[0].period_start} to ${riyazOwed[0].period_end}: ${riyazParts.join(', ')} (${money(riyazTotal)})`
+      : 'Payroll: no confirmed driver owes money';
+    const riyazBody = riyazOwed.length
+      ? riyazOwed.map((d) => `${d.driver_name} ${d.unpaid ? 'unpaid' : 'owing'} ${money(d.owed)}`).join(', ')
+      : 'Every confirmed driver in this period is paid in full.';
 
     // Owner gets the rollover push on the last-call day only.
     const rollover = owed.filter((d) => d.last_call);
@@ -369,6 +381,8 @@ Deno.serve(async (req) => {
       total_owed: totalOwed,
       driver_messages: driverMessages,
       riyaz: { user_id: riyazUserId, title: riyazTitle, body: riyazBody, url: '/DriverPayroll' },
+      riyaz_confirmed_count: riyazOwed.length,
+      riyaz_total: riyazTotal,
       owner: { user_id: ownerUserId, title: ownerTitle, body: ownerBody, url: '/DriverPayroll' },
       sends: [],
     };
@@ -382,7 +396,7 @@ Deno.serve(async (req) => {
     }
 
     let riyazResult = null;
-    if (riyazUserId && owed.length) {
+    if (riyazUserId && riyazOwed.length) {
       riyazResult = await sendPushToUser(b44, riyazUserId, riyazTitle, riyazBody, '/DriverPayroll', 'payroll-owed-list');
       plan.sends.push({ kind: 'riyaz', user_id: riyazUserId, ...riyazResult });
     }
@@ -391,13 +405,13 @@ Deno.serve(async (req) => {
     // OWNER REQUEST (Nov 23 2026): he wants a push confirming the reminder was
     // sent to Riyaz. Only send it when something actually went out — a daily
     // "nothing sent" push outside the nudge windows would just be noise.
-    if (ownerUserId && owed.length > 0) {
+    if (ownerUserId && riyazOwed.length > 0) {
       const confirmTitle = 'Payroll reminder status';
-      const confirmBody = owed.length
+      const confirmBody = riyazOwed.length
         ? (riyazResult?.sent
-          ? `Riyaz was sent the list of ${owed.length} unpaid driver${owed.length === 1 ? '' : 's'} (${riyazResult.sent} device${riyazResult.sent === 1 ? '' : 's'}).`
+          ? `Riyaz was sent the list of ${riyazOwed.length} unpaid driver${riyazOwed.length === 1 ? '' : 's'} (${riyazResult.sent} device${riyazResult.sent === 1 ? '' : 's'}).`
           : `Riyaz's reminder did NOT go out${riyazResult?.subscribed === false ? ' (no push subscription on his account)' : ''}.`)
-        : 'No arrears today, nothing sent to Riyaz.';
+        : 'No confirmed arrears today, nothing sent to Riyaz.';
       const ownerRes = await sendPushToUser(b44, ownerUserId, confirmTitle, confirmBody, '/DriverPayroll', 'payroll-reminder-status');
       plan.sends.push({ kind: 'owner_status', user_id: ownerUserId, ...ownerRes });
     }
