@@ -55,6 +55,8 @@ function generateDeliveryId() {
 const ensurePickupInFlight = new Map();
 const ensurePickupRecent = new Map();
 
+const LOGISTICS_COMPANY_ID = '69c753c2d8261cec3a2a2b81';
+
 async function normalizePickupPuid(base44, pickup) {
   if (!pickup?.id) return pickup;
   const desiredPuid = pickup.puid || pickup.stop_id || null;
@@ -417,7 +419,7 @@ Deno.serve(async (req) => {
       stop_id: puid,
       puid,
       store_id: storeId,
-      company_id: store?.company_id || null,
+      company_id: store?.company_id || LOGISTICS_COMPANY_ID,
       delivery_id: generateDeliveryId(),
       delivery_date: deliveryDate,
       driver_id: driverId,

@@ -2,6 +2,8 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.20';
 
 const isNotFoundError = (error) => error?.status === 404 || error?.response?.status === 404 || String(error?.message || '').toLowerCase().includes('not found');
 
+const LOGISTICS_COMPANY_ID = '69c753c2d8261cec3a2a2b81';
+
 function generateShortStopId() {
   const characters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
   let result = '';
@@ -115,7 +117,7 @@ Deno.serve(async (req) => {
             store_id: store.id,
             // IDENTITY (owner report Nov 14 2026): backend-created pickups were
             // missing company_id (and delivery_id) entirely.
-            company_id: store?.company_id || null,
+            company_id: store?.company_id || LOGISTICS_COMPANY_ID,
             delivery_id: `DID-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
             driver_id: driverAppUser?.id || driverId,
             driver_name: driverAppUser?.user_name || '',

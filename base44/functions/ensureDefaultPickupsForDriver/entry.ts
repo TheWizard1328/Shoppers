@@ -4,6 +4,8 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 
 const isNotFoundError = (error) => error?.status === 404 || error?.response?.status === 404 || String(error?.message || '').toLowerCase().includes('not found');
 
+const LOGISTICS_COMPANY_ID = '69c753c2d8261cec3a2a2b81';
+
 function generateShortStopId() {
   const characters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
   let result = '';
@@ -249,7 +251,7 @@ async function ensurePickup(base44, { store, deliveryDate, driverId, driverName,
     stop_id: pickupStopId,
     puid: pickupStopId,
     store_id: store.id,
-    company_id: store.company_id || null,
+    company_id: store.company_id || LOGISTICS_COMPANY_ID,
     delivery_id: generateDeliveryId(),
     delivery_date: deliveryDate,
     driver_id: driverId,

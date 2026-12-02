@@ -18,6 +18,9 @@ const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
 
 // Determine the pay period date range for a given date and pay cycle type
 const getPayPeriodRange = (deliveryDate, payCycleType) => {
+
+// Logistics company that owns every RxDeliver stop (same constant as deliveryIdentity.jsx).
+const LOGISTICS_COMPANY_ID = '69c753c2d8261cec3a2a2b81';
   const date = new Date(deliveryDate + 'T00:00:00');
   const year = date.getFullYear();
   const month = date.getMonth();
@@ -308,6 +311,10 @@ Deno.serve(async (req) => {
       const cityId = appUser.city_id || (appUser.city_ids?.[0]) || null;
       const newRecord = await base44.asServiceRole.entities.Payroll.create({
         driver_id: driverId,
+        // COMPANY (owner report Dec 2 2026): this create had no company_id at all, so a
+        // payroll record made here was born blank. Take the driver's company, else the
+        // logistics company that owns every stop.
+        company_id: appUser.company_id || LOGISTICS_COMPANY_ID,
         city_id: cityId,
         pay_period_start: period.start,
         pay_period_end: period.end,

@@ -11,6 +11,7 @@ import { sortUsers } from '../components/utils/sorting';
 import { getDriverDisplayName } from '../components/utils/driverUtils';
 import { formatPhoneNumber } from '../components/utils/phoneFormatter';
 import SmartRefreshIndicator from '../components/layout/SmartRefreshIndicator';
+import { resolveDeliveryCompanyId } from '../components/utils/deliveryIdentity';
 
 export default function AppUsers() {
   const [appUsers, setAppUsers] = useState([]);
@@ -89,7 +90,13 @@ export default function AppUsers() {
         // Update local state immediately
         setAppUsers(prev => prev.map(u => u.id === editingAppUser.id ? { ...u, ...appUserData, updated_date: new Date().toISOString() } : u));
       } else {
-        const newAppUser = await base44.entities.AppUser.create(appUserData);
+        // COMPANY (owner report Dec 2 2026): the App User form has no company field, so
+        // a new user was saved with no company_id (Mathew, Nov 15) and every Payroll
+        // record derived from that user was blank too. Stamp it on create.
+        const newAppUser = await base44.entities.AppUser.create({
+          ...appUserData,
+          company_id: appUserData.company_id || currentUser?.company_id || resolveDeliveryCompanyId(currentUser)
+        });
         // Add to local state immediately
         setAppUsers(prev => [...prev, newAppUser]);
       }

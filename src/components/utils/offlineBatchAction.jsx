@@ -19,6 +19,7 @@
  */
 
 import { offlineDB } from './offlineDatabase';
+import { ensureDeliveryIdentity } from './deliveryIdentity';
 import { enterBatchSilentMode, exitBatchSilentMode } from './entityMutations';
 import { isDeleted } from './deletedDeliveryRegistry';
 
@@ -88,7 +89,12 @@ const flushToOnlineDB = async (records) => {
   for (const record of toCreate) {
     try {
       const { id: _tempId, _isLocal, created_date, updated_date, ...payload } = record;
-      const created = await base44.entities.Delivery.create(payload);
+      // IDENTITY (owner report Dec 2 2026): batch-created stops (inter-store legs
+      // above all) reached the backend with a BLANK company_id because this path
+      // bypassed every other create guard. 19 ISD-/ISP- rows were born with a
+      // null company_id. Stamp here so ANY record flushed through a batch is born
+      // complete, whatever built the payload.
+      const created = await base44.entities.Delivery.create(ensureDeliveryIdentity(payload));
       createdRecords.push({ created, tempId: _tempId });
 
       // Mark the real ID as a local write so the WS echo is suppressed.

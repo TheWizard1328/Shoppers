@@ -582,7 +582,9 @@ class OfflineManager {
         if (!payload?.delivery_date) {
           return { conflict: false };
         }
-        await base44.entities.Delivery.create(payload);
+        // Identity guard: a queued create must never reach the backend blank.
+        const { ensureDeliveryIdentity: _ensureIdentity } = await import('./deliveryIdentity');
+        await base44.entities.Delivery.create(_ensureIdentity(payload));
         return { conflict: false };
       }
         

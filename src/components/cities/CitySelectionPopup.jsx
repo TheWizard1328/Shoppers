@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { MapPin, AlertCircle, Loader2 } from 'lucide-react';
 import { base44 } from "@/api/base44Client";
+import { resolveDeliveryCompanyId } from '@/components/utils/deliveryIdentity';
 
 export default function CitySelectionPopup({ cities: citiesProp, currentUser, onCitySelected }) {
   const [selectedCityId, setSelectedCityId] = useState(null);
@@ -58,11 +59,15 @@ export default function CitySelectionPopup({ cities: citiesProp, currentUser, on
         console.log('✅ [CitySelectionPopup] Updated existing AppUser record');
       } else {
         // Create new AppUser record (edge case)
+        // COMPANY (owner report Dec 2 2026): an AppUser born here had no company_id,
+        // which then cascaded into that driver's Payroll records (both were null for
+        // Mathew). Stamp the company at creation.
         await base44.entities.AppUser.create({
           user_id: currentUser.id,
           user_name: currentUser.full_name,
           city_id: selectedCityId,
           app_roles: ['driver'], // Default role
+          company_id: currentUser.company_id || resolveDeliveryCompanyId(currentUser),
           status: 'active'
         });
         console.log('✅ [CitySelectionPopup] Created new AppUser record');

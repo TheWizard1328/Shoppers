@@ -9,6 +9,7 @@ import { sendDeliveryMessage, sendPushForNotification } from '@/components/utils
 import { userHasRole, isAppOwner } from '@/components/utils/userRoles';
 import { executeOfflineBatchAction } from '@/components/utils/offlineBatchAction';
 import { offlineDB } from '@/components/utils/offlineDatabase';
+import { resolveDeliveryCompanyId } from '@/components/utils/deliveryIdentity';
 
 /**
  * Creates an InterStore transfer delivery with all required system fields populated.
@@ -284,6 +285,13 @@ export async function createInterStoreTransfer({
 
   const payload = {
     delivery_id,
+    // IDENTITY (owner report Dec 2 2026): inter-store stops were created without a
+    // company_id at all - every one of the 19 blank-company deliveries in the DB was
+    // an ISD-/ISP- leg. The stop is owned by the company-side store's company, so use
+    // the assigned store's company first, then the user's, then the logistics constant.
+    company_id: assignedStore?.company_id
+      || currentAppUser?.company_id
+      || resolveDeliveryCompanyId(currentUser),
     delivery_date: formData.delivery_date,
     driver_id: formData.driver_id || '',
     driver_name: driver ? getDriverNameForStorage(driver) : formData.driver_name || '',

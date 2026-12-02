@@ -36,6 +36,8 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
 const TWO_MIN_MS = 2 * 60 * 1000;
 const FIVE_MIN_MS = 5 * 60 * 1000;
 
+const LOGISTICS_COMPANY_ID = '69c753c2d8261cec3a2a2b81';
+
 function getAssignedDriverIdsForStore(store, dateStr) {
   if (!store || !dateStr) return [];
   const dayIdx = new Date(dateStr + 'T00:00:00').getDay();
@@ -240,7 +242,7 @@ export default async function(req: Request): Promise<Response> {
         store_name: store_name || store?.name || 'Store',
         city_id: city_id || store?.city_id || '',
         city_name: city_name || '',
-        company_id: company_id || store?.company_id || '',
+        company_id: company_id || store?.company_id || LOGISTICS_COMPANY_ID,
         extra_info: extra_info || '',
         status: hasAssignedDrivers ? 'waiting' : 'escalated',
         // IMPORTANT: assigned_driver_ids must always mirror exactly who actually

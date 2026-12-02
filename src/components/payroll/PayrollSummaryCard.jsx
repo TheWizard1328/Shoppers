@@ -36,6 +36,7 @@ import { toDateOnlyStr } from '@/components/utils/dateOnly';
 import { isAfterHoursPickupStop, isAfterHoursDeliveryStop } from './payrollDeliveryUnits';
 import { getActiveDeductionsForPeriod, formatDeductionDateRange, normalizeDate, recurringDeductionKey, applyRecurringOverrides } from '../utils/deductionHelpers';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
+import { LOGISTICS_COMPANY_ID } from '@/components/utils/deliveryIdentity';
 
 const PROVINCE_TAX_RATES = { 'AB': 0.05, 'BC': 0.05, 'SK': 0.05, 'MB': 0.05, 'ON': 0.13, 'QC': 0.05, 'NB': 0.15, 'NS': 0.15, 'PE': 0.15, 'NL': 0.15, 'YT': 0.05, 'NT': 0.05, 'NU': 0.05 };
 
@@ -502,7 +503,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
             // record only exists for the cycle that actually governs that period, so
             // skip any driver whose effective cycle here is not the period's cycle.
             if (payPeriod && driverPayCycle && driverPayCycle !== payPeriod) return null;
-            const driverCompanyId = driverAppUser?.company_id || driverData?.driver?.company_id || null;
+            const driverCompanyId = driverAppUser?.company_id || driverData?.driver?.company_id || LOGISTICS_COMPANY_ID;
 
             const recordData = { driver_id: driverId, company_id: driverCompanyId,
               city_id: selectedCityId && selectedCityId !== 'all' ? selectedCityId : currentUser?.city_id || null,
@@ -612,7 +613,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
 
           const driverAppUser = appUsers?.find((au) => au && (au.user_id === driverId || au.id === driverId));
           const driverPayCycle = getEffectiveRates(driverAppUser, currentPeriod?.start).pay_cycle_type || driverData?.driver?.pay_cycle_type || payPeriod;
-          const driverCompanyId = driverAppUser?.company_id || driverData?.driver?.company_id || null;
+          const driverCompanyId = driverAppUser?.company_id || driverData?.driver?.company_id || LOGISTICS_COMPANY_ID;
           const newRecordData = {
             driver_id: driverId,
             company_id: driverCompanyId,
@@ -861,7 +862,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
       const finalizeDriverId = driverData.driver.id;
       const finalizeAppUser = appUsers?.find((au) => au && (au.user_id === finalizeDriverId || au.id === finalizeDriverId));
       const finalizePayCycle = getEffectiveRates(finalizeAppUser, currentPeriod?.start).pay_cycle_type || driverData?.driver?.pay_cycle_type || payPeriod;
-      const finalizeCompanyId = finalizeAppUser?.company_id || driverData?.driver?.company_id || null;
+      const finalizeCompanyId = finalizeAppUser?.company_id || driverData?.driver?.company_id || LOGISTICS_COMPANY_ID;
       const payrollRecord = { driver_id: finalizeDriverId, company_id: finalizeCompanyId,
         city_id: selectedCityId && selectedCityId !== 'all' ? selectedCityId : currentUser?.city_id || null,
         pay_period_start: periodStartStr, pay_period_end: periodEndStr, pay_period_type: finalizePayCycle,
