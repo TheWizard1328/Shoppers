@@ -525,30 +525,16 @@ function UnifiedRoutePolylines({
           if (!seenKeys.has(key)) {
             seenKeys.add(key);
             lines.push(
-              // OPAQUE CASING (owner report Dec 2 2026: "both colors mixing in
-              // like they're blending into one another blue and red instead of
-              // just the blue on top of the red"). The current leg used to be
-              // painted at 0.95 opacity, so wherever a red remaining leg runs
-              // along the same road the red showed straight through the blue
-              // and the two read as one blended line. A same-colour casing a
-              // few pixels wider, fully opaque, is drawn first: it masks the
-              // red under the whole width of the blue including the anti-
-              // aliased edges, so the blue sits cleanly ON TOP.
-              <Polyline
-                key={`unified-current-casing-${driverId}-${currentStop.id}`}
-                positions={coords}
-                renderer={currentLegCanvas}
-                pathOptions={{
-                  ...style,
-                  color: CURRENT_LEG_COLOR,
-                  weight: Number(style?.weight || 3) + 4,
-                  opacity: 1,
-                  dashArray: "",
-                  lineJoin: "round",
-                  lineCap: "round",
-                }}
-                pane="currentLegPane"
-              />,
+              // REGULAR THICKNESS, FULLY OPAQUE, ON TOP (owner request Dec 2
+              // 2026: "I don't like that extra thick current leg blue polyline
+              // please get rid of it and make it the regular thickness it used
+              // to be and make the blue current leg polyline opaque and its
+              // layer above the layer for all the other polylines"). The w13
+              // masking casing is gone, so the blue draws at its normal weight
+              // again. It stays at opacity 1 and still paints from its own
+              // canvas lifted above the shared route canvas (see the renderer
+              // init above: zIndex 2 plus DOM order), so a red future leg that
+              // backtracks along the same road can never show through it.
               <Polyline
                 key={`unified-current-line-${driverId}-${currentStop.id}`}
                 positions={coords}
@@ -556,8 +542,8 @@ function UnifiedRoutePolylines({
                 pathOptions={{
                   ...style,
                   color: CURRENT_LEG_COLOR,
-                  // FULLY OPAQUE (see the casing above): anything less lets a
-                  // red leg beneath tint the blue.
+                  // FULLY OPAQUE: anything less lets a red leg beneath tint the
+                  // blue through it.
                   opacity: 1,
                   // Current leg is always solid (Robert, Sep 4 2026) — the
                   // fallback estimate keeps the same solid pattern too.
