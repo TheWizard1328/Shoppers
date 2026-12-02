@@ -220,6 +220,15 @@ export const getDeliveryCoords = (delivery, patientMap, storeMap) => {
   if (delivery.patient_id) {
     const patient = patientMap.get(delivery.patient_id);
     if (patient?.latitude != null && patient?.longitude != null) return { lat: Number(patient.latitude), lng: Number(patient.longitude) };
+    // OWNER REPORT (Dec 2 2026, w30): a PATIENT stop whose patient record is
+    // missing from the local cache used to fall through to the STORE's
+    // coordinates. Stop 12 (18524 77 Ave NW) then routed to the Callingwood
+    // store - which is where Robert was parked at the cycling marker - so the
+    // current leg came out 4 m long, the ETA read +1 minute, and the blue line
+    // vanished. A patient stop with an unknown patient is UNMAPPABLE: return
+    // null so every caller skips it or keeps its stored geometry, instead of
+    // quietly re-addressing the stop to the store.
+    return null;
   }
   const store = storeMap.get(delivery.store_id);
   if (store?.latitude != null && store?.longitude != null) return { lat: Number(store.latitude), lng: Number(store.longitude) };

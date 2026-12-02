@@ -293,6 +293,30 @@ export const buildServerOptimizeRequest = async ({
     d && String(d.driver_id) === String(driverId) && d.delivery_date === deliveryDate);
   if (driverDeliveries.length === 0) return { supported: false, reason: 'no_deliveries' };
 
+  // OWNER REPORT (Dec 2 2026, w30): stop 12 (patient 6a30239dd3b780be8deec9cf,
+  // 18524 77 Ave NW) entered the server payload carrying the CALLINGWOOD STORE's
+  // coordinates because that patient was missing from this device's cached
+  // patients array, and getDeliveryCoords used to fall back to the store for a
+  // stop that HAS a patient_id. The server then routed marker -> store (4 m),
+  // stamped a 1-minute ETA and stored an 8 m current leg, so the blue current
+  // leg collapsed to a dot at Robert's parked position. Hydrate every patient the
+  // route needs before building the payload: a stale cache can no longer
+  // re-address a patient stop.
+  const _neededPatientIds = [...new Set(driverDeliveries.map((d) => d?.patient_id).filter(Boolean))];
+  const _missingPatientIds = _neededPatientIds.filter((id) => !patientMap.has(id)).slice(0, 8);
+  if (_missingPatientIds.length) {
+    await Promise.all(_missingPatientIds.map(async (id) => {
+      try {
+        const rows = await base44.entities.Patient.filter({ id });
+        if (rows?.[0]) patientMap.set(rows[0].id, rows[0]);
+        console.warn(`[serverOptimizationMode] hydrated missing patient ${id} before building the payload`);
+      } catch (_) {
+        // Offline: getDeliveryCoords now returns null for an unresolvable patient
+        // stop instead of silently using the store's address.
+      }
+    }));
+  }
+
   const completed = driverDeliveries.filter(d => FINISHED_STATUSES.includes(String(d.status || '').toLowerCase()));
   // ── STOP-POOL PARITY (owner report Nov 3 2026: 'two separate thorough
   // optimizations between the server and client side optimizers, they're both
