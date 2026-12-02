@@ -130,7 +130,7 @@ export default function PayrollSummaryRangeDialog({
               <select
                 value={driverId}
                 onChange={(e) => setDriverId(e.target.value)}
-                className="mt-1 w-full h-9 rounded-md border px-2 text-sm bg-surface text-body"
+                className="mt-1 w-full h-9 rounded-md border px-2 text-sm bg-surface text-body dark:bg-slate-800 dark:text-slate-100 dark:border-slate-600"
                 style={{ borderColor: 'var(--border-slate-300)' }}
               >
                 <option value="all">All drivers</option>
@@ -146,11 +146,11 @@ export default function PayrollSummaryRangeDialog({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs font-semibold text-body-2">From</label>
-              <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="mt-1 h-9" />
+              <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="mt-1 h-9 dark:bg-slate-800 dark:text-slate-100 dark:border-slate-600" />
             </div>
             <div>
               <label className="text-xs font-semibold text-body-2">To</label>
-              <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="mt-1 h-9" />
+              <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="mt-1 h-9 dark:bg-slate-800 dark:text-slate-100 dark:border-slate-600" />
             </div>
           </div>
 
@@ -159,11 +159,22 @@ export default function PayrollSummaryRangeDialog({
           </p>
         </div>
 
+        {/* OWNER REPORT (Dec 2 2026, dark mode): the default primary button in
+            this app's dark palette is near-white, which read as a big white box
+            on the dark dialog, and the outline Cancel button inherited a pale
+            border. Both are pinned to explicit dark-mode colours. */}
         <DialogFooter className="gap-2">
-          <Button variant="outline" onClick={() => onOpenChange?.(false)} disabled={busy}>
+          <Button
+            variant="outline"
+            onClick={() => onOpenChange?.(false)}
+            disabled={busy}
+            className="dark:bg-slate-800 dark:text-slate-100 dark:border-slate-600 dark:hover:bg-slate-700">
             Cancel
           </Button>
-          <Button onClick={handlePrint} disabled={busy} className="gap-2">
+          <Button
+            onClick={handlePrint}
+            disabled={busy}
+            className="gap-2 bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:text-white dark:hover:bg-emerald-500">
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
             {busy ? 'Preparing...' : 'Print Summary'}
           </Button>

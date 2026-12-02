@@ -743,6 +743,27 @@ html.auto-theme.dark input[type="time"]::-webkit-calendar-picker-indicator {
   opacity: 0.9;
   cursor: pointer;
 }
+/* NATIVE FIELDS MUST NEVER PAINT A WHITE OS BOX IN DARK MODE (owner report
+   Dec 2 2026: a blank white rectangle in the payroll summary dialog). A native
+   <select> or <input type="date"> keeps the OS field background unless it is
+   given one, so on a dark modal it rendered as a white box with invisible
+   light text on top of it. These two rules pin the field to the app's own dark
+   surface and keep the value text readable. */
+html.dark-theme select,
+html.auto-theme.dark select,
+html.dark-theme input[type="date"],
+html.auto-theme.dark input[type="date"],
+html.dark-theme input[type="time"],
+html.auto-theme.dark input[type="time"],
+html.dark-theme input[type="datetime-local"],
+html.auto-theme.dark input[type="datetime-local"],
+html.dark-theme input[type="month"],
+html.auto-theme.dark input[type="month"] {
+  background-color: var(--bg-white);
+  color: var(--text-slate-900);
+  color-scheme: dark;
+}
+
 /* iOS date field containment (owner report Nov 15 2026, iPhone photo of Edit Delivery).
    Safari renders <input type="date"> as a native control with an intrinsic min-width and
    its own box (-webkit-appearance), so inside a narrow flex/grid panel it ignored width:100%
