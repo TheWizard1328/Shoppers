@@ -4,6 +4,7 @@ import { updateDeliveryLocal, notifyMutation } from '@/components/utils/offlineM
 import { pauseOfflineSync, resumeOfflineSync } from '@/components/utils/offlineSync';
 import { smartRefreshManager } from '@/components/utils/smartRefreshManager';
 import { offlineDB } from '@/components/utils/offlineDatabase';
+import { markHistoryReturned } from '@/components/utils/patientHistoryUtils';
 import { performRouteOptimization } from '@/components/utils/routeOptimizationCoordinator';
 import { broadcastMutation } from '@/components/utils/realtimeSync';
 import { appendDatedNote, getNextTrackingNumberInGroup, stampNoteLabel, returnedStampSuffix, resolvePickupFloorStart } from '@/components/common/stopCardActionHelpers';
@@ -379,6 +380,24 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
         console.warn('⚠️ [CREATE RETURN] Backend create failed, queuing for offline sync:', createErr?.message || createErr);
         await offlineDB.addPendingMutation({ operation: 'create', entity: 'Delivery', recordId: tempId, payload: returnDeliveryData });
       }
+
+      // OWNER SPEC (Dec 2 2026): Return on a failed delivery stamps that
+      // patient's history entry as 'returned' instead of leaving it 'failed'.
+      // Fire-and-forget so the return never waits on a patient round trip.
+      try {
+        const _failedId = originalDelivery?.id || null;
+        const _patientId = originalDelivery?.patient_id || returnPatient?.id || null;
+        if (_failedId && _patientId) {
+          (async () => {
+            try {
+              const _p = await base44.entities.Patient.get(_patientId);
+              if (!_p) return;
+              const _next = markHistoryReturned(_p.delivery_history, _failedId);
+              if (_next) await base44.entities.Patient.update(_patientId, { delivery_history: _next });
+            } catch (_e) { console.warn('Patient delivery_history returned stamp failed:', _e); }
+          })();
+        }
+      } catch (_) { /* non-fatal */ }
 
       let finalDeliveries = freshDeliveries;
       if (realReturn?.id) {

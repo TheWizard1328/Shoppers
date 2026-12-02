@@ -106,6 +106,25 @@ export function capHistory(history, cap = MAX_HISTORY_ENTRIES) {
 // 60 entries ≈ 24KB on long-history patients, which oversize-slims every
 // broadcast and forces full-record Patient.get fetches on all devices.)
 
+/**
+ * OWNER SPEC (Dec 2 2026): pressing Return on a failed delivery must stamp that
+ * patient's history entry as 'returned' — the entry used to stay 'failed'
+ * forever because handleCreateReturn never touched the patient record and only
+ * the backfill runner could ever produce a 'returned' status. Returns null when
+ * nothing changed so callers can skip the write entirely.
+ */
+export function markHistoryReturned(history, deliveryId) {
+  if (!Array.isArray(history) || !deliveryId) return null;
+  let changed = false;
+  const next = history.map((e) => {
+    if (!e || String(e.id) !== String(deliveryId)) return e;
+    if (e.status === 'returned') return e;
+    changed = true;
+    return { ...e, status: 'returned' };
+  });
+  return changed ? capHistory(next) : null;
+}
+
 export function appendToHistory(existingHistory, newEntry) {
   const history = Array.isArray(existingHistory) ? [...existingHistory] : [];
   history.unshift(newEntry);
