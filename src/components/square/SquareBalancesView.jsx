@@ -3468,6 +3468,14 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       setShowTrueUp(false);
       toast.success('Balances trued-up from new starting points');
       await loadSales(newConfig);
+      // OWNER REPORT (Dec 2 2026, Londonderry true-up $100.88 showed $29.03):
+      // the true-up saved and the backend computed exactly 100.88, but this
+      // page kept subtracting a $71.85 COD because its LOCAL delivery mirror
+      // held a copy the server no longer has (a drifted/duplicate row the
+      // snapshot ids cannot exclude). Refresh the mirror from the server BEFORE
+      // recomputing outstanding, so the balance right after a true-up is the
+      // number the owner just typed.
+      try { await healDeliveryMirror(); } catch { /* best-effort */ }
       computeLocalOutstanding(newConfig);
     } catch (err) {
       console.error('true-up save failed:', err);
