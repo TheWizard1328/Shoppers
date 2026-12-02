@@ -370,7 +370,7 @@ Deno.serve(async (req) => {
 
     const plan = {
       checked_at: new Date().toISOString(),
-      code_version: 'unpaid-wording-2',
+      code_version: 'unpaid-wording-3-confirmed-only',
       today,
       dry_run: dryRun,
       owed,
