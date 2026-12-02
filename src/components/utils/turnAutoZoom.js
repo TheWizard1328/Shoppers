@@ -94,10 +94,15 @@ export const TURN_PREVIEW_DEFAULTS = {
 
   // ── Post-completion gate (owner request Oct 29 2026) ─────────────────────
   // Do NOT re-zoom for the next turn while the driver is still near the stop
-  // they just finished. The current leg's origin IS that finished stop, so the
-  // gate measures the driver against the leg's first point: inside this radius
-  // no preview starts (the wide Phase 2 view is correct while leaving a stop).
-  postCompletionSuppressMeters: 250,
+  // they just finished, so the corner is not blown up in their face as they pull
+  // away from the address. The caller passes that stop's real address as
+  // lastStopLat/lastStopLng; the leg's first point is only the fallback, because
+  // the current leg is chained from the driver's LIVE GPS and points[0] then sits
+  // on the driver himself (owner report Dec 1 2026: that made the gate trip for
+  // the first 250 m of every leg and eat the first corner after a stop).
+  // Radius 120 m: enough to cover pulling out of a lot, short enough to leave the
+  // next corner alone.
+  postCompletionSuppressMeters: 120,
 
   // How long the feature stays OFF after a deviation before it may re-arm.
   // The distance gate re-trips on every tick while the driver is still off
@@ -466,14 +471,18 @@ export const evaluateTurnPreview = ({
   // 1.5 Post-completion gate (owner request Oct 29 2026): the map used to snap
   //     back into a tight turn view the moment a stop was completed — the driver
   //     was still pulling away from the address and the next corner got blown up
-  //     in their face. The finished stop IS the current leg's origin (points[0]),
-  //     so while the driver is still inside postCompletionSuppressMeters of it no
-  //     NEW preview starts; ordinary Phase 2 framing stays quiet until they clear
-  //     the address. An already-running preview is unaffected (hold branch above).
+  //     in their face. The gate measures the driver against the address of the
+  //     stop just finished (options.lastStopLat/lastStopLng, supplied by the
+  //     caller), falling back to the leg's first point; while inside
+  //     postCompletionSuppressMeters of it no NEW preview starts, and ordinary
+  //     Phase 2 framing stays quiet until they clear the address. An already
+  //     running preview is unaffected (hold branch above).
   if (Array.isArray(points) && points.length > 0) {
     const _o = points[0];
-    const _oLat = Array.isArray(_o) ? Number(_o[0]) : NaN;
-    const _oLon = Array.isArray(_o) ? Number(_o[1]) : NaN;
+    const _lsLat = Number(opt.lastStopLat);
+    const _lsLon = Number(opt.lastStopLng);
+    const _oLat = Number.isFinite(_lsLat) ? _lsLat : (Array.isArray(_o) ? Number(_o[0]) : NaN);
+    const _oLon = Number.isFinite(_lsLon) ? _lsLon : (Array.isArray(_o) ? Number(_o[1]) : NaN);
     if (Number.isFinite(_oLat) && Number.isFinite(_oLon) && Number.isFinite(Number(driverLat)) && Number.isFinite(Number(driverLng))) {
       const _nearStopM = haversineMeters(Number(driverLat), Number(driverLng), _oLat, _oLon);
       if (_nearStopM < opt.postCompletionSuppressMeters) {

@@ -1866,6 +1866,38 @@ function Dashboard() {
             if (_tpStop?.encoded_polyline) {
               try { _tpPoints = decodeGooglePolyline(_tpStop.encoded_polyline); } catch (_) { _tpPoints = null; }
             }
+            // OWNER REPORT (Dec 1 2026): the post-completion gate needs the
+            // address of the stop the driver just finished. The current leg's
+            // first point is NOT it - the leg is chained from the driver's live
+            // GPS, so points[0] rides along with the driver and the gate tripped
+            // for the first 250 m of every leg, eating the first corner after a
+            // stop. A finished stop keeps its own leg, so its LAST point is that
+            // address; only computed when the current leg starts on top of the
+            // driver, which is the only case the gate can misfire.
+            let _tpLastStopLat = null;
+            let _tpLastStopLng = null;
+            try {
+              if (_tpStop && Array.isArray(_tpPoints) && _tpPoints.length) {
+                const _o0 = _tpPoints[0];
+                const _drvM = Math.hypot(
+                  (_o0[0] - fabTargetDriverLocation.latitude) * 111132,
+                  (_o0[1] - fabTargetDriverLocation.longitude) * 111320 * Math.cos((fabTargetDriverLocation.latitude * Math.PI) / 180)
+                );
+                if (_drvM < 300) {
+                  const _done = deliveriesRef.current
+                    .filter((d) => d && d.delivery_date === _tpDateStr && d.driver_id === _tpDriverId && d.status === 'completed' && d.encoded_polyline)
+                    .sort((a, b) => (Number(b.stop_order) || 0) - (Number(a.stop_order) || 0));
+                  if (_done.length) {
+                    const _pts = decodeGooglePolyline(_done[0].encoded_polyline);
+                    if (Array.isArray(_pts) && _pts.length) {
+                      const _lastPt = _pts[_pts.length - 1];
+                      _tpLastStopLat = Number(_lastPt[0]);
+                      _tpLastStopLng = Number(_lastPt[1]);
+                    }
+                  }
+                }
+              }
+            } catch (_) { /* fall back to the leg origin */ }
             const _tpRes = turnPreviewRef.current.evaluate({
               // Identity includes the polyline geometry: a deviation regen
               // redraws the SAME stop's leg, and without the fingerprint the
@@ -1877,6 +1909,8 @@ function Dashboard() {
               currentZoom: Number(window.__currentMapZoom ?? window.__mapCurrentZoom),
               phase: 2,
               userControlling: (window._userMapControlUntil || 0) > Date.now() || window._isUserTouchingMap === true,
+              lastStopLat: _tpLastStopLat,
+              lastStopLng: _tpLastStopLng,
             });
             if (_tpRes?.bounds) {
               // HEADS-UP TEST (owner request Nov 24 2026): point the map along the
