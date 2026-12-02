@@ -1,9 +1,10 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
-import { Bike, Car } from 'lucide-react';
+import { Bike, Car, Footprints } from 'lucide-react';
 import ModeSelectionDialog from '@/components/dashboard/ModeSelectionDialog';
 import { getNextModeValue } from '@/components/dashboard/modeButtonHelpers';
 import { normalizeTravelMode, updatePreferredTravelMode } from '@/components/dashboard/travelModeHelpers';
+import { useWinterModeEnabled, displayTravelMode } from '@/components/utils/travelModeDisplay';
 
 export default function TravelModeControl({
   currentUser,
@@ -24,7 +25,10 @@ export default function TravelModeControl({
 }) {
   const currentMode = normalizeTravelMode(value) === 'cycling' ? 'cycling' : 'driving';
   const isCycling = currentMode === 'cycling';
-  const CurrentIcon = isCycling ? Bike : Car;
+  // OWNER REQUEST (Dec 2 2026): winter mode shows a walking man for cycling.
+  const winterOn = useWinterModeEnabled();
+  const shownMode = displayTravelMode(currentMode, winterOn);
+  const CurrentIcon = shownMode === 'pedestrian' ? Footprints : shownMode === 'cycling' ? Bike : Car;
 
   const handleClick = async () => {
     if (disabled || !currentUser) return;

@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Bike, Car } from 'lucide-react';
+import { Bike, Car, Footprints } from 'lucide-react';
 import { normalizeTravelMode, updatePreferredTravelMode } from '@/components/dashboard/travelModeHelpers';
+import { useWinterModeEnabled, displayTravelMode } from '@/components/utils/travelModeDisplay';
 
 const modeConfig = {
   driving: { label: 'Driving', icon: Car },
   cycling: { label: 'Cycling', icon: Bike },
-  pedestrian: { label: 'Walking', icon: Car },
+  pedestrian: { label: 'Walking', icon: Footprints },
 };
 
 export default function TravelModeButton({ currentUser, appUsers = [], value, onChange, disabled = false, selectedDriverId }) {
@@ -16,8 +17,11 @@ export default function TravelModeButton({ currentUser, appUsers = [], value, on
   const [optimisticMode, setOptimisticMode] = useState(normalizeTravelMode(value));
   const currentMode = optimisticMode;
   const isCycling = currentMode === 'cycling';
-  const isWalking = currentMode === 'pedestrian';
-  const CurrentIcon = isCycling ? Bike : Car;
+  // OWNER REQUEST (Dec 2 2026): winter mode shows a walking man for cycling.
+  const winterOn = useWinterModeEnabled();
+  const shownMode = displayTravelMode(currentMode, winterOn);
+  const isWalking = shownMode === 'pedestrian';
+  const CurrentIcon = isWalking ? Footprints : shownMode === 'cycling' ? Bike : Car;
 
   useEffect(() => {
     if (value) setOptimisticMode(normalizeTravelMode(value));

@@ -2,7 +2,8 @@ import React from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
-import { Package, Info, Loader2, Plus, Bike, Car, Eye } from "lucide-react";
+import { Package, Info, Loader2, Plus, Bike, Car, Footprints, Eye } from "lucide-react";
+import { useWinterModeEnabled, displayTravelMode } from "@/components/utils/travelModeDisplay";
 import { format, parseISO } from "date-fns";
 import { formatPhoneNumber } from "../utils/phoneFormatter";
 import HelpTooltip, { HELP_CONTENT } from "./HelpTooltip";
@@ -178,8 +179,11 @@ function StopTravelModeToggle({ mode, onToggle, disabled = false }) {
   const [optimisticMode, setOptimisticMode] = React.useState(null);
   const effectiveMode = optimisticMode || mode || 'driving';
   const isCycling = String(effectiveMode).toLowerCase() === 'cycling';
-  const Icon = isCycling ? Bike : Car;
-  const label = isCycling ? 'Cycling' : String(effectiveMode).toLowerCase() === 'pedestrian' ? 'Walking' : 'Driving';
+  // OWNER REQUEST (Dec 2 2026): winter mode shows a walking man for cycling.
+  const winterOn = useWinterModeEnabled();
+  const shownMode = displayTravelMode(effectiveMode, winterOn);
+  const Icon = shownMode === 'pedestrian' ? Footprints : shownMode === 'cycling' ? Bike : Car;
+  const label = shownMode === 'pedestrian' ? 'Walking' : shownMode === 'cycling' ? 'Cycling' : 'Driving';
 
   React.useEffect(() => { setOptimisticMode(null); }, [mode]);
 

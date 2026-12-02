@@ -12,6 +12,7 @@ import { formatCodAmount, clusterLocationAddress } from './mapBalloonHelpers';
 import { portalWatchersStore, usePortalWatcherVersion, isWatcherVisibleForDelivery } from '../utils/portalWatchers';
 import { getCodSymbolColor } from '../utils/SpecialSymbolsBadges';
 import { useAppData } from '../utils/AppDataContext';
+import { useWinterModeEnabled } from '../utils/travelModeDisplay';
 
 // Zoom level at which co-located markers fan out on their own. OWNER REQUEST
 // (Oct 30 2026): 15 on phones (they show far less ground per zoom step), 16 on
@@ -64,6 +65,11 @@ function DeliveryMarkers({
   stores,
 }) {
 
+  // OWNER REQUEST (Dec 2 2026): while winter mode is on, cycling reads as walking
+  // everywhere, including the cycling marker balloons.
+  const winterModeOn = useWinterModeEnabled();
+  const cycleGlyph = winterModeOn ? '🚶' : '🚲';
+  const cycleWord = winterModeOn ? 'Walking' : 'Cycling';
   // Patient-portal watcher indicator: re-render markers when the watcher list
   // changes (once a minute at most) so rings appear/disappear live.
   usePortalWatcherVersion();
@@ -228,7 +234,7 @@ function DeliveryMarkers({
             }}
           >
             <Popup autoPan={false} closeButton={false} offset={[0, -20]} className="custom-popup">
-              <div style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: 4 }}>🚲 Cycling {isStart ? 'Start' : 'End'}{pairsAtLoc > 1 ? ` ×${pairsAtLoc}` : ''}</div>
+              <div style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: 4 }}>{cycleGlyph} {cycleWord} {isStart ? 'Start' : 'End'}{pairsAtLoc > 1 ? ` ×${pairsAtLoc}` : ''}</div>
               {allPairsHere.map((pair, idx) => {
                 const startTime = fmtTime(pair.start);
                 const endTime = fmtTime(pair.end);
@@ -280,7 +286,7 @@ function DeliveryMarkers({
           }}
         >
           <Popup autoPan={false} closeButton={false} offset={[0, -20]} className="custom-popup">
-            <div style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: 4 }}>🚲 Cycling Route{pairsAtLocSplit > 1 ? ` ×${pairsAtLocSplit}` : ''}</div>
+            <div style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: 4 }}>{cycleGlyph} {cycleWord} Route{pairsAtLocSplit > 1 ? ` ×${pairsAtLocSplit}` : ''}</div>
             {allPairsAtSplit.map((pair, idx) => {
               const startTime = fmtT(pair.start);
               const endTime = fmtT(pair.end);

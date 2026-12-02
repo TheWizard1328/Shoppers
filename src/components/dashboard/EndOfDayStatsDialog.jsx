@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { CheckCircle, XCircle, Package, Clock, Home, MapPin, Camera, DollarSign, Car, Bike, X } from 'lucide-react';
+import { CheckCircle, XCircle, Package, Clock, Home, MapPin, Camera, DollarSign, Car, Bike, Footprints, X } from 'lucide-react';
+import { useWinterModeEnabled } from '@/components/utils/travelModeDisplay';
 import { format } from 'date-fns';
 import { computeBestDay } from '@/components/utils/driverDailyTotals';
 import confetti from 'canvas-confetti';
@@ -72,6 +73,8 @@ export default function EndOfDayStatsDialog({
   isRouteComplete = false,
 }) {
   const [stats, setStats] = useState(null);
+  // OWNER REQUEST (Dec 2 2026): winter mode shows cycling as walking everywhere.
+  const winterModeOn = useWinterModeEnabled();
   const encouragementRef = useRef(null);
   const messageLockedRef = useRef(false);
   const confettiFiredRef = useRef(false);
@@ -511,8 +514,8 @@ export default function EndOfDayStatsDialog({
                     <Car className="w-3 h-3 text-blue-600 shrink-0" />
                     <span className="text-xs font-medium text-blue-700">{stats.drivingDistance} km</span>
                   </div>
-                  <div className="flex items-center gap-1">
-                    <Bike className="w-3 h-3 text-green-600 shrink-0" />
+                  <div className="flex items-center gap-1" title={winterModeOn ? 'Walking distance' : 'Cycling distance'}>
+                    {winterModeOn ? <Footprints className="w-3 h-3 text-green-600 shrink-0" /> : <Bike className="w-3 h-3 text-green-600 shrink-0" />}
                     <span className="text-xs font-medium text-green-700">{stats.cyclingDistance} km</span>
                   </div>
                 </div>

@@ -1565,6 +1565,29 @@ Deno.serve(async (req) => {
                 _safeEncoded = _prevPt && Number.isFinite(Number(_prevPt.lat))
                   ? encodeGooglePolyline([[Number(_prevPt.lat), Number(_prevPt.lon)], [Number(st.lat), Number(st.lng)]])
                   : null;
+              } else if (liveOnLeg && _end) {
+                // OWNER REPORT (Dec 2 2026, client parity): re-optimizing with the driver part
+                // way along the leg drew the line only up to the driver, then the rest lagged
+                // in or never came. The 2 km check above passes a leg that ends at the
+                // driver, so the chain origin -> GPS -> stop was stored with the GPS -> stop
+                // half missing. On the live-GPS leg the geometry must end within 60 m of the
+                // stop; if it ends short, close it with the last provider section (GPS ->
+                // stop) and, failing that, a straight tail, so it always reaches the stop.
+                const _endKm = codecCrowFliesKm(Number(_end[0]), Number(_end[1]), Number(st.lat), Number(st.lng));
+                if (Number.isFinite(_endKm) && _endKm > 0.06) {
+                  const _lastSec = secs[stopIdx - 1] || null;
+                  let _tailPts: any[] = [];
+                  try { _tailPts = _lastSec?.encoded_polyline ? decodeGooglePolyline(_lastSec.encoded_polyline) : []; } catch { _tailPts = []; }
+                  const _tailEnd = _tailPts[_tailPts.length - 1];
+                  const _tailReaches = _tailEnd
+                    && codecCrowFliesKm(Number(_tailEnd[0]), Number(_tailEnd[1]), Number(st.lat), Number(st.lng)) <= 0.06;
+                  const _base = _chk.slice();
+                  const _joined = _tailReaches
+                    ? [..._base, ..._tailPts.slice(1)]
+                    : [..._base, [Number(st.lat), Number(st.lng)]];
+                  _safeEncoded = encodeGooglePolyline(_joined);
+                  console.warn(`[rxServerRouteOptimizer] live-GPS current leg for stop ${st.stop_order ?? ''} ended ${_endKm.toFixed(3)}km short of the stop - closed with ${_tailReaches ? 'the GPS->stop section' : 'a straight tail'}`);
+                }
               }
             } catch { /* keep the computed leg */ }
 

@@ -11,7 +11,8 @@ import { userHasRole } from "@/components/utils/userRoles";
 import { useAppData } from "@/components/utils/AppDataContext";
 import AppBottomSheet from "@/components/common/AppBottomSheet";
 import * as CheckboxPrimitive from "@radix-ui/react-checkbox";
-import { X, Car, Bike, Check, Minus } from "lucide-react";
+import { X, Car, Bike, Footprints, Check, Minus } from "lucide-react";
+import { useWinterModeEnabled } from "@/components/utils/travelModeDisplay";
 import { resolveAfterHoursCheckboxState } from "./bulkEditAfterHoursHelpers";
 
 const TERMINAL_STATUSES = ['completed', 'failed', 'cancelled'];
@@ -65,9 +66,11 @@ function TimeField({ value, onChange, onClear, disabled, style }) {
 }
 
 function TravelModeButtons({ value, onChange, disabled, isMixed = false }) {
+  // OWNER REQUEST (Dec 2 2026): winter mode shows cycling as walking.
+  const winterOn = useWinterModeEnabled();
   const options = [
   { value: 'driving', label: 'Driving', icon: Car },
-  { value: 'cycling', label: 'Cycling', icon: Bike }];
+  { value: 'cycling', label: winterOn ? 'Walking' : 'Cycling', icon: winterOn ? Footprints : Bike }];
 
 
   return (

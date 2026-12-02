@@ -159,6 +159,32 @@ function trimLegToAnchor(encoded, anchorLat, anchorLon, stopLat, stopLon) {
   return encodeGooglePolyline(trimmed);
 }
 
+/**
+ * OWNER REPORT (Dec 2 2026): "if the route gets re-optimized and the driver is part
+ * way between the last stop and the current stop it's only drawing a polyline up to
+ * the driver's current location and then it lags a bit before it draws the polyline
+ * from the driver's current location to their next stop. Sometimes it doesn't even
+ * draw the remaining current leg."
+ *
+ * With the live-GPS via the current leg is ONE chain: origin -> GPS -> stop. When the
+ * provider answers the origin -> GPS section but drops, collapses or truncates the
+ * GPS -> stop section, the merged geometry ENDS AT THE DRIVER. Nothing checked that a
+ * leg reaches its own stop, so it was accepted as usable, `_chainedOk` called it
+ * healthy and the dedicated repair never fired - the rest only appeared later, when
+ * the deviation monitor happened to redraw. A leg is only complete if it ends at its
+ * stop; this is that test (same 0.06 km tolerance trimLegToAnchor already uses).
+ */
+export const LEG_END_TOLERANCE_KM = 0.06;
+export function legEndsAtStop(encoded, stopLat, stopLng, toleranceKm = LEG_END_TOLERANCE_KM) {
+  if (typeof encoded !== 'string' || encoded.length <= 10) return false;
+  let pts = null;
+  try { pts = decodeGooglePolyline(encoded); } catch (_) { return false; }
+  if (!Array.isArray(pts) || pts.length < 2) return false;
+  const end = pts[pts.length - 1];
+  const km = haversineKm(Number(end[0]), Number(end[1]), Number(stopLat), Number(stopLng));
+  return Number.isFinite(km) && km <= toleranceKm;
+}
+
 export function encodeGooglePolyline(points) {
   let lastLat = 0, lastLng = 0, encoded = '';
   for (const [lat, lng] of points) {
@@ -1204,13 +1230,34 @@ export async function generateRoutePolylines({
     // to leave the driver's live leg blank. A healthy chain costs exactly one
     // call, as before.
     const _chainedCur = polylineByDeliveryId.get(_curStop.delivery.id);
-    const _chainedOk = !!(_chainedCur?.encodedPolyline && String(_chainedCur.encodedPolyline).length > 10);
+    // A chained leg that stops short of its stop (typically at the live-GPS via
+    // because the GPS -> stop section was dropped) is NOT healthy: it must fall
+    // through to the dedicated call below instead of being accepted half-drawn.
+    const _chainedReachesStop = !!(_chainedCur?.encodedPolyline
+      && legEndsAtStop(_chainedCur.encodedPolyline, _curLat, _curLng));
+    const _chainedOk = !!(_chainedCur?.encodedPolyline && String(_chainedCur.encodedPolyline).length > 10)
+      && _chainedReachesStop;
+    if (_chainedCur?.encodedPolyline && !_chainedReachesStop) {
+      console.warn(`[routePolylineGenerator] ${source} — current leg from the chained call stops SHORT of stop ${_curStop.delivery?.stop_order ?? ''} (ends away from the stop, usually at the live-GPS via) — redrawing it with the dedicated call instead of keeping a half leg`);
+    }
     if (_chainedOk) {
       console.log(`[routePolylineGenerator] ${source} — current leg came from the single chained call (no extra request)`);
     } else if (Number.isFinite(_directKm) && _directKm > 0.05) {
       // OWNER RULE (Nov 16 2026): the current stop's deviation points only, as
       // recorded — no stale-timestamp filter, no detour budget.
       let _curVias = _suppressFirstLegVias ? [] : getDeviationWaypoints(_curStop.delivery);
+      // OWNER REPORT (Dec 2 2026): the repair for a short chained leg must keep the
+      // live-GPS via, otherwise the redrawn leg ignores where the driver actually is
+      // and the drawn path no longer passes through them. Same gates as the chain:
+      // only when the via is valid, not suppressed, and not already at the stop.
+      if (viaValid && !_suppressLiveVia) {
+        const _gLat = Number(viaPointAfterOrigin.lat);
+        const _gLon = Number(viaPointAfterOrigin.lon);
+        const _gToStopKm = haversineKm(_gLat, _gLon, _curLat, _curLng);
+        if (Number.isFinite(_gLat) && Number.isFinite(_gLon) && _gToStopKm > 0.05) {
+          _curVias = [..._curVias, { lat: _gLat, lon: _gLon }];
+        }
+      }
       const _curPoints = [
         { lat: Number(effectiveOrigin.lat), lon: Number(effectiveOrigin.lon) },
         ..._curVias.map((v) => ({ lat: Number(v.lat), lon: Number(v.lon) })),
@@ -1229,8 +1276,16 @@ export async function generateRoutePolylines({
             logPurpose: `Current leg — origin → stop ${_curStop.delivery?.stop_order ?? ''}`.trim(),
           }
         );
-        const _curSection = (_curRes?.sections || [])[_curPoints.length - 2] || null;
-        let _curEncoded = _curSection?.encoded_polyline || null;
+        // The LAST section is the final hop into the stop (GPS -> stop when the live
+        // via is present): it alone drives the ETA / distance, exactly like the
+        // chain's metricsStart. The DRAWN leg is every section merged, so the
+        // origin -> GPS part stays on the line instead of the repair keeping only
+        // the final hop (Dec 2 2026).
+        const _curSecs = (_curRes?.sections || []).slice(0, _curPoints.length - 1).filter(Boolean);
+        const _curSection = _curSecs[_curSecs.length - 1] || null;
+        let _curEncoded = _curSecs.length > 1
+          ? _curSecs.reduce((acc, sec) => mergeGooglePolylines(acc, sec?.encoded_polyline || null), null)
+          : (_curSection?.encoded_polyline || null);
         if (typeof _curEncoded === 'string' && _curEncoded.length > 0) {
           let _curPts = null;
           try { _curPts = decodeGooglePolyline(_curEncoded); } catch (_) { _curPts = null; }
@@ -1238,6 +1293,18 @@ export async function generateRoutePolylines({
             ? new Set(_curPts.map((pt) => `${Number(pt?.[0]).toFixed(5)},${Number(pt?.[1]).toFixed(5)}`)).size
             : 0;
           if (_curDistinct < 2) _curEncoded = null;
+        }
+        if (_curEncoded && !legEndsAtStop(_curEncoded, _curLat, _curLng)) {
+          // Even the dedicated call stopped short: a straight GPS -> stop tail closes
+          // the gap so the leg always reaches the stop, never a half line.
+          try {
+            const _hp = decodeGooglePolyline(_curEncoded);
+            const _tail = _hp[_hp.length - 1];
+            if (_tail) {
+              _curEncoded = encodeGooglePolyline([..._hp, [_curLat, _curLng]]);
+              console.warn(`[routePolylineGenerator] ${source} — dedicated current leg still ended short of stop ${_curStop.delivery?.stop_order ?? ''}; closed with a straight tail so it reaches the stop`);
+            }
+          } catch (_) { /* leave as returned */ }
         }
         if (_curEncoded) {
           const _prevCur = polylineByDeliveryId.get(_curStop.delivery.id) || {};

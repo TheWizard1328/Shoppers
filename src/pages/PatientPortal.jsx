@@ -32,6 +32,7 @@ import { BAKED_APK_DIGIT, WEB_VERSION, formatVersionDigits } from '@/version';
 import { clearUserCache } from '@/components/utils/auth';
 import { purgeStaleServiceWorkerAndCaches } from '@/components/utils/ChunkErrorBoundary';
 import { isAppDarkTheme } from '@/lib/utils';
+import { useWinterModeEnabled } from '@/components/utils/travelModeDisplay';
 
 // Fix default Leaflet icon paths
 delete L.Icon.Default.prototype._getIconUrl;
@@ -151,6 +152,26 @@ const CYCLIST_SVG = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none"
 
 const cyclingDriverIcon = L.divIcon({
   html: DRIVER_MARKER_HTML(CYCLIST_SVG),
+  className: '',
+  iconSize: [36, 46],
+  iconAnchor: [18, 46]
+});
+
+// OWNER REQUEST (Dec 2 2026): while winter mode is on a cycling route is RIDDEN
+// as walking (the engines already route it as pedestrian), so the patient must
+// see a walking person, never a bicycle. Display only - the stop keeps
+// transport_mode 'cycling', so the bicycle returns when winter mode is off.
+const WALKER_SVG = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="#ffffff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="13.2" cy="4.4" r="2.1" fill="#ffffff" stroke="none"/>
+  <path d="M13.2 7 L11.8 12.4"/>
+  <path d="M11.8 12.4 L8.4 17.4 L7.4 21.2"/>
+  <path d="M11.8 12.4 L14.8 17.2 L17.8 20.6"/>
+  <path d="M12.8 8.8 L15.8 11.4"/>
+  <path d="M12.4 9.6 L9.4 12.8"/>
+</svg>`;
+
+const walkingDriverIcon = L.divIcon({
+  html: DRIVER_MARKER_HTML(WALKER_SVG),
   className: '',
   iconSize: [36, 46],
   iconAnchor: [18, 46]
@@ -1293,7 +1314,12 @@ export default function PatientPortal({ embedded = false } = {}) {
     if (mode === 'driving') return false;
     return driverLocation?.cycling === true;
   }, [driverLocation?.cycling, routeDeliveries]);
-  const driverMapIcon = useMemo(() => driverIsCycling ? cyclingDriverIcon : driverIcon, [driverIsCycling]);
+  // OWNER REQUEST (Dec 2 2026): winter mode paints a walking person instead of a bicycle.
+  const winterModeOn = useWinterModeEnabled();
+  const driverMapIcon = useMemo(
+    () => (driverIsCycling ? (winterModeOn ? walkingDriverIcon : cyclingDriverIcon) : driverIcon),
+    [driverIsCycling, winterModeOn]
+  );
 
   // OWNER RULE (Nov 25 2026): the badge on her home marker must show the SAME
   // number as the info card. The card uses stopsBetween (the stop_order gap from

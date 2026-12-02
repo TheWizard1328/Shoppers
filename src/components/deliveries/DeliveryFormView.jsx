@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { format } from "date-fns";
-import { X, Save, Package, Plus, CheckCircle, Edit2, AlertCircle, Car, Bike, Sparkles, MapPin } from "lucide-react";
+import { X, Save, Package, Plus, CheckCircle, Edit2, AlertCircle, Car, Bike, Footprints, Sparkles, MapPin } from "lucide-react";
 import StopPolylineDeviationMap from '../admin/StopPolylineDeviationMap';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from "@/components/ui/badge";
@@ -52,6 +52,7 @@ import { buildDeliveryStagedPanelProps } from './deliveryStagedPanelPropsHelper'
 import InterStoreFormContent from './InterStoreFormContent';
 import CyclingLocationSearch from './CyclingLocationSearch';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
+import { useWinterModeEnabled } from '@/components/utils/travelModeDisplay';
 
 
 const CheckboxField = ({ id, label, checked, onChange, disabled, tooltip }) =>
@@ -64,9 +65,14 @@ const CheckboxField = ({ id, label, checked, onChange, disabled, tooltip }) =>
   </div>;
 
 const TravelModeButtons = ({ value, onChange, disabled, currentUser, appUsers = [], useMobileLayout = false }) => {
+  // OWNER REQUEST (Dec 2 2026): while winter mode is on, cycling is SHOWN as
+  // walking (walking man instead of a bicycle). The value written on click is
+  // still 'cycling' — only the icon and label change.
+  const winterOn = useWinterModeEnabled();
+  const cyclingShownAsWalking = winterOn;
   const options = [
   { value: 'driving', label: 'Driving', icon: Car },
-  { value: 'cycling', label: 'Cycling', icon: Bike }];
+  { value: 'cycling', label: cyclingShownAsWalking ? 'Walking' : 'Cycling', icon: cyclingShownAsWalking ? Footprints : Bike }];
 
   return (
     <div className={`${useMobileLayout ? 'flex flex-col gap-1' : 'flex flex-row gap-2'} shrink-0`}>
