@@ -525,6 +525,30 @@ function UnifiedRoutePolylines({
           if (!seenKeys.has(key)) {
             seenKeys.add(key);
             lines.push(
+              // OPAQUE CASING (owner report Dec 2 2026: "both colors mixing in
+              // like they're blending into one another blue and red instead of
+              // just the blue on top of the red"). The current leg used to be
+              // painted at 0.95 opacity, so wherever a red remaining leg runs
+              // along the same road the red showed straight through the blue
+              // and the two read as one blended line. A same-colour casing a
+              // few pixels wider, fully opaque, is drawn first: it masks the
+              // red under the whole width of the blue including the anti-
+              // aliased edges, so the blue sits cleanly ON TOP.
+              <Polyline
+                key={`unified-current-casing-${driverId}-${currentStop.id}`}
+                positions={coords}
+                renderer={currentLegCanvas}
+                pathOptions={{
+                  ...style,
+                  color: CURRENT_LEG_COLOR,
+                  weight: Number(style?.weight || 3) + 4,
+                  opacity: 1,
+                  dashArray: "",
+                  lineJoin: "round",
+                  lineCap: "round",
+                }}
+                pane="currentLegPane"
+              />,
               <Polyline
                 key={`unified-current-line-${driverId}-${currentStop.id}`}
                 positions={coords}
@@ -532,7 +556,9 @@ function UnifiedRoutePolylines({
                 pathOptions={{
                   ...style,
                   color: CURRENT_LEG_COLOR,
-                  opacity: isFallback ? 0.75 : 0.95,
+                  // FULLY OPAQUE (see the casing above): anything less lets a
+                  // red leg beneath tint the blue.
+                  opacity: 1,
                   // Current leg is always solid (Robert, Sep 4 2026) — the
                   // fallback estimate keeps the same solid pattern too.
                   dashArray: "",
