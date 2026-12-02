@@ -206,6 +206,7 @@ function UnifiedRoutePolylines({
   // brand-new container with no inline z-index, which is how the red leg ended up
   // painting over the blue one (owner report Dec 2 2026).
   const liftRef = useRef(null);
+  const currentLegLayerRef = useRef(null);
   const [rendererReady, setRendererReady] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   const [localDriverTravelModes, setLocalDriverTravelModes] = useState({});
@@ -286,16 +287,22 @@ function UnifiedRoutePolylines({
   // change and once more on the next frame, so no pane rebuild or renderer
   // re-attach can ever leave the blue canvas underneath the red one.
   useEffect(() => {
+    const front = () => currentLegLayerRef.current?.bringToFront?.();
+    front();
+    const rafFront = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(front) : null;
+    const tFront = setTimeout(front, 200);
     const lift = () => liftRef.current?.();
     lift();
     const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(lift) : null;
     const t = setTimeout(lift, 250);
-    if (!map) return () => { if (raf) cancelAnimationFrame(raf); clearTimeout(t); };
+    if (!map) return () => { if (raf) cancelAnimationFrame(raf); clearTimeout(t); if (rafFront) cancelAnimationFrame(rafFront); clearTimeout(tFront); };
     const evs = ['moveend', 'zoomend', 'viewreset', 'rotate', 'resize'];
     evs.forEach((e) => map.on(e, lift));
     return () => {
       if (raf) cancelAnimationFrame(raf);
       clearTimeout(t);
+      if (rafFront) cancelAnimationFrame(rafFront);
+      clearTimeout(tFront);
       evs.forEach((e) => map.off(e, lift));
     };
   }, [map, refreshToken, rendererReady]);
@@ -442,10 +449,18 @@ function UnifiedRoutePolylines({
 
   // ── Build all polyline elements ──────────────────────────────────────────
   const lines = [];
+  // OWNER REQUEST (Dec 2 2026: "if the current leg blue polyline was still on
+  // the same layer as all the rest of the polylines but if it was drawn last on
+  // the map would that not put it being drawn on top of any red polylines drawn
+  // before it?"). Yes — so that is now exactly how it works. Every route line,
+  // blue included, shares ONE canvas, and the blue current leg is mounted into
+  // that canvas LAST so it is painted over every red/PM leg added before it.
+  // No second canvas, no pane z-index guessing: one canvas means paint order is
+  // insertion order, which we now control.
+  const currentLines = [];
   const seenKeys = new Set();
   const renderer = rendererReady ? canvasRenderer.current : undefined;
   // Current leg paints in its own canvas (same rotated pane, higher z-index).
-  const currentLegCanvas = rendererReady ? currentLegRenderer.current : undefined;
 
   driverStops.forEach((stops, driverId) => {
     if (!showAll && selectedDriverId && selectedDriverId !== "all" && driverId !== selectedDriverId) return;
@@ -564,7 +579,7 @@ function UnifiedRoutePolylines({
           const key = `current-${driverId}-${currentStop.id}`;
           if (!seenKeys.has(key)) {
             seenKeys.add(key);
-            lines.push(
+            currentLines.push(
               // REGULAR THICKNESS, FULLY OPAQUE, ON TOP (owner request Dec 2
               // 2026: "I don't like that extra thick current leg blue polyline
               // please get rid of it and make it the regular thickness it used
@@ -578,7 +593,15 @@ function UnifiedRoutePolylines({
               <Polyline
                 key={`unified-current-line-${driverId}-${currentStop.id}`}
                 positions={coords}
-                renderer={currentLegCanvas}
+                renderer={renderer}
+                ref={(layer) => {
+                  // Mount + every update re-fronts the blue so a red PM leg that
+                  // was added afterwards can never cover it.
+                  if (layer?.bringToFront) {
+                    currentLegLayerRef.current = layer;
+                    layer.bringToFront();
+                  }
+                }}
                 pathOptions={{
                   ...style,
                   color: CURRENT_LEG_COLOR,
@@ -591,7 +614,6 @@ function UnifiedRoutePolylines({
                   lineJoin: "round",
                   lineCap: "round",
                 }}
-                pane="currentLegPane"
               />,
               <RouteDirectionDecorator
                 key={`unified-current-arrow-${driverId}-${currentStop.id}`}
@@ -706,6 +728,9 @@ function UnifiedRoutePolylines({
     }
 
   });
+
+  // Blue current leg LAST: same canvas, so it paints on top of every red leg.
+  if (currentLines.length) lines.push(...currentLines);
 
   if (!rendererReady) return null;
   return lines.length ? <>{lines}</> : null;
