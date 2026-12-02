@@ -3078,8 +3078,18 @@ let _inheritedWindowCount = 0;
     // leg survived every optimize. A marker may still keep a leg it HAS (Nov 16 rule),
     // so the exemption now only covers the CURRENT leg; a stale stamp on any other
     // marker is cleared like every other stop.
-    const _invalidateStaleLeg = !_segWritable && _stampMismatch && !isPending
-      && (stop.is_cycling_marker !== true || !isNextStop);
+    // OWNER REPORT (Dec 2 2026): coming back from a break, the blue current leg
+    // appeared and then disappeared on EVERY device. The duty-resume re-optimize
+    // renumbers the remaining stops (stamp mismatch), and when that same run
+    // cannot build a fresh segment for the stop the driver is heading to, this
+    // clear fired for the CURRENT leg - the one line he is following. It was
+    // written to the server, so every device lost it until the next successful
+    // pass. The server (rxServerRouteOptimizer) has always guarded this clear
+    // with !isNextStop; the client now matches: the current leg keeps whatever
+    // geometry it already has and is repaired by the current-leg regenerator
+    // instead of being blanked. Markers lose their extra exemption because
+    // !isNextStop now covers them exactly.
+    const _invalidateStaleLeg = !_segWritable && _stampMismatch && !isPending && !isNextStop;
 
     const updateData = {
       stop_order: newOrder,

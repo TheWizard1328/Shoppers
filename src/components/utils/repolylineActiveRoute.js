@@ -95,7 +95,10 @@ export async function repolylineActiveRoute({
   // stop_order. Pending stops keep no leg (their geometry is cleared below), so
   // stop #29 / #31 can no longer be drawn from a pending neighbour.
   const _isPendingStatus = (d) => String(d?.status || '').toLowerCase() === 'pending';
-  const _pendingToClear = active.filter(_isPendingStatus);
+  // The stop the driver is actually driving to keeps its geometry even while its
+  // status still reads pending - blanking it is what made the blue current leg
+  // vanish after a break return (owner report Dec 2 2026).
+  const _pendingToClear = active.filter((d) => _isPendingStatus(d) && d?.isNextDelivery !== true);
   const chain = active
     .filter((d) => !_isPendingStatus(d))
     .map((d) => {
