@@ -1429,7 +1429,7 @@ Deno.serve(async (req) => {
           dev.forEach((v) => pts.push({ lat: Number(v.lat), lon: Number(v.lng) }));
           viaCounts.push(dev.length);
           // Shared 50m rule: no GPS via when the driver is already on the stop.
-          if (li === 0 && gi === 0 && !_suppressLiveVia && sharedShouldInsertLiveVia(_liveVia, st)) {
+          if (li === 0 && gi === 0 && !_suppressLiveVia && sharedShouldInsertLiveVia(_liveVia, st, anchor)) {
             pts.push({ lat: _liveVia.lat, lon: _liveVia.lon });
             liveOnFirst = true;
           }

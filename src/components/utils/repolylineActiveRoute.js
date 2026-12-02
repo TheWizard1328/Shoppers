@@ -171,7 +171,24 @@ export async function repolylineActiveRoute({
         const vLon = Number(v?.lng ?? v?.lon);
         if (Number.isFinite(vLat) && Number.isFinite(vLon)) vias.push({ lat: vLat, lon: vLon });
       });
-      if (liveVia) vias.push(liveVia);
+      // OWNER RULE (Dec 2 2026): the live location only belongs in the chain
+      // when it is genuinely between the two ends. Sitting on the origin or on
+      // the next stop makes the provider collapse the leg, which is how the
+      // current leg kept coming back as a stub.
+      if (liveVia) {
+        const _km = (a, b) => {
+          const dLat = (Number(b.lat) - Number(a.lat)) * 111.32;
+          const dLon = (Number(b.lon ?? b.lng) - Number(a.lon ?? a.lng)) * 111.32 * Math.max(Math.cos(((Number(a.lat) + Number(b.lat)) / 2) * Math.PI / 180), 0.01);
+          return Math.hypot(dLat, dLon);
+        };
+        const _viaOriginKm = _km(originPoint, liveVia);
+        const _viaStopKm = _km(firstStop, liveVia);
+        if (_viaOriginKm <= 0.1 || _viaStopKm <= 0.1) {
+          console.warn(`[FullRepolyline] ${source} — live GPS sits ${(_viaOriginKm * 1000).toFixed(0)}m from the origin / ${(_viaStopKm * 1000).toFixed(0)}m from the next stop — ignored for this leg (owner Dec 2)`);
+        } else {
+          vias.push(liveVia);
+        }
+      }
       const pts = [{ lat: Number(originPoint.lat), lon: Number(originPoint.lon ?? originPoint.lng) }, ...vias, { lat: firstStop.lat, lon: firstStop.lng }];
       const _mode = String(firstStop.delivery?.transport_mode || 'driving');
       // OWNER REPORT (Dec 1 2026): "the manual re-optimize caused the straight

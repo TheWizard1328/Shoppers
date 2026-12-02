@@ -912,7 +912,12 @@ export const pickPolylineOrigin = ({ finishedWithCoords = [], home = null, resol
 // The live GPS fix is skipped when the driver is standing on the target stop:
 // passing through a point you are already at adds no shape and HERE collapses
 // the section into a single point.
-export const LIVE_VIA_MIN_KM = 0.05;
+// OWNER RULE (Dec 2 2026): the driver's live location is only worth a via when
+// it is genuinely BETWEEN the two ends of the leg. Sitting on the last finished
+// stop (the origin) or on the next stop (the destination) makes the provider
+// collapse origin -> GPS -> stop, which is how the current leg kept coming back
+// as a stub. One constant for both ends.
+export const LIVE_VIA_MIN_KM = 0.1;
 
 // Only the leg the driver is driving NOW may bend through deviation points. The
 // origin is a finished stop (its own points are never used) and no later stop
@@ -925,15 +930,25 @@ export const deviationViasForLeg = ({ groupIndex = 0, localIndex = 0, deviations
   return Array.isArray(deviations) ? deviations : [];
 };
 
-export const shouldInsertLiveVia = (liveVia, stop) => {
+export const shouldInsertLiveVia = (liveVia, stop, origin) => {
   if (!liveVia) return false;
   const lat = Number(liveVia.lat);
   const lng = Number(liveVia.lng ?? liveVia.lon);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
-  if (!stop) return true;
-  const sLat = Number(stop.lat), sLng = Number(stop.lng ?? stop.lon);
-  if (!Number.isFinite(sLat) || !Number.isFinite(sLng)) return true;
-  return kmBetween({ lat, lng }, { lat: sLat, lng: sLng }) > LIVE_VIA_MIN_KM;
+  const _near = (pt) => {
+    if (!pt) return false;
+    const pLat = Number(pt.lat), pLng = Number(pt.lng ?? pt.lon);
+    if (!Number.isFinite(pLat) || !Number.isFinite(pLng)) return false;
+    return kmBetween({ lat, lng }, { lat: pLat, lng: pLng }) <= LIVE_VIA_MIN_KM;
+  };
+  // OWNER RULE (Dec 2 2026): ignore the driver's location when he is too close
+  // to EITHER end of the polyline. A via parked on the destination was already
+  // dropped; a via parked on the ORIGIN (the last finished stop he has just
+  // left, or is still sitting at) is just as useless and is the case that kept
+  // collapsing the current leg into a stub.
+  if (_near(stop)) return false;
+  if (_near(origin)) return false;
+  return true;
 };
 
 export function compareUnitNumbers(a, b) {

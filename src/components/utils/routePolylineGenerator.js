@@ -718,6 +718,19 @@ export async function generateRoutePolylines({
     };
     const _firstT = polyTargets[0];
     const _originKm = _haversineKm(Number(effectiveOrigin.lat), Number(effectiveOrigin.lon), Number(_firstT.lat), Number(_firstT.lng));
+    // OWNER RULE (Dec 2 2026): ignore the driver's live location when he is too
+    // close to EITHER end of the leg. The origin case is the one that kept
+    // breaking: parked on the last finished stop, the GPS via sits on the chain
+    // head, the provider collapses origin -> GPS -> stop, and the current leg
+    // was stored as a stub. The stop-side case is handled below as before.
+    if (viaValid) {
+      const _viaToOriginKm = _haversineKm(Number(viaPointAfterOrigin.lat), Number(viaPointAfterOrigin.lon), Number(effectiveOrigin.lat), Number(effectiveOrigin.lon));
+      const _viaToStopKm = _haversineKm(Number(viaPointAfterOrigin.lat), Number(viaPointAfterOrigin.lon), Number(_firstT.lat), Number(_firstT.lng));
+      if (_viaToOriginKm <= 0.1 || _viaToStopKm <= 0.1) {
+        _suppressLiveVia = true;
+        console.warn(`[routePolylineGenerator] ${source} — live-GPS via sits ${(_viaToOriginKm * 1000).toFixed(0)}m from the origin / ${(_viaToStopKm * 1000).toFixed(0)}m from stop ${_firstT.delivery?.stop_order ?? ''} — ignored so the leg draws origin → stop (owner Dec 2)`);
+      }
+    }
     if (_originKm < 0.15 && viaValid) {
     // OWNER REPORT (Oct 28 2026): when the origin IS the first stop's location
     // the leg can only be a round trip - deviation vias drew destination ->
@@ -857,7 +870,7 @@ export async function generateRoutePolylines({
         if (!Number.isFinite(_gLat) || !Number.isFinite(_gLon)) return null;
         return haversineKm(_gLat, _gLon, Number(stop.lat), Number(stop.lng));
       })();
-      const _viaSuppressedAtStop = _viaAtStopKm != null && _viaAtStopKm < 0.05;
+      const _viaSuppressedAtStop = _viaAtStopKm != null && _viaAtStopKm <= 0.1;
       if (_viaSuppressedAtStop) {
         console.log(`[routePolylineGenerator] ${source} — live-GPS via is ${(_viaAtStopKm * 1000).toFixed(0)}m from the first stop (driver already there) — omitted so the inbound leg draws origin → stop`);
       }
@@ -1254,7 +1267,7 @@ export async function generateRoutePolylines({
         const _gLat = Number(viaPointAfterOrigin.lat);
         const _gLon = Number(viaPointAfterOrigin.lon);
         const _gToStopKm = haversineKm(_gLat, _gLon, _curLat, _curLng);
-        if (Number.isFinite(_gLat) && Number.isFinite(_gLon) && _gToStopKm > 0.05) {
+        if (Number.isFinite(_gLat) && Number.isFinite(_gLon) && _gToStopKm > 0.1) {
           _curVias = [..._curVias, { lat: _gLat, lon: _gLon }];
         }
       }
