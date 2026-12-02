@@ -219,9 +219,41 @@ function UnifiedRoutePolylines({
       // dashed future leg it crosses while rotating exactly like the rest.
       canvasRenderer.current = L.canvas({ padding: 0.5, tolerance: 5 });
       currentLegRenderer.current = L.canvas({ padding: 0.5, tolerance: 5 });
+      // OWNER REPORT (Dec 1 2026): "still getting some bleed through of the next
+      // leg polyline on top of the current leg" - the red dashed leg showing over
+      // the blue current leg again. Leaflet's Canvas renderer DESTROYS its <canvas>
+      // in onRemove and builds a brand-new one (with no inline style) in onAdd, so
+      // the one-shot `container.style.zIndex = "2"` set here was lost the first
+      // time the renderer was removed and re-added (map re-mount, pane rebuild,
+      // style/zoom reset), and the blue canvas fell back to DOM order, i.e. UNDER
+      // the shared dashed canvas. Setting it once is not enough: it is re-applied
+      // every time the renderer attaches AND on every redraw, so a fresh container
+      // can never come up unlifted.
+      const lift = () => {
+        const c = currentLegRenderer.current?.getContainer?.();
+        if (c) {
+          if (c.style.zIndex !== "2") c.style.zIndex = "2";
+          // Keep the blue canvas AFTER the shared canvas in DOM order too, so it
+          // wins even if a stylesheet ever flattens z-index inside the pane.
+          const shared = canvasRenderer.current?.getContainer?.();
+          if (shared && shared.parentNode && c.parentNode === shared.parentNode && shared.nextSibling !== c && c.previousSibling !== shared) {
+            shared.parentNode.appendChild(c);
+          }
+        }
+      };
+      const origOnAdd = currentLegRenderer.current.onAdd;
+      currentLegRenderer.current.onAdd = function patchedOnAdd(...args) {
+        const r = origOnAdd.apply(this, args);
+        lift();
+        return r;
+      };
+      currentLegRenderer.current.on("update", lift);
       map.addLayer(currentLegRenderer.current);
-      const container = currentLegRenderer.current.getContainer?.();
-      if (container) container.style.zIndex = "2";
+      lift();
+      // The shared canvas is attached lazily, on its first path. When that lands
+      // AFTER the blue one it is appended later in the pane; re-lift once the map
+      // has drawn so the order is settled from the first frame.
+      map.once("moveend", lift);
       setRendererReady(true);
     };
     if (map._loaded) init();
