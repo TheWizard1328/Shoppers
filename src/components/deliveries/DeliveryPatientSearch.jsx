@@ -11,6 +11,7 @@ import { formatPhoneNumber } from '../utils/phoneFormatter';
 import { getStoreColor } from '../utils/colorGenerator';
 import { shouldShowStoreBadges } from '../utils/userRoles';
 import { determineDeliveryAMPM } from '../utils/ampmUtils';
+import { getLastReturnedInfo } from '../utils/patientHistoryUtils';
 
 const userHasRole = (user, role) => {
   if (!user || !role) return false;
@@ -300,6 +301,22 @@ export default function DeliveryPatientSearch({
                       <div className="font-medium truncate flex items-center gap-1.5">
                         {patient.full_name}
                         {isInactive && <Badge className="bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300 text-[10px] px-1.5 py-0 h-4">INACTIVE</Badge>}
+                        {/* OWNER SPEC (Dec 2 2026): flag a patient whose last
+                            delivery came back RETURNED after a failure, so the
+                            dispatcher knows this add is a retry. */}
+                        {(() => {
+                          const _ret = getLastReturnedInfo(patient);
+                          if (!_ret) return null;
+                          const _d = String(_ret.return_delivery_date || _ret.delivery_date || '').slice(5, 10);
+                          const _label = _d ? `RETURNED ${_d.replace('-', '/')}` : 'RETURNED';
+                          return (
+                            <Badge
+                              title={`Last delivery ${_ret.delivery_date || ''} was returned${_ret.return_delivery_date ? ` on ${_ret.return_delivery_date}${_ret.return_delivery_time ? ` at ${_ret.return_delivery_time}` : ''}` : ''} - adding this stop stamps it as a retry`}
+                              className="bg-rose-600 text-white text-[10px] px-1.5 py-0 h-4">
+                              {_label}
+                            </Badge>
+                          );
+                        })()}
                         {patient.care_pros && patient.cp_name && <span className="text-xs text-slate-500 dark:text-slate-400 font-normal">({patient.cp_name})</span>}
                         {isAlreadyStaged && <Badge className="bg-amber-200/80 text-amber-900 dark:text-amber-950 text-[10px] px-1.5 py-0 h-4">STAGED</Badge>}
                         {storeAbbr && (shouldShowStoreBadges(currentUser) || isOtherStorePatient) && (() => {

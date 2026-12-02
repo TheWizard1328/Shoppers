@@ -36,6 +36,8 @@ import { buildPatientUpdatePayload } from '../utils/patientUpdateHelper';
 import { triggerPatientLastDeliverySync } from '../utils/directDeliverySideEffects';
 import useDeliveryProjectionManager from './useDeliveryProjectionManager';
 import { runDeliverySubmitSideEffects } from './deliverySubmitSideEffects';
+import { getLastReturnedInfo } from '@/components/utils/patientHistoryUtils';
+import { appendDatedNote, retriedStampText } from '@/components/common/stopCardActionHelpers';
 import { resolvePatientDriverAssignment, buildSelectedPatientFormData, buildDuplicatePatientDraft, buildNewAddressPatientDraft } from './deliveryPatientSelectionHelpers';
 import {
   getUserStoreIds,
@@ -1054,6 +1056,16 @@ export default function DeliveryForm({
     const timeSlot = getStoreAssignedTimeSlotForDriver(patientStore, formData.delivery_date, autoSelectedDriverId, allDeliveries);
     const puid = await resolvePickupPuid({ stagedDeliveries, allDeliveries, storeId: patientStore.id, deliveryDate: formData.delivery_date, driverId: autoSelectedDriverId, timeSlot });
     const stagedDelivery = { ...buildPatientStagedDelivery({ formData: updatedFormData, patient, store: patientStore, codAmount: updatedFormData.cod_total_amount_required > 0 ? updatedFormData.cod_total_amount_required / 100 : 0, puid, timeSlot, distanceFromStore, isNewPatient: isFirstDelivery }), time_window_start: patient.time_window_start || '', time_window_end: patient.time_window_end || (patient.time_window_start ? '' : ''), status: (updatedFormData?._interstore_source_id || updatedFormData?._interstore_dest_id || updatedFormData?.status === 'in_transit') ? 'in_transit' : 'Staged', isNextDelivery: false, latitude: patient.latitude, longitude: patient.longitude };
+    // OWNER SPEC (Dec 2 2026): if this patient's last delivery was RETURNED
+    // after a failure, the new stop's driver notes get the same [Retried] stamp
+    // the Retry button would have written, so it reads as a retry from day one.
+    try {
+      const _ret = getLastReturnedInfo(patient);
+      if (_ret && !String(stagedDelivery.delivery_notes || '').includes('[Retried]')) {
+        const _stamp = retriedStampText(_ret.delivery_date, stagedDelivery.delivery_date || updatedFormData.delivery_date);
+        stagedDelivery.delivery_notes = appendDatedNote(stagedDelivery.delivery_notes, '[Retried]', _stamp.replace('[Retried]', '').trim());
+      }
+    } catch (_e) { /* stamp is cosmetic, never block the add */ }
     setStagedDeliveries((prev) => [...prev, stagedDelivery]);
     setHasChanges(true);
     const stagedPatientIds = new Set([...stagedDeliveries.map(d => d.patient_id), patient.id].filter(Boolean));

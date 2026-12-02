@@ -168,6 +168,31 @@ export function appendToHistory(existingHistory, newEntry) {
  * @param {Object} patient - Patient entity record
  * @returns {Array} Delivery history array (newest first), empty if none
  */
+/**
+ * OWNER SPEC (Dec 2 2026): the Add to Route search must tell the dispatcher
+ * that this patient's last delivery was already RETURNED after a failure, and
+ * the new stop must be stamped as a retry exactly like the Retry button would.
+ * Returns { delivery_date, return_delivery_id, return_delivery_date,
+ * return_delivery_time } for the newest entry when it is a returned one, else
+ * null. Only the newest entry counts: an older return means a later delivery
+ * already happened.
+ */
+export function getLastReturnedInfo(patient) {
+  const history = patient?.delivery_history;
+  if (!Array.isArray(history) || history.length === 0) return null;
+  const e = history[0];
+  if (!e) return null;
+  const isReturned = String(e.status || '') === 'returned' || !!e.return_delivery_id || !!e.return_delivery_date;
+  if (!isReturned) return null;
+  return {
+    delivery_date: e.delivery_date || null,
+    delivery_id: e.id || null,
+    return_delivery_id: e.return_delivery_id || null,
+    return_delivery_date: e.return_delivery_date || null,
+    return_delivery_time: e.return_delivery_time || null
+  };
+}
+
 export function getDeliveryHistory(patient) {
   if (!patient) return [];
   return patient.delivery_history || [];
