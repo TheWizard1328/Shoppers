@@ -112,6 +112,14 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
     reaskAt: 0,
     lastStatus: null,         // duty status seen on the previous tick
     lastFix: null,
+    // RESUME MOVEMENT TRACKING (owner report Dec 2 2026): a still anchor that
+    // FOLLOWS the driver while he is not moving, plus a sustained-movement
+    // streak. Distance from the spot where the break was applied is NOT
+    // movement — a driver who relocated once and then parked was re-asked
+    // "significant movement, are you back on duty?" every few minutes forever.
+    stillAnchor: null,
+    movingSince: 0,
+    movingTicks: 0,
     departedStopId: null,
     coordsCache: new Map(),
     coordsCacheAt: 0,
@@ -130,6 +138,9 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
       stateRef.current.pending = saved.pending || null;
       stateRef.current.applied = saved.applied || null;
       stateRef.current.reaskAt = saved.reaskAt || 0;
+      stateRef.current.stillAnchor = saved.stillAnchor || null;
+      stateRef.current.movingSince = saved.movingSince || 0;
+      stateRef.current.movingTicks = saved.movingTicks || 0;
       if (saved.pending) {
         setPrompt({
           kind: saved.pending.kind,
@@ -165,7 +176,10 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
 
   const persist = useCallback(() => {
     const s = stateRef.current;
-    saveState({ window: s.window, pending: s.pending, applied: s.applied, reaskAt: s.reaskAt });
+    saveState({
+      window: s.window, pending: s.pending, applied: s.applied, reaskAt: s.reaskAt,
+      stillAnchor: s.stillAnchor, movingSince: s.movingSince, movingTicks: s.movingTicks,
+    });
   }, []);
 
   // ── data helpers ──────────────────────────────────────────────────────────
@@ -248,9 +262,16 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
           at: anchorMs,
           anchor: s.window?.anchor || s.lastFix || null,
         };
+        // Start the resume tracker at the spot the break was applied.
+        s.stillAnchor = s.lastFix ? { ...s.lastFix } : null;
+        s.movingSince = 0;
+        s.movingTicks = 0;
       } else if (newStatus === 'on_duty') {
         s.applied = null;
         s.reaskAt = 0;
+        s.stillAnchor = null;
+        s.movingSince = 0;
+        s.movingTicks = 0;
       }
       persist();
       return true;
@@ -327,6 +348,11 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
       } else {
         log('resume declined — staying', status);
         s.reaskAt = nowMs() + REASK_MS;
+        // He answered "no": the spot he is standing on is his new still anchor,
+        // so this relocation can never trigger the same question again.
+        s.stillAnchor = s.lastFix ? { ...s.lastFix } : s.stillAnchor;
+        s.movingSince = 0;
+        s.movingTicks = 0;
         persist();
       }
       return;
@@ -446,16 +472,54 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
       }
 
       if (status !== 'on_duty') {
-        // resume detection only applies when WE put them on break / off duty
+        // Resume detection only applies when WE put them on break / off duty.
+        //
+        // OWNER REPORT (Dec 2 2026): "sitting still for the last half hour and it
+        // keeps asking are you back on duty every 5 or 10 minutes". The old check
+        // measured distance from the spot where the break was APPLIED, so once the
+        // driver moved to a new spot and parked (e.g. beside a cycling end marker)
+        // the distance never shrank and every answer window produced the same
+        // question again. Movement now means real, sustained movement: the still
+        // anchor follows him whenever he is not moving, and the question needs two
+        // consecutive displaced fixes at speed over at least 90 seconds.
         if (s.applied && s.applied.anchor) {
-          const moved = distTo(s.applied.anchor, s.lastFix);
-          if (moved > PARK_RADIUS_M && t >= (s.reaskAt || 0)) {
-            log('resume detected, moved', Math.round(moved), 'm');
-            await askQuestion('resume', null, "I've detected significant movement, are you back on duty?", {
-              movementAt: t,
-              anchor: s.lastFix,
-            });
+          const fix = s.lastFix;
+          if (!s.stillAnchor) s.stillAnchor = { ...fix };
+          const displaced = distTo(s.stillAnchor, fix);
+          const movingNow = speed > SLOW_KMH;
+          if (!movingNow || displaced <= PARK_RADIUS_M) {
+            // Parked (or GPS jitter): absorb this spot as the new still anchor.
+            if (s.movingSince || s.movingTicks) {
+              log('not moving — movement streak cleared');
+            }
+            s.stillAnchor = { ...fix };
+            s.movingSince = 0;
+            s.movingTicks = 0;
+            persist();
+            return;
           }
+          if (!s.movingSince) s.movingSince = t;
+          s.movingTicks = (s.movingTicks || 0) + 1;
+          const movingForMs = t - s.movingSince;
+          if (s.movingTicks < 2 || movingForMs < 90 * 1000) {
+            log('movement not sustained yet:', Math.round(displaced), 'm,', Math.round(movingForMs / 1000), 's');
+            persist();
+            return;
+          }
+          if (t < (s.reaskAt || 0)) return;
+          const movementAt = s.movingSince;
+          // Arm the re-ask clock BEFORE asking, so a tick landing while the answer
+          // is being written can never fire the same question twice.
+          s.reaskAt = t + REASK_MS;
+          s.movingSince = 0;
+          s.movingTicks = 0;
+          s.stillAnchor = { ...fix };
+          persist();
+          log('resume detected, moved', Math.round(displaced), 'm over', Math.round(movingForMs / 1000), 's');
+          await askQuestion('resume', null, "I've detected significant movement, are you back on duty?", {
+            movementAt,
+            anchor: fix,
+          });
         }
         return;
       }
