@@ -84,6 +84,48 @@ const isSilentBackground = (url, method) => {
   return verb === 'get' && SILENT_BACKGROUND_READ_ENTITIES.has(endpoint);
 };
 
+// ── RESUME GRACE (owner report Dec 2 2026) ───────────────────────────────────
+// "these errors and many others like it keep popping up every time I bring the
+// app back from being minimized or background": the two he showed were
+// "UserDevice · PUT timeout of 15000ms" and "AppUser · PUT timeout of 15000ms".
+// Coming back from background the radio is still reacquiring, so the resume
+// burst of heartbeat writes — AppUser last_seen/location and UserDevice
+// last_active_at — all die on the 15s cap and each one paints an ERROR box over
+// the map. They are heartbeats: every one retries on its own next cycle, none is
+// user-facing. For 25s after a foreground return they get a longer cap and their
+// timeout/network failures are logged but never published. Real 4xx answers and
+// every other entity write stay visible exactly as before.
+const RESUME_GRACE_MS = 25000;
+const RESUME_GRACE_TIMEOUT_MS = 30000;
+const HEARTBEAT_WRITE_ENTITIES = new Set(['AppUser', 'UserDevice']);
+let resumeGraceUntil = 0;
+const markResume = () => { resumeGraceUntil = Date.now() + RESUME_GRACE_MS; };
+try {
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') markResume();
+    });
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', markResume);
+    window.addEventListener('pageshow', markResume);
+  }
+} catch (_) { /* no DOM */ }
+const inResumeGrace = () => Date.now() < resumeGraceUntil;
+const isResumeHeartbeat = (url, method) => {
+  if (!inResumeGrace()) return false;
+  if (String(method || 'get').toLowerCase() === 'get') return false;
+  return HEARTBEAT_WRITE_ENTITIES.has(endpointOfRequest(url));
+};
+const isResumeHeartbeatFailure = (url, method, error) => {
+  if (!isResumeHeartbeat(url, method)) return false;
+  const status = Number(error?.response?.status || error?.status || 0);
+  if (status >= 400 && status < 500) return false;
+  const msg = String(error?.message || '').toLowerCase();
+  if (error?.code === 'ECONNABORTED' || msg.includes('timeout') || msg.includes('network')) return true;
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+};
+
 const originalAxiosCreate = axios.create.bind(axios);
 axios.create = (config) => {
   const instance = originalAxiosCreate(config);
@@ -92,12 +134,16 @@ axios.create = (config) => {
   instance.interceptors.response.use((r) => r, (error) => {
     const failedUrl = error?.config?.url || error?.response?.config?.url;
     const failedMethod = error?.config?.method || error?.response?.config?.method;
-    if (!isSilentBackground(failedUrl, failedMethod)) publishApiIssue(error);
+    if (!isSilentBackground(failedUrl, failedMethod) && !isResumeHeartbeatFailure(failedUrl, failedMethod, error)) publishApiIssue(error);
     return Promise.reject(error);
   });
   instance.interceptors.request.use((cfg) => {
     const endpoint = endpointOfRequest(cfg?.url);
-    if (endpoint && LONG_TIMEOUT_FUNCTIONS.has(endpoint)) {
+    if (isResumeHeartbeat(cfg?.url, cfg?.method)) {
+      // Radio still waking up after a foreground return — give the heartbeat a
+      // chance to land instead of killing it at the 15s cap.
+      cfg.timeout = RESUME_GRACE_TIMEOUT_MS;
+    } else if (endpoint && LONG_TIMEOUT_FUNCTIONS.has(endpoint)) {
       cfg.timeout = LONG_TIMEOUT_MS;
     } else if (endpoint && SILENT_BACKGROUND_ENDPOINTS.has(endpoint)) {
       cfg.timeout = SILENT_BACKGROUND_MS;
