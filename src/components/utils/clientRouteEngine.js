@@ -1337,7 +1337,7 @@ let _inheritedWindowCount = 0;
     let attempt = null;
     let result = null;
     let waypoints = [];
-    let interconnections = [];
+    let interconnections = []; let _acceptedSway = 0;
     for (const _sway of [0, 30, 60]) {
       attempt = await callHereSequence({
         sequenceStart, stopsToSequence: seqStops,
@@ -1347,7 +1347,7 @@ let _inheritedWindowCount = 0;
         windowSway: _sway,
         driverId, userName: _driverUserName
       });
-      result = Array.isArray(attempt.data?.results) ? attempt.data.results[0] : null;
+      _acceptedSway = _sway; result = Array.isArray(attempt.data?.results) ? attempt.data.results[0] : null;
       waypoints = Array.isArray(result?.waypoints) ? result.waypoints : [];
       interconnections = Array.isArray(result?.interconnections) ? result.interconnections : [];
       if (attempt.response.ok && result && waypoints.length > 0) break;
@@ -1502,7 +1502,7 @@ let _inheritedWindowCount = 0;
     try {
       const _sigOrder = _rescued.map((st) => String(st?.delivery?.stop_id || st?.delivery?.id || '')).join(',');
       const _sigWin = _rescued.map((st) => `${String(st?.delivery?.stop_id || st?.delivery?.id || '').slice(-4)}:${st?.windowStart || '-'}/${st?.windowEnd || '-'}`).join(' ');
-      console.warn(`[SeqParity] client depart=${buildLocalIso(deliveryDate, currentLocalTime || formatMinutesToTime(currentMinutes))} pref=${getPolylineRoutePrefs()?.routePreference || 'fastest'} traffic=${getPolylineRoutePrefs()?.trafficAware === true ? 'on' : 'off'} sway=${windowSway} now=${currentMinutes} n=${_rescued.length} origin=${origin?.lat?.toFixed(5)},${origin?.lng?.toFixed(5)} order=${_sigOrder}`);
+      console.warn(`[SeqParity] client depart=${buildLocalIso(deliveryDate, currentLocalTime || formatMinutesToTime(currentMinutes))} pref=${getPolylineRoutePrefs()?.routePreference || 'fastest'} traffic=${getPolylineRoutePrefs()?.trafficAware === true ? 'on' : 'off'} sway=${_acceptedSway} now=${currentMinutes} n=${_rescued.length} origin=${origin?.lat?.toFixed(5)},${origin?.lng?.toFixed(5)} order=${_sigOrder}`);
       console.warn(`[SeqParity] client windows ${_sigWin}`);
     } catch (_sigErr) {
       // A swallowed error here is why the client signature was missing from the

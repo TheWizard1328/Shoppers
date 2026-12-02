@@ -1,8 +1,10 @@
+// Installed first so the ResizeObserver guard wraps the global before any
+// component or third-party module creates an observer.
+import '@/components/utils/suppressResizeObserverWarning'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from '@/App.jsx'
 import '@/index.css'
-import '@/components/utils/suppressResizeObserverWarning'
 import { startAuthTokenBridge } from '@/lib/authTokenBridge'
 import { isEditorPreview } from '@/lib/utils'
 
