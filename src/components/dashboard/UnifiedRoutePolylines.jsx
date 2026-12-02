@@ -200,6 +200,12 @@ function UnifiedRoutePolylines({
   // the same overlayPane, so it paints on top of every other route line AND
   // still rotates with the map.
   const currentLegRenderer = useRef(null);
+  // The lift is re-run from an effect below on every redraw and map camera event,
+  // because leaflet-rotate rebuilds the overlay pane on rotation and Leaflet's
+  // canvas renderer throws away its <canvas> in onRemove — either one leaves a
+  // brand-new container with no inline z-index, which is how the red leg ended up
+  // painting over the blue one (owner report Dec 2 2026).
+  const liftRef = useRef(null);
   const [rendererReady, setRendererReady] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   const [localDriverTravelModes, setLocalDriverTravelModes] = useState({});
@@ -230,17 +236,31 @@ function UnifiedRoutePolylines({
       // every time the renderer attaches AND on every redraw, so a fresh container
       // can never come up unlifted.
       const lift = () => {
+        const shared = canvasRenderer.current?.getContainer?.();
+        // PIN THE SHARED CANVAS LOW (owner report Dec 2 2026: the red next leg
+        // still read as if it were painted OVER the blue current leg where the
+        // driver drives back over the same road, which can only happen when the
+        // two canvases lose their relative order). Both containers are now given
+        // an explicit z-index inside the pane instead of relying on one inline
+        // value plus DOM order, so the blue is above the red no matter which
+        // canvas was attached last or re-created by a pane rebuild.
+        if (shared && shared.style.zIndex !== "1") shared.style.zIndex = "1";
         const c = currentLegRenderer.current?.getContainer?.();
         if (c) {
           if (c.style.zIndex !== "2") c.style.zIndex = "2";
           // Keep the blue canvas AFTER the shared canvas in DOM order too, so it
           // wins even if a stylesheet ever flattens z-index inside the pane.
-          const shared = canvasRenderer.current?.getContainer?.();
-          if (shared && shared.parentNode && c.parentNode === shared.parentNode && shared.nextSibling !== c && c.previousSibling !== shared) {
+          if (shared && shared.parentNode && c.parentNode !== shared.parentNode) {
+            // Different parents would make the z-index comparison meaningless
+            // (pane order decides instead) — park the blue canvas beside the
+            // shared one so it is always judged inside the same stacking context.
+            shared.parentNode.appendChild(c);
+          } else if (shared && shared.parentNode && shared.nextSibling !== c && c.previousSibling !== shared) {
             shared.parentNode.appendChild(c);
           }
         }
       };
+      liftRef.current = lift;
       const origOnAdd = currentLegRenderer.current.onAdd;
       currentLegRenderer.current.onAdd = function patchedOnAdd(...args) {
         const r = origOnAdd.apply(this, args);
@@ -259,6 +279,26 @@ function UnifiedRoutePolylines({
     if (map._loaded) init();
     else { map.once("load", init); return () => map.off("load", init); }
   }, [map]);
+
+  // KEEP THE BLUE ON TOP (owner report Dec 2 2026: the red next leg blending
+  // over the blue current leg from the cycling start marker to the callingwood
+  // pickup). Re-apply the lift after every render pass, on every map camera
+  // change and once more on the next frame, so no pane rebuild or renderer
+  // re-attach can ever leave the blue canvas underneath the red one.
+  useEffect(() => {
+    const lift = () => liftRef.current?.();
+    lift();
+    const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(lift) : null;
+    const t = setTimeout(lift, 250);
+    if (!map) return () => { if (raf) cancelAnimationFrame(raf); clearTimeout(t); };
+    const evs = ['moveend', 'zoomend', 'viewreset', 'rotate', 'resize'];
+    evs.forEach((e) => map.on(e, lift));
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      clearTimeout(t);
+      evs.forEach((e) => map.off(e, lift));
+    };
+  }, [map, refreshToken, rendererReady]);
 
   // Event listeners for invalidation
   useEffect(() => {
