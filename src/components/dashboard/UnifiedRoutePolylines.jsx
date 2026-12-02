@@ -194,87 +194,22 @@ function UnifiedRoutePolylines({
   // top of every other polyline it crosses or runs beside — the dashed future
   // legs used to cover it because ALL lines share ONE canvas renderer, and a
   // canvas renderer owns its pane: the `pane` prop on each <Polyline> is ignored
-  // once `renderer` is passed, so every line landed in overlayPane and painted
-  // in insertion order (remaining/planned legs pushed after the current leg).
-  // The current leg now gets its OWN canvas lifted above the shared one inside
-  // the same overlayPane, so it paints on top of every other route line AND
-  // still rotates with the map.
-  const currentLegRenderer = useRef(null);
-  // The lift is re-run from an effect below on every redraw and map camera event,
-  // because leaflet-rotate rebuilds the overlay pane on rotation and Leaflet's
-  // canvas renderer throws away its <canvas> in onRemove — either one leaves a
-  // brand-new container with no inline z-index, which is how the red leg ended up
-  // painting over the blue one (owner report Dec 2 2026).
-  const liftRef = useRef(null);
+  // once `renderer` is passed, so every line lands in overlayPane and paints in
+  // insertion order. That is now the ONLY mechanism used (w18/w19): one canvas,
+  // blue current leg mounted last and re-fronted. The second current-leg canvas
+  // from w40 is gone, so there is nothing left to repoint and no extra pane that
+  // could sit over the route.
   const currentLegLayerRef = useRef(null);
   const [rendererReady, setRendererReady] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   const [localDriverTravelModes, setLocalDriverTravelModes] = useState({});
 
-  // Init canvas renderers
+  // Init the single shared canvas renderer
   useEffect(() => {
     if (!map || canvasRenderer.current) return;
     const init = () => {
       if (canvasRenderer.current) return;
-      // OWNER REPORT (Dec 1 2026): "when the map gets rotated ... that new canvas
-      // does not rotate with the rest". leaflet-rotate splits the map into
-      // rotatePane (tilePane + overlayPane) and norotatePane (markers/popups), and
-      // a CUSTOM pane is a child of mapPane — outside rotatePane — so a canvas in
-      // it never turns with the map. The current-leg canvas therefore lives in the
-      // SAME (rotated) overlayPane as every other route line and is lifted above
-      // them with z-index on its own container, so it still paints on top of any
-      // dashed future leg it crosses while rotating exactly like the rest.
       canvasRenderer.current = L.canvas({ padding: 0.5, tolerance: 5 });
-      currentLegRenderer.current = L.canvas({ padding: 0.5, tolerance: 5 });
-      // OWNER REPORT (Dec 1 2026): "still getting some bleed through of the next
-      // leg polyline on top of the current leg" - the red dashed leg showing over
-      // the blue current leg again. Leaflet's Canvas renderer DESTROYS its <canvas>
-      // in onRemove and builds a brand-new one (with no inline style) in onAdd, so
-      // the one-shot `container.style.zIndex = "2"` set here was lost the first
-      // time the renderer was removed and re-added (map re-mount, pane rebuild,
-      // style/zoom reset), and the blue canvas fell back to DOM order, i.e. UNDER
-      // the shared dashed canvas. Setting it once is not enough: it is re-applied
-      // every time the renderer attaches AND on every redraw, so a fresh container
-      // can never come up unlifted.
-      const lift = () => {
-        const shared = canvasRenderer.current?.getContainer?.();
-        // PIN THE SHARED CANVAS LOW (owner report Dec 2 2026: the red next leg
-        // still read as if it were painted OVER the blue current leg where the
-        // driver drives back over the same road, which can only happen when the
-        // two canvases lose their relative order). Both containers are now given
-        // an explicit z-index inside the pane instead of relying on one inline
-        // value plus DOM order, so the blue is above the red no matter which
-        // canvas was attached last or re-created by a pane rebuild.
-        if (shared && shared.style.zIndex !== "1") shared.style.zIndex = "1";
-        const c = currentLegRenderer.current?.getContainer?.();
-        if (c) {
-          if (c.style.zIndex !== "2") c.style.zIndex = "2";
-          // Keep the blue canvas AFTER the shared canvas in DOM order too, so it
-          // wins even if a stylesheet ever flattens z-index inside the pane.
-          if (shared && shared.parentNode && c.parentNode !== shared.parentNode) {
-            // Different parents would make the z-index comparison meaningless
-            // (pane order decides instead) — park the blue canvas beside the
-            // shared one so it is always judged inside the same stacking context.
-            shared.parentNode.appendChild(c);
-          } else if (shared && shared.parentNode && shared.nextSibling !== c && c.previousSibling !== shared) {
-            shared.parentNode.appendChild(c);
-          }
-        }
-      };
-      liftRef.current = lift;
-      const origOnAdd = currentLegRenderer.current.onAdd;
-      currentLegRenderer.current.onAdd = function patchedOnAdd(...args) {
-        const r = origOnAdd.apply(this, args);
-        lift();
-        return r;
-      };
-      currentLegRenderer.current.on("update", lift);
-      map.addLayer(currentLegRenderer.current);
-      lift();
-      // The shared canvas is attached lazily, on its first path. When that lands
-      // AFTER the blue one it is appended later in the pane; re-lift once the map
-      // has drawn so the order is settled from the first frame.
-      map.once("moveend", lift);
       setRendererReady(true);
     };
     if (map._loaded) init();
@@ -291,19 +226,13 @@ function UnifiedRoutePolylines({
     front();
     const rafFront = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(front) : null;
     const tFront = setTimeout(front, 200);
-    const lift = () => liftRef.current?.();
-    lift();
-    const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(lift) : null;
-    const t = setTimeout(lift, 250);
-    if (!map) return () => { if (raf) cancelAnimationFrame(raf); clearTimeout(t); if (rafFront) cancelAnimationFrame(rafFront); clearTimeout(tFront); };
+    if (!map) return () => { if (rafFront) cancelAnimationFrame(rafFront); clearTimeout(tFront); };
     const evs = ['moveend', 'zoomend', 'viewreset', 'rotate', 'resize'];
-    evs.forEach((e) => map.on(e, lift));
+    evs.forEach((e) => map.on(e, front));
     return () => {
-      if (raf) cancelAnimationFrame(raf);
-      clearTimeout(t);
       if (rafFront) cancelAnimationFrame(rafFront);
       clearTimeout(tFront);
-      evs.forEach((e) => map.off(e, lift));
+      evs.forEach((e) => map.off(e, front));
     };
   }, [map, refreshToken, rendererReady]);
 
