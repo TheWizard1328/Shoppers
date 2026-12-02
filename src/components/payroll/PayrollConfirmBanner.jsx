@@ -124,18 +124,22 @@ function PayrollConfirmBanner({ currentUser, fluid = false }) {
       data-testid="payroll-confirm-banner"
       role="status"
       className="mx-auto flex items-center gap-2.5 rounded-xl border-2 border-emerald-400/80 bg-gradient-to-r from-emerald-50 via-green-50 to-emerald-50 px-3.5 py-2 text-[13px] text-slate-900 shadow-md shadow-emerald-900/10 ring-1 ring-emerald-300/60 dark:border-emerald-500/70 dark:from-slate-800 dark:via-slate-800 dark:to-slate-900 dark:text-emerald-50 dark:shadow-black/40 dark:ring-emerald-500/30"
-      style={{ width: fluid ? '100%' : 'min(95vw, 550px)' }}
+      style={{
+        width: 'max-content',
+        maxWidth: fluid ? 'min(95vw, 760px)' : '95vw',
+        alignSelf: 'center',
+      }}
     >
       <span aria-hidden className="text-base leading-none">💵</span>
       <button
         type="button"
         onClick={() => navigate('/DriverPayroll')}
-        className="flex-1 text-left leading-snug"
+        className="min-w-0 text-left leading-snug"
       >
         <span className="font-bold uppercase tracking-wide text-emerald-900 dark:text-emerald-200">
           Confirm your payroll
         </span>
-        <span className="block text-[12px] font-medium text-slate-700 dark:text-slate-200">
+        <span className="block whitespace-nowrap text-[12px] font-medium text-slate-700 dark:text-slate-200">
           {span} · {money(target._net)} to be paid
         </span>
       </button>

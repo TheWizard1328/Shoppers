@@ -488,12 +488,14 @@ function DashboardView({
             top: '3px',
             left: '50%',
             transform: 'translateX(-50%)',
+            /* Column stays at the stats-card width; the confirm strip is allowed
+               to grow past it (alignSelf centre) so its text stays on one line. */
             width: '385px',
             pointerEvents: 'none'
           }}
         >
-          <div style={{ pointerEvents: 'auto' }}><WinterModeBanner fluid /></div>
-          <div style={{ pointerEvents: 'auto' }}><PayrollConfirmBanner currentUser={currentUser} fluid /></div>
+          <div style={{ pointerEvents: 'auto', display: 'flex', justifyContent: 'center' }}><WinterModeBanner fluid /></div>
+          <div style={{ pointerEvents: 'auto', display: 'flex', justifyContent: 'center' }}><PayrollConfirmBanner currentUser={currentUser} fluid /></div>
         </div>
         }
 
