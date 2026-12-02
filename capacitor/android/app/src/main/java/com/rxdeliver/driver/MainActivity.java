@@ -96,6 +96,9 @@ public class MainActivity extends BridgeActivity {
     // android.notification.channel_id in sendPushNotification targets these.
     private static final String SQUARE_TOPUP_CHANNEL_ID = "square_topup";
     private static final String STOPS_ASSIGNED_CHANNEL_ID = "stops_assigned";
+    // Payroll confirmation + arrears pushes get their own Android category so a
+    // driver can mute payroll separately from stops/chat (owner request Dec 2 2026).
+    private static final String PAYROLL_CHANNEL_ID = "payroll";
     // EMERGENCY (owner request Nov 14 2026): a dedicated channel whose sound is
     // routed to the ALARM audio stream, so a RxDeliver emergency is audible even
     // with the ringer on silent or vibrate. FCM pushes target this id from
@@ -1259,6 +1262,20 @@ public class MainActivity extends BridgeActivity {
             stops.setVibrationPattern(new long[]{0, 200, 100, 200});
             stops.enableVibration(true);
             nm.createNotificationChannel(stops);
+        }
+
+        if (nm.getNotificationChannel(PAYROLL_CHANNEL_ID) == null) {
+            NotificationChannel payroll = new NotificationChannel(
+                PAYROLL_CHANNEL_ID,
+                "Payroll",
+                NotificationManager.IMPORTANCE_HIGH
+            );
+            payroll.setDescription("Payroll confirm requests, arrears reminders and finalize notices");
+            payroll.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            // Single short buzz: payroll is important but not an alarm.
+            payroll.setVibrationPattern(new long[]{0, 180});
+            payroll.enableVibration(true);
+            nm.createNotificationChannel(payroll);
         }
     }
 
