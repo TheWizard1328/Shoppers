@@ -1,0 +1,217 @@
+{
+  "name": "Payroll",
+  "type": "object",
+  "properties": {
+    "company_id": {
+      "type": "string",
+      "description": "Reference to the Company this delivery belongs to"
+    },
+    "driver_id": {
+      "type": "string",
+      "description": "ID of the driver (user_id from AppUser) this payroll record belongs to"
+    },
+    "city_id": {
+      "type": "string",
+      "description": "ID of the city this payroll period belongs to"
+    },
+    "pay_period_start": {
+      "type": "string",
+      "format": "date",
+      "description": "Start date of the pay period"
+    },
+    "pay_period_end": {
+      "type": "string",
+      "format": "date",
+      "description": "End date of the pay period"
+    },
+    "pay_period_type": {
+      "type": "string",
+      "enum": [
+        "weekly",
+        "biweekly",
+        "semimonthly",
+        "monthly"
+      ],
+      "description": "Type of pay period"
+    },
+    "total_deliveries": {
+      "type": "number",
+      "default": 0,
+      "description": "Total number of deliveries in this pay period"
+    },
+    "total_extra_km": {
+      "type": "number",
+      "default": 0,
+      "description": "Total extra kilometers driven in this pay period"
+    },
+    "total_oversized_deliveries": {
+      "type": "number",
+      "default": 0,
+      "description": "Total number of oversized deliveries in this pay period"
+    },
+    "total_after_hours_deliveries": {
+      "type": "number",
+      "default": 0,
+      "description": "Total number of after-hours deliveries in this pay period"
+    },
+    "gross_pay": {
+      "type": "number",
+      "default": 0,
+      "description": "Calculated gross pay for this period"
+    },
+    "net_pay": {
+      "type": "number",
+      "default": 0,
+      "description": "Calculated net pay (gross - Deductions) for this period"
+    },
+    "paid_amount": {
+      "type": "number",
+      "default": 0,
+      "description": "Actual paid amount for this payroll period, which may differ from net pay"
+    },
+    "tax_amount": {
+      "type": "number",
+      "default": 0,
+      "description": "Actual tax amount (GST/HST) calculated for this period"
+    },
+    "deductions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Name of the deduction (e.g., 'Uniform Fee', 'Loan Repayment')"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Amount of the deduction"
+          },
+          "start_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Inclusive start date this deduction should be applied from (snapshot from AppUser)"
+          },
+          "end_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Inclusive end date this deduction should be applied until (snapshot from AppUser, or the chosen end for a one-time extra)"
+          },
+          "is_one_time": {
+            "type": "boolean",
+            "description": "True for a single-pay-cycle extra added via the Payroll page's Manage Deductions overlay \u2014 exists ONLY on this record, never on AppUser.deductions. False/absent for a recurring deduction snapshotted live from the driver's AppUser.deductions each sync."
+          },
+          "overrides_recurring_key": {
+            "type": "string",
+            "description": "Owner per-cycle override: identity key (name|amount|start|end) of the live RECURRING deduction this entry replaces for THIS pay cycle only. The live recurring entry with this key is hidden."
+          },
+          "was_recurring": {
+            "type": "boolean",
+            "description": "True when this entry is an owner edit of a recurring deduction (keeps displaying as recurring)."
+          },
+          "removed": {
+            "type": "boolean",
+            "description": "Tombstone: owner removed the overridden recurring deduction for this cycle. Amount is 0 and the entry is hidden in the UI."
+          },
+          "created_at_ms": {
+            "type": "number",
+            "description": "Creation timestamp (ms) for a one-time extra, used for a stable client identity."
+          },
+          "_uid": {
+            "type": "string",
+            "description": "Client-side stable row identity for the Manage Deductions dialog."
+          }
+        },
+        "required": [
+          "name",
+          "amount"
+        ]
+      },
+      "description": "Snapshot of ALL deductions applied to this pay period: recurring ones mirrored live from the driver's AppUser.deductions (date-range filtered), plus any one-time extras (is_one_time: true) added directly on this record via the Manage Deductions overlay."
+    },
+    "total_deductions": {
+      "type": "number",
+      "default": 0,
+      "description": "Total amount of all deductions for this period"
+    },
+    "bonus_pay": {
+      "type": "number",
+      "default": 0,
+      "description": "Bonus pay amount added to this driver's payroll for this period"
+    },
+    "app_fee_percentage": {
+      "type": "number",
+      "default": 0,
+      "description": "App fee percentage deducted from driver's pay (admin-only adjustment)"
+    },
+    "app_fee_amount": {
+      "type": "number",
+      "default": 0,
+      "description": "Actual app fee amount charged for this period (for YTD calculations)"
+    },
+    "pay_rate_per_delivery": {
+      "type": "number",
+      "description": "Driver's pay rate per delivery for this period (historical snapshot)"
+    },
+    "extra_km_rate": {
+      "type": "number",
+      "description": "Driver's extra kilometer rate for this period (historical snapshot)"
+    },
+    "extra_km_limit": {
+      "type": "number",
+      "description": "Driver's extra kilometer limit before extra pay kicks in (historical snapshot)"
+    },
+    "oversized_item_rate": {
+      "type": "number",
+      "description": "Driver's oversized item rate for this period (historical snapshot)"
+    },
+    "after_hours_rate": {
+      "type": "number",
+      "description": "Driver's after-hours delivery rate for this period (historical snapshot)"
+    },
+    "gst_hst_enabled": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether GST/HST was enabled for this driver during this period"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "driver_finalized",
+        "admin_finalized",
+        "paid"
+      ],
+      "default": "draft",
+      "description": "Status of the payroll record - drivers finalize first, then admin"
+    },
+    "driver_finalized_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timestamp when driver finalized their payroll"
+    },
+    "admin_finalized_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timestamp when admin finalized the payroll"
+    },
+    "admin_finalized_by": {
+      "type": "string",
+      "description": "User ID of admin who finalized the payroll"
+    },
+    "admin_notes": {
+      "type": "string",
+      "description": "Private notes visible to admins only"
+    },
+    "driver_notes": {
+      "type": "string",
+      "description": "Shared notes visible to the selected driver and all admins"
+    }
+  },
+  "required": [
+    "driver_id",
+    "pay_period_start",
+    "pay_period_end",
+    "pay_period_type"
+  ]
+}

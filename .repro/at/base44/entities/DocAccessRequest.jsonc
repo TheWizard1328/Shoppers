@@ -1,0 +1,75 @@
+{
+  "properties": {
+    "approved_at": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "approved_by": {
+      "type": "string"
+    },
+    "approved_by_name": {
+      "type": "string"
+    },
+    "denied_at": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "denied_by": {
+      "type": "string"
+    },
+    "driver_id": {
+      "type": "string"
+    },
+    "driver_name": {
+      "type": "string"
+    },
+    "expires_at": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "first_viewed_at": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "requested_doc_types": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "requester_id": {
+      "type": "string"
+    },
+    "requester_name": {
+      "type": "string"
+    },
+    "requested_at": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "revoked_at": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "revoked_by": {
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "pending",
+        "approved",
+        "denied",
+        "revoked",
+        "expired"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "requester_id",
+    "driver_id",
+    "status"
+  ],
+  "type": "object",
+  "name": "DocAccessRequest"
+}

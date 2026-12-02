@@ -1,0 +1,1990 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// rxServerRouteOptimizer — SERVER-SIDE duplicate of the client route optimizer
+// + polyline generator (owner plan, Oct 16 2026).
+//
+// DATA-FRESHNESS SAFEGUARD (the reason the previous server-side attempt failed):
+// this function uses ONLY the live data passed in the request body. It performs
+// ZERO Delivery/Patient/Store reads. The client sends fully-resolved waypoints
+// (coords, windows, service times) + origin/home anchors computed from its own
+// fresh IDB/local state. If anything is missing the function fails fast and the
+// client falls back to its own engine — no stale-data optimization can happen.
+//
+// Auth: requester must be authenticated; the OWNER-ONLY rollout is enforced on
+// the client (the admin toggle only arms server mode on the app owner's
+// devices). The only entity read here is the requester's own AppUser record
+// (authorization, not route data).
+//
+// Scope (phase 1): standard driving routes. Cycling segments and unsupported
+// shapes return { supported: false } and the client engine handles them.
+// ─────────────────────────────────────────────────────────────────────────────
+
+import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
+import { resolveFeatureSecretName, resolveFeatureApiKey, resolveFeatureProvider } from '../../shared/apiKeyResolver.ts';
+import { encodeGooglePolyline as codecEncodeGooglePolyline, decodeGooglePolyline as codecDecodeGooglePolyline, calculateCrowFliesDistance as codecCrowFliesKm } from '../../shared/polylineCodec.ts';
+
+// ─── Time helpers (ported from clientRouteEngine.js) ────────────────────────
+// SINGLE RULE BASE (owner directive Oct 21 2026: 'one set of rules, two
+// engines') — ALL sequencing/window/polyline-eligibility/dwell rules live in
+// routeRules.js, shared verbatim with the client engine. Never re-implement
+// a rule here.
+import {
+  inheritPickupWindows as sharedInheritPickupWindows,
+  hasTimeWindows as sharedHasTimeWindows,
+  enforceIspBeforeIsd as sharedEnforceIspBeforeIsd,
+  enforcePickupBeforePendingDeliveries as sharedEnforcePickupBeforePending,
+  enforceInHandBeforeItsPickup as sharedEnforceInHandBeforePickup,
+  enforcePickupWindowOrder as sharedEnforcePickupWindowOrder,
+  enforceCyclingBlock as sharedEnforceCyclingBlock,
+  isPolylineEligibleStop as sharedIsPolylineEligible,
+  dwellMinutesForStop as sharedDwellMinutes,
+  isSameAddressAnchor as sharedIsSameAddress,
+  unitNumberMicroSort as sharedUnitNumberMicroSort,
+  SAME_ADDRESS_TRAVEL_MINUTES as SHARED_SAME_ADDRESS_MINUTES,
+  resolveSequenceSearch,
+  hasPendingCyclingLoop,
+  deviationViasForLeg as sharedDeviationViasForLeg,
+  shouldInsertLiveVia as sharedShouldInsertLiveVia,
+  buildEtaChain as sharedBuildEtaChain,
+  legTravelMinutesFrom as sharedLegTravelMinutesFrom,
+  windowFloorMinutesOf as sharedWindowFloorMinutesOf,
+  splitDegenerateLegs as sharedSplitDegenerateLegs,
+  expandDegenerateSections as sharedExpandDegenerateSections,
+  coLocatedStopIds,
+} from './routeRules.js';
+
+const TIME_ZONE = 'America/Edmonton';
+
+const edmontonTodayStr = () => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit'
+    }).format(new Date());
+  } catch (_) { return ''; }
+};
+const WEEKDAY_CODES = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+
+const parseTimeToMinutes = (timeStr) => {
+  if (!timeStr || typeof timeStr !== 'string') return Infinity;
+  const parts = timeStr.split(':');
+  if (parts.length < 2) return Infinity;
+  const h = parseInt(parts[0], 10);
+  const m = parseInt(parts[1], 10);
+  if (isNaN(h) || isNaN(m)) return Infinity;
+  return h * 60 + m;
+};
+
+const formatMinutesToTime = (minutes) => {
+  const h = Math.floor(minutes / 60) % 24;
+  const m = minutes % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+};
+
+const normalizeTimeString = (timeStr, fallback = '00:00:00') => {
+  if (!timeStr || typeof timeStr !== 'string') return fallback;
+  const parts = timeStr.split(':');
+  if (parts.length < 2) return fallback;
+  return `${String(Number(parts[0]) || 0).padStart(2, '0')}:${String(Number(parts[1]) || 0).padStart(2, '0')}:${String(Number(parts[2]) || 0).padStart(2, '0')}`;
+};
+
+const getWeekdayCode = (dateStr) => {
+  const [year, month, day] = String(dateStr).split('-').map(Number);
+  const utcDate = new Date(Date.UTC(year, (month || 1) - 1, day || 1, 12, 0, 0));
+  return WEEKDAY_CODES[utcDate.getUTCDay()];
+};
+
+const getTimeZoneOffset = (dateStr) => {
+  const [year, month, day] = String(dateStr).split('-').map(Number);
+  const sampleDate = new Date(Date.UTC(year, (month || 1) - 1, day || 1, 12, 0, 0));
+  const tzName = new Intl.DateTimeFormat('en-US', {
+    timeZone: TIME_ZONE, timeZoneName: 'shortOffset', hour: '2-digit'
+  }).formatToParts(sampleDate).find((part) => part.type === 'timeZoneName')?.value || 'GMT-07:00';
+  const match = tzName.match(/GMT([+-])(\d{1,2})(?::?(\d{2}))?/);
+  if (!match) return '-07:00';
+  return `${match[1]}${String(match[2]).padStart(2, '0')}:${String(match[3] || '00').padStart(2, '0')}`;
+};
+
+const buildLocalIso = (dateStr, timeStr) =>
+  `${dateStr}T${normalizeTimeString(timeStr)}${getTimeZoneOffset(dateStr)}`;
+
+const buildAccessConstraint = (dateStr, startTime, endTime) => {
+  if (!startTime && !endTime) return null;
+  const startMinutes = parseTimeToMinutes(startTime);
+  const endMinutes = parseTimeToMinutes(endTime);
+  if (Number.isFinite(startMinutes) && Number.isFinite(endMinutes) && endMinutes <= startMinutes) return null;
+  const weekday = getWeekdayCode(dateStr);
+  const offset = getTimeZoneOffset(dateStr);
+  const start = normalizeTimeString(startTime, '00:00:00');
+  const end = normalizeTimeString(endTime, '23:59:59');
+  return `acc:${weekday}${start}${offset}|${weekday}${end}${offset}`;
+};
+
+// ─── Geometry helpers ────────────────────────────────────────────────────────
+const EARTH_RADIUS_KM = 6371;
+const crowFliesKm = (lat1, lng1, lat2, lng2) => {
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLng = (lng2 - lng1) * Math.PI / 180;
+  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+    Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return EARTH_RADIUS_KM * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+};
+
+// Google polyline encode/decode (1e5) — pure arithmetic, no bitwise ops
+// (32-bit overflow corrupts Edmonton longitudes — repo rule, commit 2959509ef).
+const encodeGooglePolyline = (coords) => {
+  let output = '';
+  let prevLat = 0;
+  let prevLng = 0;
+  for (const [lat, lng] of coords) {
+    const iLat = Math.round(lat * 1e5);
+    const iLng = Math.round(lng * 1e5);
+    let dLat = iLat - prevLat;
+    let dLng = iLng - prevLng;
+    prevLat = iLat;
+    prevLng = iLng;
+    for (const delta of [dLat, dLng]) {
+      let v = delta < 0 ? ~(delta << 1) : (delta << 1);
+      // NOTE: << here is safe — deltas are small (< 0.5deg legs ≈ 50000)
+      while (v >= 0x20) {
+        output += String.fromCharCode((0x20 | (v & 0x1f)) + 63);
+        v >>= 5;
+      }
+      output += String.fromCharCode(v + 63);
+    }
+  }
+  return output;
+};
+
+const decodeGooglePolyline = (encoded) => {
+  if (!encoded || typeof encoded !== 'string') return [];
+  let index = 0, lat = 0, lng = 0;
+  const coordinates = [];
+  while (index < encoded.length) {
+    let result = 0, multiplier = 1, byte;
+    do {
+      byte = encoded.charCodeAt(index++) - 63;
+      result += (byte % 32) * multiplier;
+      multiplier *= 32;
+    } while (byte >= 0x20);
+    lat += (result % 2 !== 0) ? -((result + 1) / 2) : (result / 2);
+    result = 0; multiplier = 1;
+    do {
+      byte = encoded.charCodeAt(index++) - 63;
+      result += (byte % 32) * multiplier;
+      multiplier *= 32;
+    } while (byte >= 0x20);
+    lng += (result % 2 !== 0) ? -((result + 1) / 2) : (result / 2);
+    coordinates.push([lat / 1e5, lng / 1e5]);
+  }
+  return coordinates;
+};
+
+// HERE flexible polyline decode (used by Router v8 `polyline` responses).
+const decodeHereFlexiblePolyline = (encoded) => {
+  // Reference implementation (HERE flexible polyline spec, 3rd-dimension off).
+  const coords = [];
+  if (!encoded || typeof encoded !== 'string') return coords;
+  let index = 0;
+  const decodeVarint = () => {
+    let result = 0, shift = 0, byte;
+    do {
+      byte = encoded.charCodeAt(index++) - 63;
+      result |= (byte & 0x1f) << shift;
+      shift += 5;
+    } while (byte >= 0x20);
+    return result & 1 ? ~(result >>> 1) : (result >>> 1);
+  };
+  let lat = 0, lng = 0;
+  while (index < encoded.length) {
+    lat += decodeVarint();
+    lng += decodeVarint();
+    coords.push([lat / 100000, lng / 100000]);
+  }
+  return coords;
+};
+
+// ─── HERE findsequence2 (ported from callHereSequence) ───────────────────────
+
+// ── WINDOW BAND GUARD (owner report Nov 4 2026, CLIENT PARITY) ──────────────
+// "Regardless of route type (fastest / shortest / best) time windows must still
+// be accounted for — a stop with a 5:00 start window was optimizing before the
+// Beverly 2:00-3:30 pickup and even before Londonderry 4:00-5:00."
+// HERE may ignore/degrade acc windows depending on search mode, so the FINAL
+// order of every route type is verified: gated stops bucket into 90-minute
+// bands from now and the list is stably re-sorted by band. In-band geography is
+// untouched, so a properly windowed HERE result comes back unchanged.
+// CLIENT PARITY (owner report Nov 9 2026): only correct a REAL ladder violation
+// (earlier stop's window later by more than the 30-minute window sway). The old
+// unconditional re-band flipped HERE's road-optimal order over a band boundary.
+const WINDOW_BAND_GRACE_MIN = 30;
+const enforceWindowBands = (stops: any[], nowMin: number) => {
+  if (!Array.isArray(stops) || stops.length < 2) return stops;
+  const windowOf = (st: any) => {
+    const m = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart);
+    return Number.isFinite(m) ? (m as number) : null;
+  };
+  const bandOf = (st: any) => {
+    const m = windowOf(st);
+    if (!Number.isFinite(m)) return 0;
+    const base = Number.isFinite(nowMin) ? nowMin : (m as number);
+    return Math.max(0, Math.floor(((m as number) - base) / 90));
+  };
+  const keyed = stops.map((st, i) => ({ st, i, b: bandOf(st), w: windowOf(st) }));
+  const inverted = keyed.some((a, idx) => keyed.slice(idx + 1).some((b) =>
+    b.b < a.b
+    && Number.isFinite(a.w) && Number.isFinite(b.w)
+    && ((a.w as number) - (b.w as number)) > WINDOW_BAND_GRACE_MIN
+  ));
+  if (!inverted) return stops;
+  return keyed.sort((a, b) => a.b - b.b || a.i - b.i).map((x) => x.st);
+};
+
+// ── IDLE-WAIT FILL (owner report Nov 30 2026, CLIENT PARITY) ────────────────
+// "Two stops within walking distance of the Hamptons store are optimized to after
+// 2:00pm when they should be stops two and three, and my Callingwood pickup
+// (12:00-13:00) has an ETA of 3:26." The client engine has fillUnopenedWindowWait;
+// the server had only the band guard, so HERE's order stood whenever no band was
+// inverted. A single stop with a 13:30 floor parked at position 3 then made the
+// ladder idle ~2h15 and every later stop inherited it: the two 0.55km stops fell
+// to 14:56/15:03 and the 12:00-13:00 pickup to 15:26, missing its window.
+// Same rule as the client: a start time is a FLOOR, so rotate stops that are
+// serviceable before the not-yet-open stop in front of it, only as far as the
+// idle it removes and only while the windowed stop still lands inside its window.
+// ── PICKUP WINDOW RESCUE (owner report Nov 30 2026) ─────────────────────────
+// "Now the client side looks pretty good so what's wrong with the server side":
+// the server order put every Hamptons stop (floors 13:00, 13:30, 13:30...) ahead
+// of the Callingwood pickup (12:00-13:00), so Callingwood landed at 14:50 and its
+// pending stops at 15:00+. A start time is a FLOOR, so a stop whose floor is LATER
+// than a pickup's own window start has no business sitting in front of that pickup
+// when the pickup would otherwise miss its window end. Walk the ladder; when a
+// pickup would land past its window end, pull it (and nothing else) forward past
+// each stop in front of it whose floor is later than the pickup's start, stopping
+// as soon as the pickup fits. Pending stops stay behind THEIR OWN pickup because
+// only the pickup moves; the pinned first stop (slot 0) never moves.
+const rescueLatePickupsServer = (stops: any[], nowMin: number) => {
+  if (!Array.isArray(stops) || stops.length < 3 || !Number.isFinite(nowMin)) return stops;
+  const startOf = (st: any) => { const m = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart); return Number.isFinite(m) ? (m as number) : null; };
+  const endOf = (st: any) => { const m = parseTimeToMinutes(st?.windowEnd ?? st?.windowEndRaw); return Number.isFinite(m) ? (m as number) : null; };
+  const svc = (st: any) => Math.round(Number(st?.extraTime || (st?.isPickup ? 15 : 5)));
+  const travel = (a: any, b: any) => (a && b && Number.isFinite(Number(a.lat)) && Number.isFinite(Number(b.lat)))
+    ? Math.ceil((crowFliesKm(Number(a.lat), Number(a.lng), Number(b.lat), Number(b.lng)) / 40) * 60 * 1.3) : 0;
+  const arrivals = (o: any[]) => {
+    const out: number[] = []; let t = nowMin;
+    for (let i = 0; i < o.length; i += 1) { t += i === 0 ? 0 : travel(o[i - 1], o[i]); out[i] = t; t += svc(o[i]); }
+    return out;
+  };
+  let order = stops.slice();
+  let moved = false;
+  for (let guard = 0; guard < order.length; guard += 1) {
+    const arr = arrivals(order);
+    const idx = order.findIndex((st, i) => i > 1 && (st?.isPickup === true || !st?.patientId)
+      && Number.isFinite(endOf(st)) && arr[i] > (endOf(st) as number) - 2);
+    if (idx < 0) break;
+    const pk = order[idx];
+    const pkStart = startOf(pk);
+    let target = idx;
+    // never above slot 1 (slot 0 is the pinned/started stop) and never past a stop
+    // whose floor is at or before the pickup's own window start.
+    while (target - 1 >= 1) {
+      const prev = order[target - 1];
+      const ps = startOf(prev);
+      if (Number.isFinite(pkStart) && Number.isFinite(ps) && (ps as number) <= (pkStart as number)) break;
+      target -= 1;
+      const trial = order.slice(); trial.splice(idx, 1); trial.splice(target, 0, pk);
+      if (arrivals(trial)[target] <= (endOf(pk) as number) - 2) break;
+    }
+    if (target === idx) break;
+    const trial = order.slice(); trial.splice(idx, 1); trial.splice(target, 0, pk);
+    order = trial; moved = true;
+  }
+  if (moved) console.log('[rxServerRouteOptimizer] [PickupRescue] pulled a pickup ahead of later-floor stops so it lands inside its window');
+  return order;
+};
+
+const OPEN_WAIT_MIN_SRV = 8;
+const fillUnopenedWindowWaitServer = (stops: any[], nowMin: number) => {
+  if (!Array.isArray(stops) || stops.length < 2 || !Number.isFinite(nowMin)) return stops;
+  const now = nowMin;
+  const startOf = (st: any) => { const m = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart); return Number.isFinite(m) ? (m as number) : null; };
+  const endOf = (st: any) => { const m = parseTimeToMinutes(st?.windowEnd ?? st?.windowEndRaw); return Number.isFinite(m) ? (m as number) : null; };
+  const idOf = (st: any) => String(st?.stopId || st?.id || '');
+  const svc = (st: any) => Math.round(Number(st?.extraTime || (st?.isPickup ? 15 : 5)));
+  const travel = (a: any, b: any) => (a && b && Number.isFinite(Number(a.lat)) && Number.isFinite(Number(b.lat)))
+    ? Math.ceil((crowFliesKm(Number(a.lat), Number(a.lng), Number(b.lat), Number(b.lng)) / 40) * 60 * 1.3) : 0;
+  const isPickupStop = (st: any) => st?.isPickup === true || !st?.patientId;
+  const pickupIdxOf = (st: any, order: any[]) => {
+    const pid = String(st?.puid || st?.stopId || '');
+    if (!pid) return -1;
+    for (let k = 0; k < order.length; k += 1) {
+      const c = order[k];
+      if (c && isPickupStop(c) && String(c.stopId || c.puid || '') === pid) return k;
+    }
+    return -1;
+  };
+  // OWNER RULE (Dec 1 2026): strictly-earlier floors only. Equal floors are a
+  // tie the SEQUENCER owns, so the idle-wait fill must never rotate stops that
+  // share the unopened stop's own floor — that is what turned 34-37-36-35 into
+  // 34-36-35-37 on Robert's Tuesday route (client parity, same rule).
+  const servableBefore = (st: any, limitMin: number | null) => {
+    const s = startOf(st);
+    if (!Number.isFinite(s)) return true;
+    if (!Number.isFinite(limitMin)) return (s as number) <= now + 1;
+    return (s as number) <= (limitMin as number) - 1;
+  };
+  let order = stops.slice();
+  const arrivals = (o: any[]) => {
+    const out: number[] = [];
+    let t = now;
+    for (let i = 0; i < o.length; i += 1) {
+      t += i === 0 ? 0 : travel(o[i - 1], o[i]);
+      out[i] = t;
+      t += svc(o[i]);
+    }
+    return out;
+  };
+  let arr = arrivals(order);
+  let changed = false;
+  for (let i = 0; i < order.length - 1; i += 1) {
+    const ws = startOf(order[i]);
+    if (!Number.isFinite(ws) || (ws as number) <= now + 1) continue;
+    if (!((ws as number) - arr[i] >= OPEN_WAIT_MIN_SRV)) continue;
+    const we = endOf(order[i]);
+    let pos = i;
+    let moved = 0;
+    while (pos + 1 < order.length) {
+      const nxt = order[pos + 1];
+      if (!servableBefore(nxt, ws)) break;
+      if (!isPickupStop(nxt)) {
+        const st = String(nxt?.status || '').toLowerCase();
+        const inHand = ['en_route', 'in_transit'].includes(st);
+        if (!inHand) {
+          if (st !== 'pending') break;
+          const pIdx = pickupIdxOf(nxt, order);
+          if (!(pIdx >= 0 && pIdx < pos)) break;
+        }
+      }
+      const trial = order.slice();
+      const [self] = trial.splice(pos, 1);
+      trial.splice(pos + 1, 0, self);
+      const trialArr = arrivals(trial);
+      const landed = trialArr[pos + 1];
+      if (Number.isFinite(we) && landed > (we as number) - 2) break;
+      order = trial;
+      arr = trialArr;
+      pos += 1;
+      moved += 1;
+      changed = true;
+      if (landed >= (ws as number) - 5) break;
+    }
+    if (moved > 0) i = pos;
+  }
+  if (changed) {
+    console.log(`[rxServerRouteOptimizer] [StartFloor] idle-wait fill moved ${order.length ? 'stops' : ''} ahead of not-yet-open stops (owner rule Nov 26)`);
+  }
+  return order;
+};
+
+async function callHereSequence({ origin, stops, home, destination, mode = 'car', apiKey, deliveryDate, currentMinutes, includeTimeWindows, routePrefs = null, routeIsToday = false, windowSway = 0 }) {
+  const params = new URLSearchParams();
+  params.set('apiKey', apiKey);
+  params.set('departure', buildLocalIso(deliveryDate, formatMinutesToTime(currentMinutes)));
+  // FULL PARITY with the client engine (owner directive Oct 30 2026: "any
+  // changes that I make to the route optimizer should be mirrored both client
+  // and server side"). The Fastest / Shortest / Best preference now decides the
+  // SEQUENCE SEARCH here too, through the same shared resolver — previously the
+  // server hardcoded fastest + improveFor=time, so server runs produced a
+  // different stop ORDER than the client for the same route.
+  const _search = resolveSequenceSearch({
+    routePreference: routePrefs?.routePreference,
+    trafficAware: routePrefs?.trafficAware,
+    transportMode: mode,
+  });
+  params.set('mode', _search.mode);
+  params.set('improveFor', _search.improveFor);
+  params.set('start', `driverStart;${origin.lat},${origin.lng}`);
+  if (destination && Number.isFinite(destination.lat) && Number.isFinite(destination.lng)) {
+    // Explicit destination anchor (mixed-mode: the cycling END marker is the
+    // exit of the bicycle leg, mirroring the client engine's runHereSequence).
+    params.set('end', `routeEnd;${destination.lat},${destination.lng}`);
+  } else if (home && Number.isFinite(home.lat) && Number.isFinite(home.lng)) {
+    params.set('end', `driverHome;${home.lat},${home.lng}`);
+  }
+  // ── EXPIRED WINDOW LADDER (owner report Nov 4 2026) ────────────────────
+  // "It seems to be failing in such a way that it is not optimizing with time
+  // windows, for example Robert's route: Beverly and Londonderry are in the
+  // wrong order." Cause: retrying yesterday's failed stops runs them on today's
+  // route with windows that are already over, so every start collapsed to "now"
+  // and every end was dropped — the pharmacy's intended order (Beverly before
+  // Londonderry) evaporated and HERE sequenced by pure road distance.
+  // Fix: shift the whole expired group forward by ONE offset so the RELATIVE
+  // ladder survives. The earliest expired window opens now; later ones keep
+  // their original spacing. Real constraints (windows still open) are untouched.
+  // SUPERSEDED (owner report Nov 30 2026): "any stops that have time window start
+  // times that are in the past are being pushed till after all the stops that have
+  // time windows that are later in the day." The old ONE-offset shift moved the whole
+  // expired group FORWARD by (now - earliest expired start), so a stop whose start
+  // was 10:28 got handed to HERE as 13:09 whenever another expired stop opened at
+  // 08:00 — past-window stops therefore sorted AFTER genuinely later windows. A
+  // past start is a floor that is already MET: clamp it to now and let the window
+  // band guard keep the intended ladder.
+
+  stops.forEach((stop, index) => {
+    const segments = [`${stop.stopId || stop.id};${stop.lat},${stop.lng}`];
+    if (includeTimeWindows) {
+      // ── OWNER SPEC (Nov 3 2026), FULL PARITY with the client engine ──────
+      // Windows are gates + deadlines handed to HERE: open = start, close =
+      // end, BOTH sides, past starts clamped to the current time, each side
+      // widened by WINDOW_SWAY_MINUTES ("most delivery and time windows can
+      // sway about 30 minutes if need be to optimize better").
+      // PICKUPS ARE NEVER GATED: a pickup window is written as "5 minutes
+      // after the accept time", i.e. already open, and sending it made HERE
+      // park the whole trip at the end of the route regardless of geography.
+      const WINDOW_SWAY_MINUTES = windowSway;
+      // OWNER REPORT (Nov 4 2026): the two engines ordered Beverly and
+      // Londonderry pickups oppositely because NO pickup was gated — pickups
+      // with genuine windows floated on a distance tie-break. A pickup with a
+      // real window END is a scheduled collection and gates like a delivery.
+      const _pickupHasRealWindow = stop.isPickup === true && parseTimeToMinutes(stop.windowEnd) > 0;
+      if (stop.isPickup !== true || _pickupHasRealWindow) {
+        let openMin = parseTimeToMinutes(stop.windowStartRaw ?? stop.windowStart);
+        let closeMin = parseTimeToMinutes(stop.windowEnd);
+        // EXPIRED WINDOWS ARE NOT CONSTRAINTS (client parity). On TODAY's route
+        // the client collapses a past start to 'now' and DROPS an end that has
+        // already passed; an expired end sent to HERE makes the whole request
+        // infeasible, which is how a server run and a client run ended up
+        // producing two different orders. Future dates keep their real windows.
+        if (routeIsToday) {
+          if (Number.isFinite(openMin) && openMin < currentMinutes) {
+            // PAST START = FLOOR ALREADY MET (owner rule Nov 30 2026): open now,
+            // never shifted forward behind later windows.
+            openMin = currentMinutes;
+          }
+          if (Number.isFinite(closeMin) && closeMin <= currentMinutes) closeMin = null;
+        }
+        if (Number.isFinite(openMin)) openMin = Math.max(0, openMin - WINDOW_SWAY_MINUTES);
+        if (Number.isFinite(closeMin)) closeMin = Math.min(23 * 60 + 59, closeMin + WINDOW_SWAY_MINUTES);
+        // PARITY: pickups gate on their START only (see clientRouteEngine) — a
+        // close side on a pickup made Beverly/Londonderry overlap and let HERE
+        // pick Londonderry first.
+        if (stop.isPickup === true) closeMin = null;
+        const acc = buildAccessConstraint(
+          deliveryDate,
+          Number.isFinite(openMin) ? formatMinutesToTime(openMin) : null,
+          Number.isFinite(closeMin) ? formatMinutesToTime(closeMin) : null,
+        );
+        if (acc) segments.push(acc);
+      }
+    }
+    segments.push(`st:${Math.round((stop.extraTime || (stop.isPickup ? 15 : 5)) * 60)}`);
+    params.set(`destination${index + 1}`, segments.join(';'));
+  });
+
+  // OWNER REPORT (Oct 23 2026): deferred edit-form optimization hangs forever.
+  // Deno fetch has NO default timeout — a stalled HERE connection left the whole
+  // function hanging, so the client's functions.invoke never resolved (KITT bar
+  // forever, no audit entry, no client fallback). Client engine parity: 25s cap.
+  // PARITY DIAGNOSTIC (owner report Nov 3 2026: server and client produced two
+  // different orders for the same stops). The client logs its full HERE payload;
+  // the server logged nothing, so a divergence could not be diagnosed from the
+  // function logs. Compact one-liner: departure + every waypoint as id|acc|st.
+  try {
+    const _dest = [];
+    for (let _i = 1; params.has(`destination${_i}`); _i++) _dest.push(params.get(`destination${_i}`));
+    console.log(`[rxServerRouteOptimizer] HERE payload: depart=${params.get('departure')} mode=${params.get('mode')} improveFor=${params.get('improveFor')} start=${params.get('start')} end=${params.get('end')} stops=[${_dest.join(' , ')}]`);
+  } catch (_) { /* diagnostics must never break sequencing */ }
+
+  const response = await fetch(`https://wps.hereapi.com/v8/findsequence2?${params.toString()}`, {
+    signal: AbortSignal.timeout(25000)
+  });
+  if (!response.ok) {
+    // HERE explains a 400 in the body ("Cannot parse time: th25:40:00 …",
+    // "Waypoint id X is not unique", …). Throwing the bare status made every
+    // one of these look identical and unfixable from the app (owner report
+    // Nov 12 2026: "still pinging Google twice and no HERE hits").
+    let body = '';
+    try { body = await response.text(); } catch (_) { body = ''; }
+    const err = new Error(`HERE findsequence2 ${response.status}${body ? ` — ${body.replace(/\s+/g, ' ').slice(0, 240)}` : ''}`);
+    (err as any).status = response.status;
+    (err as any).hereBody = body;
+    throw err;
+  }
+  const data = await response.json().catch(() => null);
+  const route = data?.results?.[0];
+  if (!route?.waypoints?.length) throw new Error('HERE findsequence2 returned no waypoints');
+  return route;
+}
+
+// ─── Google Directions multi-stop polyline (CLIENT PARITY, Oct 21 2026) ──────
+// The CLIENT's polyline generation (routePolylineGenerator.js → clientRouteGoogle.js
+// → backend getGoogleDirectionsPolyline) draws polylines from Google Directions.
+// The server previously called HERE Router v8 directly — a DIFFERENT provider
+// with a custom decoder, and in production every section fell back to straight
+// lines (owner report Oct 21: 'all I am getting are fallback straight lines').
+// PARITY RULE (owner directive: 'one set of rules, two engines'): the server now
+// uses the SAME Google Directions pipeline, section-for-section identical to
+// getGoogleDirectionsPolyline (25-point chunking, legs→steps decode→encode,
+// crow-flies fallback). HERE Router remains only as an emergency fallback when
+// no Google key resolves.
+async function getMultiStopRouteSectionsGoogle(points, transportMode, googleKey) {
+  const validPoints = (points || []).filter((p) => Number.isFinite(p?.lat) && Number.isFinite(p?.lon));
+  if (validPoints.length < 2) return { sections: [], usedFallbackPolyline: false };
+
+  // SHARED RULE: Google also collapses duplicate consecutive waypoints (it drops
+  // the zero-length leg), so the same collapse-then-expand guard the HERE builder
+  // uses is applied here. Index math downstream stays one section per real leg.
+  const { requestPoints: _reqPoints, degenerate: _degenerateLegs } = sharedSplitDegenerateLegs(validPoints);
+  const _googlePoints = _reqPoints.length >= 2 ? _reqPoints : validPoints;
+
+  const travelMode = transportMode === 'bicycle' || transportMode === 'cycling' ? 'bicycling'
+    : transportMode === 'pedestrian' ? 'walking' : 'driving';
+
+  const MAX_POINTS = 25;
+  const chunks = [];
+  if (_googlePoints.length <= MAX_POINTS) {
+    chunks.push(_googlePoints);
+  } else {
+    let idx = 0;
+    while (idx < _googlePoints.length - 1) {
+      const end = Math.min(idx + MAX_POINTS, _googlePoints.length);
+      chunks.push(_googlePoints.slice(idx, end));
+      if (end >= _googlePoints.length) break;
+      idx = end - 1; // overlap last point as next chunk origin
+    }
+  }
+
+  const allSections = [];
+  let anyFallback = false;
+  for (const chunk of chunks) {
+    if (chunk.length < 2) continue;
+    const params = new URLSearchParams();
+    params.set('origin', `${chunk[0].lat},${chunk[0].lon}`);
+    params.set('destination', `${chunk[chunk.length - 1].lat},${chunk[chunk.length - 1].lon}`);
+    params.set('key', googleKey);
+    params.set('mode', travelMode);
+    const wps = chunk.slice(1, -1).map((p) => `${p.lat},${p.lon}`);
+    if (wps.length) params.set('waypoints', wps.join('|'));
+
+    let routeData = null;
+    let httpOk = false;
+    try {
+      const resp = await fetch(`https://maps.googleapis.com/maps/api/directions/json?${params.toString()}`, {
+        signal: AbortSignal.timeout(20000),
+        headers: { accept: 'application/json' },
+      });
+      httpOk = resp.ok;
+      routeData = await resp.json().catch(() => null);
+    } catch (err) {
+      console.warn('[rxServerRouteOptimizer] Google Directions fetch threw', err?.message || err);
+    }
+
+    const legs = Array.isArray(routeData?.routes?.[0]?.legs) ? routeData.routes[0].legs : [];
+    if (!httpOk || legs.length === 0) {
+      for (let i = 0; i < chunk.length - 1; i++) {
+        const from = chunk[i], to = chunk[i + 1];
+        const d = codecCrowFliesKm(from.lat, from.lon, to.lat, to.lon);
+        allSections.push({
+          encoded_polyline: codecEncodeGooglePolyline([[from.lat, from.lon], [to.lat, to.lon]]),
+          estimated_distance_km: Number(d.toFixed(3)),
+          estimated_duration_minutes: Math.ceil((d / 40) * 60),
+          transport_mode: transportMode || 'car',
+        });
+        anyFallback = true;
+      }
+      continue;
+    }
+
+    for (const leg of legs) {
+      const coords = [];
+      for (const step of (leg.steps || [])) {
+        const st = codecDecodeGooglePolyline(step?.polyline?.points);
+        if (!st.length) continue;
+        if (coords.length && coords[coords.length - 1][0] === st[0][0] && coords[coords.length - 1][1] === st[0][1]) {
+          coords.push(...st.slice(1));
+        } else {
+          coords.push(...st);
+        }
+      }
+      allSections.push({
+        encoded_polyline: coords.length > 1 ? codecEncodeGooglePolyline(coords) : null,
+        estimated_distance_km: Number(leg?.distance?.value) ? Number((Number(leg.distance.value) / 1000).toFixed(3)) : null,
+        estimated_duration_minutes: Number(leg?.duration?.value) ? Math.ceil(Number(leg.duration.value) / 60) : null,
+        transport_mode: transportMode || 'car',
+      });
+    }
+  }
+  return {
+    sections: _degenerateLegs.some(Boolean)
+      ? sharedExpandDegenerateSections({
+          points: validPoints,
+          degenerate: _degenerateLegs,
+          sections: allSections,
+          transportMode: transportMode || 'driving',
+        })
+      : allSections,
+    usedFallbackPolyline: anyFallback,
+  };
+}
+
+// Google key resolution (mirrors getGoogleDirectionsPolyline): the
+// 'polylines' feature slot resolver first, direct env fallback second.
+async function resolveGoogleKey(base44) {
+  try {
+    const secretName = await resolveFeatureSecretName(base44, 'polylines');
+    if (secretName === 'GOOGLE_MAPS_API_KEY') return Deno.env.get('GOOGLE_MAPS_API_KEY') || null;
+  } catch (_) { /* config resolve failed — fall back below */ }
+  return Deno.env.get('GOOGLE_MAPS_API_KEY') || null;
+}
+
+// ─── HERE Router v8 multi-stop polyline (ported from getMultiStopRouteHere) ──
+async function getMultiStopRouteSections(points, apiKey, transportMode = 'car') {
+  const validPoints = (points || []).filter((p) => Number.isFinite(p?.lat) && Number.isFinite(p?.lon));
+  if (validPoints.length < 2) return { sections: [], usedFallbackPolyline: false };
+
+  // SHARED RULE (routeRules splitDegenerateLegs / expandDegenerateSections — same
+  // fix as the client): a duplicate waypoint pair (interstore drop-off followed by
+  // a store pickup at the same location) is collapsed by HERE, shifting every
+  // later section index and turning one leg into a crow-flies straight line.
+  const { requestPoints: _reqPoints, degenerate: _degenerateLegs } = sharedSplitDegenerateLegs(validPoints);
+  if (_reqPoints.length < 2) {
+    return {
+      sections: sharedExpandDegenerateSections({ points: validPoints, degenerate: _degenerateLegs, sections: [], transportMode }),
+      usedFallbackPolyline: false,
+    };
+  }
+  const _routePoints = _reqPoints;
+
+  const params = new URLSearchParams();
+  params.set('apiKey', apiKey);
+  params.set('transportMode', transportMode === 'bicycle' ? 'bicycle' : 'car');
+  params.set('origin', `${_routePoints[0].lat},${_routePoints[0].lon}`);
+  params.set('destination', `${_routePoints[_routePoints.length - 1].lat},${_routePoints[_routePoints.length - 1].lon}`);
+  params.set('return', 'polyline,summary');
+  _routePoints.slice(1, -1).forEach((p) => params.append('via', `${p.lat},${p.lon}`));
+
+  const routeResp = await fetch(`https://router.hereapi.com/v8/routes?${params.toString()}`, {
+    signal: AbortSignal.timeout(25000)
+  });
+  const rawBody = await routeResp.text().catch(() => '');
+  let routeData = null;
+  try { routeData = rawBody ? JSON.parse(rawBody) : null; } catch (_) { routeData = null; }
+  const routeSections = Array.isArray(routeData?.routes?.[0]?.sections) ? routeData.routes[0].sections : [];
+  // OWNER REPORT (Nov 19 2026): "the server side polyline generator totally failed, all I got
+  // was straight lines for every active stop". This call never checked the HTTP status, so a
+  // rejected HERE request (401/400/429) produced zero sections, every leg fell back to
+  // crow-flies, and because the helper still RETURNED a result the caller never tried Google.
+  // A refusal is now an error so the caller can fall back to the provider the client uses.
+  if (!routeResp.ok || routeSections.length === 0) {
+    throw new Error(`HERE router v8 ${routeResp.status}${rawBody ? ` — ${rawBody.replace(/\s+/g, ' ').slice(0, 240)}` : ''}`);
+  }
+
+  let anySegmentFellBack = false;
+  const builtSections = _routePoints.slice(0, -1).map((fromPoint, index) => {
+    const section = routeSections[index] || {};
+    let polyline = null;
+    if (typeof section?.polyline === 'string' && section.polyline) {
+      const coords = decodeHereFlexiblePolyline(section.polyline);
+      if (coords.length > 1) polyline = encodeGooglePolyline(coords);
+    }
+    if (!polyline) {
+      const toPoint = _routePoints[index + 1];
+      polyline = encodeGooglePolyline([[fromPoint.lat, fromPoint.lon], [toPoint.lat, toPoint.lon]]);
+      anySegmentFellBack = true;
+    }
+    const summary = section?.summary || {};
+    return {
+      encoded_polyline: polyline,
+      estimated_distance_km: summary.length ? Number((Number(summary.length) / 1000).toFixed(3)) : null,
+      estimated_duration_minutes: summary.duration ? Math.ceil(Number(summary.duration) / 60) : null,
+    };
+  });
+  // HERE answered but drew nothing: treat it as a failure so the caller can use Google.
+  if (builtSections.length > 0 && builtSections.every((sec) => !sec.encoded_polyline)) {
+    throw new Error('HERE router v8 returned sections with no polylines');
+  }
+  return {
+    sections: sharedExpandDegenerateSections({
+      points: validPoints,
+      degenerate: _degenerateLegs,
+      sections: builtSections,
+      transportMode,
+    }),
+    usedFallbackPolyline: anySegmentFellBack,
+  };
+}
+
+// ─── Main handler ─────────────────────────────────────────────────────────────
+Deno.serve(async (req) => {
+  const startedAt = Date.now();
+  try {
+    const base44 = createClientFromRequest(req);
+    const user = await base44.auth.me();
+    if (!user?.id) {
+      return Response.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    // Authorization (not route data): admin or app-owner only. The owner-only
+    // rollout phase is enforced client-side; this is the server-side backstop.
+    try {
+      const requesterAppUsers = await base44.asServiceRole.entities.AppUser.filter({ user_id: user.id }, '-updated_date', 1);
+      const requesterAppUser = requesterAppUsers?.[0] || null;
+      const roles = Array.isArray(requesterAppUser?.app_roles) ? requesterAppUser.app_roles : [];
+      const isOwner = requesterAppUser?.is_app_owner === true || roles.includes('app_owner');
+      if (!isOwner && !roles.includes('admin')) {
+        return Response.json({ success: true, supported: false, reason: 'not_authorized_for_server_optimization' });
+      }
+    } catch (authErr) {
+      return Response.json({ success: true, supported: false, reason: 'authorization_check_failed' });
+    }
+
+    // KEY RESOLUTION (Oct 20 2026): git-deployed functions get the app's
+    // HERE_API_KEY env var, but tool-deployed ones do NOT (verified with an
+    // env probe — the platform only attaches app secrets to git deploys).
+    // The client already resolves the route-optimization key before invoking
+    // (routingKeyStore) and passes it in the request body; prefer the env var
+    // when present, otherwise use the request-provided key. Any authenticated
+    // owner/admin can already obtain this key via getActiveHereApiKey, so
+    // passing it adds no new exposure; the function never logs or returns it.
+    const payload = await req.json().catch(() => ({}));
+    // ── KEY PRECEDENCE (owner report Nov 12 2026) ──────────────────────────
+    // "when I optimize a route everything is going through the Google API …
+    // it hit twice on Google instead of once on HERE for sequencing."
+    // This block used to PREFER the function's own HERE_API_KEY env secret and
+    // only fall back to the key the client sends. The admin settings page lets
+    // each feature choose a specific secret (route optimization was set to
+    // Here_API_Key_2), but a stale/invalid HERE_API_KEY env secret won anyway:
+    // findsequence2 threw, the catch below quietly switched to nearest-neighbour
+    // crow-flies ordering, hereCalls stayed 0, and the ONLY usage that reached
+    // GoogleAPILog was the Google polyline pass — so the route looked like it
+    // had been optimized entirely on Google. Precedence is now: the key the
+    // client resolved from the route_optimization slot first, then the
+    // feature-resolved secret, then the env var as a last resort.
+    let apiKey = (typeof payload?.hereApiKey === 'string' && payload.hereApiKey.length > 10) ? payload.hereApiKey : '';
+    if (!apiKey) {
+      try { apiKey = (await resolveFeatureApiKey(base44, 'route_optimization')) || ''; } catch (_) { apiKey = ''; }
+    }
+    if (!apiKey) {
+      apiKey = Deno.env.get('HERE_API_KEY') || '';
+    }
+    if (!apiKey) {
+      return Response.json({ success: true, supported: false, reason: 'here_api_key_missing' });
+    }
+    // Set when findsequence2 fails, so the failure is logged with its real
+    // message instead of only showing up as "no HERE calls".
+    let seqFailure = null;
+
+    const {
+      driverId, driverName = null, deliveryDate, currentMinutes,
+      winterPadFactor = null, // winter-mode ETA multiplier, sent by the client
+      // WINTER MODE (owner rule Dec 1 2026): while winter mode is on the client
+      // sends winterMode:true and every cycling leg is sequenced and drawn as
+      // PEDESTRIAN (walking) - a bicycle route is not rideable in ice and snow.
+      winterMode = false,
+      origin, home = null, startOrder = 0,
+      liveArrivalOrigin = null,
+      stops = [],
+      options = {},
+    } = payload || {};
+
+    // Declared ONCE here (TDZ guard: the cycling sequence pass uses it far above
+    // the polyline section that first needed it).
+    const _winterMode = winterMode === true;
+
+    if (!driverId || !deliveryDate || !Number.isFinite(Number(currentMinutes))) {
+      return Response.json({ success: true, supported: false, reason: 'missing_driver_date_or_time' });
+    }
+    if (!origin || !Number.isFinite(Number(origin.lat)) || !Number.isFinite(Number(origin.lng))) {
+      return Response.json({ success: true, supported: false, reason: 'missing_origin' });
+    }
+    const routeStops = (Array.isArray(stops) ? stops : []).filter((s) =>
+      s && s.id && Number.isFinite(Number(s.lat)) && Number.isFinite(Number(s.lng)));
+    if (routeStops.length === 0) {
+      return Response.json({ success: true, supported: false, reason: 'no_mappable_stops' });
+    }
+    // OWNER RULE (Nov 30 2026, server side so an older client gets it too): a
+    // delivery with NO start of its own is floored IN MEMORY at its own
+    // pickup's delivery start + 5 min (never persisted). A windowless pending
+    // stop used to be handed to HERE with no window at all, so HERE parked the
+    // whole windowless tail behind the one pending stop that did carry a
+    // window (Melissa Goberdhan 11:30).
+    {
+      const _pickupStartByStopId = new Map<string, string | null>();
+      for (const s of routeStops as any[]) {
+        if (!s || !(s.isPickup || !s.patientId)) continue;
+        const key = String(s.stopId || s.puid || '');
+        if (key) _pickupStartByStopId.set(key, s.deliveryTimeStart || s.windowStart || null);
+      }
+      for (const s of routeStops as any[]) {
+        if (!s || s.isPickup || !s.patientId) continue;
+        const own = String(s.deliveryTimeStart || s.windowStart || '').trim();
+        if (own) continue;
+        const pickupMin = parseTimeToMinutes(_pickupStartByStopId.get(String(s.puid || '')));
+        if (Number.isFinite(pickupMin) && pickupMin > 0) {
+          s.windowStart = formatMinutesToTime(pickupMin + 5);
+          s.windowEnd = null;
+        }
+      }
+    }
+    // STOP CAP REMOVED (owner directive Nov 2 2026: "cap is not need"). The
+    // old 40-stop refusal was my own safety margin, not a HERE limit, and real
+    // routes peak at 8-16 live stops at once (measured Oct 22 / 26 / 28), so it
+    // only ever risked a silent fallback. The bound that remains is HERE's own:
+    // findsequence2 rejects an oversized waypoint list, that surfaces as a
+    // normal server error, and the coordinator falls back to the client engine.
+    // ── Mixed-mode detection (owner directive Oct 16 2026): cycling routes now
+    // follow the SAME client/server switch as driving routes. Mirrors the
+    // client engine's split (clientRouteEngine.js): a route WITH an END cycling
+    // marker runs two-leg sequencing — bicycle leg (origin → cycling stops →
+    // END marker) + car leg (END marker → driving stops, home anchor) — then
+    // stitches [start marker] → [cycling ordered] → [end marker] → [driving
+    // ordered]. Cycling shape WITHOUT an END marker falls back to the client
+    // engine (Robert's rule, Sep 8 2026).
+    const _cyclingMarkers = routeStops.filter((s) => s.isCyclingMarker);
+    const _startMarker = _cyclingMarkers.find((s) => String(s.deliveryNotes || '').toLowerCase().includes('start')) || null;
+    const _endMarker = _cyclingMarkers.find((s) => String(s.deliveryNotes || '').toLowerCase().includes('end')) || null;
+    const _hasCyclingStops = routeStops.some((s) => !s.isCyclingMarker &&
+      String(s.transportMode || '').toLowerCase() === 'cycling');
+    // OWNER REPORT (Nov 4 2026): "server optimizer has failed a few times today
+    // and they were always when retrying failed deliveries from yesterday."
+    // Retried stops can still carry transport_mode 'cycling' from the day they
+    // were created while today's route is a plain driving route with no cycling
+    // markers at all. That is stale flag data, not a cycling shape, so it must
+    // NOT trip the Sep 8 rule — only a route that actually has cycling markers
+    // but is missing its END marker is unsupported.
+    const _staleCyclingFlag = _cyclingMarkers.length === 0 && _hasCyclingStops;
+    if ((_cyclingMarkers.length > 0 || _hasCyclingStops) && !_endMarker && !_staleCyclingFlag) {
+      return Response.json({ success: true, supported: false, reason: 'cycling_route_without_end_marker' });
+    }
+    // OWNER DIRECTIVE (Nov 12 2026): an END marker with NO cycling stops left to
+    // ride is not a cycling shape — it is the point where driving resumes. The
+    // route then sequences and draws as ONE driving run, which is also why this
+    // used to cost a second (bicycle) Directions call for a single marker.
+    const _cyclingLoopPending = hasPendingCyclingLoop(routeStops);
+    const mixedMode = !!_endMarker && _cyclingLoopPending;
+
+    const {
+      preserveExistingOrder = false, explicitNextDeliveryId = null, clearNextDeliveryLock = false,
+      routeInProgress = false, forceRegenerate = false,
+      viaPoint: _optViaPoint = null, polylineOrigin: _optPolyOrigin = null,
+    } = options;
+    // ── POLYLINE ORIGIN ARRIVES AT THE TOP LEVEL (owner report Nov 19 2026) ───
+    // "It did not generate a polyline from my last completed stop to the cycling
+    // road — only the loop drew." The client builder sends polylineOrigin as a
+    // TOP-LEVEL request field (serverOptimizationMode.js → request.polylineOrigin)
+    // while this function destructured it out of `options`. It was therefore
+    // ALWAYS null on the server, so the polyline chain had NO anchor for its
+    // first mode run and the first eligible stop got no inbound leg at all. On a
+    // cycling route the first eligible stop IS the cycling START marker, which is
+    // exactly the leg that went missing (every later leg — start → loop stops →
+    // end marker → driving stops — is anchored to its predecessor and still drew).
+    // Read BOTH locations, top level first, so any client build anchors the leg.
+    const polylineOrigin = (payload?.polylineOrigin && Number.isFinite(Number(payload.polylineOrigin.lat)))
+      ? payload.polylineOrigin
+      : _optPolyOrigin;
+    const viaPoint = (payload?.viaPoint && Number.isFinite(Number(payload.viaPoint.lat)))
+      ? payload.viaPoint
+      : _optViaPoint;
+
+    // ── Route preference (Fastest / Shortest / Best + traffic) ────────────────
+    // OWNER DIRECTIVE (Oct 30 2026): "any changes that I make to the route
+    // optimizer should be mirrored both client and server side." The client
+    // passes the values it already resolved (polylineRoutePrefs) so a server run
+    // sequences EXACTLY like the client would. When they are absent (an older
+    // client, or the eventual client-less future the owner is aiming for) the
+    // shared AppSettings 'route_optimization' record is read here, so the search
+    // still honours the owner's setting instead of silently defaulting to
+    // fastest/time. Any read failure leaves it null → shared default (fastest).
+    let routePrefs = (payload?.routePrefs && typeof payload.routePrefs === 'object')
+      ? {
+          routePreference: payload.routePrefs.routePreference,
+          trafficAware: payload.routePrefs.trafficAware === true,
+        }
+      : null;
+    if (!routePrefs) {
+      try {
+        const sRows = await base44.entities.AppSettings.filter({ setting_key: 'route_optimization' });
+        // ONE SETTINGS ROW WINS (owner report Dec 1 2026): two rows existed (one
+        // 'best', one stale 'fastest' with serverSideOptimization true) and this
+        // read took whichever came back first, so a server run could search with
+        // fastest/time while the client used best/quality — two different orders
+        // for the same stops. Take the row the settings panel saved last.
+        const _sPick = (Array.isArray(sRows) ? sRows.slice() : []).sort((a: any, b: any) => {
+          const ta = Date.parse(a?.updated_date || a?.created_date || 0) || 0;
+          const tb = Date.parse(b?.updated_date || b?.created_date || 0) || 0;
+          return tb - ta;
+        })[0];
+        const sVal = _sPick?.setting_value;
+        if (sVal && typeof sVal === 'object') {
+          routePrefs = {
+            routePreference: sVal.polylineRoutePreference,
+            trafficAware: sVal.polylineTrafficAware === true,
+          };
+        }
+      } catch (_) { /* keep null → shared defaults */ }
+    }
+    // CLIENT PARITY (owner reports Oct 26 2026): the SEQUENCING anchor
+    // (origin — locked next stop, Oct 21 calibration) and the POLYLINE
+    // anchor are DIFFERENT points on the client: polylineOrigin =
+    // last completed stop -> home -> first active (clientRouteEngine
+    // polylineOrigin), with the driver's live GPS inserted as a via and
+    // per-stop deviation_waypoints as vias on each stop's inbound chain.
+    // The current leg renders origin -> GPS -> next stop (client
+    // renderStart=0) with ETA/distance metrics from the GPS->stop section
+    // only (client metricsStart).
+    // OWNER SPEC (Oct 26 2026, quick-reorder report): manual reorders /
+    // force-regenerate runs repolyline ALL active stops in the caller's
+    // order, chained from the last completed stop through the driver's LIVE
+    // GPS (passed by the client builder as viaPoint, gated onDuty/inFlight/
+    // >0.1km — same gates as the client's viaPointAfterOrigin) into the new
+    // order. The rendered first leg includes the origin→GPS pre-leg (client
+    // renderStart=0 parity); its ETA/distance metrics use ONLY the GPS→stop
+    // section (client metricsStart parity).
+
+    // ── FUTURE-ROUTE PARITY (owner report Oct 20 2026) ─────────────────────
+    // The CLIENT engine has a dedicated future-route fast path (_handleFutureRoute
+    // in clientRouteEngine.js): chronological delivery_time_start sort, pickup-window
+    // inheritance for windowless deliveries, PUID grouping, planned home-origin
+    // polylines — NO HERE sequencing. It also covers pre-9am TODAY routes that
+    // haven't started (owner rule Oct 1 2026: before 9am a today-route plans like
+    // a future route). This server pipeline (findsequence2 + 2h window bands +
+    // ETA ladder) is NOT that algorithm: on future routes the request's 08:00
+    // future anchor put windowless stops in the "now" band (band 4), sorting
+    // pending windowless stops BEFORE morning-window pickups — owner-rejected
+    // ordering ("totally failing to optimize... pending stop before all
+    // pickups"). Mirroring the client's own fast-path gate conditions, future
+    // routes (not yet started, no order-preservation, no cycling markers) fall
+    // back to the client engine, which owns the future-route planner. Active
+    // and historical routes keep the server pipeline.
+    const _edmontonToday = (() => {
+      try {
+        return new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'America/Edmonton', year: 'numeric', month: '2-digit', day: '2-digit'
+        }).format(new Date());
+      } catch (_) { return ''; }
+    })();
+    const _routeIsToday = deliveryDate === _edmontonToday;
+    const _isFutureRoute = _routeIsToday
+      ? currentMinutes < 9 * 60
+      : String(deliveryDate) > _edmontonToday;
+    const _hasCyclingMarkers = routeStops.some((s) => s.isCyclingMarker);
+    if (_isFutureRoute && !routeInProgress && !preserveExistingOrder && !_hasCyclingMarkers) {
+      console.log(`[rxServerRouteOptimizer] future-route parity: ${deliveryDate} (today=${_routeIsToday}) → falling back to client future fast-path`);
+      return Response.json({ success: true, supported: false, reason: 'future_route_client_fastpath' });
+    }
+
+    // ── 1. HERE sequencing (ONE call for the whole pool; TWO in mixed mode) ─
+    const includeTimeWindows = routeStops.some((s) => s.windowStart && parseTimeToMinutes(s.windowStart) > 0);
+    let orderedStops = routeStops;
+    let usedFallbackOrdering = false;
+    let googleCalls = 0;
+    let googleKey = null;
+    try { googleKey = await resolveGoogleKey(base44); } catch (_) { googleKey = null; }
+    // OWNER RULE (Nov 19 2026): the engines must FOLLOW THE SELECTED APIS IN SETTINGS —
+    // 'route_optimization' (HERE) drives sequencing, 'polylines' drives the polyline drawing.
+    // The server used to hardcode the polyline provider (HERE first, then Google), which is
+    // why a HERE refusal silently drew crow-flies. The polylines slot is now read the same way
+    // the client reads it, and only that provider runs first; the other is the emergency
+    // fallback so a provider outage can never produce straight lines again.
+    let polylineProvider = null;
+    try { polylineProvider = await resolveFeatureProvider(base44, 'polylines'); } catch (_) { polylineProvider = null; }
+    let polylineHereKey = '';
+    if (polylineProvider === 'here') {
+      try { polylineHereKey = (await resolveFeatureApiKey(base44, 'polylines')) || ''; } catch (_) { polylineHereKey = ''; }
+      if (!polylineHereKey) polylineHereKey = apiKey;
+    }
+    console.log(`[rxServerRouteOptimizer] polyline provider from settings: ${polylineProvider || 'unset'}`);
+    let hereCalls = 0;
+
+    // Resolve findsequence2 waypoints back to request stops (shared by the
+    // driving and bicycle legs).
+    const resolveSequence = (seqResult, pool) => {
+      const seqWaypoints = (seqResult.waypoints || []).filter((w) => w.id !== 'driverStart' && w.id !== 'driverHome' && w.id !== 'routeEnd');
+      const byId = new Map(pool.map((s) => [String(s.stopId || s.id), s]));
+      const byFallbackId = new Map(pool.map((s) => [String(s.id), s]));
+      const resolved = seqWaypoints.map((w) => byId.get(String(w.id)) || byFallbackId.get(String(w.id))).filter(Boolean);
+      if (resolved.length !== pool.length) {
+        throw new Error(`sequence resolution incomplete (${resolved.length}/${pool.length})`);
+      }
+      // Window ladder guard: never let a 5:00 PM stop sit ahead of a 2:00 PM one.
+      const _bandedSrv = enforceWindowBands(resolved, currentMinutes);
+      // IDLE-WAIT FILL (Nov 30 2026): never idle at a not-yet-open stop while
+      // stops in front of it could be served — the two Hamptons stops 0.55km from
+      // the store and the 12:00-13:00 Callingwood pickup.
+      return rescueLatePickupsServer(fillUnopenedWindowWaitServer(_bandedSrv, currentMinutes), currentMinutes);
+    };
+
+    // Nearest-neighbor crow-flies fallback ordering (shared by both legs).
+    const nearestNeighborOrder = (pool, from) => {
+      const remaining = [...pool];
+      const nn = [];
+      let cursor = { lat: from.lat, lng: from.lng };
+      while (remaining.length > 0) {
+        let bestIdx = 0, bestDist = Infinity;
+        remaining.forEach((s, i) => {
+          const d = crowFliesKm(cursor.lat, cursor.lng, s.lat, s.lng);
+          if (d < bestDist) { bestDist = d; bestIdx = i; }
+        });
+        const [picked] = remaining.splice(bestIdx, 1);
+        nn.push(picked);
+        cursor = { lat: picked.lat, lng: picked.lng };
+      }
+      return nn;
+    };
+
+    // ── WINDOW-REJECTION RETRY LADDER (client engine parity, Nov 12 2026) ───
+    // The client engine retries a rejected windowed search with a wider sway
+    // (±30, then ±60 min) and then once with NO windows at all. The server
+    // called findsequence2 exactly once: any 4xx became a silent crow-flies
+    // route, which is why a server optimize produced neither time-window
+    // ordering nor a home-anchored ending. Same ladder here now.
+    const sequenceWithRetry = async (args: any) => {
+      const _tries = [
+        { windowSway: args.windowSway ?? 0, includeTimeWindows: args.includeTimeWindows },
+        { windowSway: 30, includeTimeWindows: args.includeTimeWindows },
+        { windowSway: 60, includeTimeWindows: args.includeTimeWindows },
+        { windowSway: 0, includeTimeWindows: false },
+      ];
+      let lastErr: any = null;
+      for (const attempt of _tries) {
+        try {
+          const seq = await callHereSequence({ ...args, windowSway: attempt.windowSway, includeTimeWindows: attempt.includeTimeWindows });
+          if (attempt !== _tries[0]) {
+            console.warn(`[rxServerRouteOptimizer] findsequence2 recovered on retry (sway=${attempt.windowSway}, windows=${attempt.includeTimeWindows})`);
+          }
+          return seq;
+        } catch (e: any) {
+          lastErr = e;
+          // Only a rejected REQUEST is worth retrying with a softer window set.
+          // Timeouts and 5xx are not window-shape problems.
+          if (e?.status !== 400) throw e;
+          console.warn(`[rxServerRouteOptimizer] findsequence2 400 (sway=${attempt.windowSway}, windows=${attempt.includeTimeWindows}) — ${e?.message}`);
+        }
+      }
+      throw lastErr;
+    };
+
+    if (preserveExistingOrder) {
+      // MANUAL REORDER (owner spec Oct 26 2026): keep the CALLER's order.
+      // Chain = currentStopOrder sort; NO HERE sequencing, NO window-band
+      // resort (client engine parity: preserveExistingOrder builds
+      // routeStops straight from the caller's stop_order). The shared
+      // pickup-before-pending + ISP-before-ISD constraints still apply as
+      // safety, exactly like the client's activeStops pipeline.
+      orderedStops = routeStops.slice().sort((a, b) =>
+        (Number(a.currentStopOrder) || 99999) - (Number(b.currentStopOrder) || 99999));
+      orderedStops = sharedEnforcePickupBeforePending(orderedStops, {});
+      orderedStops = sharedEnforceIspBeforeIsd(orderedStops, {});
+      console.log(`[rxServerRouteOptimizer] manual reorder: preserving caller order for ${orderedStops.length} stop(s)`);
+    } else if (mixedMode) {
+      // ── Mixed-mode two-leg sequencing (client engine parity) ─────────────
+      // Leg 1 (bicycle): origin → cycling stops → END marker anchor.
+      // Leg 2 (car): END marker → driving stops → home anchor.
+      // Stitch: [start marker] → [cycling ordered] → [end marker] → [driving ordered].
+      // The start marker is NOT a HERE waypoint — fixed positional anchor.
+      const pool = routeStops.filter((s) => !s.isCyclingMarker);
+      const drivingPool = pool.filter((s) => String(s.transportMode || '').toLowerCase() !== 'cycling');
+      const cyclingPool = pool.filter((s) => String(s.transportMode || '').toLowerCase() === 'cycling');
+
+      let orderedCycling = cyclingPool;
+      let orderedDriving = drivingPool;
+
+      if (cyclingPool.length > 0) {
+        try {
+          const seqResult = await sequenceWithRetry({
+            origin, stops: cyclingPool, destination: { lat: _endMarker.lat, lng: _endMarker.lng },
+            mode: _winterMode ? 'pedestrian' : 'bicycle', apiKey, deliveryDate, currentMinutes, includeTimeWindows, routePrefs,
+          });
+          orderedCycling = resolveSequence(seqResult, cyclingPool);
+          hereCalls++;
+        } catch (seqErr) {
+          usedFallbackOrdering = true;
+          seqFailure = `bicycle leg: ${seqErr?.message || seqErr}`;
+        console.warn(`[rxServerRouteOptimizer] bicycle findsequence2 failed (${seqErr?.message || seqErr}) — nearest-neighbor fallback`);
+          orderedCycling = nearestNeighborOrder(cyclingPool, origin);
+        }
+      }
+      if (drivingPool.length > 0) {
+        try {
+          const seqResult = await sequenceWithRetry({
+            origin: { lat: _endMarker.lat, lng: _endMarker.lng }, stops: drivingPool, home,
+            mode: 'car', apiKey, deliveryDate, currentMinutes, includeTimeWindows, routePrefs,
+          });
+          orderedDriving = resolveSequence(seqResult, drivingPool);
+          hereCalls++;
+        } catch (seqErr) {
+          usedFallbackOrdering = true;
+          seqFailure = `car leg: ${seqErr?.message || seqErr}`;
+          console.warn(`[rxServerRouteOptimizer] car findsequence2 failed (${seqErr?.message || seqErr}) — nearest-neighbor fallback`);
+          orderedDriving = nearestNeighborOrder(drivingPool, { lat: _endMarker.lat, lng: _endMarker.lng });
+        }
+      }
+
+      // ISP-before-ISD ordering constraint (driving pool only — keeps the
+      // cycling structure intact). SHARED RULE: routeRules.js.
+      orderedDriving = sharedEnforceIspBeforeIsd(orderedDriving, {});
+
+      orderedStops = [
+        ...(_startMarker ? [_startMarker] : []),
+        ...orderedCycling,
+        _endMarker,
+        ...orderedDriving,
+      ];
+      console.log(`[rxServerRouteOptimizer] mixed mode: ${cyclingPool.length} cycling + ${drivingPool.length} driving + ${_cyclingMarkers.length} marker(s)`);
+    } else {
+      // PIN THE LOCKED NEXT STOP (client engine parity: routeOriginStop is
+      // excluded from stopsToSequence and stitched FIRST). The builder now
+      // ships ALL active stops (locked stop included) so the polyline chain
+      // can generate the leg INTO it; sequencing must never reorder it.
+      const _lockedStop = explicitNextDeliveryId && !clearNextDeliveryLock
+        ? routeStops.find((st) => String(st.id) === String(explicitNextDeliveryId)) || null
+        : null;
+      const _seqPool = _lockedStop ? routeStops.filter((st) => st.id !== _lockedStop.id) : routeStops;
+      try {
+        if (_seqPool.length === 0) {
+          orderedStops = _lockedStop ? [_lockedStop] : [];
+        } else {
+          const seqResult = await sequenceWithRetry({
+            origin, stops: _seqPool, home, apiKey, deliveryDate, currentMinutes, includeTimeWindows, routePrefs, routeIsToday: _routeIsToday,
+          });
+          orderedStops = _lockedStop ? [_lockedStop, ...resolveSequence(seqResult, _seqPool)] : resolveSequence(seqResult, _seqPool);
+        }
+        hereCalls++;
+      } catch (seqErr) {
+        // Degraded: nearest-neighbor crow-flies ordering (client would retry on
+        // its own engine anyway if we report unsupported; instead we still
+        // produce a deterministic order + polylines so the route stays usable).
+        usedFallbackOrdering = true;
+        seqFailure = String(seqErr?.message || seqErr);
+        console.warn(`[rxServerRouteOptimizer] findsequence2 failed (${seqErr?.message || seqErr}) — nearest-neighbor fallback`);
+        const _nnPool = _lockedStop ? routeStops.filter((st) => st.id !== _lockedStop.id) : routeStops;
+        const _nnOrdered = nearestNeighborOrder(_nnPool, origin);
+        orderedStops = _lockedStop ? [_lockedStop, ..._nnOrdered] : _nnOrdered;
+      }
+
+      // ── 2. Window-band chronology (Sep 10 2026 semantics, 2-hour bands) ────
+      // ── ORDER (owner spec Nov 3 2026): HERE owns it ─────────────────────
+      // The windows now travel WITH the waypoints (both sides, ±30 min sway,
+      // past starts clamped to now, pickups never gated), so HERE sequences by
+      // road while honouring them. The 2h band sort and the closes-first /
+      // deadline hoists are gone from this engine too — parity with the client.
+      // ── 2b. SHARED RULE: pending deliveries follow their pickup (Oct 21) ──
+      orderedStops = sharedEnforcePickupBeforePending(orderedStops, {});
+      // ── 3. ISP-before-ISD ordering constraint (SHARED RULE: routeRules.js) ─
+      orderedStops = sharedEnforceIspBeforeIsd(orderedStops, {});
+
+      // (No post-HERE window sorting: windows are enforced by HERE itself now.)
+    }
+
+    // ── 3d. UNIT-NUMBER MICRO-SORT (SHARED RULE: routeRules.js) ─────────────
+    // OWNER SPEC (Nov 2 2026): stops that share the same address or GPS
+    // coordinates are subsorted by unit number (210 -> 222 -> 312 -> 336) so
+    // the driver walks one building in unit order. Runs LAST, after every
+    // window/pickup/ISP pass, matching the client engine's position — and only
+    // reorders stops inside a cluster, so route chronology is untouched.
+    try {
+      sharedUnitNumberMicroSort(orderedStops, {
+        idOf: (st) => st?.id,
+        unitOf: (st) => st?.unitNumber || null,
+        addressOf: (st) => st?.address || null,
+        coordsOf: (st) => (Number.isFinite(Number(st?.lat)) && Number.isFinite(Number(st?.lng))
+          ? { lat: Number(st.lat), lng: Number(st.lng) } : null),
+        puidOf: (st) => st?.puid || null,
+        eligible: (st) => !!st && !st.isPickup && !st.isInterStore && !st.isCyclingMarker &&
+          ['pending', 'en_route', 'in_transit'].includes(String(st?.status || '').toLowerCase()) &&
+          String(st?.deliveryId || '').toUpperCase().startsWith('DID'),
+      });
+    } catch (unitErr) {
+      console.warn(`[rxServerRouteOptimizer] unit micro-sort skipped: ${unitErr?.message || unitErr}`);
+    }
+
+    // ── 3d2. SHARED RULE: unfilled pickups in ascending window START order ──
+    // OWNER DIRECTIVE Nov 4 2026: pickup windows only sequence pickups, start
+    // side only, and that ordering must hold through every live re-sequence.
+    try {
+      orderedStops = sharedEnforcePickupWindowOrder(orderedStops, {
+        isPickupOf: (st) => !!st?.isPickup,
+        statusOf: (st) => st?.status,
+        startOf: (st) => st?.deliveryTimeStart,
+      });
+    } catch (pickupSeqErr) {
+      console.warn(`[rxServerRouteOptimizer] pickup window order skipped: ${pickupSeqErr?.message || pickupSeqErr}`);
+    }
+
+    // ── 3e. SHARED RULE: an IN-HAND stop is never dragged behind its pickup ──
+    // OWNER DIRECTIVE Nov 3 2026: "it is the delivery must be after pickup rule
+    // I think. even though this stop is already in transit. That status should
+    // negate the pickup before delivery rule." Runs LAST (after bands, pickup
+    // swaps, ISP-ISD and the unit micro-sort) so nothing can re-bury it.
+    try {
+      orderedStops = sharedEnforceInHandBeforePickup(orderedStops, {
+        idOf: (st) => st?.id,
+        patientOf: (st) => st?.patientId,
+        puidOf: (st) => st?.puid,
+        statusOf: (st) => st?.status,
+        isPickupOf: (st) => !!st?.isPickup,
+        pickupKeyOf: (st) => st?.stopId,
+        // FIELD PARITY (owner report Nov 3 2026): the client passes the
+        // delivery's OWN start (delivery_time_start), this passed the resolved
+        // windowStart — which for a windowless stop is the INHERITED pickup
+        // start + 5 min. The rule then read "this stop starts AFTER its
+        // pickup" and refused to move it, while the client moved it: one rule,
+        // two answers, different route. Same field on both engines now.
+        startOf: (st) => st?.deliveryTimeStart,
+      });
+    } catch (inHandErr) {
+      console.warn(`[rxServerRouteOptimizer] in-hand pickup bypass skipped: ${inHandErr?.message || inHandErr}`);
+    }
+
+    // ── 3e2. IN-HAND STOPS TAKE THE PICKUP+5 SLOT (owner rule Nov 30 2026) ──
+    // A newly created Retry/Return is en_route/in_transit with start = pickup+5,
+    // but HERE parked it after ALL of its pickup's pending stops (start 09:05,
+    // ETA 09:55). Inside each pickup block the order must be: pickup, then its
+    // in-hand stops (Return before Retry by their existing stop_order), then its
+    // pending stops. Nothing else moves.
+    try {
+      const _INHAND = new Set(['en_route', 'in_transit']);
+      const _inHand = (st: any) => !!st?.patientId && _INHAND.has(String(st?.status || '').toLowerCase());
+      const _byPuid = new Map<string, any[]>();
+      for (const st of orderedStops) {
+        if (!_inHand(st)) continue;
+        const k = String(st?.puid || '');
+        if (!k) continue;
+        if (!_byPuid.has(k)) _byPuid.set(k, []);
+        _byPuid.get(k)!.push(st);
+      }
+      if (_byPuid.size > 0) {
+        const _movedIds = new Set<string>();
+        for (const list of _byPuid.values()) for (const st of list) _movedIds.add(String(st?.id));
+        const _stripped = orderedStops.filter((st) => !_movedIds.has(String(st?.id)));
+        const _out: any[] = [];
+        for (const st of _stripped) {
+          _out.push(st);
+          if (st?.isPickup) {
+            const list = _byPuid.get(String(st?.stopId || ''));
+            if (list && list.length) {
+              list.slice().sort((a, b) => (Number(a?.currentStopOrder) || 99999) - (Number(b?.currentStopOrder) || 99999))
+                .forEach((x) => _out.push(x));
+              _byPuid.delete(String(st?.stopId || ''));
+            }
+          }
+        }
+        // Orphans (their pickup is not on the route) keep their sequenced position.
+        for (const st of orderedStops) {
+          if (_movedIds.has(String(st?.id)) && !_out.includes(st)) _out.push(st);
+        }
+        if (_out.length === orderedStops.length) orderedStops = _out;
+      }
+    } catch (inHandSlotErr: any) {
+      console.warn(`[rxServerRouteOptimizer] in-hand pickup slot pass skipped: ${inHandSlotErr?.message || inHandSlotErr}`);
+    }
+
+    // ── 3f. CYCLING BLOCK STRUCTURE (owner report Nov 3 2026) ────────────────
+    // The loop is ONE block: [start marker] → [cycling stops] → [end marker],
+    // and every driving stop comes AFTER the end marker. Each pass above (bands,
+    // pickup follow, ISP/ISD, unit micro-sort, in-hand) moves individual stops
+    // and can drop a driving stop into the loop or leave a cycling stop outside
+    // it — the owner's route came back with the end marker at 9 and its cycling
+    // stops at 11-13. Runs LAST so no earlier pass can undo it. SHARED RULE:
+    // routeRules.js enforceCyclingBlock (identical on the client engine).
+    try {
+      const _cycBefore = orderedStops.map((st) => String(st?.id)).join(',');
+      orderedStops = sharedEnforceCyclingBlock(orderedStops, {
+        idOf: (st) => st?.id,
+        notesOf: (st) => st?.deliveryNotes,
+        isMarkerOf: (st) => st?.isCyclingMarker === true,
+        transportModeOf: (st) => st?.transportMode,
+        statusOf: (st) => st?.status,
+      });
+      if (_cycBefore !== orderedStops.map((st) => String(st?.id)).join(',')) {
+        console.log('[rxServerRouteOptimizer] cycling block restored: [start] cycling stops [end] then driving stops');
+      }
+    } catch (cycErr) {
+      console.warn(`[rxServerRouteOptimizer] cycling block enforcement skipped: ${cycErr?.message || cycErr}`);
+    }
+
+    // ── 3b. CLIENT-PARITY backstop (Oct 21 2026): windowless patient stops
+    // inherit their pickup's window START + 5 min (clientRouteEngine.js ~466).
+    // buildServerWaypoints applies this client-side already; re-apply here so
+    // the rule holds regardless of caller. Idempotent (skips stops with a
+    // window). Fixes 'pending stops optimized ahead of their pickups'.
+    // SHARED RULE (routeRules.js inheritPickupWindows): windowless patient
+    // stops inherit pickup window START + 5. buildServerWaypoints applies it
+    // client-side; re-applied here idempotently so the rule holds regardless
+    // of caller. Fixes 'pending stops optimized ahead of their pickups'.
+    sharedInheritPickupWindows(orderedStops, {
+      pickupWindowOf: (st) => st.deliveryTimeStart || st.windowStart || null,
+    });
+
+    // ── 4. Polylines: mode-grouped multi-stop router calls ──────────────────
+    // The leg INTO each stop uses that stop's transport mode (cycling engine
+    // rule: leg INTO the START marker is driving; legs into cycling stops and
+    // the END marker are bicycle; legs into driving stops are car). Consecutive
+    // legs sharing a mode go through ONE Router call — a mixed route costs two
+    // calls total, a pure driving route stays ONE (unchanged phase-1 behavior).
+    // Winter mode substitutes walking for every bicycle leg (see _winterMode above).
+    const legModeFor = (stop) => {
+      const raw = stop.isCyclingMarker
+        ? (String(stop.deliveryNotes || '').toLowerCase().includes('start') || !_cyclingLoopPending ? 'car' : 'bicycle')
+        : (String(stop.transportMode || '').toLowerCase() === 'cycling' && _cyclingLoopPending ? 'bicycle' : 'car');
+      return _winterMode && raw === 'bicycle' ? 'pedestrian' : raw;
+    };
+    // CLIENT PARITY (routePolylineGenerator.js ~line 285): ONLY en_route /
+    // in_transit stops (+ cycling markers + cycling-mode stops) receive
+    // polylines. Pending stops are NOT part of the chain — legs bridge
+    // ACROSS them (previous eligible stop → next eligible stop), never
+    // THROUGH them. The old chain drew legs through pending stops,
+    // corrupting downstream leg geometry (owner report Oct 21 2026).
+    const isPolylineEligible = (st) => sharedIsPolylineEligible(st);
+    const eligibleStops = orderedStops.filter(isPolylineEligible);
+    const sectionByStopId = new Map();
+    let usedFallbackPolyline = false;
+    {
+      // POLYLINE CHAIN (client-parity rewrite, Oct 26 2026): anchor the FIRST
+      // mode run at polylineOrigin (last completed stop -> home -> first
+      // active — NOT the sequencing origin), insert per-stop deviation vias
+      // and the driver's live GPS on the current leg, then split each stop's
+      // inbound sections into RENDER (whole chain merged, client renderStart)
+      // and METRICS (GPS->stop only on the live-GPS leg — client metricsStart;
+      // whole chain otherwise).
+      // OWNER DIRECTIVE (Oct 27 2026): the current leg runs
+      // lastFinished/home → [vias] → live GPS → first stop — NEVER
+      // firstStop → GPS → firstStop. polylineOrigin comes from the client
+      // (lastFinished → home → null); the old `origin` fallback was the
+      // LOCKED NEXT STOP (the leg's own destination) → doubling. Anchoring
+      // ladder now: polylineOrigin → live-GPS via (via insertion suppressed)
+      // → first-stop degenerate anchor (same-address handler synthesizes a
+      // 2-point, 0 km leg — never a loop).
+      let _polyOrigin = (polylineOrigin && Number.isFinite(Number(polylineOrigin.lat)) && Number.isFinite(Number(polylineOrigin.lng)))
+        ? { lat: Number(polylineOrigin.lat), lon: Number(polylineOrigin.lng) }
+        : null;
+      let _suppressLiveVia = false;
+      const _liveViaValid = viaPoint && Number.isFinite(Number(viaPoint.lat)) && Number.isFinite(Number(viaPoint.lng));
+      // REMOVED (owner directive Nov 16 2026): the old "origin ≈ first stop →
+      // re-anchor the leg at the live GPS via" guard. When the finished pickup
+      // and the next stop sit within 150m (a store pickup next to its first
+      // delivery), that guard silently replaced the real origin (the last
+      // finished stop) with the driver's live position, so the leg started
+      // wherever the driver happened to be instead of the stop just finished.
+      // Origin is strictly the last finished stop now; the client sends it.
+      // OWNER DIRECTIVE (Oct 27 2026): the driver's LIVE GPS is NEVER a
+      // polyline origin — anchoring there drew a parking-lot->stop stub and
+      // deleted the home->stop leg when the home failed to resolve. A missing
+      // anchor now falls to the degenerate first-stop anchor (no inbound leg
+      // is drawn at all) while the client builder's DB fallback ensures home
+      // resolves in the first place.
+      // OWNER REPORT (Nov 16 2026): the current leg looped from the isNext stop
+      // through the deviation points and the live GPS back to the SAME stop. Both
+      // of the old safety anchors below could do that - the degenerate "anchor at
+      // the first stop" and the "fall back to the sequencing origin" (which is the
+      // locked next stop). Both are gone: with no valid finished stop and no home
+      // the current leg simply has no inbound geometry, which is correct, because
+      // an origin equal to the destination can only draw a closed loop.
+      if (!_polyOrigin) {
+        console.warn('[rxServerRouteOptimizer] no polyline origin (no finished stop, no home) — the current leg gets no inbound geometry (owner rule Nov 16)');
+        _suppressLiveVia = true;
+      }
+      const _liveVia = viaPoint && Number.isFinite(Number(viaPoint.lat)) && Number.isFinite(Number(viaPoint.lng))
+        ? { lat: Number(viaPoint.lat), lon: Number(viaPoint.lng) } : null;
+      const _decodeChain = (encList) => {
+        let all = [];
+        for (const e of encList) {
+          const c = decodeGooglePolyline(e);
+          if (!c.length) continue;
+          all = all.length ? [...all, ...c.slice(1)] : c;
+        }
+        return all;
+      };
+      let gi = 0;
+      while (gi < eligibleStops.length) {
+        const mode = legModeFor(eligibleStops[gi]);
+        let gj = gi;
+        while (gj < eligibleStops.length && legModeFor(eligibleStops[gj]) === mode) gj++;
+        // OWNER RULE (Nov 24 2026, client parity): a PENDING stop is never a polyline
+        // ORIGIN. It gets no leg of its own, so it must not anchor the next stop's
+        // leg either. Walk back to the last non-pending eligible stop.
+        let _anchorIdx = gi - 1;
+        while (_anchorIdx >= 0 && String((eligibleStops[_anchorIdx] as any)?.status || '').toLowerCase() === 'pending') _anchorIdx -= 1;
+        const anchor = gi === 0
+          ? _polyOrigin
+          : (_anchorIdx >= 0 ? { lat: eligibleStops[_anchorIdx].lat, lon: eligibleStops[_anchorIdx].lng } : null);
+        // No anchor on the first group = no inbound leg. Start the point list at
+        // the stop itself and do not bend it through vias (a via with no origin
+        // to leave from is exactly the doubling the owner reported).
+        const pts = anchor ? [{ lat: anchor.lat, lon: anchor.lon }] : [];
+        const stopIdxs = [];
+        const viaCounts = [];
+        let liveOnFirst = false;
+        eligibleStops.slice(gi, gj).forEach((st, li) => {
+          // CLIENT PARITY (owner directive Nov 16 2026): which leg may bend is
+          // decided by the SHARED rule, not here. Only the leg being driven now
+          // (group 0, stop 0) contributes deviation points; the origin is a
+          // finished stop whose points are never used, and no later stop adds
+          // any. The old 3x / +5km detour budget is gone - the driven path is
+          // drawn exactly as recorded.
+          let dev = sharedDeviationViasForLeg({
+            groupIndex: gi,
+            localIndex: li,
+            deviations: st.deviationWaypoints,
+            suppress: gi === 0 && !anchor,
+          });
+          dev.forEach((v) => pts.push({ lat: Number(v.lat), lon: Number(v.lng) }));
+          viaCounts.push(dev.length);
+          // Shared 50m rule: no GPS via when the driver is already on the stop.
+          if (li === 0 && gi === 0 && !_suppressLiveVia && sharedShouldInsertLiveVia(_liveVia, st)) {
+            pts.push({ lat: _liveVia.lat, lon: _liveVia.lon });
+            liveOnFirst = true;
+          }
+          stopIdxs.push(pts.length);
+          pts.push({ lat: st.lat, lon: st.lng });
+        });
+        if (pts.length >= 2) {
+          // PROVIDER PARITY (owner report Nov 19 2026: "the server side polyline generator
+          // totally failed... but when I change back to the client side all works fine").
+          // The client draws and times every leg with GOOGLE DIRECTIONS
+          // (routePolylineGenerator -> clientRouteGoogle -> getGoogleDirectionsPolyline).
+          // The server had been preferring HERE Router v8, a different provider with a
+          // different decoder, so whenever HERE refused the request the server silently drew
+          // crow-flies while the client was fine. Google Directions is now FIRST, exactly like
+          // the client; HERE Router is only the emergency fallback when Google is unavailable.
+          const tryGoogle = async () => {
+            if (!googleKey) return null;
+            try {
+              const res = await getMultiStopRouteSectionsGoogle(pts, mode, googleKey);
+              googleCalls++;
+              return res;
+            } catch (gErr) {
+              console.warn('[rxServerRouteOptimizer] Google polyline path failed:', gErr?.message || gErr);
+              return null;
+            }
+          };
+          const tryHereRouter = async () => {
+            try {
+              const res = await getMultiStopRouteSections(pts, polylineHereKey || apiKey, mode);
+              hereCalls++;
+              return res;
+            } catch (hErr) {
+              console.warn('[rxServerRouteOptimizer] HERE Router polyline path failed:', hErr?.message || hErr);
+              return null;
+            }
+          };
+          // Settings decide the provider; the other one is only a rescue.
+          const preferGoogle = polylineProvider ? polylineProvider === 'google' : true;
+          let r = preferGoogle ? await tryGoogle() : await tryHereRouter();
+          if (!r || (r.usedFallbackPolyline && (r.sections || []).every((sec) => !sec.encoded_polyline))) {
+            r = preferGoogle ? await tryHereRouter() : await tryGoogle();
+          }
+          if (r) usedFallbackPolyline = usedFallbackPolyline || !!r.usedFallbackPolyline;
+          // Both providers refused: leave the legs empty rather than crash the whole run.
+          const secs = (r?.sections || []);
+          eligibleStops.slice(gi, gj).forEach((st, li) => {
+            const stopIdx = stopIdxs[li];
+            const viaCount = viaCounts[li] || 0;
+            const liveOnLeg = liveOnFirst && li === 0;
+            // renderStart=0 with the live GPS on the leg (include the driven
+            // origin->GPS pre-leg, client renderStart=0); else the chain from
+            // its first via section.
+            const renderStart = liveOnLeg ? 0 : Math.max(0, stopIdx - 1 - viaCount);
+            const metricsStart = liveOnLeg ? Math.max(1, stopIdx - 1) : Math.max(0, stopIdx - 1 - viaCount);
+            const renderSecs = secs.slice(renderStart, stopIdx).filter(Boolean);
+            const metricSecs = secs.slice(metricsStart, stopIdx).filter(Boolean);
+            let merged = _decodeChain(renderSecs.map((x) => x.encoded_polyline).filter(Boolean));
+            let stubbed = false;
+            let metricDuration = metricSecs.reduce((sum, x) => sum + (Number(x.estimated_duration_minutes) || 0), 0);
+            let metricDistance = metricSecs.reduce((sum, x) => sum + (Number(x.estimated_distance_km) || 0), 0);
+            let encoded = merged.length > 1 ? encodeGooglePolyline(merged) : (renderSecs[renderSecs.length - 1]?.encoded_polyline || null);
+
+            // DUPLICATE-COORDINATE LEG (owner report Oct 26 2026: two stops at
+            // the same location reordered in the adjust panel — the now-SECOND
+            // stop kept the long polyline from when it was the FIRST stop at
+            // that address). Client parity (routePolylineGenerator sameAnchorLeg,
+            // Oct 15 2026): a stop whose inbound anchor sits at (nearly) the
+            // same point gets a synthesized degenerate leg — 2-point polyline,
+            // 2-minute travel, ~0 km — so the write NEVER omits the field and
+            // the stale previous-route leg can't survive the re-optimization.
+            const _anchorPt = pts[stopIdx - 1] || null;
+            const _stopPt = { lat: Number(st.lat), lon: Number(st.lng) };
+            // OWNER REPORT (Nov 24 2026, client parity): a provider ZERO-LENGTH
+            // section (fewer than 2 distinct points) is not a leg. It is nulled HERE,
+            // before the straight-line recovery below, so the leg is rebuilt from the
+            // real anchor instead of being stored as a stub or left as a stale leg.
+            if (typeof encoded === 'string' && encoded.length > 0) {
+              try {
+                const _chkPts = decodeGooglePolyline(encoded);
+                const _distinct = new Set((_chkPts || []).map((pt: any) => `${Number(pt?.[0]).toFixed(5)},${Number(pt?.[1]).toFixed(5)}`)).size;
+                if (_distinct < 2) encoded = null;
+              } catch { /* keep as-is */ }
+            }
+            // OWNER FIX (Oct 27 2026): never collapse the CURRENT LEG (live-GPS
+            // leg) to a 2-point stub when the driver has arrived — the full
+            // lastFinished/home -> driven path -> GPS -> stop chain must stay.
+            if (_anchorPt && !liveOnLeg) {
+              const _km = codecCrowFliesKm(_anchorPt.lat, _anchorPt.lon, _stopPt.lat, _stopPt.lon);
+              // OWNER RULE (Nov 20 2026): at a CLUSTERED location the FIRST stop in
+              // the order owns the arriving polyline, every other stop there draws
+              // NOTHING, and the last one there is the origin of the next leg. The
+              // old 2-point stub is gone: the field is written as null (present and
+              // empty, so a stale leg still cannot survive) and the generators skip
+              // their straight-line recovery for it.
+              if (Number.isFinite(_km) && _km < 0.05) {
+                encoded = null;
+                metricDuration = 0;
+                metricDistance = Number(_km.toFixed(3));
+                stubbed = true;
+              } else if (encoded == null) {
+                // MISSING-SECTION FALLBACK (client Oct 23 2026 parity): a
+                // partial provider response must leave every stop with a
+                // painted leg — straight line from the inbound anchor. The
+                // next healthy optimization replaces it with the road shape.
+                encoded = encodeGooglePolyline([[Number(_anchorPt.lat), Number(_anchorPt.lon)], [_stopPt.lat, _stopPt.lon]]);
+                if (metricDuration <= 0) metricDuration = Math.max(1, Math.ceil((_km / 40) * 60));
+                if (metricDistance <= 0 && Number.isFinite(_km)) metricDistance = Number(_km.toFixed(3));
+              }
+            }
+
+            // ETA leg minutes: the render chain (origin -> driven path -> live
+            // GPS -> stop, or origin -> vias -> stop) is what the client's
+            // generator writes into the stop's segment, so it is also what the
+            // client ETA ladder reads. Same number here = same ETA ladder.
+            const _renderSum = renderSecs.reduce((sum, x) => sum + (Number(x?.estimated_duration_minutes) || 0), 0);
+            const _stubbed = stubbed || false;
+            const etaLegMinutes = _stubbed
+              ? metricDuration
+              : (_renderSum > 0 ? _renderSum : metricDuration);
+
+            // PARITY GUARD (owner rule Nov 17 2026: client and server must run
+            // the identical process). A leg whose decode does not end at its own
+            // stop is unusable however it was produced, so store the straight
+            // two-point leg instead of a payload the map cannot place. The client
+            // renderer carries the same check as a backstop.
+            let _safeEncoded = encoded;
+            try {
+              const _chk = _safeEncoded ? decodeGooglePolyline(_safeEncoded) : [];
+              const _end = _chk[_chk.length - 1];
+              const _nearStop = _end && Math.abs(_end[0] - Number(st.lat)) < 0.02 && Math.abs(_end[1] - Number(st.lng)) < 0.02;
+              if (!_nearStop) {
+                const _prevPt = pts[stopIdx - 1] || _anchorPt;
+                _safeEncoded = _prevPt && Number.isFinite(Number(_prevPt.lat))
+                  ? encodeGooglePolyline([[Number(_prevPt.lat), Number(_prevPt.lon)], [Number(st.lat), Number(st.lng)]])
+                  : null;
+              }
+            } catch { /* keep the computed leg */ }
+
+            sectionByStopId.set(st.id, {
+              encoded_polyline: _safeEncoded,
+              eta_leg_minutes: etaLegMinutes > 0 ? Math.ceil(etaLegMinutes) : null,
+              estimated_duration_minutes: metricDuration > 0 ? Math.ceil(metricDuration) : null,
+              estimated_distance_km: metricDistance > 0 ? Number(metricDistance.toFixed(3)) : null,
+              transport_mode: mode,
+            });
+          });
+        }
+        gi = gj;
+      }
+    }
+
+    // ── 4a1. PICKUP WINDOW RESCUE, LAST WORD ─────────────────────────────────
+    // Runs again after every ordering pass (not only inside resolveSequence), so
+    // no later pass can bury a pickup behind stops whose floors are later than
+    // its window start. Slot 0 stays pinned.
+    try {
+      orderedStops = rescueLatePickupsServer(orderedStops, currentMinutes);
+    } catch (rescueErr: any) {
+      console.warn(`[rxServerRouteOptimizer] final pickup rescue skipped: ${rescueErr?.message || rescueErr}`);
+    }
+
+    // ── 4a2. FLOOR CHRONOLOGY GUARD (owner report Nov 30 2026) ───────────────
+    // "Stops with time windows later in the day are forcing stops with start times
+    // before now after them: a stop picked up at 10:30 lands behind a stop with a
+    // 1:30 start." A start time is a FLOOR, so an earlier floor can never sit
+    // behind a later one. Runs after every ordering pass, keeps slot 0 pinned, and
+    // only fires when an inversion of more than 15 minutes actually exists, so a
+    // correct order is never touched.
+    try {
+      const _floorOf = (st: any) => {
+        const m = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart);
+        return Number.isFinite(m) ? (m as number) : null;
+      };
+      const _inverted = orderedStops.some((a: any, i: number) => {
+        const fa = _floorOf(a);
+        if (!Number.isFinite(fa)) return false;
+        return orderedStops.slice(i + 1).some((b: any) => {
+          const fb = _floorOf(b);
+          return Number.isFinite(fb) && (fb as number) < (fa as number) - 15;
+        });
+      });
+      if (_inverted) {
+        const _pinId = explicitNextDeliveryId && !clearNextDeliveryLock ? String(explicitNextDeliveryId) : null;
+        const _head = _pinId && String(orderedStops[0]?.id) === _pinId ? [orderedStops[0]] : [];
+        const _rest = _head.length ? orderedStops.slice(1) : orderedStops.slice();
+        let _carry: number | null = null;
+        const _keyed = _rest.map((st: any, i: number) => {
+          const f = _floorOf(st);
+          const k = Number.isFinite(f) ? (f as number) : (_carry != null ? _carry : 99999);
+          if (Number.isFinite(f)) _carry = f as number;
+          return { st, k, i };
+        });
+        _keyed.sort((a, b) => a.k - b.k || a.i - b.i);
+        orderedStops = [..._head, ..._keyed.map((x) => x.st)];
+        console.warn('[rxServerRouteOptimizer] floor chronology guard: re-sorted by start floor (an earlier floor was sitting behind a later one)');
+      }
+    } catch (chronErr: any) {
+      console.warn(`[rxServerRouteOptimizer] floor chronology guard skipped: ${chronErr?.message || chronErr}`);
+    }
+
+    // ── 4a3. RE-ASSERT THE PICKUP RULES AFTER THE FLOOR GUARD (owner report
+    // Dec 1 2026): "there's a few pending stops for the Hamptons pickup that are
+    // before the pickup". The 4a2 floor guard sorts the whole route by window
+    // start floor and knows nothing about pickups, so a pending Hamptons stop
+    // floored at 12:00 (s5B) and one at 13:30 (Xaw) jumped AHEAD of the Hamptons
+    // pickup floored at 13:45 - positions 2 and 6 with the pickup at 8. That is
+    // the backtracking order the owner sees on the server engine. The two shared
+    // pickup constraints run again here, after every reordering pass, so nothing
+    // can leave a pending stop in front of the pickup that hands it the meds.
+    try {
+      orderedStops = sharedEnforcePickupBeforePending(orderedStops, {});
+      orderedStops = sharedEnforceIspBeforeIsd(orderedStops, {});
+      orderedStops = sharedEnforceInHandBeforePickup(orderedStops, {
+        idOf: (st: any) => st?.id,
+        patientOf: (st: any) => st?.patientId,
+        puidOf: (st: any) => st?.puid,
+        statusOf: (st: any) => st?.status,
+        isPickupOf: (st: any) => !!st?.isPickup,
+        pickupKeyOf: (st: any) => st?.stopId,
+        startOf: (st: any) => st?.deliveryTimeStart,
+      });
+      console.warn('[rxServerRouteOptimizer] pickup constraints re-asserted after the floor chronology guard');
+    } catch (reAssertErr: any) {
+      console.warn(`[rxServerRouteOptimizer] pickup re-assert skipped: ${reAssertErr?.message || reAssertErr}`);
+    }
+
+    // ── 4b. HARD RE-ASSERT THE PINNED NEXT STOP ──────────────────────────────
+    // OWNER REPORT (Nov 30 2026): "the optimizer is trying to put the pending
+    // stops all ahead of the rest, totally ignoring the isNextDelivery stop I am
+    // currently at" — Claudette came back as #11 at 16:34 with the Callingwood
+    // pending stops holding slots 2-8. The pinned stop is stitched first at step
+    // 1, but the post-passes (pickup-before-pending, pickup-window order,
+    // in-hand-before-pickup, ISP/ISD) can shuffle it back out of slot 0. Re-assert
+    // it last, together with its own pickup when that pickup is on the route, so
+    // the stop the driver has started is always first.
+    if (explicitNextDeliveryId && !clearNextDeliveryLock) {
+      const _pinIdx = orderedStops.findIndex((st: any) => String(st?.id) === String(explicitNextDeliveryId));
+      if (_pinIdx > 0) {
+        const _pinned = orderedStops[_pinIdx];
+        const _pinPuid = String((_pinned as any)?.puid || '');
+        const _pinPickupIdx = _pinPuid
+          ? orderedStops.findIndex((st: any, i: number) => i !== _pinIdx && (st?.isPickup === true || !st?.patientId) && String(st?.puid || '') === _pinPuid)
+          : -1;
+        const _pinPickup = _pinPickupIdx >= 0 ? orderedStops[_pinPickupIdx] : null;
+        orderedStops = orderedStops.filter((st: any, i: number) => i !== _pinIdx && i !== _pinPickupIdx);
+        orderedStops = _pinPickup ? [_pinPickup, _pinned, ...orderedStops] : [_pinned, ...orderedStops];
+        console.warn(`[rxServerRouteOptimizer] pinned next stop re-asserted at slot ${_pinPickup ? 2 : 1} (a post-pass had moved it to #${_pinIdx + 1})`);
+      }
+    }
+
+    // ── 4c. CYCLING BLOCK, FINAL WORD (owner report Nov 30 2026) ─────────────
+    // "One pickup and two stops are marked cycling and optimized in the right
+    // order, but then the cycling END marker is placed at the end of the remaining
+    // pending stops." The rescue and floor-chronology passes added today run AFTER
+    // the cycling block pass and can pull non-cycling pending stops (floored at
+    // their pickup +5) ahead of the end marker. Re-assert the loop LAST so it is
+    // always [start marker] cycling stops [end marker], with every driving stop
+    // after the end marker.
+    try {
+      const _cycIds = orderedStops.map((st: any) => String(st?.id)).join(',');
+      orderedStops = sharedEnforceCyclingBlock(orderedStops, {
+        idOf: (st: any) => st?.id,
+        notesOf: (st: any) => st?.deliveryNotes,
+        isMarkerOf: (st: any) => st?.isCyclingMarker === true,
+        transportModeOf: (st: any) => st?.transportMode,
+        statusOf: (st: any) => st?.status,
+      });
+      if (_cycIds !== orderedStops.map((st: any) => String(st?.id)).join(',')) {
+        console.warn('[rxServerRouteOptimizer] cycling block re-asserted after the rescue/chronology passes');
+      }
+    } catch (cycErr: any) {
+      console.warn(`[rxServerRouteOptimizer] final cycling block restore skipped: ${cycErr?.message || cycErr}`);
+    }
+
+    // ── 5. ETA chain — SHARED LADDER (routeRules.buildEtaChain) ─────────────
+    // OWNER REPORT (Nov 16 2026): back-to-back re-optimizations of the same
+    // route from the same stop produced completely different ETAs for every
+    // stop when the engine changed. Cause: this file had its own ladder
+    // (sections -> same-address -> stored estimate -> crow-flies at 35 km/h)
+    // while the client had another (segment -> fresh leg + winter pad ->
+    // stored -> flat 5). Both now call ONE implementation, so the two engines
+    // cannot drift: travel (fresh section -> same-address 2 -> fresh leg with
+    // winter pad -> crow-flies at the mode speed -> 5), the same window floor
+    // fields, the same pickup floor before the route starts, and the same
+    // dwell. A stored estimated_duration_minutes is never used again.
+    const _etaStops = orderedStops.map((stop, _idx) => ({
+      id: String(stop.id),
+      // OWNER RULE (Nov 24 2026, client parity): a PENDING stop is floored by its
+      // pickup's ETA, never by its own window start. Its pickup precedes it in this
+      // same chain, so the ladder arrives there naturally; its own window floor
+      // would pull the ETA back before the pickup.
+      windowFloorMinutes: String((stop as any).status || '').toLowerCase() === 'pending'
+        ? null
+        : sharedWindowFloorMinutesOf({
+          windowStart: stop.windowStart,
+          deliveryTimeStart: stop.deliveryTimeStart,
+          timeWindowStart: stop.timeWindowStart,
+        }),
+      // PICKUP ETA RULE (owner rule Nov 27 2026): a pickup with NOTHING before it
+      // is pinned to its delivery start window; a pickup WITH stops ahead keeps
+      // the optimizer's real ETA within one hour before the window and only
+      // falls back to the window start beyond that.
+      pickupFloorMinutes: (!routeInProgress && stop.isPickup) ? parseTimeToMinutes(stop.deliveryTimeStart) : null,
+      pickupFloorGraceMinutes: (!routeInProgress && stop.isPickup && _idx > 0) ? 60 : 0,
+      dwellMinutes: sharedDwellMinutes({ extraTime: stop.extraTime, isPickup: !!stop.isPickup }),
+    }));
+
+    const stageEtaMap = new Map();
+    const _etaRows = sharedBuildEtaChain({
+      stops: _etaStops,
+      startMinutes: currentMinutes,
+      travelMinutesAt: (i, stopCfg) => {
+        const stop = orderedStops[i];
+        const prev = i > 0 ? orderedStops[i - 1] : null;
+        const seg = sectionByStopId.get(stop.id) || null;
+        const from = prev || origin || null;
+        // LIVE ARRIVAL ANCHOR (owner report Nov 30 2026): with nothing finished, the
+        // first stop's drawn section runs HOME -> stop, which made a pickup the
+        // driver is parked beside read 10:49. Its ETA travel is live GPS -> stop.
+        // Geometry is untouched; only the first stop's TRAVEL MINUTES change.
+        if (i === 0 && liveArrivalOrigin && Number.isFinite(Number(liveArrivalOrigin.lat)) && Number.isFinite(Number(liveArrivalOrigin.lng))) {
+          const _kmLive = codecCrowFliesKm(Number(liveArrivalOrigin.lat), Number(liveArrivalOrigin.lng), Number(stop.lat), Number(stop.lng));
+          if (Number.isFinite(_kmLive)) {
+            return sharedLegTravelMinutesFrom({
+              freshMinutes: null,
+              freshLegSeconds: null,
+              nearPreviousStop: _kmLive < 0.05,
+              mode: String(stop.transportMode || 'driving'),
+              winterPadFactor: winterPadFactor,
+              crowFliesKmValue: _kmLive,
+            });
+          }
+        }
+        const km = from && stop
+          ? codecCrowFliesKm(Number(from.lat), Number(from.lon ?? from.lng), Number(stop.lat), Number(stop.lng))
+          : null;
+        return sharedLegTravelMinutesFrom({
+          freshMinutes: seg?.eta_leg_minutes ?? seg?.estimated_duration_minutes ?? null,
+          freshLegSeconds: stop.estimatedDurationSeconds ?? null,
+          nearPreviousStop: !!prev && !!sharedIsSameAddress(
+            { lat: Number(prev.lat), lng: Number(prev.lon ?? prev.lng) },
+            { lat: Number(stop.lat), lng: Number(stop.lng) },
+          ),
+          mode: String(stop.transportMode || 'driving'),
+          // OWNER RULE (Dec 1 2026): winter padding belongs to the CURRENT leg
+          // only — every later stop inherits the shift through the ladder.
+          winterPadFactor: null,
+          crowFliesKmValue: Number.isFinite(km) ? km : null,
+        });
+      },
+    });
+    _etaRows.forEach((row) => { if (row?.id) stageEtaMap.set(row.id, row.eta); });
+
+    // ── 6. stop_order + isNextDelivery + writeBatch ─────────────────────────
+    // OWNER RULE (Nov 30 2026): a pickup and a return/retry sitting at the SAME
+    // location always order the PICKUP first. HERE sometimes puts the co-located
+    // new stop ahead of its own pickup, which also moved isNextDelivery onto it.
+    {
+      const _isPickupRow = (st: any) => Boolean(st?.isPickup) && !st?.isInterStore;
+      for (let i = 0; i < orderedStops.length; i++) {
+        const st: any = orderedStops[i];
+        if (_isPickupRow(st)) continue;
+        const lat = Number(st?.lat); const lng = Number(st?.lng);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+        let pIdx = -1;
+        for (let j = i + 1; j < orderedStops.length; j++) {
+          const c: any = orderedStops[j];
+          if (!_isPickupRow(c)) continue;
+          if (Math.abs(Number(c.lat) - lat) < 1e-5 && Math.abs(Number(c.lng) - lng) < 1e-5) { pIdx = j; break; }
+        }
+        if (pIdx > i) {
+          const [p] = orderedStops.splice(pIdx, 1);
+          orderedStops.splice(i, 0, p);
+        }
+      }
+    }
+
+    const originalOrderIds = routeStops
+      .slice().sort((a, b) => (Number(a.currentStopOrder) || 99999) - (Number(b.currentStopOrder) || 99999))
+      .map((s) => String(s.id));
+    const optimizedOrderIds = orderedStops.map((s) => String(s.id));
+    const routeOrderChanged = preserveExistingOrder
+      ? false
+      : originalOrderIds.length !== optimizedOrderIds.length ||
+        originalOrderIds.some((id, index) => id !== optimizedOrderIds[index]);
+
+    const firstNonInterStoreActive = orderedStops.find((s) => !s.isInterStore) || null;
+    // OWNER REPORT (Oct 30 2026, CLIENT PARITY): "many times today I've had to set
+    // a stop as the next delivery again ... my isNextDelivery flag is gone." A
+    // mid-route run with NO flag present resolved nextStopId to null, and the
+    // writeBatch then stamped isNextDelivery:false on EVERY stop — the route ended
+    // up with no next stop at all, and every later run reinforced it. Rule 3 is now
+    // the same real fallback the client engine uses: promote the first ACCEPTED
+    // active stop (non-pending preferred, inter-store last) so a route always keeps
+    // exactly one next stop. An existing explicit flag still wins untouched.
+    const _midRouteFallback = (() => {
+      const nonInterStore = orderedStops.filter((st) => !st.isInterStore);
+      const pool = nonInterStore.length > 0 ? nonInterStore : orderedStops;
+      const accepted = pool.find((st) => String(st.status || '').toLowerCase() !== 'pending');
+      return accepted?.id || pool[0]?.id || null;
+    })();
+    // OWNER RULE (Nov 30 2026): creating a Retry/Return must NOT reset the
+    // driver's current next stop. When no explicit lock is supplied, keep the
+    // stop that already carries isNextDelivery.
+    const _existingNext = (orderedStops as any[]).find((st) =>
+      st?.isNextDelivery === true || st?.currentIsNextDelivery === true) || null;
+    const nextStopId = (explicitNextDeliveryId && !clearNextDeliveryLock ? explicitNextDeliveryId : null)
+      || (!clearNextDeliveryLock && _existingNext ? _existingNext.id : null)
+      || (clearNextDeliveryLock
+        ? (firstNonInterStoreActive?.id || orderedStops[0]?.id || null)
+        : (!routeInProgress ? (firstNonInterStoreActive?.id || orderedStops[0]?.id || null) : _midRouteFallback));
+
+    // SHARED RULE (Nov 24 2026): co-located ids come from routeRules.coLocatedStopIds
+    // so the server and the client generator can never disagree about which stop
+    // of a cluster owns the arriving line.
+    const sameCoordsAdjacentIds = coLocatedStopIds(orderedStops.map((st: any) => ({ id: st.id, lat: st.lat, lon: st.lng, address: st.address || st.patient_address || null })));
+
+    const writeBatch = [];
+    for (let i = 0; i < orderedStops.length; i++) {
+      const stop = orderedStops[i];
+      const newOrder = preserveExistingOrder ? (Number(stop.currentStopOrder) || (startOrder + i + 1)) : (startOrder + i + 1);
+      const seg = sectionByStopId.get(stop.id) || null;
+      const isNextStop = stop.id === nextStopId;
+      // Cycling markers stay polyline-eligible even while pending (client
+      // engine rule — markers are full route stops, never 'unaccepted').
+      const isPending = stop.status === 'pending' && !stop.isCyclingMarker;
+      const isPickupStop = stop.isPickup && !stop.isInterStore;
+      // Co-located with the stop immediately before it in the route (multi-suite
+      // building / duplicate address): shares that stop's line, draws none of its own.
+      const isCoLocated = sameCoordsAdjacentIds.has(stop.id);
+      const correctedStatus = isPickupStop && stop.status === 'in_transit' ? 'en_route' : undefined;
+      const statusToWrite = correctedStatus || (stop.status === 'in_transit' ? 'in_transit' : undefined);
+      const logicalDurationMinutes = typeof seg?.estimated_duration_minutes === 'number' ? seg.estimated_duration_minutes : null;
+      const logicalDistanceKm = typeof seg?.estimated_distance_km === 'number' ? seg.estimated_distance_km : null;
+
+      const updateData = {
+        stop_order: newOrder,
+        delivery_time_eta: stageEtaMap.get(stop.id) || null,
+        ...(isNextStop ? { isNextDelivery: true } : { isNextDelivery: false }),
+        transport_mode: legModeFor(stop) === 'bicycle' ? 'cycling' : (legModeFor(stop) === 'pedestrian' ? 'pedestrian' : 'driving'),
+        ...(statusToWrite ? { status: statusToWrite } : {}),
+        travel_dist: isPending ? null : (logicalDistanceKm != null ? logicalDistanceKm : null),
+        ...(!isPending && logicalDurationMinutes != null ? { estimated_duration_minutes: logicalDurationMinutes } : {}),
+        ...(!isPending && logicalDurationMinutes == null && sameCoordsAdjacentIds.has(stop.id)
+          ? { estimated_duration_minutes: SHARED_SAME_ADDRESS_MINUTES, estimated_distance_km: 0 } : {}),
+        ...(!isPending && logicalDistanceKm != null ? { estimated_distance_km: logicalDistanceKm } : {}),
+        // OWNER REQUEST (Nov 18 2026): co-located stops share ONE line into the
+        // location (SHARED RULE routeRules.isCoLocatedStop / sameCoordsAdjacentIds
+        // here). Only the FIRST stop of a cluster carries a polyline; a later stop
+        // at the same point is CLEARED instead of keeping a degenerate stub, so two
+        // markers at one door no longer draw two lines. The CURRENT leg keeps its
+        // geometry (client parity: the first stop of a chain is never cleared).
+        ...(!isPending && !isCoLocated && seg?.encoded_polyline ? { encoded_polyline: seg.encoded_polyline, polyline_from_order: newOrder } : {}),
+        ...(isPending ? { encoded_polyline: null, polyline_from_order: null, estimated_distance_km: null, estimated_duration_minutes: null } : {}),
+        ...(isCoLocated && !isNextStop ? { encoded_polyline: null, polyline_from_order: null, estimated_distance_km: null, estimated_duration_minutes: null } : {}),
+        // OWNER REPORT (Nov 24 2026, client parity): a leg STAMPED with a different
+        // stop_order was generated from a predecessor that is no longer this stop's
+        // predecessor (the cycling end marker held an order-11 leg while sitting at
+        // order 6, anchored at a pending stop). With no fresh usable segment the
+        // stored geometry is cleared rather than drawn from the wrong origin. The
+        // current leg is never cleared.
+        ...(!isNextStop && (stop as any).polyline_from_order != null
+          && Number((stop as any).polyline_from_order) !== Number(newOrder)
+          && !seg?.encoded_polyline
+          ? { encoded_polyline: null, polyline_from_order: null, estimated_distance_km: null, estimated_duration_minutes: null } : {}),
+      };
+      // OWNER DIRECTIVE (Oct 27 2026 evening): clear deviation_waypoints on
+      // every ACTIVE non-next stop at polyline generation/commit time —
+      // parity with the client engine's pre-generation clear. The next
+      // stop keeps its waypoints (live driven path of the current leg).
+      // PARITY + ADDRESS-EDIT PROTECTION (owner report Nov 19 2026):
+      //  • an in_transit / en_route stop IS the current target by definition, so
+      //    it keeps its vias exactly like the client engine's Nov 16 rule — the
+      //    old `!isNextStop` test alone wiped the stop the driver was driving to
+      //    whenever its next flag was momentarily unset;
+      //  • a caller can also name stops that must keep their vias outright
+      //    (correcting a patient's address on the active stop), passed as
+      //    options.preserveDeviationStopIds.
+      const _preserveVias: string[] = Array.isArray((options as any)?.preserveDeviationStopIds)
+        ? ((options as any).preserveDeviationStopIds as any[]).map(String)
+        : [];
+      const _inHandStop = ['in_transit', 'en_route'].includes(String(stop.status || ''));
+      if (!isNextStop && !_inHandStop && !_preserveVias.includes(String(stop.id)) && !stop.isCyclingMarker
+        && ['pending', 'in_transit', 'en_route'].includes(String(stop.status || ''))
+        && Array.isArray(stop.deviationWaypoints) && stop.deviationWaypoints.length > 0) {
+        updateData.deviation_waypoints = [];
+      }
+      writeBatch.push({ id: stop.id, data: updateData });
+    }
+
+    // ── API-usage badge parity (owner report Oct 24 2026) ──────────────────
+    // With serverSideOptimization armed, drag-reorders and manual reopts run
+    // HERE/Google ON THE SERVER — the admin Google API usage badge showed ZERO
+    // hits while polylines were in fact regenerating, making a working flow
+    // look dead. Log the server-side calls to GoogleAPILog (same shape the
+    // client generator logs) so the badge reflects server work. Best-effort:
+    // never blocks the response.
+    try {
+      if (googleCalls > 0) {
+        await base44.entities.GoogleAPILog.create({
+          timestamp: new Date().toISOString(),
+          api_type: 'Directions',
+          purpose: `Server-side route optimization (Google Directions) — ${orderedStops.length} stop(s)`,
+          function_name: 'rxServerRouteOptimizer',
+          user_id: driverId || null,
+          user_name: driverName || null,
+          metadata: { provider: 'GOOGLE', source: 'server_optimizer', call_count: googleCalls },
+        });
+      }
+      if (hereCalls > 0) {
+        await base44.entities.GoogleAPILog.create({
+          timestamp: new Date().toISOString(),
+          api_type: 'Route Optimization (HERE)',
+          purpose: `Server-side route optimization — findsequence2/router — ${orderedStops.length} stop(s)`,
+          function_name: 'rxServerRouteOptimizer',
+          user_id: driverId || null,
+          user_name: driverName || null,
+          metadata: { provider: 'HERE', source: 'server_optimizer', call_count: hereCalls },
+        });
+      }
+      // Sequencing failure is never silent again: without this the only symptom
+      // was "HERE shows zero calls" while Google showed the whole route (owner
+      // report Nov 12 2026).
+      if (seqFailure) {
+        await base44.entities.GoogleAPILog.create({
+          timestamp: new Date().toISOString(),
+          api_type: 'Route Optimization (HERE)',
+          purpose: `findsequence2 FAILED — ${String(seqFailure).slice(0, 300)}`,
+          function_name: 'rxServerRouteOptimizer',
+          user_id: driverId || null,
+          user_name: driverName || null,
+          metadata: { provider: 'HERE', source: 'server_optimizer', failed: true, call_count: 0, key_source: apiKey === Deno.env.get('HERE_API_KEY') ? 'env' : 'feature_slot' },
+        });
+      }
+    } catch (_) { /* badge logging must never break the optimization */ }
+
+    return Response.json({
+      success: true,
+      supported: true,
+      driver_id: driverId,
+      driver_name: driverName,
+      delivery_date: deliveryDate,
+      orderedDeliveryIds: optimizedOrderIds,
+      optimizedCount: orderedStops.length,
+      routeChanged: routeOrderChanged,
+      usedFallbackOrdering,
+      usedFallbackPolyline,
+      writeBatch,
+      here_calls: hereCalls,
+      google_calls: googleCalls,
+      mixed_mode: mixedMode,
+      elapsed_ms: Date.now() - startedAt,
+    });
+  } catch (error) {
+    console.error('[rxServerRouteOptimizer] fatal:', error?.message || String(error));
+    return Response.json({ success: true, supported: false, reason: `server_error: ${error?.message || 'unknown'}` });
+  }
+});

@@ -1,0 +1,416 @@
+{
+  "name": "Delivery",
+  "type": "object",
+  "properties": {
+    "time_window_inferred": {
+      "type": "boolean",
+      "description": "True when delivery_time_start was inherited from a pickup slot rather than set by a patient window or dispatcher. Accept re-anchors these to now+5 so a batch accepted together shares one start time."
+    },
+    "company_id": {
+      "type": "string",
+      "description": "Reference to the Company this delivery belongs to"
+    },
+    "delivery_id": {
+      "type": "string",
+      "description": "Custom delivery identifier (DID-XXXXX format)"
+    },
+    "patient_id": {
+      "type": "string",
+      "description": "Reference to the patient ID (empty string for store pickups)"
+    },
+    "driver_id": {
+      "type": "string",
+      "description": "System ID of the driver assigned to this delivery"
+    },
+    "driver_name": {
+      "type": "string",
+      "description": "Full name of the assigned driver"
+    },
+    "created_by_app_user_id": {
+      "type": "string",
+      "description": "The AppUser ID of the user who created this delivery"
+    },
+    "delivery_date": {
+      "type": "string",
+      "format": "date",
+      "description": "Scheduled delivery date"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "in_transit",
+        "en_route",
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "default": "pending",
+      "description": "Current delivery status"
+    },
+    "tracking_number": {
+      "type": "string",
+      "description": "Tracking number (TR#)"
+    },
+    "stop_order": {
+      "type": "number",
+      "description": "Sequential stop order number for the route"
+    },
+    "stop_id": {
+      "type": "string",
+      "description": "Stop ID (SID) - used for import matching"
+    },
+    "puid": {
+      "type": "string",
+      "description": "Pickup ID (PUID) - links deliveries to their originating pickup"
+    },
+    "first_delivery": {
+      "type": "boolean",
+      "default": false,
+      "description": "True if this is the first delivery for the associated patient"
+    },
+    "isNextDelivery": {
+      "type": "boolean",
+      "default": false,
+      "description": "True if this is the next delivery to be completed for the driver"
+    },
+    "ampm_deliveries": {
+      "type": "string",
+      "enum": [
+        "AM",
+        "PM"
+      ],
+      "description": "AM or PM designation based on pickup store's delivery_time_start"
+    },
+    "delivery_time_start": {
+      "type": "string",
+      "description": "Scheduled start of delivery time window (HH:mm)"
+    },
+    "delivery_time_end": {
+      "type": "string",
+      "description": "Scheduled end of delivery time window (HH:mm)"
+    },
+    "delivery_time_eta": {
+      "type": "string",
+      "description": "Estimated time of arrival for incomplete deliveries (HH:mm)"
+    },
+    "estimated_distance_km": {
+      "type": "number",
+      "description": "Estimated distance for the delivery leg that ends at this stop"
+    },
+    "estimated_duration_minutes": {
+      "type": "number",
+      "description": "Estimated duration for the delivery leg that ends at this stop"
+    },
+    "first_leg_origin_lat": {
+      "type": "number",
+      "description": "Latitude of the logical origin used when the first-leg polyline was last calculated"
+    },
+    "first_leg_origin_lng": {
+      "type": "number",
+      "description": "Longitude of the logical origin used when the first-leg polyline was last calculated"
+    },
+    "arrival_time": {
+      "type": "string",
+      "description": "Local device time when driver arrived at delivery/pickup location (YYYY-MM-DDTHH:MM:SS)"
+    },
+    "actual_delivery_time": {
+      "type": "string",
+      "description": "Actual delivery completion timestamp in local time (YYYY-MM-DDTHH:MM:SS)"
+    },
+    "prescription_number": {
+      "type": "string",
+      "description": "Prescription number (RX#)"
+    },
+    "delivery_notes": {
+      "type": "string",
+      "description": "Driver notes from this specific delivery"
+    },
+    "route_commit_at": {
+      "type": "string",
+      "description": "Timestamp of the single route-commit broadcast (silent bulk commit finished; receivers fetch the finished route once)"
+    },
+    "route_commit_count": {
+      "type": "number",
+      "description": "Number of records included in the silent route commit that this marker completes"
+    },
+    "delivery_instructions": {
+      "type": "string",
+      "description": "Special delivery instructions from patient record"
+    },
+    "store_id": {
+      "type": "string",
+      "description": "ID of the store associated with this delivery"
+    },
+    "extra_time": {
+      "type": "number",
+      "description": "Extra minutes to be added to ETAs",
+      "default": 5
+    },
+    "travel_dist": {
+      "type": "number",
+      "description": "Distance traveled to this stop from the previous stop (in kilometers)"
+    },
+    "paid_km_override": {
+      "type": "number",
+      "description": "Admin override for paid kilometers"
+    },
+    "cod_refunded_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Set when the COD was marked Refunded in the Square Balances Set tender popup. The amount to collect and the collected payments (amount + Type) are cleared; the delivery keeps a Refunded badge in Collected today and is excluded from the uncollected/pending lists"
+    },
+    "cod_refunded_amount": {
+      "type": "number",
+      "description": "The COD amount that was refunded (kept for display after the amount to collect is cleared)"
+    },
+    "cod_total_amount_required": {
+      "type": "number",
+      "description": "Total COD amount required to be collected for this delivery"
+    },
+    "cod_card_spend_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timestamp when a CASH-collected COD's tender was corrected to Debit/Credit on the Square Balances page — the card payment is NEW money the true-up did not bake in, so the delivery gets its fee/loan/folder/settled credit even when completed before trued_up_at"
+    },
+    "cod_confirmed_collected": {
+      "type": "boolean",
+      "description": "True once a matching COMPLETED Square order confirmed the COD was collected at the register (stamped when the SquareTransaction/SquareCatalogItems rows are purged)"
+    },
+    "cod_confirmed_collected_at": {
+      "type": "string",
+      "description": "ISO timestamp when COD collection was confirmed via Square POS"
+    },
+    "cod_unarchived_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timestamp when an Archived COD was Unarchived back to outstanding cash status; the Square page keeps unarchived CODs visible (NOT COLLECTED + catalog lists) past the normal 90-day window"
+    },
+    "cod_returned_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timestamp when a FAILED delivery with a COD was RETURNED (goods back to the store) — AUDIT ONLY (owner spec Oct 8 2026): the item KEEPS showing on Square Balances and keeps its deduction until an actual Square refund is detected or manually marked on the Failed badge"
+    },
+    "cod_retried_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timestamp when a FAILED delivery with a COD was RETRIED (a new retry delivery now carries the COD) — prevents duplicate deduction of the amount off the Square card balance"
+    },
+    "cod_retry_delivery_id": {
+      "type": "string",
+      "description": "The retry delivery's id (set together with cod_retried_at)"
+    },
+    "cod_retried_amount": {
+      "type": "number",
+      "description": "The COD amount the FAILED original was carrying when it was retried. Owner rule Nov 27 2026: the retry delivery takes the amount to collect, so the failed delivery's cod_total_amount_required is CLEARED to 0 and the original amount is kept here for audit"
+    },
+    "cod_scan_at": {
+      "title": "COD wide-scan timestamp",
+      "type": "string",
+      "format": "date-time",
+      "description": "Last wide collected-scan that found NO matching Square order for this delivery; sync skips re-scanning it for 14 days"
+    },
+    "cp_envelopes": {
+      "type": "number",
+      "default": 0,
+      "description": "Care Pro's envelope count for this delivery (recalled from patient default, editable per delivery)"
+    },
+    "cod_payments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "Cash",
+              "Debit",
+              "Credit",
+              "Cheque",
+              "Other"
+            ]
+          },
+          "amount": {
+            "type": "number"
+          },
+          "fee_c": {
+            "type": "number",
+            "description": "Square card fee in cents for this payment (combined-swipe proportional share, Square Balances tender conversion)"
+          },
+          "loan_c": {
+            "type": "number",
+            "description": "Loan repayment withheld in cents (combined-swipe proportional share)"
+          },
+          "folder_c": {
+            "type": "number",
+            "description": "Folder (2%) withheld in cents (combined-swipe proportional share)"
+          },
+          "settled_c": {
+            "type": "number",
+            "description": "Net amount credited to the card in cents (amount - fee - loan - folder)"
+          },
+          "swipe_total_c": {
+            "type": "number",
+            "description": "Total of the combined swipe in cents this payment belongs to"
+          },
+          "card_brand": {
+            "type": "string",
+            "description": "Real Square card brand of the swipe (INTERAC, VISA, MASTERCARD, ...) — auto-tender verification"
+          },
+          "entry_method": {
+            "type": "string",
+            "description": "Square entry method of the swipe (SWIPE, CHIP, TAP, KEYED) — KEYED credit carries the higher fee"
+          }
+        },
+        "required": [
+          "type",
+          "amount"
+        ]
+      },
+      "description": "Array of collected COD payments with type and amount; card payments converted on Square Balances also carry per-payment fee/loan/folder/settled cents"
+    },
+    "signature_needed": {
+      "type": "boolean",
+      "default": false,
+      "description": "Signature required for this delivery"
+    },
+    "signature_image_url": {
+      "type": "string",
+      "description": "URL to the captured customer signature image"
+    },
+    "proof_photo_urls": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Array of URLs to proof-of-delivery photos"
+    },
+    "barcode_values": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Array of barcode values scanned and associated with this delivery"
+    },
+    "receipt_barcode_values": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Array of receipt barcode values scanned for this delivery"
+    },
+    "fridge_item": {
+      "type": "boolean",
+      "default": false,
+      "description": "Item requires refrigeration"
+    },
+    "oversized": {
+      "type": "boolean",
+      "default": false,
+      "description": "Oversized package"
+    },
+    "after_hours_pickup": {
+      "type": "boolean",
+      "default": false,
+      "description": "After hours pickup from store"
+    },
+    "no_charge": {
+      "type": "boolean",
+      "default": false,
+      "description": "No charge delivery (free of charge)"
+    },
+    "encoded_polyline": {
+      "type": "string",
+      "description": "HERE API encoded polyline for this stop's planned route segment"
+    },
+    "deviation_waypoints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "lat": {
+            "type": "number",
+            "description": "Latitude of the recorded route-deviation point (driver's live GPS when deviation was detected on this leg)"
+          },
+          "lng": {
+            "type": "number",
+            "description": "Longitude of the recorded route-deviation point"
+          },
+          "timestamp": {
+            "type": "string",
+            "description": "ISO timestamp when the deviation was detected (ordering within the leg)"
+          }
+        },
+        "required": [
+          "lat",
+          "lng"
+        ]
+      },
+      "description": "Route-deviation via points for this stop's leg (max 3, chronological). Written by the current-leg deviation regen so later polyline regenerations (manual re-optimization, admin regenerate on completed routes) keep the leg snapped to the path actually driven instead of reverting to the theoretical route. Transferred to the newly-next stop when a re-optimization changes stop order mid-leg."
+    },
+    "transport_mode": {
+      "type": "string",
+      "enum": [
+        "driving",
+        "cycling",
+        "pedestrian"
+      ],
+      "description": "Transport mode used for this stop's route segment"
+    },
+    "PolylineUpdated": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether this driver/date delivery polyline set has already been refreshed"
+    },
+    "is_cycling_marker": {
+      "type": "boolean",
+      "default": false,
+      "description": "Visual-only marker placed at driver's location when a cycling loop starts or ends."
+    },
+    "cycling_latitude": {
+      "type": "number",
+      "description": "Latitude of the cycling start/end marker pin"
+    },
+    "cycling_longitude": {
+      "type": "number",
+      "description": "Longitude of the cycling start/end marker pin"
+    },
+    "_interstore_source_id": {
+      "type": "string",
+      "description": "InterStoreLocation ID of the source (pickup) location for ISP stops"
+    },
+    "_interstore_source_name": {
+      "type": "string",
+      "description": "Display name of the ISP source store"
+    },
+    "_interstore_dest_id": {
+      "type": "string",
+      "description": "InterStoreLocation ID of the destination location for ISP stops"
+    },
+    "_interstore_dest_name": {
+      "type": "string",
+      "description": "Display name of the ISP destination store"
+    },
+    "polyline_from_order": {
+      "type": "number",
+      "description": "Stop_order the leg polyline was generated under — written atomically with encoded_polyline. A mismatch vs the record's current stop_order (manual reorder without leg regen) forces full route polyline regeneration."
+    },
+    "polyline_saved_at": {
+      "type": "string",
+      "description": "ISO timestamp of the last time breadcrumb polyline was saved to this delivery \u2014 used to force a full WebSocket broadcast"
+    },
+    "driver_acknowledged": {
+      "type": "boolean",
+      "default": false,
+      "description": "Whether the driver has acknowledged this delivery assignment via a push notification action button"
+    },
+    "driver_acknowledged_at": {
+      "type": "string",
+      "description": "ISO timestamp when the driver acknowledged this delivery assignment"
+    }
+  },
+  "required": [
+    "delivery_date"
+  ],
+  "rls": {}
+}
