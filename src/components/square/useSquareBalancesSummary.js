@@ -2035,7 +2035,7 @@ export function matchPayoutChargedCods(outstandingItems, payoutCents) {
 // Everything else (pre-existing, never touched since true-up) stays neutral
 // — "none of these should be added or deducted until I click a badge."
 // marksMap: { [deliveryId]: { notTapped: boolean, touchedAt: iso } }.
-export function computePendingCodDeduction(outstandingItems, marksMap, excludeIds, truedUpAt) {
+export function computePendingCodDeduction(outstandingItems, marksMap, excludeIds, truedUpAt, countedKeys) {
   let deductCents = 0; let count = 0;
   const tu = truedUpAt ? new Date(truedUpAt).getTime() : null;
   // Delivery-date cutoff the true-up compute used (mirrors isCounted in
@@ -2059,7 +2059,20 @@ export function computePendingCodDeduction(outstandingItems, marksMap, excludeId
     // double-count, and the card moves by exactly that COD on the click.
     const clickedT = mark?.touchedAt ? new Date(mark.touchedAt).getTime() : null;
     const clickedNow = clickedT != null && Number.isFinite(clickedT) && (tu == null || clickedT >= tu);
+    // MONEY IDENTITY (owner report Dec 2 2026: the Londonderry true-up to
+    // $100.88 kept reading $29.03, exactly $71.85 short, even though the saved
+    // snapshot already listed that delivery's id). A device whose LOCAL mirror
+    // holds a second copy of an already-counted COD under a DIFFERENT id could
+    // never be excluded by id, so it deducted as if it were brand new. The
+    // true-up therefore also snapshots each counted COD's money identity
+    // (store + patient + cents): any item matching one of those was already
+    // baked into the trued-up balance and is neutral, whatever its id.
+    const moneyKey = it?.store_id && it?.patient_id && cents > 0
+      ? `${it.store_id}|${it.patient_id}|${cents}`
+      : null;
+    const countedByMoney = !!(moneyKey && countedKeys && countedKeys.has(moneyKey));
     if (id && excludeIds && excludeIds.has(id) && !clickedNow) continue;
+    if (countedByMoney && !clickedNow) continue;
     const createdT = it?.created_date ? new Date(it.created_date).getTime() : null;
     const isNewSinceTrueUp = tu != null && createdT != null && createdT >= tu;
     // AMOUNT ENTERED SINCE TRUE-UP (owner report Oct 9 2026, the $29.26
@@ -2414,6 +2427,36 @@ export async function healDeliveryMirror() {
   try {
     const rows = await base44.entities.Delivery.list('-updated_date', 500, 0).catch(() => []);
     if (rows?.length) await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, rows);
+    // PURGE PHANTOMS (owner report Dec 2 2026, the $29.03 Londonderry
+    // true-up): bulkSave only adds or overwrites, so a terminal delivery row
+    // that exists ONLY in this device's mirror survived every heal and kept
+    // deducting its COD from the card as if it were new. Delete local
+    // deliveries the server no longer has when they are terminal, are not
+    // waiting on a queued mutation, and have not been touched in the last 10
+    // minutes (so an offline completion still in flight is never dropped).
+    try {
+      const serverIds = new Set((rows || []).map((r) => String(r?.id || '')).filter(Boolean));
+      if (serverIds.size) {
+        const [local, queued] = await Promise.all([
+          offlineDB.getAll(offlineDB.STORES.DELIVERIES).catch(() => []),
+          offlineDB.getPendingMutations().catch(() => []),
+        ]);
+        const busy = new Set();
+        for (const m of queued || []) {
+          [m?.payload?.id, m?.recordId, m?.entityId, m?.payload?.delivery_id, m?.id]
+            .forEach((v) => { if (v) busy.add(String(v)); });
+        }
+        const cutoff = Date.now() - 10 * 60000;
+        for (const d of local || []) {
+          const id = String(d?.id || '');
+          if (!id || serverIds.has(id) || busy.has(id)) continue;
+          if (!['completed', 'failed', 'cancelled'].includes(String(d?.status || ''))) continue;
+          const upd = d?.updated_date ? new Date(d.updated_date).getTime() : 0;
+          if (!Number.isFinite(upd) || upd >= cutoff) continue;
+          await offlineDB.deleteRecord(offlineDB.STORES.DELIVERIES, id).catch(() => {});
+        }
+      }
+    } catch { /* purge is best-effort */ }
     idbReadCaches.deliveries = { at: 0, rows: null };
   } catch { /* non-critical */ }
 }

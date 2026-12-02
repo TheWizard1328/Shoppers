@@ -2782,6 +2782,11 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // the trued-up starting balance isn't re-deducted. Only CODs created or
   // collected AFTER the true-up (absent from the snapshot) keep deducting.
   const countedIdsSet = useMemo(() => new Set((config?.trued_up_counted_ids || []).map(String)), [config?.trued_up_counted_ids]);
+  // Money identities counted at the last true-up (store|patient|cents). See the
+  // Londonderry $29.03 report in computePendingCodDeduction: a device-local
+  // duplicate of a counted COD can carry a different id, so the id snapshot
+  // alone cannot keep it out of the deduction.
+  const countedKeysSet = useMemo(() => new Set((config?.trued_up_counted_keys || []).map(String)), [config?.trued_up_counted_keys]);
 
   // Per-location math from the sale records
   const perLocationBase = useMemo(() => {
@@ -2836,7 +2841,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       // owner explicitly clicks its badge since that True-Up; a brand-new
       // (post-True-Up) COD deducts by default and STAYS deducted after
       // collection. See computePendingCodDeduction.
-      const { deductCents: pendingDeductCents, count: pendingDeductCount } = computePendingCodDeduction(estimateItems, manualSpendMarks || {}, countedIdsSet, config?.trued_up_at || null);
+      const { deductCents: pendingDeductCents, count: pendingDeductCount } = computePendingCodDeduction(estimateItems, manualSpendMarks || {}, countedIdsSet, config?.trued_up_at || null, countedKeysSet);
       // DISPLAY figure (owner report Oct 31 2026: balances correct, but "CODs
       // charged to card" read −$444 against lists that only show the current
       // window). The card estimate above keeps the FULL balance scope; this
@@ -2905,7 +2910,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         lastSaleAt: dc.lastAt || null
       };
     });
-  }, [config, deliveryCredits, payoutByLoc, payouts, codOutstandingByLoc, localOutstanding, weeklyCodAvgByLoc, manualSpendMarks, countedIdsSet]);
+  }, [config, deliveryCredits, payoutByLoc, payouts, codOutstandingByLoc, localOutstanding, weeklyCodAvgByLoc, manualSpendMarks, countedIdsSet, countedKeysSet]);
 
   // OWNER REQUEST (Nov 22 2026): swipes that are live on Square but have no
   // delivery yet (Square's own pending rows + manually logged ones). Read-only probe.
@@ -3440,10 +3445,15 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
     // AFTER this true-up — which are NOT in this snapshot — keep affecting the
     // running estimate. A fresh true-up re-baselines the snapshot.
     const countedIds = new Set();
+    const countedKeys = new Set();
+    const addCountedKey = (it) => {
+      const cents = Math.round(Number(it?.amount || 0) * 100);
+      if (it?.store_id && it?.patient_id && cents > 0) countedKeys.add(`${it.store_id}|${it.patient_id}|${cents}`);
+    };
     const outstandingNow = localOutstanding || codOutstandingByLoc || {};
     for (const loc of Object.values(outstandingNow)) {
-      (loc?.items || []).forEach((it) => {if (it?.delivery_id) countedIds.add(String(it.delivery_id));});
-      (loc?.deductItems || []).forEach((it) => {if (it?.delivery_id) countedIds.add(String(it.delivery_id));});
+      (loc?.items || []).forEach((it) => {if (it?.delivery_id) countedIds.add(String(it.delivery_id));addCountedKey(it);});
+      (loc?.deductItems || []).forEach((it) => {if (it?.delivery_id) countedIds.add(String(it.delivery_id));addCountedKey(it);});
     }
     for (const rows of Object.values(codCollectedTodayByLoc || {})) {
       (rows || []).forEach((r) => {if (r?.delivery_id) countedIds.add(String(r.delivery_id));});
@@ -3453,7 +3463,11 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       locations,
       folder_start: Number.isFinite(folderVal) ? folderVal : baseFolderStart,
       trued_up_at: new Date().toISOString(),
-      trued_up_counted_ids: Array.from(countedIds)
+      trued_up_counted_ids: Array.from(countedIds),
+      // Money identities counted at this true-up (store|patient|cents) — the
+      // id snapshot alone cannot exclude a duplicate row that exists only in
+      // one device's local mirror.
+      trued_up_counted_keys: Array.from(countedKeys)
     };
     const targetRecordId = fresh.recordId || configRecordId;
     setIsSaving(true);
