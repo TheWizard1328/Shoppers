@@ -278,7 +278,11 @@ Deno.serve(async (req) => {
         continue; // momentary weak signal is never an error row
       }
 
-      const isRate = msg.includes('429') || /rate limit/i.test(msg);
+      // A bare "429" is not a rate limit: a TurnAutoZoom line reading
+      // 'sharpM=429' matched the old includes('429') test. Require real
+      // rate-limit wording, or 429 next to a status/limit word.
+      const isRate = /rate[\s_-]?limit/i.test(msg)
+        || (/\b429\b/.test(msg) && /status|limit|rate|throttl|too many/i.test(msg));
       const isErr = level === 'error'
         || (level !== 'error' && /^Error/.test(msg))
         || msg.includes('[Base44 SDK Error]')
@@ -296,7 +300,10 @@ Deno.serve(async (req) => {
       cur.lastAt = Math.max(cur.lastAt, t);
       sigMap.set(key, cur);
 
-      if (isErr && REAL_FAULT_PATTERNS.some((re) => re.test(msg))) {
+      // OWNER RULE: a stale-chunk dynamic-import failure right after a deploy is
+      // noise, not a significant fault. It is still counted as an error above.
+      const staleChunk = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(msg);
+      if (isErr && !staleChunk && REAL_FAULT_PATTERNS.some((re) => re.test(msg))) {
         realFaults.push({ device: dev, user: r?.user_name || '', prefix, at: t });
       }
     }
