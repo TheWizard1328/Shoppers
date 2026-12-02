@@ -859,7 +859,18 @@ export default function DeliveryFormView({
       el.scrollTop = 0;
       // Desktop/tablet layouts scroll a nested column instead of the card body, so reset
       // every scroller inside the form, not just the outer one.
-      el.querySelectorAll('.overflow-y-auto, .overflow-auto').forEach((child) => { child.scrollTop = 0; });
+      // OWNER REPORT (Dec 2 2026): "if the user clicks on a staged or pending card that
+      // is below the viewing area of the side panel the panel always re-renders and
+      // scrolls back to the top". Clicking a card changes editingStagedId, which changes
+      // formOpenKey, so this reset fired on every selection and also zeroed the
+      // always-visible pending/staged list. Worse, the programmatic scrollTop = 0 fires
+      // the list's own onScroll handler, which then saved 0 as the position to restore,
+      // so its restore could not recover. Any scroller marked data-preserve-scroll is the
+      // list itself and is left alone; only the form body is reset.
+      el.querySelectorAll('.overflow-y-auto, .overflow-auto').forEach((child) => {
+        if (child.dataset && child.dataset.preserveScroll) return;
+        child.scrollTop = 0;
+      });
     } catch (_) {}
   }, []);
   const formOpenKey = `${delivery?.id || 'new'}|${editingStagedId || ''}|${openMode || ''}|${isPickupMode ? 'pu' : ''}|${isInterStoreMode ? 'is' : ''}|${isCyclingMarkerMode ? 'cy' : ''}|${formData?.patient_id || ''}`;

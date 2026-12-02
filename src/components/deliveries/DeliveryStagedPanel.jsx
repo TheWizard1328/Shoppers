@@ -189,7 +189,7 @@ export function DeliveryStagedPanelMobile({
               </h3>
               <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close staged deliveries panel"><X className="w-4 h-4" /></Button>
             </div>
-            <div className="flex-1 overflow-y-auto p-3">
+            <div className="flex-1 overflow-y-auto p-3" data-preserve-scroll="1">
               <DeliveryFormStaged
               sortedStagedDeliveries={sortedStagedDeliveries}
               pendingSourceDeliveries={pendingSourceDeliveries}
