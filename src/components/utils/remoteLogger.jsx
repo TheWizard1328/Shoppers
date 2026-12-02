@@ -97,7 +97,7 @@ const REMOTE_LOG_CAPTURE_BLACKLIST = [
 // On iOS the PWA loses location the instant it leaves the foreground, so a lost
 // lock, a fix timeout and a breadcrumb gap are the platform working as designed,
 // not a fault. These rows are dropped for the named PWA drivers only; everyone
-// else (Cherokee, Robert, Anna) runs the Android APK where a lost lock is real.
+// else (Robert, Sharuk) runs the Android APK where a lost lock is real.
 const IOS_PWA_QUIET_USERS = ['aaron', 'matthew', 'mathew'];
 const IOS_PWA_QUIET_GPS_RX = /GPS_LOST|no GPS lock|Breadcrumb Gap|gap detected between breadcrumbs|GPS fix (?:failed|timeout)|Fresh GPS fix failed|fix timeouts?|Breadcrumb Watchdog|GPS_LOCK|LOC_LOST/i;
 

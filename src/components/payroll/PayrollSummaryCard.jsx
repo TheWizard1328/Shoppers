@@ -1323,7 +1323,32 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   }, 0);
   const grandTotalAppFee = isPeriodEndOfMonth ? Math.max(0, monthlyAppFeeBaseTotal - totalDriverAppFeesPaid) : 0;
   const grandTotalGross = driversWithDeliveries.reduce((sum, d) => sum + d.grossPay, 0);
-  const grandTotalNet = driversWithDeliveries.reduce((sum, d) => sum + ((d.grandTotal || 0) + (d.taxAmount || 0) - sumDeductionAmounts(driverEdits[d.driver.id]?.deductions || d.deductionsArray || []) + (Number(driverEdits[d.driver.id]?.bonusPay) || 0) + (isPeriodEndOfMonth ? (manualFeeFor(d.driver.id) ?? (driverEdits[d.driver.id]?.appFeeAmount || calculateAppFeeAmount(d.driver.id, driverEdits[d.driver.id]?.appFeePercent || 0))) : 0)), 0);
+
+  // OWNER REPORT (Dec 2 2026): the Confirm Your Payroll dialog printed grossPay,
+  // which leaves OUT the driver's bonus and app fee — Robert's Nov 16-30 total
+  // read $2009.06 instead of $2725.17, exactly Bonus + App Fees short. The money
+  // a driver is actually paid is the same per-driver figure grandTotalNet sums,
+  // so both now read from ONE helper and cannot drift apart again.
+  const driverPayExtras = (driverId) => {
+    const edits = driverEdits[driverId] || {};
+    const bonus = Number(edits.bonusPay) || 0;
+    const appFee = isPeriodEndOfMonth
+      ? (manualFeeFor(driverId) ?? (edits.appFeeAmount || calculateAppFeeAmount(driverId, edits.appFeePercent || 0)))
+      : 0;
+    return { bonus, appFee };
+  };
+  const driverNetAmount = (driverId) => {
+    const d = driversWithDeliveries.find((x) => x.driver.id === driverId);
+    if (!d) return 0;
+    const edits = driverEdits[driverId] || {};
+    const deductions = sumDeductionAmounts(edits.deductions || d.deductionsArray || []);
+    const { bonus, appFee } = driverPayExtras(driverId);
+    return (d.grandTotal || 0) + (d.taxAmount || 0) - deductions + bonus + appFee;
+  };
+  const myPayExtras = driverPayExtras(currentUser?.id);
+  const myNetPay = driverNetAmount(currentUser?.id);
+
+  const grandTotalNet = driversWithDeliveries.reduce((sum, d) => sum + driverNetAmount(d.driver.id), 0);
 
   const sumAllDriversAppFeePercent = useMemo(() => driversWithDeliveries.reduce((sum, d) => d.driver.id === currentUser?.id && isAppOwner(currentUser) ? sum : sum + (driverEdits[d.driver.id]?.appFeePercent || 0), 0), [driversWithDeliveries, driverEdits, currentUser]);
   const appOwnerAppFeePercent = useMemo(() => Math.max(0, 100 - sumAllDriversAppFeePercent - otherAppFeePercent), [sumAllDriversAppFeePercent, otherAppFeePercent]);
@@ -1733,7 +1758,15 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
             <DialogDescription className="text-label">
               You are confirming your payroll for <strong>{currentPeriod?.label}</strong>.
               <br /><br />
-              <strong>Total Gross Pay:</strong> {formatCurrency(payrollData.find((d) => d.driver.id === currentUser?.id)?.grossPay || 0)}
+              <strong>Amount to be paid:</strong> {formatCurrency(myNetPay)}
+              {(myPayExtras.bonus > 0 || myPayExtras.appFee > 0) &&
+                <>
+                  <br />
+                  <span className="text-xs">
+                    Includes bonus {formatCurrency(myPayExtras.bonus)} and app fees {formatCurrency(myPayExtras.appFee)}
+                  </span>
+                </>
+                }
               <br /><br />
               Please review your deliveries and pay above before confirming. Once confirmed, you will not be able to edit any stops for this pay period.
             </DialogDescription>

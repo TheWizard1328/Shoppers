@@ -16,7 +16,7 @@ import { purgeStaleServiceWorkerAndCaches } from "@/components/utils/ChunkErrorB
 // buttons only clear a localStorage key + sessionStorage — never the Cache
 // Storage / service worker actually holding the stale build — so the SAME
 // broken asset gets re-requested on every tap and the screen reappears
-// indefinitely (owner report: Cherokee repeatedly stuck all day). Reuse
+// indefinitely (owner report: a driver repeatedly stuck all day). Reuse
 // ChunkErrorBoundary's own signature list and the SAME one-shot reload flag
 // (shared with main.jsx's chunk-reload guard) so all three layers agree on
 // "have we already tried purging this session" and none of them loop.
