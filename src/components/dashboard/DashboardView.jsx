@@ -21,6 +21,7 @@ import { useHeyDoc } from "@/components/voice/useHeyDoc";
 import HeyDocOverlay from "@/components/voice/HeyDocOverlay";
 import LiveTempBadge from "@/components/dashboard/LiveTempBadge";
 import { TEMP_MONITORING_DISABLED } from '@/components/utils/tempFeatureFlag';
+import { ceilTo5Minutes } from '@/components/utils/driverDutyTime';
 import DashboardDialogs from "@/components/dashboard/DashboardDialogs";
 
 function DashboardView({
@@ -244,12 +245,20 @@ function DashboardView({
           // Cap at 24 hours
           total = Math.min(total, 1440);
         }
-        const hh = String(Math.floor(total / 60)).padStart(2, '0');
-        const mm = String(total % 60).padStart(2, '0');
+        // OWNER REPORT (Dec 1 2026): this frozen value OVERRIDES the live clock
+        // on the card, and it was showing the exact off-duty minute (8h32) while
+        // the stored DriverDailyActivity record - which rounds a closing boundary
+        // UP to the next 5 minutes - holds 8h35. A reload showed the right number
+        // because it read the record. Round the finalized total the same way so
+        // the card matches the record the moment the shift ends.
+        const finalTotal = ceilTo5Minutes(total);
+        const hh = String(Math.floor(finalTotal / 60)).padStart(2, '0');
+        const mm = String(finalTotal % 60).padStart(2, '0');
         setFinalizedDutyTime(`${hh}:${mm}`);
       } catch (_) {
-        const hh = String(Math.floor(baseMinutes / 60)).padStart(2, '0');
-        const mm = String(baseMinutes % 60).padStart(2, '0');
+        const fallback = ceilTo5Minutes(baseMinutes);
+        const hh = String(Math.floor(fallback / 60)).padStart(2, '0');
+        const mm = String(fallback % 60).padStart(2, '0');
         setFinalizedDutyTime(`${hh}:${mm}`);
       }
     })();

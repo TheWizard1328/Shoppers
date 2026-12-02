@@ -35,6 +35,27 @@ export const calcSegmentMinutes = (seg, nowMs = Date.now(), { liveOpenSegment = 
   return Math.max(0, Math.trunc((endMs - startMs) / 60000));
 };
 
+// ── END-OF-SHIFT ROUND-UP (owner report Dec 1 2026) ─────────────────────────
+// "at the end of the day when the driver finishes their last stop and it auto
+// marks them off duty the time on duty on the stats card goes exactly to the
+// minute they were toggled off duty instead of using the user activity values
+// which rounds it up to the next 5 minutes ... 8h32 shown but it should be
+// 8h35 ... when the app is restarted the next time it shows [8h35]."
+//
+// setDriverStatus rounds every segment BOUNDARY to a 5-minute mark (on_duty
+// floor, on_break/off_duty ceil), so the stored record's final minute is a
+// multiple of 5. The card, however, freezes its clock at the exact off-duty
+// instant (the pause/last-on-duty timestamp) because the close write has not
+// landed yet - so until a reload pulls the authoritative record it displays the
+// raw minute. Applying the same ceil to the FINALIZED total reproduces the
+// stored value exactly: every other boundary is already on a 5-minute mark, so
+// ceil(total) == the server's total.
+export const ceilTo5Minutes = (minutes) => {
+  const m = Number(minutes);
+  if (!Number.isFinite(m) || m <= 0) return 0;
+  return Math.ceil(m / 5) * 5;
+};
+
 export const totalOnDutyMinutes = (record, nowMs = Date.now(), opts = {}) => {
   if (!record?.activity_segments?.length) return 0;
   return record.activity_segments.reduce(

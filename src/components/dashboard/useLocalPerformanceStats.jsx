@@ -5,7 +5,7 @@ import { haversineKm } from '@/components/utils/geoUtils';
 import { commitDeliveryUpdatesSilently } from '@/components/utils/routeCommitMarker';
 import { calculateDeliveryPay } from '@/components/utils/payCalculator';
 import { parseAnyTimestamp } from '@/components/utils/albertaTime';
-import { totalOnDutyMinutes as sharedTotalOnDutyMinutes, hasOpenSegment, segmentsLookIncoherent } from '@/components/utils/driverDutyTime';
+import { totalOnDutyMinutes as sharedTotalOnDutyMinutes, hasOpenSegment, segmentsLookIncoherent, ceilTo5Minutes } from '@/components/utils/driverDutyTime';
 import { fetchDriverDailyActivityCached, invalidateDriverDailyActivityCache } from '@/components/utils/driverDailyActivityCache';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
 
@@ -142,10 +142,13 @@ export function useLocalPerformanceStats({
       if (!live?.record?.activity_segments?.length) return;
       try {
         const clockMs = live.isLive ? (Date.now() - (live.pausedMs || 0)) : (live.frozenAt || Date.now());
-        const minutes = Math.min(
+        const rawMinutes = Math.min(
           sharedTotalOnDutyMinutes(live.record, clockMs, { liveOpenSegment: live.isLive || !!live.frozenAt }),
           1440
         );
+        // Frozen clock (break / off duty) = the shift is final, so it carries the
+        // same 5-minute round-up the stored activity record has.
+        const minutes = live.roundUp5 ? ceilTo5Minutes(rawMinutes) : rawMinutes;
         const text = _fmtDutyMinutes(minutes);
         if (text === live.lastText) return;
         live.lastText = text;
@@ -589,7 +592,14 @@ export function useLocalPerformanceStats({
             const _liveLeg = isOnDutyNowFinal || !!_frozenAt;
             const segMinutes = sharedTotalOnDutyMinutes(dailyRec, _clockMs, { liveOpenSegment: _liveLeg });
 
-            const cappedMinutes = Math.min(segMinutes, 1440);
+            // OWNER REPORT (Dec 1 2026): once the shift is frozen (off duty at
+            // the end of the day, or on a break) the card must show the SAME
+            // number the stored DriverDailyActivity record holds, which rounds
+            // the closing boundary UP to the next 5 minutes. Robert saw 8h32
+            // for a shift that is 8h35. While the driver is still on duty the
+            // clock keeps its exact minute - only a finalized shift rounds.
+            const _finalMinutes = isOnDutyNowFinal ? segMinutes : ceilTo5Minutes(segMinutes);
+            const cappedMinutes = Math.min(_finalMinutes, 1440);
             // Snapshot for the 15 s live ticker: same record, same live/frozen
             // inputs, so a re-compute lands on exactly the same number.
             dutyLiveRef.current = {
@@ -597,6 +607,7 @@ export function useLocalPerformanceStats({
               isLive: isOnDutyNowFinal,
               pausedMs: _pausedMs,
               frozenAt: _frozenAt || null,
+              roundUp5: !isOnDutyNowFinal,
               lastText: formatMinutes(cappedMinutes),
             };
             setPerformanceStats(prev => prev ? { ...prev, totalTimeOnDuty: formatMinutes(cappedMinutes) } : null);
