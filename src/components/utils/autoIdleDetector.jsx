@@ -18,9 +18,14 @@ import setDriverStatusFn from '@/functions/setDriverStatus';
  *
  * The rules, exactly as the owner spec'd them:
  *
- *  1. PARKED = every fix within 150 m of the anchor AND speed under ~2 km/h.
- *     Parked for 30 min while on duty with ACTIVE stops  -> ask about a break.
- *     Parked for 30 min while on duty with NO active stops -> ask about off duty.
+ *  1. PARKED = every fix within the mode radius of the anchor AND speed under
+ *     the mode limit. The trigger time depends on WHERE the driver is standing
+ *     (owner spec Dec 2 2026, replacing the old flat 30 minutes):
+ *       - at a FINISHED stop marker (within 100 m)  -> 5 minutes
+ *       - at HOME (AppUser home coords, 250 m, 5 km/h jitter) -> 5 minutes
+ *       - anywhere else                             -> 10 minutes
+ *     Parked past the trigger while on duty with ACTIVE stops  -> ask about a break.
+ *     Parked past the trigger while on duty with NO active stops -> ask about off duty.
  *  2. Being parked AT one of the driver's own active (non-terminal) stops
  *     suppresses detection entirely. Cycling markers do NOT suppress, and
  *     sitting long at a FINISHED stop does NOT suppress.
@@ -28,12 +33,16 @@ import setDriverStatusFn from '@/functions/setDriverStatus';
  *     'No' on the break ask re-asks after 30 min if still parked.
  *  4. Movement inside the 5-minute window cancels the pending toggle and the
  *     detector goes back to waiting for movement.
- *  5. The toggle is BACKDATED to the 5-minute mark after the last stop's own
- *     finish time (seconds stripped, rounded UP; if it is already on a mark it
- *     stays put). Never backdated to now-35 — it is tied to the stop.
- *  6. actual_delivery_time is only rounded when the toggle happened after the
- *     LAST finished stop. With stops still remaining the stop times are
- *     untouched.
+ *  5. The toggle is BACKDATED by the SAME 5 or 10 minutes that triggered it: the
+ *     break/off-duty start is the moment the driver actually stopped moving (the
+ *     parked window's start), rounded DOWN to the 5-minute mark so the full
+ *     window is always credited, and never earlier than the last finished stop's
+ *     own stamp. It is no longer tied to the last stop's finish time, which used
+ *     to backdate by however long the driver sat there.
+ *  6. actual_delivery_time is only touched when the toggle happened after the
+ *     LAST finished stop, and it is stamped with that stop's OWN finish time
+ *     (rounded up) — never with the backdated break time. With stops still
+ *     remaining the stop times are untouched.
  *  7. Leaving the finished last stop while still on duty: immediately off duty
  *     plus an INFORMATIONAL push (no buttons). The off-duty time and that
  *     stop's actual_delivery_time become the same value: the stop's finish
@@ -47,7 +56,15 @@ import setDriverStatusFn from '@/functions/setDriverStatus';
 const TICK_MS = 60 * 1000;
 const PARK_RADIUS_M = 150;
 const STOP_RADIUS_M = 100;
-const PARK_TRIGGER_MS = 30 * 60 * 1000;
+// OWNER SPEC (Dec 2 2026): 30 min was too long. A finished stop marker or home
+// counts at 5 minutes, anywhere else at 10. Home gets a wider radius and a
+// looser speed limit because "relatively still" there means GPS jitter, not a
+// parked vehicle.
+const FINISHED_STOP_TRIGGER_MS = 5 * 60 * 1000;
+const HOME_TRIGGER_MS = 5 * 60 * 1000;
+const ELSE_TRIGGER_MS = 10 * 60 * 1000;
+const HOME_RADIUS_M = 250;
+const HOME_SLOW_KMH = 5;
 const ANSWER_WINDOW_MS = 5 * 60 * 1000;
 const REASK_MS = 30 * 60 * 1000;
 const SLOW_KMH = 2;
@@ -88,7 +105,8 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
   const stateRef = useRef({
     status: null,            // last known driver_status for this driver
     appUserRecordId: null,
-    window: null,            // { anchor:{lat,lng}, startedAt }
+    home: null,              // { latitude, longitude } from the AppUser record
+    window: null,            // { anchor:{lat,lng}, startedAt, radius }
     pending: null,           // { kind:'break'|'offduty'|'resume', mark, askedAt, deadline, anchor }
     applied: null,           // { kind:'break'|'offduty', at, anchor }
     reaskAt: 0,
@@ -131,6 +149,12 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
         if (mine) {
           stateRef.current.appUserRecordId = mine.id;
           stateRef.current.status = mine.driver_status || null;
+          if (hasCoords({ latitude: mine.home_latitude, longitude: mine.home_longitude })) {
+            stateRef.current.home = {
+              latitude: Number(mine.home_latitude),
+              longitude: Number(mine.home_longitude),
+            };
+          }
           log('boot: status =', mine.driver_status, 'record =', mine.id);
         }
       } catch (e) {
@@ -152,6 +176,9 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
       const rec = await offlineDB.getById(offlineDB.STORES.APP_USERS, s.appUserRecordId);
       if (rec?.driver_status) {
         s.status = rec.driver_status;
+      }
+      if (hasCoords({ latitude: rec?.home_latitude, longitude: rec?.home_longitude })) {
+        s.home = { latitude: Number(rec.home_latitude), longitude: Number(rec.home_longitude) };
       }
     } catch { /* keep last known */ }
     return s.status;
@@ -189,13 +216,13 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
       ]);
     } catch (e) {
       log('readTodayStops failed', e?.message);
-      return { active: [], lastFinished: null };
+      return { active: [], lastFinished: null, finishedList: [] };
     }
     const mine = (rows || []).filter((d) => d && d.driver_id === driverId);
     const active = mine.filter((d) => d && !TERMINAL.has(d.status));
     const finished = mine.filter((d) => d && TERMINAL.has(d.status) && d.actual_delivery_time);
     finished.sort((a, b) => String(a.actual_delivery_time).localeCompare(String(b.actual_delivery_time)));
-    return { active, lastFinished: finished[finished.length - 1] || null };
+    return { active, lastFinished: finished[finished.length - 1] || null, finishedList: finished };
   }, []);
 
   // ── writes ────────────────────────────────────────────────────────────────
@@ -310,12 +337,13 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
       const ok = await applyStatus(target, p.mark, answer === 'timeout' ? 'silence' : 'answered yes');
       // Only the off-duty case touches the deal: it happens after the last stop.
       if (ok && p.kind === 'offduty' && p.lastStop) {
-        await stampStopTime(p.lastStop, p.mark);
+        // The stop keeps its own finish time; only the duty status is backdated.
+        await stampStopTime(p.lastStop, p.lastStopMark || p.mark);
       }
       if (p.kind === 'offduty') {
         await push({
           title: 'RxDeliver',
-          body: `You were set off duty at ${hhmm(p.mark)} since you were parked with no stops left.`,
+          body: `You were set off duty at ${hhmm(p.mark)} — backdated to when you stopped moving with no stops left.`,
           tag: 'rxdeliver_auto_idle_applied',
         });
       }
@@ -401,7 +429,7 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
         return; // waiting on the answer
       }
 
-      const { active, lastFinished } = await readTodayStops(currentUser.id);
+      const { active, lastFinished, finishedList } = await readTodayStops(currentUser.id);
 
       // suppression: parked at one of our own ACTIVE stops (cycling stops excluded)
       let atActiveStop = false;
@@ -432,17 +460,34 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
         return;
       }
 
+      // ── WHERE is the driver standing? (owner spec Dec 2 2026) ──────────────
+      // home is judged from the AppUser record, a finished marker from the stop's
+      // own coordinates. Home is checked first so a home that also happens to be
+      // near a finished stop still counts as home.
+      const atHome = !!s.home && distTo(s.home, s.lastFix) <= HOME_RADIUS_M;
+      let atFinishedStop = false;
+      for (const d of finishedList || []) {
+        const pt = await resolveStopPoint(d);
+        if (pt && distTo(pt, s.lastFix) <= STOP_RADIUS_M) { atFinishedStop = true; break; }
+      }
+      const windowRadius = atHome ? HOME_RADIUS_M : PARK_RADIUS_M;
+      const slowLimit = atHome ? HOME_SLOW_KMH : SLOW_KMH;
+
       // parked-window bookkeeping
       if (!s.window) {
-        if (speed <= SLOW_KMH) {
-          s.window = { anchor: { latitude: pos.latitude, longitude: pos.longitude }, startedAt: t };
-          log('window opened, speed', speed.toFixed(1), 'km/h');
+        if (speed <= slowLimit) {
+          s.window = {
+            anchor: { latitude: pos.latitude, longitude: pos.longitude },
+            startedAt: t,
+            radius: windowRadius,
+          };
+          log('window opened, speed', speed.toFixed(1), 'km/h', atHome ? '(home)' : '');
           persist();
         }
         return;
       }
 
-      if (distTo(s.window.anchor, s.lastFix) > PARK_RADIUS_M) {
+      if (distTo(s.window.anchor, s.lastFix) > (s.window.radius || PARK_RADIUS_M)) {
         log('moved away from the park anchor — window reset');
         s.window = null;
         persist();
@@ -477,24 +522,41 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
         }
       }
 
-      if (parkedFor < PARK_TRIGGER_MS) return;
+      // 5 min at a finished marker or at home, 10 min anywhere else.
+      const triggerMs = atFinishedStop || atHome
+        ? (atFinishedStop ? FINISHED_STOP_TRIGGER_MS : HOME_TRIGGER_MS)
+        : ELSE_TRIGGER_MS;
+      if (parkedFor < triggerMs) return;
       if (t < (s.reaskAt || 0)) return;
 
-      const mark = lastFinished
+      // BACKDATE by the same 5 or 10 minutes that triggered it: the toggle starts
+      // when the driver actually stopped moving, floored to the 5-minute mark so
+      // the whole window is credited. setDriverStatus ceils break/off-duty
+      // boundaries, and a value already on a mark is left alone.
+      let mark = roundInstantToFiveMin(s.window.startedAt || t, 'floor');
+      // A stop's own time is NEVER rewritten with the backdated break time, and
+      // the break can never start before the last stop finished: clamp to the
+      // stop's own stamp (its finish time rounded up) when one exists.
+      const stopStamp = lastFinished
         ? (() => {
           const stopTime = parseAnyTimestamp(lastFinished.actual_delivery_time);
-          return roundInstantToFiveMin(stopTime ? stopTime.getTime() : t, 'ceil');
+          return stopTime ? roundInstantToFiveMin(stopTime.getTime(), 'ceil') : null;
         })()
-        : roundInstantToFiveMin(t, 'ceil');
+        : null;
+      if (stopStamp != null && mark < stopStamp) mark = stopStamp;
+      const minutes = Math.round(triggerMs / 60000);
+      const where = atHome ? 'at home' : (atFinishedStop ? 'at your finished stop' : 'in place');
+      log(`trigger: still ${minutes} min ${where} — backdating to`, hhmm(mark));
 
       if (active.length > 0) {
-        await askQuestion('break', mark, `Parked 30 min. Start your break at ${hhmm(mark)}?`, {
+        await askQuestion('break', mark, `Still ${minutes} min ${where}. Start your break at ${hhmm(mark)}?`, {
           anchor: s.window.anchor,
         });
       } else {
-        await askQuestion('offduty', mark, `Parked 30 min with no stops left. Go off duty at ${hhmm(mark)}?`, {
+        await askQuestion('offduty', mark, `Still ${minutes} min ${where} with no stops left. Go off duty at ${hhmm(mark)}?`, {
           anchor: s.window.anchor,
           lastStop: lastFinished || null,
+          lastStopMark: stopStamp,
         });
       }
     } catch (e) {
