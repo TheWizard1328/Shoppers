@@ -3756,9 +3756,14 @@ async function _handleFutureRoute({ optimizableDeliveries, storeMap, patientMap,
       continue;
     }
     if (seg.encodedPolyline != null) { w.data.encoded_polyline = seg.encodedPolyline; w.data.polyline_from_order = w.data.stop_order ?? null; }
-    // Never let a segment's own mode re-label a cycling marker: the start marker is driven to,
-    // the end marker cycled to (owner report Nov 16 2026).
-    if (seg.transportMode && !w.data.is_cycling_marker) w.data.transport_mode = seg.transportMode;
+    // OWNER REPORT (Dec 2 2026): "changing stops 9 and 10 to cycling mode ... seems like it
+    // works but then reverts back to driving mode". The leg's mode is a ROUTING decision, not
+    // the driver's stored choice: resolveMode() in routePolylineGenerator maps a cycling stop to
+    // 'pedestrian' while winter mode is on, and to 'driving' when the cycling loop is no longer
+    // pending. Writing that back re-labelled the stops the owner had explicitly set to cycling.
+    // RULE (matches the winter-mode rule): a stored transport_mode is NEVER rewritten by a
+    // polyline pass. Only a stop that has no stored mode at all may take the leg's mode.
+    if (seg.transportMode && !w.data.is_cycling_marker && !w.data.transport_mode) w.data.transport_mode = seg.transportMode;
     if (seg.estimatedDistanceKm != null) w.data.estimated_distance_km = seg.estimatedDistanceKm;
     if (seg.estimatedDurationMinutes != null) w.data.estimated_duration_minutes = seg.estimatedDurationMinutes;
   }

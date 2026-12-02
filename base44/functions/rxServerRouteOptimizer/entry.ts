@@ -1869,7 +1869,22 @@ Deno.serve(async (req) => {
         stop_order: newOrder,
         delivery_time_eta: stageEtaMap.get(stop.id) || null,
         ...(isNextStop ? { isNextDelivery: true } : { isNextDelivery: false }),
-        transport_mode: legModeFor(stop) === 'bicycle' ? 'cycling' : (legModeFor(stop) === 'pedestrian' ? 'pedestrian' : 'driving'),
+        // OWNER REPORT (Dec 2 2026): stops the owner set to cycling came back as driving (or
+        // pedestrian under winter mode) after every optimize. legModeFor() is the ROUTING mode —
+        // it substitutes pedestrian for bicycle in winter and car when the cycling loop is no
+        // longer pending — so persisting it destroyed the driver's stored choice. The stored
+        // mode is written instead, with the markers pinned exactly like the client engine
+        // (start marker driven to, end marker cycled to).
+        transport_mode: (() => {
+          const _raw = String(stop.transportMode || '').toLowerCase();
+          const _stored = ['driving', 'cycling', 'pedestrian'].includes(_raw) ? _raw : 'driving';
+          if (stop.isCyclingMarker) {
+            const _note = String(stop.deliveryNotes || '').toLowerCase();
+            if (_note.includes('start')) return 'driving';
+            if (_note.includes('end')) return 'cycling';
+          }
+          return _stored;
+        })(),
         ...(statusToWrite ? { status: statusToWrite } : {}),
         travel_dist: isPending ? null : (logicalDistanceKm != null ? logicalDistanceKm : null),
         ...(!isPending && logicalDurationMinutes != null ? { estimated_duration_minutes: logicalDurationMinutes } : {}),
