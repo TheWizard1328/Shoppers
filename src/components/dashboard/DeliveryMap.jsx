@@ -2107,7 +2107,25 @@ function DeliveryMap({
           } catch (_) { /* unhide is best-effort — never block the fit */ }
         }
 
-        if (opts.fly === true) {
+        // OWNER REPORT (Dec 2 2026): "sitting at a red light, the map zoomed and
+        // rotated to the next turn and there is a big jitter". The turn preview
+        // asks for a FLY on every GPS tick, and at a standstill the dot wobbles a
+        // few metres, so each tick started a fresh 0.85 s flyTo toward a slightly
+        // different centre/zoom. A flight is only worth it when the framing really
+        // changes (a new corner, or a zoom that is meaningfully off); a wobble
+        // inside ~0.08 zoom and ~12 px of centre takes the quiet tier-1 path.
+        let _flyNeeded = opts.fly === true;
+        if (_flyNeeded) {
+          try {
+            const _cPx = map.project(map.getCenter(), currentZoom);
+            const _tPx = map.project(adjusted, currentZoom);
+            const _movePx = Math.hypot(_tPx.x - _cPx.x, _tPx.y - _cPx.y);
+            const _sameZoom = Math.abs(currentZoom - targetZoomForBounds) <= 0.08;
+            const _mapNotFlying = !map._flyToFrame;
+            if (_sameZoom && _movePx <= 12 && !userOverZoomed && _mapNotFlying) _flyNeeded = false;
+          } catch (_) { /* fall back to flying */ }
+        }
+        if (_flyNeeded) {
           // ── FLY (owner request Dec 1 2026) ────────────────────────────────
           // "Can the zoom in and zoom back out on turns be a little more animated
           // instead of sudden and abrupt?" Leaflet's setView zoom is a CSS
@@ -2131,8 +2149,26 @@ function DeliveryMap({
           // ── TIER 1: FAST PAN (every GPS tick) ─────────────────────────────
           // Map is already at or near the zoom the bounds need.  Just pan to
           // the new padding-adjusted center with a short 0.5s animation.
-          map.setView(adjusted, currentZoom, { animate: opts.animate !== false, duration: 0.5 });
-          window._lastProgrammaticMapMove = Date.now();
+          // Turn-preview requests (opts.fly) at a standstill: a sub-12 px
+          // centre change is GPS wobble, not movement, so the map holds still
+          // instead of re-panning every tick (owner report Dec 2 2026).
+          let _wobble = false;
+          if (opts.fly === true) {
+            try {
+              const _cPx2 = map.project(map.getCenter(), currentZoom);
+              const _tPx2 = map.project(adjusted, currentZoom);
+              _wobble = Math.hypot(_tPx2.x - _cPx2.x, _tPx2.y - _cPx2.y) <= 12;
+            } catch (_) { _wobble = false; }
+          }
+          if (!_wobble) {
+            map.setView(adjusted, currentZoom, { animate: opts.animate !== false, duration: 0.5 });
+            window._lastProgrammaticMapMove = Date.now();
+          } else {
+            fitBoundsInFlightRef.current = false;
+            settled = true;
+            if (safetyTimer) clearTimeout(safetyTimer);
+            map.off('moveend', settle);
+          }
         } else if (smoothZoomChange) {
           // ── TIER 2: SMOOTH ZOOM (incremental zoom adjustment) ───────────────────
           // Zoom needs to change slightly (0.25–1.0 levels).  Use setView with
