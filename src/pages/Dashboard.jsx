@@ -1339,6 +1339,9 @@ function Dashboard() {
   // being previewed and the decoded leg so Phase 2's per-GPS-tick fits don't
   // re-decode a long polyline every second.
   const turnPreviewRef = useRef(null);
+  // Did the LAST phase-2 tick frame a turn? Used to give the zoom back out the
+  // same glide as the zoom in (owner request Dec 1 2026).
+  const turnPreviewWasActiveRef = useRef(false);
   if (!turnPreviewRef.current) turnPreviewRef.current = createTurnPreviewController();
 
   // Route deviation instantly disables the turn auto-zoom (owner report Oct 28
@@ -1930,13 +1933,21 @@ function Dashboard() {
                 }
               } catch (_) { /* rotation is cosmetic, never break the preview */ }
               console.log(`🎯 [TurnAutoZoom] ${_tpRes.reason} ahead=${Math.round(_tpRes.turn?.aheadM ?? 0)}m angle=${Math.round(_tpRes.turn?.angleDeg ?? 0)}deg zoom=${window.__currentMapZoom}`);
+              // OWNER REQUEST (Dec 1 2026): "can the zoom in and zoom back out on
+              // turns be a little more animated instead of sudden and abrupt?" The
+              // fit now FLIES (see the fly branch in DeliveryMap): Leaflet's normal
+              // setView zoom is a 250 ms CSS snap that no duration can lengthen, so
+              // the zoom jumped while the pan eased. 0.85 s is long enough to read
+              // as a glide and short enough that the turn is still framed before
+              // the driver gets to it.
               setShouldFitBounds({
                 bounds: _tpRes.bounds,
                 // OWNER REQUEST (Oct 29 2026): cap the direction-change auto
                 // zoom-in at 16 — 17.5 was too far in to read the turn.
-                options: { ...getMapPadding(immersiveHiddenRef.current), maxZoom: 16, animate: true, duration: 0.5, easeLinearity: 0.15, edgeBufferZoom: 0.05 },
+                options: { ...getMapPadding(immersiveHiddenRef.current), maxZoom: 16, animate: true, fly: true, duration: 0.85, easeLinearity: 0.25, edgeBufferZoom: 0.05 },
                 cancelInFlight: _cancelInFlight,
               });
+              turnPreviewWasActiveRef.current = true;
               setMapCenter(null);
               setMapZoom(null);
               break;
@@ -1982,7 +1993,25 @@ function Dashboard() {
           const _p2TgtId2 = selectedDriverIdRef.current !== 'all' ? selectedDriverIdRef.current : (isDriver ? currentUser?.id : null); const _selectedDateStr2 = format(selectedDateRef.current, 'yyyy-MM-dd'); const _ns = _p2TgtId2 ? deliveriesRef.current.find((d) => d && d.delivery_date === _selectedDateStr2 && d.driver_id === _p2TgtId2 && d.isNextDelivery === true && d.status !== 'pending') : null;
           const _nc = _ns?.patient_id ? (() => { const p = patientsRef.current.find((x) => x && x.id === _ns.patient_id); return p?.latitude && p?.longitude ? { lat: p.latitude, lon: p.longitude } : null; })() : _ns && isInterStoreDelivery(_ns.delivery_id) ? (() => { const isl = getInterStoreLocationSync(_ns.delivery_id); if (isl?.store_latitude && isl?.store_longitude) return { lat: isl.store_latitude, lon: isl.store_longitude }; const s = storesRef.current.find((x) => x && x.id === _ns.store_id); return s?.latitude && s?.longitude ? { lat: s.latitude, lon: s.longitude } : null; })() : _ns?.store_id ? (() => { const s = storesRef.current.find((x) => x && x.id === _ns.store_id); return s?.latitude && s?.longitude ? { lat: s.latitude, lon: s.longitude } : null; })() : (selectedDriverId === currentUser?.id || !_p2TgtId2 ? nextStopCoordinatesRef.current : null);
           const bounds = [[fabTargetDriverLocation.latitude, fabTargetDriverLocation.longitude], ...(_nc?.lat && _nc?.lon ? [[_nc.lat, _nc.lon]] : [])];
-          setShouldFitBounds({ bounds, options: { ...getMapPadding(immersiveHiddenRef.current), maxZoom: 17.5, animate: true, duration: 0.5, easeLinearity: 0.15, edgeBufferZoom: 0.05 }, cancelInFlight: _cancelInFlight });
+          // OWNER REQUEST (Dec 1 2026): the ZOOM BACK OUT as the turn preview
+          // releases is the same sudden snap as the zoom in, so the first Phase 2
+          // re-fit after a turn flies as well. Only that first one: the ordinary
+          // per-tick GPS follow stays on the cheap pan/zoom tiers.
+          const _tpRelease = turnPreviewWasActiveRef.current === true;
+          turnPreviewWasActiveRef.current = false;
+          setShouldFitBounds({
+            bounds,
+            options: {
+              ...getMapPadding(immersiveHiddenRef.current),
+              maxZoom: 17.5,
+              animate: true,
+              duration: _tpRelease ? 0.85 : 0.5,
+              easeLinearity: 0.15,
+              edgeBufferZoom: 0.05,
+              ...(_tpRelease ? { fly: true } : {}),
+            },
+            cancelInFlight: _cancelInFlight,
+          });
           setMapCenter(null); setMapZoom(null);
         } } // end if (!_phase2Handled)
         break; } // end case 2

@@ -2038,7 +2038,11 @@ function DeliveryMap({
         // completion indefinitely. Force-clear the in-flight flag after the requested
         // animation duration (+ margin) so a missed event can never permanently jam
         // the follow — it just picks up the latest position a little late instead.
-        const panDuration = zoomAlreadyCorrect ? 0.5 : (smoothZoomChange ? 0.5 : (opts.duration != null ? opts.duration : 0.9));
+        // A fly request owns its own duration (see the fly branch below), so the
+        // safety net must wait for the whole flight, not a tier's default.
+        const panDuration = opts.fly === true
+          ? (opts.duration != null ? opts.duration : 0.85)
+          : (zoomAlreadyCorrect ? 0.5 : (smoothZoomChange ? 0.5 : (opts.duration != null ? opts.duration : 0.9)));
         const animMs = Math.round(panDuration * 1000) + 600;
         safetyTimer = setTimeout(settle, animMs);
 
@@ -2103,7 +2107,27 @@ function DeliveryMap({
           } catch (_) { /* unhide is best-effort — never block the fit */ }
         }
 
-        if (zoomAlreadyCorrect) {
+        if (opts.fly === true) {
+          // ── FLY (owner request Dec 1 2026) ────────────────────────────────
+          // "Can the zoom in and zoom back out on turns be a little more animated
+          // instead of sudden and abrupt?" Leaflet's setView zoom is a CSS
+          // transition HARD-CAPPED at 250 ms (leaflet.css `.leaflet-zoom-anim
+          // .leaflet-zoom-animated`, and Map._animateZoom also arms a 250 ms
+          // setTimeout that ends the animation), so the zoom part of a fit was a
+          // quarter-second snap no matter what duration we passed - the pan eased
+          // and the zoom jumped. flyTo is JS-driven: it interpolates zoom and
+          // center per animation frame for the full duration, so the zoom glides.
+          // Used ONLY for the turn preview and the release back to Phase 2, never
+          // for the per-tick GPS follow (a flight every tick would redraw the
+          // canvas continuously on a phone).
+          const flyDuration = opts.duration != null ? opts.duration : 0.85;
+          map.flyTo(adjusted, targetZoomForBounds, {
+            animate: true,
+            duration: flyDuration,
+            easeLinearity: opts.easeLinearity != null ? opts.easeLinearity : 0.25,
+          });
+          window._lastProgrammaticMapMove = Date.now();
+        } else if (zoomAlreadyCorrect) {
           // ── TIER 1: FAST PAN (every GPS tick) ─────────────────────────────
           // Map is already at or near the zoom the bounds need.  Just pan to
           // the new padding-adjusted center with a short 0.5s animation.
