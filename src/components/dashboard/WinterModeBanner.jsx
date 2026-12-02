@@ -17,35 +17,54 @@
  */
 import { memo, useEffect, useRef, useState } from 'react';
 import { getWinterModeSettings } from '@/components/utils/winterModeSettings';
-import { edmontonTodayKey } from '@/components/utils/albertaTime';
+import { userHasRole } from '@/components/utils/userRoles';
 
-const DISMISS_PREFIX = 'rxdeliver_winter_banner_dismissed';
+// OWNER RULE Dec 2 2026: once dismissed it must NEVER come back — not on restart,
+// not the next day — unless winter mode is turned off and on again.
+const DISMISS_KEY = 'rxdeliver_winter_banner_dismissed';
+const LAST_STATE_KEY = 'rxdeliver_winter_mode_last_enabled';
 const AUTO_DISMISS_MS = 60000;
 
-const dayKey = () => {
-  try { return `${DISMISS_PREFIX}_${edmontonTodayKey()}`; } catch { return DISMISS_PREFIX; }
+const readDismissed = () => {
+  try { return localStorage.getItem(DISMISS_KEY) === 'true'; } catch { return false; }
 };
 
-const readDismissedToday = () => {
-  try { return localStorage.getItem(dayKey()) === 'true'; } catch { return false; }
+const writeDismissed = (v) => {
+  try { localStorage.setItem(DISMISS_KEY, v ? 'true' : 'false'); } catch { /* best-effort */ }
 };
 
-function WinterModeBanner({ fluid = false }) {
+// A fresh winter-mode activation (off -> on) is the only thing that revives the
+// banner, so compare against the last state we saw and clear the flag then.
+const syncModeTransition = (enabled) => {
+  try {
+    const last = localStorage.getItem(LAST_STATE_KEY);
+    if (last === 'false' && enabled === true) writeDismissed(false);
+    localStorage.setItem(LAST_STATE_KEY, enabled ? 'true' : 'false');
+  } catch { /* best-effort */ }
+};
+
+function WinterModeBanner({ fluid = false, currentUser = null }) {
   const [winter, setWinter] = useState(null);
-  const [dismissed, setDismissed] = useState(readDismissedToday);
+  const [dismissed, setDismissed] = useState(readDismissed);
   const timerRef = useRef(null);
 
   useEffect(() => {
     let alive = true;
-    const load = () => getWinterModeSettings({ force: false }).then((w) => { if (alive) setWinter(w); }).catch(() => {});
+    const apply = (w) => {
+      if (!alive) return;
+      syncModeTransition(!!w?.enabled);
+      setWinter(w);
+      setDismissed(readDismissed());
+    };
+    const load = () => getWinterModeSettings({ force: false }).then(apply).catch(() => {});
     load();
-    const onSettings = () => getWinterModeSettings({ force: true }).then((w) => { if (alive) setWinter(w); }).catch(() => {});
+    const onSettings = () => getWinterModeSettings({ force: true }).then(apply).catch(() => {});
     window.addEventListener('appSettingsUpdated', onSettings);
     return () => { alive = false; window.removeEventListener('appSettingsUpdated', onSettings); };
   }, []);
 
   const dismiss = () => {
-    try { localStorage.setItem(dayKey(), 'true'); } catch { /* best-effort */ }
+    writeDismissed(true);
     setDismissed(true);
   };
 
@@ -57,6 +76,9 @@ function WinterModeBanner({ fluid = false }) {
     return () => { if (timerRef.current) clearTimeout(timerRef.current); };
   }, [winter?.enabled, dismissed]);
 
+  // OWNER RULE Dec 2 2026: drivers only, admins, dispatchers and patients never
+  // see the winter mode notice.
+  if (!userHasRole(currentUser, 'driver')) return null;
   if (!winter?.enabled || dismissed) return null;
 
   const padPct = Math.round((winter.eta_factor - 1) * 100);

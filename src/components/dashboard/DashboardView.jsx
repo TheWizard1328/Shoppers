@@ -400,7 +400,7 @@ function DashboardView({
       {!bannersOverlayOnMap &&
       <>
         {/* Winter Mode — padded ETAs + wider GPS-drift tolerances while enabled */}
-        <WinterModeBanner />
+        <WinterModeBanner currentUser={currentUser} />
 
         {/* Payroll confirmation — persistent until the driver confirms, the paid
             amount reaches the amount owed, or an admin finalizes (owner Dec 1 2026) */}
@@ -494,7 +494,7 @@ function DashboardView({
             pointerEvents: 'none'
           }}
         >
-          <div style={{ pointerEvents: 'auto', display: 'flex', justifyContent: 'center' }}><WinterModeBanner fluid /></div>
+          <div style={{ pointerEvents: 'auto', display: 'flex', justifyContent: 'center' }}><WinterModeBanner currentUser={currentUser} fluid /></div>
           <div style={{ pointerEvents: 'auto', display: 'flex', justifyContent: 'center' }}><PayrollConfirmBanner currentUser={currentUser} fluid /></div>
         </div>
         }

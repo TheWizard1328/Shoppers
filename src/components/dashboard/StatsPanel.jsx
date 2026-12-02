@@ -26,6 +26,7 @@ import IssueBalloon from "@/components/dashboard/IssueBalloon";
 import ErrorFlagIndicator from "@/components/dashboard/ErrorFlagIndicator";
 import HeyDocToggleButton from "@/components/voice/HeyDocToggleButton";
 import DashboardOfflineSync from '@/components/dashboard/DashboardOfflineSync';
+import { getWinterModeSettings } from '@/components/utils/winterModeSettings';
 import ActivePayStats from '@/components/dashboard/ActivePayStats';
 import PullToSync from '@/components/dashboard/PullToSync';
 import ExportRouteButton from '@/components/deliveries/ExportRouteButton';
@@ -388,6 +389,18 @@ export default function StatsPanel({
   const isDispatcherLockedExpanded = isDispatcher;
   const showExpandedContent = isDispatcherLockedExpanded || isExpanded;
 
+  // OWNER REQUEST Dec 2 2026: while winter mode is on the stats card carries a
+  // blue border so the padded ETAs are obvious at a glance.
+  const [winterModeOn, setWinterModeOn] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const apply = (w) => { if (alive) setWinterModeOn(!!w?.enabled); };
+    getWinterModeSettings({ force: false }).then(apply).catch(() => {});
+    const onSettings = () => getWinterModeSettings({ force: true }).then(apply).catch(() => {});
+    window.addEventListener('appSettingsUpdated', onSettings);
+    return () => { alive = false; window.removeEventListener('appSettingsUpdated', onSettings); };
+  }, []);
+
   useEffect(() => {
     if (!showExpandedContent) {
       setShowMapStyleOptions(false);
@@ -545,7 +558,7 @@ export default function StatsPanel({
             transition={{ duration: 0.3 }}
             onMouseEnter={() => handleCardInteraction(true)}
             onMouseLeave={() => handleCardInteraction(false)}
-            onClick={(e) => {e.stopPropagation();handleCardInteraction(true);if (retractClustersRef.current) retractClustersRef.current();}} className="px-2 py-0.5 rounded-2xl shadow-xl border cursor-pointer w-full bg-surface border-surface" style={{ pointerEvents: 'auto', touchAction: 'none', position: 'relative' }}>
+            onClick={(e) => {e.stopPropagation();handleCardInteraction(true);if (retractClustersRef.current) retractClustersRef.current();}} className="px-2 py-0.5 rounded-2xl shadow-xl border cursor-pointer w-full bg-surface border-surface" style={{ pointerEvents: 'auto', touchAction: 'none', position: 'relative', ...(winterModeOn ? { borderColor: '#3b82f6', borderWidth: '2px', boxShadow: '0 0 0 2px rgba(59,130,246,0.35), 0 20px 25px -5px rgba(0,0,0,0.15)' } : {}) }}>
 
           <div className="mb-0 flex items-center mt-0.25">
             {/* Left: title + status indicators — tapping anywhere here triggers manual refresh */}
