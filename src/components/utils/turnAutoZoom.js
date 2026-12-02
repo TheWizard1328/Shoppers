@@ -630,15 +630,37 @@ export const WINTER_APPROACH_FACTOR_MAX = 3;
 // The mode is the stop's STORED transport_mode, never the winter substitution:
 // a cycling stop is routed as walking in winter but must still widen like
 // cycling, because that is the leg the driver planned.
+//
+// Walking goes the other way (owner clarification, Dec 2 2026): the default is
+// REDUCED by the same winter percentage, so 220 m becomes 154 m at 30% and the
+// preview opens later, close to the corner.
 export const WINTER_WIDENED_MODES = ['driving', 'cycling'];
+
+/**
+ * OWNER CLARIFICATION (Dec 2 2026, second correction):
+ * "I wanted to take the default and DECREASE the distance by the winter mode
+ * percentage so we subtract the set 30%."
+ *
+ * So the winter percentage moves the two directions opposite ways, symmetrically:
+ *   driving / cycling : 220 m + 30%  -> 286 m  (opens sooner)
+ *   walking           : 220 m - 30%  -> 154 m  (opens later)
+ * The subtraction is the same percentage, not a fixed number: a 25% buffer gives
+ * 165 m for walking and a 40% buffer gives 132 m. The walker shrink is clamped so
+ * a large buffer can never collapse the window to nothing (floor 50%, i.e. 110 m
+ * at 220 m).
+ */
+export const WINTER_WALK_FACTOR_MIN = 0.5;
 
 export const winterApproachFactor = (winter = getCachedWinterModeSync(), travelMode = 'driving') => {
   if (!winter || winter.enabled !== true) return 1;
   const mode = String(travelMode || 'driving').toLowerCase();
-  if (!WINTER_WIDENED_MODES.includes(mode)) return 1;
   const f = Number(winter.eta_factor);
   if (!Number.isFinite(f)) return 1;
-  return Math.min(WINTER_APPROACH_FACTOR_MAX, Math.max(WINTER_APPROACH_FACTOR_MIN, f));
+  const widen = Math.min(WINTER_APPROACH_FACTOR_MAX, Math.max(WINTER_APPROACH_FACTOR_MIN, f));
+  if (WINTER_WIDENED_MODES.includes(mode)) return widen;
+  // Walking (and any other slow mode): SUBTRACT the same percentage instead of
+  // adding it, so the preview opens closer to the corner and later in the leg.
+  return Math.max(WINTER_WALK_FACTOR_MIN, 2 - widen);
 };
 
 export const winterAdjustedTurnOptions = (base, winter = getCachedWinterModeSync(), travelMode = 'driving') => {
