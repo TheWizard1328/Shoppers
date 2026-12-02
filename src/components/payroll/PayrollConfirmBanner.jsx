@@ -21,11 +21,19 @@ import { base44 } from '@/api/base44Client';
 import { toast } from 'sonner';
 import { userHasRole } from '@/components/utils/userRoles';
 import { freezePayrollKmOverrides } from '@/components/payroll/freezePayrollKmOverrides';
-import { edmontonTodayKey } from '@/components/utils/albertaTime';
+import { edmontonNowMinutes, edmontonTodayKey } from '@/components/utils/albertaTime';
 
 const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const money = (v) => `$${(Number(v) || 0).toFixed(2)}`;
 const dayOnly = (v) => String(v || '').slice(0, 10);
+
+// OWNER RULE (Dec 2 2026): a driver only starts seeing this once it is past 8 PM
+// on the LAST day of the pay period AND their last stop for that day is
+// finished — whichever comes later. Both must be true, so a driver still on the
+// road at 8 PM waits until they finish, and one who finished at 5 PM waits until
+// 8 PM. Finished = any terminal status (returned stops count as done for the day).
+const EIGHT_PM_MINUTES = 20 * 60;
+const FINISHED_STATUSES = ['completed', 'failed', 'cancelled', 'returned'];
 
 const daysSince = (dayKey, todayKey) => {
   const a = new Date(`${dayKey}T00:00:00Z`).getTime();
@@ -56,6 +64,22 @@ function PayrollConfirmBanner({ currentUser, fluid = false }) {
         .sort((a, b) => (dayOnly(a.pay_period_end) < dayOnly(b.pay_period_end) ? 1 : -1));
       const rec = finished[0];
       if (!rec) { if (aliveRef.current) setTarget(null); return; }
+      // Owner rule Dec 2 2026: on the last day of the period the strip waits for
+      // 8 PM Edmonton and for the driver's own last stop to be finished.
+      if (dayOnly(rec.pay_period_end) === today) {
+        if (edmontonNowMinutes() < EIGHT_PM_MINUTES) {
+          if (aliveRef.current) setTarget(null);
+          return;
+        }
+        const todaysStops = await base44.entities.Delivery
+          .filter({ driver_id: driverId, delivery_date: today }, '-stop_order', 200)
+          .catch(() => []);
+        const stillOpen = (todaysStops || []).some((d) => !FINISHED_STATUSES.includes(String(d?.status || '').toLowerCase()));
+        if (stillOpen) {
+          if (aliveRef.current) setTarget(null);
+          return;
+        }
+      }
       const status = String(rec.status || 'draft');
       if (['driver_finalized', 'admin_finalized', 'paid'].includes(status)) {
         if (aliveRef.current) setTarget(null);
