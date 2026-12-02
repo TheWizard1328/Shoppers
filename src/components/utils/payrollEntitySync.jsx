@@ -31,7 +31,6 @@ export async function syncPayrollRecordsWithLiveData(payrollData, getDriverPayro
   // row), not grandTotal + tax - deductions with bonus and app fee left out. The
   // banner, the arrears job and the confirm dialog all read that one number, and
   // Robert's Nov 16-30 record sat at $2009.06 while the page showed $2725.17.
-  const getLiveExtras = typeof options.getLiveExtras === 'function' ? options.getLiveExtras : null;
   if (!payrollData || payrollData.length === 0) return;
 
   const updatedRecords = [];
@@ -67,9 +66,16 @@ export async function syncPayrollRecordsWithLiveData(payrollData, getDriverPayro
       // deductions + total_deductions ARE synced to AppUser.deductions as the source
       // of truth — otherwise a newly-added recurring deduction on the driver's
       // AppUser would never propagate into existing draft Payroll records.
-      const extras = (getLiveExtras && getLiveExtras(data.driver.id)) || {};
-      const liveBonusPay = round2(Number(extras.bonusPay) || 0);
-      const liveAppFeeAmount = round2(Number(extras.appFeeAmount) || 0);
+      // OWNER REPORT Dec 2 2026: "the App Fees and bonus values keep updating
+      // then clearing ... the Bonus is trying to be calculated upon refresh and
+      // is not being stored in the snapshot." Bonus and app fee are SNAPSHOT
+      // values owned by the record, never re-derived here: a sync that ran
+      // before the page had hydrated its edits read them as 0, wrote 0 back,
+      // and the bonus flipped to $0 (Robert lost $208.51, Erin $65.77) while
+      // gross_pay was recomputed from the zeroed bonus. They are read from the
+      // record only, so a refresh can never wipe them.
+      const liveBonusPay = round2(Number(record.bonus_pay) || 0);
+      const liveAppFeeAmount = round2(Number(record.app_fee_amount) || 0);
 
       const liveValues = {
         total_deliveries: data.totalDeliveries,
@@ -92,14 +98,6 @@ export async function syncPayrollRecordsWithLiveData(payrollData, getDriverPayro
         oversized_item_rate: round2(data.oversizedRate),
         gst_hst_enabled: data.gstHstEnabled || false,
       };
-
-      // Draft records mirror what the page shows, so the bonus and app fee that
-      // feed gross_pay above are stored too. Finalized/paid rows keep whatever
-      // the admin locked in.
-      if (recordStatus === 'draft') {
-        liveValues.bonus_pay = liveBonusPay;
-        liveValues.app_fee_amount = liveAppFeeAmount;
-      }
 
       for (const [key, liveVal] of Object.entries(liveValues)) {
         const storedVal = typeof liveVal === 'boolean' ? (record[key] || false) : round2(record[key]);

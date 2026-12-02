@@ -1525,25 +1525,11 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
           }));
         }
       }
-    }, {
-      forceFinalized: forceFinalizedOnceRef.current,
-      // OWNER FIX Dec 2 2026: hand the sync the live bonus and app fee so the
-      // stored gross_pay is the true amount to be paid, the same number the Net
-      // row and the confirm banner show.
-      getLiveExtras: (driverId) => {
-        const edit = driverEdits[driverId] || {};
-        return {
-          bonusPay: Number(edit.bonusPay) || 0,
-          appFeeAmount: isPeriodEndOfMonth
-            ? (edit.appFeeAmount || calculateAppFeeAmount(driverId, edit.appFeePercent || 0))
-            : 0,
-        };
-      },
-    }).finally(() => {
+    }, { forceFinalized: forceFinalizedOnceRef.current }).finally(() => {
       forceFinalizedOnceRef.current = false;
       syncInProgressRef.current = false;
     });
-  }, [payrollData, payrollRecords, periodStartStr, periodEndStr, forceFinalizedSyncToken, driverEdits, isPeriodEndOfMonth, calculateAppFeeAmount]);
+  }, [payrollData, payrollRecords, periodStartStr, periodEndStr, forceFinalizedSyncToken]);
 
   // ── OWING-ONLY VIEW (owner request Nov 21 2026) ──────────────────────────
   // The payroll page already carries every number the arrears reminder needs:
