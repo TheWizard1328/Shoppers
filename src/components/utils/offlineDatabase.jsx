@@ -710,6 +710,18 @@ const _restoreStompedNextFlags = async (records) => {
     const prev = existingById.get(key);
     if (!prev || prev.isNextDelivery !== true) continue;
     if (!_nextFlagActive(prev)) continue; // finished stop — clearing is correct
+    // OWNER REPORT (Dec 1 2026, hourly digest: 96-151 "blocked stale next-stop
+    // clear" rows an hour across 7-8 devices, many per minute, while the stop
+    // exists on the server). This restore only asked "is my LOCAL copy still
+    // active and flagged?" - it never asked whose copy is NEWER. When the server
+    // legitimately advances the flag (stop 36 failed, stop 37 became next), every
+    // device still holding its stale copy of 36 as in_transit + flagged read the
+    // incoming clear as a stomp and put the flag back, which then synced out and
+    // made the other devices do the same: a loop, not a 404 ghost. If the
+    // incoming record is the same age or NEWER than what is stored, the clear is
+    // the real advance and must stand. Only an OLDER incoming snapshot is a stale
+    // stomp worth blocking (same rule the write gate already uses below).
+    if (!isOlderDeliverySnapshot(rec, prev)) continue;
     const routeKey = `${rec.driver_id || prev.driver_id || ''}:${rec.delivery_date || prev.delivery_date || ''}`;
     if (claimedRouteKeys.has(routeKey)) continue;
     // Does another stop on this route already hold the flag in IndexedDB?
