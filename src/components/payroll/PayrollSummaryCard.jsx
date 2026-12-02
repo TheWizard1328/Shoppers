@@ -1020,7 +1020,10 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   // buttons — a real PDF replaces the old screen-snapshot approach, which
   // could never reliably capture the whole scrollable page).
   useImperativeHandle(ref, () => ({
-    exportPdf: () => handleExport(stores || [])
+    exportPdf: () => handleExport(stores || []),
+    // OWNER REQUEST (Dec 2 2026): on mobile the summary PDF lives in the bottom
+    // action bar instead of the top toolbar, so the footer opens this dialog.
+    openSummaryRangePdf: () => setShowSummaryRangeDialog(true),
   }), [handleExport, stores]);
 
   // Currency comes from the shared CAD formatter (scan item 4, Nov 21 2026):
@@ -1664,10 +1667,6 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                 {isExportingPdf ? 'Preparing...' : 'PDF'}
               </Button>
 
-              <Button size="sm" variant="outline" onClick={() => setShowSummaryRangeDialog(true)} className="gap-2 h-8 text-body bg-surface" style={{ borderColor: 'var(--border-slate-300)' }} title="Gross, tax, deductions, app fees and net only">
-                <FileText className="w-4 h-4" />
-                Summary
-              </Button>
             </div>
           </div>
 

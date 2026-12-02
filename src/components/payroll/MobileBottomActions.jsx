@@ -1,10 +1,10 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Share2, RefreshCw, ListChecks } from "lucide-react";
+import { Share2, RefreshCw, FileText } from "lucide-react";
 import useMobileChromeHeights from "@/components/utils/useMobileChromeHeights";
 
 /**
- * Mobile action bar (Summary / Share / Refresh).
+ * Mobile action bar (Summary PDF / Share / Refresh).
  *
  * OWNER REPORT (Nov 7 2026): on his phone the three buttons were half hidden
  * BEHIND the app's bottom navigation bar. The bar was `fixed bottom-0`, which
@@ -14,7 +14,7 @@ import useMobileChromeHeights from "@/components/utils/useMobileChromeHeights";
  * patient/delivery forms use. The page's scroll area adds matching bottom
  * padding so the last card is not hidden behind this bar either.
  */
-export default function MobileBottomActions({ onSummary, onShare, onRefresh, refreshing, capturing, onHeightChange }) {
+export default function MobileBottomActions({ onSummaryPdf, onShare, onRefresh, refreshing, capturing, onHeightChange }) {
   const { bottomNav } = useMobileChromeHeights(true);
   const barRef = useRef(null);
 
@@ -89,13 +89,15 @@ export default function MobileBottomActions({ onSummary, onShare, onRefresh, ref
           : `calc(${bottomNav}px + var(--app-inset-bottom))`
       }}>
       <div className="w-full max-w-full px-2 py-2 grid grid-cols-3 gap-2">
+        {/* OWNER REQUEST (Dec 2 2026): the old Summary button is gone on mobile and
+            the new payroll Summary PDF button takes its place in the footer. */}
         <Button
           size="sm"
           variant="outline"
-          onClick={onSummary}
+          onClick={onSummaryPdf}
           className="w-full min-w-0 px-2 bg-white text-slate-700 border-slate-300 hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-100 dark:border-slate-600 dark:hover:bg-slate-700">
-          <ListChecks className="h-4 w-4 shrink-0" />
-          <span className="ml-1 truncate text-xs sm:text-sm">Summary</span>
+          <FileText className="h-4 w-4 shrink-0" />
+          <span className="ml-1 truncate text-xs sm:text-sm">Summary PDF</span>
         </Button>
         <Button
           size="sm"

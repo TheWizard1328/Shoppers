@@ -2542,7 +2542,7 @@ export default function DriverPayroll() {
         
         <MobileBottomActions
         onHeightChange={setActionsBarHeight}
-        onSummary={() => summaryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+        onSummaryPdf={() => summaryCardRef.current?.openSummaryRangePdf()}
         onShare={handleSharePayroll}
         onRefresh={handleManualRefresh}
         refreshing={isRefreshing || isPayrollSyncing || isLoadingPayroll}

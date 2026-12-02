@@ -46,6 +46,16 @@ export const summaryValuesForRecord = (record) => {
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+// Pay-cycle badge (owner request Dec 2 2026): every period section names its own
+// cycle type, taken from the record's pay_period_type snapshot.
+const PAY_CYCLE_LABELS = {
+  weekly: 'Weekly',
+  biweekly: 'Bi-Weekly',
+  semimonthly: 'Semi-Monthly',
+  monthly: 'Monthly',
+};
+const payCycleLabel = (record) => PAY_CYCLE_LABELS[String(record?.pay_period_type || '').toLowerCase()] || '';
+
 const parseKey = (value) => {
   const key = String(value || '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return null;
@@ -134,10 +144,31 @@ export async function exportPayrollSummaryRangePdf({ records = [], driverName = 
     // Period heading bar
     doc.setFillColor(241, 245, 249);
     doc.rect(marginX, y - 12, contentWidth, 22, 'F');
+
+    const periodLabel = formatPeriodLabel(record.pay_period_start, record.pay_period_end);
+    const cycleLabel = payCycleLabel(record);
+    let badgeWidth = 0;
+    if (cycleLabel) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      badgeWidth = doc.getTextWidth(cycleLabel) + 14;
+    }
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(11);
+    const periodLabelWidth = doc.getTextWidth(periodLabel);
     doc.setTextColor(15, 23, 42);
-    doc.text(formatPeriodLabel(record.pay_period_start, record.pay_period_end), marginX + 8, y + 3);
+    doc.text(periodLabel, marginX + 8, y + 3);
+
+    if (cycleLabel && periodLabelWidth + badgeWidth + 24 < contentWidth) {
+      const badgeX = valueX - 8 - badgeWidth;
+      const badgeTop = y - 7.5;
+      doc.setFillColor(219, 234, 254);
+      doc.roundedRect(badgeX, badgeTop, badgeWidth, 15, 7, 7, 'F');
+      doc.setFontSize(8);
+      doc.setTextColor(30, 64, 175);
+      doc.text(cycleLabel, badgeX + badgeWidth / 2, badgeTop + 10.3, { align: 'center' });
+      doc.setTextColor(15, 23, 42);
+    }
     y += 26;
 
     const line = (label, value, opts = {}) => {
@@ -211,12 +242,14 @@ export async function exportPayrollSummaryRangePdf({ records = [], driverName = 
     doc.setTextColor(15, 23, 42);
     doc.text('Range total', marginX, y);
     y += 18;
+    // `value` may already be a formatted string ("-$529.54") for the deduction
+    // line, so only format plain numbers here.
     const line = (label, value) => {
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(10.5);
       doc.setTextColor(51, 65, 85);
       doc.text(label, marginX + 8, y);
-      doc.text(money(value), valueX - 8, y, { align: 'right' });
+      doc.text(typeof value === 'string' ? value : money(value), valueX - 8, y, { align: 'right' });
       y += 17;
     };
     line('Gross', totals.gross);
