@@ -1774,7 +1774,17 @@ Deno.serve(async (req) => {
         const stop = orderedStops[i];
         const prev = i > 0 ? orderedStops[i - 1] : null;
         const seg = sectionByStopId.get(stop.id) || null;
-        const from = prev || origin || null;
+        // OWNER REPORT (Dec 2 2026, w31): stop 12 read ETA 13:23 and 0.005 km
+        // while Robert was parked on the cycling END marker 1.1 km away. The
+        // sequencing origin is pinned to the flagged next stop's own address
+        // (serverOptimizationMode: `!origin && !quickReorder && explicitNext`),
+        // so for i===0 `from` WAS the stop itself: crow-flies 0 km, the
+        // nearPreviousStop branch returned 1 minute, and every later ETA
+        // inherited the shortfall. The origin may sequence, never time its own
+        // stop: drop it as a travel origin when it sits on the stop.
+        const _originOffStop = origin && stop
+          && codecCrowFliesKm(Number(origin.lat), Number((origin as any).lon ?? (origin as any).lng), Number(stop.lat), Number(stop.lng)) > 0.05;
+        const from = prev || (_originOffStop ? origin : null) || null;
         // LIVE ARRIVAL ANCHOR (owner report Nov 30 2026): with nothing finished, the
         // first stop's drawn section runs HOME -> stop, which made a pickup the
         // driver is parked beside read 10:49. Its ETA travel is live GPS -> stop.
