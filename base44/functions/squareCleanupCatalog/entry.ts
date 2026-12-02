@@ -130,7 +130,15 @@ async function handleCleanupCollectedCatalogItems(base44, payload={}) {
   if (!liveCatalogItems?.length) return { success: true, deleted: [], skipped: 'no_catalog_items' };
 
   const refundedOrderIds = buildRefundedOrderIdSet(completedOrders);
-  const paidOrderItems = flattenOrderItems((completedOrders||[]).filter((o) => !refundedOrderIds.has(o?.id)));
+  // OWNER REPORT (Dec 2 2026, Barb Ostashek $71.85 at Londonderry): the COD item
+  // was deleted from the Square catalogue over and over while the COD was still
+  // uncollected. Cause: listOrders also returns OPEN carts, and flattenOrderItems
+  // treated every line item of those carts as PAID, so an open tab (a swipe the
+  // store has not captured yet) put its catalog_object_id into paidCatalogObjectIds
+  // and the exact-ID branch purged the item. An OPEN cart is money NOT collected,
+  // so only COMPLETED orders may count as paid here.
+  const paidOrderItems = flattenOrderItems((completedOrders||[]).filter((o) =>
+    !refundedOrderIds.has(o?.id) && String(o?.state || '').toUpperCase() === 'COMPLETED'));
 
   // Build lookup set for paid items — by catalog_object_id only (exact Square ID match).
   // Do NOT use name+amount signature here: buildItemSignature strips the date prefix so

@@ -4105,7 +4105,28 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                           dateLabel: r.swipe_date ? `${r.swipe_date.slice(5, 7)}/${r.swipe_date.slice(8, 10)}` : fmtDay(r.swiped_at),
                           note: r.note || ''
                         }));
-                        const sqr = (pendingSwipesByLoc?.[loc.location_id] || []).map((r) => ({
+                        // OWNER REPORT (Dec 2 2026, Barb Ostashek $71.85 at Londonderry):
+                        // the POS had an OPEN tab whose line item was the SAME COD that is
+                        // still listed as uncollected below, so the same money appeared
+                        // twice - once as a Pending Swipe and once as the COD. A swipe whose
+                        // "MM/DD(XX)-Patient" item resolves to an already-listed uncollected
+                        // COD of the same amount IS that COD, so it is not a pending swipe.
+                        const dedupeKey = (name, amount) => {
+                          const n = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+                          return n ? `${n}|${Math.round(Number(amount || 0) * 100)}` : '';
+                        };
+                        const listedCodKeys = new Set();
+                        for (const r of [...uncollectedTodayRows, ...pastUncollectedRows, ...awaitingPickupRows]) {
+                          const k = dedupeKey(r?.patientName, r?.amount);
+                          if (k) listedCodKeys.add(k);
+                        }
+                        const sqr = (pendingSwipesByLoc?.[loc.location_id] || []).
+                        filter((r) => {
+                          const parsed = parseCatalogItemName(r.item_name);
+                          const k = dedupeKey(parsed?.patientName || r.item_name, Number(r.amount_cents || 0) / 100);
+                          return !(k && listedCodKeys.has(k));
+                        }).
+                        map((r) => ({
                           key: r.key,
                           manualId: null,
                           amount: Number(r.amount_cents || 0) / 100,
