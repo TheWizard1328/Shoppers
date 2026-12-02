@@ -79,7 +79,16 @@ const formatRangeLabel = (startKey, endKey) => {
   return `${MONTHS[s.m - 1]} ${String(s.d).padStart(2, '0')}, ${s.y} - ${MONTHS[e.m - 1]} ${String(e.d).padStart(2, '0')}, ${e.y}`;
 };
 
-const money = (value) => `$${(Number(value) || 0).toFixed(2)}`;
+// OWNER REQUEST (Dec 2 2026): every amount prints as a comma-grouped dollar
+// figure, e.g. $2,322.48. Grouping is done by hand so it never depends on the
+// device locale.
+const groupThousands = (intDigits) => String(intDigits).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+const money = (value) => {
+  const n = Number(value) || 0;
+  const [int, dec] = Math.abs(n).toFixed(2).split('.');
+  return `${n < 0 ? '-' : ''}$${groupThousands(int)}.${dec}`;
+};
+const isZeroAmount = (value) => Math.abs(Number(value) || 0) < 0.005;
 
 /**
  * Build and open the summary PDF.
@@ -181,12 +190,13 @@ export async function exportPayrollSummaryRangePdf({ records = [], driverName = 
     };
 
     line('Gross', money(values.gross));
-    line('Tax', money(values.tax));
+    // OWNER REQUEST (Dec 2 2026): a zero tax or app fee row is not printed at all.
+    if (!isZeroAmount(values.tax)) line('Tax', money(values.tax));
     line('Deductions', `-${money(values.deductions)}`);
     // App fees are ADDED to the pay (owner formula: gross + tax - deductions +
     // app fees), so they print as a positive figure - a minus sign here would
     // contradict the Net below it.
-    line('App Fees', money(values.appFees));
+    if (!isZeroAmount(values.appFees)) line('App Fees', money(values.appFees));
 
     doc.setDrawColor(203, 213, 225);
     doc.setLineWidth(0.6);
@@ -253,9 +263,9 @@ export async function exportPayrollSummaryRangePdf({ records = [], driverName = 
       y += 17;
     };
     line('Gross', totals.gross);
-    line('Tax', totals.tax);
+    if (!isZeroAmount(totals.tax)) line('Tax', money(totals.tax));
     line('Deductions', `-${money(totals.deductions)}`);
-    line('App Fees', roundCurrency(totals.appFees));
+    if (!isZeroAmount(totals.appFees)) line('App Fees', money(totals.appFees));
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(11);
     doc.setTextColor(15, 23, 42);
