@@ -27,6 +27,8 @@
 // Everything here is pure math on decoded [lat, lng] points, so it is fully
 // unit-testable with synthetic legs (see /tmp/taz tests).
 
+import { getCachedWinterModeSync } from './winterModeSettings';
+
 export const TURN_PREVIEW_DEFAULTS = {
   // Only START a preview when the map is zoomed out past this level. At or
   // beyond it the driver already has plenty of detail, so nothing is gained.
@@ -593,6 +595,65 @@ export const evaluateTurnPreview = ({
  * and the decoded polyline (decoding a long leg on every GPS tick would be
  * wasteful), and returns the bounds to draw — or null for normal Phase 2.
  */
+/**
+ * ── WINTER MODE OPENS THE PREVIEW EARLIER (owner request, Dec 2 2026) ────────
+ * "This extra winter distance padding should be implemented on the arriving to
+ * next turn zooming rotate feature so that when winter mode is active the map
+ * will zoom pan and rotate in sooner by the winter mode adjustment."
+ *
+ * The winter buffer stretches every leg's TIME (eta_factor, e.g. 1.25 = +25%),
+ * so a fixed 220 m approach is reached in LESS warning time on ice than it is
+ * in summer. The distance windows therefore scale by the same factor while
+ * winter mode is on: 220 m -> 275 m at 1.25, and the arrival rotation window
+ * (90 m) grows with it. Nothing else changes - the tight zoom, the corner
+ * detection and the release point stay exactly as they are; the preview just
+ * starts sooner.
+ *
+ * Read per tick from the cached settings (never from a frozen copy), so turning
+ * winter mode on or off takes effect on the very next GPS tick without a reload.
+ * The stored travel modes and ETA padding are untouched: this is display timing
+ * only, the same way the walking-man display is.
+ */
+export const WINTER_APPROACH_FACTOR_MIN = 1;
+export const WINTER_APPROACH_FACTOR_MAX = 3;
+
+// ── WHICH LEGS GET THE WIDER WINDOW (owner correction, Dec 2 2026) ──────────
+// "That should happen sooner for cycling and driving, that amount later for
+// walking mode."
+//
+// The window exists to give the driver enough TIME between the zoom-in and the
+// corner. At a fixed 220 m a car covers the distance in seconds, while a walker
+// takes minutes and is already framed far too early. So the winter widening is
+// applied to the FAST legs only - driving and cycling - and walking keeps the
+// plain 220 m window (it therefore opens later, which is what was asked for).
+//
+// The mode is the stop's STORED transport_mode, never the winter substitution:
+// a cycling stop is routed as walking in winter but must still widen like
+// cycling, because that is the leg the driver planned.
+export const WINTER_WIDENED_MODES = ['driving', 'cycling'];
+
+export const winterApproachFactor = (winter = getCachedWinterModeSync(), travelMode = 'driving') => {
+  if (!winter || winter.enabled !== true) return 1;
+  const mode = String(travelMode || 'driving').toLowerCase();
+  if (!WINTER_WIDENED_MODES.includes(mode)) return 1;
+  const f = Number(winter.eta_factor);
+  if (!Number.isFinite(f)) return 1;
+  return Math.min(WINTER_APPROACH_FACTOR_MAX, Math.max(WINTER_APPROACH_FACTOR_MIN, f));
+};
+
+export const winterAdjustedTurnOptions = (base, winter = getCachedWinterModeSync(), travelMode = 'driving') => {
+  const opt = { ...(base || TURN_PREVIEW_DEFAULTS) };
+  const f = winterApproachFactor(winter, travelMode);
+  if (f === 1) return { ...opt, winterFactor: 1, winterTravelMode: String(travelMode || 'driving').toLowerCase() };
+  return {
+    ...opt,
+    approachMeters: Math.round(Number(opt.approachMeters) * f),
+    arrivalRotateMeters: Math.round(Number(opt.arrivalRotateMeters) * f),
+    winterFactor: f,
+    winterTravelMode: String(travelMode || 'driving').toLowerCase(),
+  };
+};
+
 export const createTurnPreviewController = (options) => {
   const opt = { ...TURN_PREVIEW_DEFAULTS, ...(options || {}) };
   let cacheKey = null;
@@ -620,7 +681,7 @@ export const createTurnPreviewController = (options) => {
     /**
      * @returns {{ bounds: number[][]|null, reason: string, turn: object|null }}
      */
-    evaluate({ legKey, encodedPoints, driverLat, driverLng, currentZoom, phase, userControlling }) {
+    evaluate({ legKey, encodedPoints, driverLat, driverLng, currentZoom, phase, userControlling, travelMode }) {
       if (phase !== 2) {
         activeTurn = null;
         return { bounds: null, reason: 'not_phase_2', turn: null };
@@ -656,13 +717,16 @@ export const createTurnPreviewController = (options) => {
         return { bounds: null, reason: 'deviation_suppressed', turn: null };
       }
 
+      // Winter mode widens the approach + arrival windows for THIS tick only, and
+      // only on driving/cycling legs (walking keeps the plain window).
+      const tickOpt = winterAdjustedTurnOptions(opt, undefined, travelMode || opt.travelMode || 'driving');
       const res = evaluateTurnPreview({
         points: cachePoints,
         driverLat,
         driverLng,
         currentZoom,
         activeTurn,
-        options: opt,
+        options: tickOpt,
       });
 
       if (res.reason === 'deviation') {
@@ -688,7 +752,7 @@ export const createTurnPreviewController = (options) => {
           points: cachePoints,
           driverLat,
           driverLng,
-          options: opt,
+          options: tickOpt,
         });
       } catch (_) { arrival = null; }
 

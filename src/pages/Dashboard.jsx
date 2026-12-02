@@ -21,7 +21,7 @@ import { useUser } from '@/components/utils/UserContext';
 import { useAppData } from '@/components/utils/AppDataContext';
 import { optimizeRoute } from '@/components/utils/routeOptimizer';
 import { determinePolylineSegment, fetchPolylineForSegment, decodeGooglePolyline } from "@/components/utils/dynamicPolylineManager";
-import { createTurnPreviewController, bearingDeg, buildLegProfile, nearestOnLeg } from "@/components/utils/turnAutoZoom";
+import { createTurnPreviewController, bearingDeg, buildLegProfile, nearestOnLeg, winterApproachFactor } from "@/components/utils/turnAutoZoom";
 import { setMapHeading } from "@/components/utils/mapHeading";
 import { driverLocationPoller } from "@/components/utils/driverLocationPoller";
 
@@ -1910,6 +1910,10 @@ function Dashboard() {
               driverLat: fabTargetDriverLocation.latitude,
               driverLng: fabTargetDriverLocation.longitude,
               currentZoom: Number(window.__currentMapZoom ?? window.__mapCurrentZoom),
+              // STORED mode of the leg's own stop (never the winter walking
+              // substitution): winter widens the turn window for driving and
+              // cycling only, walking keeps the plain window.
+              travelMode: _tpStop?.transport_mode || 'driving',
               phase: 2,
               userControlling: (window._userMapControlUntil || 0) > Date.now() || window._isUserTouchingMap === true,
               lastStopLat: _tpLastStopLat,
@@ -1978,7 +1982,7 @@ function Dashboard() {
                 if (_nowL - Number(window.__tazLogAt || 0) > 300000) {
                   window.__tazLogAt = _nowL;
                   const _sh = _tpRes?.sharpest;
-                  console.warn(`[TurnAutoZoom] idle reason=${_tpRes?.reason || 'none'} zoom=${Number(window.__currentMapZoom ?? window.__mapCurrentZoom)} stop=${_tpStop?.stop_order ?? '-'} legPts=${_tpPoints?.length ?? 0} offLeg=${Math.round(_tpRes?.nearestDistM ?? -1)}m sharpDeg=${_sh ? Math.round(_sh.angleDeg) : '-'} sharpM=${_sh ? Math.round(_sh.aheadM) : '-'} phase=${window.__fabPhase} locked=${window.__fabIsLocked} userCtl=${(window._userMapControlUntil || 0) > Date.now()}`);
+                  console.warn(`[TurnAutoZoom] idle reason=${_tpRes?.reason || 'none'} zoom=${Number(window.__currentMapZoom ?? window.__mapCurrentZoom)} stop=${_tpStop?.stop_order ?? '-'} legPts=${_tpPoints?.length ?? 0} offLeg=${Math.round(_tpRes?.nearestDistM ?? -1)}m sharpDeg=${_sh ? Math.round(_sh.angleDeg) : '-'} sharpM=${_sh ? Math.round(_sh.aheadM) : '-'} winterX=${winterApproachFactor(undefined, _tpStop?.transport_mode || 'driving').toFixed(2)} mode=${_tpStop?.transport_mode || 'driving'} approach=${Math.round(220 * winterApproachFactor(undefined, _tpStop?.transport_mode || 'driving'))}m phase=${window.__fabPhase} locked=${window.__fabIsLocked} userCtl=${(window._userMapControlUntil || 0) > Date.now()}`);
                 }
               } catch (_) { /* diagnostics never break the preview */ }
             }
