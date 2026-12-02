@@ -388,11 +388,34 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
         const _failedId = originalDelivery?.id || null;
         const _patientId = originalDelivery?.patient_id || returnPatient?.id || null;
         if (_failedId && _patientId) {
+          // OWNER SPEC (Dec 2 2026): the failed entry must carry the RETURN
+          // run's own identity — its id, its date and its time — because a
+          // return can land the same day or the next day, and the return
+          // delivery is not linked to the patient except by name in its notes.
+          const _retDate = realReturn?.delivery_date || returnDeliveryData?.delivery_date || routeDate || null;
+          const _retStart = realReturn?.delivery_time_start || returnDeliveryData?.delivery_time_start
+            || realReturn?.delivery_time_eta || returnDeliveryData?.delivery_time_eta || null;
+          const _retTime = (() => {
+            if (!_retStart) return null;
+            const m = String(_retStart).match(/(\d{1,2}):(\d{2})/);
+            return m ? `${String(m[1]).padStart(2, '0')}:${m[2]}` : null;
+          })();
+          const _retInfo = {
+            id: realReturn?.id || null,
+            delivery_date: _retDate,
+            time: _retTime,
+            store_id: realReturn?.store_id || returnDeliveryData?.store_id || store?.id || null,
+            store_name: realReturn?.store_name || returnDeliveryData?.store_name || store?.name || null
+          };
+          const _fallback = {
+            delivery_date: originalDelivery?.delivery_date || null,
+            actual_delivery_time: originalDelivery?.actual_delivery_time || null
+          };
           (async () => {
             try {
               const _p = await base44.entities.Patient.get(_patientId);
               if (!_p) return;
-              const _next = markHistoryReturned(_p.delivery_history, _failedId);
+              const _next = markHistoryReturned(_p.delivery_history, _failedId, _retInfo, _fallback);
               if (_next) await base44.entities.Patient.update(_patientId, { delivery_history: _next });
             } catch (_e) { console.warn('Patient delivery_history returned stamp failed:', _e); }
           })();

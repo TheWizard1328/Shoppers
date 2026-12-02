@@ -113,15 +113,37 @@ export function capHistory(history, cap = MAX_HISTORY_ENTRIES) {
  * the backfill runner could ever produce a 'returned' status. Returns null when
  * nothing changed so callers can skip the write entirely.
  */
-export function markHistoryReturned(history, deliveryId) {
-  if (!Array.isArray(history) || !deliveryId) return null;
+export function markHistoryReturned(history, deliveryId, returnInfo = null, fallback = null) {
+  if (!deliveryId) return null;
+  const list = Array.isArray(history) ? history : [];
+  const retFields = returnInfo ? {
+    return_delivery_id: returnInfo.id || null,
+    return_delivery_date: returnInfo.delivery_date || null,
+    return_delivery_time: returnInfo.time || null,
+    return_store_id: returnInfo.store_id || null,
+    return_store_name: returnInfo.store_name || null
+  } : null;
   let changed = false;
-  const next = history.map((e) => {
+  let matched = false;
+  const next = list.map((e) => {
     if (!e || String(e.id) !== String(deliveryId)) return e;
-    if (e.status === 'returned') return e;
+    matched = true;
+    const already = e.status === 'returned'
+      && (!retFields || (String(e.return_delivery_id || '') === String(retFields.return_delivery_id || '')
+        && String(e.return_delivery_date || '') === String(retFields.return_delivery_date || '')));
+    if (already) return e;
     changed = true;
-    return { ...e, status: 'returned' };
+    return { ...e, status: 'returned', ...(retFields || {}) };
   });
+  // No entry for that failed delivery (older record, history cleared or capped):
+  // write one so the return day and time are never lost.
+  if (!matched && fallback) {
+    changed = true;
+    next.unshift({
+      ...buildHistoryEntry(deliveryId, fallback.delivery_date || null, fallback.actual_delivery_time || null, 'returned'),
+      ...(retFields || {})
+    });
+  }
   return changed ? capHistory(next) : null;
 }
 

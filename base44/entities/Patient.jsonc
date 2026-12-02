@@ -90,6 +90,27 @@
             "type": "string",
             "enum": ["completed", "failed", "returned"],
             "description": "Terminal delivery status"
+          },
+          "return_delivery_id": {
+            "type": "string",
+            "description": "Delivery record ID of the RETURN run created by the Return button (a return can land the same day or the next day, so it is a different record from the failed delivery)"
+          },
+          "return_delivery_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Scheduled date (YYYY-MM-DD) of the return run"
+          },
+          "return_delivery_time": {
+            "type": "string",
+            "description": "Time of day (HH:MM) the return run is scheduled for that date, from the return delivery's own store pickup start"
+          },
+          "return_store_id": {
+            "type": "string",
+            "description": "Store the return run was created for"
+          },
+          "return_store_name": {
+            "type": "string",
+            "description": "Store name for the return run, for history display"
           }
         },
         "required": ["id", "delivery_date", "status"]
