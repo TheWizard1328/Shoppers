@@ -632,7 +632,13 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
             bonus_pay: 0,
             app_fee_percentage: 0,
             app_fee_amount: saveAppFeeAmount,
-            paid_amount: getDefaultPaidAmount({ grandTotal: driverData.grandTotal, taxAmount: driverData.taxAmount, bonusPay: 0, deductions: driverData.deductionsArray || [] }),
+            // OWNER REPORT Dec 2 2026: an admin could not set a driver's paid
+            // amount to 0. When the record had to be created here the typed
+            // value was ignored and the default (the full net) was written, so
+            // an explicit 0 is honoured first.
+            paid_amount: updates?.paid_amount !== undefined
+              ? roundCurrency(Number(updates.paid_amount) || 0)
+              : getDefaultPaidAmount({ grandTotal: driverData.grandTotal, taxAmount: driverData.taxAmount, bonusPay: 0, deductions: driverData.deductionsArray || [] }),
             tax_amount: driverData.taxAmount,
             pay_rate_per_delivery: driverData.payRate,
             extra_km_rate: driverData.extraKmRate,
@@ -2433,8 +2439,12 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                       // is not focused, raw digits while it is, and a small + that
                                       // opens AddToPaidDialog to add to what was already received.
                                       const paidFallback = (data.grandTotal || 0) + (data.taxAmount || 0) - sumDeductionAmounts(edit.deductions || []) + (edit.bonusPay || 0) + (isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0);
-                                      const paidRaw = getPaidDraftValue(driverKey, parsePaidAmount(edit.paidAmount, paidFallback));
-                                      const paidValue = parsePaidAmount(paidRaw, paidFallback);
+                                      const storedPaid = getDriverPayrollRecord(driverKey)?.paid_amount;
+                                      const paidBase = storedPaid !== null && storedPaid !== undefined && storedPaid !== ''
+                                        ? Number(storedPaid) || 0
+                                        : paidFallback;
+                                      const paidRaw = getPaidDraftValue(driverKey, parsePaidAmount(edit.paidAmount, paidBase));
+                                      const paidValue = parsePaidAmount(paidRaw, paidBase);
                                       const paidIsFocused = paidFocusedKey === driverKey;
                                       return (
                                         <div className="w-full">
@@ -2454,7 +2464,10 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                             }}
                                             onBlur={async (e) => {
                                               setPaidFocusedKey((prev) => (prev === driverKey ? null : prev));
-                                              await persistPaidAmount(driverKey, parsePaidAmount(e.target.value, paidFallback));
+                                              // An explicitly cleared box is a real $0, not
+                                              // "pay the full net" (owner report Dec 2 2026).
+                                              const rawPaid = String(e.target.value ?? '').trim();
+                                              await persistPaidAmount(driverKey, rawPaid === '' ? 0 : parsePaidAmount(rawPaid, 0));
                                             }}
                                             className="flex rounded-md border px-1 py-1 text-base shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-md h-[18px] min-h-0 w-full px-1 py-0 text-[11px] leading-none text-right font-semibold" />
                                         </div>
