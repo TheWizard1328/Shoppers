@@ -67,9 +67,27 @@ class NativeSpeechRecognition {
   }
 }
 
+// OWNER REPORT (Dec 2 2026): the Fold8 logged 'Error invoking hasNativeSpeech:
+// Java bridge method invocation error' and '[ChunkErrorBoundary] Caught error:
+// Error invoking hasNativeSpeech'. This helper runs during RENDER (const SR =
+// getSpeechRecognition()), so a bridge throw became a render error the chunk
+// boundary swallowed and logged as an uncaught failure. A native bridge that
+// throws is a HANDLED fallback case, not a crash: catch it, fall back to the
+// web SpeechRecognition, and log one quiet line so the hourly monitor can tell
+// a handled bridge outage from a real uncaught bridge fault.
+let _nativeBridgeWarned = false;
 const getSpeechRecognition = () => {
   if (typeof window === 'undefined') return null;
-  if (window.AndroidNative?.hasNativeSpeech?.()) return NativeSpeechRecognition;
+  try {
+    if (window.AndroidNative?.hasNativeSpeech?.()) return NativeSpeechRecognition;
+  } catch (e) {
+    if (!_nativeBridgeWarned) {
+      _nativeBridgeWarned = true;
+      try {
+        console.warn(`[HeyDoc] native speech bridge unavailable, using web speech: ${e?.message || e}`);
+      } catch { /* logging must never throw */ }
+    }
+  }
   return window.SpeechRecognition || window.webkitSpeechRecognition || null;
 };
 
