@@ -149,6 +149,9 @@ const parseReturnNames = (d) => {
   if (rtnIdx !== -1) namesText = namesText.substring(0, rtnIdx);
   return namesText.split(/\s+And\s+/i).flatMap((s) => s.split(','))
     .map((s) => s.trim())
+    // OWNER RULE (Dec 2 2026): the For: line carries the failed delivery's date
+    // as " [Dec 01, 26]" — strip it so the backfilled name stays a name.
+    .map((s) => s.replace(/\s*\[[^\]]*\]\s*$/, '').trim())
     .filter((s) => s.length > 0 && !s.match(/^(RTN|From:)/i));
 };
 

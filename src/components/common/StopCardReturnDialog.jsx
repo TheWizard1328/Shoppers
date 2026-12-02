@@ -5,6 +5,7 @@ import { Undo2 } from "lucide-react";
 import { formatPhoneNumber } from '../utils/phoneFormatter';
 import { getDriverDisplayName } from '../utils/driverUtils';
 import { returnedStampText } from './stopCardActionHelpers';
+import { returnDateTag } from '@/components/utils/returnDeliveryBuilder';
 
 // OWNER RULE (Nov 30 2026): the Return confirm dialog mirrors the Retry one —
 // same info block, same exact-notes preview, same button style (Tomorrow blue,
@@ -121,7 +122,7 @@ export default function StopCardReturnDialog({
                   <div>
                     <span className="font-semibold text-body-2">Return stop notes get:</span>
                     <div className="mt-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-2 py-1 text-xs text-body whitespace-pre-line break-words">
-                      {`From: ${delivery?.delivery_date || ''}\nFor: ${failedName}\n(RTN)`}
+                      {`For: ${failedName}${returnDateTag(delivery?.delivery_date)}\n(RTN)`}
                     </div>
                   </div>
                   <div>

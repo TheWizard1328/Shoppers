@@ -48,7 +48,12 @@ export function buildReturnDeliveryData({ originalDelivery, originalPatient, ret
   // Return twin of the retry's PsY bug).
   const puid = resolvedPuid || originalDelivery?.puid || originalDelivery?.stop_id || null;
   const failedPatientName = resolveFailedPatientName({ originalDelivery, originalPatient, patients });
-  const driverNotes = `From: ${originalDelivery?.delivery_date}\nFor: ${failedPatientName}\n(RTN)`;
+  // OWNER RULE (Dec 2 2026): the return stop names the patient AND the failed
+  // delivery's date on one line — "For: Dianne Bourgeois [Dec 01, 26]" — so the
+  // driver can see which day's order this run belongs to. The old raw
+  // "From: 2026-12-01" line is gone; the bracketed short date replaces it and
+  // matches the stamp wording used everywhere else.
+  const driverNotes = `For: ${failedPatientName}${returnDateTag(originalDelivery?.delivery_date)}\n(RTN)`;
 
   return {
     delivery_id: `DID-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
@@ -106,6 +111,16 @@ export function buildReturnDeliveryData({ originalDelivery, originalPatient, ret
 // failed delivery from that store). Instead of creating a second return stop, the
 // new patient's name is appended to the existing return's notes as "And: <name>"
 // directly below the original "For: <name>" line.
+
+// "Dec 01, 26" for a delivery_date key, or '' when there is no date. Local to this
+// module so the builder stays dependency-free (no circular import with the helpers).
+export function returnDateTag(dateKey) {
+  const key = String(dateKey || '').slice(0, 10);
+  if (!key) return '';
+  const d = new Date(`${key}T12:00:00`);
+  if (!Number.isFinite(d.getTime())) return '';
+  return ` [${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: '2-digit' })}]`;
+}
 
 const EDM_DATE_FORMATTER = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Edmonton', year: 'numeric', month: '2-digit', day: '2-digit' });
 export const getEdmontonDate = () => {

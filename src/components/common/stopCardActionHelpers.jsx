@@ -452,8 +452,16 @@ export function returnedStampText(failedDateKey, targetDateKey = null) {
 }
 
 // Suffix only — appendDatedNote already writes the "[Returned]" token.
+// OWNER RULE (Dec 2 2026): the Return stamp names the RETURN day in full whenever
+// the failed delivery belongs to another day — "[Returned] [Dec 02, 26]". The
+// stamp is written on a card from a different date, so "[Today]" is meaningless
+// there. "[Today]" now survives only on a same-day return.
+// (The Retry stamp keeps its own 4-path wording via _daySuffix.)
 export function returnedStampSuffix(failedDateKey, targetDateKey = null) {
-  return _daySuffix(failedDateKey, targetDateKey);
+  const target = String(targetDateKey || '').slice(0, 10) || _localKey(0);
+  const failed = String(failedDateKey || '').slice(0, 10);
+  if (failed && failed !== target) return `[${_shortDate(target)}]`;
+  return '[Today]';
 }
 
 export function retriedStampText(failedDateKey, targetDateKey = null) {

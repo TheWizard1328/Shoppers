@@ -32,6 +32,9 @@ function extractPatientNamesFromReturnNotes(notes) {
       .replace(/^For:\s*/i, '')
       .replace(/^and\s+/i, '')
       .replace(/^\(RTN\)$/i, '')
+      // OWNER RULE (Dec 2 2026): the For: line now carries the failed delivery's
+      // date as " [Dec 01, 26]" — strip it so notifications still name the patient.
+      .replace(/\s*\[[^\]]*\]\s*$/, '')
       .trim();
     // Also handle inline "and" separators within a single line
     const parts = cleaned.split(/\s+and\s+|\s*,\s*/i);
