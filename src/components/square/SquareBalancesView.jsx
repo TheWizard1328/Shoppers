@@ -2928,10 +2928,48 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // badge, forecast) subtract it. It is dropped the moment a collected delivery
   // matches it (auto-clear) or it is dismissed, so it can never double-count
   // with the delivery's own COD charge.
+  // DUPLICATE-SWIPE KEYS (owner report Dec 2 2026: "I have attempted to true up
+  // the Londonderry card to $100.88 on three different devices multiple times
+  // and every single time the balance keeps going to $29.03"). w11 stopped the
+  // ROW double-showing but the balance still subtracted the swipe: $100.88 minus
+  // Barb Ostashek's $71.85 pending swipe = $29.03 on every device, every
+  // true-up. A pending swipe whose "MM/DD(XX)-Patient" item resolves to a COD
+  // that is already listed as uncollected IS that COD — the same money — so it
+  // must be dropped from the card math exactly like it is dropped from the rows.
+  const listedCodKeysByLoc = useMemo(() => {
+    const norm = (name, amount) => {
+      const n = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      return n ? `${n}|${Math.round(Number(amount || 0) * 100)}` : '';
+    };
+    const out = {};
+    const src = localOutstanding || codOutstandingByLoc || {};
+    for (const [locId, agg] of Object.entries(src)) {
+      const set = new Set();
+      for (const it of [...(agg?.items || []), ...(agg?.deductItems || []), ...(agg?.cashItems || []), ...(agg?.legacyDeductItems || [])]) {
+        const k = norm(it?.patient, it?.amount);
+        if (k) set.add(k);
+      }
+      if (set.size) out[locId] = set;
+    }
+    return out;
+  }, [localOutstanding, codOutstandingByLoc]);
+
   const perLocation = useMemo(() => {
     if (!perLocationBase) return perLocationBase;
+    const normKey = (name, amount) => {
+      const n = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      return n ? `${n}|${Math.round(Number(amount || 0) * 100)}` : '';
+    };
     return perLocationBase.map((loc) => {
-      const sqCents = (pendingSwipesByLoc?.[loc.location_id] || []).reduce((sum, r) => sum + Math.round(Number(r.amount_cents || 0)), 0);
+      const listed = listedCodKeysByLoc[loc.location_id];
+      const sqCents = (pendingSwipesByLoc?.[loc.location_id] || [])
+        .filter((r) => {
+          if (!listed || !listed.size) return true;
+          const parsed = parseCatalogItemName(r?.item_name);
+          const k = normKey(parsed?.patientName || r?.item_name, Number(r?.amount_cents || 0) / 100);
+          return !(k && listed.has(k));
+        })
+        .reduce((sum, r) => sum + Math.round(Number(r.amount_cents || 0)), 0);
       const manCents = (manualSwipes.rows || [])
         .filter((r) => String(r.location_id || '') === String(loc.location_id))
         .reduce((sum, r) => sum + Math.round(Number(r.amount_cents || 0)), 0);
@@ -2945,7 +2983,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         level: safeBalanceLevel(next / 100, Number(loc.weeklyCodAvg || 0))
       };
     });
-  }, [perLocationBase, pendingSwipesByLoc, manualSwipes.rows]);
+  }, [perLocationBase, pendingSwipesByLoc, manualSwipes.rows, listedCodKeysByLoc]);
 
   // Auto-clear: a logged swipe disappears as soon as a collected delivery for
   // the same card matches its amount (owner rule Nov 22 2026).
