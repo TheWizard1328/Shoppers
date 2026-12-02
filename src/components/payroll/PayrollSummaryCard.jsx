@@ -5,7 +5,7 @@ import { getAppSettingRows } from '@/components/utils/appSettingsCache';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Download, Calculator, CheckCircle, AlertCircle, Clock, Users, X, Loader2, Pencil, Check, Lock } from 'lucide-react';
+import { Download, Calculator, CheckCircle, AlertCircle, Clock, Users, X, Loader2, Pencil, Check, Lock, FileText } from 'lucide-react';
 import html2canvas from 'html2canvas';
 import { toast } from 'sonner';
 import ScreenshotShareModal from '../common/ScreenshotShareModal';
@@ -30,6 +30,7 @@ import { syncPayrollRecordsWithLiveData } from '../utils/payrollEntitySync';
 import { getReturnCountFromPatientId } from '../utils/returnDeliveryUtils';
 import { freezePayrollKmOverrides } from './freezePayrollKmOverrides';
 import { exportPayrollPdf } from './payrollPdfExport';
+import PayrollSummaryRangeDialog from './PayrollSummaryRangeDialog';
 import { getDefaultPaidAmount, getPeriodNetAmount, sumDeductionAmounts, roundCurrency } from './payrollSummaryCalculations';
 import { applyStillOwedToNotes } from './stillOwedNote';
 import { toDateOnlyStr } from '@/components/utils/dateOnly';
@@ -193,6 +194,10 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   const [bonusOverlayDriverId, setBonusOverlayDriverId] = useState(null);
   const [isCapturingScreenshot, setIsCapturingScreenshot] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
+  // OWNER REQUEST (Dec 2 2026): a SECOND, separate PDF - raw money values only
+  // (gross, tax, deductions, app fees, net) per pay period, no bonuses, no notes,
+  // no delivery graph. The full PDF button above is untouched.
+  const [showSummaryRangeDialog, setShowSummaryRangeDialog] = useState(false);
   const [screenshotDataUrl, setScreenshotDataUrl] = useState(null);
   const [showScreenshotModal, setShowScreenshotModal] = useState(false);
   const [appFeesPerDelivery, setAppFeesPerDelivery] = useState(0);
@@ -1658,6 +1663,11 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                 {isExportingPdf ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
                 {isExportingPdf ? 'Preparing...' : 'PDF'}
               </Button>
+
+              <Button size="sm" variant="outline" onClick={() => setShowSummaryRangeDialog(true)} className="gap-2 h-8 text-body bg-surface" style={{ borderColor: 'var(--border-slate-300)' }} title="Gross, tax, deductions, app fees and net only">
+                <FileText className="w-4 h-4" />
+                Summary
+              </Button>
             </div>
           </div>
 
@@ -1688,6 +1698,11 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
             <Button size="sm" variant="outline" disabled={isExportingPdf} onClick={() => handleExport(stores || [])} className="gap-2 text-body bg-surface" style={{ borderColor: 'var(--border-slate-300)' }}>
               {isExportingPdf ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
               {isExportingPdf ? 'Preparing...' : 'PDF'}
+            </Button>
+
+            <Button size="sm" variant="outline" onClick={() => setShowSummaryRangeDialog(true)} className="gap-2 text-body bg-surface" style={{ borderColor: 'var(--border-slate-300)' }} title="Gross, tax, deductions, app fees and net only - no bonuses, no notes">
+              <FileText className="w-4 h-4" />
+              Summary PDF
             </Button>
             
             {/* Driver Finalize Button - for drivers OR admin-drivers viewing their own payroll (single driver mode) */}
@@ -1791,6 +1806,18 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Payroll summary range PDF (owner Dec 2 2026): raw money values only,
+          one section per pay period - gross, tax, deductions, app fees, net.
+          Separate from the full PDF; bonuses are never added or subtracted. */}
+      <PayrollSummaryRangeDialog
+        open={showSummaryRangeDialog}
+        onOpenChange={setShowSummaryRangeDialog}
+        drivers={payrollData.map((p) => p?.driver).filter(Boolean)}
+        defaultDriverId={selectedDriverId && selectedDriverId !== 'all' ? selectedDriverId : (isDriver ? currentUser?.id || 'all' : 'all')}
+        currentPeriod={currentPeriod}
+        canPickDriver={!!isAdmin}
+      />
 
       {/* Add to Paid dialog (owner Nov 29 2026): the small + beside the Paid box.
           currentPaid is read at render time from the live draft so a value typed

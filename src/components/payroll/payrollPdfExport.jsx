@@ -18,7 +18,9 @@ import { edmontonTodayKey } from '@/components/utils/albertaTime';
  * WebView and in mobile browsers. Desktop/browsers without file-share
  * support keep using the normal blob download.
  */
-async function savePdfCrossPlatform(doc, filename) {
+// Exported so the separate summary-range PDF reuses the exact same APK / PWA /
+// desktop save path (see payrollSummaryRangePdf.jsx). No behaviour change here.
+export async function savePdfCrossPlatform(doc, filename) {
   // ── APK path (native Android shell) ─────────────────────────────────────
   // Capacitor's WebView has NO navigator.share (so the Web Share fallback
   // below never runs there) and its DownloadManager rejects blob: URIs —
