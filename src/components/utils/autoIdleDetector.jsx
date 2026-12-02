@@ -548,8 +548,20 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
       const where = atHome ? 'at home' : (atFinishedStop ? 'at your finished stop' : 'in place');
       log(`trigger: still ${minutes} min ${where} — backdating to`, hhmm(mark));
 
+      // OWNER WORDING (Dec 2 2026): plain sentences that name the trigger and the
+      // backdated break time, with a home-specific line that also says when he got
+      // there. "since your last stop" is dropped for the anywhere-else case because
+      // there is no stop there.
+      const breakQuestion = atHome
+        // The arrival time is the same backdated break time, so the sentence can
+        // never say he arrived after the break started.
+        ? `You arrived home at ${hhmm(mark)} and have not moved for at least ${minutes} min since your last stop. Would you like to start your break for ${hhmm(mark)}?`
+        : atFinishedStop
+          ? `You have not moved for ${minutes} min since your last stop. Would you like to start your break for ${hhmm(mark)}?`
+          : `You have not moved for ${minutes} min. Would you like to start your break for ${hhmm(mark)}?`;
+
       if (active.length > 0) {
-        await askQuestion('break', mark, `Still ${minutes} min ${where}. Start your break at ${hhmm(mark)}?`, {
+        await askQuestion('break', mark, breakQuestion, {
           anchor: s.window.anchor,
         });
       } else {
