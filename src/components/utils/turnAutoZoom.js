@@ -14,6 +14,16 @@
 // GPS tick (ordinary Phase 2 fitting is unaffected — the caller only substitutes
 // the bounds while the preview is active).
 //
+// CHAINED TURNS (owner report Dec 2 2026): a zigzag or double left/right puts
+// two corners a few dozen metres apart. Releasing the first corner handed the
+// view back to Phase 2, which zoomed out, and the second corner then zoomed in
+// again — the driver watched a zoom-out followed by a zoom-in through the whole
+// manoeuvre. The preview now also measures how far the NEXT corner is: inside
+// chainTurnMeters it stays on at the same zoom and only the framed corner (and
+// so the rotation) moves forward, so the map holds the tight view and rotates.
+// Beyond that distance it releases normally, because there is a long straight
+// where the wide Phase 2 view is the right one.
+//
 // Everything here is pure math on decoded [lat, lng] points, so it is fully
 // unit-testable with synthetic legs (see /tmp/taz tests).
 
@@ -54,6 +64,20 @@ export const TURN_PREVIEW_DEFAULTS = {
 
   // Keep the view until the driver is this far BEYOND the turn point.
   releasePastMeters: 30,
+
+  // ── CHAINED TURNS (owner report Dec 2 2026) ────────────────────────────────
+  // A zigzag or a double left/right puts two corners a few dozen metres apart.
+  // Releasing the first corner let Phase 2 zoom back out, then the second
+  // corner zoomed in again, so the driver watched an animated zoom-out followed
+  // by an animated zoom-in through the manoeuvre. When the NEXT corner is
+  // within this distance of the driver the preview now STAYS ON at the same
+  // zoom and only the framed corner (and therefore the rotation target) moves
+  // forward, so the tight view holds and the map just rotates.
+  chainTurnMeters: 150,
+  // Switch the framed corner from the one being executed to the chained one
+  // this many metres BEFORE it, so the rotation starts while the driver is
+  // still straightening out of the first corner.
+  chainSwitchBeforeMeters: 10,
 
   // Bearing windows either side of a vertex used to measure the heading change
   // (smooths out HERE polyline noise and gentle lane curvature).
@@ -447,6 +471,17 @@ export const evaluateTurnPreview = ({
     return { active: false, turn: null, bounds: null, reason, nearestDistM: a.nearestDistM };
   }
 
+  // The next corner that sits within chaining distance ahead of the driver, if
+  // any. Computed before the hold branch so an active preview can hand over to
+  // it without ever releasing.
+  const chainedTurn = (() => {
+    const next = a.upcoming;
+    if (!next) return null;
+    if (!Number.isFinite(next.aheadM)) return null;
+    if (next.aheadM <= 0 || next.aheadM > opt.chainTurnMeters) return null;
+    return next;
+  })();
+
   // 1. Already previewing this turn? Keep it until the driver is past it.
   //    Matching is by PROGRESS along the leg, not by "is this vertex in the
   //    upcoming/passed list": while the driver sits ON the turn vertex it is
@@ -459,11 +494,26 @@ export const evaluateTurnPreview = ({
     const heldLat = Number.isFinite(activeTurn.lat) ? activeTurn.lat : (a.upcoming?.lat ?? a.passed?.lat);
     const heldLon = Number.isFinite(activeTurn.lon) ? activeTurn.lon : (a.upcoming?.lon ?? a.passed?.lon);
     if (insideWindow && Number.isFinite(heldLat) && Number.isFinite(heldLon)) {
+      // Chained turn: once the driver is essentially AT the corner being
+      // executed, hand the frame to the next corner instead of releasing and
+      // re-entering (which is what produced the zoom out / zoom in).
+      if (chainedTurn && delta >= -opt.chainSwitchBeforeMeters) {
+        return {
+          active: true,
+          turn: chainedTurn,
+          aheadM: chainedTurn.aheadM,
+          nextTurnAheadM: chainedTurn.aheadM,
+          progressM: a.progressM,
+          bounds: boundsFor(chainedTurn),
+          reason: 'chaining',
+        };
+      }
       const heldTurn = { ...activeTurn, lat: heldLat, lon: heldLon, aheadM: -delta };
       return {
         active: true,
         turn: heldTurn,
         aheadM: -delta,
+        nextTurnAheadM: chainedTurn ? chainedTurn.aheadM : null,
         progressM: a.progressM,
         bounds: boundsFor(heldTurn),
         reason: 'holding',
@@ -493,6 +543,25 @@ export const evaluateTurnPreview = ({
         return { active: false, turn: null, bounds: null, reason: 'near_completed_stop', nearStopM: _nearStopM };
       }
     }
+  }
+
+  // 1.8 Chained turn after the first corner was passed: the preview is still at
+  //     the tight zoom, so keep it and simply re-aim at the second corner. This
+  //     must run BEFORE the zoom gate, which would otherwise refuse to restart
+  //     at previewMaxZoom and let Phase 2 zoom back out.
+  //     It only applies when a preview was ALREADY running (activeTurn set):
+  //     with nothing on screen the normal entry gate below still decides, so a
+  //     far-away second corner can never start a preview on its own.
+  if (activeTurn && chainedTurn) {
+    return {
+      active: true,
+      turn: chainedTurn,
+      aheadM: chainedTurn.aheadM,
+      nextTurnAheadM: chainedTurn.aheadM,
+      progressM: a.progressM,
+      bounds: boundsFor(chainedTurn),
+      reason: 'chaining',
+    };
   }
 
   // 2. Start a new preview — only from a zoomed-out map.

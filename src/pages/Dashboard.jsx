@@ -1932,7 +1932,7 @@ function Dashboard() {
                   );
                 }
               } catch (_) { /* rotation is cosmetic, never break the preview */ }
-              console.log(`🎯 [TurnAutoZoom] ${_tpRes.reason} ahead=${Math.round(_tpRes.turn?.aheadM ?? 0)}m angle=${Math.round(_tpRes.turn?.angleDeg ?? 0)}deg zoom=${window.__currentMapZoom}`);
+              console.log(`🎯 [TurnAutoZoom] ${_tpRes.reason} ahead=${Math.round(_tpRes.turn?.aheadM ?? 0)}m next=${_tpRes.nextTurnAheadM == null ? '-' : Math.round(_tpRes.nextTurnAheadM)}m angle=${Math.round(_tpRes.turn?.angleDeg ?? 0)}deg zoom=${window.__currentMapZoom}`);
               // OWNER REQUEST (Dec 1 2026): "can the zoom in and zoom back out on
               // turns be a little more animated instead of sudden and abrupt?" The
               // fit now FLIES (see the fly branch in DeliveryMap): Leaflet's normal
