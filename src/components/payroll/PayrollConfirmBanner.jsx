@@ -34,7 +34,7 @@ const daysSince = (dayKey, todayKey) => {
   return Math.round((b - a) / 86400000);
 };
 
-function PayrollConfirmBanner({ currentUser }) {
+function PayrollConfirmBanner({ currentUser, fluid = false }) {
   const navigate = useNavigate();
   const [target, setTarget] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -124,7 +124,7 @@ function PayrollConfirmBanner({ currentUser }) {
       data-testid="payroll-confirm-banner"
       role="status"
       className="mx-auto flex items-center gap-2.5 rounded-xl border-2 border-emerald-400/80 bg-gradient-to-r from-emerald-50 via-green-50 to-emerald-50 px-3.5 py-2 text-[13px] text-slate-900 shadow-md shadow-emerald-900/10 ring-1 ring-emerald-300/60 dark:border-emerald-500/70 dark:from-slate-800 dark:via-slate-800 dark:to-slate-900 dark:text-emerald-50 dark:shadow-black/40 dark:ring-emerald-500/30"
-      style={{ width: 'min(95vw, 370px)' }}
+      style={{ width: fluid ? '100%' : 'min(95vw, 370px)' }}
     >
       <span aria-hidden className="text-base leading-none">💵</span>
       <button

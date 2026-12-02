@@ -30,7 +30,7 @@ const readDismissedToday = () => {
   try { return localStorage.getItem(dayKey()) === 'true'; } catch { return false; }
 };
 
-function WinterModeBanner() {
+function WinterModeBanner({ fluid = false }) {
   const [winter, setWinter] = useState(null);
   const [dismissed, setDismissed] = useState(readDismissedToday);
   const timerRef = useRef(null);
@@ -65,7 +65,7 @@ function WinterModeBanner() {
     <div
       data-testid="winter-mode-banner"
       className="mx-auto flex items-center gap-2.5 rounded-xl border-2 border-sky-400/80 bg-gradient-to-r from-sky-100 via-blue-100 to-sky-100 px-3.5 py-2 text-[13px] text-slate-900 shadow-md shadow-sky-900/10 ring-1 ring-sky-300/60 dark:border-sky-500/70 dark:from-slate-800 dark:via-slate-800 dark:to-slate-900 dark:text-sky-50 dark:shadow-black/40 dark:ring-sky-500/30"
-      style={{ width: 'min(95vw, 370px)' }}
+      style={{ width: fluid ? '100%' : 'min(95vw, 370px)' }}
       role="status"
     >
       <span aria-hidden className="text-base leading-none">❄️</span>

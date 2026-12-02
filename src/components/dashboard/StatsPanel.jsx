@@ -26,7 +26,6 @@ import IssueBalloon from "@/components/dashboard/IssueBalloon";
 import ErrorFlagIndicator from "@/components/dashboard/ErrorFlagIndicator";
 import HeyDocToggleButton from "@/components/voice/HeyDocToggleButton";
 import DashboardOfflineSync from '@/components/dashboard/DashboardOfflineSync';
-import OfflineSyncIndicator from '@/components/layout/OfflineSyncIndicator';
 import ActivePayStats from '@/components/dashboard/ActivePayStats';
 import PullToSync from '@/components/dashboard/PullToSync';
 import ExportRouteButton from '@/components/deliveries/ExportRouteButton';
@@ -484,12 +483,10 @@ export default function StatsPanel({
 
   return (
     <div ref={statsContainerRef} data-dashboard-stats-container className={statsCardPositioning} style={{ zIndex: isMobile && isExpanded ? 20 : isMobile ? 20 : 40, position: 'absolute', pointerEvents: 'none', visibility: statsPanelOpacity < 0.1 ? 'hidden' : 'visible', transition: 'visibility 0s linear 0.5s' }}>
-      {/* OfflineSyncIndicator: absolutely positioned beside the stats card container on desktop, not inside it */}
-      {!isMobile && !isStatsCardCentered &&
-      <div style={{ position: 'absolute', left: `${StatsCardMinWidth + 8}px`, top: 0, pointerEvents: 'auto', width: '240px' }}>
-          <OfflineSyncIndicator inline={true} />
-        </div>
-      }
+      {/* OWNER REQUEST Dec 2 2026: the Offline DB notification control now always
+          lives inside the stats card container's expanded section, on every
+          device. The old absolutely-positioned copy beside the card is gone (that
+          space is now used by the floating winter / payroll notices). */}
       <div ref={statsCardRef} className="flex flex-col items-start gap-1 relative"
       style={{ opacity: statsPanelOpacity, transition: 'opacity 0.5s ease-in-out', pointerEvents: statsPanelOpacity < 0.1 ? 'none' : 'auto', width: isMobile ? window.innerWidth < 625 ? `${Math.round(window.innerWidth * 0.95)}px` : '370px' : `${StatsCardMinWidth}px`, minWidth: isMobile ? undefined : `${StatsCardMinWidth}px`, maxWidth: isMobile ? undefined : `${StatsCardMinWidth}px` }}
       onMouseEnter={() => handleStatsPanelInteraction(true)}
@@ -1033,14 +1030,14 @@ export default function StatsPanel({
                 </div>
               </>}
 
-              {(isStatsCardCentered || isMobile) && <>
-                {/* Owner Nov 24 2026: this border-t read as an extra divider bar
-                    sitting right under the driver-select + InterStore row (the
-                    dispatcher card is always expanded), and its mt-2/pt-2 padded
-                    the card. Divider removed, gap tightened to 2px. */}
-                <div className="pt-0.5"></div>
-                <DashboardOfflineSync currentUser={currentUser} dailyPolylineCount={dailyPolylineCount} isExpanded={isExpanded} />
-              </>}
+              {/* Owner Nov 24 2026: this border-t read as an extra divider bar
+                  sitting right under the driver-select + InterStore row (the
+                  dispatcher card is always expanded), and its mt-2/pt-2 padded
+                  the card. Divider removed, gap tightened to 2px.
+                  OWNER REQUEST Dec 2 2026: shown on ALL devices inside the
+                  expanded section (previously desktop rendered it beside the card). */}
+              <div className="pt-0.5"></div>
+              <DashboardOfflineSync currentUser={currentUser} dailyPolylineCount={dailyPolylineCount} isExpanded={isExpanded} />
             </motion.div>}
           </AnimatePresence>
         </motion.div>

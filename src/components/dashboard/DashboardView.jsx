@@ -384,15 +384,29 @@ function DashboardView({
     return remainingPolylineDistanceKm(immersiveOverlayDelivery, driverLat, driverLon, _crowFliesKm);
   }, [immersiveOverlayDelivery, immersiveOverlayIsPickup, immersiveOverlayPatient, immersiveOverlayStore, immersiveIsInterStore, immersiveInterStoreLocation, immersiveLiveDriverLocation, allDriverLocations, driverLocation, selectedDriverId, currentUser?.id]);
 
+  // OWNER REQUEST Dec 2 2026: on non-mobile / wider screens the winter and
+  // payroll notices float over the map beside the stats card, so the map is no
+  // longer pushed down. Phones and narrow centred layouts keep them in flow.
+  const bannersOverlayOnMap = !isMobile && !isStatsCardCentered;
+
   return (
     <div className="h-full w-full flex flex-col overflow-hidden" style={{ background: 'var(--bg-slate-50)' }}>
 
-      {/* Winter Mode — padded ETAs + wider GPS-drift tolerances while enabled */}
-      <WinterModeBanner />
+      {/* OWNER REQUEST Dec 2 2026: on non-mobile / wider screens both notices
+          float OVER the map beside the stats card (same width as the stats card
+          panel) instead of sitting in the flex column and pushing the map down.
+          Phones and narrow centred layouts keep the in-flow strip exactly as
+          before. Rendered inside the map area so the map keeps its full height. */}
+      {!bannersOverlayOnMap &&
+      <>
+        {/* Winter Mode — padded ETAs + wider GPS-drift tolerances while enabled */}
+        <WinterModeBanner />
 
-      {/* Payroll confirmation — persistent until the driver confirms, the paid
-          amount reaches the amount owed, or an admin finalizes (owner Dec 1 2026) */}
-      <PayrollConfirmBanner currentUser={currentUser} />
+        {/* Payroll confirmation — persistent until the driver confirms, the paid
+            amount reaches the amount owed, or an admin finalizes (owner Dec 1 2026) */}
+        <PayrollConfirmBanner currentUser={currentUser} />
+      </>
+      }
 
       {isSnapshotModeActive && isAppOwner(currentUser) &&
         <div className="absolute left-0 top-0 bottom-0 z-[250]">
@@ -463,6 +477,24 @@ function DashboardView({
             Anchored on BASE heights so panel/card expansion never moves it.
             Data: shared AppSettings 'dashboard_weather' record, pushed by the
             5-minute dashboardWeatherPoll workflow via the AppSettings WS. */}
+        {bannersOverlayOnMap &&
+        <div
+          data-map-banner-overlay="true"
+          className="absolute z-[240] flex flex-col items-stretch gap-2"
+          style={{
+            top: '8px',
+            /* same left edge as the stats card (left-2, or left-24 in snapshot
+               mode) plus its 385px width and an 8px gap */
+            left: isSnapshotModeActive ? '489px' : '401px',
+            width: '385px',
+            pointerEvents: 'none'
+          }}
+        >
+          <div style={{ pointerEvents: 'auto' }}><WinterModeBanner fluid /></div>
+          <div style={{ pointerEvents: 'auto' }}><PayrollConfirmBanner currentUser={currentUser} fluid /></div>
+        </div>
+        }
+
         <DashboardWeatherBar
           currentUser={currentUser}
           statsContainerBaseHeight={statsContainerBaseHeight}
