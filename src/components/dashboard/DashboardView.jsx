@@ -482,10 +482,12 @@ function DashboardView({
           data-map-banner-overlay="true"
           className="absolute z-[240] flex flex-col items-stretch gap-2"
           style={{
-            top: '8px',
-            /* same left edge as the stats card (left-2, or left-24 in snapshot
-               mode) plus its 385px width and an 8px gap */
-            left: isSnapshotModeActive ? '489px' : '401px',
+            /* OWNER REQUEST Dec 2 2026: centred and aligned to the same top edge
+               as the stats card container (panel wrapper sits at -5px, card at
+               top-2, so the card's top edge is 3px into the map area). */
+            top: '3px',
+            left: '50%',
+            transform: 'translateX(-50%)',
             width: '385px',
             pointerEvents: 'none'
           }}
