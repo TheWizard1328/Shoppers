@@ -1565,7 +1565,13 @@ Deno.serve(async (req) => {
                 _safeEncoded = _prevPt && Number.isFinite(Number(_prevPt.lat))
                   ? encodeGooglePolyline([[Number(_prevPt.lat), Number(_prevPt.lon)], [Number(st.lat), Number(st.lng)]])
                   : null;
-              } else if (liveOnLeg && _end) {
+              } else if (_end) {
+                // OWNER REPORT (Dec 2 2026, w29): the 60 m rule used to apply only to a
+                // live-GPS leg, so the resume re-optimize after Robert's break stored stop
+                // 12's leg as an 8 m stub parked on the cycling end marker - 1.1 km short of
+                // the patient at 18524 77 Ave - because the 0.02 deg (~2 km) check above
+                // passed it. The blue current leg then vanished from every device. The 60 m
+                // completeness rule now applies to EVERY leg, live-GPS or not.
                 // OWNER REPORT (Dec 2 2026, client parity): re-optimizing with the driver part
                 // way along the leg drew the line only up to the driver, then the rest lagged
                 // in or never came. The 2 km check above passes a leg that ends at the
