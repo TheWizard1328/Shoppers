@@ -105,9 +105,13 @@ export const TURN_PREVIEW_DEFAULTS = {
   postCompletionSuppressMeters: 120,
 
   // How long the feature stays OFF after a deviation before it may re-arm.
-  // The distance gate re-trips on every tick while the driver is still off
-  // route, so in practice it stays off until they are back on a leg.
-  deviationSuppressMs: 180000,
+  // OWNER DIRECTION (Dec 1 2026): "we don't need that 3 minute after a deviation
+  // gate ... that would potentially stop it from zooming and rotating on several
+  // turns after a deviation update". Three minutes swallowed every corner until
+  // the next regen. The distance gate re-trips on every tick while the driver is
+  // genuinely off route, and a redrawn leg now clears the window outright (see
+  // the legKey change below), so this is only a short anti-flap backstop.
+  deviationSuppressMs: 20000,
 };
 
 const R_EARTH_M = 6371000;
@@ -569,6 +573,12 @@ export const createTurnPreviewController = (options) => {
         cacheKey = legKey;
         cachePoints = encodedPoints;
         activeTurn = null;
+        // A NEW leg means the route was redrawn - the deviation regen just
+        // rebuilt the geometry around where the driver actually is, so the old
+        // "off route" window is stale. Re-arm immediately instead of waiting it
+        // out (owner direction Dec 1 2026): otherwise a single deviation killed
+        // the turn preview for several corners.
+        suppressUntil = 0;
       }
 
       // Deviation suppression: stay in normal Phase 2 until it expires.
