@@ -4346,7 +4346,11 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           <DialogHeader>
             <div className="flex items-start justify-between gap-2 pr-6">
               <div className="min-w-0">
-                <DialogTitle>{feesViewMode === 'year' ? 'Fees by month' : 'Fees by day'} — {feesByDayLoc ? (config?.locations || []).find((l) => l.location_id === feesByDayLoc)?.name || 'card' : ''}</DialogTitle>
+                {/* OWNER REQUEST (Dec 3 2026): the popout is opened from one
+                    store's card button, but its store checkboxes decide what is
+                    actually shown, so the title must not name the store that
+                    happened to open it. */}
+                <DialogTitle>{feesViewMode === 'year' ? 'Fees by month' : 'Fees by day'}</DialogTitle>
                 <DialogDescription className="mt-1.5">
                   {feesViewMode === 'year' ?
                   'Month-by-month fees for collected CODs, full year, per store.' :

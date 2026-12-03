@@ -23,6 +23,20 @@ import { edmontonBusinessDayKey, parseAnyTimestamp } from "@/components/utils/al
  */
 
 const txKeyOf = (raw) => String(raw || '').replace(/:[^:]*$/, '');
+
+/**
+ * OWNER REQUEST (Dec 3 2026): "we will need those months back filled for the
+ * records for 2026." The January-June 2026 ledger rows were backfilled from
+ * Square after the fact, so they carry the COD item name ("01/02(BD)-Cheryl De
+ * Souza") but no delivery_id, which left sale_class at 'other_sale'. They are
+ * real COD collections all the same, so this panel treats a collected card row
+ * as COD either by its sale_class or by its COD item name. Nothing is
+ * re-stamped on the ledger, so no other view changes behaviour.
+ */
+const COD_ITEM_NAME_RE = /\d{1,2}\/\d{1,2}\([A-Z]{2,3}\)/;
+const isCodCollectionRow = (e) =>
+  String(e?.sale_class || '') === 'cod_collection' ||
+  COD_ITEM_NAME_RE.test(String(e?.cod_item_name || ''));
 const money = (cents) => `$${(Math.max(0, cents) / 100).toFixed(2)}`;
 
 const MONTHS_BACK = 8; // selectable month range
@@ -98,7 +112,7 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
         const out = [];
         for (let page = 0; page < 40; page++) {
           const rows = await base44.entities.SquareLedgerEntry.filter(
-            { sale_class: 'cod_collection', occurred_at: { $gte: since, $lte: until } },
+            { entry_kind: 'collected', occurred_at: { $gte: since, $lte: until } },
             'created_date', 500, out.length
           ).catch(() => []);
           const list = rows || [];
@@ -136,7 +150,7 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
       if (!e?.occurred_at) continue;
       const lid = String(e.location_id || '');
       if (!perStore.has(lid)) continue;
-      if (String(e.sale_class || '') !== 'cod_collection') continue;
+      if (!isCodCollectionRow(e)) continue;
       if (String(e.entry_kind || '') !== 'collected') continue;
       if (String(e.tender_type || '').toUpperCase() !== 'CARD') continue;
       if (String(e.status || '').toUpperCase() !== 'COMPLETED') continue;
@@ -202,7 +216,7 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
         const out = [];
         for (let page = 0; page < 10; page++) {
           const rows = await base44.entities.SquareLedgerEntry.filter(
-            { sale_class: 'cod_collection', occurred_at: { $gte: `${month}-01T00:00:00.000Z`, $lte: until } },
+            { entry_kind: 'collected', occurred_at: { $gte: `${month}-01T00:00:00.000Z`, $lte: until } },
             'created_date', 500, out.length
           ).catch(() => []);
           const list = rows || [];
@@ -363,7 +377,7 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
     for (const e of entries || []) {
       if (!e?.occurred_at) continue;
       if (!selectedIds.has(String(e.location_id || ''))) continue;
-      if (String(e.sale_class || '') !== 'cod_collection') continue;
+      if (!isCodCollectionRow(e)) continue;
       if (String(e.entry_kind || '') !== 'collected') continue;
       if (String(e.tender_type || '').toUpperCase() !== 'CARD') continue;
       if (String(e.status || '').toUpperCase() !== 'COMPLETED') continue;
