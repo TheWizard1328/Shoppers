@@ -27,7 +27,29 @@ export default function MapViewCycleFAB({
   // STORE SCOPE (owner report Nov 2 2026): the FAB ring + count only reflect
   // patients whose delivery belongs to the viewer's own store (dispatchers),
   // their own route (drivers), or everything (admins/owners).
-  const { currentUser: _fabViewer, appUsers: _fabAppUsers, stores: _fabStores } = useAppData();
+  const { currentUser: _fabViewer, appUsers: _fabAppUsers, stores: _fabStores, isFormOverlayOpen: _fabFormOverlayOpen } = useAppData();
+
+  // ── FORM-OVERLAY LOCK (owner report Dec 3 2026) ────────────────────────────
+  // "the MapcycleFAB for dispatchers is not getting blocked by the Add To Route
+  // form's blocking background. When the form is open I can still click the FAB."
+  // The FAB paints at z 10080, above the form dimmer (z 10020) and above Radix
+  // dialogs (z 10000/10001), so the modal backdrop could never swallow the tap.
+  // While any registered form overlay is open the FAB now drops out of the way
+  // exactly like an expanded stop card: no pointer events, no paint, z 100.
+  const overlayBlocked = _fabFormOverlayOpen === true;
+  const hiddenForOverlay = overlayBlocked || hideForExpandedCard;
+
+  // Belt and braces for dialogs that never register with setIsFormOverlayOpen:
+  // refuse the cycle if a modal is open in the DOM at click time (one cheap
+  // query per tap, no observers).
+  const isModalOpenInDom = () => {
+    if (typeof document === 'undefined') return false;
+    try {
+      return !!document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]');
+    } catch (_) {
+      return false;
+    }
+  };
   const _fabViewerAppUser = React.useMemo(
     () => (_fabAppUsers || []).find((u) => u?.user_id === _fabViewer?.id) || null,
     [_fabAppUsers, _fabViewer?.id]
@@ -298,7 +320,7 @@ export default function MapViewCycleFAB({
   return (
     <motion.div
       initial={{ scale: 0, opacity: 0 }}
-      animate={{ scale: 1, opacity: hideForExpandedCard ? 0 : 1 }}
+      animate={{ scale: 1, opacity: hiddenForOverlay ? 0 : 1 }}
       exit={{ scale: 0, opacity: 0 }}
       transition={{ type: "spring", stiffness: 260, damping: 20 }}
       className="z-[100]"
@@ -309,7 +331,8 @@ export default function MapViewCycleFAB({
          cards, so a card can never swallow the button; an EXPANDED card still
          wins (z drops back to 100 and pointer events are off), which is the
          long-standing rule. */
-      style={{ position: fabPosition, bottom: `${bottomPixels}px`, right: `${rightPixels}px`, zIndex: hideForExpandedCard ? 100 : 10080, pointerEvents: hideForExpandedCard ? 'none' : 'auto' }}>
+      aria-hidden={hiddenForOverlay ? 'true' : undefined}
+      style={{ position: fabPosition, bottom: `${bottomPixels}px`, right: `${rightPixels}px`, zIndex: hiddenForOverlay ? 100 : 10080, pointerEvents: hiddenForOverlay ? 'none' : 'auto' }}>
       
       <motion.div
         animate={isFlashing ? { scale: [1, 1.2, 1], opacity: [1, 0.6, 1] } : { scale: 1, opacity: 1 }}
@@ -317,6 +340,12 @@ export default function MapViewCycleFAB({
         <Button
           onClick={(event) => {
             if (!isEnabled) {
+              event.preventDefault();
+              event.stopPropagation();
+              return;
+            }
+            // A modal form owns the screen: the FAB must not cycle the map behind it.
+            if (overlayBlocked || isModalOpenInDom()) {
               event.preventDefault();
               event.stopPropagation();
               return;
