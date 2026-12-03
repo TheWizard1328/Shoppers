@@ -335,14 +335,22 @@ export default function MapViewCycleFAB({
       transition={{ type: "spring", stiffness: 260, damping: 20 }}
       className="z-[100]"
       data-map-cycle-fab="true"
-      /* OWNER REPORT (Dec 1 2026): dispatchers could not CLICK the map-cycle
-         FAB — a taller stop card painted over it (cards are z 10070 inside their
-         own wrapper, this row was z 100). The row now paints above the collapsed
-         cards, so a card can never swallow the button; an EXPANDED card still
-         wins (z drops back to 100 and pointer events are off), which is the
-         long-standing rule. */
+      /* STACKING ORDER — owner rule Dec 3 2026: "I don't care if the Fab shows
+         through the 60% dimmer as long as the dimmer is above the Fab and the Fab
+         is below the stop cards so that when the stop cards expand especially on
+         a mobile device the Fab isn't on top of the stop card."
+         Visible z is 10015, which sits:
+           above the guide tab (9999) and the Radix modal band (10000-10005),
+           below the Add to Route / patient form dimmers (10020 desktop, 60000
+           and 65000 on a phone) and below the stop cards (10070).
+         So a form dimmer covers and eats the tap, and an expanded stop card
+         paints over the button instead of the button sitting on top of it.
+         This reverses the Dec 1 2026 raise to 10080, which had put the FAB above
+         the cards. An EXPANDED card still also drops the FAB to z 100 with
+         pointer events off (long-standing rule), and the form/modal lock still
+         suppresses the button so it can never cycle the map behind a modal. */
       aria-hidden={hiddenForOverlay ? 'true' : undefined}
-      style={{ position: fabPosition, bottom: `${bottomPixels}px`, right: `${rightPixels}px`, zIndex: hiddenForOverlay ? 100 : 10080, pointerEvents: hiddenForOverlay ? 'none' : 'auto', opacity: hiddenForOverlay ? 0 : 1 }}>
+      style={{ position: fabPosition, bottom: `${bottomPixels}px`, right: `${rightPixels}px`, zIndex: hiddenForOverlay ? 100 : 10015, pointerEvents: hiddenForOverlay ? 'none' : 'auto', opacity: hiddenForOverlay ? 0 : 1 }}>
       
       <motion.div
         animate={isFlashing ? { scale: [1, 1.2, 1], opacity: [1, 0.6, 1] } : { scale: 1, opacity: 1 }}
