@@ -12,6 +12,7 @@ import { isAppOwner, userHasRole } from "@/components/utils/userRoles";
 import { edmontonBusinessDayKey, edmontonWallString, parseAnyTimestamp } from "@/components/utils/albertaTime";
 import { changeCodTender, refundCodDelivery } from "./codTenderActions";
 import { sumAdjustmentsByLoc } from '@/components/utils/cardBalanceAdjustments';
+import { addManualTransfer, deleteManualTransfer, manualTransfersSince, sumManualTransfersByLoc, FOLDER_KEY } from '@/components/utils/cardTransfers';
 import { buildStoreToLocMap, computeWeeklyCodTotalsByStore, weeklyAvgByLocFromStores, getBalanceLevel, safeBalanceLevel, BALANCE_LEVELS, computeCodOutstandingDetailed, loadCardPayouts, loadCardTopups, loadDeliveryCardCredits, computeNetCollected, DEFAULT_FOLDER_RATE, payoutsByLocation, computePendingCodDeduction, estimateCardFeeCents, folderCentsFor, markFailedCodRefunded, invalidateIdbReadCache, invalidateServerOverlay, sendFailedRefundAlerts, getAllDeliveriesIdb, publishFromBalancesPage, healDeliveryMirror } from "./useSquareBalancesSummary";
 import { getSummarySnapshot, deserializeSummary, mergeRowsIntoSummarySnapshot } from "./squareBalancesOfflineManager";
 import { setRowsSnapshot, rowsSignature } from "./squareBalancesRowsSnapshot";
@@ -2804,8 +2805,15 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
     // deleted) is added back here so the balance stops reading short by that
     // exact amount. Scope mirrors credits/withdrawals: since the last true-up.
     const adjustmentCentsByLoc = sumAdjustmentsByLoc(config, config?.trued_up_at || null);
+    // MANUAL CARD TRANSFERS (owner report Dec 2 2026): money the owner moved
+    // between the cards or out of the folder. Square never exposes these, so
+    // they are recorded on the config and applied here — the source card loses
+    // it, the destination card gains it. Folder moves are handled in
+    // folderTotal, not on a card.
+    const transferCentsByLoc = sumManualTransfersByLoc(config, config?.trued_up_at || null);
     return (config.locations || []).map((loc) => {
       const adjCents = adjustmentCentsByLoc.get(String(loc.location_id)) || 0;
+      const transferCents = transferCentsByLoc.get(String(loc.location_id)) || 0;
       // OWNER SPEC (Oct 7 2026) — STRICTLY DELIVERY DATA: gross/fees/loan/
       // folder/credits come from FINISHED deliveries' recorded Debit/Credit
       // cod_payments (loadDeliveryCardCredits), net of the fee rate sheet.
@@ -2891,11 +2899,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // Full integer-cent estimate (owner spec Oct 7 2026, "CW $10.64 vs
         // $10.65"): float dollar addition can land a cent off — sum cents,
         // divide once.
-        cardEstimate: (Math.round(Number(loc.card_start || 0) * 100) + Math.round(credits * 100) - Math.round(withdrawn * 100) - pendingDeductCents + adjCents) / 100,
+        cardEstimate: (Math.round(Number(loc.card_start || 0) * 100) + Math.round(credits * 100) - Math.round(withdrawn * 100) - pendingDeductCents + adjCents + transferCents) / 100,
         // Breakdown parts (owner report Nov 20 2026: "the cards don't match the
         // true-up values"). Exposed so the card can show its own arithmetic
         // instead of asking the owner to trust a single number.
         cardBase: r2(Number(loc.card_start || 0)),
+        cardTransfers: r2(transferCents / 100),
         cardCredits: r2(credits),
         cardWithdrawn: r2(withdrawn),
         cardCodCharges: r2(pendingDeductCents / 100),
@@ -3093,8 +3102,52 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
     // applied folder% per payment. No ledger rows involved.
     let total = Number(config.folder_start || 0);
     for (const dc of deliveryCredits.values()) total += Number(dc.folder || 0);
+    // Folder moves the owner made himself (Folder -> card, card -> Folder).
+    const folderCents = sumManualTransfersByLoc(config, config?.trued_up_at || null).get(FOLDER_KEY) || 0;
+    total += folderCents / 100;
     return Math.round(total * 100) / 100;
   }, [config, deliveryCredits]);
+
+  // ── MANUAL CARD TRANSFERS (owner report Dec 2 2026) ───────────────────────
+  // Square never exposes Square Card / folder moves, so the owner records them
+  // here and they apply to the current true-up window (source card −, destination
+  // card +, Folder either way). Without this the estimate threw his transfers
+  // away on every settlement.
+  const [transferDraft, setTransferDraft] = useState({ from: '', to: '', amount: '' });
+  const [savingTransfer, setSavingTransfer] = useState(false);
+  const manualTransfers = useMemo(() => manualTransfersSince(config, config?.trued_up_at || null), [config]);
+  const locationOptions = useMemo(() => [
+    { id: FOLDER_KEY, name: 'Folder' },
+    ...(config?.locations || []).map((l) => ({ id: String(l.location_id), name: l.name || l.location_id })),
+  ], [config]);
+  const locNameOf = useCallback((id) => {
+    if (String(id) === FOLDER_KEY) return 'Folder';
+    return (config?.locations || []).find((l) => String(l.location_id) === String(id))?.name || String(id || '');
+  }, [config]);
+  const saveManualTransfer = useCallback(async () => {
+    const amount = Number(String(transferDraft.amount || '').replace(/[^0-9.]/g, ''));
+    if (!transferDraft.from || !transferDraft.to || transferDraft.from === transferDraft.to || !(amount > 0)) return;
+    setSavingTransfer(true);
+    try {
+      const res = await addManualTransfer({
+        from: transferDraft.from,
+        to: transferDraft.to,
+        amountCents: Math.round(amount * 100),
+        byName: currentUser?.full_name || currentUser?.user_name || null,
+      });
+      if (!res.ok) { toast.error('Could not record that transfer'); return; }
+      setTransferDraft({ from: '', to: '', amount: '' });
+      await loadConfig(true);
+      toast.success('Transfer recorded');
+    } finally {
+      setSavingTransfer(false);
+    }
+  }, [transferDraft, currentUser, loadConfig]);
+  const removeManualTransfer = useCallback(async (id) => {
+    const res = await deleteManualTransfer(id);
+    if (!res.ok) { toast.error('Could not remove that transfer'); return; }
+    await loadConfig(true);
+  }, [loadConfig]);
 
   // FRESH SERVER READ FOR TRUE-UP (owner report Nov 20 2026: "in the past if I
   // left a field blank it would update it to some older stale value"). The
@@ -4313,6 +4366,65 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           }
         </DialogContent>
       </Dialog>
+
+      {/* TRANSFERS I MOVED (owner report Dec 2 2026): card-to-card and
+          Folder-to-card moves the owner made himself. Square does not expose
+          them, so they are recorded here and applied to the estimate. */}
+      {(ownerCanEdit || manualTransfers.length > 0) &&
+      <div className="rounded-xl border border-slate-200 dark:border-slate-700/60 bg-white dark:bg-slate-800/60 p-3">
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-700 dark:text-slate-200">
+              <ArrowLeftRight className="w-4 h-4 text-blue-600 dark:text-blue-400" /> Transfers I moved (since true-up)
+            </div>
+            <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+              {manualTransfers.length} transfer{manualTransfers.length === 1 ? '' : 's'}
+            </div>
+          </div>
+          <div className="space-y-1 max-h-56 overflow-y-auto">
+            {manualTransfers.length === 0 &&
+          <div className="text-[11px] text-slate-400 px-1 py-1">No card-to-card or folder transfers recorded since the last true-up.</div>
+          }
+            {manualTransfers.map((t) =>
+          <div key={t.id} className="flex items-center justify-between gap-2 text-xs px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/40">
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium text-slate-700 dark:text-slate-200 truncate">
+                    {locNameOf(t.from)} <span className="text-slate-400">→</span> {locNameOf(t.to)}
+                  </div>
+                  <div className="text-[10px] text-slate-400 dark:text-slate-500">{new Date(t.at || Date.now()).toLocaleString()}</div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="font-semibold tabular-nums text-slate-700 dark:text-slate-200">{fmtMoney(Number(t.amount_cents || 0) / 100)}</span>
+                  {ownerCanEdit &&
+              <button type="button" onClick={() => removeManualTransfer(t.id)} className="text-slate-400 hover:text-rose-600 px-1" aria-label="Remove transfer">✕</button>
+              }
+                </div>
+              </div>
+          )}
+          </div>
+          {ownerCanEdit &&
+        <div className="mt-2 grid grid-cols-4 gap-1.5 items-end">
+              <label className="text-[10px] text-slate-500 dark:text-slate-400">From
+                <select value={transferDraft.from} onChange={(e) => setTransferDraft((d) => ({ ...d, from: e.target.value }))} className="mt-0.5 w-full h-8 px-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200">
+                  <option value="">Select</option>
+                  {locationOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                </select>
+              </label>
+              <label className="text-[10px] text-slate-500 dark:text-slate-400">To
+                <select value={transferDraft.to} onChange={(e) => setTransferDraft((d) => ({ ...d, to: e.target.value }))} className="mt-0.5 w-full h-8 px-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200">
+                  <option value="">Select</option>
+                  {locationOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                </select>
+              </label>
+              <label className="text-[10px] text-slate-500 dark:text-slate-400">Amount
+                <Input type="text" inputMode="decimal" value={transferDraft.amount} onFocus={(e) => e.target.select()} onChange={(e) => setTransferDraft((d) => ({ ...d, amount: e.target.value }))} placeholder="0.00" className="mt-0.5 h-8 px-2 text-xs" />
+              </label>
+              <Button type="button" size="sm" className="h-8 px-2 text-xs" disabled={savingTransfer || !transferDraft.from || !transferDraft.to || transferDraft.from === transferDraft.to || !(Number(String(transferDraft.amount).replace(/[^0-9.]/g, '')) > 0)} onClick={saveManualTransfer}>
+                {savingTransfer ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Add'}
+              </Button>
+            </div>
+        }
+        </div>
+      }
 
       {/* Card transfers (owner request, Oct 3 2026): fund moves ONTO the
                                      Square Cards, pulled from the card (MOBILE) locations the per-store
