@@ -298,6 +298,30 @@ export async function handleBatchSave({
       patientDeliveriesNeedingPickupEnsure.forEach((delivery) => {
         if (!delivery?.store_id || !delivery?.delivery_date || !delivery?.driver_id) return;
 
+        // DEFAULT-PICKUP BOOKKEEPING (owner report Dec 3 2026) must run for EVERY
+        // patient stop in the batch, including one that arrives already in_transit.
+        // "The dispatcher created an interstore pickup ... and it did not generate my
+        // default pickups for Friday": the stop was saved straight as in_transit, the
+        // in_transit rule below returned early, and because that stop was the driver's
+        // FIRST stop of the day the zero-stops branch never saw it either, so
+        // ensureDefaultPickupsForDriver was never called and none of his four Friday
+        // store pickups existed. The in_transit rule is only about not inventing a new
+        // pickup container for that stop's own store/slot; it must not suppress the
+        // driver's default pickups for the date.
+        const driverDateKey = `${delivery.driver_id}__${delivery.delivery_date}`;
+        if (!existingStopCountByDriverDate.has(driverDateKey)) {
+          const count = (allDeliveries || []).filter((item) => {
+            if (!item || item.delivery_date !== delivery.delivery_date || item.status === 'Staged') return false;
+            return item.driver_id === delivery.driver_id;
+          }).length;
+          existingStopCountByDriverDate.set(driverDateKey, count);
+        }
+
+        const existingStopCount = existingStopCountByDriverDate.get(driverDateKey) || 0;
+        if (existingStopCount === 0) {
+          defaultPickupDriverDateKeys.add(driverDateKey);
+        }
+
         // OWNER RULE (permanent, Sep 30 2026): if a staged/pending delivery's status was
         // MANUALLY set to in_transit by the user before Add/Done was clicked, skip pickup
         // creation for it. These deliveries are almost always already pre-attached to an
@@ -312,20 +336,6 @@ export async function handleBatchSave({
 
         const key = `${delivery.store_id}__${delivery.delivery_date}__${delivery.driver_id}__${delivery.ampm_deliveries || 'AM'}`;
         if (!groupedEnsureKeys.has(key)) groupedEnsureKeys.set(key, { delivery });
-
-        const driverDateKey = `${delivery.driver_id}__${delivery.delivery_date}`;
-        if (!existingStopCountByDriverDate.has(driverDateKey)) {
-          const count = (allDeliveries || []).filter((item) => {
-            if (!item || item.delivery_date !== delivery.delivery_date || item.status === 'Staged') return false;
-            return item.driver_id === delivery.driver_id;
-          }).length;
-          existingStopCountByDriverDate.set(driverDateKey, count);
-        }
-
-        const existingStopCount = existingStopCountByDriverDate.get(driverDateKey) || 0;
-        if (existingStopCount === 0) {
-          defaultPickupDriverDateKeys.add(driverDateKey);
-        }
       });
 
       console.log('[AddToRoute] Default pickup gating by assigned driver', {
