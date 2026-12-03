@@ -414,8 +414,21 @@ async function handleSyncCatalog(base44, payload={}) {
       const changed = existing.item_name !== cr.item_name || existing.amount !== cr.amount || existing.status !== cr.status;
       if (changed) await base44.asServiceRole.entities.SquareCatalogItems.update(existing.id, cr).catch(() => null);
     } else {
-      await base44.asServiceRole.entities.SquareCatalogItems.create(cr).catch(() => null);
-      mirrorDbCount++;
+      // SAME-ITEM REUSE (owner report Dec 3 2026: "up to 2 copies as the page was
+      // syncing"). When the create step replaces a COD's Square object, the mirror
+      // sees an unknown object id and used to CREATE a second DB row, leaving one
+      // row with delivery_id and one without for the same COD. Reuse the row that
+      // already describes this item (same name + amount) instead.
+      const twin = (existingCatalog || []).find((r) => r?.id
+        && normalizeText(r.item_name) === cr.item_name
+        && toAmountCents(r.amount_cents ?? Math.round(Number(r.amount || 0) * 100)) === cr.amount_cents
+        && String(r.id) !== String(existing?.id || ''));
+      if (twin) {
+        await base44.asServiceRole.entities.SquareCatalogItems.update(twin.id, { ...cr, delivery_id: twin.delivery_id || cr.delivery_id }).catch(() => null);
+      } else {
+        await base44.asServiceRole.entities.SquareCatalogItems.create(cr).catch(() => null);
+        mirrorDbCount++;
+      }
     }
   }
   // Remove DB records for catalog items no longer in Square
