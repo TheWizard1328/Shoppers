@@ -1612,9 +1612,30 @@ export default function DriverPayroll() {
     setPayrollData((prev) => {
       if (!prev) return prev;
       const keptPatients = (prev.patients || []).filter((p) => !freshPatients.some((fp) => fp.id === p?.id));
+      // OWNER REPORT (Dec 3 2026, Nov 16-30): the payroll grid read 151 deliveries
+      // for five drivers, jumped to the full ~850 on Refresh, then fell back to 151.
+      // Root cause: this rebuild REPLACED every delivery in the period with the
+      // device's own local rows. A device only holds the stops it loaded or synced
+      // (its own stores / drivers / days), so a thin local store wiped the server's
+      // complete period out of payrollData right after the deep refresh had loaded
+      // it. The device is NOT authoritative for payroll across all drivers and
+      // stores. The server payload stays the base, and the local rows are merged
+      // in BY ID so a just-edited km / override still wins for the stops this
+      // device has, while stops it never saw are kept untouched.
+      const freshById = new Map(fresh.map((d) => [d.id, d]));
+      const prevDeliveries = prev.deliveries || [];
+      const mergedDeliveries = prevDeliveries.map((d) => {
+        if (!d || !inPeriod(d) || !freshById.has(d.id)) return d;
+        const local = freshById.get(d.id);
+        freshById.delete(d.id);
+        return { ...d, ...local };
+      });
+      // Local stops the payload did not carry at all (created after the last
+      // server gather) are added; nothing is ever removed.
+      freshById.forEach((d) => mergedDeliveries.push(d));
       const next = {
         ...prev,
-        deliveries: [...(prev.deliveries || []).filter((d) => !inPeriod(d)), ...fresh],
+        deliveries: mergedDeliveries,
         patients: [...keptPatients, ...freshPatients],
         __cacheKey: prev.__cacheKey || `${selectedYear}-${selectedCityId}`,
         __periodRefreshedAt: Date.now()

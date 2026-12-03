@@ -571,76 +571,109 @@ export async function exportPayrollPdf({
   const storeColWidth = Math.min(14, (pageWidth - leftMargin * 2 - dayColWidth - 22) / Math.max(displayStores.length, 1));
   const totalColWidth = 14;
 
-  renderGrid(doc, displayStores, dates, storeDataMap, oversizedMap, tableTop, leftMargin, dayColWidth, storeColWidth, totalColWidth, rowHeight);
+  const gridBottom = renderGrid(doc, displayStores, dates, storeDataMap, oversizedMap, tableTop, leftMargin, dayColWidth, storeColWidth, totalColWidth, rowHeight);
 
-  // Second page: Portrait
-  doc.addPage('portrait');
-  const portraitWidth = doc.internal.pageSize.getWidth();
-  let y = 20;
+  // ── Payroll summaries flow straight on from the grid ─────────────────────
+  // OWNER REPORT (Dec 3 2026): the store grid sat alone on a landscape page with
+  // roughly 70mm of empty paper under it, the summaries only began on a fresh
+  // portrait page, and the last driver block ran past the bottom edge and was
+  // clipped. The summaries now start immediately under the grid on the same
+  // page, and every block reserves its own height (plus the totals block when it
+  // is the last thing drawn) before anything is written, so a name can never
+  // land on the page edge again.
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const rightCol = pageWidth - 14;
+  const bottomLimit = pageHeight - 14;
+  const colA = 14, colB = 84, colC = 164;
+  const moneyX = rightCol - 46;
+  let y = gridBottom + 12;
 
-  doc.setFontSize(18);
-  doc.setFont('helvetica', 'bold');
-  doc.text('Driver Payroll Report', 14, y);
-  y += 10;
-  doc.setFontSize(11);
-  doc.setFont('helvetica', 'normal');
-  doc.text(`Period: ${currentPeriod.label}`, 14, y); y += 6;
-  doc.text(`${formatDate(currentPeriod.start)} - ${formatDate(currentPeriod.end)}`, 14, y); y += 6;
-  doc.text(`Pay Period Type: ${payPeriod.charAt(0).toUpperCase() + payPeriod.slice(1)}`, 14, y); y += 12;
+  // One-line heading: the period/cycle info rides beside the title so the first
+  // driver block still fits under the grid instead of being pushed to page 2.
+  const renderSummaryHeading = (continuation) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(continuation ? 11 : 13);
+    const title = continuation ? 'Driver Payroll Report (continued)' : 'Driver Payroll Report';
+    doc.text(title, 14, y);
+    if (!continuation) {
+      const titleWidth = doc.getTextWidth(title);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.text(`${currentPeriod.label} | ${formatDate(currentPeriod.start)} - ${formatDate(currentPeriod.end)} | ${payPeriod.charAt(0).toUpperCase() + payPeriod.slice(1)}`, 14 + titleWidth + 5, y);
+    }
+    y += continuation ? 7 : 8;
+  };
 
-  payrollData.filter((data) => data.totalDeliveries > 0).forEach((data) => {
+  renderSummaryHeading(false);
+
+  const summaryDrivers = payrollData.filter((data) => data.totalDeliveries > 0);
+  const showTotals = payrollData.length > 1;
+  const totalBonus = driversWithDeliveries.reduce((sum, d) => sum + getDriverPeriodValues(d).bonusPay, 0);
+  const totalAppFee = driversWithDeliveries.reduce((sum, d) => sum + getDriverPeriodValues(d).appFeeAmount, 0);
+  const totalsHeight = 30 + (totalBonus > 0 ? 4.5 : 0) + (totalAppFee > 0 ? 4.5 : 0);
+  const totalNet = driversWithDeliveries.reduce((sum, d) => sum + getDriverPeriodValues(d).netPay, 0);
+
+  summaryDrivers.forEach((data, idx) => {
     const periodValues = getDriverPeriodValues(data);
-    if (y > 250) { doc.addPage(); y = 20; }
+    const extras = (periodValues.bonusPay > 0 ? 1 : 0) + (periodValues.appFeeAmount > 0 ? 1 : 0);
+    const blockHeight = 28 + extras * 4.5;
+    const reserve = (showTotals && idx === summaryDrivers.length - 1) ? totalsHeight : 0;
+    if (y + blockHeight + reserve > bottomLimit) {
+      doc.addPage();
+      y = 20;
+      renderSummaryHeading(true);
+    }
+
+    const blockTop = y;
     const driverName = data.driver.user_name || data.driver.full_name;
-    doc.setFontSize(12); doc.setFont('helvetica', 'bold');
-    doc.text(driverName, 14, y); y += 7;
-    doc.setFontSize(9); doc.setFont('helvetica', 'normal');
-    const col1 = 14, col2 = 64, col3 = 114;
-    doc.text(`Rate: $${data.payRate.toFixed(2)}`, col1, y);
-    doc.text(`KM Rate: $${data.extraKmRate.toFixed(3)}/km`, col2, y);
-    doc.text(`OS Rate: $${data.oversizedRate.toFixed(2)}`, col3, y); y += 5;
-    doc.text(`Del: ${data.totalDeliveries} = $${data.totalBasePay.toFixed(2)}`, col1, y);
-    doc.text(`KM: ${data.totalExtraKm.toFixed(2)} = $${data.totalExtraKmPay.toFixed(2)}`, col2, y);
-    doc.text(`OS: ${data.oversizedCount} = $${data.totalOversizedPay.toFixed(2)}`, col3, y); y += 5;
-    doc.text(`Failed: ${data.failedCount}`, col1, y);
-    doc.text(`Store Returns: ${data.storeReturnCount || 0}`, col2, y); y += 7;
-    const rightCol = portraitWidth - 14;
-    doc.setFont('helvetica', 'normal');
-    doc.text('Gross:', rightCol - 40, y - 14); doc.text(`$${(data.grandTotal || 0).toFixed(2)}`, rightCol, y - 14, { align: 'right' });
-    doc.text('Tax:', rightCol - 40, y - 9); doc.text(`$${(data.taxAmount || 0).toFixed(2)}`, rightCol, y - 9, { align: 'right' });
-    doc.text('Deductions:', rightCol - 40, y - 4); doc.text(`-$${periodValues.deductionsTotal.toFixed(2)}`, rightCol, y - 4, { align: 'right' });
-    let detailY = y + 1;
-    doc.setFontSize(8);
+    doc.setFontSize(11); doc.setFont('helvetica', 'bold');
+    doc.text(driverName, colA, y); y += 6;
+    doc.setFontSize(8.5); doc.setFont('helvetica', 'normal');
+    doc.text(`Rate: $${data.payRate.toFixed(2)}`, colA, y);
+    doc.text(`KM Rate: $${data.extraKmRate.toFixed(3)}/km`, colB, y);
+    doc.text(`OS Rate: $${data.oversizedRate.toFixed(2)}`, colC, y); y += 4.5;
+    doc.text(`Del: ${data.totalDeliveries} = $${data.totalBasePay.toFixed(2)}`, colA, y);
+    doc.text(`KM: ${data.totalExtraKm.toFixed(2)} = $${data.totalExtraKmPay.toFixed(2)}`, colB, y);
+    doc.text(`OS: ${data.oversizedCount} = $${data.totalOversizedPay.toFixed(2)}`, colC, y); y += 4.5;
+    doc.text(`Failed: ${data.failedCount}`, colA, y);
+    doc.text(`Store Returns: ${data.storeReturnCount || 0}`, colB, y); y += 6;
+
+    // Money column, top-aligned with the driver name
+    let my = blockTop;
+    doc.setFontSize(8.5); doc.setFont('helvetica', 'normal');
+    doc.text('Gross:', moneyX, my); doc.text(`$${(data.grandTotal || 0).toFixed(2)}`, rightCol, my, { align: 'right' }); my += 4.5;
+    doc.text('Tax:', moneyX, my); doc.text(`$${(data.taxAmount || 0).toFixed(2)}`, rightCol, my, { align: 'right' }); my += 4.5;
+    doc.text('Deductions:', moneyX, my); doc.text(`-$${periodValues.deductionsTotal.toFixed(2)}`, rightCol, my, { align: 'right' }); my += 4.5;
     if (periodValues.bonusPay > 0) {
-      doc.text('Bonus:', rightCol - 40, detailY); doc.text(`+$${periodValues.bonusPay.toFixed(2)}`, rightCol, detailY, { align: 'right' });
-      detailY += 5;
+      doc.text('Bonus:', moneyX, my); doc.text(`+$${periodValues.bonusPay.toFixed(2)}`, rightCol, my, { align: 'right' }); my += 4.5;
     }
     if (periodValues.appFeeAmount > 0) {
       const pctLabel = periodValues.appFeePercent > 0 ? ` (${periodValues.appFeePercent.toFixed(1).replace(/\.0$/, '')}%)` : '';
-      doc.text(`App Fee Cut${pctLabel}:`, rightCol - 40, detailY); doc.text(`+$${periodValues.appFeeAmount.toFixed(2)}`, rightCol, detailY, { align: 'right' });
-      detailY += 5;
+      doc.text(`App Fee Cut${pctLabel}:`, moneyX, my); doc.text(`+$${periodValues.appFeeAmount.toFixed(2)}`, rightCol, my, { align: 'right' }); my += 4.5;
     }
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
-    doc.text('Net:', rightCol - 40, detailY); doc.text(`$${periodValues.netPay.toFixed(2)}`, rightCol, detailY, { align: 'right' });
-    y = detailY + 6;
-    doc.setDrawColor(200, 200, 200); doc.line(14, y, portraitWidth - 14, y); y += 8;
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+    doc.text('Net:', moneyX, my); doc.text(`$${periodValues.netPay.toFixed(2)}`, rightCol, my, { align: 'right' });
+
+    y = Math.max(y, my + 4);
+    doc.setDrawColor(200, 200, 200); doc.line(14, y, rightCol, y); y += 7;
   });
 
-  if (payrollData.length > 1) {
-    if (y > 260) { doc.addPage(); y = 20; }
+  if (showTotals) {
+    if (y + totalsHeight > bottomLimit) {
+      doc.addPage();
+      y = 20;
+      renderSummaryHeading(true);
+    }
     doc.setFontSize(12); doc.setFont('helvetica', 'bold');
     doc.text('Total Payroll (All Drivers)', 14, y);
-    const rightCol = portraitWidth - 14;
-    doc.setFontSize(10); doc.setFont('helvetica', 'normal');
-    doc.text(`Gross: $${grandTotalAllDrivers.toFixed(2)}`, rightCol, y, { align: 'right' }); y += 5;
-    doc.text(`Tax: $${grandTotalTax.toFixed(2)}`, rightCol, y, { align: 'right' }); y += 5;
-    doc.text(`Deductions: $${grandTotalDeductions.toFixed(2)}`, rightCol, y, { align: 'right' }); y += 5;
-    const totalBonus = driversWithDeliveries.reduce((sum, d) => sum + getDriverPeriodValues(d).bonusPay, 0);
-    const totalAppFee = driversWithDeliveries.reduce((sum, d) => sum + getDriverPeriodValues(d).appFeeAmount, 0);
-    if (totalBonus > 0) { doc.text(`Bonus: $${totalBonus.toFixed(2)}`, rightCol, y, { align: 'right' }); y += 5; }
-    if (totalAppFee > 0) { doc.text(`App Fee Cut: $${totalAppFee.toFixed(2)}`, rightCol, y, { align: 'right' }); y += 6; }
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(14);
-    doc.text(`Net: $${driversWithDeliveries.reduce((sum, d) => sum + getDriverPeriodValues(d).netPay, 0).toFixed(2)}`, rightCol, y, { align: 'right' });
+    doc.setFontSize(9); doc.setFont('helvetica', 'normal');
+    doc.text(`Gross: $${grandTotalAllDrivers.toFixed(2)}`, rightCol, y, { align: 'right' }); y += 4.5;
+    doc.text(`Tax: $${grandTotalTax.toFixed(2)}`, rightCol, y, { align: 'right' }); y += 4.5;
+    doc.text(`Deductions: $${grandTotalDeductions.toFixed(2)}`, rightCol, y, { align: 'right' }); y += 4.5;
+    if (totalBonus > 0) { doc.text(`Bonus: $${totalBonus.toFixed(2)}`, rightCol, y, { align: 'right' }); y += 4.5; }
+    if (totalAppFee > 0) { doc.text(`App Fee Cut: $${totalAppFee.toFixed(2)}`, rightCol, y, { align: 'right' }); y += 4.5; }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
+    doc.text(`Net: $${totalNet.toFixed(2)}`, rightCol, y, { align: 'right' });
   }
 
   await savePdfCrossPlatform(doc, filename);
