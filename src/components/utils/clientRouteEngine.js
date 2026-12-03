@@ -2843,15 +2843,39 @@ let _inheritedWindowCount = 0;
   // because the driver cannot deliver meds still on the store shelf; an
   // en_route/in_transit stop already holds them, so its own window decides its
   // position. Runs LAST so no earlier swap can leave it behind the pickup.
+  //
+  // OWNER REPORT (Dec 3 2026): "is there still a rule in the route optimizer that
+  // forces a delivery to only be optimized after its pickup? ... only pending
+  // stops should be optimized after pickups ... there should be no gate preventing
+  // an in-transit delivery from being delivered before its pickup." Ali
+  // Abrishamian's Tuesday retry was in_transit with a 13:30 start against the
+  // Londonderry 16:00 pickup and still sat at stop_order 11 behind the pickup at
+  // 10. This pass was DEAD: the isPickupOf adapter read `st.isPickup` off a RAW
+  // delivery record, where it is always undefined (a pickup is simply a stop with
+  // no patient), so pickupByKey was empty and the rule returned the list
+  // untouched. Exactly the bug that made the pending rule a no-op until Nov 24.
+  // Coordinates are resolved here as well, because raw deliveries carry none and
+  // the rule then falls back to "immediately before the pickup" instead of the
+  // cheapest slot ahead of it.
   activeStops = sharedEnforceInHandBeforePickup(activeStops, {
     idOf: (st) => st.id,
     patientOf: (st) => st.patient_id,
     puidOf: (st) => st.puid,
     statusOf: (st) => st.status,
-    isPickupOf: (st) => st.isPickup,
+    // A pickup is a stop with NO patient — `isPickup` only exists on routeStops
+    // wrappers, never on a delivery record (same fix as the pending rule).
+    isPickupOf: (st) => !st.patient_id,
     pickupKeyOf: (st) => st.stop_id,
     startOf: (st) => st.delivery_time_start,
     parseStart: parseTimeToMinutes,
+    latOf: (st) => {
+      const c = getDeliveryCoords(st, patientMap, storeMap);
+      return c ? c.lat : null;
+    },
+    lngOf: (st) => {
+      const c = getDeliveryCoords(st, patientMap, storeMap);
+      return c ? c.lon : null;
+    },
   });
 
 
