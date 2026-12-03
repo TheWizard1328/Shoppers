@@ -5,7 +5,7 @@ import { updateDeliveryLocal } from './entityMutations';
 import { locationTracker } from './locationTracker';
 import { haversineMeters } from './geoUtils';
 import { roundInstantToFiveMin } from './timeRoundingHelper';
-import { edmontonTodayKey, edmontonWallString, parseAnyTimestamp } from './albertaTime';
+import { edmontonTodayKey, edmontonWallString, parseAnyTimestamp, edmontonNowMinutes } from './albertaTime';
 import { isAppOwner } from './userRoles';
 import setDriverStatusFn from '@/functions/setDriverStatus';
 
@@ -68,6 +68,33 @@ const HOME_SLOW_KMH = 5;
 const ANSWER_WINDOW_MS = 5 * 60 * 1000;
 const REASK_MS = 30 * 60 * 1000;
 const SLOW_KMH = 2;
+// OWNER SPEC (Dec 2 2026): once every stop is finished and it is past 6 PM the
+// "are you back on duty?" question is switched OFF for the night — he was being
+// asked while sitting at home with nothing left to deliver. The same detector
+// gets a morning window instead: sustained movement at the start of the day asks
+// the driver to go on duty, and the native bridge pulls the app to the front so
+// he actually sees it.
+const EVENING_QUIET_HOUR = 18;
+const MORNING_FROM_HOUR = 5;
+const MORNING_TO_HOUR = 12;
+
+// Same native path the GPS arrival trigger and the impact detector use:
+// window.AndroidNative.bringToFront (MainActivity.java) relaunches the activity
+// when "Display over other apps" is granted, otherwise posts a full-screen
+// notification that opens RxDeliver. No-op when already in front, and nothing
+// at all in a browser or PWA.
+const bringAppToFront = (title, message) => {
+  try {
+    if (typeof window !== 'undefined' && typeof window.AndroidNative?.bringToFront === 'function') {
+      const status = window.AndroidNative.bringToFront(title, message);
+      log('bringToFront:', status);
+      return String(status || '');
+    }
+  } catch (e) {
+    log('bringToFront failed:', e?.message || e);
+  }
+  return '';
+};
 const STATE_KEY = 'rxdeliver_auto_idle_v1';
 const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
 
@@ -436,6 +463,28 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
       const speed = prev ? kmhBetween(prev, s.lastFix, s.lastFix.at - prev.at) : 0;
       const t = nowMs();
 
+      // ── evening shutdown (owner spec Dec 2 2026) ─────────────────────────
+      // Read today's stops up front so the whole tick knows whether any work is
+      // left. Past 6 PM with nothing left, the resume question is disabled: a
+      // driver sitting at home after his last stop must not be asked if he is
+      // back on duty, and any question already on screen is dropped rather than
+      // auto-applying an on-duty flip overnight.
+      const { active, lastFinished, finishedList } = await readTodayStops(currentUser.id);
+      const edmontonMinutes = edmontonNowMinutes();
+      const edmontonHour = Math.floor(edmontonMinutes / 60);
+      const noStopsLeft = !active || active.length === 0;
+      // Only the OFF-DUTY side is switched off. An on-duty driver still gets the
+      // normal break / off-duty handling after his last stop.
+      const eveningQuiet = status !== 'on_duty' && noStopsLeft && edmontonHour >= EVENING_QUIET_HOUR;
+      if (eveningQuiet) {
+        if (s.pending?.kind === 'resume') { log('evening: dropping pending resume question'); setPrompt(null); s.pending = null; }
+        s.movingSince = 0;
+        s.movingTicks = 0;
+        s.stillAnchor = s.lastFix ? { ...s.lastFix } : null;
+        persist();
+        return;
+      }
+
       // pending question: timeout or cancel on movement
       if (s.pending) {
         if (t >= s.pending.deadline) {
@@ -454,8 +503,6 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
         }
         return; // waiting on the answer
       }
-
-      const { active, lastFinished, finishedList } = await readTodayStops(currentUser.id);
 
       // suppression: parked at one of our own ACTIVE stops (cycling stops excluded)
       let atActiveStop = false;
@@ -482,7 +529,10 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
         // question again. Movement now means real, sustained movement: the still
         // anchor follows him whenever he is not moving, and the question needs two
         // consecutive displaced fixes at speed over at least 90 seconds.
-        if (s.applied && s.applied.anchor) {
+        // Morning window: sustained movement at the start of the day asks the
+        // driver to go on duty even when this detector never set him off duty.
+        const morningAsk = edmontonHour >= MORNING_FROM_HOUR && edmontonHour < MORNING_TO_HOUR && !noStopsLeft;
+        if ((s.applied && s.applied.anchor) || morningAsk) {
           const fix = s.lastFix;
           if (!s.stillAnchor) s.stillAnchor = { ...fix };
           const displaced = distTo(s.stillAnchor, fix);
@@ -515,10 +565,17 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
           s.movingTicks = 0;
           s.stillAnchor = { ...fix };
           persist();
-          log('resume detected, moved', Math.round(displaced), 'm over', Math.round(movingForMs / 1000), 's');
-          await askQuestion('resume', null, "I've detected significant movement, are you back on duty?", {
+          log('resume detected, moved', Math.round(displaced), 'm over', Math.round(movingForMs / 1000), 's', morningAsk ? '(morning)' : '');
+          const question = morningAsk
+            ? "Good morning — you're on the move. Go on duty?"
+            : "I've detected significant movement, are you back on duty?";
+          // Pull the app forward on the APK so the driver actually sees the
+          // question instead of finding it in the tray later.
+          bringAppToFront('RxDeliver', question);
+          await askQuestion('resume', null, question, {
             movementAt,
             anchor: fix,
+            morning: !!morningAsk,
           });
         }
         return;
