@@ -24,6 +24,45 @@ import { isUpdateSuppressed, clearUpdateAttempts } from '@/components/utils/upda
 const POLL_INTERVAL = 60 * 1000; // 1 minute
 
 /**
+ * EDITOR EMBED (owner report Dec 3 2026): "in the editor I am getting this
+ * message non stop for several minutes after each github sync. The app restarts
+ * after the initial sync then this message keeps showing up for many minutes
+ * after even if I click it to restart it keeps showing. Since this is the editor
+ * this update available message should never show since the editor always
+ * restarts after each git sync."
+ *
+ * The Base44 editor runs the app inside an iframe, and its preview bundle is
+ * rebuilt by the platform on its own schedule. A push therefore moves the served
+ * /version.json push count ahead of the bundle the editor is currently running,
+ * so serverIsNewer() stays true until the editor finishes its rebuild — and a
+ * reload inside the iframe cannot fix it, it just re-mounts the same stale
+ * bundle. The result is the balloon (and, on a preview host, the 90 s
+ * auto-reload) looping for minutes after every sync. The editor reloads itself
+ * on a sync anyway, so neither the badge nor the auto-reload belongs there.
+ */
+const isEditorEmbedded = () => {
+  try {
+    // Any framed instance is the editor preview: RxDeliver is never legitimately
+    // embedded in another site.
+    if (window.self !== window.top) return true;
+  } catch {
+    // Cross-origin window.top access throws only when we ARE framed.
+    return true;
+  }
+  try {
+    const host = String(window.location.hostname || '').toLowerCase();
+    // The editor dashboard itself (app.base44.com and friends). The app's own
+    // hosts end in .base44.app, the live site is rxdeliver.wizardworxx.com.
+    if (host === 'base44.com' || host.endsWith('.base44.com')) return true;
+  } catch { /* ignore */ }
+  try {
+    const topHost = String(window.top?.location?.hostname || '').toLowerCase();
+    if (topHost === 'base44.com' || topHost.endsWith('.base44.com')) return true;
+  } catch { /* cross-origin parent — already handled above */ }
+  return false;
+};
+
+/**
  * PREVIEW SELF-REFRESH (owner report Nov 6 2026, twice): "the 2 row version
  * numbers are only showing on the editor, not on the preview PWA or my phone
  * preview APK." Those devices were still running an older cached bundle — the
@@ -38,6 +77,8 @@ const PREVIEW_RELOAD_KEY = 'rxdeliver_preview_autoreload';
 const PREVIEW_RELOAD_DELAY_MS = 90 * 1000;
 const maybeAutoReloadPreview = (buildId) => {
   try {
+    // Editor iframe: the platform owns the rebuild, a self-reload only loops.
+    if (isEditorEmbedded()) return;
     const host = String(window?.location?.hostname || '').toLowerCase();
     if (!/^preview--/.test(host)) return;
     const seen = sessionStorage.getItem(PREVIEW_RELOAD_KEY) || '';
@@ -222,6 +263,14 @@ export function useWebUpdateCheck() {
     // actionable update (see isPlatformServedHost). No polling, no badge.
     if (isPlatformServedHost()) {
       console.info('[Update] platform-served host — update check disabled (build lag, not an update)');
+      setHasUpdate(false);
+      return () => { mountedRef.current = false; };
+    }
+    // Editor iframe (owner rule Dec 3 2026): never announce an update here — the
+    // editor restarts the app on every git sync, so a push-count difference is
+    // just the platform rebuilding, and reloading the iframe cannot clear it.
+    if (isEditorEmbedded()) {
+      console.info('[Update] editor embed — update check disabled (the editor restarts on every sync)');
       setHasUpdate(false);
       return () => { mountedRef.current = false; };
     }
