@@ -8,6 +8,7 @@ import { roundInstantToFiveMin } from './timeRoundingHelper';
 import { edmontonTodayKey, edmontonWallString, parseAnyTimestamp, edmontonNowMinutes } from './albertaTime';
 import { isAppOwner } from './userRoles';
 import setDriverStatusFn from '@/functions/setDriverStatus';
+import { applyDriverStatusLocally } from './driverStatusLocalFlip';
 
 /**
  * autoIdleDetector — automatic break / off-duty detection (owner spec Nov 6 2026)
@@ -275,18 +276,16 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
     const s = stateRef.current;
     const anchorIso = new Date(anchorMs).toISOString();
     log(`APPLY ${newStatus} anchored ${edmontonWallString(new Date(anchorMs))} (${reason})`);
-    try {
-      await setDriverStatusFn({
-        newStatus,
-        anchorTime: anchorIso,
-        previousStatus: s.status || undefined,
-      });
-      s.status = newStatus;
-      if (opts.trackApplied === false) {
-        // the departure rule writes off_duty without arming the resume question
-        persist();
-        return true;
-      }
+    const previousStatus = s.status || null;
+    const driverId = currentUser?.id || null;
+
+    // ── LOCAL FIRST (owner report Dec 3 2026) ────────────────────────────────
+    // The driver answered "yes" on his own phone; the toggle must move NOW, not
+    // on the next realtime/background sync. This is the same local flip the
+    // DriverStatusToggle and the Start button already do (IDB record + the three
+    // UI events), so the auto answer and a manual tap land identically.
+    const bookkeeping = () => {
+      if (opts.trackApplied === false) return; // departure rule arms no resume ask
       if (newStatus === 'on_break' || newStatus === 'off_duty') {
         s.applied = {
           kind: newStatus === 'on_break' ? 'break' : 'offduty',
@@ -304,13 +303,39 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
         s.movingSince = 0;
         s.movingTicks = 0;
       }
-      persist();
+    };
+
+    s.status = newStatus;
+    bookkeeping();
+    persist();
+    try {
+      await applyDriverStatusLocally({ userId: driverId, newStatus, seedUser: currentUser });
+    } catch (flipErr) {
+      log('local flip failed (backend still runs)', flipErr?.message || flipErr);
+    }
+    try { locationTracker.setDriverStatus(newStatus); } catch { /* non-fatal */ }
+
+    try {
+      await setDriverStatusFn({
+        newStatus,
+        anchorTime: anchorIso,
+        previousStatus: previousStatus || undefined,
+      });
       return true;
     } catch (e) {
       log('status write FAILED', e?.message || e);
+      // Never leave the toggle showing a status the server refused.
+      s.status = previousStatus;
+      if (previousStatus) {
+        try {
+          await applyDriverStatusLocally({ userId: driverId, newStatus: previousStatus, seedUser: currentUser });
+        } catch { /* non-fatal */ }
+        try { locationTracker.setDriverStatus(previousStatus); } catch { /* non-fatal */ }
+      }
+      persist();
       return false;
     }
-  }, [persist]);
+  }, [persist, currentUser]);
 
   const stampStopTime = useCallback(async (stop, markMs) => {
     if (!stop?.id) return;
