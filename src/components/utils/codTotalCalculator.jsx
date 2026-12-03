@@ -68,7 +68,15 @@ export const calculateUserCodTotal = (currentUser, catalogItems = [], locationCo
  * @param {string} dateStr - Selected date string (YYYY-MM-DD)
  * @returns {number} - Outstanding COD balance
  */
-export const calculateRouteCodBalance = (deliveries = [], driverId, dateStr, driverName = null) => {
+// Tenders that mean the COD money is already in hand as a card/cheque payment.
+// CASE MATTERS IN THE DATA: the payment rows carry 'Debit' and 'credit' and
+// 'debit' and 'Credit' (owner report Dec 2 2026: CODs already collected as Debit
+// or Credit were still counted on the sidebar badge). The old exact-case
+// includes() test silently skipped the lowercase rows.
+const CARD_TENDER_TYPES = new Set(['debit', 'credit', 'cheque', 'check']);
+const isCardTender = (type) => CARD_TENDER_TYPES.has(String(type || '').trim().toLowerCase());
+
+export const calculateRouteCodBalance = (deliveries = [], driverId, dateStr, driverName = null, includeAllDrivers = false) => {
   if (!deliveries || deliveries.length === 0) return 0;
 
   let relevant = deliveries.filter(d => d && d.cod_total_amount_required > 0 && !['failed', 'cancelled'].includes(d.status));
@@ -81,7 +89,9 @@ export const calculateRouteCodBalance = (deliveries = [], driverId, dateStr, dri
   // collapse back to the whole day.
   const _selName = String(driverName || '').trim().toLowerCase();
   const _selFirst = _selName.split(/\s+/)[0] || '';
-  if (driverId && driverId !== 'all') {
+  // OWNER RULE (Dec 2 2026): All Drivers mode and Show All mode both report the
+  // fleet total, so the per-driver filter is skipped entirely there.
+  if (!includeAllDrivers && driverId && driverId !== 'all') {
     relevant = relevant.filter((d) => {
       if (String(d.driver_id || '') === String(driverId)) return true;
       const dn = String(d.driver_name || '').trim().toLowerCase();
@@ -94,19 +104,22 @@ export const calculateRouteCodBalance = (deliveries = [], driverId, dateStr, dri
     if (date) relevant = relevant.filter(d => d.delivery_date === date);
   }
 
-  let totalRequired = 0;
-  let totalCollected = 0;
-
+  // OWNER RULE (Dec 2 2026): the badge is only the money still LEFT to collect.
+  // A delivery whose COD was already taken as Debit/Credit/Cheque is not
+  // outstanding at all, so it drops out instead of being netted off. Cash is
+  // deliberately NOT subtracted: cash in hand is still unprocessed COD.
+  // Doing this per delivery (not on the fleet total) stops one delivery's
+  // overpayment from hiding another delivery's shortfall.
+  let balance = 0;
   relevant.forEach(d => {
-    totalRequired += d.cod_total_amount_required || 0;
-    (d.cod_payments || []).forEach(p => {
-      if (['Debit', 'Credit', 'Cheque', 'Check'].includes(p.type)) {
-        totalCollected += p.amount || 0;
-      }
-    });
+    const required = Number(d.cod_total_amount_required) || 0;
+    const cardCollected = (Array.isArray(d.cod_payments) ? d.cod_payments : [])
+      .reduce((sum, p) => sum + (isCardTender(p?.type) ? (Number(p?.amount) || 0) : 0), 0);
+    if (cardCollected >= required - 0.005) return; // fully collected on card/cheque
+    balance += Math.max(0, required - cardCollected);
   });
 
-  return Math.max(0, totalRequired - totalCollected);
+  return Math.round(balance * 100) / 100;
 };
 
 /**

@@ -74,6 +74,8 @@ export function useDriverOverlayLegend({
       setShowAllDriverMarkers(true);
       setOverlayDriverId(null);
       if (currentUser?.id) saveSetting(currentUser.id, "show_all_driver_markers", true);
+      // Keep the sidebar COD's to Collect badge in step with Show All (owner rule Dec 2 2026).
+      window.dispatchEvent(new CustomEvent("showAllDriverMarkersChanged", { detail: { value: true } }));
       setIsEntityUpdating(true);
       try {
         const selDateStr = format(selectedDate, "yyyy-MM-dd");
@@ -107,6 +109,7 @@ export function useDriverOverlayLegend({
     const turnOffShowAll = () => {
       setShowAllDriverMarkers(false);
       setOverlayDriverId(null);
+      window.dispatchEvent(new CustomEvent("showAllDriverMarkersChanged", { detail: { value: false } }));
       if (currentUser?.id) {
         saveSetting(currentUser.id, "show_all_driver_markers", false);
         saveSetting(currentUser.id, "overlay_driver_id", null);

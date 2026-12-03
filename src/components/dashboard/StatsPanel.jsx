@@ -960,6 +960,9 @@ export default function StatsPanel({
                         const checked = !showAllDriverMarkers;
                         setShowAllDriverMarkers(checked);
                         if (currentUser?.id) saveSetting(currentUser.id, 'show_all_driver_markers', checked);
+                        // The sidebar's COD's to Collect badge reports the fleet total in
+                        // Show All mode, so it follows this toggle live (owner rule Dec 2 2026).
+                        window.dispatchEvent(new CustomEvent('showAllDriverMarkersChanged', { detail: { value: checked } }));
                         // Binoculars toggle is independent of the legend overlay — clear any leftover overlay
                         // so toggling Show All produces a clean Full Show All (on) or active-only (off) view.
                         setOverlayDriverId?.(null);

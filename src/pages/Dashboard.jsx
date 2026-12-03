@@ -2597,6 +2597,7 @@ function Dashboard() {
         if (currentUser?.id) {
           saveSetting(currentUser.id, 'show_all_driver_markers', false);
         }
+        window.dispatchEvent(new CustomEvent('showAllDriverMarkersChanged', { detail: { value: false } }));
       }
 
       if (currentUser?.id) {

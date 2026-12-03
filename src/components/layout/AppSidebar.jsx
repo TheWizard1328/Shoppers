@@ -49,6 +49,7 @@ import { base44 } from '@/api/base44Client';
 import { getEffectiveUser, clearUserCache } from '../utils/auth';
 import { getAppSettings, invalidateConfigCache } from '@/components/utils/configCache';
 import { calculateRouteCodBalance } from '../utils/codTotalCalculator';
+import { getSetting } from '../utils/userSettingsManager';
 import { createPageUrl } from '../../utils';
 import { useSidebarEntitySubscriptions } from './useSidebarEntitySubscriptions';
 import { useAndroidAppUpdateCheck, NativeUpdateBadge } from '../utils/nativeAppUpdateCheck';
@@ -158,6 +159,21 @@ export default function AppSidebar({
       current_longitude: selectedDriverAppUser.current_longitude
     };
   }, [selectedDriverAppUser, users]);
+
+  // ── Show All driver markers (dashboard Stats card toggle) ──
+  // OWNER RULE (Dec 2 2026): the COD's to Collect badge reports the fleet total in
+  // Show All mode as well as All Drivers mode. The toggle is persisted in
+  // UserSettings, so seed from the settings cache and follow the change event the
+  // toggle dispatches (the sidebar is outside the dashboard's render tree).
+  const [showAllDriverMarkers, setShowAllDriverMarkers] = useState(() => getSetting('show_all_driver_markers') === true);
+  useEffect(() => {
+    const onShowAllChanged = (e) => {
+      if (e?.detail && typeof e.detail.value === 'boolean') setShowAllDriverMarkers(e.detail.value);
+      else setShowAllDriverMarkers(getSetting('show_all_driver_markers') === true);
+    };
+    window.addEventListener('showAllDriverMarkersChanged', onShowAllChanged);
+    return () => window.removeEventListener('showAllDriverMarkersChanged', onShowAllChanged);
+  }, []);
 
   // Booked-off scheduling badge — shared hook keeps AppSidebar + MobileBottomNav in sync
   const { count: bookedOffCount } = useBookedOffBadge(currentUser);
@@ -673,7 +689,17 @@ export default function AppSidebar({
                 }}>
             <DollarSign className="w-5 h-5" />
             <span className="font-semibold">COD's to Collect</span>
-            {(() => {const _selDrvId = globalFilters.getSelectedDriverId();const _selDrvName = (appUsers || []).find(u => String(u?.id) === String(_selDrvId))?.full_name || (drivers || []).find(d => String(d?.id) === String(_selDrvId))?.full_name || null;const bal = calculateRouteCodBalance(deliveries, _selDrvId, globalFilters.getSelectedDate(), _selDrvName);return <Badge variant="secondary" className="ml-auto justify-center w-auto px-2 rounded-[10px]" style={{ background: bal > 0 ? '#fef3c7' : 'var(--bg-slate-200)', color: bal > 0 ? '#92400e' : 'var(--text-slate-600)' }}>${bal.toFixed(2)}</Badge>;})()}
+            {(() => {
+              // OWNER RULE (Dec 2 2026): the badge is the COD money still LEFT to
+              // collect for the selected driver — CODs already collected as Debit
+              // or Credit are not outstanding. In All Drivers mode or Show All
+              // mode it reports the fleet total instead.
+              const _selDrvId = globalFilters.getSelectedDriverId();
+              const _selDrvName = (appUsers || []).find(u => String(u?.id) === String(_selDrvId))?.full_name || (drivers || []).find(d => String(d?.id) === String(_selDrvId))?.full_name || null;
+              const _showAll = _selDrvId === 'all' || showAllDriverMarkers;
+              const bal = calculateRouteCodBalance(deliveries, _selDrvId, globalFilters.getSelectedDate(), _selDrvName, _showAll);
+              return <Badge variant="secondary" className="ml-auto justify-center w-auto px-2 rounded-[10px]" style={{ background: bal > 0 ? '#fef3c7' : 'var(--bg-slate-200)', color: bal > 0 ? '#92400e' : 'var(--text-slate-600)' }}>${bal.toFixed(2)}</Badge>;
+            })()}
             </Link>
               }
 
