@@ -63,3 +63,8 @@ export const subscribeImmersiveUiBlockers = (fn) => {
   listeners.add(fn);
   return () => { listeners.delete(fn); };
 };
+
+// Re-sync marker (Dec 3 2026): the 10:47 w4 push reached Base44's GitHub webhook
+// (delivery 3857560194428977152, HTTP 200) but the platform never created a
+// checkpoint or preview build for it, so all devices stayed on w3. This
+// comment-only change re-fires the webhook so the w4 tree gets built.
