@@ -4414,9 +4414,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                     <div className="flex items-center gap-2 shrink-0">
                       <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">Card Transfer</span>
                       <span className="font-semibold tabular-nums text-slate-700 dark:text-slate-200">{fmtMoney(Number(t.amount) || 0)}</span>
-                      {ownerCanEdit &&
-                    <button type="button" onClick={() => removeManualTransfer(t.id)} className="text-slate-400 hover:text-rose-600 px-1" aria-label="Remove transfer">✕</button>
-                    }
+
                     </div>
                   </div>);
             }
@@ -4643,6 +4641,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
               type="number"
               step="0.01"
               min="0"
+              autoFocus
+              inputMode="decimal"
               placeholder={`available ~${fmtMoney(perLocation.find((l) => l.location_id === transferFromLoc.location_id)?.cardEstimate || 0)}`}
               value={transferAmount}
               disabled={isSaving}

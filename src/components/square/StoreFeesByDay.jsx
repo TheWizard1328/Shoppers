@@ -415,8 +415,11 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
     <div className="mx-2 mb-2 mt-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/40 p-2.5 flex-1 min-h-0 flex flex-col">
       {/* Header: title + month selector + PDF export (icon only) */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
+        {/* OWNER REQUEST (Dec 3 2026): the header must not repeat the store
+            name — the store checkboxes right below already show which cards
+            are in view. */}
         <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-          {headerLabel} — {isYear ? `${year} by month` : 'month detail'}
+          {isYear ? `Fees by Month — ${year}` : 'Fees by Day'}
         </span>
         <div className="flex items-center gap-1.5">
           {isYear ? (
@@ -573,13 +576,13 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
                   {yearData.monthsTotal.map((m, i) => {
                     const empty = m.cods === 0;
                     return (
-                      <tr key={i} className={`border-b border-slate-100 dark:border-slate-800/60 ${empty ? 'opacity-40' : ''}`}>
+                      <tr key={i} className="border-b border-slate-100 dark:border-slate-800/60">
                         <td className="py-1 pr-2 text-slate-600 dark:text-slate-300 whitespace-nowrap">{SHORT_MONTHS[i]}</td>
-                        <td className="py-1 px-2 text-right tabular-nums text-emerald-700 dark:text-emerald-300">{empty ? '—' : money(m.amountC)}</td>
-                        <td className="py-1 px-2 text-right tabular-nums text-teal-700 dark:text-teal-300">{empty ? '—' : money(m.feeC)}</td>
-                        <td className="py-1 px-2 text-right tabular-nums text-violet-700 dark:text-violet-300">{empty ? '—' : money(m.folderC)}</td>
-                        <td className="py-1 px-2 text-right tabular-nums text-amber-700 dark:text-amber-300">{empty ? '—' : money(m.loanC)}</td>
-                        <td className="py-1 pl-2 text-right tabular-nums text-slate-500 dark:text-slate-400">{empty ? '—' : (m.swipes && m.swipes < m.cods ? `${m.cods} (${m.swipes} swipes)` : m.cods)}</td>
+                        <td className={`py-1 px-2 text-right tabular-nums ${empty ? 'text-slate-400 dark:text-slate-500' : 'text-emerald-700 dark:text-emerald-300'}`}>{money(m.amountC)}</td>
+                        <td className={`py-1 px-2 text-right tabular-nums ${empty ? 'text-slate-400 dark:text-slate-500' : 'text-teal-700 dark:text-teal-300'}`}>{money(m.feeC)}</td>
+                        <td className={`py-1 px-2 text-right tabular-nums ${empty ? 'text-slate-400 dark:text-slate-500' : 'text-violet-700 dark:text-violet-300'}`}>{money(m.folderC)}</td>
+                        <td className={`py-1 px-2 text-right tabular-nums ${empty ? 'text-slate-400 dark:text-slate-500' : 'text-amber-700 dark:text-amber-300'}`}>{money(m.loanC)}</td>
+                        <td className={`py-1 pl-2 text-right tabular-nums ${empty ? 'text-slate-400 dark:text-slate-500' : 'text-slate-500 dark:text-slate-400'}`}>{empty ? '0' : (m.swipes && m.swipes < m.cods ? `${m.cods} (${m.swipes} swipes)` : m.cods)}</td>
                       </tr>
                     );
                   })}
