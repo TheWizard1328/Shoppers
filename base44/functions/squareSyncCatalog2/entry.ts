@@ -280,20 +280,37 @@ async function handleSyncCatalog(base44, payload={}) {
     return m ? m[1] : null;
   };
 
+  // OWNER REPORT (Dec 3 2026, Barb Ostashek $71.85 at Londonderry): a completed
+  // CASH COD must keep its catalogue item for register reconciliation until
+  // Square actually collects it — the same rule syncSquareCods already applies
+  // when a delivery completes. Without this guard the sync deleted her re-added
+  // item and stamped cod_confirmed_collected on a COD that was never collected,
+  // so every later run deleted it again and the COD fell off the to-collect list.
+  const deliveryByIdForDelete = new Map((safeDeliveries || []).map((d) => [String(d?.id), d]));
+  const hasOfflineOnlyPayment = (d) => {
+    const pays = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
+    const hasOffline = pays.some((p) => ['cash', 'other'].includes(String(p?.type || '').toLowerCase()) && Number(p?.amount || 0) > 0);
+    const hasCard = pays.some((p) => ['debit', 'credit', 'cheque', 'check', 'card'].includes(String(p?.type || '').toLowerCase()) && Number(p?.amount || 0) > 0);
+    return hasOffline && !hasCard;
+  };
+  const deleteReasons = new Map();
   const toDelete = (liveCatalogItems || []).filter((item) => {
     if (!item?.id) return false;
+    const descDeliveryIdEarly = extractDeliveryIdFromCatalog(item);
+    const linkedDelivery = descDeliveryIdEarly ? deliveryByIdForDelete.get(String(descDeliveryIdEarly)) : null;
+    if (linkedDelivery && !refundedDeliveryIds.has(String(descDeliveryIdEarly)) && hasOfflineOnlyPayment(linkedDelivery)) return false;
     const varIds = (item?.item_data?.variations || []).map((v) => v?.id).filter(Boolean);
-    if (paidCatalogObjectIds.has(item.id)) return true;
-    if (varIds.some((v) => paidCatalogObjectIds.has(v))) return true;
+    if (paidCatalogObjectIds.has(item.id)) { deleteReasons.set(item.id, 'order_rung_up_id'); return true; }
+    if (varIds.some((v) => paidCatalogObjectIds.has(v))) { deleteReasons.set(item.id, 'order_rung_up_variation'); return true; }
     // Structured name match against paid order items
     const n = normalizeText(item?.item_data?.name);
     const itemSig = `${n}::${toAmountCents(item?.item_data?.variations?.[0]?.item_variation_data?.price_money?.amount)}`;
     if (refundedSignatureSet.has(itemSig)) return false;
-    if (isStructuredCodName(n) && paidOrderItems.some((pi) => normalizeText(pi.item_name) === n && !refundedSignatureSet.has(`${n}::${toAmountCents(pi.amount_cents)}`))) return true;
+    if (isStructuredCodName(n) && paidOrderItems.some((pi) => normalizeText(pi.item_name) === n && !refundedSignatureSet.has(`${n}::${toAmountCents(pi.amount_cents)}`))) { deleteReasons.set(item.id, 'order_name_match'); return true; }
     // Description → delivery_id → already collected
-    const descDeliveryId = extractDeliveryIdFromCatalog(item);
+    const descDeliveryId = descDeliveryIdEarly;
     if (descDeliveryId && refundedDeliveryIds.has(String(descDeliveryId))) return false;
-    if (descDeliveryId && collectedDeliveryIds.has(descDeliveryId)) return false;
+    if (descDeliveryId && collectedDeliveryIds.has(descDeliveryId)) { deleteReasons.set(item.id, 'delivery_collected_amount_match'); return true; }
     return false;
   });
 
@@ -358,6 +375,7 @@ async function handleSyncCatalog(base44, payload={}) {
     created: createResults.filter((r) => r.status === 'ok').length,
     createErrors: createResults.filter((r) => r.status === 'error').length,
     deleted: deletedCount,
+    deletedInfo: toDelete.map((i) => ({ name: normalizeText(i?.item_data?.name), amount_cents: getCatalogItemAmountCents(i), reason: deleteReasons.get(i.id) || 'unknown' })),
     syncOnlineResult: { success: true },
     catalogCount: catalogRecords.length,
   };
