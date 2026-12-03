@@ -249,6 +249,15 @@ export async function handleBatchSave({
     // from OUTSIDE that if — ReferenceError killed the whole bg block and the optimizer
     // never ran. Declared here so every stage shares one binding.
     const defaultPickupDriverDateKeys = new Set();
+    // OWNER REPORT (Dec 3 2026): added a pending Callingwood stop, the save correctly
+    // created an after-hours Callingwood pickup, and then Done never optimized the
+    // route. ensurePickupForDelivery creates that pickup on demand for a driver who
+    // ALREADY has stops that day, so the route was in neither optimization trigger:
+    // defaultPickupDriverDateKeys only covers the driver-had-zero-stops path, and
+    // routeStructureChanged only fires on an in_transit transition. Every route whose
+    // pickup was CREATED during this save is collected here and handed to the Done
+    // last step, so the new active pickup plus the new pending stop get sequenced.
+    const createdPickupDriverDateKeys = new Set();
     if (deliveriesReadyForDB.length > 0) {
       const pickupRecordsFromStage = deliveriesReadyForDB
         .filter((delivery) => !delivery?.patient_id)
@@ -471,6 +480,15 @@ export async function handleBatchSave({
       });
 
       const ensuredPickupsCreated = ensuredPickups.some((result) => result?.data?.pickup);
+      // The backend flags a freshly created container with isNew (existing pickups
+      // return isNew: false), so only genuinely new active pickups queue a re-optimize.
+      patientDeliveriesNeedingPickupEnsure.forEach((delivery) => {
+        if (!delivery?.driver_id || !delivery?.delivery_date) return;
+        const ensureKey = `${delivery.store_id}__${delivery.delivery_date}__${delivery.driver_id}__${delivery.ampm_deliveries || 'AM'}`;
+        if (ensureResultsByKey.get(ensureKey)?.data?.isNew) {
+          createdPickupDriverDateKeys.add(`${delivery.driver_id}__${delivery.delivery_date}`);
+        }
+      });
       newPickupsCreated = newPickupsCreated || ensuredPickupsCreated;
       
       ensuredPickupRecords = Array.from(new Map(
@@ -716,7 +734,11 @@ export async function handleBatchSave({
         // no planned polylines until someone clicked the optimize FAB by hand.
         // Fire the same deferred path for the ensured-pickup routes so the
         // whole new route (pickup + pending stops) is planned immediately.
-        const ensuredPickupRoutes = Array.from(defaultPickupDriverDateKeys).map((driverDateKey) => {
+        const optimizationRouteKeys = new Set([...defaultPickupDriverDateKeys, ...createdPickupDriverDateKeys]);
+        if (createdPickupDriverDateKeys.size > 0) {
+          console.warn(`[AddToRoute] Pickup created during save — queuing optimization: ${Array.from(createdPickupDriverDateKeys).map((k) => k.split('__')[0].slice(-6) + '@' + k.split('__')[1]).join(', ')}`);
+        }
+        const ensuredPickupRoutes = Array.from(optimizationRouteKeys).map((driverDateKey) => {
           const [ensuredDriverId, ensuredDeliveryDate] = driverDateKey.split('__');
           return { driverId: ensuredDriverId, deliveryDate: ensuredDeliveryDate };
         });
