@@ -63,6 +63,12 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const byLocId = normalizeByLocId(body?.byLocId);
     const computedAt = body?.computedAt || new Date().toISOString();
+    // The folder total is not part of byLocId: it is the config's folder_start
+    // plus every delivery credit's folder slice plus the owner's own folder
+    // moves since the true-up (same rule the Balances page uses). The workflow
+    // forwards deliveryCredits and config so this can be computed here.
+    const bodyDeliveryCredits = Array.isArray(body?.deliveryCredits) ? body.deliveryCredits : null;
+    const bodyConfig = body?.config && typeof body.config === 'object' ? body.config : null;
 
     // Config gives the true-up baseline and the folder side, which the compute
     // payload does not carry.
@@ -78,6 +84,7 @@ Deno.serve(async (req) => {
       }
     } catch { /* baseline stays empty; card deltas still work */ }
 
+    if (!config || !Object.keys(config).length) config = bodyConfig || {};
     const baselineByLoc = new Map();
     for (const loc of (config?.locations || [])) {
       if (loc?.location_id) baselineByLoc.set(String(loc.location_id), loc);
@@ -86,6 +93,7 @@ Deno.serve(async (req) => {
     const folderStart = dollars(cents(config?.folder_start));
     const current = [];
     const flags = [];
+    const negativeLocs = [];
     for (const [locId, v] of byLocId) {
       const base = baselineByLoc.get(locId) || {};
       current.push({
@@ -100,7 +108,7 @@ Deno.serve(async (req) => {
       if (!Number.isFinite(Number(v?.cardEstimate))) {
         flags.push(`${v?.name || locId}: card balance is missing from the compute.`);
       } else if (cents(v.cardEstimate) < 0) {
-        flags.push(`${v?.name || locId}'s Square card has gone negative.`);
+        negativeLocs.push({ location_id: locId, name: v?.name || base.name || locId });
       }
       if (!Number.isFinite(Number(v?.loanRemaining))) {
         flags.push(`${v?.name || locId}: loan balance is missing from the compute.`);
@@ -123,6 +131,13 @@ Deno.serve(async (req) => {
 
     const prev = history.length ? history[history.length - 1] : null;
     const prevByLoc = new Map((prev?.locations || []).map((l) => [String(l.location_id), l]));
+    // Only alert on a card that has JUST gone negative: re-sending the same
+    // "gone negative" line every 30 minutes is not a change.
+    for (const neg of negativeLocs) {
+      const before = prevByLoc.get(neg.location_id);
+      const wasNegative = before && Number.isFinite(Number(before.card)) && Number(before.card) < 0;
+      if (!wasNegative) flags.push(`${neg.name}'s Square card has gone negative.`);
+    }
 
     const deltas = [];
     for (const cur of current) {
@@ -150,20 +165,53 @@ Deno.serve(async (req) => {
     if (prev && Number.isFinite(Number(prev.folder_start)) && cents(prev.folder_start) !== cents(folderStart)) {
       flags.push(`The folder starting figure changed from ${Number(prev.folder_start).toFixed(2)} to ${folderStart.toFixed(2)}.`);
     }
+    // ── FOLDER TOTAL (owner request Dec 3 2026: "let's add the folder in there
+    // as well underneath the Londonderry card") ───────────────────────────────
+    // Same rule as the Balances page: config folder_start + every delivery
+    // credit's folder slice + the owner's own folder moves since the true-up.
+    const FOLDER_KEY = '__folder';
+    const folderBalanceOf = () => {
+      let totalCents = Math.round(Number(config?.folder_start || 0) * 100);
+      for (const pair of (bodyDeliveryCredits || [])) {
+        const val = Array.isArray(pair) ? pair[1] : pair;
+        totalCents += Math.round(Number(val?.folder || 0) * 100);
+      }
+      const since = config?.trued_up_at ? new Date(config.trued_up_at).getTime() : null;
+      for (const t of (Array.isArray(config?.manual_transfers) ? config.manual_transfers : [])) {
+        const c = Math.round(Number(t?.amount_cents || 0));
+        if (!(c > 0)) continue;
+        const from = String(t?.from || '');
+        const to = String(t?.to || '');
+        if (!from && !to) continue;
+        const at = t?.at ? new Date(t.at).getTime() : null;
+        if (since != null && !(at != null && at >= since)) continue;
+        if (to === FOLDER_KEY) totalCents += c;
+        if (from === FOLDER_KEY) totalCents -= c;
+      }
+      return dollars(totalCents);
+    };
+    const folderBalance = folderBalanceOf();
+
     // ── MESSAGE LAYOUT (owner request Dec 3 2026) ───────────────────────────
-    // "When you send me these Square card updates can you format them a bit
-    // better so that they're also easier to read when I look back on them by
-    // putting each card on a separate line."
-    // One problem sentence per line, then one two-line block per store (card on
-    // its own line, loan on the next), so a past message scans top to bottom.
+    // "putting each card on a separate line" and then "only give me the values
+    // that have changed. Meaning if the card value for each of the stores has
+    // changed then only those changed stores values get sent same with the loan
+    // [and] if a loan value hasn't changed since the last report then don't send
+    // the loan value. And let's add the folder in there as well underneath the
+    // Londonderry card."
+    // So: one line per problem, then ONLY the values that moved (card line, then
+    // its loan line), then the folder last. Anything unchanged is left out.
+    // Thousands separators: the owner reads these as money, and "$2,426.52"
+    // scans far faster than "$2426.52".
+    const amountText = (n) => Math.abs(Number(n || 0)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const money = (v) => {
       const n = Number(v || 0);
-      return `${n < 0 ? '-' : ''}$${Math.abs(n).toFixed(2)}`;
+      return `${n < 0 ? '-' : ''}$${amountText(n)}`;
     };
     const moveText = (v) => {
       const n = Number(v || 0);
       if (Math.round(n * 100) === 0) return '';
-      return `, ${n < 0 ? 'down' : 'up'} $${Math.abs(n).toFixed(2)} since the last check`;
+      return `, ${n < 0 ? 'down' : 'up'} $${amountText(n)} since the last check`;
     };
     const deltaByLoc = new Map(deltas.map((d) => [String(d.location_id), d]));
     const messageLines = [];
@@ -172,15 +220,26 @@ Deno.serve(async (req) => {
       const d = deltaByLoc.get(String(loc.location_id));
       const dCard = d ? Number(d.dCard) : null;
       const dLoan = d ? Number(d.dLoan) : null;
-      const cardLine = (dCard !== null && Math.round(dCard * 100) === 0)
-        ? `Unchanged @ ${money(loc.card)}`
-        : `${money(loc.card)}${moveText(dCard)}`;
-      messageLines.push(`${loc.name}: ${cardLine}`);
-      messageLines.push(`Loan: ${money(loc.loan)}${moveText(dLoan)}`);
+      const cardChanged = dCard !== null && Math.round(dCard * 100) !== 0;
+      const loanChanged = dLoan !== null && Math.round(dLoan * 100) !== 0;
+      if (cardChanged) {
+        messageLines.push(`${loc.name}: ${money(loc.card)}${moveText(dCard)}`);
+      }
+      if (loanChanged) {
+        // The loan line only carries a bare "Loan:" when its store's card line
+        // sits directly above it; otherwise it names the store so the number is
+        // never orphaned.
+        messageLines.push(`${cardChanged ? 'Loan' : `${loc.name} loan`}: ${money(loc.loan)}${moveText(dLoan)}`);
+      }
+    }
+    const prevFolder = prev && Number.isFinite(Number(prev.folder_balance)) ? Number(prev.folder_balance) : null;
+    const dFolder = prevFolder == null ? null : dollars(cents(folderBalance) - cents(prevFolder));
+    if (dFolder === null || Math.round(dFolder * 100) !== 0) {
+      messageLines.push(`Folder: ${money(folderBalance)}${moveText(dFolder)}`);
     }
     const message = messageLines.join('\n');
 
-    const snapshot = { at: computedAt, folder_start: folderStart, locations: current, deltas };
+    const snapshot = { at: computedAt, folder_start: folderStart, folder_balance: folderBalance, locations: current, deltas };
     const nextHistory = [...history, snapshot].slice(-MAX_SNAPSHOTS);
     const payload = JSON.stringify({ snapshots: nextHistory, updated_at: new Date().toISOString() });
     try {
@@ -203,6 +262,8 @@ Deno.serve(async (req) => {
       deltas,
       flags,
       message,
+      folder_balance: folderBalance,
+      hasNews: message.length > 0,
       flagCount: flags.length,
       snapshotCount: nextHistory.length,
     });
