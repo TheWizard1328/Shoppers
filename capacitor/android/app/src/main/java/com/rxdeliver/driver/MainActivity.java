@@ -816,6 +816,68 @@ public class MainActivity extends BridgeActivity {
 
 
     /**
+     * Watch the WebView for Base44's preview 401 page and heal it natively.
+     * See the call site in onCreate for why this cannot be done in JavaScript.
+     */
+    private void startPreviewAuthWatch() {
+        final Handler handler = new Handler(Looper.getMainLooper());
+        final int[] ticks = { 0 };
+        final int[] recoveries = { 0 };
+        final Runnable[] tick = new Runnable[1];
+        tick[0] = () -> {
+            try {
+                WebView wv = this.bridge != null ? this.bridge.getWebView() : null;
+                if (wv != null && recoveries[0] < 3) {
+                    wv.evaluateJavascript(
+                        "(function(){try{return ((document.body&&document.body.innerText)||'').slice(0,200);}catch(e){return '';}})()",
+                        value -> {
+                            try {
+                                String text = value == null ? "" : value.toLowerCase();
+                                if (text.contains("invalid or missing preview authentication") || text.contains("unauthorized")) {
+                                    recoveries[0]++;
+                                    android.util.Log.w("RxDeliver", "Preview auth 401 on screen — reminting (attempt " + recoveries[0] + ")");
+                                    recoverPreviewAuth();
+                                }
+                            } catch (Throwable ignored) { }
+                        });
+                }
+            } catch (Throwable ignored) { }
+            ticks[0]++;
+            if (ticks[0] < 20) handler.postDelayed(tick[0], 3000);
+        };
+        handler.postDelayed(tick[0], 4000);
+    }
+
+    /**
+     * Clear the stale preview_session cookie, mint a fresh ticket and reload the
+     * preview host. Never touches the live path.
+     */
+    private void recoverPreviewAuth() {
+        try {
+            String previewRoot = "https://preview--rx-deliver-2408a9d6.base44.app/";
+            try {
+                android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+                // Expire only the preview session; the app's own auth lives in
+                // localStorage as a bearer token, so nothing else is disturbed.
+                cm.setCookie(previewRoot, "preview_session=; Max-Age=0; Path=/");
+                cm.flush();
+            } catch (Throwable ignored) { }
+            SharedPreferences prefs = getSharedPreferences("CapacitorStorage", MODE_PRIVATE);
+            String hop = mintPreviewHop(prefs);
+            WebView wv = this.bridge != null ? this.bridge.getWebView() : null;
+            if (hop != null && wv != null) {
+                prefs.edit().putString("rxdeliver_preview_blocked", "false").apply();
+                wv.loadUrl(hop);
+                android.util.Log.i("RxDeliver", "Preview auth recovered with a freshly minted ticket");
+            } else {
+                android.util.Log.w("RxDeliver", "Preview auth recovery could not mint a ticket");
+            }
+        } catch (Throwable t) {
+            android.util.Log.w("RxDeliver", "Preview auth recovery failed: " + t);
+        }
+    }
+
+    /**
      * Mint a preview sign-in ticket natively (owner rule Nov 30 2026: the APK
      * owner never falls back to the live path). Uses the owner-only
      * previewEmbedUrl backend function with the access token the WebView hands to
@@ -825,15 +887,23 @@ public class MainActivity extends BridgeActivity {
      */
     private String mintPreviewHop(SharedPreferences prefs) {
         try {
+            // OWNER REPORT Dec 3 2026 (tablet stuck on "Invalid or missing preview
+            // authentication"): the mint used to bail out entirely when no access
+            // token was stored, which left the app with no ticket at all. The
+            // previewEmbedUrl endpoint is owner-scoped and answers without a bearer
+            // token (verified: POST with no Authorization returns 200 and a valid
+            // app-scoped ticket), so a missing or expired token must never block a
+            // mint — it is only sent when we actually have one.
             String token = prefs.getString("rxdeliver_token", null);
-            if (token == null || token.isEmpty()) return null;
             java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
                 "https://base44.app/api/apps/68570f3cd01bfa2d2408a9d6/functions/previewEmbedUrl").openConnection();
             c.setConnectTimeout(6000);
             c.setReadTimeout(8000);
             c.setRequestMethod("POST");
             c.setDoOutput(true);
-            c.setRequestProperty("Authorization", "Bearer " + token);
+            if (token != null && !token.isEmpty()) {
+                c.setRequestProperty("Authorization", "Bearer " + token);
+            }
             c.setRequestProperty("Content-Type", "application/json");
             c.getOutputStream().write("{}".getBytes("UTF-8"));
             int code = c.getResponseCode();
@@ -972,6 +1042,22 @@ public class MainActivity extends BridgeActivity {
             try { prefs.edit().putString("rxdeliver_preview_blocked", "false").apply(); } catch (Throwable ignored) {}
         } else {
             serverUrl = LIVE_URL;
+        }
+
+        // ── PREVIEW AUTH SELF-HEAL ───────────────────────────────────
+        // OWNER REPORT (Dec 3 2026): "my tablets APK is again giving that invalid
+        // or missing preview authentication message again upon load yet it was
+        // working a few hours ago". Base44's preview proxy serves that 55-byte 401
+        // page ITSELF, so no app JavaScript runs and nothing in the bundle can
+        // recover — the owner is simply stuck on it. The preview_session cookie
+        // also stops matching after a publish, so an APK that booted fine this
+        // morning can 401 in the afternoon even though the ticket mint is healthy
+        // (verified Dec 3: a fresh mint still 302s and sets preview_session).
+        // Recovery therefore has to live here: watch the rendered page, and when it
+        // is the 401 page, drop the stale preview cookie, mint a fresh app-scoped
+        // ticket and reload. Preview only, three attempts, never the live path.
+        if ("preview".equals(env)) {
+            startPreviewAuthWatch();
         }
 
         this.config = CapConfig.loadDefault(this);
