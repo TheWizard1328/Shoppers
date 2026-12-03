@@ -382,6 +382,31 @@ async function handleSyncCatalog(base44, payload={}) {
 
   // Upsert catalog records to DB
   let mirrorDbCount = 0;
+  // DUPLICATE-ROW GUARD (owner report Dec 3 2026: "I saw up to 2 copies as the
+  // page was syncing"). squareCreateCodItem writes a row WITH delivery_id while
+  // this mirror writes one WITHOUT, so two concurrent passes could leave two
+  // SquareCatalogItems rows for one square_catalog_object_id and the Balances
+  // page listed the COD twice. Collapse first: keep the row that carries the
+  // delivery link (it is the one attribution needs), else the newest, and
+  // delete the rest before mirroring.
+  const rowsByObjId = new Map();
+  for (const r of existingCatalog) {
+    const oid = r?.square_catalog_object_id;
+    if (!oid) continue;
+    if (!rowsByObjId.has(oid)) rowsByObjId.set(oid, []);
+    rowsByObjId.get(oid).push(r);
+  }
+  let dedupedCatalogRows = 0;
+  for (const [, group] of rowsByObjId) {
+    if (group.length < 2) continue;
+    const keep = group.slice().sort((a, b) => (b?.delivery_id ? 1 : 0) - (a?.delivery_id ? 1 : 0)
+      || String(b?.updated_date || '').localeCompare(String(a?.updated_date || '')))[0];
+    for (const r of group) {
+      if (r.id === keep?.id) continue;
+      await base44.asServiceRole.entities.SquareCatalogItems.delete(r.id).catch(() => null);
+      dedupedCatalogRows++;
+    }
+  }
   const existingByObjId = new Map(existingCatalog.map((r) => [r.square_catalog_object_id, r]));
   for (const cr of catalogRecords) {
     const existing = existingByObjId.get(cr.square_catalog_object_id);
@@ -404,7 +429,7 @@ async function handleSyncCatalog(base44, payload={}) {
 
   return {
     success: true,
-    mirrorResult: { success: true, catalogCount: catalogRecords.length, dbDelta: mirrorDbCount },
+    mirrorResult: { success: true, catalogCount: catalogRecords.length, dbDelta: mirrorDbCount, dedupedCatalogRows },
     created: createResults.filter((r) => r.status === 'ok').length,
     createErrors: createResults.filter((r) => r.status === 'error').length,
     deleted: deletedCount,

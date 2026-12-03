@@ -187,6 +187,15 @@ async function handleCreateCodItem(base44, payload) {
   const catalogPayload={square_catalog_object_id:catalogObjectId,square_catalog_version:catalogVersion,item_name:itemName,description:'',amount:Number(codAmount||0),amount_cents:amountCents,delivery_id:deliveryId,delivery_date:resolvedDeliveryDate||null,patient_id:resolvedPatientId,store_id:effectiveStoreId||null,location_id:locationId,status:'active'};
   if(existingCatalogItems.length>0)await base44.asServiceRole.entities.SquareCatalogItems.update(existingCatalogItems[0].id,catalogPayload);
   else await base44.asServiceRole.entities.SquareCatalogItems.create(catalogPayload);
+  // DUPLICATE-ROW GUARD (owner report Dec 3 2026: a COD listed "up to 2 copies"
+  // on the Balances page while a sync was running). The scheduled mirror writes a
+  // row WITHOUT delivery_id, so a racing pass could leave two rows for the same
+  // square_catalog_object_id. Remove every other row that points at this object.
+  try {
+    const sameObject = await base44.asServiceRole.entities.SquareCatalogItems.filter({ square_catalog_object_id: catalogObjectId });
+    const dupes = (Array.isArray(sameObject) ? sameObject : []).filter((r) => r?.id && String(r.delivery_id || '') !== String(deliveryId));
+    if (dupes.length) await Promise.all(dupes.map((r) => base44.asServiceRole.entities.SquareCatalogItems.delete(r.id).catch(() => null)));
+  } catch { /* non-fatal: the mirror's own dedupe pass will collapse it */ }
   return{success:true,catalogObjectId,catalogVersion,itemName,transactionId:transaction?.id||existingTx[0]?.id};
 }
 

@@ -1446,6 +1446,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         if (it.delivery_id && (cardPaidDeliveryIdsRef.current.has(String(it.delivery_id)) || refundedDeliveryIds.has(String(it.delivery_id)))) continue;
         byLoc.get(it.location_id).push({
           key: `cat-${it.id || it.square_catalog_object_id}`,
+          objectId: it.square_catalog_object_id || null,
           delivery_id: it.delivery_id || null,
           driver_id: driverByDelivery.get(String(it.delivery_id || '')) || null,
           driverName: driverNameByDelivery.get(String(it.delivery_id || '')) || null,
@@ -1472,7 +1473,24 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           const existing = byDelivery.get(r.delivery_id);
           if (!existing || String(r.key) > String(existing.key)) byDelivery.set(r.delivery_id, r);
         }
-        freshOut[locId] = [...byDelivery.values(), ...noDeliveryId];
+        // DUPLICATE-ROW GUARD (Dec 3 2026, owner: "I saw up to 2 copies as the
+        // page was syncing"). A racing create + mirror can write TWO
+        // SquareCatalogItems rows for the SAME square_catalog_object_id, one with
+        // delivery_id and one without. The delivery_id collapse above kept both,
+        // so one COD listed twice. Collapse on the Square object id as well and
+        // drop an orphan row whose object already has a delivery-linked twin.
+        const linkedObjectIds = new Set();
+        for (const r of byDelivery.values()) if (r.objectId) linkedObjectIds.add(String(r.objectId));
+        const keptNoDelivery = [];
+        const seenOrphanObjects = new Set();
+        for (const r of noDeliveryId) {
+          const objId = r.objectId ? String(r.objectId) : null;
+          if (objId && linkedObjectIds.has(objId)) continue;
+          if (objId && seenOrphanObjects.has(objId)) continue;
+          if (objId) seenOrphanObjects.add(objId);
+          keptNoDelivery.push(r);
+        }
+        freshOut[locId] = [...byDelivery.values(), ...keptNoDelivery];
       }
       // Carry-forward merge: a delivery_id present in the PREVIOUS rendered
       // state but missing from this fresh fetch is kept for up to one extra
