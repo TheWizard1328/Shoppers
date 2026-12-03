@@ -363,7 +363,10 @@ export default function StatsPanel({
   //      default driver by itself.
   //   3) when several drivers share the store, finishing a stop rotates the
   //      view to whoever just finished, so the dispatcher sees the freed driver.
-  const DISPATCHER_IDLE_REVERT_MS = 20000;
+  // Owner correction Dec 2 2026: 20 s was too short to actually do anything with
+  // the driver they picked — 90 s keeps the view on that driver long enough to
+  // read their route and still falls back on its own.
+  const DISPATCHER_IDLE_REVERT_MS = 90000;
   const defaultDispatcherDriverId = useMemo(() => {
     if (!isDispatcher || legendData.length === 0) return null;
     const ranked = [...legendData].sort((a, b) => (b.totalStops || 0) - (a.totalStops || 0));
