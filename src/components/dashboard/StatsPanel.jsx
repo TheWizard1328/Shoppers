@@ -311,10 +311,16 @@ export default function StatsPanel({
       cityDriverIds = (appUsers || [])
         .filter((au) => au?.user_id && !driverIdsWithStops.has(au.user_id))
         .filter((au) => {
-          if (au.status && String(au.status).toLowerCase() !== 'active') return false;
+          // Owner report Dec 2 2026: dispatchers were seeing inactive drivers,
+          // administrators and other dispatchers on the legend. Every account
+          // carries a driver_status (dispatchers sit at 'online'), so that flag
+          // proved nothing — the account must actually hold the driver role and
+          // be active, and admin/dispatcher accounts are excluded unless they
+          // really are driving (that case still comes in through driverIdsWithStops).
+          if (String(au.status || '').toLowerCase() !== 'active') return false;
           const roles = au.app_roles || [];
-          const isDriverUser = roles.includes('driver') || !!au.driver_status;
-          if (!isDriverUser) return false;
+          if (!roles.includes('driver')) return false;
+          if (roles.includes('admin') || roles.includes('dispatcher')) return false;
           const cityMatch = selectedCityId
             ? (au.city_id === selectedCityId || (au.city_ids || []).includes(selectedCityId))
             : false;
