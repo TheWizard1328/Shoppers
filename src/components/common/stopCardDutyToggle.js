@@ -151,6 +151,8 @@ export function useStopCardDutyToggle({
         newStatus: 'on_duty',
         selectedDate: delivery?.delivery_date || localDeviceTodayStr,
         ...(isOwnStop ? {} : { targetUserId }),
+        source: 'stop_start',
+        reason: 'Start/Restart on a stop puts the driver on duty',
       });
       console.log(`[ensureDriverOnline] Backend confirmed on_duty for ${isOwnStop ? 'self' : `driver ${targetUserId}`} (previousStatus: ${_prevStatus})`);
       const deliveryDate = delivery?.delivery_date;

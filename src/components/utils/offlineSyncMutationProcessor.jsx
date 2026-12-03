@@ -448,7 +448,10 @@ export const processPendingMutationsInternal = async () => {
         // duty-segment recording, device ownership, tracking state and next-stop
         // handling. Replay those only after the queued entity update succeeds.
         if (mutation.entity === 'AppUser' && mutation.driverStatusTransition) {
-          await base44.functions.invoke('setDriverStatus', mutation.driverStatusTransition);
+          await base44.functions.invoke('setDriverStatus', {
+            ...mutation.driverStatusTransition,
+            source: mutation.driverStatusTransition?.source || 'offline_replay',
+          });
           invalidateEntityCache('AppUser');
         }
       }

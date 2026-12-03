@@ -226,6 +226,8 @@ export async function performSaveAndCompleteCOD({
             selectedDate: delivery?.delivery_date,
             targetUserId: delivery?.driver_id,
             anchorTime: anchorTimeUTC,
+            source: 'cod_save',
+            reason: 'COD save finished the last stop and ended the route',
           }).catch((e) => console.warn('⚠️ COD route-complete off_duty failed:', e?.message));
           if (_routeFinishedAppUser?.id) {
             window.dispatchEvent(new CustomEvent('driverLocationsUpdated', {

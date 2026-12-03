@@ -410,6 +410,8 @@ export async function handleStatusUpdate(deliveryId, newStatus, extraData = {}, 
           newStatus: 'off_duty',
           targetUserId: driverId,
           selectedDate: deliveryDate,
+          source: 'route_finished',
+          reason: 'last stop of the route finished',
         }).then(() => {
           // Optimistic local UI update after backend confirms
           window.dispatchEvent(new CustomEvent('driverLocationsUpdated', { detail: { appUsers: [{ ...driverAppUserForOffDuty, driver_status: 'off_duty', location_tracking_enabled: false }], singleUpdate: true } }));

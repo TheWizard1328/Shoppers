@@ -73,6 +73,8 @@ export async function checkAndToggleOffDutyAfterDelete({
       newStatus: 'off_duty',
       targetUserId: driverId,
       selectedDate: deliveryDate,
+      source: 'route_deleted',
+      reason: 'no stops left after the route was deleted',
     });
     console.log('✅ [PostDelete] setDriverStatus off_duty succeeded for driver:', driverId);
 

@@ -233,6 +233,8 @@ const flushCompletionJob = async (entry) => {
         newStatus: 'off_duty',
         targetUserId: driverId,
         selectedDate: deliveryDate,
+        source: 'complete_queue',
+        reason: 'queued completion took the last stop',
       }).catch((e) => console.warn('⚠️ [CompleteQueue] setDriverStatus off_duty failed:', e?.message))
     );
   }

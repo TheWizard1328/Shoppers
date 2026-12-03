@@ -315,11 +315,20 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
     }
     try { locationTracker.setDriverStatus(newStatus); } catch { /* non-fatal */ }
 
+    // Audit trail (owner request Dec 3 2026): say which automatic rule fired.
+    const autoSource = newStatus === 'on_break'
+      ? 'auto_idle_break'
+      : newStatus === 'off_duty'
+        ? (opts.trackApplied === false ? 'auto_idle_departure' : 'auto_idle_offduty')
+        : 'auto_idle_resume';
+
     try {
       await setDriverStatusFn({
         newStatus,
         anchorTime: anchorIso,
         previousStatus: previousStatus || undefined,
+        source: autoSource,
+        reason,
       });
       return true;
     } catch (e) {

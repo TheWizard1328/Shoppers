@@ -1090,6 +1090,8 @@ export function useStopCardCompletionActions({
             selectedDate: delivery?.delivery_date,
             targetUserId: delivery?.driver_id,
             anchorTime: anchorTimeUTC,
+            source: 'route_finished',
+            reason: 'completing the last stop ended the route',
           }).catch((e) => console.warn('⚠️ Route-complete off_duty failed:', e?.message));
           if (_driverAppUserForEOD?.id) {
             window.dispatchEvent(new CustomEvent('driverLocationsUpdated', {

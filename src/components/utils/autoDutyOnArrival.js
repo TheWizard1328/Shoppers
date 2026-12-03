@@ -148,7 +148,12 @@ export async function checkAutoDutyOnArrival({
       }
 
       const { setDriverStatus } = await import('@/functions/setDriverStatus');
-      await setDriverStatus({ newStatus: 'on_duty', selectedDate: deliveryDate });
+      await setDriverStatus({
+        newStatus: 'on_duty',
+        selectedDate: deliveryDate,
+        source: 'auto_arrival',
+        reason: `arrival geofence dwell at stop ${stop.id}`,
+      });
 
       console.warn(
         `[AutoDuty] ${trigger}: flipped ON DUTY at stop ${stop.id} (was ${status}, dwell ${alreadyArrived ? 'already arrived' : `${dwellSeconds}s`})`

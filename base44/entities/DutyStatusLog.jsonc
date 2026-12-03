@@ -1,0 +1,75 @@
+{
+  "name": "DutyStatusLog",
+  "type": "object",
+  "properties": {
+    "changed_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the duty status actually changed (server clock)"
+    },
+    "driver_id": {
+      "type": "string",
+      "description": "Base44 auth user id of the driver whose duty status changed"
+    },
+    "driver_name": {
+      "type": "string",
+      "description": "Display name of that driver"
+    },
+    "from_status": {
+      "type": "string",
+      "enum": [
+        "on_duty",
+        "on_break",
+        "off_duty",
+        "offline",
+        "unknown"
+      ],
+      "description": "Duty status before the change"
+    },
+    "to_status": {
+      "type": "string",
+      "enum": [
+        "on_duty",
+        "on_break",
+        "off_duty",
+        "offline"
+      ],
+      "description": "Duty status after the change"
+    },
+    "source": {
+      "type": "string",
+      "description": "How the change was triggered: manual_toggle (driver flipped the On/Br/Off toggle), auto_idle_break / auto_idle_offduty / auto_idle_resume (the automatic break + movement detector), auto_arrival, stop_start, start_delivery, stop_complete, cod_save, route_finished, route_deleted, complete_queue, offline_replay, admin_toggle_for_driver, unknown"
+    },
+    "reason": {
+      "type": "string",
+      "description": "Free text detail from the caller (e.g. 'answered yes', 'silence', 'left finished last stop', 'detected movement')"
+    },
+    "anchor_time": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Backdated anchor the caller asked the change to use, when one was supplied"
+    },
+    "changed_by_id": {
+      "type": "string",
+      "description": "Base44 auth user id of whoever made the change (the driver themselves, or an admin/dispatcher for another driver)"
+    },
+    "changed_by_name": {
+      "type": "string",
+      "description": "Display name or email of whoever made the change"
+    },
+    "is_self": {
+      "type": "boolean",
+      "description": "True when the driver changed their own status"
+    },
+    "device_id": {
+      "type": "string",
+      "description": "device_identifier of the device that made the change, when supplied"
+    }
+  },
+  "required": [
+    "changed_at",
+    "driver_id",
+    "to_status",
+    "source"
+  ]
+}

@@ -277,7 +277,17 @@ Deno.serve(async (req) => {
       return Response.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const { newStatus, deviceId, selectedDate, targetUserId, previousStatus: clientPreviousStatus, anchorTime: clientAnchorTime } = await req.json();
+    const {
+      newStatus, deviceId, selectedDate, targetUserId,
+      previousStatus: clientPreviousStatus, anchorTime: clientAnchorTime,
+      // OWNER REQUEST (Dec 3 2026): "is there a way to track how the driver's
+      // duty status was changed ... whether it was the user switching the toggle
+      // ... or if it was done programmatically and whether it was done through
+      // the automatic break check system." Every caller now says WHY it is
+      // changing the status, and this function writes one DutyStatusLog row per
+      // real transition (no-ops are not logged).
+      source: clientSource, reason: clientReason
+    } = await req.json();
 
     if (!newStatus) {
       return Response.json({ error: 'Missing required field: newStatus' }, { status: 400 });
@@ -498,6 +508,32 @@ Deno.serve(async (req) => {
       console.log(`🔄 [setDriverStatus] Driver going off duty - clearing all isNextDelivery flags for ${targetDate}`);
       const clearedCount = await clearNextDeliveryFlags(base44, subjectUserId, targetDate);
       console.log(`✅ [setDriverStatus] Cleared isNextDelivery on ${clearedCount} deliveries for ${targetDate}`);
+    }
+
+    // ── Duty status audit trail (owner request Dec 3 2026) ──────────────────
+    // One row per REAL transition, written after the status write has succeeded so
+    // the log can never claim a change the database refused. A failure here must
+    // never fail the transition itself.
+    if (previousStatus !== newStatus) {
+      try {
+        await base44.asServiceRole.entities.DutyStatusLog.create({
+          changed_at: new Date().toISOString(),
+          driver_id: subjectUserId,
+          driver_name: appUser.user_name || appUser.full_name || appUser.email || '',
+          from_status: previousStatus || 'unknown',
+          to_status: newStatus,
+          source: clientSource || 'unknown',
+          reason: clientReason || '',
+          anchor_time: clientAnchorTime || null,
+          changed_by_id: user.id,
+          changed_by_name: user.full_name || user.email || '',
+          is_self: user.id === subjectUserId,
+          device_id: deviceId || null
+        });
+        console.log(`🗂️ [setDriverStatus] DutyStatusLog ${previousStatus || 'unknown'} -> ${newStatus} (${clientSource || 'unknown'}) for ${subjectUserId}`);
+      } catch (logError) {
+        console.warn(`⚠️ [setDriverStatus] DutyStatusLog write skipped: ${logError?.message || logError}`);
+      }
     }
 
     return Response.json({

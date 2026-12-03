@@ -70,6 +70,8 @@ async function restoreDriverOnDuty({ driverId, deliveryDate, currentUser }) {
       newStatus: 'on_duty',
       selectedDate: deliveryDate,
       ...(currentUser?.id === driverId ? {} : { targetUserId: driverId }),
+      source: 'start_delivery',
+      reason: 'Start delivery restores duty',
     }).catch((err) => console.warn('[handleStartDelivery] setDriverStatus failed (local flip kept):', err?.message));
     return true;
   } catch (err) {

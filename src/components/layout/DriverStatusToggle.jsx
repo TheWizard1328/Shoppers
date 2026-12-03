@@ -380,6 +380,10 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
           targetUserId: effectiveUser.id,
           previousStatus,
           anchorTime: transitionAt,
+          // Keep the audit source with the queued mutation so a replay after a
+          // reconnect still records WHY the change happened (owner request Dec 3 2026).
+          source: 'manual_toggle',
+          reason: 'queued offline by the toggle, replayed on reconnect',
         },
       });
       pendingStatusMutationRef.current = pendingMutationId || 'queued';
@@ -479,6 +483,9 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
         disableLocationTracking: newStatus === 'off_duty',
         targetUserId: effectiveUser.id,
         previousStatus,
+        // Duty status audit trail (owner request Dec 3 2026).
+        source: 'manual_toggle',
+        reason: effectiveUser.id === currentUser?.id ? 'driver flipped the toggle' : 'admin/dispatcher flipped the toggle for the driver',
       });
 
       const confirmedStatus = result?.data?.driver_status || newStatus;
