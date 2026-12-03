@@ -348,6 +348,10 @@ export default function MapViewCycleFAB({
         animate={isFlashing ? { scale: [1, 1.2, 1], opacity: [1, 0.6, 1] } : { scale: 1, opacity: 1 }}
         transition={{ duration: 0.5 }}>
         <Button
+          /* While a form owns the screen the button is not just invisible, it is
+             also out of the tab order, so keyboard focus can never land on a
+             control hidden behind a modal. */
+          tabIndex={hiddenForOverlay ? -1 : undefined}
           onClick={(event) => {
             if (!isEnabled) {
               event.preventDefault();
