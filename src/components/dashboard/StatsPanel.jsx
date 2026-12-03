@@ -367,11 +367,48 @@ export default function StatsPanel({
   // the driver they picked — 90 s keeps the view on that driver long enough to
   // read their route and still falls back on its own.
   const DISPATCHER_IDLE_REVERT_MS = 90000;
+
+  // OWNER RULE (Dec 2 2026): the legend always opens with the STORE'S DEFAULT
+  // driver for the selected date, then everyone who actually has a stop for
+  // that store that day, then the remaining active drivers — each group in the
+  // normal driver sort order (sortUsers). Default driver comes from the store's
+  // own schedule for the date's day-of-week (PM slot, else AM slot).
+  const storeDefaultDriverId = useMemo(() => {
+    if (!isDispatcher || !currentUser || !Array.isArray(stores) || stores.length === 0) return null;
+    const baseDate = selectedDateStr || selectedDate;
+    let dow = new Date().getDay();
+    if (baseDate) {
+      const d = baseDate instanceof Date ? baseDate : new Date(`${baseDate}T00:00:00`);
+      if (!Number.isNaN(d.getTime())) dow = d.getDay();
+    }
+    const prefix = dow === 0 ? 'sunday' : dow === 6 ? 'saturday' : 'weekday';
+    const storeIds = currentUser.store_ids || [];
+    const store = stores.find((st) => st && storeIds.includes(st.id)) || stores[0];
+    if (!store) return null;
+    return store[`${prefix}_pm_driver_id`] || store[`${prefix}_am_driver_id`] || null;
+  }, [isDispatcher, currentUser, stores, selectedDate, selectedDateStr]);
   const defaultDispatcherDriverId = useMemo(() => {
     if (!isDispatcher || legendData.length === 0) return null;
+    // The store's own default driver wins; the busiest driver is the fallback
+    // for stores with no schedule set.
+    if (storeDefaultDriverId && legendData.some((r) => r.driverId === storeDefaultDriverId)) {
+      return storeDefaultDriverId;
+    }
     const ranked = [...legendData].sort((a, b) => (b.totalStops || 0) - (a.totalStops || 0));
     return ranked[0]?.totalStops > 0 ? ranked[0].driverId : null;
-  }, [isDispatcher, legendData]);
+  }, [isDispatcher, legendData, storeDefaultDriverId]);
+
+  // Default driver first, then drivers with stops for this store today, then
+  // the rest — sortUsers order preserved inside each group.
+  const legendDataOrdered = useMemo(() => {
+    const withStops = legendData.filter((r) => (r.totalStops || 0) > 0);
+    const withoutStops = legendData.filter((r) => !(r.totalStops || 0));
+    const ordered = [...withStops, ...withoutStops];
+    if (!storeDefaultDriverId) return ordered;
+    const idx = ordered.findIndex((r) => r.driverId === storeDefaultDriverId);
+    if (idx <= 0) return ordered;
+    return [ordered[idx], ...ordered.slice(0, idx), ...ordered.slice(idx + 1)];
+  }, [legendData, storeDefaultDriverId]);
 
   // A primitive, not the row object: legendData is rebuilt on every render, so
   // depending on the row itself would restart the timer on each GPS tick and it
@@ -1151,7 +1188,7 @@ export default function StatsPanel({
         </motion.div>
 
             {(() => {
-              const showDriverLegendRow = legendData.length > 0 && !(isDriver && !isAdmin && !isDispatcher && isDateFinished);
+              const showDriverLegendRow = legendDataOrdered.length > 0 && !(isDriver && !isAdmin && !isDispatcher && isDateFinished);
               const showStoreRow = showStoreStatusRow && storeStatusData.length > 0;
               if (!showDriverLegendRow && !showStoreRow) return null;
               return (
@@ -1178,7 +1215,7 @@ export default function StatsPanel({
                 onMouseEnter={() => handleCardInteraction(true)} onMouseLeave={() => handleCardInteraction(false)}>
                   {showDriverLegendRow &&
                   <div className="flex h-auto flex-wrap items-center justify-center gap-x-0.25 leading-none gap-y-0.5">
-                    {legendData.map((route) => {
+                    {legendDataOrdered.map((route) => {
                       const isActiveDriver = selectedDriverId === route.driverId;
                       // Underline BOTH the active (selected) driver AND the overlaid (extra) driver — only 1 extra at a time.
                       const isOverlaidDriver = !!(overlayDriverId === route.driverId && showAllDriverMarkers && isDriver && !isAdmin);
