@@ -322,15 +322,17 @@ export default function DashboardDialogs({
                   ...pendingDeliveries.map(d => d.id)
                 ];
 
-                // ── isNextDelivery reassignment ──────────────────────────────
-                // When a stop is dragged to BEFORE the current isNextDelivery stop,
-                // the "next" stop changes. Clear all isNextDelivery flags for the
-                // driver and mark the new first active stop as next.
-                const originalNextDelivery = allRouteDeliveries.find(d => d.isNextDelivery === true);
+                // ── isNextDelivery reassignment (owner report Dec 3 2026) ────
+                // "I had the is next delivery stop set to Diana twice and it kept
+                // resetting to the stop closest to him instead of the first stop in
+                // the manual adjust list."
+                // The panel's first row IS the admin's chosen next stop, so the flag
+                // is now ASSERTED on it on every Reoptimize instead of only when it
+                // happens to differ from the current holder. The old gate skipped the
+                // write when the flag already matched, which left a drifted flag (put
+                // back by the guard or by an optimizer pass) untouched and made the
+                // manual choice lose.
                 const newFirstActiveId = orderedDeliveryIds[0];
-                const needsNextDeliveryReset = originalNextDelivery
-                  ? originalNextDelivery.id !== newFirstActiveId
-                  : !!newFirstActiveId;
 
                 // ── Stop-order pre-write: no-op gate + silent bulk (Oct 22 2026) ──
                 // Owner report: "polylines not regenerating after the reoptimize
@@ -350,8 +352,12 @@ export default function DashboardDialogs({
                   const d = byIdForWrite.get(id);
                   const data = {};
                   if (!d || Number(d.stop_order) !== index + 1) data.stop_order = index + 1;
-                  if (needsNextDeliveryReset && (!!d?.isNextDelivery !== (id === newFirstActiveId))) {
-                    data.isNextDelivery = (id === newFirstActiveId);
+                  // Only ACTIVE stops may hold the flag (a finished stop never can,
+                  // and a pending stop is not in this panel at all).
+                  const _isActiveRow = orderedDeliveryIds.includes(id);
+                  const _wantNext = _isActiveRow && id === newFirstActiveId;
+                  if (_isActiveRow && !!d?.isNextDelivery !== _wantNext) {
+                    data.isNextDelivery = _wantNext;
                   }
                   if (Object.keys(data).length > 0) stopOrderUpdates.push({ id, data });
                 });
@@ -366,10 +372,34 @@ export default function DashboardDialogs({
                   console.log('[QuickReorder] no stop-order/flag changes — pre-write skipped (was ' + fullOrderedIds.length + ' no-op per-stop updates)');
                 }
 
+                // ── LOCAL-FIRST ORDER + FLAG (owner report Dec 3 2026) ───────────
+                // The coordinator's engine reads the route from IndexedDB, and the
+                // silent commit above only reached the SERVER. Without this the
+                // engine still saw the pre-drag order and the OLD flagged stop, pinned
+                // that stop as next and re-stamped the flag on it — the manual adjust
+                // "resetting to the stop closest to him". Write the same values to
+                // IDB first so the engine honours the panel's list.
+                if (stopOrderUpdates.length > 0) {
+                  try {
+                    const { offlineDB } = await import('@/components/utils/offlineDatabase');
+                    const idbRecords = stopOrderUpdates
+                      .map(u => {
+                        const base = byIdForWrite.get(u.id);
+                        return base ? { ...base, ...u.data } : null;
+                      })
+                      .filter(Boolean);
+                    if (idbRecords.length > 0) {
+                      await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, idbRecords).catch(() => {});
+                    }
+                  } catch (idbErr) {
+                    console.warn('[QuickReorder] IDB order/flag pre-write skipped:', idbErr?.message || idbErr);
+                  }
+                }
+
                 const optimisticDeliveries = allRouteDeliveries.map(d => {
                   const newOrder = fullOrderedIds.indexOf(d.id);
                   const updated = newOrder >= 0 ? { ...d, stop_order: newOrder + 1 } : d;
-                  if (needsNextDeliveryReset) {
+                  if (orderedDeliveryIds.includes(d.id)) {
                     updated.isNextDelivery = (d.id === newFirstActiveId);
                   }
                   return updated;
@@ -380,6 +410,15 @@ export default function DashboardDialogs({
 
                 const now = new Date();
                 const completionTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+                // A deferred FULL optimization (source 'edit_form_deferred', no
+                // preserveExistingOrder) queued earlier in the session would re-sequence
+                // the stops right after this dialog closes and re-point the flag at
+                // whatever the sequencer put first. Same guard handleQuickReorder uses.
+                let cancelDeferredOptimization = () => {};
+                try {
+                  ({ cancelDeferredOptimization } = await import('@/components/utils/optimizationDebouncer'));
+                  cancelDeferredOptimization(targetDriverId, deliveryDate);
+                } catch (_) { cancelDeferredOptimization = () => {}; }
                 const { performRouteOptimization } = await import('@/components/utils/routeOptimizationCoordinator');
                 // OWNER REQUEST (Oct 15 2026): the Regenerate/Reoptimize button must
                 // regenerate polylines for ALL remaining stops even when NO stop
@@ -414,6 +453,32 @@ export default function DashboardDialogs({
                   await new Promise(resolve => setTimeout(resolve, 1500));
                   freshDeliveries = await base44.entities.Delivery.filter({ driver_id: targetDriverId, delivery_date: deliveryDate });
                 }
+                // ── FINAL FLAG ASSERTION (owner report Dec 3 2026) ───────────────
+                // The optimizer's writeBatch re-decides the next stop. If it moved the
+                // flag off the panel's first row, the admin's manual choice loses and
+                // the next flag lands back on whatever the sequencer put first (the
+                // stop nearest the driver). Re-assert the panel's first row once,
+                // against the fresh route: IDB + server + UI.
+                if (Array.isArray(freshDeliveries) && freshDeliveries.length > 0 && newFirstActiveId) {
+                  const targetStop = freshDeliveries.find(d => d && d.id === newFirstActiveId);
+                  const targetStillActive = targetStop && !finishedStatuses.has(String(targetStop.status || '').toLowerCase());
+                  const offenders = freshDeliveries.filter(d => d && d.id !== newFirstActiveId && d.isNextDelivery === true);
+                  if (targetStillActive && (targetStop.isNextDelivery !== true || offenders.length > 0)) {
+                    try {
+                      const { updateDeliveryLocal } = await import('@/components/utils/offlineMutations');
+                      await updateDeliveryLocal(newFirstActiveId, { isNextDelivery: true }, { skipSmartRefresh: true });
+                      for (const offender of offenders) {
+                        await updateDeliveryLocal(offender.id, { isNextDelivery: false }, { skipSmartRefresh: true }).catch(() => {});
+                      }
+                      freshDeliveries = freshDeliveries.map(d => (d ? { ...d, isNextDelivery: d.id === newFirstActiveId } : d));
+                      console.warn('[QuickReorder] optimizer moved the next flag — re-asserted it on the panel first row');
+                    } catch (flagErr) {
+                      console.warn('[QuickReorder] final flag assertion failed:', flagErr?.message || flagErr);
+                    }
+                  }
+                }
+                try { cancelDeferredOptimization(targetDriverId, deliveryDate); } catch (_) { /* non-fatal */ }
+
                 window.dispatchEvent(new CustomEvent('deliveriesUpdated', { detail: { triggeredBy: 'quickReorder', freshDeliveries, fullReplacement: true } }));
               } catch (err) {
                 console.warn('[QuickReorder] Reorder failed:', err?.message);
