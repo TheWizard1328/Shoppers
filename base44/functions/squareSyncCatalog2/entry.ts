@@ -235,7 +235,16 @@ async function handleSyncCatalog(base44, payload={}) {
   const locationIds = Array.from(new Set(safeConfigs.filter((c) => c?.status === 'active').map((c) => c?.square_location_id).filter(Boolean)));
   const completedOrders = await listOrders(locationIds, getLookbackStartAt(daysBack), accessToken, MAX_TRANSACTION_ORDERS, ['COMPLETED', 'OPEN']).catch(() => []);
   const refundedOrderIds = buildRefundedOrderIdSet(completedOrders);
-  const paidOrderItems = flattenOrderItems((completedOrders || []).filter((o) => !refundedOrderIds.has(o?.id)));
+  // OWNER REPORT (Dec 3 2026: "when I readd the missing Square Catalog item it
+  // shows up on the Balances page but after a Refresh Square [sync] it is gone").
+  // The cleanup below treated every line item of an OPEN order as paid — the same
+  // bug w11 fixed in squareCleanupCatalog, still live here — so a store's
+  // abandoned open tab whose line item names the COD (Barb Ostashek 12/01(LD)
+  // 71.85) deleted the item, and the DB row with it, on every catalogue sync.
+  // An OPEN cart is money NOT collected: only COMPLETED orders may prove an item
+  // was paid, delete a catalogue item, or mark a delivery collected.
+  const settledOrders = (completedOrders || []).filter((o) => String(o?.state || '').toUpperCase() === 'COMPLETED');
+  const paidOrderItems = flattenOrderItems(settledOrders.filter((o) => !refundedOrderIds.has(o?.id)));
   const paidCatalogObjectIds = new Set(paidOrderItems.map((x) => x.catalog_object_id).filter(Boolean));
 
   // Get live catalog to find collected items
@@ -250,7 +259,7 @@ async function handleSyncCatalog(base44, payload={}) {
   );
   // Also include deliveries with ANY Square transaction (pending or completed)
   for (const pi of paidOrderItems) {
-    if (pi?.transaction_status === 'completed' || pi?.transaction_status === 'pending') {
+    if (pi?.transaction_status === 'completed') {
       // Try to match to a delivery by amount + patient name
       const abbrStore = safeStores.find((s) => itemNameContainsStore(pi.item_name, s));
       const locationStore = resolveStoreForItem(pi.item_name, pi.location_id, storesByLocationId);

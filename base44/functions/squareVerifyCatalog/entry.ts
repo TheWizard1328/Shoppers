@@ -289,7 +289,16 @@ Deno.serve(async (req) => {
           const eu = toAmountCents(li?.base_price_money?.amount);
           const gr = toAmountCents(li?.gross_sales_money?.amount || li?.total_money?.amount);
           const ac = eu || (totalQty > 0 ? Math.round(gr / totalQty) : gr);
-          if (li?.catalog_object_id) paidCatalogObjectIds.add(li.catalog_object_id);
+          // OWNER REPORT (Dec 3 2026): "when I readd the missing Square Catalog
+          // item it shows up on the Balances page but after a Refresh Square runs
+          // it deleted the Catalog item again." The paid-id set was filled from
+          // EVERY line item, OPEN carts included, so a store's abandoned open tab
+          // that references the COD's catalogue object (or its variation) deleted
+          // the item again on the next Refresh Square (reason: order_rung_up).
+          // Same rule as w11 in squareCleanupCatalog and the fix in
+          // squareSyncCatalog2: an OPEN cart is money NOT collected, so only a
+          // COMPLETED order may prove an item was paid and delete it.
+          if (completed && li?.catalog_object_id) paidCatalogObjectIds.add(li.catalog_object_id);
           if (completed) {
             const sigKey = buildItemSignature(itemName, ac);
             const ringMs = Date.parse(String(order?.closed_at || order?.created_at || '')) || 0;
