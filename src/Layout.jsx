@@ -42,6 +42,7 @@ import { formatPhoneNumber } from './components/utils/phoneFormatter';
 import { sortUsers, sortStores } from './components/utils/sorting';
 import { UserProvider } from './components/utils/UserContext';
 import { AppDataProvider } from './components/utils/AppDataContext';
+import { setFormOverlayBlocked } from './components/utils/formOverlayLock';
 import MobileHeader from './components/layout/MobileHeader';
 import PageTransition from './components/layout/PageTransition';
 import { ResizableDivider } from './components/ui/resizable-divider';
@@ -1634,6 +1635,13 @@ export default function Layout({ children, currentPageName }) {
     const unsubscribe = globalFilters.subscribe(() => {});
     return unsubscribe;
   }, [dataLoaded]);
+
+  // FAB LOCK (Dec 3 2026): push the form-overlay flag into a direct store so the
+  // map-cycle FAB reacts the instant a form opens or closes, without waiting on
+  // a context re-render landing on that component.
+  useEffect(() => {
+    setFormOverlayBlocked(isFormOverlayOpen === true);
+  }, [isFormOverlayOpen]);
 
   useDispatcherMessageAutoOpen({
     currentUser,

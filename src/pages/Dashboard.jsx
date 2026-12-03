@@ -7,6 +7,7 @@ import { offlineDB } from "@/components/utils/offlineDatabase";
 import DashboardScreen from '@/features/dashboard/components/DashboardScreen';
 import HorizontalStopCards from "@/components/dashboard/HorizontalStopCards";
 import DeliveryForm from "@/components/deliveries/DeliveryForm";
+import { setFormOverlayBlocked } from "@/components/utils/formOverlayLock";
 import {
   updateDeliveryLocal,
   pauseOfflineMutations,
@@ -1250,6 +1251,9 @@ function Dashboard() {
     if (setIsFormOverlayOpen) {
       setIsFormOverlayOpen(isAnyFormOpen);
     }
+    // Same instant, direct store: the map-cycle FAB hides and comes back with the
+    // form itself (owner report Dec 3 2026).
+    setFormOverlayBlocked(isAnyFormOpen);
 
     // CRITICAL: Pause smart refresh when ANY form/overlay is open
     if (isAnyFormOpen) {
