@@ -75,7 +75,11 @@ const SLOW_KMH = 2;
 // the driver to go on duty, and the native bridge pulls the app to the front so
 // he actually sees it.
 const EVENING_QUIET_HOUR = 18;
-const MORNING_FROM_HOUR = 5;
+// OWNER SPEC (Dec 2 2026): the morning ask must not start before the drivers
+// actually begin — 8 AM on weekdays, 9 AM on weekends — and only when the
+// driver has stops on his route for the day.
+const MORNING_WEEKDAY_FROM_HOUR = 8;
+const MORNING_WEEKEND_FROM_HOUR = 9;
 const MORNING_TO_HOUR = 12;
 
 // Same native path the GPS arrival trigger and the impact detector use:
@@ -472,6 +476,10 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
       const { active, lastFinished, finishedList } = await readTodayStops(currentUser.id);
       const edmontonMinutes = edmontonNowMinutes();
       const edmontonHour = Math.floor(edmontonMinutes / 60);
+      const edmontonDow = new Date(`${edmontonTodayKey()}T00:00:00`).getDay();
+      const morningFromHour = (edmontonDow === 0 || edmontonDow === 6)
+        ? MORNING_WEEKEND_FROM_HOUR
+        : MORNING_WEEKDAY_FROM_HOUR;
       const noStopsLeft = !active || active.length === 0;
       // Only the OFF-DUTY side is switched off. An on-duty driver still gets the
       // normal break / off-duty handling after his last stop.
@@ -531,7 +539,7 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
         // consecutive displaced fixes at speed over at least 90 seconds.
         // Morning window: sustained movement at the start of the day asks the
         // driver to go on duty even when this detector never set him off duty.
-        const morningAsk = edmontonHour >= MORNING_FROM_HOUR && edmontonHour < MORNING_TO_HOUR && !noStopsLeft;
+        const morningAsk = edmontonHour >= morningFromHour && edmontonHour < MORNING_TO_HOUR && !noStopsLeft;
         if ((s.applied && s.applied.anchor) || morningAsk) {
           const fix = s.lastFix;
           if (!s.stillAnchor) s.stillAnchor = { ...fix };
