@@ -643,6 +643,10 @@ async function handleBriefing(base44, params = {}) {
         '',
         ...lines,
       ].join('\n');
+      // OWNER REQUEST (Dec 2 2026): the notification title already reads
+      // 'COD Wrap-Up: <date>', so the push body must not repeat it as its first
+      // line. The in-app copy above keeps the header.
+      const pushBody = lines.join('\n');
       const title = `${testDriverId ? 'TEST — ' : ''}${correctionTag}COD Wrap-Up: ${shortDate(today)}`;
       if (previewOnly) {
         driverPreviews.push({ driver_id: g.driver_id, driver_name: g.driver_name, skipped: false, body });
@@ -670,7 +674,7 @@ async function handleBriefing(base44, params = {}) {
         console.log('[briefing] Message.create failed:', err?.message || String(err));
       }
       const chatUrl = `/?openChat=cod_briefing&openChatName=${encodeURIComponent('COD Briefing')}`;
-      const result = await sendPushToUser(base44, g.driver_id, title, body, chatUrl, `cod-briefing-${today}`);
+      const result = await sendPushToUser(base44, g.driver_id, title, pushBody, chatUrl, `cod-briefing-${today}`);
       pushes.push({ driver_id: g.driver_id, driver_name: g.driver_name, in_app_message_id: inAppMessageId, ...result });
       console.log('[briefing] push result:', JSON.stringify({ driver: g.driver_name, ...result }));
       await sleep(150);
@@ -782,6 +786,10 @@ async function handleBriefing(base44, params = {}) {
         const title = `${ownerOnly ? 'TEST — ' : ''}${correctionTag}COD WRAP-UP: ${monthDay(today)}`;
         const ownerBody = [title, '', ...lines].join('\n');
         ownerBodyOut = ownerBody;
+        // OWNER REQUEST (Dec 2 2026): the push title already reads
+        // 'COD WRAP-UP: <date>' and the tray showed it twice. The push body now
+        // starts at TOTAL:; the in-app copy keeps the header line.
+        const ownerPushBody = lines.join('\n');
         let ownerMessageId = null;
         try {
           const created = await base44.asServiceRole.entities.Message.create({
@@ -828,7 +836,7 @@ async function handleBriefing(base44, params = {}) {
           console.log('[briefing] owner in-app only — message', ownerMessageId, '— no push sent');
         } else {
           const chatUrl = `/?openChat=cod_briefing&openChatName=${encodeURIComponent('COD Briefing')}`;
-          const result = await sendPushToUser(base44, owner.id, title, ownerBody, chatUrl, `cod-briefing-owner-${today}`);
+          const result = await sendPushToUser(base44, owner.id, title, ownerPushBody, chatUrl, `cod-briefing-owner-${today}`);
           ownerPush = { owner_id: owner.id, owner_name: ownerName, in_app_message_id: ownerMessageId, ...result };
           console.log('[briefing] owner push result:', JSON.stringify(result));
         }
