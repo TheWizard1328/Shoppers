@@ -13,6 +13,8 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.63';
 // the WhatsApp message.
 
 const APP_TZ = 'America/Edmonton';
+// Shared with relayRxFunction in the Superagent app (agent app id 69f0c698...).
+const RELAY_KEY = Deno.env.get('RX_RELAY_KEY') || '6adf4c8bea92bae7fc06851d220e2f93a9d9902d';
 
 const unwrap = (r: any) => {
   if (!r || typeof r !== 'object') return null;
@@ -192,11 +194,24 @@ const deviceOf = (r: any) =>
 Deno.serve(async (req) => {
   try {
     const base44 = createClientFromRequest(req);
-    // Workflow-called function: creator is an app admin. Never a shared secret.
+    // Workflow-called function: creator is an app admin.
+    //
+    // OWNER REPORT (Dec 2 2026): the Hourly App Error Diagnosis workflow lives in
+    // the Superagent app, and an invoke_backend_function step can only reach a
+    // function deployed in that SAME app. The agent app has no RemoteLogEntry, so
+    // the digest has to run here in RxDeliver and be reached through
+    // relayRxFunction, which arrives without a user session. A relay key header is
+    // therefore accepted in place of the admin session; direct calls still need an
+    // admin. Payload stays aggregate-only (counts, sanitized signatures, device
+    // names), never patient data.
+    const relayKey = req.headers.get('x-rx-relay-key') || '';
     let user: any = null;
     try { user = await base44.auth.me(); } catch (_) { user = null; }
-    if (!user) return Response.json({ error: 'unauthorized' }, { status: 401 });
-    if (user.role !== 'admin') return Response.json({ error: 'forbidden' }, { status: 403 });
+    const viaRelay = !!relayKey && relayKey === RELAY_KEY;
+    if (!viaRelay) {
+      if (!user) return Response.json({ error: 'unauthorized' }, { status: 401 });
+      if (user.role !== 'admin') return Response.json({ error: 'forbidden' }, { status: 403 });
+    }
 
     const db: any = (base44 as any).asServiceRole || base44;
     const nowMs = Date.now();
