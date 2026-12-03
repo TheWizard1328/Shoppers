@@ -402,11 +402,21 @@ export default function StatsPanel({
     }
     const ranked = [...legendData].sort((a, b) => (b.totalStops || 0) - (a.totalStops || 0));
     return ranked[0]?.totalStops > 0 ? ranked[0].driverId : null;
-  }, [isDispatcher, legendData, storeDefaultDriverId]);
+  }, [isPureDispatcher, legendData, storeDefaultDriverId]);
 
   // Default driver first, then drivers with stops for this store today, then
   // the rest — sortUsers order preserved inside each group.
+  // DISPATCHER ONLY (owner report Dec 3 2026: "I am seeing Shrek listed first for
+  // my screen when it should be me first even though I've got no deliveries yet,
+  // it's only on the dispatcher side that it gets sorted with that new sort; for
+  // everyone else it uses the driver sort order"). The stops-first ordering was
+  // applied to every legend, so a driver or admin whose own account has no stops
+  // yet was pushed below whoever did have stops. legendData is already
+  // sortUsers()-ordered, so everyone else — admins included, since the owner's own
+  // screen must keep his driver sort position — gets exactly that. Only a PURE
+  // dispatcher (dispatcher role without admin) sees the stops-first ordering.
   const legendDataOrdered = useMemo(() => {
+    if (!isPureDispatcher) return legendData;
     const withStops = legendData.filter((r) => (r.totalStops || 0) > 0);
     const withoutStops = legendData.filter((r) => !(r.totalStops || 0));
     const ordered = [...withStops, ...withoutStops];
@@ -414,7 +424,7 @@ export default function StatsPanel({
     const idx = ordered.findIndex((r) => r.driverId === storeDefaultDriverId);
     if (idx <= 0) return ordered;
     return [ordered[idx], ...ordered.slice(0, idx), ...ordered.slice(idx + 1)];
-  }, [legendData, storeDefaultDriverId]);
+  }, [isDispatcher, legendData, storeDefaultDriverId]);
 
   // A primitive, not the row object: legendData is rebuilt on every render, so
   // depending on the row itself would restart the timer on each GPS tick and it
