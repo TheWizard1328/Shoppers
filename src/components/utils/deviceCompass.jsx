@@ -117,6 +117,7 @@ try {
 } catch { /* ignore */ }
 let courseWatchId = null;
 let courseSamples = [];
+let courseLastResidual = null;
 
 const shortestDelta = (from, to) => ((to - from + 540) % 360) - 180;
 
@@ -130,6 +131,7 @@ function onCourseFix(pos) {
   if (!Number.isFinite(course) || course < 0) return;
   if (Number.isFinite(Number(c.accuracy)) && Number(c.accuracy) > 60) return;
   const residual = shortestDelta(heading, course);
+  courseLastResidual = Math.round(residual);
   if (Math.abs(residual) > 120) return;
   courseSamples.push(residual);
   if (courseSamples.length > 5) courseSamples.shift();
@@ -222,7 +224,13 @@ function handleOrientation(e) {
       console.warn('[Compass] ' + JSON.stringify({
         type: e.type, absolute: e.absolute === true, alpha: Math.round(Number(e.alpha) || 0),
         beta: Math.round(Number(e.beta) || 0), gamma: Math.round(Number(e.gamma) || 0),
-        screenAngle: screenAngle(), source, bias: Math.round(bias), heading: Math.round(heading)
+        screenAngle: screenAngle(), source, bias: Math.round(bias), heading: Math.round(heading),
+        // OWNER REPORT (Dec 3 2026, second round): the needle still reads tens of
+        // degrees off, so the heartbeat now carries the GPS-course learner's state
+        // (agreeing samples held, and the last residual it saw) - that is what
+        // tells us whether the sensor bias is constant (learnable) or the
+        // magnetometer is being disturbed (not learnable).
+        courseSamples: courseSamples.length, courseResidual: courseLastResidual
       }));
     } catch { /* ignore */ }
   }
