@@ -56,6 +56,20 @@ const PAY_CYCLE_LABELS = {
 };
 const payCycleLabel = (record) => PAY_CYCLE_LABELS[String(record?.pay_period_type || '').toLowerCase()] || '';
 
+// OWNER REQUEST (Dec 2 2026): with All Drivers selected the printout is divided
+// by PAY CYCLE only, in this order - monthly, semi-monthly, bi-weekly, weekly -
+// and every pay period inside a cycle is ONE summary combining all the drivers
+// who were paid for that period. Anything with an unrecognised cycle prints last.
+const CYCLE_ORDER = ['monthly', 'semimonthly', 'biweekly', 'weekly'];
+const CYCLE_HEADINGS = {
+  monthly: 'Monthly',
+  semimonthly: 'Semi-Monthly',
+  biweekly: 'Bi-Weekly',
+  weekly: 'Weekly',
+};
+const cycleKeyOf = (record) => String(record?.pay_period_type || '').toLowerCase();
+const periodKeyOf = (record) => `${String(record?.pay_period_start || '').slice(0, 10)}|${String(record?.pay_period_end || '').slice(0, 10)}`;
+
 const parseKey = (value) => {
   const key = String(value || '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return null;
@@ -98,8 +112,10 @@ const isZeroAmount = (value) => Math.abs(Number(value) || 0) < 0.005;
  * @param {string}   params.driverName  Name printed in the header
  * @param {string}   params.rangeStart  YYYY-MM-DD
  * @param {string}   params.rangeEnd    YYYY-MM-DD
- * @param {boolean}  [params.groupByDriver] When true (admin "all drivers"), each
- *                                      driver gets a heading block of their own.
+ * @param {boolean}  [params.groupByDriver] When true (admin "all drivers"), the
+ *                                      printout is divided by pay cycle only and
+ *                                      each period is a combined total of every
+ *                                      driver paid for that period.
  */
 export async function exportPayrollSummaryRangePdf({ records = [], driverName = 'Driver', rangeStart, rangeEnd, groupByDriver = false }) {
   const rows = (Array.isArray(records) ? records : [])
@@ -209,34 +225,78 @@ export async function exportPayrollSummaryRangePdf({ records = [], driverName = 
 
   header();
 
+  // How many period sections actually print - drives the range total below.
+  let sectionCount = 0;
+
   if (groupByDriver) {
-    const byDriver = new Map();
+    // OWNER SPEC (Dec 2 2026): "each period is a summary of all the drivers in
+    // that pay period, the only separation of the printouts will be by pay
+    // cycle". So: bucket every record by its pay cycle, then by period, and sum
+    // the five money values across all drivers for that period. No driver names.
+    const periodsByCycle = new Map();
     rows.forEach((r) => {
-      const key = String(r.driver_id || 'unknown');
-      if (!byDriver.has(key)) byDriver.set(key, []);
-      byDriver.get(key).push(r);
+      const cycle = cycleKeyOf(r);
+      if (!periodsByCycle.has(cycle)) periodsByCycle.set(cycle, new Map());
+      const periods = periodsByCycle.get(cycle);
+      const key = periodKeyOf(r);
+      const values = summaryValuesForRecord(r);
+      const current = periods.get(key) || {
+        pay_period_start: r.pay_period_start,
+        pay_period_end: r.pay_period_end,
+        pay_period_type: r.pay_period_type,
+        net_pay: 0,
+        tax_amount: 0,
+        total_deductions: 0,
+        app_fee_amount: 0,
+        deductions: [],
+      };
+      // net_pay stores the period GROSS (see the field convention above), so the
+      // combined gross is the sum of each driver's gross.
+      current.net_pay = roundCurrency(current.net_pay + values.gross);
+      current.tax_amount = roundCurrency(current.tax_amount + values.tax);
+      current.total_deductions = roundCurrency(current.total_deductions + values.deductions);
+      current.app_fee_amount = roundCurrency(current.app_fee_amount + values.appFees);
+      periods.set(key, current);
     });
-    [...byDriver.entries()]
-      .map(([key, list]) => ({ key, list, name: list[0]?.driver_name || list[0]?.driver_user_name || 'Driver' }))
-      .sort((a, b) => String(a.name).localeCompare(String(b.name)))
-      .forEach((group, index) => {
-        if (index > 0) {
-          ensureSpace(46);
-          y += 6;
-        }
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(12.5);
-        doc.setTextColor(15, 23, 42);
-        doc.text(group.name, marginX, y);
-        y += 20;
-        group.list.forEach(drawSection);
+
+    const orderedCycles = [
+      ...CYCLE_ORDER.filter((c) => periodsByCycle.has(c)),
+      ...[...periodsByCycle.keys()].filter((c) => !CYCLE_ORDER.includes(c)).sort(),
+    ];
+
+    orderedCycles.forEach((cycle, index) => {
+      const periods = [...periodsByCycle.get(cycle).values()]
+        .sort((a, b) => String(a.pay_period_start).localeCompare(String(b.pay_period_start)));
+      if (!periods.length) return;
+      if (index > 0) {
+        ensureSpace(60);
+        y += 12;
+      } else {
+        ensureSpace(50);
+      }
+      // Cycle heading with a rule under it - this is the only division.
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(13.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text(CYCLE_HEADINGS[cycle] || 'Other', marginX, y);
+      y += 8;
+      doc.setDrawColor(15, 23, 42);
+      doc.setLineWidth(1.2);
+      doc.line(marginX, y, valueX, y);
+      y += 18;
+      periods.forEach((period) => {
+        drawSection(period);
+        sectionCount += 1;
       });
+    });
   } else {
     rows.forEach(drawSection);
+    sectionCount = rows.length;
   }
 
   // Grand total across every section — only when more than one period is printed.
-  if (rows.length > 1 && !groupByDriver) {
+  // For All Drivers this is the fleet total for the whole range.
+  if (sectionCount > 1) {
     const totals = rows.reduce((acc, r) => {
       const v = summaryValuesForRecord(r);
       acc.gross += v.gross; acc.tax += v.tax; acc.deductions += v.deductions; acc.appFees += v.appFees; acc.net += v.net;
