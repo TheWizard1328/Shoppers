@@ -19,6 +19,13 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.25';
  */
 
 const WATCH_KEY = 'square_balance_watch';
+
+// Workflow-called: the Square Balance Watch workflow lives in the Superagent app,
+// and an invoke_backend_function step can only reach a function in its OWN app, so
+// it arrives here through relayRxFunction with no user session (same pattern as
+// rxHourlyDigest). A relay-key header is accepted in place of the admin session;
+// direct calls from a device still need an admin.
+const RELAY_KEY = Deno.env.get('RX_RELAY_KEY') || '6adf4c8bea92bae7fc06851d220e2f93a9d9902d';
 const MAX_SNAPSHOTS = 240;
 
 const cents = (v) => Math.round(Number(v || 0) * 100);
@@ -44,9 +51,14 @@ function normalizeByLocId(raw) {
 Deno.serve(async (req) => {
   try {
     const base44 = createClientFromRequest(req);
-    const user = await base44.auth.me();
-    if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
-    if (user.role !== 'admin') return Response.json({ error: 'Forbidden' }, { status: 403 });
+    const relayKey = req.headers.get('x-rx-relay-key') || '';
+    const viaRelay = !!relayKey && relayKey === RELAY_KEY;
+    let user = null;
+    try { user = await base44.auth.me(); } catch (_) { user = null; }
+    if (!viaRelay) {
+      if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+      if (user.role !== 'admin') return Response.json({ error: 'Forbidden' }, { status: 403 });
+    }
 
     const body = await req.json().catch(() => ({}));
     const byLocId = normalizeByLocId(body?.byLocId);
@@ -57,11 +69,11 @@ Deno.serve(async (req) => {
     let config = {};
     let configRecordId = null;
     try {
-      const rows = await base44.asServiceRole.entities.AppSettings.filter({ key: 'square_balances' });
+      const rows = await base44.asServiceRole.entities.AppSettings.filter({ setting_key: 'square_balances' });
       const rec = Array.isArray(rows) ? rows[0] : null;
       if (rec) {
         configRecordId = rec.id;
-        const raw = rec.value ?? rec.setting_value;
+        const raw = rec.setting_value;
         config = typeof raw === 'string' ? JSON.parse(raw) : (raw || {});
       }
     } catch { /* baseline stays empty; card deltas still work */ }
@@ -99,11 +111,11 @@ Deno.serve(async (req) => {
     let history = [];
     let watchRecordId = null;
     try {
-      const rows = await base44.asServiceRole.entities.AppSettings.filter({ key: WATCH_KEY });
+      const rows = await base44.asServiceRole.entities.AppSettings.filter({ setting_key: WATCH_KEY });
       const rec = Array.isArray(rows) ? rows[0] : null;
       if (rec) {
         watchRecordId = rec.id;
-        const raw = rec.value ?? rec.setting_value;
+        const raw = rec.setting_value;
         const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
         history = Array.isArray(parsed?.snapshots) ? parsed.snapshots : [];
       }
@@ -143,9 +155,9 @@ Deno.serve(async (req) => {
     const payload = JSON.stringify({ snapshots: nextHistory, updated_at: new Date().toISOString() });
     try {
       if (watchRecordId) {
-        await base44.asServiceRole.entities.AppSettings.update(watchRecordId, { value: payload });
+        await base44.asServiceRole.entities.AppSettings.update(watchRecordId, { setting_value: payload });
       } else {
-        await base44.asServiceRole.entities.AppSettings.create({ key: WATCH_KEY, value: payload });
+        await base44.asServiceRole.entities.AppSettings.create({ setting_key: WATCH_KEY, setting_value: payload });
       }
     } catch (e) {
       console.log('[squareBalanceWatch] snapshot write failed:', e?.message || e);
