@@ -1997,8 +1997,28 @@ export default function DeliveryForm({
       try {
         const cached = await offlineDB.getRecentDeliveries(30);
         if (Array.isArray(cached) && cached.length) {
+          // OWNER REPORT (Dec 3 2026): "I scan barcodes or change delivery data on the
+          // Add to Route form, it reverts, and only appears once I update another
+          // pending stop — and editing the same stop again loses what I saved."
+          // The old merge spread [...cached, ...pool], so the DASHBOARD's in-memory
+          // list (widenedDeliveries, refreshed later by WS/notifyMutation) overwrote the
+          // freshly written IndexedDB row for the same id. The panel then repainted the
+          // OLD values, and a second edit read them back and saved them over the real
+          // data. Keep the row with the newer updated_date instead: our own
+          // updateDeliveryLocal write stamps updated_date = now, so it wins until the
+          // pool genuinely catches up.
+          const _rowTs = (row) => {
+            const t = Date.parse(row?.updated_date || '') || 0;
+            return Number.isFinite(t) ? t : 0;
+          };
           const byId = new Map();
-          [...cached, ...pool].forEach((row) => { if (row && (row.id || row.delivery_id)) byId.set(row.id || row.delivery_id, row); });
+          [...cached, ...pool].forEach((row) => {
+            if (!row || !(row.id || row.delivery_id)) return;
+            const key = row.id || row.delivery_id;
+            const existing = byId.get(key);
+            if (!existing) { byId.set(key, row); return; }
+            byId.set(key, _rowTs(row) > _rowTs(existing) ? row : existing);
+          });
           pool = Array.from(byId.values());
         }
       } catch { /* no cache available, fall through to the server */ }
@@ -2044,13 +2064,28 @@ export default function DeliveryForm({
       // Apply the just-written rows, then drop any pool row whose authoritative
       // override now belongs to a different date/driver (it moved out of scope).
       const overrides = pendingRowOverridesRef.current;
+      // Fields the Add to Route form can actually change on a pending row. The
+      // override used to be released as soon as date + driver + patient name
+      // matched, which is ALWAYS true right after an edit — so the stale pool row
+      // won and the saved barcodes/times/notes visibly reverted. Only release the
+      // override when the pool row really carries every edited value.
+      const OVERRIDE_FIELDS = [
+        'patient_name', 'patient_phone', 'delivery_date', 'delivery_time_start', 'delivery_time_end',
+        'delivery_time_eta', 'driver_id', 'driver_name', 'store_id', 'ampm_deliveries',
+        'prescription_number', 'delivery_instructions', 'delivery_notes', 'tracking_number',
+        'stop_id', 'puid', 'status', 'cod_total_amount_required', 'barcode_values',
+        'receipt_barcode_values', 'paid_km_override', 'signature_needed', 'fridge_item',
+        'oversized', 'after_hours_pickup', 'no_charge', 'extra_time'
+      ];
+      const _normOverrideVal = (v) => (Array.isArray(v) ? JSON.stringify(v) : (v === null || v === undefined ? '' : String(v)));
+      const _overrideCaughtUp = (it, ov) => OVERRIDE_FIELDS.every((f) => {
+        if (!(f in it)) return true; // pool mapping does not expose this field — cannot confirm, do not block on it
+        return _normOverrideVal(it[f]) === _normOverrideVal(ov[f]);
+      });
       const resolvedItems = stagedItems.map((it) => {
         const ov = it?.id ? overrides.get(String(it.id)) : null;
         if (!ov) return it;
-        const poolCaughtUp = String(it.delivery_date || '') === String(ov.delivery_date || '')
-          && String(it.driver_id || '') === String(ov.driver_id || '')
-          && String(it.patient_name || '') === String(ov.patient_name || '');
-        if (poolCaughtUp) { overrides.delete(String(it.id)); return it; }
+        if (_overrideCaughtUp(it, ov)) { overrides.delete(String(it.id)); return it; }
         return { ...it, ...ov };
       }).filter((it) => {
         const ov = it?.id ? overrides.get(String(it.id)) : null;
