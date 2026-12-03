@@ -24,6 +24,22 @@ import { edmontonBusinessDayKey, parseAnyTimestamp } from "@/components/utils/al
 
 const txKeyOf = (raw) => String(raw || '').replace(/:[^:]*$/, '');
 
+// COD ITEM COUNT PER ROW (owner request Dec 3 2026: "back fill the Swipes counts
+// for Jan to Pres"). Before the sync started splitting a combined swipe into
+// child rows, ONE payment carried several CODs in a single row whose
+// cod_item_name is comma-joined ("01/02(BD)-Cheryl De Souza, 01/02(BD)-Ann
+// Lee"). Counting rows made those months read as one COD per swipe, so the
+// swipes column had nothing to compare against. The COD count now comes from
+// the names; the swipe count stays one per payment id.
+const COD_NAME_RE = /\d{1,2}\/\d{1,2}\([A-Z]{2,3}\)/;
+const codsInRow = (e) => {
+  let n = 0;
+  for (const seg of String(e?.cod_item_name || '').split(',')) {
+    if (COD_NAME_RE.test(seg)) n += 1;
+  }
+  return n || 1;
+};
+
 /**
  * OWNER REQUEST (Dec 3 2026): "we will need those months back filled for the
  * records for 2026." The January-June 2026 ledger rows were backfilled from
@@ -164,7 +180,7 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
       if (feeC <= 0 && folderC <= 0 && loanC <= 0) continue;
       const amt = Math.max(0, Math.round(Number(e.amount_cents || 0)));
       for (const b of [perStore.get(lid)[mi], total[mi]]) {
-        b.amountC += amt; b.feeC += feeC; b.folderC += folderC; b.loanC += loanC; b.cods += 1;
+        b.amountC += amt; b.feeC += feeC; b.folderC += folderC; b.loanC += loanC; b.cods += codsInRow(e);
         b.swipeSet.add(txKeyOf(e.square_id));
       }
     }
@@ -389,12 +405,12 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
       if (feeC <= 0 && folderC <= 0 && loanC <= 0) continue;
       if (!byDay.has(day)) byDay.set(day, { feeC: 0, folderC: 0, loanC: 0, cods: 0, amountC: 0 });
       const row = byDay.get(day);
-      row.feeC += feeC; row.folderC += folderC; row.loanC += loanC; row.cods += 1;
+      row.feeC += feeC; row.folderC += folderC; row.loanC += loanC; row.cods += codsInRow(e);
       row.amountC += Math.max(0, Math.round(Number(e.amount_cents || 0)));
       mTotals.amountC += Math.max(0, Math.round(Number(e.amount_cents || 0)));
       if (!swipeCount.has(day)) swipeCount.set(day, new Set());
       swipeCount.get(day).add(txKeyOf(e.square_id));
-      mTotals.feeC += feeC; mTotals.folderC += folderC; mTotals.loanC += loanC; mTotals.cods += 1;
+      mTotals.feeC += feeC; mTotals.folderC += folderC; mTotals.loanC += loanC; mTotals.cods += codsInRow(e);
     }
     for (const [day, set] of swipeCount) {
       if (byDay.has(day)) byDay.get(day).swipes = set.size;
@@ -496,7 +512,7 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
           card. Trailing gutter space is NOT reserved — it only appears
           when a scrollbar actually shows (owner spec Oct 28 2026). */}
       {(() => { const T = isYear ? yearData.yearTotals : totals; return (
-      <div className="mt-2 grid grid-cols-[15fr_17fr_17fr_17fr_17fr_17fr] gap-1.5 text-[11px]">
+      <div className="mt-2 grid grid-cols-[13fr_16fr_16fr_16fr_16fr_21fr] gap-1.5 text-[11px]">
         <div />
         <div className="rounded-md bg-emerald-500/10 border border-emerald-500/30 px-1 py-1.5 text-center">
           <div className="text-slate-500 dark:text-slate-400">CODs collected</div>
@@ -578,12 +594,12 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
               <table className="w-full table-fixed text-xs mt-2">
                 <thead>
                   <tr className="text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
-                    <th className="text-left font-semibold py-1 pr-2 w-[15%]">Month</th>
-                    <th className="text-right font-semibold px-2 w-[17%]">Collected</th>
-                    <th className="text-right font-semibold px-2 w-[17%]">Square fees</th>
-                    <th className="text-right font-semibold px-2 w-[17%]">Folder fees</th>
-                    <th className="text-right font-semibold px-2 w-[17%]">Loan fees</th>
-                    <th className="text-right font-semibold pl-2 w-[17%]">CODs</th>
+                    <th className="text-left font-semibold py-1 pr-2 w-[13%]">Month</th>
+                    <th className="text-right font-semibold px-2 w-[16%]">Collected</th>
+                    <th className="text-right font-semibold px-2 w-[16%]">Square fees</th>
+                    <th className="text-right font-semibold px-2 w-[16%]">Folder fees</th>
+                    <th className="text-right font-semibold px-2 w-[16%]">Loan fees</th>
+                    <th className="text-right font-semibold pl-2 w-[21%] whitespace-nowrap">CODs</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -596,7 +612,7 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
                         <td className={`py-1 px-2 text-right tabular-nums ${empty ? 'text-slate-400 dark:text-slate-500' : 'text-teal-700 dark:text-teal-300'}`}>{money(m.feeC)}</td>
                         <td className={`py-1 px-2 text-right tabular-nums ${empty ? 'text-slate-400 dark:text-slate-500' : 'text-violet-700 dark:text-violet-300'}`}>{money(m.folderC)}</td>
                         <td className={`py-1 px-2 text-right tabular-nums ${empty ? 'text-slate-400 dark:text-slate-500' : 'text-amber-700 dark:text-amber-300'}`}>{money(m.loanC)}</td>
-                        <td className={`py-1 pl-2 text-right tabular-nums ${empty ? 'text-slate-400 dark:text-slate-500' : 'text-slate-500 dark:text-slate-400'}`}>{empty ? '0' : (m.swipes && m.swipes < m.cods ? `${m.cods} (${m.swipes} swipes)` : m.cods)}</td>
+                        <td className={`py-1 pl-2 text-right tabular-nums whitespace-nowrap ${empty ? 'text-slate-400 dark:text-slate-500' : 'text-slate-500 dark:text-slate-400'}`}>{empty ? '0' : (m.swipes && m.swipes < m.cods ? `${m.cods} (${m.swipes})` : m.cods)}</td>
                       </tr>
                     );
                   })}
@@ -623,12 +639,12 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
               <tr className="text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
                 {/* widths match the chips grid above (15fr + 5×17fr) so each
                     card is centered over its column */}
-                <th className="text-left font-semibold py-1 pr-2 w-[15%]">Day</th>
-                <th className="text-right font-semibold px-2 w-[17%]">Collected</th>
-                <th className="text-right font-semibold px-2 w-[17%]">Square fees</th>
-                <th className="text-right font-semibold px-2 w-[17%]">Folder fees</th>
-                <th className="text-right font-semibold px-2 w-[17%]">Loan fees</th>
-                <th className="text-right font-semibold pl-2 w-[17%]">CODs</th>
+                <th className="text-left font-semibold py-1 pr-2 w-[13%]">Day</th>
+                <th className="text-right font-semibold px-2 w-[16%]">Collected</th>
+                <th className="text-right font-semibold px-2 w-[16%]">Square fees</th>
+                <th className="text-right font-semibold px-2 w-[16%]">Folder fees</th>
+                <th className="text-right font-semibold px-2 w-[16%]">Loan fees</th>
+                <th className="text-right font-semibold pl-2 w-[21%] whitespace-nowrap">CODs</th>
               </tr>
             </thead>
             <tbody>
@@ -647,8 +663,8 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
                     </td>
                     <td className="py-1 px-2 text-right tabular-nums text-violet-700 dark:text-violet-300">{empty ? '—' : money(d.folderC)}</td>
                     <td className="py-1 px-2 text-right tabular-nums text-amber-700 dark:text-amber-300">{empty ? '—' : money(d.loanC)}</td>
-                    <td className="py-1 pl-2 text-right tabular-nums text-slate-500 dark:text-slate-400">
-                      {empty ? '—' : (d.swipes && d.swipes < d.cods ? `${d.cods} (${d.swipes} swipes)` : d.cods)}
+                    <td className="py-1 pl-2 text-right tabular-nums whitespace-nowrap text-slate-500 dark:text-slate-400">
+                      {empty ? '—' : (d.swipes && d.swipes < d.cods ? `${d.cods} (${d.swipes})` : d.cods)}
                     </td>
                   </tr>
                 );
