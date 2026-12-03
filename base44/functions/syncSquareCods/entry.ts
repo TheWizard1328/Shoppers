@@ -125,6 +125,12 @@ async function handleCreateCodItem(b44, payload, sharedLiveCatalog = null, skipB
   if (dr?.status === 'failed' || dr?.status === 'cancelled') {
     return { success: true, skipped: true, reason: `delivery_status_${dr.status}` };
   }
+  // OWNER RULE (Dec 3 2026): only uncollected, non-pending, non-staged COD stops
+  // may have a catalogue item. A pending/staged delivery is not out for delivery
+  // yet, so it never gets one, whichever path (event, batch, bulk) asked.
+  if (dr && ['pending', 'staged'].includes(String(dr.status || '').toLowerCase())) {
+    return { success: true, skipped: true, reason: `delivery_status_${String(dr.status).toLowerCase()}` };
+  }
   if (dr?.status === 'completed' && hasCardPayment(dr)) {
     return { success: true, skipped: true, reason: 'delivery_already_collected_card' };
   }

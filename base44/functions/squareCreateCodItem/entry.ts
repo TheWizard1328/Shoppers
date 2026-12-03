@@ -124,6 +124,9 @@ async function handleCreateCodItem(base44, payload) {
   const deliveryRecord=await base44.asServiceRole.entities.Delivery.get(deliveryId).catch(()=>null);
   // Confirmed collected at the register (SquareTransaction rows purged) — never re-create.
   if(deliveryRecord?.cod_confirmed_collected){return{success:true,skipped:true,reason:'cod_confirmed_collected'};}
+  // OWNER RULE (Dec 3 2026): only uncollected, non-pending, non-staged COD stops may be
+  // in the catalogue. A pending/staged delivery is not out for delivery yet.
+  if(deliveryRecord&&['pending','staged'].includes(String(deliveryRecord.status||'').toLowerCase())){return{success:true,skipped:true,reason:'delivery_status_'+String(deliveryRecord.status).toLowerCase()};}
   // Archived CODs (Square page Archive action) are written off — never create a catalog item.
   if((deliveryRecord?.cod_payments||[]).some((p)=>['Archived','archived'].includes(String(p?.type||''))&&Number(p?.amount||0)>0)){return{success:true,skipped:true,reason:'cod_archived'};}
   const{patientById,patientByPid}=await buildPatientMaps(base44,deliveryRecord?[deliveryRecord]:[]);

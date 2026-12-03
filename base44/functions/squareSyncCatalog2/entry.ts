@@ -108,6 +108,11 @@ function hasCardPayment(d) { return (Array.isArray(d?.cod_payments) ? d.cod_paym
 // treated like a card payment). Cash completions still need a catalog item
 // created for register reconciliation.
 const isDeliveryAlreadyCollected = (d) => d?.status === 'completed' && hasCardPayment(d);
+const hasOfflineCashOnly = (d) => {
+  const pays = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
+  const off = pays.some((p) => ['cash', 'other'].includes(String(p?.type || '').toLowerCase()) && Number(p?.amount || 0) > 0);
+  return off && !hasCardPayment(d);
+};
 
 // ── Inline Square API helpers (replaces base44.functions.invoke calls) ──
 async function createCatalogItem({ itemName, amountCents, locationId, deliveryId, patientName, token }) {
@@ -196,7 +201,27 @@ async function handleSyncCatalog(base44, payload={}) {
   const safeDeliveries = (Array.isArray(deliveries) ? deliveries : []).map(unwrapEntityRecord).filter(Boolean);
 
   // Exclude already-collected deliveries from creation
-  const deliveriesWithCod = safeDeliveries.filter((d) => Number(d?.cod_total_amount_required || 0) > 0 && d?.status !== 'failed' && d?.status !== 'cancelled' && !isDeliveryAlreadyCollected(d));
+  // OWNER RULE (Dec 3 2026): "the system is adding pending COD deliveries to the
+  // Square Catalogue items API. It should not do this. Only uncollected non
+  // pending and non staged COD stops can be added to the catalogue items."
+  // The old filter excluded only failed/cancelled/card-collected, so every
+  // pending and staged delivery with a COD (e.g. Shawn Tabares $1.85, awaiting
+  // pickup) got an item. Eligibility now matches squareCodReconcile.desiredState:
+  // only a stop that is actually out for delivery (in_transit, en_route,
+  // arrived) or a completed cash COD that has not been rung through Square is
+  // wanted, and a delivery already confirmed collected is never re-created.
+  const CATALOG_ACTIVE_STATUSES = new Set(['in_transit', 'en_route', 'arrived']);
+  const isCatalogEligible = (d) => {
+    if (!d || d?.cod_confirmed_collected) return false;
+    if (Number(d?.cod_total_amount_required || 0) <= 0) return false;
+    const st = String(d?.status || '').toLowerCase();
+    if (st === 'pending' || st === 'staged') return false;
+    if (isDeliveryAlreadyCollected(d)) return false;
+    if (CATALOG_ACTIVE_STATUSES.has(st)) return true;
+    if (st === 'completed') return hasOfflineCashOnly(d) || !(Array.isArray(d?.cod_payments) && d.cod_payments.length);
+    return false;
+  };
+  const deliveriesWithCod = safeDeliveries.filter(isCatalogEligible);
 
   // ── Step 2: Create missing COD items (inline — no base44.functions.invoke) ──
   const createResults = [];
@@ -298,6 +323,10 @@ async function handleSyncCatalog(base44, payload={}) {
     if (!item?.id) return false;
     const descDeliveryIdEarly = extractDeliveryIdFromCatalog(item);
     const linkedDelivery = descDeliveryIdEarly ? deliveryByIdForDelete.get(String(descDeliveryIdEarly)) : null;
+    // A pending or staged delivery must have NO catalogue item (owner rule Dec 3
+    // 2026). Clears items an older run created for deliveries that were never
+    // out for delivery, e.g. Shawn Tabares $1.85 awaiting pickup.
+    if (linkedDelivery && ['pending', 'staged'].includes(String(linkedDelivery?.status || '').toLowerCase())) { deleteReasons.set(item.id, 'delivery_pending_or_staged'); return true; }
     if (linkedDelivery && !refundedDeliveryIds.has(String(descDeliveryIdEarly)) && hasOfflineOnlyPayment(linkedDelivery)) return false;
     const varIds = (item?.item_data?.variations || []).map((v) => v?.id).filter(Boolean);
     if (paidCatalogObjectIds.has(item.id)) { deleteReasons.set(item.id, 'order_rung_up_id'); return true; }
@@ -324,7 +353,11 @@ async function handleSyncCatalog(base44, payload={}) {
       // Remember the collection on the delivery, or the create step rebuilds this item
       // on the next run (the three-month churn, owner report Nov 17 2026).
       const stampDeliveryId = extractDeliveryIdFromCatalog(item);
-      if (stampDeliveryId && !refundedDeliveryIds.has(String(stampDeliveryId))) {
+      // Only a PAID item proves collection. Removing an item because its delivery is
+      // pending/staged says nothing about the money, so it must never stamp
+      // cod_confirmed_collected (that false stamp made Barb Ostashek's COD look paid).
+      const removedForNotPaid = deleteReasons.get(item.id) === 'delivery_pending_or_staged';
+      if (stampDeliveryId && !removedForNotPaid && !refundedDeliveryIds.has(String(stampDeliveryId))) {
         await base44.asServiceRole.entities.Delivery.update(stampDeliveryId, { cod_confirmed_collected: true, cod_confirmed_collected_at: new Date().toISOString() }).catch(() => null);
       }
       const dbMatches = await base44.asServiceRole.entities.SquareCatalogItems.filter({ square_catalog_object_id: item.id }).catch(() => []);
