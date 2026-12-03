@@ -3730,18 +3730,6 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         <div className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-300"><PiggyBank className="w-4 h-4 text-blue-600 dark:text-blue-400" /> Folder (all cards, 2% per sale)</div>
         <div className="flex items-center gap-2">
           <div className="text-xl font-bold tabular-nums text-blue-600 dark:text-blue-400">{fmtMoney(folderTotal)}</div>
-          {ownerCanEdit &&
-          <button
-            type="button"
-            title="Transfer from folder to a card"
-            aria-label="Transfer from folder to a card"
-            className="shrink-0 w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-50 hover:border-slate-400 dark:hover:border-slate-500 flex items-center justify-center transition-colors"
-            onClick={() => {setFolderTransferAmount('');setFolderTransferToLocId('');setFolderTransferOpen(true);}}
-            disabled={isSaving || isLoading}>
-            
-              <ArrowLeftRight className="w-3.5 h-3.5" />
-            </button>
-          }
         </div>
       </div>
       }
@@ -3852,16 +3840,6 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                       className={`shrink-0 w-7 h-7 rounded-md border flex items-center justify-center transition-colors ${feesByDayLoc === loc.location_id ? 'border-teal-500 text-teal-600 dark:text-teal-400 bg-teal-500/10' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-50 hover:border-slate-400 dark:hover:border-slate-500'}`}
                       onClick={(e) => {e.stopPropagation();setFeesByDayLoc((prev) => prev === loc.location_id ? null : loc.location_id);}}>
                     <BarChart3 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                      type="button"
-                      title="Funds transfer"
-                      aria-label={`Funds transfer from ${loc.name || loc.location_id}`}
-                      className="shrink-0 w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-50 hover:border-slate-400 dark:hover:border-slate-500 flex items-center justify-center transition-colors"
-                      onClick={(e) => {e.stopPropagation();openTransfer(loc);}}
-                      disabled={isSaving || isLoading}>
-
-                    <ArrowLeftRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
                   }
@@ -4401,6 +4379,28 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
               {transferFeed.length} transfer{transferFeed.length === 1 ? '' : 's'}
             </div>
           </div>
+          {ownerCanEdit &&
+        <div className="mb-2 grid grid-cols-4 gap-1.5 items-end">
+              <label className="text-[10px] text-slate-500 dark:text-slate-400">From
+                <select value={transferDraft.from} onChange={(e) => setTransferDraft((d) => ({ ...d, from: e.target.value }))} className="mt-0.5 w-full h-8 px-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200">
+                  <option value="">Select</option>
+                  {locationOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                </select>
+              </label>
+              <label className="text-[10px] text-slate-500 dark:text-slate-400">To
+                <select value={transferDraft.to} onChange={(e) => setTransferDraft((d) => ({ ...d, to: e.target.value }))} className="mt-0.5 w-full h-8 px-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200">
+                  <option value="">Select</option>
+                  {locationOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                </select>
+              </label>
+              <label className="text-[10px] text-slate-500 dark:text-slate-400">Amount
+                <Input type="text" inputMode="decimal" value={transferDraft.amount} onFocus={(e) => e.target.select()} onChange={(e) => setTransferDraft((d) => ({ ...d, amount: e.target.value }))} placeholder="0.00" className="mt-0.5 h-8 px-2 text-xs" />
+              </label>
+              <Button type="button" size="sm" className="h-8 px-2 text-xs" disabled={savingTransfer || !transferDraft.from || !transferDraft.to || transferDraft.from === transferDraft.to || !(Number(String(transferDraft.amount).replace(/[^0-9.]/g, '')) > 0)} onClick={saveManualTransfer}>
+                {savingTransfer ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Add'}
+              </Button>
+            </div>
+        }
           <div className="space-y-1 max-h-56 overflow-y-auto">
             {transferFeed.length === 0 &&
           <div className="text-[11px] text-slate-400 px-1 py-1">No transfers since the last true-up.</div>
@@ -4455,28 +4455,6 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
 
           })}
           </div>
-          {ownerCanEdit &&
-        <div className="mt-2 grid grid-cols-4 gap-1.5 items-end">
-              <label className="text-[10px] text-slate-500 dark:text-slate-400">From
-                <select value={transferDraft.from} onChange={(e) => setTransferDraft((d) => ({ ...d, from: e.target.value }))} className="mt-0.5 w-full h-8 px-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200">
-                  <option value="">Select</option>
-                  {locationOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-                </select>
-              </label>
-              <label className="text-[10px] text-slate-500 dark:text-slate-400">To
-                <select value={transferDraft.to} onChange={(e) => setTransferDraft((d) => ({ ...d, to: e.target.value }))} className="mt-0.5 w-full h-8 px-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200">
-                  <option value="">Select</option>
-                  {locationOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-                </select>
-              </label>
-              <label className="text-[10px] text-slate-500 dark:text-slate-400">Amount
-                <Input type="text" inputMode="decimal" value={transferDraft.amount} onFocus={(e) => e.target.select()} onChange={(e) => setTransferDraft((d) => ({ ...d, amount: e.target.value }))} placeholder="0.00" className="mt-0.5 h-8 px-2 text-xs" />
-              </label>
-              <Button type="button" size="sm" className="h-8 px-2 text-xs" disabled={savingTransfer || !transferDraft.from || !transferDraft.to || transferDraft.from === transferDraft.to || !(Number(String(transferDraft.amount).replace(/[^0-9.]/g, '')) > 0)} onClick={saveManualTransfer}>
-                {savingTransfer ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Add'}
-              </Button>
-            </div>
-        }
         </div>
       }
 
