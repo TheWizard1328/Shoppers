@@ -11,7 +11,7 @@ import { Label } from '@/components/ui/label';
 import { RefreshCw, Plus, Edit, Trash2, Loader2, Clock, User, LayoutGrid, List, BarChart2, AlertCircle } from 'lucide-react';
 import { edmontonDateTimeInput, edmontonTodayKey, edmontonWallHM, wallMinutesBetween } from '@/components/utils/albertaTime';
 import {
-  LEGEND_GROUPS, SOURCE_META, sourceMeta, describeSource,
+  LEGEND_ITEMS, sourceMeta, describeSource,
   loadDutyStatusLogsForDate, buildAnnotationMap
 } from '@/components/utils/dutySegmentSources';
 
@@ -47,39 +47,25 @@ const totalOnDutyMinutes = (record) => sharedTotalOnDutyMinutes(record, Date.now
 });
 
 // ─── Segment source legend (owner request Dec 3 2026) ─────────────────────────
-// "Add a legend and a color code system ... so I can see each segment's reason
-// for how they were toggled from each segment start and end time."
-// Colours come from ONE map (utils/dutySegmentSources) so the timeline bar, the
-// card dots, the dialog rows and this legend can never drift apart.
-function SegmentLegend({ compact = false }) {
+// The legend lives ONLY in the admin edit dialog (second pass, Dec 3 2026: "we
+// don't need to show it on the main driver activity page just on the page or
+// dialog where the administrator can edit the segments"). Ten colours, in the
+// owner's order; every other log source folds into one of them inside
+// utils/dutySegmentSources.
+function SegmentLegend() {
   return (
     <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 p-2.5 space-y-1.5">
       <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
         Segment colours — how the duty status was toggled
       </p>
-      <div className="space-y-1.5">
-        {LEGEND_GROUPS.map((group) => (
-          <div key={group.title} className="flex flex-wrap items-start gap-x-3 gap-y-1">
-            <span className="text-[10px] uppercase tracking-wide text-slate-400 dark:text-slate-500 w-full sm:w-40 shrink-0 pt-0.5">
-              {group.title}
-            </span>
-            <div className="flex flex-wrap gap-x-3 gap-y-1">
-              {group.sources.map((key) => {
-                const meta = SOURCE_META[key] || SOURCE_META.unknown;
-                return (
-                  <span key={key} className="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300">
-                    <span className={`w-2.5 h-2.5 rounded-sm shrink-0 ${meta.dot}`} />
-                    {compact ? meta.short : meta.label}
-                  </span>
-                );
-              })}
-            </div>
-          </div>
+      <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+        {LEGEND_ITEMS.map((item) => (
+          <span key={item.key} className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+            <span className={`w-2.5 h-2.5 rounded-sm shrink-0 ${item.dot}`} />
+            {item.label}
+          </span>
         ))}
       </div>
-      <p className="text-[10px] text-slate-400 dark:text-slate-500">
-        Grey "Not recorded" means the change happened before the duty-status log existed (w11, Dec 3 2026).
-      </p>
     </div>
   );
 }
@@ -190,8 +176,6 @@ function TimelineView({ records, driverNames, deliveries, stores, onEdit, onDele
           </span>
         )}
       </div>
-
-      <SegmentLegend />
 
       {records.map((record) => {
         const name = driverNames[record.driver_id] || record.driver_name || record.driver_id?.slice(-6) || '?';
@@ -444,7 +428,7 @@ function SegmentDialog({ record, onSave, onClose, annotations }) {
         <div className="space-y-3 py-2">
           {/* Owner request Dec 3 2026: the legend lives in the edit dialog too, so
               the colour on each segment can be read without leaving the panel. */}
-          <SegmentLegend compact />
+          <SegmentLegend />
           {segments.map((seg, i) => {
             // The stored segment (naive wall clock) is what the log is matched
             // against — the editable inputs below can be changed before saving.

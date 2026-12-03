@@ -1,10 +1,11 @@
 /**
  * dutySegmentSources — how each on-duty segment was opened and closed.
  *
- * OWNER REQUEST (Dec 3 2026): "Add a legend and a color code system onto the
- * driver activity page or dialogue pop up so that when I go in and edit the
- * driver activity segments I can see each segments reason for how they were
- * toggled from each segment start and end time."
+ * OWNER REQUESTS (Dec 3 2026): colour code the segments by how the duty status
+ * was toggled, show the legend ONLY in the admin Edit Activity Segments dialog
+ * (never on the main driver activity page), and "combine as many of them into
+ * similar actions so there's less confusion as to where the switch was
+ * triggered" — hence five buckets, one per kind of trigger.
  *
  * DriverDailyActivity.activity_segments only carry start_time / end_time / tot.
  * The reason lives in DutyStatusLog (w11): one row per real duty-status change
@@ -23,160 +24,80 @@ import { edmontonWallHM } from '@/components/utils/albertaTime';
 
 const MATCH_TOLERANCE_MIN = 20;
 
-// One colour per source. Kept as explicit hex so the timeline bar, the dots and
-// the legend can never drift apart.
-export const SOURCE_META = {
-  manual_toggle: {
+// OWNER (Dec 3 2026, third pass): "let's try to combine as many of them into
+// similar actions so there's less confusion as to where the switch was
+// triggered." Five buckets, one per KIND of trigger. The exact rule and the
+// exact actor stay in the reason line beside each segment, so nothing is lost:
+//   Manual toggle   manual_toggle, admin_toggle_for_driver, offline_replay
+//                   (same switch: the toggle was tapped; the reason says by whom)
+//   Start clicked   stop_start, start_delivery
+//   Auto on duty    auto_arrival, auto_idle_resume (the phone noticed)
+//   Auto break      auto_idle_break
+//   Auto off duty   auto_idle_offduty, auto_idle_departure, route_finished,
+//                   cod_save, complete_queue, route_deleted (every automatic
+//                   way a shift ends; the reason names the rule)
+export const LEGEND_ITEMS = [
+  {
+    key: 'manual',
     label: 'Manual toggle',
-    short: 'Manual',
+    sources: ['manual_toggle', 'admin_toggle_for_driver', 'offline_replay'],
     hex: '#2563eb',
     dot: 'bg-blue-600',
-    text: 'text-blue-700 dark:text-blue-300',
-    chip: 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950 dark:text-blue-300 dark:border-blue-800'
+    text: 'text-blue-700 dark:text-blue-300'
   },
-  auto_idle_break: {
-    label: 'Auto break check (parked on duty)',
-    short: 'Auto break',
-    hex: '#f59e0b',
-    dot: 'bg-amber-500',
-    text: 'text-amber-700 dark:text-amber-300',
-    chip: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950 dark:text-amber-300 dark:border-amber-800'
-  },
-  auto_idle_resume: {
-    label: 'Auto back on duty (movement)',
-    short: 'Auto resume',
-    hex: '#10b981',
-    dot: 'bg-emerald-500',
-    text: 'text-emerald-700 dark:text-emerald-300',
-    chip: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800'
-  },
-  auto_idle_offduty: {
-    label: 'Auto off duty (parked, no stops left)',
-    short: 'Auto off',
-    hex: '#a855f7',
-    dot: 'bg-purple-500',
-    text: 'text-purple-700 dark:text-purple-300',
-    chip: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950 dark:text-purple-300 dark:border-purple-800'
-  },
-  auto_idle_departure: {
-    label: 'Auto off duty (left the last stop)',
-    short: 'Left last stop',
-    hex: '#7c3aed',
-    dot: 'bg-violet-600',
-    text: 'text-violet-700 dark:text-violet-300',
-    chip: 'bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-950 dark:text-violet-300 dark:border-violet-800'
-  },
-  auto_arrival: {
-    label: 'Arrival at a stop',
-    short: 'Arrival',
-    hex: '#06b6d4',
-    dot: 'bg-cyan-500',
-    text: 'text-cyan-700 dark:text-cyan-300',
-    chip: 'bg-cyan-50 text-cyan-700 border-cyan-200 dark:bg-cyan-950 dark:text-cyan-300 dark:border-cyan-800'
-  },
-  stop_start: {
-    label: 'Start / Restart a stop',
-    short: 'Stop start',
+  {
+    key: 'start_clicked',
+    label: 'Start clicked',
+    sources: ['stop_start', 'start_delivery'],
     hex: '#0d9488',
     dot: 'bg-teal-600',
-    text: 'text-teal-700 dark:text-teal-300',
-    chip: 'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950 dark:text-teal-300 dark:border-teal-800'
-  },
-  start_delivery: {
-    label: 'Start delivery',
-    short: 'Start',
-    hex: '#14b8a6',
-    dot: 'bg-teal-400',
-    text: 'text-teal-700 dark:text-teal-300',
-    chip: 'bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950 dark:text-teal-300 dark:border-teal-800'
-  },
-  stop_complete: {
-    label: 'Stop completed',
-    short: 'Complete',
-    hex: '#0f766e',
-    dot: 'bg-teal-800',
-    text: 'text-teal-800 dark:text-teal-200',
-    chip: 'bg-teal-50 text-teal-800 border-teal-200 dark:bg-teal-950 dark:text-teal-200 dark:border-teal-800'
-  },
-  route_finished: {
-    label: 'Route finished (off duty)',
-    short: 'Route done',
-    hex: '#475569',
-    dot: 'bg-slate-600',
-    text: 'text-slate-700 dark:text-slate-300',
-    chip: 'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-600'
-  },
-  cod_save: {
-    label: 'COD save finished the route',
-    short: 'COD done',
-    hex: '#334155',
-    dot: 'bg-slate-700',
-    text: 'text-slate-700 dark:text-slate-300',
-    chip: 'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-600'
-  },
-  route_deleted: {
-    label: 'Route deleted (off duty)',
-    short: 'Deleted',
-    hex: '#64748b',
-    dot: 'bg-slate-500',
-    text: 'text-slate-600 dark:text-slate-400',
-    chip: 'bg-slate-100 text-slate-600 border-slate-300 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-600'
-  },
-  complete_queue: {
-    label: 'Queued completion',
-    short: 'Queued',
-    hex: '#94a3b8',
-    dot: 'bg-slate-400',
-    text: 'text-slate-600 dark:text-slate-400',
-    chip: 'bg-slate-100 text-slate-600 border-slate-300 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-600'
-  },
-  offline_replay: {
-    label: 'Replayed after reconnect',
-    short: 'Replay',
-    hex: '#7dd3fc',
-    dot: 'bg-sky-300',
-    text: 'text-sky-700 dark:text-sky-300',
-    chip: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950 dark:text-sky-300 dark:border-sky-800'
-  },
-  admin_toggle_for_driver: {
-    label: 'Admin / dispatcher set it',
-    short: 'Admin',
-    hex: '#1d4ed8',
-    dot: 'bg-blue-800',
-    text: 'text-blue-800 dark:text-blue-200',
-    chip: 'bg-blue-50 text-blue-800 border-blue-300 dark:bg-blue-950 dark:text-blue-200 dark:border-blue-800'
-  },
-  unknown: {
-    label: 'Not recorded',
-    short: 'Unknown',
-    hex: '#cbd5e1',
-    dot: 'bg-slate-300',
-    text: 'text-slate-500 dark:text-slate-400',
-    chip: 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'
-  }
-};
-
-export const sourceMeta = (source) => SOURCE_META[source] || SOURCE_META.unknown;
-
-/** Legend order — the families Robert asked to see, in the order they happen in a shift. */
-export const LEGEND_GROUPS = [
-  {
-    title: 'Manual',
-    sources: ['manual_toggle', 'admin_toggle_for_driver']
+    text: 'text-teal-700 dark:text-teal-300'
   },
   {
-    title: 'Automatic break / movement checks',
-    sources: ['auto_idle_break', 'auto_idle_resume', 'auto_idle_offduty', 'auto_idle_departure']
+    key: 'auto_on_duty',
+    label: 'Auto on duty',
+    sources: ['auto_arrival', 'auto_idle_resume', 'stop_complete'],
+    hex: '#16a34a',
+    dot: 'bg-green-600',
+    text: 'text-green-700 dark:text-green-300'
   },
   {
-    title: 'Stops and route events',
-    sources: ['auto_arrival', 'stop_start', 'start_delivery', 'stop_complete', 'route_finished', 'cod_save', 'route_deleted', 'complete_queue']
+    key: 'auto_break',
+    label: 'Auto break',
+    sources: ['auto_idle_break'],
+    hex: '#f59e0b',
+    dot: 'bg-amber-500',
+    text: 'text-amber-700 dark:text-amber-300'
   },
   {
-    title: 'Other',
-    sources: ['offline_replay', 'unknown']
+    key: 'auto_off',
+    label: 'Auto off duty',
+    sources: ['auto_idle_offduty', 'auto_idle_departure', 'route_finished', 'cod_save', 'complete_queue', 'route_deleted'],
+    hex: '#a855f7',
+    dot: 'bg-purple-500',
+    text: 'text-purple-700 dark:text-purple-300'
   }
 ];
+
+// Fallback for a segment whose change was never logged (before w11).
+export const UNRECORDED = {
+  key: 'unknown',
+  label: 'Not recorded',
+  hex: '#cbd5e1',
+  dot: 'bg-slate-300',
+  text: 'text-slate-500 dark:text-slate-400'
+};
+
+const BUCKET_BY_SOURCE = (() => {
+  const map = {};
+  LEGEND_ITEMS.forEach((item) => {
+    item.sources.forEach((src) => { map[src] = item; });
+  });
+  return map;
+})();
+
+/** Raw DutyStatusLog source -> one of the ten legend buckets (grey when unlogged). */
+export const sourceMeta = (source) => BUCKET_BY_SOURCE[source] || UNRECORDED;
 
 const edmDateOf = (iso) => {
   if (!iso) return null;
@@ -275,7 +196,7 @@ export function buildAnnotationMap(records, logs) {
   return map;
 }
 
-/** "Manual toggle · driver flipped the toggle" */
+/** "Manual · driver flipped the toggle" */
 export function describeSource(entry) {
   if (!entry) return null;
   const meta = sourceMeta(entry.source);
