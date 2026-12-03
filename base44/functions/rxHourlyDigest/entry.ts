@@ -9,8 +9,8 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.63';
 // The data collection is deterministic, so it belongs in code. This function
 // returns ONE compact JSON payload with everything the digest needs, including
 // the Edmonton window labels (so no bash arithmetic is ever needed) and the
-// pre-split next-flag churn counts. The agent step then only composes and sends
-// the WhatsApp message.
+// next-flag churn total. The agent step then only composes and sends the
+// WhatsApp message.
 
 const APP_TZ = 'America/Edmonton';
 // Shared with relayRxFunction in the Superagent app (agent app id 69f0c698...).
@@ -153,7 +153,10 @@ const NOISE_PREFIXES = [
 // Momentary weak-signal chatter: counted, reported only when sustained.
 const WEAK_PATTERNS = [/weak gps/i, /weak network/i, /low accuracy/i, /weak data/i, /poor accuracy/i];
 
-// Next-flag churn (owner rule: always split into half hours).
+// Next-flag churn. OWNER RULE (Dec 3 2026): one total for the hour again. The
+// half-hour split was a one-off so a mid-hour publish could be bracketed; the
+// owner no longer wants it: "we don't need to do that anymore that was the
+// one-time thing due to a app publish halfway through the hour the other day".
 const CHURN_PATTERNS = [
   /blocked stale next-stop clear/i,
   /had NO next stop/i,
@@ -256,8 +259,7 @@ Deno.serve(async (req) => {
 
     let errors = 0, rateLimits = 0, warnings = 0, noise = 0, weak = 0, nolock = 0;
     const sigMap = new Map<string, any>();
-    const churnFirst: any[] = [];
-    const churnSecond: any[] = [];
+    const churnRows: any[] = [];
     const weakByDevice = new Map<string, { count: number; first: number; last: number }>();
     const nolockByDevice = new Map<string, number>();
     const realFaults: any[] = [];
@@ -274,7 +276,7 @@ Deno.serve(async (req) => {
       if (NOISE_PREFIXES.some((p) => msg.startsWith(p))) { noise += 1; continue; }
 
       if (CHURN_PATTERNS.some((re) => re.test(msg))) {
-        (t < halfMs ? churnFirst : churnSecond).push({ t, dev, msg });
+        churnRows.push({ t, dev, msg });
       }
 
       if (NOLOCK_PATTERNS.some((re) => re.test(msg))) {
@@ -343,8 +345,6 @@ Deno.serve(async (req) => {
       mid: clockLabel(halfMs),
       zone,
       label: `${clockLabel(hourAgoMs)} to ${clockLabel(nowMs)} ${zone}`,
-      first_half_label: `${clockLabel(hourAgoMs)} to ${clockLabel(halfMs)}`,
-      second_half_label: `${clockLabel(halfMs)} to ${clockLabel(nowMs)}`,
       date_edmonton: ymdInAppTz(nowMs),
       local_hour: Number(new Intl.DateTimeFormat('en-US', { timeZone: APP_TZ, hour: 'numeric', hour12: false }).format(new Date(nowMs))),
     };
@@ -371,11 +371,10 @@ Deno.serve(async (req) => {
         gps_nolock: nolock,
       },
       signatures,
+      // One churn total for the whole hour (owner rule Dec 3 2026).
       churn: {
-        first_half: churnFirst.length,
-        second_half: churnSecond.length,
-        first_half_label: window.first_half_label,
-        second_half_label: window.second_half_label,
+        total: churnRows.length,
+        label: window.label,
       },
       gps_nolock_by_device: nolockList,
       weak_sustained: weakSustained,
