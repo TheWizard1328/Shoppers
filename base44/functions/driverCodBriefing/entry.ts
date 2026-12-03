@@ -649,7 +649,8 @@ async function handleBriefing(base44, params = {}) {
       const pushBody = lines.join('\n');
       const title = `${testDriverId ? 'TEST — ' : ''}${correctionTag}COD Wrap-Up: ${shortDate(today)}`;
       if (previewOnly) {
-        driverPreviews.push({ driver_id: g.driver_id, driver_name: g.driver_name, skipped: false, body });
+        // body = in-app copy (keeps the header), push_body = what the tray shows.
+        driverPreviews.push({ driver_id: g.driver_id, driver_name: g.driver_name, skipped: false, body, push_body: pushBody });
         continue; // preview only — nothing is written or sent
       }
       if (ownerInAppOnly && driverCopiesToOwner) {
