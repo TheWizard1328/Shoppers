@@ -10,6 +10,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RefreshCw, Plus, Edit, Trash2, Loader2, Clock, User, LayoutGrid, List, BarChart2, AlertCircle } from 'lucide-react';
 import { edmontonDateTimeInput, edmontonTodayKey, edmontonWallHM, wallMinutesBetween } from '@/components/utils/albertaTime';
+import {
+  LEGEND_GROUPS, SOURCE_META, sourceMeta, describeSource,
+  loadDutyStatusLogsForDate, buildAnnotationMap
+} from '@/components/utils/dutySegmentSources';
 
 const STATUS_COLORS = {
   on_duty: { bg: 'bg-emerald-500', light: 'bg-emerald-100', text: 'text-emerald-700', border: 'border-emerald-300', label: 'On Duty' },
@@ -42,6 +46,75 @@ const totalOnDutyMinutes = (record) => sharedTotalOnDutyMinutes(record, Date.now
   liveOpenSegment: record?.activity_date === new Date().toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' }),
 });
 
+// ─── Segment source legend (owner request Dec 3 2026) ─────────────────────────
+// "Add a legend and a color code system ... so I can see each segment's reason
+// for how they were toggled from each segment start and end time."
+// Colours come from ONE map (utils/dutySegmentSources) so the timeline bar, the
+// card dots, the dialog rows and this legend can never drift apart.
+function SegmentLegend({ compact = false }) {
+  return (
+    <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 p-2.5 space-y-1.5">
+      <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+        Segment colours — how the duty status was toggled
+      </p>
+      <div className="space-y-1.5">
+        {LEGEND_GROUPS.map((group) => (
+          <div key={group.title} className="flex flex-wrap items-start gap-x-3 gap-y-1">
+            <span className="text-[10px] uppercase tracking-wide text-slate-400 dark:text-slate-500 w-full sm:w-40 shrink-0 pt-0.5">
+              {group.title}
+            </span>
+            <div className="flex flex-wrap gap-x-3 gap-y-1">
+              {group.sources.map((key) => {
+                const meta = SOURCE_META[key] || SOURCE_META.unknown;
+                return (
+                  <span key={key} className="inline-flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300">
+                    <span className={`w-2.5 h-2.5 rounded-sm shrink-0 ${meta.dot}`} />
+                    {compact ? meta.short : meta.label}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="text-[10px] text-slate-400 dark:text-slate-500">
+        Grey "Not recorded" means the change happened before the duty-status log existed (w11, Dec 3 2026).
+      </p>
+    </div>
+  );
+}
+
+/** One segment's start/end cause, as two coloured lines. */
+function SegmentReasonLines({ annotation, segment }) {
+  const rows = [
+    { key: 'start', label: 'Start', entry: annotation?.open, time: segment?.start_time },
+    { key: 'end', label: 'End', entry: annotation?.close, time: segment?.end_time }
+  ];
+  return (
+    <div className="space-y-0.5">
+      {rows.map(({ key, label, entry, time }) => {
+        if (key === 'end' && !time) {
+          return (
+            <div key={key} className="flex items-center gap-1.5 text-[10px] text-emerald-600 dark:text-emerald-400">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+              <span className="font-medium">End</span>
+              <span>still on duty</span>
+            </div>
+          );
+        }
+        const meta = sourceMeta(entry?.source);
+        return (
+          <div key={key} className="flex items-start gap-1.5 text-[10px]">
+            <span className={`w-2 h-2 rounded-full shrink-0 mt-0.5 ${entry ? meta.dot : 'bg-slate-300'}`} />
+            <span className={`font-medium shrink-0 ${entry ? meta.text : 'text-slate-500 dark:text-slate-400'}`}>{label}</span>
+            <span className="text-slate-600 dark:text-slate-400 break-words">{describeSource(entry) || 'Not recorded'}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // ─── Timeline Bar View ────────────────────────────────────────────────────────
 
 // Parse any time string to Alberta-local minutes-since-midnight.
@@ -63,7 +136,7 @@ const formatHourLabel = (totalMinutes) => {
   return h < 12 ? `${h}:${String(m).padStart(2, '0')}a` : `${h === 12 ? 12 : h - 12}:${String(m).padStart(2, '0')}p`;
 };
 
-function TimelineView({ records, driverNames, deliveries, stores, onEdit, onDelete }) {
+function TimelineView({ records, driverNames, deliveries, stores, onEdit, onDelete, annotations }) {
   // Compute dynamic window: nearest 30-min mark before earliest start, after latest end
   const { windowStart, windowEnd } = useMemo(() => {
     let earliest = Infinity;
@@ -118,6 +191,8 @@ function TimelineView({ records, driverNames, deliveries, stores, onEdit, onDele
         )}
       </div>
 
+      <SegmentLegend />
+
       {records.map((record) => {
         const name = driverNames[record.driver_id] || record.driver_name || record.driver_id?.slice(-6) || '?';
         const totalMin = totalOnDutyMinutes(record);
@@ -149,12 +224,17 @@ function TimelineView({ records, driverNames, deliveries, stores, onEdit, onDele
                   const right = toPercent(seg.end_time || new Date().toISOString());
                   if (left === null) return null;
                   const width = Math.max(0.3, (right ?? 100) - left);
+                  // Coloured by how the segment was OPENED (the duty-status log row
+                  // that put the driver on duty). Unrecorded changes stay amber so
+                  // older days look exactly as they did before.
+                  const ann = annotations?.get(record.id)?.[i] || null;
+                  const meta = ann?.open ? sourceMeta(ann.open.source) : null;
                   return (
                     <div
                       key={i}
-                      className="absolute top-1 bottom-1 rounded-sm opacity-90 bg-[#ffb700]"
-                      style={{ left: `${left}%`, width: `${width}%` }}
-                      title={`${formatTime(seg.start_time)} → ${seg.end_time ? formatTime(seg.end_time) : 'now'} (${formatDuration(calcSegmentMinutes(seg))})`} />);
+                      className="absolute top-1 bottom-1 rounded-sm opacity-90"
+                      style={{ left: `${left}%`, width: `${width}%`, backgroundColor: meta?.hex || '#ffb700' }}
+                      title={`${formatTime(seg.start_time)} → ${seg.end_time ? formatTime(seg.end_time) : 'now'} (${formatDuration(calcSegmentMinutes(seg))})\nStart: ${describeSource(ann?.open) || 'Not recorded'}\nEnd: ${seg.end_time ? (describeSource(ann?.close) || 'Not recorded') : 'still on duty'}`} />);
                 })}
 
                 {/* Delivery event markers */}
@@ -205,7 +285,7 @@ function TimelineView({ records, driverNames, deliveries, stores, onEdit, onDele
 }
 
 // ─── Card Grid View ───────────────────────────────────────────────────────────
-function CardGridView({ records, driverNames, onEdit, onDelete }) {
+function CardGridView({ records, driverNames, onEdit, onDelete, annotations }) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
       {records.map((record) => {
@@ -228,15 +308,24 @@ function CardGridView({ records, driverNames, onEdit, onDelete }) {
             </CardHeader>
             <CardContent className="px-4 pb-3 space-y-1">
               {segments.length === 0 && <p className="text-xs text-slate-400 dark:text-slate-400 italic">No activity recorded</p>}
-              {segments.map((seg, i) =>
-              <div key={i} className="flex items-center gap-2 text-xs">
-                  <div className="w-2 h-2 rounded-full bg-emerald-500 flex-shrink-0" />
-                  <span className="text-slate-600 dark:text-slate-400">{formatTime(seg.start_time)}</span>
-                  <span className="text-slate-400 dark:text-slate-400">→</span>
-                  <span className="text-slate-600 dark:text-slate-400">{seg.end_time ? formatTime(seg.end_time) : <span className="text-emerald-600 font-medium">Active</span>}</span>
-                  {seg.tot != null && <span className="ml-auto text-slate-400 dark:text-slate-400">{formatDuration(seg.tot)}</span>}
-                </div>
-              )}
+              {segments.map((seg, i) => {
+                const ann = annotations?.get(record.id)?.[i] || null;
+                const openMeta = ann?.open ? sourceMeta(ann.open.source) : null;
+                return (
+                  <div key={i} className="space-y-0.5">
+                    <div className="flex items-center gap-2 text-xs">
+                      <div className={`w-2 h-2 rounded-full flex-shrink-0 ${openMeta ? openMeta.dot : 'bg-emerald-500'}`} />
+                      <span className="text-slate-600 dark:text-slate-400">{formatTime(seg.start_time)}</span>
+                      <span className="text-slate-400 dark:text-slate-400">→</span>
+                      <span className="text-slate-600 dark:text-slate-400">{seg.end_time ? formatTime(seg.end_time) : <span className="text-emerald-600 font-medium">Active</span>}</span>
+                      {seg.tot != null && <span className="ml-auto text-slate-400 dark:text-slate-400">{formatDuration(seg.tot)}</span>}
+                    </div>
+                    <div className="pl-4">
+                      <SegmentReasonLines annotation={ann} segment={seg} />
+                    </div>
+                  </div>
+                );
+              })}
             </CardContent>
           </Card>);
 
@@ -299,7 +388,7 @@ function TableView({ records, driverNames, onEdit, onDelete }) {
 }
 
 // ─── Edit / Add Dialog ────────────────────────────────────────────────────────
-function SegmentDialog({ record, onSave, onClose }) {
+function SegmentDialog({ record, onSave, onClose, annotations }) {
   const [segments, setSegments] = useState(
     (record?.activity_segments || []).map((s) => ({
       start_time: s.start_time ? edmontonDateTimeInput(s.start_time) : '',
@@ -353,8 +442,18 @@ function SegmentDialog({ record, onSave, onClose }) {
           <DialogTitle>{record?.id ? 'Edit Activity Segments' : 'Add Activity Record'}</DialogTitle>
         </DialogHeader>
         <div className="space-y-3 py-2">
-          {segments.map((seg, i) =>
-          <div key={i} className="border border-surface rounded-lg p-3 space-y-2 bg-surface-2">
+          {/* Owner request Dec 3 2026: the legend lives in the edit dialog too, so
+              the colour on each segment can be read without leaving the panel. */}
+          <SegmentLegend compact />
+          {segments.map((seg, i) => {
+            // The stored segment (naive wall clock) is what the log is matched
+            // against — the editable inputs below can be changed before saving.
+            const storedSeg = record?.activity_segments?.[i] || null;
+            const ann = annotations?.[i] || null;
+            const openMeta = ann?.open ? sourceMeta(ann.open.source) : null;
+            return (
+          <div key={i} className={`border rounded-lg p-3 space-y-2 bg-surface-2 ${openMeta ? '' : 'border-surface'}`}
+            style={openMeta ? { borderLeftWidth: 4, borderLeftColor: openMeta.hex } : undefined}>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-label">Segment {i + 1}</span>
                 <Button variant="ghost" size="icon" className="h-6 w-6 text-red-500" aria-label={`Remove segment ${i + 1}`} onClick={() => removeSegment(i)}><Trash2 className="w-3 h-3" /></Button>
@@ -369,8 +468,13 @@ function SegmentDialog({ record, onSave, onClose }) {
                   <Input type="datetime-local" value={seg.end_time} onChange={(e) => updateSegment(i, 'end_time', e.target.value)} className="text-xs h-8" />
                 </div>
               </div>
+              {/* Why this segment opened and closed, from the duty-status log. */}
+              <div className="pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+                <SegmentReasonLines annotation={ann} segment={storedSeg || seg} />
+              </div>
             </div>
-          )}
+            );
+          })}
         </div>
         {/* OWNER SPEC (Nov 17 2026): Add Segment, Cancel and Save share ONE row,
             all the same size, with no empty footer space below them. */}
@@ -405,6 +509,9 @@ export default function DriverActivityTab({ appUsers = [], cities = [], stores =
   const [editingRecord, setEditingRecord] = useState(null); // null | record | 'new'
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
+  // Duty-status log rows for the selected date: the source of every segment's
+  // colour and reason (owner request Dec 3 2026).
+  const [dutyLogs, setDutyLogs] = useState([]);
 
   // Build driver name lookup from appUsers
   const driverNames = useMemo(() => {
@@ -507,6 +614,19 @@ export default function DriverActivityTab({ appUsers = [], cities = [], stores =
   };
 
   useEffect(() => {loadRecords();}, [selectedDate, selectedCityId]);
+
+  // Duty-status log for the selected date. Read-only and failure-tolerant: an
+  // undeployed table or a slow read just means every segment shows "Not recorded".
+  useEffect(() => {
+    let alive = true;
+    loadDutyStatusLogsForDate(selectedDate)
+      .then((rows) => { if (alive) setDutyLogs(rows || []); })
+      .catch(() => { if (alive) setDutyLogs([]); });
+    return () => { alive = false; };
+  }, [selectedDate, records.length]);
+
+  // record id -> [{ open, close }] per segment
+  const annotations = useMemo(() => buildAnnotationMap(records, dutyLogs), [records, dutyLogs]);
 
   // Live WebSocket subscription — reload when any DriverDailyActivity record changes
   useEffect(() => {
@@ -713,9 +833,9 @@ export default function DriverActivityTab({ appUsers = [], cities = [], stores =
           <p className="text-sm mt-1">Add a record or change the date.</p>
         </div> :
       viewMode === 'timeline' ?
-      <TimelineView records={records} driverNames={driverNames} deliveries={deliveries} stores={stores} onEdit={setEditingRecord} onDelete={setDeleteTarget} /> :
+      <TimelineView records={records} driverNames={driverNames} deliveries={deliveries} stores={stores} onEdit={setEditingRecord} onDelete={setDeleteTarget} annotations={annotations} /> :
       viewMode === 'cards' ?
-      <CardGridView records={records} driverNames={driverNames} onEdit={setEditingRecord} onDelete={setDeleteTarget} /> :
+      <CardGridView records={records} driverNames={driverNames} onEdit={setEditingRecord} onDelete={setDeleteTarget} annotations={annotations} /> :
 
       <TableView records={records} driverNames={driverNames} onEdit={setEditingRecord} onDelete={setDeleteTarget} />
       }
@@ -724,6 +844,7 @@ export default function DriverActivityTab({ appUsers = [], cities = [], stores =
       {editingRecord && editingRecord !== 'new' &&
       <SegmentDialog
         record={editingRecord}
+        annotations={annotations.get(editingRecord?.id) || []}
         onSave={handleSave}
         onClose={() => setEditingRecord(null)} />
 
