@@ -294,6 +294,16 @@ export function getCompassDebug() {
 export function getCompassHeading() {
   if (heading == null) return null;
   if (Date.now() - lastEventAt > STALE_MS) return null;
+  // OWNER REPORT (Dec 3 2026): "the compass is pointing in the completely wrong
+  // direction, I am heading about Eastward but the compass is not pointing
+  // Eastward." His phone (My-Phone) was logging RELATIVE deviceorientation
+  // frames at that moment (absolute:false, type 'deviceorientation'), and a
+  // relative frame's zero is arbitrary — it tracks yaw changes but has NO north
+  // reference at all, so any needle drawn from it is a made-up direction. It was
+  // only dimmed before, which still showed a confident wrong answer. Relative
+  // readings are now treated as "no compass": the caller falls back to the map
+  // bearing, so the needle points at real north on the map instead of lying.
+  if (debug && debug.source === 'relative') return null;
   return heading;
 }
 
