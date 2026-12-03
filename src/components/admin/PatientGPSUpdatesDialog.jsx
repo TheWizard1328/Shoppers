@@ -5,6 +5,16 @@ import { useAppData } from '@/components/utils/AppDataContext';
 import { offlineDB } from '@/components/utils/offlineDatabase';
 import { findMatchingPatients } from './patientGPSMatchUtils';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogCancel,
+  AlertDialogAction,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -188,6 +198,10 @@ export default function PatientGPSUpdatesDialog({ open, onOpenChange, stores = [
   const { applyPatientChangesLocally } = useAppData();
   const [bulkProcessing, setBulkProcessing] = useState(false);
   const [selectedLog, setSelectedLog] = useState(null);
+  // OWNER FIX (Dec 2 2026): accepting a log writes its coordinates onto EVERY
+  // patient at the same address, so nothing fans out until the person sees the
+  // exact names that will move. Holds { kind, logId, names, logCount }.
+  const [pendingFanOut, setPendingFanOut] = useState(null);
   // All patients from offline DB — used for matching (broader than the date-filtered in-memory set)
   const [allOfflinePatients, setAllOfflinePatients] = useState([]);
 
@@ -315,6 +329,19 @@ export default function PatientGPSUpdatesDialog({ open, onOpenChange, stores = [
   };
 
   const handleAction = async (logId, action, matchingPatients = []) => {
+    // OWNER FIX (Dec 2 2026): a log with same-address neighbours moves all of
+    // them at once. Show exactly who moves and wait for a real decision instead
+    // of fanning the coordinates out on the first click.
+    if (action === 'accept' && (matchingPatients || []).length > 0) {
+      setPendingFanOut({
+        kind: 'single',
+        logId,
+        matches: matchingPatients,
+        names: matchingPatients.map((p) => p?.full_name || p?.address || 'Unknown patient'),
+        logCount: 1,
+      });
+      return;
+    }
     // Card leaves the list straight away, whatever the backend round trip does.
     dismissLogIds([logId]);
     if (action === 'accept') {
@@ -342,7 +369,7 @@ export default function PatientGPSUpdatesDialog({ open, onOpenChange, stores = [
     setBulkProcessing(false);
   };
 
-  const handleAcceptAll = async () => {
+  const runAcceptAll = async () => {
     setBulkProcessing(true);
     dismissLogIds(pendingLogs.map((l) => l.id));
     // Step 1 & 2: Update offline DB + in-memory for all logs first
@@ -355,6 +382,42 @@ export default function PatientGPSUpdatesDialog({ open, onOpenChange, stores = [
     }
     queryClient.invalidateQueries({ queryKey: ['patient-gps-logs'] });
     setBulkProcessing(false);
+  };
+
+  // Accept All fans every pending log out to its address neighbours at once.
+  // Ask first, and name how many patients actually move.
+  const handleAcceptAll = () => {
+    const affected = pendingLogs.reduce((total, log) => total + 1 + ((matchesMap[log.id] || []).length), 0);
+    const movingLogs = pendingLogs.filter((log) => (matchesMap[log.id] || []).length > 0).length;
+    setPendingFanOut({
+      kind: 'all',
+      logId: null,
+      matches: [],
+      names: [],
+      logCount: pendingLogs.length,
+      affected,
+      movingLogs,
+    });
+  };
+
+  const confirmFanOut = async () => {
+    const pending = pendingFanOut;
+    setPendingFanOut(null);
+    if (!pending) return;
+    if (pending.kind === 'all') {
+      await runAcceptAll();
+      return;
+    }
+    dismissLogIds([pending.logId]);
+    const log = pendingLogs.find((l) => l.id === pending.logId);
+    if (log) await applyLocalUpdates(log, pending.matches);
+    try {
+      await base44.functions.invoke('updateMatchingPatientGPS', { action: 'accept', logId: pending.logId });
+      queryClient.invalidateQueries({ queryKey: ['patient-gps-logs'] });
+    } catch (err) {
+      console.error('[GPS Dialog] accept failed:', err.message);
+      alert(`Failed to accept GPS update: ${err.message}`);
+    }
   };
 
   return (
@@ -433,6 +496,56 @@ export default function PatientGPSUpdatesDialog({ open, onOpenChange, stores = [
             
           </div>
         </div>
+
+        <AlertDialog open={!!pendingFanOut} onOpenChange={(next) => { if (!next) setPendingFanOut(null); }}>
+          <AlertDialogContent className="max-w-[95vw] sm:max-w-md">
+            <AlertDialogHeader>
+              <AlertDialogTitle className="flex items-center gap-2">
+                <Users className="w-5 h-5 text-amber-500 flex-shrink-0" />
+                {pendingFanOut?.kind === 'all' ? 'Accept every pending move?' : 'This moves more than one patient'}
+              </AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="space-y-2 text-sm">
+                  {pendingFanOut?.kind === 'all' ? (
+                    <p>
+                      {pendingFanOut?.logCount} pending update{pendingFanOut?.logCount === 1 ? '' : 's'} will be applied,
+                      writing new coordinates onto {pendingFanOut?.affected} patient record
+                      {pendingFanOut?.affected === 1 ? '' : 's'} in total
+                      {pendingFanOut?.movingLogs ? ` (${pendingFanOut.movingLogs} of them also carry address neighbours)` : ''}.
+                    </p>
+                  ) : (
+                    <p>
+                      Accepting this move writes the same new coordinates onto the patient
+                      that moved and every patient at that address:
+                    </p>
+                  )}
+                  {(pendingFanOut?.names || []).length > 0 && (
+                    <ul className="list-disc pl-5 space-y-0.5 font-medium">
+                      {pendingFanOut.names.slice(0, 8).map((name, i) => (
+                        <li key={`${name}-${i}`}>{name}</li>
+                      ))}
+                      {pendingFanOut.names.length > 8 && (
+                        <li>and {pendingFanOut.names.length - 8} more</li>
+                      )}
+                    </ul>
+                  )}
+                  <p className="text-amber-600 dark:text-amber-400">
+                    Only continue if the new coordinates are correct for this address.
+                  </p>
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={(e) => { e.preventDefault(); confirmFanOut(); }}
+                className="bg-green-600 hover:bg-green-700 text-white"
+              >
+                Accept and move them
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </DialogContent>
     </Dialog>);
 

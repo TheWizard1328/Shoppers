@@ -58,6 +58,7 @@ import { getActiveDeliveryAction, runWithDeliveryActionLock, subscribeDeliveryAc
 import { pauseOfflineSync, resumeOfflineSync } from '../utils/offlineSync';
 import { getEdmontonDate } from '@/components/utils/returnDeliveryBuilder';
 import { dispatchStopCardActionCollapse } from '../utils/stopCardCollapseManager';
+import GpsMoveConfirmDialog from './GpsMoveConfirmDialog';
 // CSS transition replacement for Framer Motion on StopCard mount/unmount
 // Avoids per-card rAF animation loops (Framer Motion runs JS rAF per animated element)
 let _stopCardStyleInjected = false;
@@ -174,6 +175,11 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
   const [viewingImageUrl, setViewingImageUrl] = useState(null);
   const [selectedTransferPickupId, setSelectedTransferPickupId] = useState('');
   const [isHovered, setIsHovered] = useState(false);
+  // OWNER FIX (Dec 2 2026): long Update GPS moves are held here until the driver
+  // confirms. { details, args } — details is what the shared updater returned,
+  // args is the exact call to replay with confirmed: true.
+  const [gpsMoveConfirm, setGpsMoveConfirm] = useState(null);
+  const [gpsMoveBusy, setGpsMoveBusy] = useState(false);
   const [showFailureReasonDialog, setShowFailureReasonDialog] = useState(false);
   const [pendingFailureStatus, setPendingFailureStatus] = useState(null);
   const [isFailing, setIsFailing] = useState(false);
@@ -1029,9 +1035,20 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
   // GPS). Targets differ by stop type: regular delivery → the patient record
   // (unchanged), store pickup → the Store record, InterStore (ISP/ISD) → the
   // InterStoreLocation record.
-  const handleUpdateGPS = async (e) => {
+  const handleUpdateGPS = async (e, opts = {}) => {
     e?.stopPropagation?.();
+    const fromMenu = opts?.fromMenu === true;
     const preferCrosshair = delivery?.status === 'completed' || (!isMobileDevice() && !isPrimaryDevice);
+    // OWNER FIX (Dec 2 2026): the face button must always write a real antenna
+    // fix — never the crosshair, never a cached point from the last stop. The
+    // pop-up menu keeps the crosshair for out-of-range / finished stops, but
+    // both paths now run the shared 150 m move guard before anything is saved.
+    const requireFresh = !fromMenu && !preferCrosshair;
+    const liveLat = Number(liveDriverLocationRef.current?.lat);
+    const liveLon = Number(liveDriverLocationRef.current?.lon);
+    const driverCoords = (Number.isFinite(liveLat) && Number.isFinite(liveLon))
+      ? { latitude: liveLat, longitude: liveLon }
+      : null;
     if (isISPorISD) {
       if (!interStoreLocation?.id) {
         toast.error("Update GPS unavailable", { description: "InterStore location not resolved yet" });
@@ -1058,14 +1075,36 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
       });
       return;
     }
-    await updatePatientGPS({
+    const gpsArgs = {
       patientId: patient.id,
       storeId: delivery.store_id,
       stores,
       mapCrosshairCoords: window.__mapCrosshairCoords || null,
       preferCrosshair,
-      currentPatientCoords: { latitude: patient?.latitude, longitude: patient?.longitude }
-    });
+      currentPatientCoords: { latitude: patient?.latitude, longitude: patient?.longitude },
+      requireFresh,
+      driverCoords,
+    };
+    const result = await updatePatientGPS(gpsArgs);
+    if (result?.needsConfirm) {
+      setGpsMoveConfirm({
+        details: result,
+        args: { ...gpsArgs, confirmed: true },
+        patientName: patient?.full_name || '',
+      });
+    }
+  };
+
+  const confirmGpsMove = async () => {
+    const pending = gpsMoveConfirm;
+    if (!pending?.args) return;
+    setGpsMoveBusy(true);
+    try {
+      await updatePatientGPS(pending.args);
+      setGpsMoveConfirm(null);
+    } finally {
+      setGpsMoveBusy(false);
+    }
   };
 
   return (
@@ -1077,6 +1116,15 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
       style={{ scrollSnapAlign: 'center', position: 'relative', zIndex: cardZIndex, isolation: isExpanded ? 'isolate' : 'auto' }}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}>
+
+      <GpsMoveConfirmDialog
+        open={!!gpsMoveConfirm}
+        details={gpsMoveConfirm?.details}
+        patientName={gpsMoveConfirm?.patientName}
+        busy={gpsMoveBusy}
+        onCancel={() => setGpsMoveConfirm(null)}
+        onConfirm={confirmGpsMove}
+      />
       
       {/* Bulk-select overlay: covers entire card when multi-select mode is active */}
       {bulkSelectionEnabled && (

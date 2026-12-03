@@ -217,7 +217,7 @@ export default function StopCardFooterMenu(props) {
             </DropdownMenuItem>
           )}
           {canShowUpdateGps && (
-            <DropdownMenuItem inset={false} onClick={(e) => { closeMenu(); dispatchBleReconnect?.(); blockCardToggle(e); handleUpdateGPS(e); }} className="flex cursor-pointer items-center text-base py-2.5 md:py-1.5 text-slate-900 dark:text-slate-100 focus:bg-slate-100 dark:bg-slate-800 dark:focus:bg-slate-700 focus:text-slate-900 dark:focus:text-slate-100">
+            <DropdownMenuItem inset={false} onClick={(e) => { closeMenu(); dispatchBleReconnect?.(); blockCardToggle(e); handleUpdateGPS(e, { fromMenu: true }); }} className="flex cursor-pointer items-center text-base py-2.5 md:py-1.5 text-slate-900 dark:text-slate-100 focus:bg-slate-100 dark:bg-slate-800 dark:focus:bg-slate-700 focus:text-slate-900 dark:focus:text-slate-100">
               <Locate className="w-5 h-5 mr-2" />Update GPS
             </DropdownMenuItem>
           )}

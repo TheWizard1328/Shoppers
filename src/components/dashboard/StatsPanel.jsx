@@ -299,7 +299,34 @@ export default function StatsPanel({
     const routeMap = new Map((driverRoutes || []).map((route) => [route.driverId, route]));
     const driverIdsWithStops = new Set(legendDeliveries.map((delivery) => delivery.driver_id));
 
-    return sortUsers(Array.from(driverIdsWithStops).map((driverId) => {
+    // OWNER REQUEST (Dec 2 2026): a dispatcher needs every ACTIVE driver in
+    // their city on the legend, not just the ones who happen to have a stop on
+    // this store today — that is how they pick someone for after-hours work,
+    // extra deliveries or an interstore run. Those extra drivers show a count
+    // of 0 for this store and stay clickable.
+    let cityDriverIds = [];
+    if (isDispatcher) {
+      const selectedCityId = globalFilters.getSelectedCityId();
+      const dispatcherStoreIds = new Set(currentUser?.store_ids || []);
+      cityDriverIds = (appUsers || [])
+        .filter((au) => au?.user_id && !driverIdsWithStops.has(au.user_id))
+        .filter((au) => {
+          if (au.status && String(au.status).toLowerCase() !== 'active') return false;
+          const roles = au.app_roles || [];
+          const isDriverUser = roles.includes('driver') || !!au.driver_status;
+          if (!isDriverUser) return false;
+          const cityMatch = selectedCityId
+            ? (au.city_id === selectedCityId || (au.city_ids || []).includes(selectedCityId))
+            : false;
+          const storeMatch = (au.store_ids || []).some((id) => dispatcherStoreIds.has(id));
+          return cityMatch || storeMatch;
+        })
+        .map((au) => au.user_id);
+    }
+
+    const allDriverIds = Array.from(new Set([...driverIdsWithStops, ...cityDriverIds]));
+
+    return sortUsers(allDriverIds.map((driverId) => {
       const route = routeMap.get(driverId);
       const driverDeliveries = legendDeliveries.filter((delivery) => delivery.driver_id === driverId);
       const driverAppUser = (appUsers || []).find((appUser) => appUser?.user_id === driverId);
@@ -326,6 +353,71 @@ export default function StatsPanel({
       };
     }));
   })();
+
+  // ── DISPATCHER LEGEND BEHAVIOUR (owner spec Dec 2 2026) ──────────────────
+  // Clicking a driver switches the map to that driver's route (dispatchers never
+  // get the driver-side overlay). Two extra rules keep the view useful:
+  //   1) the "default driver" is the one carrying the most stops for this store;
+  //   2) sitting on a driver with NO stops for this store is a look, not a
+  //      decision — after DISPATCHER_IDLE_REVERT_MS the view returns to the
+  //      default driver by itself.
+  //   3) when several drivers share the store, finishing a stop rotates the
+  //      view to whoever just finished, so the dispatcher sees the freed driver.
+  const DISPATCHER_IDLE_REVERT_MS = 20000;
+  const defaultDispatcherDriverId = useMemo(() => {
+    if (!isDispatcher || legendData.length === 0) return null;
+    const ranked = [...legendData].sort((a, b) => (b.totalStops || 0) - (a.totalStops || 0));
+    return ranked[0]?.totalStops > 0 ? ranked[0].driverId : null;
+  }, [isDispatcher, legendData]);
+
+  // A primitive, not the row object: legendData is rebuilt on every render, so
+  // depending on the row itself would restart the timer on each GPS tick and it
+  // would never fire.
+  const selectedLegendStops = (() => {
+    const row = legendData.find((r) => r.driverId === selectedDriverId);
+    return row ? (row.totalStops || 0) : null;
+  })();
+
+  useEffect(() => {
+    if (!isDispatcher || isAdmin) return;
+    if (!selectedDriverId || selectedDriverId === 'all') return;
+    if (selectedLegendStops === null) return;
+    if (selectedLegendStops > 0) return;
+    if (!defaultDispatcherDriverId || defaultDispatcherDriverId === selectedDriverId) return;
+    const timer = setTimeout(() => {
+      handleDriverChange?.(defaultDispatcherDriverId);
+    }, DISPATCHER_IDLE_REVERT_MS);
+    return () => clearTimeout(timer);
+  }, [isDispatcher, isAdmin, selectedDriverId, selectedLegendStops, defaultDispatcherDriverId, handleDriverChange]);
+
+  const prevDeliveryStatusRef = useRef(new Map());
+  useEffect(() => {
+    if (!isDispatcher || isAdmin) return;
+    const prev = prevDeliveryStatusRef.current;
+    const next = new Map();
+    let justFinished = null;
+    (legendDeliveries || []).forEach((delivery) => {
+      if (!delivery?.id) return;
+      next.set(delivery.id, delivery.status);
+      const was = prev.get(delivery.id);
+      if (was === undefined || was === delivery.status) return;
+      const statusNow = String(delivery.status || '').toLowerCase();
+      if (!['completed', 'failed', 'cancelled'].includes(statusNow)) return;
+      if (delivery.driver_id) justFinished = delivery;
+    });
+    prevDeliveryStatusRef.current = next;
+    if (!justFinished) return;
+    const dispatcherStoreIds = new Set(currentUser?.store_ids || []);
+    if (dispatcherStoreIds.size > 0 && !dispatcherStoreIds.has(justFinished.store_id)) return;
+    // Only rotate when more than one driver is carrying stops for that store —
+    // with a single driver the view is already on them.
+    const driversForStore = new Set(
+      legendDeliveries.filter((d) => d.store_id === justFinished.store_id).map((d) => d.driver_id)
+    );
+    if (driversForStore.size < 2) return;
+    if (selectedDriverId === justFinished.driver_id) return;
+    handleDriverChange?.(justFinished.driver_id);
+  }, [isDispatcher, isAdmin, legendDeliveries, currentUser, selectedDriverId, handleDriverChange]);
 
   const getStatusColor = (status) => {
     if (status === 'on_duty' || status === 'online') return '#16a34a';

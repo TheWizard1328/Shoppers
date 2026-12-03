@@ -395,7 +395,13 @@ class LocationTracker {
    * @returns {Promise<{latitude:number, longitude:number, accuracy:number}|null>}
    */
   async getFreshPosition(options = {}) {
-    const { timeout = 8000, maximumAge = 0, enableHighAccuracy = true } = options;
+    // OWNER FIX (Dec 2 2026): requireFresh gives the caller a real antenna fix or
+    // nothing. The live-stream shortcut below hands back a fix up to
+    // TRACKER_LIVE_FIX_WINDOW_MS old and the catch block returns lastPosition, so
+    // an "Update GPS" write could store a stale point (the driver's position
+    // minutes ago, or the previous stop). Callers that must not write a stale
+    // point pass requireFresh and treat null as "no fix, do not write".
+    const { timeout = 8000, maximumAge = 0, enableHighAccuracy = true, requireFresh = false } = options;
 
     // If the tracker isn't running at all (dispatcher/admin or off-duty), fall
     // through to a bare getCurrentPosition so the caller still gets a fix.
@@ -417,7 +423,7 @@ class LocationTracker {
     // ALREADY_STARTED / "Service already started" — that fired ~15 error rows an
     // hour on the owner's phone. A fix the live stream delivered moments ago IS
     // a fresh fix, so hand it back without touching the antenna.
-    if (Number(this._lastFixAt) > 0 && (Date.now() - Number(this._lastFixAt)) < TRACKER_LIVE_FIX_WINDOW_MS) {
+    if (!requireFresh && Number(this._lastFixAt) > 0 && (Date.now() - Number(this._lastFixAt)) < TRACKER_LIVE_FIX_WINDOW_MS) {
       const liveFix = this.getCachedPosition();
       if (liveFix) return liveFix;
     }
@@ -439,7 +445,10 @@ class LocationTracker {
       // ALREADY_STARTED / "Service already started". That is benign by design —
       // stay quiet instead of logging an error row every retry.
       const _benignOneShot = /ALREADY_STARTED|Service already started|FOREGROUND_SERVICE_START_NOT_ALLOWED|background location while the app is in the background/i.test(String(err?.message || err || ''));
-      if (!_benignOneShot) console.warn(`📍 [LocationTracker] getFreshPosition failed (${err?.message}), falling back to cached position`);
+      if (!_benignOneShot) console.warn(`📍 [LocationTracker] getFreshPosition failed (${err?.message})${requireFresh ? ' (requireFresh: no fix, caller must not write)' : ', falling back to cached position'}`);
+      // requireFresh: a cached/last-known point is exactly what the caller is
+      // trying to avoid, so report "no fix" instead of writing it.
+      if (requireFresh) return null;
       // CRITICAL: Fall back to the last known position instead of returning null.
       // This is the whole point — after backgrounding, the fresh fix might time
       // out, but lastPosition is still valid (it was updated by the visibilitychange

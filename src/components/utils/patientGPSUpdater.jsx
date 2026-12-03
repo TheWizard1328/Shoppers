@@ -46,8 +46,11 @@ const getHereRoutingDistanceKm = async (storeLat, storeLon, patientLat, patientL
 // Get a fresh device location via the locationTracker — it has a cached
 // fallback (lastPosition) so it still returns coordinates after backgrounding
 // when a bare getCurrentPosition would time out while GPS re-acquires.
-const getFreshDeviceLocation = async () => {
-  const pos = await locationTracker.getFreshPosition({ timeout: 10000, maximumAge: 0, enableHighAccuracy: true });
+const getFreshDeviceLocation = async (requireFresh = false) => {
+  // requireFresh (owner fix Dec 2 2026): ask for a real antenna fix and refuse a
+  // cached one, so an Update GPS tap can never save a point the phone recorded
+  // minutes ago (typically the stop the driver was parked at before).
+  const pos = await locationTracker.getFreshPosition({ timeout: 10000, maximumAge: 0, enableHighAccuracy: true, requireFresh });
   if (pos) {
     return {
       latitude: pos.latitude,
@@ -56,7 +59,9 @@ const getFreshDeviceLocation = async () => {
       timestamp: Date.now(),
     };
   }
-  throw new Error("Failed to get device location — GPS not available");
+  throw new Error(requireFresh
+    ? "No fresh GPS fix — wait for the phone to get a lock, then try again"
+    : "Failed to get device location — GPS not available");
 };
 
 /**
@@ -70,7 +75,18 @@ const getFreshDeviceLocation = async () => {
  * @param {{latitude?:number, longitude?:number}|null} [params.currentPatientCoords]
  * @returns {Promise<{success:boolean, message:string, distance?:number}>}
  */
-export const updatePatientGPS = async ({ patientId, storeId, stores, mapCrosshairCoords = null, preferCrosshair = false, currentPatientCoords = null }) => {
+export const updatePatientGPS = async ({
+  patientId, storeId, stores, mapCrosshairCoords = null, preferCrosshair = false, currentPatientCoords = null,
+  // OWNER FIX (Dec 2 2026): a patient marker was being moved kilometres away
+  // because Update GPS wrote whatever point it could get — the map crosshair,
+  // or a cached fix from minutes ago at the previous stop. requireFresh makes
+  // the call use a real antenna fix and ignore the crosshair entirely (the
+  // stop-card face button always passes it); confirmed lets the caller re-run
+  // after the driver approves a long move in the confirmation dialog;
+  // driverCoords is where the phone physically is right now, so a point that
+  // is not near the driver can be caught even when the stored coords are junk.
+  requireFresh = false, confirmed = false, driverCoords = null,
+}) => {
   const now = Date.now();
   if (_gpsUpdateInFlight || now - _gpsUpdateLastAt < 4000) {
     toast("Please wait... GPS update in progress");
@@ -87,18 +103,22 @@ export const updatePatientGPS = async ({ patientId, storeId, stores, mapCrosshai
 
     const hasCrosshairCoords = Number.isFinite(mapCrosshairCoords?.latitude) && Number.isFinite(mapCrosshairCoords?.longitude);
 
-    const fresh = preferCrosshair && hasCrosshairCoords ? null : await getFreshDeviceLocation();
+    // requireFresh forbids the crosshair outright: the face button must write
+    // where the phone is, never where the map happens to be centred.
+    const useCrosshair = !requireFresh && preferCrosshair && hasCrosshairCoords;
+    const fresh = useCrosshair ? null : await getFreshDeviceLocation(requireFresh);
 
     // 2) Choose best coordinates
     let nextLatitude = fresh?.latitude;
     let nextLongitude = fresh?.longitude;
     let updateSource = 'device';
 
-    if (hasCrosshairCoords && preferCrosshair) {
+    if (hasCrosshairCoords && preferCrosshair && !requireFresh) {
       nextLatitude = mapCrosshairCoords.latitude;
       nextLongitude = mapCrosshairCoords.longitude;
       updateSource = 'crosshair';
     } else if (
+      !requireFresh &&
       hasCrosshairCoords &&
       fresh &&
       Number.isFinite(currentPatientCoords?.latitude) &&
@@ -114,11 +134,63 @@ export const updatePatientGPS = async ({ patientId, storeId, stores, mapCrosshai
       throw new Error('No valid coordinates available for GPS update');
     }
 
+    const existingPatient = await offlineDB.getById(offlineDB.STORES.PATIENTS, patientId).catch(() => null);
+
+    // ── MOVE GUARD (owner spec Dec 2 2026) ──────────────────────────────────
+    // Two checks, both 150 m as the crow flies, run BEFORE anything is written:
+    //   A) how far the new point is from the coords the patient holds now;
+    //   B) how far the new point is from where the phone physically is.
+    // A move that is under 150 m on both counts is an ordinary correction and
+    // applies silently. If either is over, nothing is written and the caller
+    // shows the confirmation dialog, then re-runs with confirmed: true.
+    // Check B needs no geocoding: the driver standing at the door IS the
+    // physical address, so a point far from the driver is a wrong point even
+    // when the stored coords are already junk.
+    // Number(null) is 0, which would read as a real coordinate at the equator and
+    // turn every update on a patient with no stored coords into a false "huge
+    // move" prompt, so missing values must stay missing.
+    const coordOrNull = (value) => {
+      if (value === null || value === undefined || value === '') return null;
+      const n = Number(value);
+      return Number.isFinite(n) && n !== 0 ? n : null;
+    };
+    const storedLat = coordOrNull(currentPatientCoords?.latitude) ?? coordOrNull(existingPatient?.latitude);
+    const storedLon = coordOrNull(currentPatientCoords?.longitude) ?? coordOrNull(existingPatient?.longitude);
+    const driverLat = coordOrNull(driverCoords?.latitude);
+    const driverLon = coordOrNull(driverCoords?.longitude);
+    if (!confirmed) {
+      const MOVE_CONFIRM_KM = 0.15;
+      const moveFromStoredKm = (storedLat !== null && storedLon !== null)
+        ? geoHaversineKm(storedLat, storedLon, nextLatitude, nextLongitude) : null;
+      const moveFromDriverKm = (driverLat !== null && driverLon !== null)
+        ? geoHaversineKm(driverLat, driverLon, nextLatitude, nextLongitude) : null;
+      const overStored = moveFromStoredKm != null && moveFromStoredKm > MOVE_CONFIRM_KM;
+      const overDriver = moveFromDriverKm != null && moveFromDriverKm > MOVE_CONFIRM_KM;
+      if (overStored || overDriver) {
+        _gpsUpdateInFlight = false;
+        // Clear the 4s throttle too: the driver has to read the dialog and press
+        // "Update anyway", and the confirmed replay must not be swallowed as a
+        // duplicate.
+        _gpsUpdateLastAt = 0;
+        return {
+          success: false,
+          needsConfirm: true,
+          message: 'Confirm GPS move',
+          moveFromStoredKm,
+          moveFromDriverKm,
+          oldLatitude: storedLat,
+          oldLongitude: storedLon,
+          newLatitude: nextLatitude,
+          newLongitude: nextLongitude,
+          source: updateSource,
+        };
+      }
+    }
+
     // 3) Compute driving distance from store via HERE API (falls back to haversine if unavailable)
     const distanceKm = await getHereRoutingDistanceKm(store.latitude, store.longitude, nextLatitude, nextLongitude);
 
     // 4) Update ONLY the selected patient through the durable local-first queue.
-    const existingPatient = await offlineDB.getById(offlineDB.STORES.PATIENTS, patientId).catch(() => null);
     stampGpsIntent(preferCrosshair && mapCrosshairCoords ? 'crosshair' : 'gps_update');
     await updatePatientLocal(patientId, {
       latitude: nextLatitude,
