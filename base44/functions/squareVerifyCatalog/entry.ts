@@ -177,9 +177,18 @@ Deno.serve(async (req) => {
   const realPosTransactions = transactions.filter((t) => normalizeText(t?.square_transaction_id) !== '' && !DEAD_TX_STATUSES.has(String(t?.status || '').toLowerCase()));
     const txCatalogObjectIds = new Set();
     const txSignatureSet = new Set();
-    const txDeliveryIds = new Set();         // any real tx (pending or completed) — item was used in the POS
+    const txDeliveryIds = new Set();         // COMPLETED real tx only — see owner rule below
     const completedTxDeliveryIds = new Set(); // completed real tx — collection proven
-    for (const t of realPosTransactions) {
+    // OWNER RULE (Dec 3 2026, saved standing instruction): "only a completed sale
+    // may delete a Square catalog item — open-cart line items must never delete a
+    // re-added item". The same rule must apply to OUR OWN retained POS rows: a
+    // SquareTransaction still at status pending is a COD the driver has NOT
+    // collected yet, so its catalogue link proved nothing and deleted the item on
+    // every Refresh Square (Barb Ostashek 12/01(LD) $71.85, reason
+    // pos_transaction_link: her COD item was rebuilt, squareCreateCodItem wrote the
+    // new object id onto her pending transaction row, and the very next verify
+    // purged it again). Only a completed POS row may now delete.
+    for (const t of realPosTransactions.filter((t) => String(t?.status || '').toLowerCase() === 'completed')) {
       const cid = normalizeText(t?.square_catalog_object_id);
       if (cid && cid !== '') txCatalogObjectIds.add(cid);
       const sig = buildItemSignature(t?.item_name, t?.amount_cents ?? Math.round(Number(t?.amount || 0) * 100));
