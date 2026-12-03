@@ -2963,6 +2963,56 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
     return out;
   }, [localOutstanding, codOutstandingByLoc]);
 
+  // STORE → LOCATION MAP + COUNTED-AT-TRUE-UP MONEY IDENTITY
+  // OWNER REPORT (Dec 3 2026): "there is still a stale Pending Swipe for Barb
+  // Ostashek for 71.85 that should be gone but that just came back after I did a
+  // true up". w11/w15 suppress a pending swipe only while its COD is still LISTED
+  // as uncollected. A true-up bakes that COD into card_start and drops it from the
+  // lists, so the abandoned open tab resurfaced and was deducted a SECOND time.
+  // config.trued_up_counted_keys already records each counted COD's
+  // store_id|patient_id|cents, so the same money can be recognised after the
+  // true-up: map those cents onto the location and drop any pending swipe that
+  // carries them and already existed when the true-up was taken.
+  const [storeLocMap, setStoreLocMap] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    buildStoreToLocMap().then((m) => { if (alive) setStoreLocMap(m); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  const countedCodCentsByLoc = useMemo(() => {
+    const out = {};
+    for (const k of config?.trued_up_counted_keys || []) {
+      const parts = String(k || '').split('|');
+      const storeId = parts[0];
+      const cents = Number(parts[2]);
+      if (!storeId || !Number.isFinite(cents) || !cents) continue;
+      const locId = storeLocMap?.get?.(String(storeId)) || null;
+      if (!locId) continue;
+      (out[locId] = out[locId] || new Set()).add(Math.round(cents));
+    }
+    return out;
+  }, [config?.trued_up_counted_keys, storeLocMap]);
+  const swipeAlreadyReconciled = useCallback((locId, row) => {
+    const tuRaw = config?.trued_up_at || null;
+    const tu = tuRaw ? new Date(tuRaw).getTime() : null;
+    const at = row?.created_at ? new Date(row.created_at).getTime() : NaN;
+    // (1) A swipe that ALREADY EXISTED when the true-up was taken is inside the
+    // real card balance the owner typed: either its COD was counted at the
+    // true-up (and is therefore already baked in) or it is an abandoned open tab
+    // that will never capture. Either way, deducting it now counts it twice, and
+    // that is exactly how Barb Ostashek's $71.85 came back after a true-up.
+    if (tu != null && Number.isFinite(at)) return at <= tu;
+    // (2) No timestamp: fall back to the money identity the true-up recorded
+    // (store|patient|cents) so the same money is still recognised.
+    const set = countedCodCentsByLoc[String(locId)];
+    if (!set || !set.size) return false;
+    if (!set.has(Math.round(Number(row?.amount_cents || 0)))) return false;
+    if (tu == null) return true;
+    const parsed = parseCatalogItemName(row?.item_name);
+    const day = parsed ? catalogDateFromName(parsed, edmontonBusinessDayKey(new Date())) : null;
+    return day ? day <= edmontonBusinessDayKey(new Date(tu)) : false;
+  }, [countedCodCentsByLoc, config?.trued_up_at]);
+
   const perLocation = useMemo(() => {
     if (!perLocationBase) return perLocationBase;
     const normKey = (name, amount) => {
@@ -2973,6 +3023,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       const listed = listedCodKeysByLoc[loc.location_id];
       const sqCents = (pendingSwipesByLoc?.[loc.location_id] || [])
         .filter((r) => {
+          // Money the last true-up already reconciled is never a pending swipe.
+          if (swipeAlreadyReconciled(loc.location_id, r)) return false;
           if (!listed || !listed.size) return true;
           const parsed = parseCatalogItemName(r?.item_name);
           const k = normKey(parsed?.patientName || r?.item_name, Number(r?.amount_cents || 0) / 100);
@@ -2992,7 +3044,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         level: safeBalanceLevel(next / 100, Number(loc.weeklyCodAvg || 0))
       };
     });
-  }, [perLocationBase, pendingSwipesByLoc, manualSwipes.rows, listedCodKeysByLoc]);
+  }, [perLocationBase, pendingSwipesByLoc, manualSwipes.rows, listedCodKeysByLoc, swipeAlreadyReconciled]);
 
   // Auto-clear: a logged swipe disappears as soon as a collected delivery for
   // the same card matches its amount (owner rule Nov 22 2026).
@@ -4228,6 +4280,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                         }
                         const sqr = (pendingSwipesByLoc?.[loc.location_id] || []).
                         filter((r) => {
+                          if (swipeAlreadyReconciled(loc.location_id, r)) return false;
                           const parsed = parseCatalogItemName(r.item_name);
                           const k = dedupeKey(parsed?.patientName || r.item_name, Number(r.amount_cents || 0) / 100);
                           return !(k && listedCodKeys.has(k));
