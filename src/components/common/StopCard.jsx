@@ -4,6 +4,7 @@ import { useOptimizationEngineMode } from '@/components/utils/serverOptimization
 import { getAppSettingRows } from '@/components/utils/appSettingsCache';
 import { toEdmontonWall } from '../utils/albertaTime';
 import { haversineKm } from '@/components/utils/geoUtils';
+import { setImmersiveUiBlocker, clearImmersiveUiBlocker } from '../dashboard/immersiveUiBlockers';
 import { sendPatientArrivalNotice } from '@/components/utils/patientDeliveryPushes';
 import { handleQuickTravelModeChange } from '../dashboard/handleQuickTravelModeChange';
 import { pauseDeferredReoptimization, resumeDeferredReoptimization } from '../utils/deferredRouteReoptimization';
@@ -227,6 +228,13 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
 
   const isFinishedDelivery = FINISHED_STATUSES.includes(delivery?.status);
   const isExpanded = isStrippedForDispatcher ? false : compact ? false : isSelected;
+  // IMMERSIVE GATE (owner rule Dec 3 2026): an expanded stop card keeps
+  // immersive mode off until it collapses (plus the 5 s re-arm delay).
+  useEffect(() => {
+    const key = `stop-card:${delivery?.id || 'unknown'}`;
+    setImmersiveUiBlocker(key, isExpanded === true);
+    return () => clearImmersiveUiBlocker(key);
+  }, [isExpanded, delivery?.id]);
 
   // ── Delivery type classification — declared here so all useEffects below can reference them ──
   const { isPickup, isInterStore: isISPorISD, isISP, isISD, isStorePickup } = useMemo(

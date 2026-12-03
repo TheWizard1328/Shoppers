@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { setImmersiveUiBlocker, clearImmersiveUiBlocker } from "../dashboard/immersiveUiBlockers";
 import RestartConfirmDialog from "./RestartConfirmDialog";
 import { Button } from "@/components/ui/button";
 import {
@@ -166,6 +167,13 @@ export default function StopCardFooterMenu(props) {
   const hasPendingStoreDeliveries = pendingStoreDeliveryCount > 0;
 
   const [open, setOpen] = useState(false);
+  // IMMERSIVE GATE (owner rule Dec 3 2026): an open stop-card menu keeps
+  // immersive mode off so the popup cannot be yanked away mid-tap.
+  useEffect(() => {
+    const key = `stop-card-menu:${delivery?.id || 'unknown'}`;
+    setImmersiveUiBlocker(key, open);
+    return () => clearImmersiveUiBlocker(key);
+  }, [open, delivery?.id]);
   const [showRestartDialog, setShowRestartDialog] = useState(false);
   const closeMenu = () => setOpen(false);
 

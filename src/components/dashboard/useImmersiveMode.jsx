@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { haversineMeters } from '@/components/utils/geoUtils';
+import {
+  subscribeImmersiveUiBlockers,
+  hasImmersiveUiBlocker,
+  IMMERSIVE_UI_REACTIVATE_DELAY_MS,
+  IMMERSIVE_INTERACTION_HOLD_MS,
+} from './immersiveUiBlockers';
 // ─── Tuning constants ────────────────────────────────────────────────────────
 // How far the driver must travel within MOTION_WINDOW_MS to be "moving"
 const MOTION_DISTANCE_METERS = 50;   // was 120 — lowered; 50m in 30s ≈ 6 km/h
@@ -22,6 +28,34 @@ const IMMERSIVE_TOGGLE_DEBOUNCE_MS = 3000;
 const POST_STOP_COOLDOWN_MS = 45000;
 // GPS accuracy noise buffer subtracted from measured movement
 const LOCATION_ACCURACY_BUFFER_METERS = 15;  // was 35 — too aggressive; phone GPS ~10-20m
+
+// ─── Auto-activation scope + user-interaction hold (owner rules Dec 3 2026) ──
+// "immersive mode should only be available to be automatically activated in
+// maps cycle mode Phase 2. In phase one and three we shouldn't have immersive
+// mode Auto activated manually activating it sure but not the automatic
+// activation." Phase 1 is the overview fit, Phase 3 the wide/overview cycle, so
+// only Phase 2 (the heads-up driving view) may pull the UI away on its own.
+const AUTO_ACTIVATE_PHASE = 2;
+// "if there's any physical user interaction on the user's device that it
+// temporarily deactivates immersive mode for 30 seconds. This way immersive
+// mode doesn't cut in for example if the user is attempting to try to access
+// elements on the stats card or stop cards."
+const INTERACTION_HOLD_MS = IMMERSIVE_INTERACTION_HOLD_MS;
+// Expanded stats card / stop card / open stop-card menu hold immersive off, then
+// it may come back 5 s after the last one closes (no further interaction).
+const UI_REACTIVATE_DELAY_MS = IMMERSIVE_UI_REACTIVATE_DELAY_MS;
+
+// Read the FAB phase the map cycle is currently in. `window.__fabPhase` is
+// published by Dashboard.jsx and kept current there; anything unreadable (SSR,
+// dispatcher views, older bundles) is treated as "phase gate not applicable".
+const readFabPhase = () => {
+  try {
+    const p = Number(window.__fabPhase);
+    return Number.isFinite(p) ? p : null;
+  } catch {
+    return null;
+  }
+};
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -59,12 +93,24 @@ export default function useImmersiveMode({
   driverLocation,
   nextStopLocation = null,
   enabled = true,
+  // Map-cycle phase (1 = overview, 2 = heads-up driving, 3 = wide cycle).
+  // Optional: when omitted the hook reads window.__fabPhase, so every existing
+  // call site gets the Phase-2-only auto gate without prop plumbing.
+  phase = undefined,
 }) {
   const [isDriverMoving, setIsDriverMoving] = useState(false);
   const [isOverrideActive, setIsOverrideActive] = useState(false);
   // Reactive cooldown state — drives immersiveHidden directly so the useMemo
   // doesn't have to rely on a stale Date.now() ref check.
   const [isCooldownActive, setIsCooldownActive] = useState(false);
+  // ── Phase 2-only auto activation (owner rule Dec 3 2026) ────────────────────
+  const [fabPhase, setFabPhase] = useState(() => (phase !== undefined ? Number(phase) : readFabPhase()));
+  // ── 30 s hold after any physical interaction (owner rule Dec 3 2026) ────────
+  const [interactionHoldActive, setInteractionHoldActive] = useState(false);
+  const interactionTimeoutRef = useRef(null);
+  // ── Expanded stats card / stop card / open stop-card menu (owner rule) ──────
+  const [uiBlocked, setUiBlocked] = useState(() => hasImmersiveUiBlocker());
+  const uiReactivateTimeoutRef = useRef(null);
 
   // ── App-owner TEST MODE ──────────────────────────────────────────────────────
   // Tapping the user badge on the mobile header forces immersiveHidden=true,
@@ -303,6 +349,89 @@ export default function useImmersiveMode({
     prevIsMovingForTestRef.current = isDriverMoving;
   }, [testImmersiveActive, isDriverMoving]);
 
+  // ── Phase tracking (owner rule Dec 3 2026) ─────────────────────────────────
+  // Auto activation is Phase-2 only. Dashboard.jsx keeps window.__fabPhase
+  // current and fires 'mapViewPhaseChanged'; the 1 s poll is a cheap safety net
+  // for any path that flips the phase without announcing it.
+  useEffect(() => {
+    if (phase !== undefined && Number.isFinite(Number(phase))) {
+      setFabPhase(Number(phase));
+      return;
+    }
+    const sync = () => setFabPhase(readFabPhase());
+    sync();
+    const onPhase = () => sync();
+    window.addEventListener('mapViewPhaseChanged', onPhase);
+    const id = setInterval(sync, 1000);
+    return () => {
+      window.removeEventListener('mapViewPhaseChanged', onPhase);
+      clearInterval(id);
+    };
+  }, [phase]);
+
+  const phaseAllowsAuto =
+    fabPhase === null || !Number.isFinite(Number(fabPhase)) || Number(fabPhase) < 1
+      ? true                       // phase not published (dispatcher/older bundle) — no gate
+      : Number(fabPhase) === AUTO_ACTIVATE_PHASE;
+
+  // ── 30 s hold after ANY physical interaction (owner rule Dec 3 2026) ────────
+  // A touch, click, key press or scroll means the driver is reaching for the
+  // stats card or a stop card, so immersive mode must not cut in under their
+  // finger. Every interaction restarts the 30 s window. Only listens while the
+  // mode could actually apply (driver + phone + enabled), and capture-phase so
+  // a stopPropagation() in a card cannot hide the gesture.
+  useEffect(() => {
+    if (!enabled || !isDriver || !isMobile) return;
+    const events = ['pointerdown', 'touchstart', 'mousedown', 'keydown', 'wheel'];
+    const onInteraction = () => {
+      setInteractionHoldActive(true);
+      if (interactionTimeoutRef.current) clearTimeout(interactionTimeoutRef.current);
+      interactionTimeoutRef.current = setTimeout(() => {
+        setInteractionHoldActive(false);
+        interactionTimeoutRef.current = null;
+      }, INTERACTION_HOLD_MS);
+    };
+    events.forEach((evt) => window.addEventListener(evt, onInteraction, { capture: true, passive: true }));
+    return () => {
+      events.forEach((evt) => window.removeEventListener(evt, onInteraction, { capture: true }));
+      if (interactionTimeoutRef.current) {
+        clearTimeout(interactionTimeoutRef.current);
+        interactionTimeoutRef.current = null;
+      }
+      setInteractionHoldActive(false);
+    };
+  }, [enabled, isDriver, isMobile]);
+
+  // ── Expanded stats card / stop card / open stop-card menu (owner rule) ──────
+  // Blocked the instant any surface opens; once the registry empties, immersive
+  // may return 5 s later — and only if no interaction has restarted its hold.
+  useEffect(() => {
+    const onBlockers = (blocked) => {
+      if (uiReactivateTimeoutRef.current) {
+        clearTimeout(uiReactivateTimeoutRef.current);
+        uiReactivateTimeoutRef.current = null;
+      }
+      if (blocked) {
+        setUiBlocked(true);
+        return;
+      }
+      uiReactivateTimeoutRef.current = setTimeout(() => {
+        setUiBlocked(false);
+        uiReactivateTimeoutRef.current = null;
+      }, UI_REACTIVATE_DELAY_MS);
+    };
+    const unsubscribe = subscribeImmersiveUiBlockers(onBlockers);
+    // Honour anything already open when the hook mounts.
+    if (hasImmersiveUiBlocker()) setUiBlocked(true);
+    return () => {
+      unsubscribe();
+      if (uiReactivateTimeoutRef.current) {
+        clearTimeout(uiReactivateTimeoutRef.current);
+        uiReactivateTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
   // ── Debounce immersiveHidden state changes ──────────────────────────────────
   // Prevents rapid toggling caused by GPS jitter at the proximity boundary.
   // When the computed value flips, we wait IMMERSIVE_TOGGLE_DEBOUNCE_MS before
@@ -310,14 +439,23 @@ export default function useImmersiveMode({
   // cancelled — the driver never sees the oscillation.
   const rawImmersiveHidden = useMemo(() => {
     // TEST MODE forces immersiveHidden on, bypassing role/motion/proximity gates.
+    // Manual activation (the owner badge / app-owner test toggle) is deliberately
+    // NOT phase-gated: the owner's rule is that phases 1 and 3 must not AUTO
+    // activate, while activating it by hand is always allowed.
     if (testImmersiveActive) return true;
     if (!enabled || !isDriver || !isMobile) return false;
+    // AUTO ACTIVATION IS PHASE-2 ONLY (owner rule Dec 3 2026).
+    if (!phaseAllowsAuto) return false;
     if (isCooldownActive) return false;
     if (!nextStopLocation) return false;
     if (isOverrideActive) return false;
     if (isNearNextStop) return false;
+    // Physical interaction in the last 30 s, or an expanded stats/stop card or
+    // open stop-card menu, keeps the UI on screen.
+    if (interactionHoldActive) return false;
+    if (uiBlocked) return false;
     return isDriverMoving;
-  }, [testImmersiveActive, enabled, isDriver, isMobile, isCooldownActive, nextStopLocation, isOverrideActive, isNearNextStop, isDriverMoving]);
+  }, [testImmersiveActive, enabled, isDriver, isMobile, phaseAllowsAuto, isCooldownActive, nextStopLocation, isOverrideActive, isNearNextStop, interactionHoldActive, uiBlocked, isDriverMoving]);
 
   const pendingImmersiveRef = useRef(null);
   const immersiveToggleTimerRef = useRef(null);
@@ -362,6 +500,20 @@ export default function useImmersiveMode({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [testImmersiveActive]);
 
+  // ── Interaction / open panel: exit INSTANTLY, never after the 3 s debounce ──
+  // The debounce exists for GPS-jitter proximity flips. A finger on the screen or
+  // an expanded card must bring the UI back on the same frame, otherwise the
+  // driver taps a control that is already sliding away.
+  useEffect(() => {
+    if (!interactionHoldActive && !uiBlocked) return;
+    if (immersiveToggleTimerRef.current) {
+      clearTimeout(immersiveToggleTimerRef.current);
+      immersiveToggleTimerRef.current = null;
+    }
+    pendingImmersiveRef.current = null;
+    setImmersiveHidden(false);
+  }, [interactionHoldActive, uiBlocked]);
+
   // ── Notify FAB on immersive toggle ─────────────────────────────────────────
   const previousImmersiveHiddenRef = useRef(immersiveHidden);
   useEffect(() => {
@@ -395,5 +547,11 @@ export default function useImmersiveMode({
     isOverrideActive,
     forceShowUI,
     overrideMsRemaining: isOverrideActive ? MAP_TAP_OVERRIDE_MS : 0,
+    // Diagnostics for the owner's rules (Dec 3 2026): Phase-2-only auto
+    // activation, the 30 s interaction hold and the open-panel block.
+    autoActivationAllowed: phaseAllowsAuto,
+    fabPhase,
+    interactionHoldActive,
+    uiBlocked,
   };
 }

@@ -1,3 +1,4 @@
+import { setImmersiveUiBlocker, clearImmersiveUiBlocker } from './immersiveUiBlockers';
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -554,6 +555,13 @@ export default function StatsPanel({
       setShowMapStyleOptions(false);
     }
   }, [showExpandedContent]);
+
+  // IMMERSIVE GATE (owner rule Dec 3 2026): immersive mode stays off while the
+  // stats card is expanded, and may return 5 s after it collapses.
+  useEffect(() => {
+    setImmersiveUiBlocker('stats-card', isExpanded);
+    return () => clearImmersiveUiBlocker('stats-card');
+  }, [isExpanded]);
 
   // Collapse when a stop card is expanded/collapsed (mutual exclusion)
   useEffect(() => {
