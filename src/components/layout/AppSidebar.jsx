@@ -48,8 +48,7 @@ import BatteryIndicator from './BatteryIndicator';
 import { base44 } from '@/api/base44Client';
 import { getEffectiveUser, clearUserCache } from '../utils/auth';
 import { getAppSettings, invalidateConfigCache } from '@/components/utils/configCache';
-import { calculateRouteCodBalance } from '../utils/codTotalCalculator';
-import { getSetting } from '../utils/userSettingsManager';
+import { fetchActiveCodItems, invalidateActiveCodItems, computeOutstandingCodByDriver } from '../utils/codTotalCalculator';
 import { createPageUrl } from '../../utils';
 import { useSidebarEntitySubscriptions } from './useSidebarEntitySubscriptions';
 import { useAndroidAppUpdateCheck, NativeUpdateBadge } from '../utils/nativeAppUpdateCheck';
@@ -162,18 +161,72 @@ export default function AppSidebar({
 
   // ── Show All driver markers (dashboard Stats card toggle) ──
   // OWNER RULE (Dec 2 2026): the COD's to Collect badge reports the fleet total in
-  // Show All mode as well as All Drivers mode. The toggle is persisted in
-  // UserSettings, so seed from the settings cache and follow the change event the
-  // toggle dispatches (the sidebar is outside the dashboard's render tree).
-  const [showAllDriverMarkers, setShowAllDriverMarkers] = useState(() => getSetting('show_all_driver_markers') === true);
+  // Show All mode as well as All Drivers mode. The value comes from the LIVE shared
+  // filter state the dashboard publishes — reading the UserSettings cache instead
+  // left The-Desktop(editor) stuck on the fleet total while one driver was selected.
+  const [showAllDriverMarkers, setShowAllDriverMarkers] = useState(() => globalFilters.getShowAllDriverMarkers());
+  // Bumped whenever the shared filters change so the badge recomputes for the
+  // newly selected driver even when nothing else in the sidebar re-renders.
+  const [filterRevision, setFilterRevision] = useState(0);
   useEffect(() => {
-    const onShowAllChanged = (e) => {
-      if (e?.detail && typeof e.detail.value === 'boolean') setShowAllDriverMarkers(e.detail.value);
-      else setShowAllDriverMarkers(getSetting('show_all_driver_markers') === true);
+    const syncFilters = () => {
+      setShowAllDriverMarkers(globalFilters.getShowAllDriverMarkers());
+      setFilterRevision((r) => r + 1);
     };
-    window.addEventListener('showAllDriverMarkersChanged', onShowAllChanged);
-    return () => window.removeEventListener('showAllDriverMarkersChanged', onShowAllChanged);
+    const unsubFilters = globalFilters.subscribe(syncFilters);
+    window.addEventListener('showAllDriverMarkersChanged', syncFilters);
+    syncFilters();
+    return () => {
+      try { unsubFilters?.(); } catch {}
+      window.removeEventListener('showAllDriverMarkersChanged', syncFilters);
+    };
   }, []);
+
+  // ── COD's to Collect badge ──
+  // OWNER SPEC (Dec 2 2026, w57): the badge must agree with the COD's to Collect
+  // page — the ACTIVE Square COD catalogue items, across every date, because an
+  // uncollected COD from an earlier day is still money to collect. Delivery rows
+  // alone cannot tell: a Cash COD stays open in the catalogue until it is
+  // processed, while a COD already collected in Square has no active item.
+  const [codToCollect, setCodToCollect] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    let debounce = null;
+    const run = async (force = false) => {
+      try {
+        const items = await fetchActiveCodItems({ force });
+        const selectedId = globalFilters.getSelectedDriverId();
+        const selectedName = (appUsers || []).find((u) => String(u?.id) === String(selectedId))?.full_name
+          || (drivers || []).find((d) => String(d?.id) === String(selectedId))?.full_name
+          || null;
+        const value = await computeOutstandingCodByDriver({
+          items,
+          deliveries,
+          driverId: selectedId,
+          driverName: selectedName,
+          includeAllDrivers: selectedId === 'all' || showAllDriverMarkers,
+        });
+        if (alive) setCodToCollect(value);
+      } catch (err) {
+        console.warn('[codBadge] compute failed:', err?.message || String(err));
+        if (alive) setCodToCollect(0);
+      }
+    };
+    run();
+    let unsub = null;
+    try {
+      unsub = base44.entities.SquareCatalogItems.subscribe(() => {
+        invalidateActiveCodItems();
+        if (debounce) clearTimeout(debounce);
+        debounce = setTimeout(() => run(true), 5000);
+      });
+    } catch {}
+    return () => {
+      alive = false;
+      if (debounce) clearTimeout(debounce);
+      try { unsub?.(); } catch {}
+    };
+  }, [filterRevision, showAllDriverMarkers, deliveries]);
 
   // Booked-off scheduling badge — shared hook keeps AppSidebar + MobileBottomNav in sync
   const { count: bookedOffCount } = useBookedOffBadge(currentUser);
@@ -690,15 +743,8 @@ export default function AppSidebar({
             <DollarSign className="w-5 h-5" />
             <span className="font-semibold">COD's to Collect</span>
             {(() => {
-              // OWNER RULE (Dec 2 2026): the badge is the COD money still LEFT to
-              // collect for the selected driver — CODs already collected as Debit
-              // or Credit are not outstanding. In All Drivers mode or Show All
-              // mode it reports the fleet total instead.
-              const _selDrvId = globalFilters.getSelectedDriverId();
-              const _selDrvName = (appUsers || []).find(u => String(u?.id) === String(_selDrvId))?.full_name || (drivers || []).find(d => String(d?.id) === String(_selDrvId))?.full_name || null;
-              const _showAll = _selDrvId === 'all' || showAllDriverMarkers;
-              const bal = calculateRouteCodBalance(deliveries, _selDrvId, globalFilters.getSelectedDate(), _selDrvName, _showAll);
-              return <Badge variant="secondary" className="ml-auto justify-center w-auto px-2 rounded-[10px]" style={{ background: bal > 0 ? '#fef3c7' : 'var(--bg-slate-200)', color: bal > 0 ? '#92400e' : 'var(--text-slate-600)' }}>${bal.toFixed(2)}</Badge>;
+              const bal = codToCollect;
+              return <Badge variant="secondary" className="ml-auto justify-center w-auto px-2 rounded-[10px]" style={{ background: bal > 0 ? '#fef3c7' : 'var(--bg-slate-200)', color: bal > 0 ? '#92400e' : 'var(--text-slate-600)' }}>{bal == null ? '$—' : `$${bal.toFixed(2)}`}</Badge>;
             })()}
             </Link>
               }

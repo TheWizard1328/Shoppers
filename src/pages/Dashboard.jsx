@@ -208,6 +208,13 @@ function Dashboard() {
   const [showQuickAdjustments, setShowQuickAdjustments] = useState(false);
   const cardExpandedAtRef = useRef(null);
   const [showAllDriverMarkers, setShowAllDriverMarkers] = useState(false);
+  // Publish Show All to the shared filter state (owner rule Dec 2 2026): the
+  // sidebar COD's to Collect badge reports the fleet total in Show All mode and
+  // must follow the LIVE value, not a cached UserSettings copy.
+  useEffect(() => {
+    globalFilters.setShowAllDriverMarkers(!!showAllDriverMarkers);
+    window.dispatchEvent(new CustomEvent('showAllDriverMarkersChanged', { detail: { value: !!showAllDriverMarkers } }));
+  }, [showAllDriverMarkers]);
   const [showBreadcrumbs, setShowBreadcrumbs] = useState(false); const [mapStyle, setMapStyle] = useState('explore');
   const preferredTravelMode = useMemo(() => {
     const targetId = selectedDriverId !== 'all' ? selectedDriverId : currentUser?.id;

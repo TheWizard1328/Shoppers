@@ -37,6 +37,11 @@ let globalState = {
   selectedDriverId: 'all',
   selectedCityId: 'all',
   selectedStoreId: 'all',
+  // OWNER RULE (Dec 2 2026): the sidebar COD's to Collect badge reports the fleet
+  // total in Show All mode, so the dashboard publishes its LIVE Show All state
+  // here. Reading the UserSettings cache instead left another device's badge
+  // stuck on the fleet total while a single driver was selected.
+  showAllDriverMarkers: false,
   listeners: new Set()
 };
 
@@ -161,6 +166,15 @@ export const globalFilters = {
   setActiveUserId: (id) => { activeUserId = id || null; },
   // Getters
   getSelectedDate: () => globalState.selectedDate,
+  // Show All driver markers — dashboard-owned, mirrored here so the sidebar can
+  // follow the live value (never the cached UserSettings copy).
+  getShowAllDriverMarkers: () => globalState.showAllDriverMarkers === true,
+  setShowAllDriverMarkers: (value) => {
+    const next = value === true;
+    if (globalState.showAllDriverMarkers === next) return;
+    globalState.showAllDriverMarkers = next;
+    notifyListeners();
+  },
   getSelectedDriverId: () => globalState.selectedDriverId,
   getSelectedCityId: () => globalState.selectedCityId,
   getSelectedStoreId: () => globalState.selectedStoreId,

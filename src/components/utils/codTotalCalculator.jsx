@@ -123,6 +123,108 @@ export const calculateRouteCodBalance = (deliveries = [], driverId, dateStr, dri
 };
 
 /**
+ * ACTIVE COD CATALOGUE ITEMS — the COD's to Collect page's own source of truth.
+ *
+ * OWNER BENCHMARK (Dec 2 2026, w57): "based on what I am seeing in the Square API
+ * and the COD's to collect page there is only $99.76 for Robert ... $132.43 for
+ * Sharuk". Those figures are exactly the ACTIVE SquareCatalogItems rows (5 of
+ * them, $232.19 in total), so the sidebar badge has to be computed from the same
+ * rows or it can never agree with the page. Delivery rows alone cannot decide
+ * what is still outstanding: a COD taken as Cash keeps its catalogue item open
+ * until the cash is processed (so it still counts), while a COD already
+ * collected in Square has no active item (so it must not count) even though its
+ * delivery still carries the payment. The date does not matter either — an
+ * uncollected COD from a week ago is still money to collect.
+ */
+let _activeCodItemsCache = { at: 0, items: [] };
+const _codOwnerByDeliveryIdCache = new Map();
+const ACTIVE_COD_ITEMS_TTL_MS = 60000;
+
+export const invalidateActiveCodItems = () => { _activeCodItemsCache = { at: 0, items: [] }; };
+
+export const fetchActiveCodItems = async ({ force = false } = {}) => {
+  const now = Date.now();
+  if (!force && _activeCodItemsCache.at && now - _activeCodItemsCache.at < ACTIVE_COD_ITEMS_TTL_MS) {
+    return _activeCodItemsCache.items;
+  }
+  const items = await base44.entities.SquareCatalogItems.filter({ status: 'active' });
+  _activeCodItemsCache = { at: now, items: Array.isArray(items) ? items : [] };
+  return _activeCodItemsCache.items;
+};
+
+/**
+ * Total COD still to collect for one driver (or the whole fleet).
+ * Each active catalogue item is attributed to a driver through its delivery, so
+ * a driver's badge matches the items the page lists against their stops.
+ *
+ * @param {Object}   params
+ * @param {Array}    params.items            Active SquareCatalogItems rows
+ * @param {Array}    params.deliveries       Deliveries already in memory (attribution cache)
+ * @param {string}   params.driverId         Selected driver ('all' = fleet)
+ * @param {string}   params.driverName       Selected driver's name (id fallback)
+ * @param {boolean}  params.includeAllDrivers All Drivers / Show All mode
+ * @returns {Promise<number>} dollars still to collect
+ */
+export const computeOutstandingCodByDriver = async ({
+  items = [],
+  deliveries = [],
+  driverId = null,
+  driverName = null,
+  includeAllDrivers = false,
+} = {}) => {
+  if (!Array.isArray(items) || items.length === 0) return 0;
+
+  // Delivery → driver never really changes, so the attribution is kept across
+  // calls; a repeat compute then costs no network at all.
+  const ownerByDeliveryId = _codOwnerByDeliveryIdCache;
+  const remember = (d) => {
+    if (!d?.id) return;
+    ownerByDeliveryId.set(String(d.id), { id: String(d.driver_id || ''), name: String(d.driver_name || '') });
+  };
+  (Array.isArray(deliveries) ? deliveries : []).forEach(remember);
+
+  const missing = [...new Set(items
+    .map((i) => String(i?.delivery_id || ''))
+    .filter((id) => id && !ownerByDeliveryId.has(id)))];
+  for (let i = 0; i < missing.length; i += 40) {
+    try {
+      const rows = await base44.entities.Delivery.filter({ id: { $in: missing.slice(i, i + 40) } }, undefined, 500);
+      (rows || []).forEach(remember);
+    } catch (err) {
+      console.warn('[codBadge] delivery attribution lookup failed:', err?.message || String(err));
+    }
+  }
+
+  const selName = String(driverName || '').trim().toLowerCase();
+  const selFirst = selName.split(/\s+/)[0] || '';
+  const fleet = includeAllDrivers || !driverId || driverId === 'all';
+  const matchesSelection = (owner) => {
+    if (fleet) return true;
+    if (owner.id && String(owner.id) === String(driverId)) return true;
+    const dn = String(owner.name || '').trim().toLowerCase();
+    if (!dn || !selName) return false;
+    return dn === selName || dn === selFirst || selName.startsWith(dn);
+  };
+
+  let total = 0;
+  let unattributed = 0;
+  items.forEach((item) => {
+    const amount = Number(item?.amount) || (Number(item?.amount_cents) || 0) / 100;
+    if (!(amount > 0)) return;
+    const owner = ownerByDeliveryId.get(String(item?.delivery_id || '')) || null;
+    if (!owner || (!owner.id && !owner.name)) {
+      // No delivery to attribute it to: only the fleet total can carry it.
+      if (fleet) total += amount;
+      unattributed += amount;
+      return;
+    }
+    if (matchesSelection(owner)) total += amount;
+  });
+  if (unattributed > 0) console.log('[codBadge] unattributed COD items $' + unattributed.toFixed(2));
+  return Math.round(total * 100) / 100;
+};
+
+/**
  * Fetch fresh catalog items from the database
  * @returns {Promise<Array>} - Array of catalog items
  */
