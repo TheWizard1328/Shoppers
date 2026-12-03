@@ -429,7 +429,20 @@ function Dashboard() {
     if (!deliveries || !Array.isArray(deliveries)) return [];
     const dateStr = format(selectedDate, 'yyyy-MM-dd');
     let result = deliveries.filter((d) => { if (!d || d.delivery_date !== dateStr) return false; if (selectedDriverId && selectedDriverId !== 'all' && d.driver_id !== selectedDriverId) return false; return true; });
-    if (isDispatcher && !isAdmin) {
+    // OWNER REPORT (Dec 3 2026): "the dispatchers are not able to see the route
+    // for the driver they click on. The map pans and zooms to show the drivers
+    // route but no markers are showing." The legend deliberately lists every
+    // active driver in the dispatcher's CITY, not only the ones carrying stops for
+    // their own store, so a dispatcher can look in on anyone. This gate then threw
+    // that route away: _allowedDriverIds is built from stops at the dispatcher's
+    // OWN stores, so clicking a driver who is working a different store in the city
+    // produced an empty set and filteredDeliveries returned [] — the map still flew
+    // to the driver (their location marker is not driver-filtered) but there were
+    // no stops and no polylines to draw. An explicit pick from the legend is the
+    // dispatcher's own choice, so the store gate now applies to the All Drivers
+    // view only.
+    const _dispatcherPickedDriver = !!(selectedDriverId && selectedDriverId !== 'all');
+    if (isDispatcher && !isAdmin && !_dispatcherPickedDriver) {
       // ALWAYS filter to only stops that belong to this dispatcher's stores
       const _storeIds = new Set(currentUser?.store_ids || []);
       const _allowedDriverIds = new Set(result.filter((x) => x && _storeIds.has(x.store_id)).map((x) => x.driver_id).filter(Boolean));
