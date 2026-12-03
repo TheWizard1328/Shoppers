@@ -98,12 +98,12 @@ Deno.serve(async (req) => {
         level: v?.level || null,
       });
       if (!Number.isFinite(Number(v?.cardEstimate))) {
-        flags.push(`${v?.name || locId}: card balance missing from the compute`);
+        flags.push(`${v?.name || locId}: card balance is missing from the compute.`);
       } else if (cents(v.cardEstimate) < 0) {
-        flags.push(`${v?.name || locId}: card reads ${dollars(cents(v.cardEstimate)).toFixed(2)} (negative)`);
+        flags.push(`${v?.name || locId}'s Square card has gone negative.`);
       }
       if (!Number.isFinite(Number(v?.loanRemaining))) {
-        flags.push(`${v?.name || locId}: loan balance missing from the compute`);
+        flags.push(`${v?.name || locId}: loan balance is missing from the compute.`);
       }
     }
 
@@ -134,13 +134,13 @@ Deno.serve(async (req) => {
       // A loan only ever goes DOWN as it is paid off. Going up means the true-up
       // baseline or the fee credits were rewritten under the owner.
       if (cents(dLoan) > 0) {
-        flags.push(`${cur.name}: loan went UP ${dLoan.toFixed(2)} (was ${Number(before.loan).toFixed(2)}, now ${Number(cur.loan).toFixed(2)})`);
+        flags.push(`${cur.name}'s loan went up ${dLoan.toFixed(2)} (was ${Number(before.loan).toFixed(2)}, now ${Number(cur.loan).toFixed(2)}).`);
       }
       // A card can move a long way on a real sale or sweep, but a silent jump of
       // more than a day's COD average in one watch step is what "way off" looked
       // like. Report it with both endpoints so the cause is obvious.
       if (Math.abs(cents(dCard)) >= 7500) {
-        flags.push(`${cur.name}: card jumped ${dCard >= 0 ? '+' : ''}${dCard.toFixed(2)} since the last check (${Number(before.card).toFixed(2)} to ${Number(cur.card).toFixed(2)})`);
+        flags.push(`${cur.name}'s card jumped ${dCard >= 0 ? '+' : ''}${dCard.toFixed(2)} since the last check (${Number(before.card).toFixed(2)} to ${Number(cur.card).toFixed(2)}).`);
       }
     }
 
@@ -148,8 +148,38 @@ Deno.serve(async (req) => {
     // record the configured starting figure. A rewrite of it is exactly the kind of
     // silent move that makes the folder read wrong at the end of the day.
     if (prev && Number.isFinite(Number(prev.folder_start)) && cents(prev.folder_start) !== cents(folderStart)) {
-      flags.push(`Folder: starting figure changed from ${Number(prev.folder_start).toFixed(2)} to ${folderStart.toFixed(2)}`);
+      flags.push(`The folder starting figure changed from ${Number(prev.folder_start).toFixed(2)} to ${folderStart.toFixed(2)}.`);
     }
+    // ── MESSAGE LAYOUT (owner request Dec 3 2026) ───────────────────────────
+    // "When you send me these Square card updates can you format them a bit
+    // better so that they're also easier to read when I look back on them by
+    // putting each card on a separate line."
+    // One problem sentence per line, then one two-line block per store (card on
+    // its own line, loan on the next), so a past message scans top to bottom.
+    const money = (v) => {
+      const n = Number(v || 0);
+      return `${n < 0 ? '-' : ''}$${Math.abs(n).toFixed(2)}`;
+    };
+    const moveText = (v) => {
+      const n = Number(v || 0);
+      if (Math.round(n * 100) === 0) return '';
+      return `, ${n < 0 ? 'down' : 'up'} $${Math.abs(n).toFixed(2)} since the last check`;
+    };
+    const deltaByLoc = new Map(deltas.map((d) => [String(d.location_id), d]));
+    const messageLines = [];
+    for (const flag of flags) messageLines.push(flag);
+    for (const loc of current) {
+      const d = deltaByLoc.get(String(loc.location_id));
+      const dCard = d ? Number(d.dCard) : null;
+      const dLoan = d ? Number(d.dLoan) : null;
+      const cardLine = (dCard !== null && Math.round(dCard * 100) === 0)
+        ? `Unchanged @ ${money(loc.card)}`
+        : `${money(loc.card)}${moveText(dCard)}`;
+      messageLines.push(`${loc.name}: ${cardLine}`);
+      messageLines.push(`Loan: ${money(loc.loan)}${moveText(dLoan)}`);
+    }
+    const message = messageLines.join('\n');
+
     const snapshot = { at: computedAt, folder_start: folderStart, locations: current, deltas };
     const nextHistory = [...history, snapshot].slice(-MAX_SNAPSHOTS);
     const payload = JSON.stringify({ snapshots: nextHistory, updated_at: new Date().toISOString() });
@@ -172,6 +202,7 @@ Deno.serve(async (req) => {
       locations: current,
       deltas,
       flags,
+      message,
       flagCount: flags.length,
       snapshotCount: nextHistory.length,
     });
