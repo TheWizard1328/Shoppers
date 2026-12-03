@@ -33,6 +33,25 @@ export const resolveDefaultDriverForNewDelivery = ({
     }
   }
 
+  // OWNER REQUEST (Dec 2 2026): a dispatcher working the dashboard with one
+  // driver selected expects a new stop to land on THAT driver, not on whoever
+  // the schedule says. This wins over the 3-tier lookup below; the driver field
+  // in the form stays editable so they can still hand the stop to someone else.
+  if (isDispatcher && !isAdmin) {
+    const wantedDriverId = initialDriverId && initialDriverId !== 'all' ? initialDriverId : null;
+    if (wantedDriverId) {
+      const selectedDriver = (allDrivers || []).find((d) =>
+        d && (d.id === wantedDriverId || d.appUserId === wantedDriverId || d.user_id === wantedDriverId)
+      );
+      if (selectedDriver) {
+        return {
+          driverId: selectedDriver.id,
+          driverName: getDriverNameForStorage(selectedDriver)
+        };
+      }
+    }
+  }
+
   // Admins & dispatchers: resolve with 3-tier priority:
   //   1. Driver who already has a store pickup for the store on this date
   //   2. DriverScheduleOverride (via scheduledDriverMap, keyed by store_id — slot-agnostic)
