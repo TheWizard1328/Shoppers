@@ -179,6 +179,14 @@ export async function repolylineActiveRoute({
       const m = String(c?.delivery?.transport_mode || 'driving').toLowerCase();
       return ['driving', 'cycling', 'pedestrian'].includes(m) ? m : 'driving';
     };
+    // ── CYCLING MARKER IDENTITY (owner report Dec 4 2026) ──────────────────
+    // "it's ignoring cycling marker loop." The flag is not a safe signal on its
+    // own: a lighter local delivery record can arrive without is_cycling_marker,
+    // so the marker's own note counts too (same rule as the two sequencing
+    // engines).
+    const _noteOf = (d) => String(d?.delivery_notes || '').toLowerCase();
+    const _isCyclingMarker = (d) => d?.is_cycling_marker === true
+      || /cycling\s+route\s+(start|end)/.test(_noteOf(d));
     const _kmBetween = (a, b) => {
       const dLat = (Number(b.lat) - Number(a.lat)) * 111.32;
       const dLon = (Number(b.lon ?? b.lng) - Number(a.lon ?? a.lng)) * 111.32 * Math.max(Math.cos(((Number(a.lat) + Number(b.lat)) / 2) * Math.PI / 180), 0.01);
@@ -270,9 +278,31 @@ export async function repolylineActiveRoute({
       const _runChain = async (viaList, tag) => {
         const { list, idx } = _chainPts(viaList);
         const hopMode = new Array(list.length - 1).fill(null);
+        // ── DRAW BY THE LOOP SPAN, NOT BY THE STOP'S FLAG (owner spec, Dec 4 2026)
+        // "once the loop has been generated for both halves we send that entire
+        // ordered set to the polyline generator using the correct travel modes for
+        // each stop... I'm hoping [it] will be able to do it all in one pass but
+        // making sure that each stop sends its travel mode." A provider still
+        // takes ONE travel mode per request, so a loop route is two requests: the
+        // RIDE from the loop entry through the cycling end marker, and the DRIVE
+        // for every hop outside the loop. Tagging each hop with the mode of the
+        // stop it leads into fragmented an alternating route into one request per
+        // run of same-mode stops (four requests on a loop that had driving stops
+        // sequenced inside it), which is exactly the shape the owner just had.
+        // The loop span is the real boundary: every hop from the loop entry (the
+        // cycling start marker, or the chain's own first stop when that marker is
+        // already finished) up to and including the cycling end marker is ridden.
+        const _loopEndIdx = chain.findIndex((c) => _isCyclingMarker(c.delivery) && _noteOf(c.delivery).includes('end'));
+        const _loopStartIdx = chain.findIndex((c) => _isCyclingMarker(c.delivery) && _noteOf(c.delivery).includes('start'));
+        const _hopModeFor = (i) => {
+          if (_loopEndIdx < 0) return _modeOf(chain[i]);
+          if (i > _loopEndIdx) return 'driving';
+          if (_loopStartIdx >= 0) return i > _loopStartIdx ? 'cycling' : 'driving';
+          return 'cycling';
+        };
         let cursor = 0;
         chain.forEach((c, i) => {
-          for (let j = cursor; j < idx[i]; j += 1) hopMode[j] = _modeOf(c);
+          for (let j = cursor; j < idx[i]; j += 1) hopMode[j] = _hopModeFor(i);
           cursor = idx[i];
         });
         // Consecutive hops with the same mode travel together in one request.
@@ -350,6 +380,8 @@ export async function repolylineActiveRoute({
           } catch (_) { /* leave as returned */ }
         }
         if (encoded) {
+          // transportMode stays the STOP's own value: a polyline pass never
+          // rewrites a stop's transport_mode (standing rule).
           patches.set(c.delivery.id, _legPatch(c.delivery, {
             estimatedDistanceKm: last?.estimated_distance_km,
             estimatedDurationMinutes: last?.estimated_duration_minutes,
