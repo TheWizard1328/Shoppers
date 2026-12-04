@@ -480,6 +480,9 @@ export default function RouteActionButtons({
                     isCyclingEnd:   !!d.is_cycling_marker &&  _notes.includes('end'),
                     oldStopOrder: d.stop_order ?? null,
                     oldEta: d.delivery_time_eta ?? null,
+                    // Recorded (or in-memory floored) start — the temporary sort
+                    // place for a stop that has no ETA yet.
+                    startTime: d.delivery_time_start || d.time_window_start || null,
                     newStopOrder: null,
                     newEta: null,
                     orderChanged: false,
@@ -522,6 +525,7 @@ export default function RouteActionButtons({
                         isCyclingEnd:   !!d.is_cycling_marker &&  _notes.includes('end'),
                         oldStopOrder: before.stopOrder ?? null,
                         oldEta: before.eta ?? null,
+                        startTime: d.delivery_time_start || d.time_window_start || null,
                         newStopOrder: d.stop_order ?? null,
                         newEta: d.delivery_time_eta ?? null,
                         orderChanged: (before.stopOrder ?? null) !== (d.stop_order ?? null),

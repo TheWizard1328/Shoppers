@@ -61,12 +61,43 @@ export default function RouteOptimizationCompareDialog({ open, onClose, rows = [
     const m = /^(\d{1,2}):(\d{2})/.exec(String(v || ''));
     return m ? Number(m[1]) * 60 + Number(m[2]) : null;
   };
+  // OWNER REPORT (Dec 3 2026): "when new pending stops have been freshly added and
+  // have not yet been optimized to get ETAs they keep getting listed first". A row
+  // with no ETA fell through to `(newStopOrder || 0)` — a null order reads as 0, so
+  // every un-optimized stop floated to the top. A stop with no ETA now takes its
+  // RECORDED delivery start time as its temporary place in the timeline (ETA and
+  // start are both minutes of day, so the two compare coherently), and only a stop
+  // with neither goes last. Never first.
+  const _startMinutes = (v) => {
+    const m = /^(\d{1,2}):(\d{2})/.exec(String(v || ''));
+    return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+  };
+  const _orderKey = (r) => {
+    const n = Number(r?.newStopOrder);
+    return Number.isFinite(n) && n > 0 ? n : Infinity;
+  };
+  const _timeKey = (r) => {
+    const eta = _etaMinutes(r.newEta);
+    if (eta != null) return eta;
+    const st = _startMinutes(r.startTime) ?? _startMinutes(r.oldStartTime);
+    return st != null ? st : Infinity;
+  };
   const sorted = [...rows].sort((a, b) => {
-    if (isLoading) return (a.oldStopOrder || 0) - (b.oldStopOrder || 0);
-    const ea = _etaMinutes(a.newEta);
-    const eb = _etaMinutes(b.newEta);
-    if (ea != null && eb != null && ea !== eb) return ea - eb;
-    return (a.newStopOrder || 0) - (b.newStopOrder || 0);
+    if (isLoading) {
+      // Before the optimizer answers there are no ETAs at all, so the recorded start
+      // is the only honest timeline. A stop with no start goes last, never first.
+      const ta = _startMinutes(a.startTime) ?? Infinity;
+      const tb = _startMinutes(b.startTime) ?? Infinity;
+      if (ta !== tb) return ta - tb;
+      return (a.oldStopOrder || 0) - (b.oldStopOrder || 0);
+    }
+    const ka = _timeKey(a);
+    const kb = _timeKey(b);
+    if (ka !== kb) return ka - kb;
+    const oa = _orderKey(a);
+    const ob = _orderKey(b);
+    if (oa !== ob) return oa - ob;
+    return String(a.name || '').localeCompare(String(b.name || ''));
   });
 
   // OWNER RULE (Nov 25 2026): the new "#" column must reflect the ACTUAL new stop

@@ -794,7 +794,7 @@ export async function optimizeRouteClientSide({
   // not Intl America/Denver (which is an hour behind after the Nov 1 fall-back
   // Alberta did not take). An hour behind promotes imminent windows wrongly.
   let currentMinutes = edmontonNowMinutes();
-  const currentLocalTime = edmontonNowHHmm();
+  let currentLocalTime = edmontonNowHHmm();
 
   // CRITICAL: Filter to only this driver's deliveries for this date.
   // allDeliveries may contain other drivers' stops (admin/dispatcher view), which would
@@ -803,6 +803,38 @@ export async function optimizeRouteClientSide({
     d && String(d.driver_id) === String(driverId) && d.delivery_date === deliveryDate
   );
   console.log(`[clientRouteEngine] ${source} — allDeliveries=${allDeliveries.length}, after driver/date filter=${driverDeliveries.length} (driverId=${driverId}, date=${deliveryDate})`);
+
+  // ── FUTURE-ROUTE TIME ANCHOR ────────────────────────────────────────────────
+  // OWNER REPORT (Dec 3 2026): "I just did a manual route optimization for my route
+  // for tomorrow and it totally disregarded the fact it is a future route and
+  // optimized it using the current time and my location." The manual optimize FAB
+  // deliberately runs the FULL HERE optimizer on a future date (owner rule Nov 30
+  // 2026), so the departure anchor decides every ETA, every window decision and the
+  // start-floor rescue. Anchoring a tomorrow route at tonight's wall clock planned
+  // the whole day from 22:00: windows read as long past, ETAs landed in the night,
+  // and stops were pulled around to fill a schedule nobody drives.
+  // A route dated AFTER today now plans from its OWN first scheduled start — the
+  // earliest recorded delivery_time_start / time_window_start on that route
+  // (pickups included; blank starts are floored in memory below). Only when the
+  // route carries no start at all does it fall back to the 9:00 route start, never
+  // to the clock. Today's route keeps the live wall clock exactly as before.
+  const _routeTodayKey = getEdmontonTodayDateString();
+  if (String(deliveryDate || '') > String(_routeTodayKey || '')) {
+    const _recordedStarts = [];
+    for (const d of driverDeliveries) {
+      const raw = String(d?.delivery_time_start || d?.time_window_start || '').trim();
+      if (!raw) continue;
+      const m = parseTimeToMinutes(raw);
+      // A 00:00 start is a placeholder, not a 12am delivery — ignore it while any
+      // real start exists so it cannot drag the whole plan to midnight.
+      if (Number.isFinite(m) && m > 0) _recordedStarts.push(m);
+    }
+    const _plannedStart = _recordedStarts.length ? Math.min(..._recordedStarts) : 9 * 60;
+    const _clockNow = edmontonNowHHmm();
+    currentMinutes = _plannedStart;
+    currentLocalTime = formatMinutesToTime(_plannedStart);
+    console.warn(`[clientRouteEngine] ${source} — FUTURE ROUTE ANCHOR: ${deliveryDate} plans from its own first start ${currentLocalTime} (${_recordedStarts.length} recorded start(s); clock reads ${_clockNow}), origin=${_driverAppUser?.home_latitude != null ? 'home' : 'stop'} — no live GPS, no wall clock`);
+  }
 
   // Separate deliveries by status
   const completedDeliveries = driverDeliveries.filter(d => FINISHED_STATUSES.includes(d.status));
