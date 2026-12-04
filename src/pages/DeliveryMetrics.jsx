@@ -62,25 +62,30 @@ const MetricCard = ({ title, value, subtitle, icon: Icon, trend, previousValue, 
     }
   }
 
+  // MOBILE CLEANUP (owner request Dec 4 2026): two cards per row on a phone left
+  // ~150px each, so a title like "Avg Time Between Stops" and the trend line
+  // each wrapped onto extra rows. Everything scales down at the phone size,
+  // wraps at word boundaries, and the trend reads "vs prev" instead of
+  // "vs previous period" so it stays on one line.
   return (
-    <Card className="bg-surface border-surface">
-      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-        <CardTitle className="text-sm font-medium text-body-2">{title}</CardTitle>
-        <div className={`p-2 rounded-full ${colorClasses[color]}`}>
-          <Icon className="h-4 w-4" />
+    <Card className="min-w-0 bg-surface border-surface">
+      <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0 p-3 pb-1 sm:p-4 sm:pb-2">
+        <CardTitle className="min-w-0 text-xs font-medium leading-snug text-body-2 sm:text-sm">{title}</CardTitle>
+        <div className={`shrink-0 rounded-full p-1.5 sm:p-2 ${colorClasses[color]}`}>
+          <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
         </div>
       </CardHeader>
-      <CardContent>
-        <div className="text-2xl font-bold text-body">{value}</div>
-        {subtitle && <p className="text-xs mt-1 text-soft">{subtitle}</p>}
+      <CardContent className="min-w-0 p-3 pt-0 sm:p-4 sm:pt-0">
+        <div className="truncate text-xl font-bold text-body sm:text-2xl">{value}</div>
+        {subtitle && <p className="mt-0.5 text-[11px] leading-snug text-soft sm:mt-1 sm:text-xs">{subtitle}</p>}
         {percentChange !== null &&
-        <div className={`flex items-center mt-2 text-xs ${isPositive ? 'text-green-600' : 'text-red-600'}`}>
-            {isPositive ? <TrendingUp className="h-3 w-3 mr-1" /> : <TrendingDown className="h-3 w-3 mr-1" />}
-            {Math.abs(percentChange)}% vs previous period
+        <div className={`mt-1.5 flex items-center whitespace-nowrap text-[11px] sm:mt-2 sm:text-xs ${isPositive ? 'text-green-600' : 'text-red-600'}`}>
+            {isPositive ? <TrendingUp className="mr-1 h-3 w-3 shrink-0" /> : <TrendingDown className="mr-1 h-3 w-3 shrink-0" />}
+            {Math.abs(percentChange)}%<span className="ml-1 hidden sm:inline">vs previous period</span><span className="ml-1 sm:hidden">vs prev</span>
           </div>
         }
         {previousValue !== null && previousValue !== undefined && percentChange === null &&
-        <p className="text-xs mt-1" style={{ color: 'var(--text-slate-400)' }}>Previous: {previousValue}</p>
+        <p className="mt-1 truncate text-[11px] sm:text-xs" style={{ color: 'var(--text-slate-400)' }}>Previous: {previousValue}</p>
         }
       </CardContent>
     </Card>);
@@ -947,16 +952,16 @@ export default function DeliveryMetrics() {
   }
 
   return (
-    <div className="h-full min-h-0 overflow-y-auto p-6" style={{ background: 'var(--bg-slate-50)' }}>
-      <div className="max-w-7xl mx-auto space-y-6 pb-6">
+    <div className="h-full min-h-0 overflow-y-auto p-3 sm:p-6" style={{ background: 'var(--bg-slate-50)' }}>
+      <div className="mx-auto max-w-7xl space-y-4 pb-6 sm:space-y-6">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div className="flex flex-col gap-1">
             <div className="flex items-center gap-3">
-              <h1 className="text-3xl font-bold text-body">Route Metrics</h1>
+              <h1 className="text-2xl font-bold text-body sm:text-3xl">Route Metrics</h1>
               <SmartRefreshIndicator inline={true} />
             </div>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <p className="text-label">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <p className="text-xs text-label sm:text-sm">
                 {(() => {
                   const startYear = startDate.getFullYear();
                   const endYear = endDate.getFullYear();
@@ -968,16 +973,20 @@ export default function DeliveryMetrics() {
                 })()}
               </p>
               {showComparison && prevStartDate && prevEndDate &&
-                <span className="text-xs text-soft">
+                <span className="text-[11px] text-soft sm:text-xs">
                   (vs {format(prevStartDate, 'MMM d')} - {format(prevEndDate, 'MMM d')})
                 </span>
               }
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-3">
+          {/* FILTER ROW (owner request Dec 4 2026): fixed w-24/w-40/w-48/w-48
+              triggers plus the button wrapped into three ragged rows and pushed
+              past the right edge on a phone. Two even columns fill the width,
+              and the Refresh button takes its own full-width row. */}
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:gap-3">
             <Select value={selectedYear.toString()} onValueChange={(val) => setSelectedYear(parseInt(val))}>
-              <SelectTrigger className="w-24">
+              <SelectTrigger className="w-full sm:w-24">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -988,7 +997,7 @@ export default function DeliveryMetrics() {
             </Select>
 
             <Select value={dateRange} onValueChange={setDateRange}>
-              <SelectTrigger className="w-40">
+              <SelectTrigger className="w-full sm:w-40">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -1016,7 +1025,7 @@ export default function DeliveryMetrics() {
               if (visibleStores.length <= 1 && !isAdmin) return null;
               return (
                 <Select value={selectedStore} onValueChange={setSelectedStore}>
-                  <SelectTrigger className="w-48">
+                  <SelectTrigger className="w-full sm:w-48">
                     <SelectValue placeholder="All Stores" />
                   </SelectTrigger>
                   <SelectContent>
@@ -1030,7 +1039,7 @@ export default function DeliveryMetrics() {
             })()}
 
             <Select value={selectedDriver} onValueChange={setSelectedDriver}>
-              <SelectTrigger className="w-48">
+              <SelectTrigger className="w-full sm:w-48">
                 <SelectValue placeholder="All Drivers" />
               </SelectTrigger>
               <SelectContent>
@@ -1047,14 +1056,14 @@ export default function DeliveryMetrics() {
               </SelectContent>
             </Select>
 
-            <Button onClick={() => loadData()} variant="outline" style={{ borderColor: 'var(--border-slate-300)' }} className="text-body bg-surface">
+            <Button onClick={() => loadData()} variant="outline" style={{ borderColor: 'var(--border-slate-300)' }} className="col-span-2 w-full text-body bg-surface sm:col-span-1 sm:w-auto">
               Refresh Data
             </Button>
           </div>
         </div>
 
         {/* Key Metrics */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           <MetricCard
             title="Total Deliveries"
             value={metrics.totalDeliveries}
@@ -1091,24 +1100,27 @@ export default function DeliveryMetrics() {
 
         {/* Charts */}
         <Tabs defaultValue="daily" className="space-y-4">
-          <TabsList style={{ background: 'var(--bg-slate-100)' }}>
-            <TabsTrigger value="daily">Daily Trends</TabsTrigger>
-            <TabsTrigger value="drivers">By Driver</TabsTrigger>
-            <TabsTrigger value="status">Status Breakdown</TabsTrigger>
+          {/* Three long tab labels overflowed a phone width; even thirds with
+              smaller type keep them on one row. */}
+          <TabsList className="grid w-full grid-cols-3 sm:inline-flex sm:w-auto" style={{ background: 'var(--bg-slate-100)' }}>
+            <TabsTrigger value="daily" className="px-1 text-[11px] sm:px-3 sm:text-sm">Daily Trends</TabsTrigger>
+            <TabsTrigger value="drivers" className="px-1 text-[11px] sm:px-3 sm:text-sm">By Driver</TabsTrigger>
+            <TabsTrigger value="status" className="px-1 text-[11px] sm:px-3 sm:text-sm">Status Breakdown</TabsTrigger>
           </TabsList>
 
           <TabsContent value="daily" className="space-y-4">
             {dateRange === 'today' && (
               <Card className="bg-surface border-surface">
                 <CardHeader>
-                  <CardTitle className="text-body">Deliveries by Hour of Day</CardTitle>
+                  <CardTitle className="text-sm leading-snug text-body sm:text-base">Deliveries by Hour of Day</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <ResponsiveContainer width="100%" height={300}>
+                  <div className="h-[230px] w-full sm:h-[300px]">
+                <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={metrics.hourlyData}>
                       <CartesianGrid strokeDasharray="3 3" />
-                      <XAxis dataKey="hour" />
-                      <YAxis allowDecimals={false} />
+                      <XAxis dataKey="hour" tick={{ fontSize: 10 }} interval="preserveStartEnd" minTickGap={12} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 10 }} width={30} />
                       <Tooltip />
                       <Legend />
                       <Bar dataKey="completed" fill="#10b981" name="Completed" stackId="a" />
@@ -1116,22 +1128,24 @@ export default function DeliveryMetrics() {
                       <Bar dataKey="failed" fill="#ef4444" name="Failed" stackId="a" />
                     </BarChart>
                   </ResponsiveContainer>
+                </div>
                 </CardContent>
               </Card>
             )}
             <Card className="bg-surface border-surface">
               <CardHeader>
-                <CardTitle className="text-body">
+                <CardTitle className="text-sm leading-snug text-body sm:text-base">
                   {dateRange === 'year' ? 'Monthly Delivery Performance' : 'Daily Delivery Performance'}
                   {isWeeklyRangeForChart && showComparison ? " (Current vs. Previous Week)" : ""}
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <ResponsiveContainer width="100%" height={300}>
+                <div className="h-[230px] w-full sm:h-[300px]">
+                <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={metrics.dailyData}>
                     <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey={isWeeklyRangeForChart ? "day" : "date"} />
-                    <YAxis />
+                    <XAxis dataKey={isWeeklyRangeForChart ? "day" : "date"} tick={{ fontSize: 10 }} interval="preserveStartEnd" minTickGap={12} />
+                    <YAxis tick={{ fontSize: 10 }} width={30} />
                     <Tooltip 
                       formatter={(value, name, props) => {
                         // Don't modify the displayed value, just show it as-is
@@ -1189,6 +1203,7 @@ export default function DeliveryMetrics() {
                     }
                   </LineChart>
                 </ResponsiveContainer>
+                </div>
               </CardContent>
             </Card>
 
@@ -1196,7 +1211,7 @@ export default function DeliveryMetrics() {
             {showComparison && !isWeeklyRangeForChart && metrics.prevDailyData.length > 0 &&
             <Card className="bg-surface border-surface">
                 <CardHeader>
-                  <CardTitle className="text-body">
+                  <CardTitle className="text-sm leading-snug text-body sm:text-base">
                     Daily Delivery Performance - Previous Period
                     {prevStartDate && prevEndDate && (
                       <span className="text-sm font-normal ml-2 text-soft">
@@ -1206,11 +1221,12 @@ export default function DeliveryMetrics() {
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <ResponsiveContainer width="100%" height={300}>
+                  <div className="h-[230px] w-full sm:h-[300px]">
+                <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={metrics.prevDailyData}>
                       <CartesianGrid strokeDasharray="3 3" />
-                      <XAxis dataKey="date" />
-                      <YAxis />
+                      <XAxis dataKey="date" tick={{ fontSize: 10 }} interval="preserveStartEnd" minTickGap={12} />
+                      <YAxis tick={{ fontSize: 10 }} width={30} />
                       <Tooltip />
                       <Legend />
                       <Line type="monotone" dataKey="completed" stroke="#10b981" name="Completed" strokeWidth={2} strokeDasharray="5 5" />
@@ -1219,6 +1235,7 @@ export default function DeliveryMetrics() {
                       <Line type="monotone" dataKey="total" stroke="#3b82f6" name="Total" strokeWidth={2} strokeDasharray="5 5" />
                     </LineChart>
                   </ResponsiveContainer>
+                </div>
                 </CardContent>
               </Card>
             }
@@ -1227,14 +1244,15 @@ export default function DeliveryMetrics() {
           <TabsContent value="drivers" className="space-y-4">
             <Card className="bg-surface border-surface">
               <CardHeader>
-                <CardTitle className="text-body">Performance by Driver</CardTitle>
+                <CardTitle className="text-sm leading-snug text-body sm:text-base">Performance by Driver</CardTitle>
               </CardHeader>
               <CardContent>
-                <ResponsiveContainer width="100%" height={300}>
+                <div className="h-[230px] w-full sm:h-[300px]">
+                <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={metrics.driverData}>
                     <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="name" />
-                    <YAxis />
+                    <XAxis dataKey="name" tick={{ fontSize: 10 }} interval="preserveStartEnd" angle={-30} textAnchor="end" height={48} />
+                    <YAxis tick={{ fontSize: 10 }} width={30} />
                     <Tooltip />
                     <Legend />
                     <Bar dataKey="completed" fill="#10b981" name="Completed" />
@@ -1249,6 +1267,7 @@ export default function DeliveryMetrics() {
                     }
                   </BarChart>
                 </ResponsiveContainer>
+                </div>
               </CardContent>
             </Card>
           </TabsContent>
@@ -1256,10 +1275,11 @@ export default function DeliveryMetrics() {
           <TabsContent value="status" className="space-y-4">
             <Card className="bg-surface border-surface">
               <CardHeader>
-                <CardTitle className="text-body">Delivery Status Distribution</CardTitle>
+                <CardTitle className="text-sm leading-snug text-body sm:text-base">Delivery Status Distribution</CardTitle>
               </CardHeader>
               <CardContent className="flex justify-center">
-                <ResponsiveContainer width="100%" height={300}>
+                <div className="h-[230px] w-full sm:h-[300px]">
+                <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
                       data={(() => {
@@ -1280,7 +1300,7 @@ export default function DeliveryMetrics() {
                       cy="50%"
                       labelLine={false}
                       label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(0)}%`}
-                      outerRadius={80}
+                      outerRadius="65%"
                       fill="#8884d8"
                       dataKey="value">
 
@@ -1299,51 +1319,55 @@ export default function DeliveryMetrics() {
                     <Legend />
                   </PieChart>
                 </ResponsiveContainer>
+                </div>
               </CardContent>
             </Card>
           </TabsContent>
         </Tabs>
 
-        {/* Additional Stats */}
-        <div className="grid grid-cols-3 gap-4">
-          <Card className="bg-surface border-surface">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-body-2">Total Distance</CardTitle>
-              <MapPin className="h-4 w-4 text-soft" />
+        {/* Additional Stats — MOBILE (owner request Dec 4 2026): three cards across
+            a phone gave each ~105px, so titles, captions and the "Previous:" line
+            each wrapped into extra rows. Two up, with the third spanning the full
+            width, keeps every line intact. */}
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+          <Card className="min-w-0 bg-surface border-surface">
+            <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0 p-3 pb-1 sm:p-4 sm:pb-2">
+              <CardTitle className="min-w-0 text-xs font-medium leading-snug text-body-2 sm:text-sm">Total Distance</CardTitle>
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-soft sm:h-4 sm:w-4" />
             </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold text-body">{metrics.totalDistance} km</div>
-              <p className="text-xs mt-1 text-soft">Across all routes</p>
+            <CardContent className="min-w-0 p-3 pt-0 sm:p-4 sm:pt-0">
+              <div className="truncate text-xl font-bold text-body sm:text-2xl">{metrics.totalDistance} km</div>
+              <p className="mt-0.5 text-[11px] leading-snug text-soft sm:mt-1 sm:text-xs">Across all routes</p>
               {showComparison &&
-              <p className="text-xs mt-1" style={{ color: 'var(--text-slate-400)' }}>Previous: {metrics.prevTotalDistance} km</p>
+              <p className="mt-0.5 truncate text-[11px] sm:mt-1 sm:text-xs" style={{ color: 'var(--text-slate-400)' }}>Previous: {metrics.prevTotalDistance} km</p>
               }
             </CardContent>
           </Card>
 
-          <Card className="bg-surface border-surface">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-body-2">Failed Returned</CardTitle>
-              <XCircle className="h-4 w-4 text-red-500" />
+          <Card className="min-w-0 bg-surface border-surface">
+            <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0 p-3 pb-1 sm:p-4 sm:pb-2">
+              <CardTitle className="min-w-0 text-xs font-medium leading-snug text-body-2 sm:text-sm">Failed Returned</CardTitle>
+              <XCircle className="h-3.5 w-3.5 shrink-0 text-red-500 sm:h-4 sm:w-4" />
             </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold text-body">{metrics.failedDeliveries}/{metrics.returnedDeliveries}</div>
-              <p className="text-xs mt-1 text-soft">Total failed and returned</p>
+            <CardContent className="min-w-0 p-3 pt-0 sm:p-4 sm:pt-0">
+              <div className="truncate text-xl font-bold text-body sm:text-2xl">{metrics.failedDeliveries}/{metrics.returnedDeliveries}</div>
+              <p className="mt-0.5 text-[11px] leading-snug text-soft sm:mt-1 sm:text-xs">Total failed and returned</p>
               {showComparison &&
-              <p className="text-xs mt-1" style={{ color: 'var(--text-slate-400)' }}>Previous: {metrics.prevFailedDeliveries}/{metrics.prevReturnedDeliveries}</p>
+              <p className="mt-0.5 truncate text-[11px] sm:mt-1 sm:text-xs" style={{ color: 'var(--text-slate-400)' }}>Previous: {metrics.prevFailedDeliveries}/{metrics.prevReturnedDeliveries}</p>
               }
             </CardContent>
           </Card>
 
-          <Card className="bg-surface border-surface">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-body-2">Avg Distance</CardTitle>
-              <Truck className="h-4 w-4 text-blue-500" />
+          <Card className="col-span-2 min-w-0 bg-surface border-surface lg:col-span-1">
+            <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0 p-3 pb-1 sm:p-4 sm:pb-2">
+              <CardTitle className="min-w-0 text-xs font-medium leading-snug text-body-2 sm:text-sm">Avg Distance</CardTitle>
+              <Truck className="h-3.5 w-3.5 shrink-0 text-blue-500 sm:h-4 sm:w-4" />
             </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold text-body">{metrics.avgDistance} km</div>
-              <p className="text-xs mt-1 text-soft">Between deliveries</p>
+            <CardContent className="min-w-0 p-3 pt-0 sm:p-4 sm:pt-0">
+              <div className="truncate text-xl font-bold text-body sm:text-2xl">{metrics.avgDistance} km</div>
+              <p className="mt-0.5 text-[11px] leading-snug text-soft sm:mt-1 sm:text-xs">Between deliveries</p>
               {showComparison &&
-              <p className="text-xs mt-1" style={{ color: 'var(--text-slate-400)' }}>Previous: {metrics.prevAvgDistance} km</p>
+              <p className="mt-0.5 truncate text-[11px] sm:mt-1 sm:text-xs" style={{ color: 'var(--text-slate-400)' }}>Previous: {metrics.prevAvgDistance} km</p>
               }
             </CardContent>
           </Card>
