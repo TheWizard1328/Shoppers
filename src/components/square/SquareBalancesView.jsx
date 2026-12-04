@@ -229,22 +229,31 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
       <div className="space-y-0.5">
           <div className="flex items-center justify-between gap-2 font-medium text-[13px]">
             <span className="shrink-0" style={{ color: '#0284c7' }}>Pending Swipes</span>
-            <span className="text-slate-400 tabular-nums shrink-0">{swipeRows.length} · {fmtMoney(pendingSwipes.total)}</span>
+            <span className="text-slate-400 tabular-nums shrink-0">{pendingSwipes.count ?? swipeRows.length} · {fmtMoney(pendingSwipes.total)}</span>
           </div>
           {swipeRows.map((r) =>
         <div key={r.key} className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 my-1">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0 flex-1">
+                  {r.matched ?
+                  <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="shrink-0 text-[9px] font-bold leading-none px-1.5 py-0.5 rounded-full text-white" style={{ backgroundColor: r.storeColor || '#64748b' }}>{r.storeName || 'Store ?'}</span>
+                      <span className="text-[13px] font-medium text-slate-800 dark:text-slate-100 truncate">{r.note || 'Matched'}</span>
+                    </div> :
                   <div className="text-[13px] font-medium text-slate-800 dark:text-slate-100 truncate">
                     {r.storeName || 'Store ?'}
-                  </div>
+                  </div>}
                   <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    {r.dateLabel}{r.note ? ` · ${r.note}` : ''}
+                    {r.dateLabel}{!r.matched && r.note ? ` · ${r.note}` : ''}
                   </div>
                 </div>
                 <div className="shrink-0 flex flex-col items-end gap-1">
                   <div className="text-[13px] font-bold tabular-nums text-slate-900 dark:text-slate-50">{fmtMoney(r.amount)}</div>
-                  {r.manualId && onDismissSwipe ?
+                  {r.matched ?
+              <span className="rounded-full bg-emerald-100 dark:bg-emerald-900/30 border border-emerald-300 dark:border-emerald-700 px-2 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 w-[96px] text-center">
+                      Matched
+                    </span> :
+              r.manualId && onDismissSwipe ?
               <span
                 onClick={(e) => {e.stopPropagation();onDismissSwipe(r.manualId);}}
                 title="Remove this logged swipe"
@@ -2348,11 +2357,18 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // A cancelled/returned COD never deducts, so it can never retire a swipe.
         if (st === 'cancelled' || st === 'returned') continue;
         const createdMs = new Date(d?.created_date || d?.updated_date || 0).getTime();
+        // The delivery's own identity travels with the match: the owner wants a
+        // matched swipe's note to read the patient name and its badge the store
+        // (owner request Dec 4 2026).
+        const sInfo = storeById.get(String(d?.store_id || ''));
         if (!swipeMatch[loc]) swipeMatch[loc] = [];
         swipeMatch[loc].push({
           delivery_id: String(d.id),
           cents,
-          createdMs: Number.isFinite(createdMs) ? createdMs : 0
+          createdMs: Number.isFinite(createdMs) ? createdMs : 0,
+          patientName: resolvePatientName(d?.patient_id)?.full_name || null,
+          storeAbbrev: sInfo?.abbreviation || null,
+          storeId: String(d?.store_id || '') || null
         });
       }
       setCodSwipeMatchByLoc(swipeMatch);
@@ -3301,6 +3317,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // usable timestamps the log stays open (owner rule: it must be visible).
         && swipeMs != null && collectedMs(r) != null && collectedMs(r) > swipeMs);
       let matchId = hit?.delivery_id ? String(hit.delivery_id) : null;
+      let matchMeta = hit ? { patientName: hit.patientName, storeAbbrev: hit.storeAbbrev } : null;
       // OWNER REQUEST (Dec 4 2026): an EXACT COD delivery arriving on that card
       // retires the logged swipe, even when nothing has been collected yet. The
       // delivery must be at least as new as the log (1 h of slack for clock
@@ -3314,11 +3331,23 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           && !claimedDeliveryIds.has(String(r.delivery_id))
           && r.cents === cents
           && r.createdMs >= floor);
-        if (m) matchId = String(m.delivery_id);
+        if (m) {
+          matchId = String(m.delivery_id);
+          matchMeta = m;
+        }
       }
       if (matchId) {
         claimedDeliveryIds.add(matchId);
-        manualSwipes.close(swipe.id, 'matched', matchId);
+        // The swipe stops being "missing": it now names the delivery that
+        // answered it, so the row reads patient + store badge for the rest of
+        // the business day (owner request Dec 4 2026).
+        const patch = {};
+        const patientName = String(matchMeta?.patientName || '').trim();
+        const storeAbbrev = String(matchMeta?.storeAbbrev || '').trim();
+        if (patientName) patch.note = patientName;
+        if (storeAbbrev) patch.store_name = storeAbbrev;
+        if (matchMeta?.storeId) patch.store_id = matchMeta.storeId;
+        manualSwipes.close(swipe.id, 'matched', matchId, patch);
       }
     }
   }, [ownerCanEdit, manualSwipes.rows, manualSwipes.close, codCollectedTodayByLoc, codSwipeMatchByLoc]);
@@ -4548,8 +4577,37 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                           dateLabel: fmtDay(r.created_at),
                           note: r.item_name || ''
                         }));
-                        const rows = [...man, ...sqr];
-                        return { rows, total: rows.reduce((a, r) => a + r.amount, 0) };
+                        // MATCHED TODAY (owner request Dec 4 2026): a logged swipe
+                        // that a delivery answered stays visible until the business
+                        // day rolls at 05:00 Edmonton, marked Matched, showing the
+                        // delivery's patient name and store badge instead of the
+                        // note the store typed. It is NOT pending money any more, so
+                        // it never joins the count or the total.
+                        const badgeById = new Map();
+                        for (const r of [...(codCollectedTodayByLoc[loc.location_id] || []), ...uncollectedTodayRows, ...pastUncollectedRows, ...awaitingPickupRows]) {
+                          if (r?.delivery_id) badgeById.set(String(r.delivery_id), r);
+                        }
+                        const matched = (manualSwipes.matchedRows || []).
+                        filter((r) => String(r.location_id || '') === String(loc.location_id)).
+                        map((r) => {
+                          const meta = badgeById.get(String(r.cleared_delivery_id || '')) || {};
+                          return {
+                            key: `mm-${r.id}`,
+                            manualId: null,
+                            matched: true,
+                            amount: Number(r.amount_cents || 0) / 100,
+                            storeName: r.store_name || meta.storeAbbrev || 'Logged swipe',
+                            storeColor: meta.storeColor || null,
+                            dateLabel: r.swipe_date ? `${r.swipe_date.slice(5, 7)}/${r.swipe_date.slice(8, 10)}` : fmtDay(r.swiped_at),
+                            note: r.note || meta.patientName || ''
+                          };
+                        });
+                        const rows = [...man, ...sqr, ...matched];
+                        return {
+                          rows,
+                          count: man.length + sqr.length,
+                          total: [...man, ...sqr].reduce((a, r) => a + r.amount, 0)
+                        };
                       })()}
                       onDismissSwipe={ownerCanEdit ? (id) => manualSwipes.close(id, 'dismissed') : null}
                       loading={isLoading || localOutstanding === null || catalogUncollectedByLoc === undefined}
