@@ -252,13 +252,22 @@ const mergeById = (local, serverRows) => {
 };
 
 export const ensureMetricsDeliverySpan = async (spanStart, spanEnd, options = {}) => {
-  const { forceRefresh = false } = options;
+  const { forceRefresh = false, onLocal = null } = options;
 
   let local = [];
   try {
     local = (await offlineDB.getDeliveriesByDateRange(spanStart, spanEnd)) || [];
   } catch {
     local = [];
+  }
+
+  // IDB FIRST (owner report Dec 3 2026): hand the cached rows straight back so
+  // the page can paint before any network work. The caller renders these, then
+  // receives the merged set when the (gated) resync finishes.
+  if (typeof onLocal === 'function') {
+    try {
+      onLocal(local);
+    } catch {}
   }
 
   const todayKey = format(new Date(), 'yyyy-MM-dd');

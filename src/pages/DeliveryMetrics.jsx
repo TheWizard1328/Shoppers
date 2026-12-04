@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { base44 } from "@/api/base44Client";
 import { getData, ensureMetricsDeliverySpan } from '../components/utils/dataManager';
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -194,6 +194,13 @@ export default function DeliveryMetrics() {
   const [currentUser, setCurrentUser] = useState(null);
   const [currentAppUser, setCurrentAppUser] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
+  // Non-blocking "resyncing" flag. The blocking spinner is only for the very
+  // first paint; every later load (range change, realtime refresh, resync)
+  // updates in place so the screen never clears.
+  const [isSyncing, setIsSyncing] = useState(false);
+  // On-duty segments for the productivity metric (loaded in the background).
+  const [activityRows, setActivityRows] = useState([]);
+  const activityCacheRef = useRef(new Map());
   
   const availableYears = useMemo(() => {
     const currentYear = new Date().getFullYear();
@@ -242,11 +249,42 @@ export default function DeliveryMetrics() {
     };
   }, [currentUser]);
 
+  // PRODUCTIVITY (#4, owner-approved Dec 3 2026): stops per on-duty hour.
+  // On-duty time comes from DriverDailyActivity segments, so it is shift math
+  // and works for every device whether or not the phone had GPS. Loaded AFTER
+  // the page paints, never awaited by loadData, and cached per span for the
+  // session so flipping between views cannot re-query it.
+  const loadActivityForSpan = async (spanStart, spanEnd) => {
+    const key = `${spanStart}:${spanEnd}`;
+    const cache = activityCacheRef.current;
+    if (cache.has(key)) {
+      setActivityRows(cache.get(key));
+      return;
+    }
+    try {
+      const rows = await getData('DriverDailyActivity', '-activity_date', {
+        activity_date: { $gte: spanStart, $lte: spanEnd }
+      });
+      const safeRows = Array.isArray(rows) ? rows : [];
+      cache.set(key, safeRows);
+      setActivityRows(safeRows);
+    } catch {
+      setActivityRows([]);
+    }
+  };
+
   const loadData = async (forceYear = null, options = {}) => {
     if (!currentUser) return;
     const forceRefresh = options?.forceRefresh === true;
+    const hasDataAlready = deliveries.length > 0;
 
-    setIsLoading(true);
+    // IDB-FIRST, NO BLANKING (owner report Dec 3 2026): switching view types
+    // used to raise the blocking spinner, so the whole page cleared and
+    // re-rendered while the server was asked for the new span. Now the first
+    // paint only spins when there is nothing to show, the cached rows for the
+    // span are painted as soon as they are read, and the resync lands on top.
+    if (!hasDataAlready) setIsLoading(true);
+    setIsSyncing(true);
     try {
       const yearToFetch = (typeof forceYear === 'number' && !isNaN(forceYear)) ? forceYear : selectedYear;
       console.log('🔄 [DeliveryMetrics] Fetching metrics span for:', dateRange, yearToFetch);
@@ -273,14 +311,25 @@ export default function DeliveryMetrics() {
         }
       }
 
-      const deliveriesData = await ensureMetricsDeliverySpan(spanStart, spanEnd, { forceRefresh });
+      // Phase 1 (instant): whatever the device already holds for this span.
+      // Phase 2 (gated): ensureMetricsDeliverySpan only touches the server when
+      // a day in the span is missing or its marker is stale, then merges.
+      const deliveriesData = await ensureMetricsDeliverySpan(spanStart, spanEnd, {
+        forceRefresh,
+        onLocal: (localRows) => {
+          if (Array.isArray(localRows) && localRows.length > 0) {
+            setDeliveries(localRows);
+            setIsLoading(false);
+          }
+        }
+      });
 
       console.log(`✅ [DeliveryMetrics] Loaded ${deliveriesData.length} deliveries for span ${spanStart}..${spanEnd}`);
 
-      // Use getData for other entities - also uses caching
+      // Only re-read what we do not already hold; these are cache-first anyway.
       const [patientsData, storesData, appUsersData] = await Promise.all([
-        getData('Patient'),
-        getData('Store'),
+        patients.length > 0 ? patients : getData('Patient'),
+        stores.length > 0 ? stores : getData('Store'),
         getData('AppUser')
       ]);
 
@@ -400,13 +449,32 @@ export default function DeliveryMetrics() {
       console.log('👥 [DeliveryMetrics] Drivers with valid IDs:', driversWithIds.length);
       
       setDrivers(sortUsers(driversWithIds));
-      setDeliveries(deliveriesData || []);
+      const nextRows = deliveriesData || [];
+      setDeliveries((prev) => {
+        // Same rows back from the resync: keep the existing array so the memo
+        // does not recompute and the charts do not re-render for nothing.
+        if (prev.length === nextRows.length) {
+          let identical = true;
+          for (let i = 0; i < prev.length; i++) {
+            if (prev[i]?.id !== nextRows[i]?.id || prev[i]?.updated_date !== nextRows[i]?.updated_date) {
+              identical = false;
+              break;
+            }
+          }
+          if (identical) return prev;
+        }
+        return nextRows;
+      });
 
-      console.log(`✅ [DeliveryMetrics] Stored ${deliveriesData?.length || 0} total deliveries in state`);
+      console.log(`✅ [DeliveryMetrics] Stored ${nextRows.length} total deliveries in state`);
+
+      // Fire and forget: productivity fills in when this returns.
+      loadActivityForSpan(spanStart, spanEnd);
     } catch (error) {
       console.error("Error loading metrics data:", error);
     } finally {
       setIsLoading(false);
+      setIsSyncing(false);
     }
   };
 
@@ -892,6 +960,93 @@ export default function DeliveryMetrics() {
       if (getReturnCountFromPatientId(delivery, patients) > 0) prevDriverStats[driverFirstName].returned++;
     });
 
+    /* ── NEW DRIVER METRICS (owner-approved Dec 3 2026) ─────────────────────
+     * #2 Pickup wait: time at the pharmacy, from arriving at the pickup stop to
+     *    completing it. Both stamps are written by the app when the driver works
+     *    the stop, so PWA drivers (Erin, Mathew) count too whenever they actually
+     *    open the app to act. Samples vs completed pickups is reported so a phone
+     *    that sat idle can never masquerade as a long wait.
+     * #5 Rework rate: a stop that is a second attempt for a patient who already
+     *    had a failed or returned stop earlier in the window, per 100 stops, so a
+     *    40-stop week and a 140-stop week compare fairly.
+     * #4 Productivity: stops per on-duty hour from DriverDailyActivity segments
+     *    (computed below, outside this pass).
+     */
+    const windowStartStr = format(startDate, 'yyyy-MM-dd');
+    const windowEndStr = format(endDate, 'yyyy-MM-dd');
+    const pickupStops = deliveries.filter((d) => {
+      if (!d.delivery_date) return false;
+      const isPickup = !d.patient_id || d.after_hours_pickup === true;
+      if (!isPickup) return false;
+      if (d.delivery_date < windowStartStr || d.delivery_date > windowEndStr) return false;
+      if (selectedStore !== 'all' || dispatcherStoreIds) {
+        const activeStoreIds = selectedStore !== 'all' ? new Set([selectedStore]) : dispatcherStoreIds;
+        if (!activeStoreIds.has(d.store_id)) return false;
+      }
+      if (selectedDriver !== 'all' && d.driver_id !== selectedDriver) return false;
+      return true;
+    });
+    const completedPickups = pickupStops.filter((d) => d.status === 'completed');
+    let pickupWaitTotal = 0;
+    let pickupWaitSamples = 0;
+    completedPickups.forEach((d) => {
+      if (!d.arrival_time || !d.actual_delivery_time) return;
+      const mins = (new Date(d.actual_delivery_time) - new Date(d.arrival_time)) / 60000;
+      if (!Number.isFinite(mins) || mins < 0 || mins > 600) return;
+      pickupWaitTotal += mins;
+      pickupWaitSamples++;
+    });
+    const pickupWaitMinutes = pickupWaitSamples > 0 ? Math.round(pickupWaitTotal / pickupWaitSamples) : 0;
+    const pickupWaitCoverage = completedPickups.length > 0
+      ? Math.round((pickupWaitSamples / completedPickups.length) * 100)
+      : 0;
+
+    const stopsByPatient = new Map();
+    patientDeliveries.forEach((d) => {
+      if (!d.patient_id) return;
+      if (!stopsByPatient.has(d.patient_id)) stopsByPatient.set(d.patient_id, []);
+      stopsByPatient.get(d.patient_id).push(d);
+    });
+    let reworkCount = 0;
+    stopsByPatient.forEach((rows) => {
+      const ordered = rows.slice().sort((a, b) => {
+        const aKey = `${a.delivery_date || ''}${a.actual_delivery_time || ''}`;
+        const bKey = `${b.delivery_date || ''}${b.actual_delivery_time || ''}`;
+        return aKey.localeCompare(bKey);
+      });
+      let sawBadAttempt = false;
+      ordered.forEach((d) => {
+        if (sawBadAttempt) reworkCount++;
+        const isReturned = getReturnCountFromPatientId(d, patients) > 0;
+        if (d.status === 'failed' || isReturned) sawBadAttempt = true;
+      });
+    });
+    const reworkBase = patientDeliveries.length;
+    const reworkPer100 = reworkBase > 0 ? (reworkCount / reworkBase) * 100 : 0;
+
+    // On-duty minutes for the drivers in scope (activity rows carry no store).
+    let onDutyMinutes = 0;
+    (activityRows || []).forEach((row) => {
+      if (!row?.activity_date) return;
+      if (row.activity_date < windowStartStr || row.activity_date > windowEndStr) return;
+      if (selectedDriver !== 'all' && row.driver_id !== selectedDriver) return;
+      (row.activity_segments || []).forEach((seg) => {
+        let mins = Number(seg?.tot ?? seg?.tot_time);
+        if (!Number.isFinite(mins) && seg?.start_time) {
+          // A segment still open has tot null: count it to now (capped) so a
+          // shift in progress is not read as zero on-duty time.
+          const segStart = new Date(seg.start_time).getTime();
+          const segEnd = seg?.end_time ? new Date(seg.end_time).getTime() : Date.now();
+          if (Number.isFinite(segStart) && Number.isFinite(segEnd) && segEnd > segStart) {
+            mins = Math.min((segEnd - segStart) / 60000, 24 * 60);
+          }
+        }
+        if (Number.isFinite(mins) && mins > 0) onDutyMinutes += mins;
+      });
+    });
+    const onDutyHours = onDutyMinutes / 60;
+    const stopsPerOnDutyHour = onDutyHours >= 0.1 ? patientDeliveries.length / onDutyHours : null;
+
     const driverData = Object.values(driverStats).sort((a, b) => b.total - a.total);
     const prevDriverData = Object.values(prevDriverStats).sort((a, b) => b.total - a.total);
 
@@ -951,6 +1106,15 @@ export default function DeliveryMetrics() {
       avgTimeAtStops,
       statusCounts,
       statusRows,
+      pickupWaitMinutes,
+      pickupWaitSamples,
+      pickupWaitTotal: completedPickups.length,
+      pickupWaitCoverage,
+      reworkCount,
+      reworkBase,
+      reworkPer100,
+      onDutyHours,
+      stopsPerOnDutyHour,
       dailyData: currentPeriodDailyData, // This will be the merged weekly data OR date-based current data
       prevDailyData: previousPeriodDailyData, // This will be empty for weekly, or date-based previous data for others
       driverData: mergedDriverData,
@@ -971,7 +1135,7 @@ export default function DeliveryMetrics() {
 
     console.log('✅ [DeliveryMetrics] Final metrics:', result);
     return result;
-  }, [deliveries, patients, selectedDriver, selectedStore, storeFilteredPatientIds, dispatcherStoreIds, drivers, prevStartDate, prevEndDate, startDate, endDate, dateRange, selectedYear]);
+  }, [deliveries, patients, selectedDriver, selectedStore, storeFilteredPatientIds, dispatcherStoreIds, drivers, prevStartDate, prevEndDate, startDate, endDate, dateRange, selectedYear, activityRows]);
 
   // Determine if we should show comparison overlays
   const showComparison = ['week', 'lastWeek', 'month', 'lastMonth', 'q1', 'q2', 'q3', 'q4', 'year'].includes(dateRange);
@@ -1010,6 +1174,12 @@ export default function DeliveryMetrics() {
                   return `${format(startDate, 'MMM d')} - ${format(endDate, 'MMM d')}, ${endYear}`;
                 })()}
               </p>
+              {isSyncing &&
+                <span className="inline-flex items-center gap-1 text-[11px] text-soft sm:text-xs">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                  Updating
+                </span>
+              }
               {showComparison && prevStartDate && prevEndDate &&
                 <span className="text-[11px] text-soft sm:text-xs">
                   (vs {format(prevStartDate, 'MMM d')} - {format(prevEndDate, 'MMM d')})
@@ -1129,11 +1299,47 @@ export default function DeliveryMetrics() {
           <MetricCard
             title="Avg Time at Stops"
             value={`${metrics.avgTimeAtStops} min`}
-            subtitle="Arrival to completion"
+            subtitle="Patient time, arrival to done"
             icon={Target}
             color="orange"
             previousValue={showComparison ? `${metrics.prevAvgTimeAtStops}` : null} />
 
+        </div>
+
+        {/* NEW DRIVER METRICS (owner-approved Dec 3 2026). Each one states what
+            it is measured from, and pickup wait shows its coverage so a phone
+            that sat idle is never read as a long wait. */}
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+          <MetricCard
+            title="Pickup Wait"
+            value={`${metrics.pickupWaitMinutes} min`}
+            subtitle={
+              metrics.pickupWaitTotal > 0
+                ? `At the pharmacy · ${metrics.pickupWaitCoverage}% of ${metrics.pickupWaitTotal} pickups`
+                : 'No completed pickups in range'
+            }
+            icon={Package}
+            color="blue" />
+
+          <MetricCard
+            title="Stops / On-Duty Hour"
+            value={metrics.stopsPerOnDutyHour === null ? '—' : metrics.stopsPerOnDutyHour.toFixed(1)}
+            subtitle={
+              metrics.stopsPerOnDutyHour === null
+                ? 'On-duty time not available yet'
+                : `${metrics.onDutyHours.toFixed(1)} on-duty hours`
+            }
+            icon={Clock}
+            color="purple" />
+
+          <div className="col-span-2 min-w-0 lg:col-span-1">
+            <MetricCard
+              title="Rework Rate"
+              value={`${metrics.reworkPer100.toFixed(1)} / 100`}
+              subtitle={`${metrics.reworkCount} redeliveries of ${metrics.reworkBase} stops`}
+              icon={AlertCircle}
+              color="orange" />
+          </div>
         </div>
 
         {/* Charts */}
