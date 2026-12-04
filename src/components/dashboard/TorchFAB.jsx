@@ -157,7 +157,7 @@ export default function TorchFAB({
             position: 'absolute',
             bottom: `${bottomPx}px`,
             right: `${rightPx}px`,
-            zIndex: hideForExpandedCard ? 100 : 10080,
+            zIndex: hideForExpandedCard ? 100 : 120,
             pointerEvents: hideForExpandedCard ? 'none' : 'auto',
           }}
         >

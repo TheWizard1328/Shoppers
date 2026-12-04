@@ -409,9 +409,11 @@ export default function RouteActionButtons({
         exit={{ scale: 0, opacity: 0 }}
         transition={{ type: 'spring', stiffness: 260, damping: 20 }}
         /* OWNER RULE Dec 3 2026: the manual route optimization FAB, the torch
-           FAB and the map-cycle FAB all sit at the same level (10080) and none
-           of them hides behind a form or dialog. Was z-[100]. */
-        className="z-[10080] flex items-center gap-2"
+           FAB and the map-cycle FAB all sit at the same level (120, the north
+           compass level) so an expanded stop card — whose z lives inside
+           DashboardView's z-[700] wrapper — paints over them and takes their
+           taps. Was z-[100], then z-[10080]. */
+        className="z-[120] flex items-center gap-2"
         style={{
           position: fabPosition,
           bottom: `${optimizeFabBottom}px`,

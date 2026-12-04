@@ -37,7 +37,7 @@ export default function MapViewCycleFAB({
   // This retires the w14-w17 form-overlay lock (useFormOverlayBlocked + the 1.5s
   // DOM poll + the click guard) and the 10015 stacking that went with it. The
   // button now behaves exactly like the torch and manual-optimize FABs: always
-  // painted, at their z (10080), and tappable over a form dimmer or dialog. Only
+  // painted, at their shared z (120), and tappable over a form dimmer or dialog. Only
   // the long-standing expanded-stop-card rule still stands down: a card that
   // grows over the FAB drops it to z 100 with pointer events off, so the card is
   // never covered by the button.
@@ -315,26 +315,30 @@ export default function MapViewCycleFAB({
       animate={{ scale: hiddenForOverlay ? 0.9 : 1 }}
       exit={{ scale: 0, opacity: 0 }}
       transition={{ type: "spring", stiffness: 260, damping: 20 }}
-      className="z-[100]"
+      className="z-[120]"
       data-map-cycle-fab="true"
       /* STACKING ORDER — owner rule Dec 3 2026 (supersedes the earlier
          "below the dimmer, below the stop cards" rule):
          "Do not hide it when an overlay, dialogue or form opens. It is supposed
           to stay visible but be at the same z level as the manual route
           optimization Fab and the flashlight Fab."
-         Visible z is 10080 — the exact level the torch FAB (TorchFAB) and the
-         manual route optimization FAB (RouteActionButtons) share — so all three
-         float together, and above the Add to Route / patient form dimmers (10020
-         desktop, 60000 and 65000 on a phone). Nothing hides the button for a form
-         or dialog any more.
-         STOP CARD LADDER (owner rule Dec 3 2026, supersedes "FABs above the
-         cards"): the stop card container is one step higher at 10090, so when a
-         card expands on a narrow screen the container paints over all three FABs
-         and eats their taps instead of the buttons covering the card controls.
-         The FABs stay visible underneath and come back the moment the card
-         collapses. */
+         Visible z is 120 — the north compass level — shared with the torch FAB
+         (TorchFAB) and the manual route optimization FAB (RouteActionButtons).
+         Nothing hides the button for a form or dialog; it is painted at 120
+         always. Note the form dimmers (10020 desktop, 60000 and 65000 on a phone)
+         are above 120, so a form now dims and covers the FABs along with the map;
+         that is the price of sitting under the z-[700] stop card wrapper.
+         STOP CARD LADDER (owner rule Dec 3 2026, third pass): 10080 and 10090
+         were BOTH useless, because the stop cards' z lives inside DashboardView's
+         `absolute inset-x-0 bottom-0 z-[700]` wrapper, so the number inside that
+         wrapper (10070, then 10090) never competes with a sibling FAB at all and
+         the FABs kept painting on top of an expanded card on narrow screens.
+         The FAB now sits at z-[120] — the exact level of the north compass, which
+         is the one map control that provably stays BEHIND the cards (below the
+         700 wrapper, the map header 230 and the sidebar 250, above the map and
+         the z-[100] badges). All three FABs share it. */
       aria-hidden={hiddenForOverlay ? 'true' : undefined}
-      style={{ position: fabPosition, bottom: `${bottomPixels}px`, right: `${rightPixels}px`, zIndex: hiddenForOverlay ? 100 : 10080, pointerEvents: hiddenForOverlay ? 'none' : 'auto', opacity: hiddenForOverlay ? 0 : 1 }}>
+      style={{ position: fabPosition, bottom: `${bottomPixels}px`, right: `${rightPixels}px`, zIndex: hiddenForOverlay ? 100 : 120, pointerEvents: hiddenForOverlay ? 'none' : 'auto', opacity: hiddenForOverlay ? 0 : 1 }}>
       
       <motion.div
         animate={isFlashing ? { scale: [1, 1.2, 1], opacity: [1, 0.6, 1] } : { scale: 1, opacity: 1 }}
