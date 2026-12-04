@@ -41,6 +41,7 @@ import AdminDeliveriesTable from '../components/admin/AdminDeliveriesTable';
 import { matchesDeliveryCodFilter } from '../components/admin/deliveryCodFilter';
 import UserSettingsTable from '../components/admin/UserSettingsTable';
 import AppUserMirrorPanel from '../components/admin/AppUserMirrorPanel';
+import DriverNameNormalizer from '../components/admin/DriverNameNormalizer';
 import InkbirdRawDiagnostic from '../components/admin/InkbirdRawDiagnostic';
 import InkbirdBleLog from '../components/devices/InkbirdBleLog';
 import { useDevice } from '../components/utils/DeviceContext';
@@ -1930,6 +1931,7 @@ export default function AdminUtilities() {
           </TabsContent>
 
           <TabsContent value="user-settings" className="mt-4 flex-1 min-h-0 flex flex-col gap-4 overflow-hidden data-[state=inactive]:hidden">
+            <DriverNameNormalizer />
             <AppUserMirrorPanel />
             <UserSettingsTable
               appUsers={appUsers || []}

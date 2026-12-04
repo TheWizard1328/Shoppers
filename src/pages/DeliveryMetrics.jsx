@@ -537,7 +537,7 @@ export default function DeliveryMetrics() {
     };
     const idsWithData = new Set();
     const namesWithData = new Set();
-    for (const d of deliveries) {
+    for (const d of scopedDeliveries) {
       if (!d?.delivery_date) continue;
       if (d.delivery_date < startStr || d.delivery_date > endStr) continue;
       if (!storeOk(d)) continue;
@@ -553,7 +553,48 @@ export default function DeliveryMetrics() {
       const name = String(getDriverDisplayName(dr) || dr?.full_name || dr?.user_name || '').toLowerCase();
       return !!name && namesWithData.has(name);
     });
-  }, [drivers, deliveries, startDate, endDate, selectedStore, storeFilteredPatientIds, dispatcherStoreIds, selectedDriver]);
+  }, [drivers, scopedDeliveries, startDate, endDate, selectedStore, storeFilteredPatientIds, dispatcherStoreIds, selectedDriver]);
+
+  // ── DRIVER SELF SCOPE (owner request Dec 4 2026) ───────────────────────────
+  // A driver must see only his own numbers and graphs. Before this, a driver's
+  // page still loaded the whole span and the metrics memo ran with
+  // selectedDriver 'all', so every aggregate, chart and the By Driver tab mixed
+  // in other drivers' stops. The scope is resolved here once and applied to the
+  // source rows, not to the filter controls, so nothing can leak through a tab.
+  const driverSelfScope = useMemo(() => {
+    const isAdmin = currentUser?.role === 'admin' || currentAppUser?.app_roles?.includes('admin');
+    const isDispatcher = currentAppUser?.app_roles?.includes('dispatcher') && !isAdmin;
+    if (isAdmin || isDispatcher) return null;
+    const ids = new Set();
+    [currentAppUser?.user_id, currentAppUser?.id, currentUser?.id, currentUser?.user_id]
+      .filter(Boolean)
+      .forEach((v) => ids.add(String(v)));
+    if (ids.size === 0) return null;
+    const names = new Set();
+    const addName = (v) => {
+      const n = String(v || '').trim().toLowerCase();
+      if (n) names.add(n);
+    };
+    addName(currentAppUser?.user_name);
+    addName(currentUser?.full_name);
+    addName(currentUser?.user_name);
+    return { ids, names };
+  }, [currentUser, currentAppUser]);
+
+  const isDriverOnly = !!driverSelfScope;
+
+  // Rows the whole page is allowed to see. Admins and dispatchers get everything
+  // the span holds; a driver gets only the rows stamped with his id (or, for a
+  // legacy row with no driver_id, his name).
+  const scopedDeliveries = useMemo(() => {
+    if (!driverSelfScope) return deliveries;
+    return deliveries.filter((d) => {
+      if (!d) return false;
+      if (d.driver_id) return driverSelfScope.ids.has(String(d.driver_id));
+      const name = String(d.driver_name || '').trim().toLowerCase();
+      return !!name && driverSelfScope.names.has(name);
+    });
+  }, [deliveries, driverSelfScope]);
 
   // ── STORES FILTER LIST (owner request Dec 4 2026) ─────────────────────────
   // Same rule as the Drivers filter: offer only stores that actually have a stop
@@ -571,7 +612,7 @@ export default function DeliveryMetrics() {
       if (p?.id && p?.store_id) patientStoreById.set(String(p.id), p.store_id);
     }
     const storeIdsWithData = new Set();
-    for (const d of deliveries) {
+    for (const d of scopedDeliveries) {
       if (!d?.delivery_date) continue;
       if (d.delivery_date < startStr || d.delivery_date > endStr) continue;
       const storeId = d.store_id || (d.patient_id ? patientStoreById.get(String(d.patient_id)) : null);
@@ -582,12 +623,12 @@ export default function DeliveryMetrics() {
       if (selectedStore !== 'all' && String(st.id) === String(selectedStore)) return true;
       return storeIdsWithData.has(String(st.id));
     });
-  }, [stores, deliveries, patients, startDate, endDate, selectedStore]);
+  }, [stores, scopedDeliveries, patients, startDate, endDate, selectedStore]);
 
   const metrics = useMemo(() => {
     // CRITICAL: Filter to only include deliveries (has patient_id) OR after_hours_pickup
     // Excludes regular pickups from all stats
-    let relevantDeliveries = deliveries.filter((d) => {
+    let relevantDeliveries = scopedDeliveries.filter((d) => {
       if (!d.delivery_date) return false;
       if (!d.patient_id && !d.after_hours_pickup) return false;
 
@@ -625,7 +666,7 @@ export default function DeliveryMetrics() {
     }
 
     if (prevStartDate && prevEndDate) {
-      prevRelevantDeliveries = deliveries.filter((d) => {
+      prevRelevantDeliveries = scopedDeliveries.filter((d) => {
         if (!d.delivery_date) return false;
         if (!d.patient_id && !d.after_hours_pickup) return false;
 
@@ -1057,7 +1098,7 @@ export default function DeliveryMetrics() {
      */
     const windowStartStr = format(startDate, 'yyyy-MM-dd');
     const windowEndStr = format(endDate, 'yyyy-MM-dd');
-    const pickupStops = deliveries.filter((d) => {
+    const pickupStops = scopedDeliveries.filter((d) => {
       if (!d.delivery_date) return false;
       const isPickup = !d.patient_id || d.after_hours_pickup === true;
       if (!isPickup) return false;
@@ -1112,6 +1153,9 @@ export default function DeliveryMetrics() {
     (activityRows || []).forEach((row) => {
       if (!row?.activity_date) return;
       if (row.activity_date < windowStartStr || row.activity_date > windowEndStr) return;
+      // A driver's productivity must divide HIS stops by HIS on-duty time, so the
+      // self scope applies here too, before the selectedDriver filter.
+      if (driverSelfScope && !driverSelfScope.ids.has(String(row.driver_id))) return;
       if (selectedDriver !== 'all' && row.driver_id !== selectedDriver) return;
       (row.activity_segments || []).forEach((seg) => {
         let mins = Number(seg?.tot ?? seg?.tot_time);
@@ -1218,7 +1262,7 @@ export default function DeliveryMetrics() {
 
     console.log('✅ [DeliveryMetrics] Final metrics:', result);
     return result;
-  }, [deliveries, patients, selectedDriver, selectedStore, storeFilteredPatientIds, dispatcherStoreIds, drivers, prevStartDate, prevEndDate, startDate, endDate, dateRange, selectedYear, activityRows]);
+  }, [scopedDeliveries, patients, selectedDriver, selectedStore, storeFilteredPatientIds, dispatcherStoreIds, drivers, driverSelfScope, prevStartDate, prevEndDate, startDate, endDate, dateRange, selectedYear, activityRows]);
 
   // Determine if we should show comparison overlays
   const showComparison = ['week', 'lastWeek', 'month', 'lastMonth', 'q1', 'q2', 'q3', 'q4', 'year'].includes(dateRange);
@@ -1309,6 +1353,10 @@ export default function DeliveryMetrics() {
             {(() => {
               const isAdmin = currentUser?.role === 'admin' || currentAppUser?.app_roles?.includes('admin');
               const isDispatcher = currentAppUser?.app_roles?.includes('dispatcher') && !isAdmin;
+              // OWNER RULE (Dec 4 2026): a driver's page is locked to All Stores,
+              // so the control is not shown to him at all. Admins and dispatchers
+              // keep it.
+              if (!isAdmin && !isDispatcher) return null;
               const dispatcherStoreIds = currentAppUser?.store_ids || [];
               // Scope first (a dispatcher only ever sees their own stores), then
               // narrow to the ones with data in this window.
@@ -1334,6 +1382,21 @@ export default function DeliveryMetrics() {
               );
             })()}
 
+            {isDriverOnly ? (
+              // OWNER RULE (Dec 4 2026): a driver's page is locked to his own name.
+              // Rendered as a static, non-interactive field so it cannot be opened,
+              // changed or pointed at another driver.
+              <div
+                className="flex h-9 w-full items-center gap-2 rounded-md border px-3 text-sm sm:w-48"
+                style={{ borderColor: 'var(--border-slate-300)', background: 'var(--bg-white)', color: 'var(--text-slate-700)' }}
+                aria-label="Driver filter locked to you"
+                title="Locked to your own route">
+                <User className="h-4 w-4 shrink-0" style={{ color: 'var(--text-slate-400)' }} />
+                <span className="truncate">
+                  {getDriverDisplayName(drivers[0] || currentAppUser || currentUser) || currentAppUser?.user_name || currentUser?.full_name || 'My Route'}
+                </span>
+              </div>
+            ) : (
             <Select value={selectedDriver} onValueChange={setSelectedDriver}>
               <SelectTrigger className="w-full sm:w-48">
                 <SelectValue placeholder="All Drivers" />
@@ -1351,6 +1414,7 @@ export default function DeliveryMetrics() {
                 })}
               </SelectContent>
             </Select>
+            )}
 
             <Button onClick={() => loadData(null, { forceRefresh: true })} variant="outline" style={{ borderColor: 'var(--border-slate-300)' }} className="col-span-2 w-full text-body bg-surface sm:col-span-1 sm:w-auto">
               Refresh Data
@@ -1434,9 +1498,14 @@ export default function DeliveryMetrics() {
         <Tabs defaultValue="daily" className="space-y-4">
           {/* Three long tab labels overflowed a phone width; even thirds with
               smaller type keep them on one row. */}
-          <TabsList className="grid w-full grid-cols-3 sm:inline-flex sm:w-auto" style={{ background: 'var(--bg-slate-100)' }}>
+          {/* OWNER RULE (Dec 4 2026): a driver has no By Driver graph — the only
+              driver on his page is him, so the tab is not rendered and the strip
+              collapses to the two tabs that mean something to him. */}
+          <TabsList className={`grid w-full ${isDriverOnly ? 'grid-cols-2' : 'grid-cols-3'} sm:inline-flex sm:w-auto`} style={{ background: 'var(--bg-slate-100)' }}>
             <TabsTrigger value="daily" className="px-1 text-[11px] sm:px-3 sm:text-sm">Daily Trends</TabsTrigger>
-            <TabsTrigger value="drivers" className="px-1 text-[11px] sm:px-3 sm:text-sm">By Driver</TabsTrigger>
+            {!isDriverOnly && (
+              <TabsTrigger value="drivers" className="px-1 text-[11px] sm:px-3 sm:text-sm">By Driver</TabsTrigger>
+            )}
             <TabsTrigger value="status" className="px-1 text-[11px] sm:px-3 sm:text-sm">Status Breakdown</TabsTrigger>
           </TabsList>
 
@@ -1573,6 +1642,7 @@ export default function DeliveryMetrics() {
             }
           </TabsContent>
 
+          {!isDriverOnly && (
           <TabsContent value="drivers" className="space-y-4">
             <Card className="bg-surface border-surface">
               <CardHeader>
@@ -1603,6 +1673,7 @@ export default function DeliveryMetrics() {
               </CardContent>
             </Card>
           </TabsContent>
+          )}
 
           <TabsContent value="status" className="space-y-4">
             {/* STATUS BREAKDOWN (owner request Dec 3 2026): the pie said very
