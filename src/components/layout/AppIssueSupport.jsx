@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { base44 } from '@/api/base44Client';
 import { getDeviceIdentifier } from '@/components/utils/userSettingsManager';
 
@@ -26,6 +27,67 @@ import { getDeviceIdentifier } from '@/components/utils/userSettingsManager';
 // Module-level: log at most once per page load, even if this component
 // remounts (React StrictMode double-mount, layout re-renders, etc).
 let startBeaconSent = false;
+
+// Native bridge diagnostic — one RemoteLogEntry per launch, written only from
+// a native app WebView. Capacitor reports a plugin that failed to register
+// ("Unable to load plugin") to logcat only, so nothing reaches us; the JS side
+// can still name the APK build that is actually installed, whether the bridge
+// injected at all, and which plugins the native side registered. That is the
+// difference between "wrong build installed" and "this build failed to load a
+// plugin on this device", which have completely different fixes.
+let nativeDiagSent = false;
+
+async function writeNativeBridgeDiagnostic(userId, userName) {
+  try {
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+    const isNative = typeof Capacitor?.isNativePlatform === 'function' && Capacitor.isNativePlatform();
+    const inWebView = /;\s*wv\)/.test(ua);
+    // A browser tab or PWA has no native plugin registry — nothing to report.
+    if (!isNative && !inWebView) return;
+
+    let info = {};
+    try {
+      const { App } = await import('@capacitor/app');
+      info = (await App.getInfo()) || {};
+    } catch (_) { /* @capacitor/app unavailable */ }
+
+    const registry = (typeof window !== 'undefined' && window.Capacitor?.Plugins) || {};
+    const plugins = Object.keys(registry);
+    let geoRegistered = plugins.includes('BackgroundGeolocation');
+    if (!geoRegistered) {
+      try { geoRegistered = Capacitor.isPluginAvailable?.('BackgroundGeolocation') === true; } catch (_) { /* no-op */ }
+    }
+    const bridgeInjected = typeof window !== 'undefined' && typeof window.Capacitor !== 'undefined';
+    const hasAndroidNative = typeof window !== 'undefined' && typeof window.AndroidNative !== 'undefined';
+
+    const message = `[NATIVE_BRIDGE] pkg=${info.id || '?'} version=${info.version || '?'} build=${info.build || '?'} `
+      + `platform=${Capacitor?.getPlatform?.() || '?'} native=${isNative ? 'yes' : 'no'} `
+      + `bridge=${bridgeInjected ? 'injected' : 'MISSING'} plugins=${plugins.length ? plugins.join(',') : 'none'} `
+      + `geolocation=${geoRegistered ? 'registered' : 'MISSING'} androidNative=${hasAndroidNative ? 'present' : 'absent'}`;
+
+    base44.entities.RemoteLogEntry.create({
+      level: (isNative && geoRegistered && bridgeInjected) ? 'info' : 'warn',
+      message,
+      timestamp: new Date().toISOString(),
+      user_id: userId,
+      user_name: userName,
+      device_identifier: getDeviceIdentifier(),
+      metadata: {
+        source: 'native_bridge_diagnostic',
+        host: (typeof window !== 'undefined' && window.location?.hostname) ? window.location.hostname : null,
+        app_id: info.id || null,
+        app_version: info.version || null,
+        app_build: info.build || null,
+        platform: Capacitor?.getPlatform?.() || null,
+        is_native: isNative,
+        bridge_injected: bridgeInjected,
+        plugins,
+        geolocation_registered: geoRegistered,
+        user_agent: ua.slice(0, 180),
+      },
+    }).catch(() => {});
+  } catch (_) { /* diagnostics must never break boot */ }
+}
 
 function cleanAppIssueParam() {
   try {
@@ -55,6 +117,11 @@ export default function AppIssueSupport({ currentUser }) {
       device_identifier: getDeviceIdentifier(),
       metadata: { source: 'app_issue_monitor', host: (typeof window !== 'undefined' && window.location?.hostname) ? window.location.hostname : null },
     }).catch(() => {});
+
+    if (!nativeDiagSent) {
+      nativeDiagSent = true;
+      writeNativeBridgeDiagnostic(userId, userName);
+    }
   }, [userId, userName]);
 
   // (2) Push deep link → open the App Issues conversation.
