@@ -4009,12 +4009,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           }
           {ownerCanEdit &&
           <Button size="sm" variant="outline" onClick={startTopUp} disabled={isSaving || isLoading}>
-              Top Up Cards
+              Top Up
             </Button>
           }
           {ownerCanEdit &&
           <Button size="sm" className='bg-blue-600 hover:bg-blue-700 text-white' onClick={startTrueUp} disabled={isSaving}>
-              True-Up Balances
+              True-Up
             </Button>
           }
         </div>
