@@ -162,129 +162,34 @@ export async function repolylineActiveRoute({
     let _fallbackCount = 0;
     let _keptStoredCount = 0;
 
-    // ── The current leg: origin → the stop's deviation vias → live GPS → stop ──
-    if (originPoint) {
-      const vias = [];
-      const rawDev = Array.isArray(firstStop.delivery?.deviation_waypoints) ? firstStop.delivery.deviation_waypoints : [];
-      rawDev.forEach((v) => {
-        const vLat = Number(v?.lat);
-        const vLon = Number(v?.lng ?? v?.lon);
-        if (Number.isFinite(vLat) && Number.isFinite(vLon)) vias.push({ lat: vLat, lon: vLon });
-      });
-      // OWNER RULE (Dec 2 2026): the live location only belongs in the chain
-      // when it is genuinely between the two ends. Sitting on the origin or on
-      // the next stop makes the provider collapse the leg, which is how the
-      // current leg kept coming back as a stub.
-      if (liveVia) {
-        const _km = (a, b) => {
-          const dLat = (Number(b.lat) - Number(a.lat)) * 111.32;
-          const dLon = (Number(b.lon ?? b.lng) - Number(a.lon ?? a.lng)) * 111.32 * Math.max(Math.cos(((Number(a.lat) + Number(b.lat)) / 2) * Math.PI / 180), 0.01);
-          return Math.hypot(dLat, dLon);
-        };
-        const _viaOriginKm = _km(originPoint, liveVia);
-        const _viaStopKm = _km(firstStop, liveVia);
-        if (_viaOriginKm <= 0.1 || _viaStopKm <= 0.1) {
-          console.warn(`[FullRepolyline] ${source} — live GPS sits ${(_viaOriginKm * 1000).toFixed(0)}m from the origin / ${(_viaStopKm * 1000).toFixed(0)}m from the next stop — ignored for this leg (owner Dec 2)`);
-        } else {
-          vias.push(liveVia);
-        }
-      }
-      const pts = [{ lat: Number(originPoint.lat), lon: Number(originPoint.lon ?? originPoint.lng) }, ...vias, { lat: firstStop.lat, lon: firstStop.lng }];
-      const _mode = String(firstStop.delivery?.transport_mode || 'driving');
-      // OWNER REPORT (Dec 1 2026): "the manual re-optimize caused the straight
-      // lines and the route deviation corrected it". When HERE answered empty or
-      // threw for the current leg, this branch encoded origin -> via -> stop as a
-      // straight line and WROTE it over the good road leg, until the deviation
-      // monitor redrew it. A straight line is never a leg worth persisting:
-      //   1. retry once WITHOUT the live-GPS via (a via sitting on or near the
-      //      route collapses the call),
-      //   2. still nothing -> keep the stored leg (no patch) and say why.
-      const _hereLeg = async (legPts, tag) => {
-        try {
-          const res = await getMultiStopRouteByProvider(legPts, _mode, {
-            provider: _provider,
-            polylineApiKey: _polyKey,
-            hereApiKey,
-            driverId,
-            userName,
-            logPurpose: `Current leg (${source})${tag}`,
-          });
-          // usedFallbackPolyline means HERE gave no geometry and the helper drew a
-          // crow-flies line itself; that is not a usable provider section.
-          if (res?.usedFallbackPolyline) return { sec: null, why: `${tag || 'first try'}: HERE returned no section (straight stub discarded)` };
-          // OWNER REPORT (Dec 4 2026): "the current leg only drew from my home to
-          // the first deviation point, and from that deviation point to the
-          // Hamptons pickup there is no polyline". The chain is
-          // origin -> deviation vias -> (live GPS) -> stop, and the provider
-          // answers ONE SECTION PER HOP. Keeping sections[0] alone therefore
-          // stored only the first hop: origin -> first deviation point. Merge
-          // every section so the drawn leg runs the whole chain and reaches the
-          // stop; the LAST section still drives the distance/duration because it
-          // is the hop that remains to be driven.
-          const _secs = (Array.isArray(res?.sections) ? res.sections : [])
-            .slice(0, Math.max(1, legPts.length - 1))
-            .filter((sec) => sec && sec.encoded_polyline);
-          if (_secs.length === 0) return { sec: null, why: `${tag || 'first try'}: empty section` };
-          let merged = _secs.length > 1
-            ? _secs.reduce((acc, sec) => mergeGooglePolylines(acc, sec.encoded_polyline), null)
-            : _secs[0].encoded_polyline;
-          const last = _secs[_secs.length - 1];
-          // A chain that still stops short of the stop (a dropped final hop) is
-          // closed with a short straight tail rather than stored half-drawn.
-          const _target = legPts[legPts.length - 1];
-          if (merged && _target && !legEndsAtStop(merged, Number(_target.lat), Number(_target.lon))) {
-            try {
-              const _hp = decodeGooglePolyline(merged);
-              const _tail = _hp[_hp.length - 1];
-              if (_tail) {
-                merged = encodeGooglePolyline([..._hp, [Number(_target.lat), Number(_target.lon)]]);
-                console.warn(`[FullRepolyline] ${source} — current leg stopped short of its stop after merging ${_secs.length} section(s); closed with a straight tail`);
-              }
-            } catch (_) { /* leave as returned */ }
-          }
-          if (!merged) return { sec: null, why: `${tag || 'first try'}: sections did not merge` };
-          return {
-            sec: {
-              encoded_polyline: merged,
-              estimated_distance_km: last?.estimated_distance_km,
-              estimated_duration_minutes: last?.estimated_duration_minutes,
-            },
-            why: null,
-            sections: _secs.length,
-          };
-        } catch (e) {
-          return { sec: null, why: `${tag || 'first try'}: ${e?.name || 'Error'} ${String(e?.message || e).slice(0, 80)}` };
-        }
-      };
-      let _try = await _hereLeg(pts, '');
-      let sec = _try.sec;
-      const _whys = [];
-      if (_try.why) _whys.push(_try.why);
-      if (!sec && vias.length > 0) {
-        const noViaPts = [pts[0], pts[pts.length - 1]];
-        _try = await _hereLeg(noViaPts, ' (retry, no vias)');
-        sec = _try.sec;
-        if (_try.why) _whys.push(_try.why);
-      }
-      const encoded = sec?.encoded_polyline || null;
-      if (encoded) {
-        patches.set(firstStop.delivery.id, _legPatch(firstStop.delivery, {
-          estimatedDistanceKm: sec.estimated_distance_km,
-          estimatedDurationMinutes: sec.estimated_duration_minutes,
-          transportMode: _mode,
-        }, encoded));
-      } else {
-        _keptStoredCount += 1;
-        console.warn(`[FullRepolyline] ${source} — current leg for ${String(firstStop.delivery?.id || '').slice(0, 8)} could not be drawn on roads (${_whys.join(' | ') || 'no reason'}); KEEPING the stored leg instead of a straight line`);
-      }
-    } else {
-      console.warn(`[FullRepolyline] ${source} — no usable origin (${_originPick.source}); keeping the stored current leg for ${String(firstStop.delivery?.id || '').slice(0, 8)}`);
-    }
+    // ── ONE CHAINED REQUEST FOR THE WHOLE ACTIVE SET (owner cost rule, Dec 4 2026)
+    // "Hitting almost 300 Google API hits every day is way too much and it's
+    // because every time the road optimizer runs it hits the API three times."
+    // Two of those three were here: one request for the current leg and a second
+    // for the remaining legs, both drawing the same road the engine had already
+    // asked for. They are now ONE request:
+    //   origin -> the current stop's deviation vias -> live GPS -> every active
+    //   stop in stop_order.
+    // The provider answers ONE SECTION PER HOP, so each stop's leg is the
+    // section(s) leading into it (the current leg is every hop from the origin up
+    // to the first stop, merged). A route that mixes transport modes still needs
+    // one request per mode group, because a provider takes a single mode per
+    // call; that is the only case where this costs more than one call.
+    const _modeOf = (c) => {
+      const m = String(c?.delivery?.transport_mode || 'driving').toLowerCase();
+      return ['driving', 'cycling', 'pedestrian'].includes(m) ? m : 'driving';
+    };
+    const _kmBetween = (a, b) => {
+      const dLat = (Number(b.lat) - Number(a.lat)) * 111.32;
+      const dLon = (Number(b.lon ?? b.lng) - Number(a.lon ?? a.lng)) * 111.32 * Math.max(Math.cos(((Number(a.lat) + Number(b.lat)) / 2) * Math.PI / 180), 0.01);
+      return Math.hypot(dLat, dLon);
+    };
 
-    // ── Remaining legs: every other active stop in stop_order, chained from the
-    //    stop before it (the first one chains from the current stop itself) ─────
-    const rest = chain.slice(1);
-    if (rest.length > 0) {
+    // Remaining legs fallback: used only when the single chain could not answer
+    // (or when there is no usable origin at all), so a provider failure still
+    // leaves the rest of the route drawn instead of blank.
+    const _drawRest = async (rest, origin) => {
+      if (rest.length === 0) return;
       const { legs } = await buildSequentialLegs({
         stops: rest.map((c) => ({
           id: c.delivery.id,
@@ -293,7 +198,7 @@ export async function repolylineActiveRoute({
           stopOrder: Number(c.delivery.stop_order) || 0,
           transportMode: c.delivery.transport_mode || 'driving',
         })),
-        origin: { lat: firstStop.lat, lon: firstStop.lng },
+        origin: { lat: Number(origin.lat), lon: Number(origin.lon ?? origin.lng) },
         hereApiKey,
         polylineProvider: _provider,
         polylineApiKey: _polyKey,
@@ -315,9 +220,9 @@ export async function repolylineActiveRoute({
             console.warn(`[FullRepolyline] ${source} — stop ${String(delivery.id || '').slice(0, 8)} (#${delivery.stop_order}) had no provider section; KEEPING its stored leg instead of a straight line`);
             continue;
           }
-          const prev = ci > 0 ? rest[ci - 1] : firstStop;
+          const prev = ci > 0 ? rest[ci - 1] : origin;
           const pLat = Number(prev.lat);
-          const pLng = Number(prev.lng);
+          const pLng = Number(prev.lng ?? prev.lon);
           if ([pLat, pLng, Number(lat), Number(lng)].every(Number.isFinite)) {
             encoded = encodeGooglePolyline([[pLat, pLng], [Number(lat), Number(lng)]]);
             _fallbackCount += 1;
@@ -326,8 +231,156 @@ export async function repolylineActiveRoute({
         if (!encoded) continue;
         patches.set(delivery.id, _legPatch(delivery, seg, encoded));
       }
-    }
+    };
 
+    if (!originPoint) {
+      console.warn(`[FullRepolyline] ${source} — no usable origin (${_originPick.source}); keeping the stored current leg for ${String(firstStop.delivery?.id || '').slice(0, 8)}`);
+      await _drawRest(chain.slice(1), { lat: firstStop.lat, lon: firstStop.lng });
+    } else {
+      // Deviation vias of the CURRENT stop only, then the live position as a via.
+      const vias = [];
+      const rawDev = Array.isArray(firstStop.delivery?.deviation_waypoints) ? firstStop.delivery.deviation_waypoints : [];
+      rawDev.forEach((v) => {
+        const vLat = Number(v?.lat);
+        const vLon = Number(v?.lng ?? v?.lon);
+        if (Number.isFinite(vLat) && Number.isFinite(vLon)) vias.push({ lat: vLat, lon: vLon });
+      });
+      // OWNER RULE (Dec 2 2026): the live location only belongs in the chain when
+      // it is genuinely between the two ends. Sitting on the origin or on the
+      // next stop makes the provider collapse the leg, which is how the current
+      // leg kept coming back as a stub.
+      if (liveVia) {
+        const _viaOriginKm = _kmBetween(originPoint, liveVia);
+        const _viaStopKm = _kmBetween(firstStop, liveVia);
+        if (_viaOriginKm <= 0.1 || _viaStopKm <= 0.1) {
+          console.warn(`[FullRepolyline] ${source} — live GPS sits ${(_viaOriginKm * 1000).toFixed(0)}m from the origin / ${(_viaStopKm * 1000).toFixed(0)}m from the next stop — ignored for this leg (owner Dec 2)`);
+        } else {
+          vias.push(liveVia);
+        }
+      }
+
+      const _chainPts = (viaList) => {
+        const list = [{ lat: Number(originPoint.lat), lon: Number(originPoint.lon ?? originPoint.lng) }, ...viaList];
+        const idx = [];
+        chain.forEach((c) => { list.push({ lat: Number(c.lat), lon: Number(c.lng) }); idx.push(list.length - 1); });
+        return { list, idx };
+      };
+
+      // One hop = one consecutive point pair; the hop belongs to the stop it leads into.
+      const _runChain = async (viaList, tag) => {
+        const { list, idx } = _chainPts(viaList);
+        const hopMode = new Array(list.length - 1).fill(null);
+        let cursor = 0;
+        chain.forEach((c, i) => {
+          for (let j = cursor; j < idx[i]; j += 1) hopMode[j] = _modeOf(c);
+          cursor = idx[i];
+        });
+        // Consecutive hops with the same mode travel together in one request.
+        const groups = [];
+        let gStart = 0;
+        for (let j = 1; j <= hopMode.length; j += 1) {
+          if (j === hopMode.length || hopMode[j] !== hopMode[gStart]) {
+            groups.push({ start: gStart, end: j - 1, mode: hopMode[gStart] });
+            gStart = j;
+          }
+        }
+        const sectionByHop = new Array(hopMode.length).fill(null);
+        for (const g of groups) {
+          const gPts = list.slice(g.start, g.end + 2);
+          try {
+            const res = await getMultiStopRouteByProvider(gPts, g.mode, {
+              provider: _provider,
+              polylineApiKey: _polyKey,
+              hereApiKey,
+              driverId,
+              userName,
+              logPurpose: `Full active set (${source})${tag || ''} — ${gPts.length} points`,
+            });
+            // usedFallbackPolyline means the helper drew a crow-flies line itself;
+            // that is not a usable provider section.
+            if (res?.usedFallbackPolyline) {
+              console.warn(`[FullRepolyline] ${source} — chain group ${g.start}-${g.end}${tag || ''}: no provider section (straight stub discarded)`);
+              continue;
+            }
+            const secs = Array.isArray(res?.sections) ? res.sections : [];
+            for (let k = 0; k < gPts.length - 1; k += 1) sectionByHop[g.start + k] = secs[k] || null;
+          } catch (e) {
+            console.warn(`[FullRepolyline] ${source} — chain group ${g.start}-${g.end}${tag || ''} failed: ${e?.name || 'Error'} ${String(e?.message || e).slice(0, 80)}`);
+          }
+        }
+        return { sectionByHop, idx };
+      };
+
+      let { sectionByHop, idx } = await _runChain(vias, '');
+      // A via sitting on or near the road can collapse the whole chain, so one
+      // retry without the vias keeps the old current-leg behaviour.
+      const _firstStopHasLeg = (() => {
+        for (let j = 0; j < idx[0]; j += 1) if (sectionByHop[j]?.encoded_polyline) return true;
+        return false;
+      })();
+      if (!_firstStopHasLeg && vias.length > 0) {
+        const retry = await _runChain([], ' (retry, no vias)');
+        sectionByHop = retry.sectionByHop;
+        idx = retry.idx;
+      }
+
+      // Each stop's leg = the section(s) leading into it.
+      let _restDrawn = false;
+      chain.forEach((c, i) => {
+        const startHop = i === 0 ? 0 : idx[i - 1];
+        const endHop = idx[i] - 1;
+        const secs = [];
+        for (let j = startHop; j <= endHop; j += 1) {
+          if (sectionByHop[j]?.encoded_polyline) secs.push(sectionByHop[j]);
+        }
+        const last = secs[secs.length - 1] || null;
+        let encoded = secs.length > 1
+          ? secs.reduce((acc, sec) => mergeGooglePolylines(acc, sec.encoded_polyline), null)
+          : (secs[0]?.encoded_polyline || null);
+        // A leg that stops short of its stop (a dropped final hop) is closed with
+        // a short straight tail rather than stored half-drawn.
+        if (encoded && !legEndsAtStop(encoded, Number(c.lat), Number(c.lng))) {
+          try {
+            const _hp = decodeGooglePolyline(encoded);
+            const _tail = _hp[_hp.length - 1];
+            if (_tail) {
+              encoded = encodeGooglePolyline([..._hp, [Number(c.lat), Number(c.lng)]]);
+              console.warn(`[FullRepolyline] ${source} — leg into stop ${c.delivery?.stop_order ?? ''} stopped short after merging ${secs.length} section(s); closed with a straight tail`);
+            }
+          } catch (_) { /* leave as returned */ }
+        }
+        if (encoded) {
+          patches.set(c.delivery.id, _legPatch(c.delivery, {
+            estimatedDistanceKm: last?.estimated_distance_km,
+            estimatedDurationMinutes: last?.estimated_duration_minutes,
+            transportMode: _modeOf(c),
+          }, encoded));
+          return;
+        }
+        // No geometry for this stop: keep a stored leg, and only fall back to a
+        // straight stub (or the sequential builder) when there is nothing stored.
+        if (c.delivery.encoded_polyline) {
+          _keptStoredCount += 1;
+          console.warn(`[FullRepolyline] ${source} — stop ${String(c.delivery?.id || '').slice(0, 8)} (#${c.delivery?.stop_order}) had no provider section; KEEPING its stored leg instead of a straight line`);
+          return;
+        }
+        const prev = i > 0 ? chain[i - 1] : null;
+        if (prev && [prev.lat, prev.lng, c.lat, c.lng].every(Number.isFinite)) {
+          patches.set(c.delivery.id, _legPatch(c.delivery, null, encodeGooglePolyline([[Number(prev.lat), Number(prev.lng)], [Number(c.lat), Number(c.lng)]])));
+          _fallbackCount += 1;
+        } else if (i === 0) {
+          // The current leg never gets a straight stub (it would paint over a
+          // real road leg); the sequential builder draws the rest instead.
+          _restDrawn = true;
+        }
+      });
+
+      // If the current leg could not be drawn at all, make sure the remaining
+      // stops still get their legs from the sequential builder.
+      if (_restDrawn && chain.length > 1) {
+        await _drawRest(chain.slice(1), { lat: firstStop.lat, lon: firstStop.lng });
+      }
+    }
     out.legs = patches.size;
     if (_fallbackCount > 0) {
       console.warn(`[FullRepolyline] ${source} — ${_fallbackCount} leg(s) had no provider section and no stored leg, so they were drawn straight from their real predecessor`);
