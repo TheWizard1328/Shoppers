@@ -1327,45 +1327,38 @@ Deno.serve(async (req) => {
       console.warn(`[rxServerRouteOptimizer] in-hand pickup bypass skipped: ${inHandErr?.message || inHandErr}`);
     }
 
-    // ── 3e2. IN-HAND STOPS TAKE THE PICKUP+5 SLOT (owner rule Nov 30 2026) ──
-    // A newly created Retry/Return is en_route/in_transit with start = pickup+5,
-    // but HERE parked it after ALL of its pickup's pending stops (start 09:05,
-    // ETA 09:55). Inside each pickup block the order must be: pickup, then its
-    // in-hand stops (Return before Retry by their existing stop_order), then its
-    // pending stops. Nothing else moves.
+    // ── 3e2. IN-HAND STOP NEVER BEHIND ITS OWN PENDING STOPS (Dec 4 2026) ────
+    // Client parity. The Nov 30 pass stripped EVERY in-hand stop out of the route
+    // and re-inserted it directly behind its pickup, so a pickup block always came
+    // back as pickup, in-hand, pending and every in-transit stop was dragged next
+    // to its pickup wherever HERE had sequenced it. Owner rule (Dec 4 2026): the
+    // only gate is that a PENDING stop cannot precede its pickup; an in-hand stop
+    // is free, and everything else is window then distance. The one case worth
+    // keeping is a fresh Return/Retry that HERE parked BEHIND pending stops of its
+    // own pickup: it is moved to just ahead of the FIRST of those pending stops
+    // and nothing else changes position.
     try {
       const _INHAND = new Set(['en_route', 'in_transit']);
-      const _inHand = (st: any) => !!st?.patientId && _INHAND.has(String(st?.status || '').toLowerCase());
-      const _byPuid = new Map<string, any[]>();
-      for (const st of orderedStops) {
-        if (!_inHand(st)) continue;
-        const k = String(st?.puid || '');
-        if (!k) continue;
-        if (!_byPuid.has(k)) _byPuid.set(k, []);
-        _byPuid.get(k)!.push(st);
+      const _isInHand = (st: any) => !!st?.patientId && _INHAND.has(String(st?.status || '').toLowerCase());
+      const _isPendingOf = (st: any) => !!st?.patientId && String(st?.status || '').toLowerCase() === 'pending';
+      const _out: any[] = orderedStops.slice();
+      let _shifted = 0;
+      for (let i = 0; i < _out.length; i += 1) {
+        const st: any = _out[i];
+        if (!_isInHand(st) || !st?.puid) continue;
+        const firstPendingIdx = _out.findIndex((x: any) => _isPendingOf(x) && String(x?.puid || '') === String(st.puid));
+        if (firstPendingIdx < 0 || firstPendingIdx > i) continue; // nothing of its block sits ahead of it
+        // Only a stop that is genuinely behind the pending ones AND whose own start
+        // is at/before theirs is repaired; a later start is a deliberate position.
+        const own = parseTimeToMinutes(st?.deliveryTimeStart ?? st?.windowStart);
+        const theirs = parseTimeToMinutes(_out[firstPendingIdx]?.deliveryTimeStart ?? _out[firstPendingIdx]?.windowStart);
+        const leads = !Number.isFinite(own) || !Number.isFinite(theirs) || own <= theirs;
+        if (!leads) continue;
+        const [m] = _out.splice(i, 1);
+        _out.splice(firstPendingIdx, 0, m);
+        _shifted += 1;
       }
-      if (_byPuid.size > 0) {
-        const _movedIds = new Set<string>();
-        for (const list of _byPuid.values()) for (const st of list) _movedIds.add(String(st?.id));
-        const _stripped = orderedStops.filter((st) => !_movedIds.has(String(st?.id)));
-        const _out: any[] = [];
-        for (const st of _stripped) {
-          _out.push(st);
-          if (st?.isPickup) {
-            const list = _byPuid.get(String(st?.stopId || ''));
-            if (list && list.length) {
-              list.slice().sort((a, b) => (Number(a?.currentStopOrder) || 99999) - (Number(b?.currentStopOrder) || 99999))
-                .forEach((x) => _out.push(x));
-              _byPuid.delete(String(st?.stopId || ''));
-            }
-          }
-        }
-        // Orphans (their pickup is not on the route) keep their sequenced position.
-        for (const st of orderedStops) {
-          if (_movedIds.has(String(st?.id)) && !_out.includes(st)) _out.push(st);
-        }
-        if (_out.length === orderedStops.length) orderedStops = _out;
-      }
+      if (_shifted > 0 && _out.length === orderedStops.length) orderedStops = _out;
     } catch (inHandSlotErr: any) {
       console.warn(`[rxServerRouteOptimizer] in-hand pickup slot pass skipped: ${inHandSlotErr?.message || inHandSlotErr}`);
     }

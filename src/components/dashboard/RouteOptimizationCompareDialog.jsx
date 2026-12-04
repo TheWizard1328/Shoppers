@@ -84,12 +84,30 @@ export default function RouteOptimizationCompareDialog({ open, onClose, rows = [
   };
   const sorted = [...rows].sort((a, b) => {
     if (isLoading) {
-      // Before the optimizer answers there are no ETAs at all, so the recorded start
-      // is the only honest timeline. A stop with no start goes last, never first.
+      // OWNER REPORT (Dec 4 2026): "when the optimizer starts it's putting all of
+      // the pending stops at the top of the list even though they may have
+      // pre-generated ETAs that filter them further down the list and their stop
+      // order numbers would filter them further down as well." While loading, the
+      // list is the route AS IT STANDS, so it must read in the order the driver
+      // already has: the stored stop_order first (that is the real sequence), the
+      // pre-generated ETA as the tie-break. The old sort used the recorded START
+      // as the only key, and every pending Londonderry stop carries the pickup's
+      // 16:05 start, so all of them leapt ahead of 17:00 to 19:30 stops that run
+      // long before them. A start time is a gate, never a position.
+      const oa = Number(a.oldStopOrder);
+      const ob = Number(b.oldStopOrder);
+      const hasA = Number.isFinite(oa) && oa > 0;
+      const hasB = Number.isFinite(ob) && ob > 0;
+      if (hasA && hasB && oa !== ob) return oa - ob;
+      if (hasA !== hasB) return hasA ? -1 : 1; // an un-ordered stop goes last
+      const ea = _etaMinutes(a.oldEta);
+      const eb = _etaMinutes(b.oldEta);
+      if (ea != null && eb != null && ea !== eb) return ea - eb;
+      if ((ea == null) !== (eb == null)) return ea == null ? 1 : -1;
       const ta = _startMinutes(a.startTime) ?? Infinity;
       const tb = _startMinutes(b.startTime) ?? Infinity;
       if (ta !== tb) return ta - tb;
-      return (a.oldStopOrder || 0) - (b.oldStopOrder || 0);
+      return String(a.name || '').localeCompare(String(b.name || ''));
     }
     const ka = _timeKey(a);
     const kb = _timeKey(b);

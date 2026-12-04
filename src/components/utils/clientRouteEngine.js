@@ -1843,54 +1843,70 @@ let _inheritedWindowCount = 0;
     }
   }
 
-  // OWNER RULE (Nov 30 2026): inside a pickup's own block, the IN-HAND stops
-  // (en_route / in_transit, e.g. a new retry or return) come BEFORE that
-  // pickup's pending stops. Block order is untouched, so the Kingsway pending
-  // stops stay in the Kingsway block instead of moving to the end of the day.
+  // ── NO PICKUP-BLOCK REGROUPING AFTER SEQUENCING (owner report Dec 4 2026) ──
+  // "when the optimizer starts for some weird reason it's putting all of the
+  // pending stops at the top of the list even though they may have pre-generated
+  // etas that filter them further down the list and their stop order numbers would
+  // filter them further down as well. The only real rule that matters is pending
+  // stops cannot be optimized before their pickup location but an already in
+  // transit stop for a pickup that has not been finished yet can be optimized
+  // before it's assigned pickup location other than that it's time window based
+  // and then distance based for the best, fastest, shortest route choices. And a
+  // delivery time start means that delivery can be used anytime after that time."
+  // The Nov 30 block pass here gathered every stop sharing a puid into ONE block at
+  // the spot of its first appearance and sorted the block by start floor, in-hand
+  // first. Pending Londonderry stops carry the pickup's own 16:05 start, so they
+  // sorted ahead of every 17:00 to 19:30 in-transit stop and were dragged to the
+  // front, undoing what HERE sequenced from windows and distance and what the
+  // pre-generated ETAs and stop orders said. A start time is a gate ("usable any
+  // time after"), never a position, and a pickup block is not a sequencing unit.
+  // Only ONE rule survives, and it is yours: a PENDING stop is never ahead of its
+  // own pickup. It is applied as a minimal repair that moves ONLY a stop that
+  // breaks it (just behind its pickup), and leaves every other position exactly as
+  // the sequencer and the ETA ladder produced it. In-hand stops are never touched.
   if (routeStops.length > 1) {
-    const _isPendingStop = (st) => String(st?.delivery?.status || '').toLowerCase() === 'pending';
-    const _blockKey = (st) => String(st?.delivery?.puid || st?.delivery?.stop_id || st?.delivery?.id || '');
-    const _blocks = new Map();
-    const _blockOrder = [];
-    for (const st of routeStops) {
-      const k = _blockKey(st);
-      if (!_blocks.has(k)) { _blocks.set(k, []); _blockOrder.push(k); }
-      _blocks.get(k).push(st);
+    const _statusOfRs = (st) => String(st?.delivery?.status || '').toLowerCase();
+    const _pickupKeyOfRs = (st) => String(st?.delivery?.stop_id || st?.delivery?.puid || '');
+    const _repaired = routeStops.slice();
+    let _moves = 0;
+    // Client parity with the server: a fresh Return/Retry (in hand) that the
+    // sequencer parked BEHIND pending stops of its own pickup is lifted to just
+    // ahead of the first of them, but only when its own start is at/before theirs.
+    // Nothing else changes position.
+    for (let i = 0; i < _repaired.length; i += 1) {
+      const st = _repaired[i];
+      if (!['en_route', 'in_transit'].includes(_statusOfRs(st))) continue;
+      const d = st.delivery || {};
+      if (!d.patient_id || !d.puid) continue;
+      const fp = _repaired.findIndex((x) => _statusOfRs(x) === 'pending' && String(x.delivery?.puid || '') === String(d.puid));
+      if (fp < 0 || fp > i) continue;
+      const own = parseTimeToMinutes(d.delivery_time_start);
+      const theirs = parseTimeToMinutes(_repaired[fp].delivery?.delivery_time_start);
+      if (Number.isFinite(own) && Number.isFinite(theirs) && own > theirs) continue;
+      const [m] = _repaired.splice(i, 1);
+      _repaired.splice(fp, 0, m);
+      _moves += 1;
     }
-    // OWNER RULE (Nov 30 2026): inside a pickup block, order by the stop's own
-    // start floor (ascending), with in-hand stops ahead of pending ones on a
-    // tie. A pending stop carrying a later window (Melissa 11:30) therefore
-    // sorts LAST in its block instead of dragging every stop behind it, and a
-    // return sitting at the store lands right behind the pickup — no loop out
-    // to the retry and back.
-    const _floorOf = (st) => {
-      const a = parseTimeToMinutes(st?.windowStart);
-      if (Number.isFinite(a)) return a;
-      const b = parseTimeToMinutes(st?.delivery?.delivery_time_start);
-      if (Number.isFinite(b)) return b;
-      return 99999;
-    };
-    let _changed = false;
-    const _rebuilt = [];
-    for (const k of _blockOrder) {
-      const arr = _blocks.get(k);
-      // OWNER RULE (Nov 30 2026): the pickup is the anchor of its block and
-      // always comes FIRST — a return/retry at the same location can never
-      // outrank it, and the pickup keeps isNextDelivery.
-      const _isPickupRow = (st) => st?.isPickup === true || isPickupRecord(st?.delivery || st);
-      const sorted = arr
-        .map((st, i) => ({
-          st, i, floor: _floorOf(st),
-          pen: _isPendingStop(st) ? 1 : 0,
-          pick: _isPickupRow(st) ? 0 : 1,
-        }))
-        .sort((x, y) => (x.pick - y.pick) || (x.floor - y.floor) || (x.pen - y.pen) || (x.i - y.i))
-        .map((e) => e.st);
-      if (sorted.some((st, i) => st !== arr[i])) _changed = true;
-      _rebuilt.push(...sorted);
+    for (let guard = 0; guard < _repaired.length * 2; guard += 1) {
+      let fixed = true;
+      for (let i = 0; i < _repaired.length; i += 1) {
+        const st = _repaired[i];
+        if (_statusOfRs(st) !== 'pending') continue;
+        const d = st.delivery || {};
+        if (!d.patient_id || !d.puid) continue;
+        const pIdx = _repaired.findIndex((x) => x !== st && (x.isPickup === true || isPickupRecord(x.delivery))
+          && _pickupKeyOfRs(x) === String(d.puid));
+        if (pIdx < 0 || pIdx < i) continue; // pickup absent or already ahead of it
+        const [moved] = _repaired.splice(i, 1);
+        _repaired.splice(pIdx, 0, moved); // lands right behind its pickup (pickup shifted left by one)
+        _moves += 1;
+        fixed = false;
+        break;
+      }
+      if (fixed) break;
     }
-    if (_changed) {
-      routeStops = _rebuilt;
+    if (_moves > 0) {
+      routeStops = _repaired;
       directionsLegs = [];
       let _prevStop = null;
       for (const _st of routeStops) {
@@ -1898,7 +1914,7 @@ let _inheritedWindowCount = 0;
         directionsLegs.push({ duration: Math.ceil((_km / 40) * 60 * 60 * 1.3), distance: _km * 1000 });
         _prevStop = _st;
       }
-      console.warn(`[clientRouteEngine] ${source} — in-hand stops placed ahead of pending stops inside their pickup block`);
+      console.warn(`[clientRouteEngine] ${source} — ${_moves} pending stop(s) moved behind their own pickup (only a pending stop is gated; no block regrouping)`);
     }
   }
 
