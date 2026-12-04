@@ -97,6 +97,30 @@ const getEffectiveRates = (appUser, date) => {
   };
 };
 
+/**
+ * PAID BOX COLOUR CODING (owner request Dec 3 2026):
+ *   $0.00        -> yellow fill  (nothing recorded yet)
+ *   below Net    -> red fill     (money still owing)
+ *   at/above Net -> green fill   (paid in full; the + button is disabled)
+ * Inline background wins over the input's own bg-white / dark:bg-slate-900
+ * classes without needing a !important utility, and the tints stay legible on
+ * both themes.
+ */
+const paidFillStyle = (paid, net) => {
+  const p = Number(paid) || 0;
+  const n = Number(net) || 0;
+  if (p === 0) return { backgroundColor: 'rgba(250, 204, 21, 0.32)' };
+  if (p + 0.005 < n) return { backgroundColor: 'rgba(239, 68, 68, 0.26)' };
+  return { backgroundColor: 'rgba(16, 185, 129, 0.26)' };
+};
+
+/** True when nothing is left to add, so the + beside the Paid box is disabled. */
+const paidCoversNet = (paid, net) => {
+  const p = Number(paid) || 0;
+  const n = Number(net) || 0;
+  return p > 0 && p + 0.005 >= n;
+};
+
 const parsePaidAmount = (value, fallback = 0) => {
   if (value === '' || value == null) return fallback;
   const parsed = parseFloat(value);
@@ -178,6 +202,10 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   currentPeriod,
   onFinalizePayroll,
   onPayrollRecordsChange,
+  // OWNER REQUEST (Dec 3 2026): the mobile header's Net Pay must be this card's
+  // Net total, never the Gross row. The card owns the live net (delivery pay +
+  // tax - deductions + bonus + app fee), so it reports the figure it prints.
+  onNetTotalsChange,
   payrollRecords: externalPayrollRecords,
   allPayrollRecords = [],
   refreshPayrollRecords,
@@ -211,9 +239,6 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   // not focused, and a + button that opens AddToPaidDialog.
   const [paidFocusedKey, setPaidFocusedKey] = useState(null);
   const [addPaidTarget, setAddPaidTarget] = useState(null);
-  // OWING-ONLY FILTER (owner request Nov 21 2026): show just the drivers who
-  // still have money owing this period. Pure view filter over the same rows.
-  const [owingOnly, setOwingOnly] = useState(false);
   const [bonusDraftValue, setBonusDraftValue] = useState('');
   const paidRefreshPauseRef = useRef({});
   const [deductionDraftName, setDeductionDraftName] = useState('');
@@ -1369,6 +1394,14 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
 
   const grandTotalNet = driversWithDeliveries.reduce((sum, d) => sum + driverNetAmount(d.driver.id), 0);
 
+  // Report the printed Net total to the page so the mobile header cannot drift
+  // from the Summary. grandTotalNet is already scoped by selectedDriverId, so a
+  // single driver reports that driver's net and "All Drivers" reports the sum.
+  useEffect(() => {
+    if (typeof onNetTotalsChange !== 'function') return;
+    onNetTotalsChange(grandTotalNet);
+  }, [grandTotalNet, onNetTotalsChange]);
+
   const sumAllDriversAppFeePercent = useMemo(() => driversWithDeliveries.reduce((sum, d) => d.driver.id === currentUser?.id && isAppOwner(currentUser) ? sum : sum + (driverEdits[d.driver.id]?.appFeePercent || 0), 0), [driversWithDeliveries, driverEdits, currentUser]);
   const appOwnerAppFeePercent = useMemo(() => Math.max(0, 100 - sumAllDriversAppFeePercent - otherAppFeePercent), [sumAllDriversAppFeePercent, otherAppFeePercent]);
   const ytdGrandTotalGross = useMemo(() => driversWithDeliveries.reduce((sum, d) => sum + (ytdDataByDriver[d.driver.id]?.ytdGrossPay ?? 0), 0), [driversWithDeliveries, ytdDataByDriver]);
@@ -1546,12 +1579,8 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
     });
   }, [payrollData, payrollRecords, periodStartStr, periodEndStr, forceFinalizedSyncToken]);
 
-  // ── OWING-ONLY VIEW (owner request Nov 21 2026) ──────────────────────────
-  // The payroll page already carries every number the arrears reminder needs:
-  // per-driver net (the same formula the row displays) and the paid amount in
-  // the Paid box. So the arrears list is a filter here, not a second screen.
-  // A blank Paid box defaults to the full net (paid in full), which is why
-  // drivers who never entered an amount are correctly left out.
+  // Per-driver net, the same formula the row displays. Still used by the Paid
+  // box colour coding (owner Dec 3 2026) after the owing-only view was retired.
   const netForPayrollRow = useCallback((data) => {
     if (!data?.driver?.id) return 0;
     const edit = driverEdits[data.driver.id] || {};
@@ -1566,21 +1595,6 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
     [payrollData]
   );
 
-  const owedByDriverId = useMemo(() => {
-    const map = new Map();
-    for (const data of payrollRowsWithDeliveries) {
-      const net = netForPayrollRow(data);
-      const paid = parsePaidAmount(driverEdits[data.driver.id]?.paidAmount, net);
-      const owed = net - paid;
-      if (owed > 0.005) map.set(data.driver.id, owed);
-    }
-    return map;
-  }, [payrollRowsWithDeliveries, driverEdits, netForPayrollRow]);
-
-  const visiblePayrollRows = useMemo(
-    () => (owingOnly ? payrollRowsWithDeliveries.filter((d) => owedByDriverId.has(d.driver.id)) : payrollRowsWithDeliveries),
-    [owingOnly, payrollRowsWithDeliveries, owedByDriverId]
-  );
 
   // Guard clause AFTER all hooks
   if (payrollData.length === 0) {
@@ -2250,20 +2264,9 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
 
       <CardContent ref={contentRef} className="px-1 py-1">
         <div className="space-y-2">
-          {/* OWING-ONLY TOGGLE (owner request Nov 21 2026): the arrears view is
-              this list filtered to drivers whose Paid box is below their net. */}
-          {isAdmin && (
-            <div className="flex items-center justify-end gap-2 px-1">
-              <button
-                type="button"
-                aria-pressed={owingOnly}
-                onClick={() => setOwingOnly((v) => !v)}
-                className={`text-xs rounded-md border px-2 py-1 transition-colors ${owingOnly ? 'bg-amber-500 text-white border-amber-500' : 'bg-surface text-label border-surface'}`}>
-                {owingOnly ? `Owing only (${owedByDriverId.size})` : 'Show owing only'}
-              </button>
-            </div>
-          )}
-          {visiblePayrollRows.map((data, idx) => {
+          {/* OWING-ONLY TOGGLE RETIRED (owner request Dec 3 2026): the button and
+              its filter are gone; the list is always every driver with stops. */}
+          {payrollRowsWithDeliveries.map((data, idx) => {
               const hasTaxOrDeductions = data.taxAmount > 0 || data.deductions > 0;
               const driverPayrollRecord = getDriverPayrollRecord(data.driver.id);
               const driverHasConfirmed = driverPayrollRecord?.status === 'driver_finalized' ||
@@ -2496,6 +2499,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                               const rawPaid = String(e.target.value ?? '').trim();
                                               await persistPaidAmount(driverKey, rawPaid === '' ? 0 : parsePaidAmount(rawPaid, 0));
                                             }}
+                                            style={paidFillStyle(paidValue, paidFallbackForCard)}
                                             className="flex rounded-md border px-1 py-1 text-base shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-md h-[18px] min-h-0 w-full px-1 py-0 text-[11px] leading-none text-right font-semibold" />
                                         </div>
                                       );
@@ -2544,10 +2548,13 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                         {canEditPaid ?
                           <button
                             type="button"
+                            disabled={paidCoversNet(parsePaidAmount(getPaidDraftValue(driverKey, paidFallbackForCard), paidFallbackForCard), paidFallbackForCard)}
                             onClick={() => setAddPaidTarget({ driverKey, driverName: data.driver?.full_name || data.driver?.user_name || 'this driver', fallback: paidFallbackForCard })}
-                            title="Add an amount to what has already been paid"
+                            title={paidCoversNet(parsePaidAmount(getPaidDraftValue(driverKey, paidFallbackForCard), paidFallbackForCard), paidFallbackForCard)
+                              ? 'Paid in full — nothing left to add'
+                              : 'Add an amount to what has already been paid'}
                             aria-label="Add to paid amount"
-                            className="h-5 w-5 shrink-0 rounded border bg-surface flex items-center justify-center text-[13px] font-bold leading-none cursor-pointer hover:bg-slate-100"
+                            className="h-5 w-5 shrink-0 rounded border bg-surface flex items-center justify-center text-[13px] font-bold leading-none cursor-pointer hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
                             style={{ borderColor: 'var(--border-slate-300)' }}>
                             +
                           </button> :

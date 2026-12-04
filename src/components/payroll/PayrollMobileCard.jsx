@@ -8,6 +8,25 @@ import { formatPayrollAmount } from '@/components/utils/currencyFormat';
 import AddToPaidDialog from './AddToPaidDialog';
 
 /**
+ * PAID BOX COLOUR CODING (owner request Dec 3 2026) — identical rules to the
+ * desktop Paid box: $0.00 yellow, below Net red, at/above Net green (and the
+ * + button is disabled). Inline background so it beats bg-white / dark:bg-*
+ * without an !important utility.
+ */
+const paidFillStyle = (paid, net) => {
+  const p = Number(paid) || 0;
+  const n = Number(net) || 0;
+  if (p === 0) return { backgroundColor: 'rgba(250, 204, 21, 0.32)' };
+  if (p + 0.005 < n) return { backgroundColor: 'rgba(239, 68, 68, 0.26)' };
+  return { backgroundColor: 'rgba(16, 185, 129, 0.26)' };
+};
+const paidCoversNet = (paid, net) => {
+  const p = Number(paid) || 0;
+  const n = Number(net) || 0;
+  return p > 0 && p + 0.005 >= n;
+};
+
+/**
  * Mobile-friendly payroll card for displaying driver payroll
  * Collapses stats into expandable sections and stacks pay summary vertically
  */
@@ -340,7 +359,8 @@ export default function PayrollMobileCard({
                         if (owedLocal.changed) setDriverNotes(owedLocal.notes);
                       }
                     }}
-                    className="h-[18px] w-full min-w-0 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-1 py-0 text-[11px] leading-none text-right font-semibold text-slate-900 dark:text-slate-100"
+                    style={paidFillStyle(Number.parseFloat(paidDraft || '0') || 0, periodNet)}
+                    className="h-[18px] min-h-0 w-full min-w-0 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-1 py-0 text-[11px] leading-none text-right font-semibold text-slate-900 dark:text-slate-100"
                   />
                 </div>
               ) : (
@@ -351,10 +371,13 @@ export default function PayrollMobileCard({
               {(isAdmin || currentUser?.id === data.driver.id) ?
                 <button
                   type="button"
+                  disabled={paidCoversNet(Number.parseFloat(paidDraft || '0') || 0, periodNet)}
                   onClick={() => setShowAddPaid(true)}
-                  title="Add an amount to what has already been paid"
+                  title={paidCoversNet(Number.parseFloat(paidDraft || '0') || 0, periodNet)
+                    ? 'Paid in full — nothing left to add'
+                    : 'Add an amount to what has already been paid'}
                   aria-label="Add to paid amount"
-                  className="h-[18px] w-[18px] shrink-0 rounded border border-slate-300 dark:border-slate-600 flex items-center justify-center text-[11px] font-bold leading-none">
+                  className="h-[18px] w-[18px] shrink-0 rounded border border-slate-300 dark:border-slate-600 flex items-center justify-center text-[11px] font-bold leading-none disabled:cursor-not-allowed disabled:opacity-40">
 
                   +
                 </button> :

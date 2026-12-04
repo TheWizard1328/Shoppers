@@ -900,9 +900,13 @@ export default function DriverPayroll() {
     });
   }, [payrollRecords, currentPeriod, driversInPayCycle, selectedDriverId, selectedCityId, payPeriod, payrollData?.appUsers]);
 
-  // Defensive dedupe: if duplicate Payroll records exist for the same driver+period
-  // (caused by create-instead-of-update bugs), only count the most recently updated one.
-  const totalNetPay = useMemo(() => {
+  // MOBILE HEADER NET (owner report Dec 3 2026: "the upper Net Pay value is
+  // matching the Summary Gross"): the header summed net_pay, and the stored
+  // fields are swapped by convention — net_pay holds the GROSS total while
+  // gross_pay holds the amount to be paid (the Summary's Net row). The sum now
+  // uses gross_pay, and the live figure from PayrollSummaryCard (which owns the
+  // real net, bonus and app fee included) overrides it as soon as it reports.
+  const totalNetPayFallback = useMemo(() => {
     const seen = new Map(); // key: driver_id+period → record
     for (const r of filteredPayrollRecords) {
       const key = `${r.driver_id}|${r.pay_period_start}|${r.pay_period_end}`;
@@ -912,9 +916,21 @@ export default function DriverPayroll() {
       }
     }
     let sum = 0;
-    for (const r of seen.values()) sum += Number(r.net_pay) || 0;
+    for (const r of seen.values()) {
+      const stored = Number(r.gross_pay);
+      if (Number.isFinite(stored)) sum += stored;
+    }
     return sum;
   }, [filteredPayrollRecords]);
+  // Reported by PayrollSummaryCard: its printed Net total, already scoped to the
+  // selected driver (or the sum of every driver in All Drivers mode).
+  const [summaryNetPay, setSummaryNetPay] = useState(null);
+  const handleNetTotalsChange = useCallback((net) => {
+    const value = Number(net);
+    if (!Number.isFinite(value)) return;
+    setSummaryNetPay((prev) => (prev != null && Math.abs(prev - value) < 0.005 ? prev : value));
+  }, []);
+  const totalNetPay = summaryNetPay != null ? summaryNetPay : totalNetPayFallback;
   // DELIVERIES BADGE — same rule and same UNIT weighting as the payroll cards
   // (owner reports Nov 7 2026: it read 0, then it counted after-hours pickups
   // once while the cards paid them differently). Uses the shared
@@ -2326,7 +2342,7 @@ export default function DriverPayroll() {
  disabled={isRefreshing || isPayrollSyncing || isLoadingPayroll}
  size="sm"
  variant="ghost"
- className="p-2 h-auto border border-slate-900 dark:border-white text-body"
+ className="p-2 h-auto border border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 hover:text-white dark:bg-emerald-600 dark:text-white dark:border-emerald-500 dark:hover:bg-emerald-500"
  title="Refresh payroll data"
  >
               
@@ -2532,6 +2548,7 @@ export default function DriverPayroll() {
             onFinalizePayroll={(data) => {
               console.log('Payroll finalized:', data);
             }}
+            onNetTotalsChange={handleNetTotalsChange}
             onPayrollRecordsChange={(records) => {
               setPayrollRecords(records);
               setPayrollData((prev) => {
