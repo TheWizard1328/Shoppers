@@ -192,7 +192,13 @@ export default function DeliveryForm({
   // identity is the ID prefix plus the explicit _interstore_* fields, never free
   // text. A record that carries a patient_id and a DID- id IS a patient
   // delivery, so no caller can force it into the InterStore editor.
-  const _recordIsInterStore = !!delivery && (
+  // OWNER RULE (Dec 4 2026): "these interstore drop offs that get created via the
+  // dialogue ... that actually has a patient ID should be edited like patients not
+  // like interstores." A real inter-store leg is an ISP/ISD container with NO
+  // patient_id. The return leg the drop-off dialog creates carries the store's
+  // "(ISD)" pseudo-patient, so it is a patient delivery: it edits in the patient
+  // form, never in the InterStore form, whatever its id or notes say.
+  const _recordIsInterStore = !!delivery && !String(delivery.patient_id || '').trim() && (
     /^IS[PD]-/i.test(String(delivery.delivery_id || ''))
     || !!(delivery._interstore_source_id || delivery._interstore_dest_id || delivery._interstore_stop_type)
   );
