@@ -598,6 +598,9 @@ export default function DeliveryMetrics() {
     const namesWithData = new Set();
     for (const d of scopedDeliveries) {
       if (!d?.delivery_date) continue;
+      // Only stops this page actually counts: patient stops plus after-hours
+      // pickups. A regular store pickup alone must not put a driver in the list.
+      if (!d.patient_id && !d.after_hours_pickup) continue;
       if (d.delivery_date < startStr || d.delivery_date > endStr) continue;
       if (!storeOk(d)) continue;
       if (d.driver_id) idsWithData.add(String(d.driver_id));
@@ -632,6 +635,9 @@ export default function DeliveryMetrics() {
     const storeIdsWithData = new Set();
     for (const d of scopedDeliveries) {
       if (!d?.delivery_date) continue;
+      // Same counted population as the metrics: patient stops and after-hours
+      // pickups only, never a regular daytime pickup.
+      if (!d.patient_id && !d.after_hours_pickup) continue;
       if (d.delivery_date < startStr || d.delivery_date > endStr) continue;
       const storeId = d.store_id || (d.patient_id ? patientStoreById.get(String(d.patient_id)) : null);
       if (storeId) storeIdsWithData.add(String(storeId));
@@ -1118,8 +1124,11 @@ export default function DeliveryMetrics() {
     const windowEndStr = format(endDate, 'yyyy-MM-dd');
     const pickupStops = scopedDeliveries.filter((d) => {
       if (!d.delivery_date) return false;
-      const isPickup = !d.patient_id || d.after_hours_pickup === true;
-      if (!isPickup) return false;
+      // OWNER RULE (Dec 4 2026): no metric on this page may count a pickup that
+      // is not an after-hours pickup, so this card samples after-hours pickups
+      // only. Regular daytime store pickups never appear in any figure here.
+      const isCountedPickup = d.after_hours_pickup === true && !d.patient_id;
+      if (!isCountedPickup) return false;
       if (d.delivery_date < windowStartStr || d.delivery_date > windowEndStr) return false;
       if (selectedStore !== 'all' || dispatcherStoreIds) {
         const activeStoreIds = selectedStore !== 'all' ? new Set([selectedStore]) : dispatcherStoreIds;
@@ -1481,12 +1490,12 @@ export default function DeliveryMetrics() {
             that sat idle is never read as a long wait. */}
         <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
           <MetricCard
-            title="Pickup Wait"
-            value={`${metrics.pickupWaitMinutes} min`}
+            title="After-Hours Pickup Wait"
+            value={metrics.pickupWaitSamples > 0 ? `${metrics.pickupWaitMinutes} min` : '—'}
             subtitle={
-              metrics.pickupWaitTotal > 0
-                ? `At the pharmacy · ${metrics.pickupWaitCoverage}% of ${metrics.pickupWaitTotal} pickups`
-                : 'No completed pickups in range'
+              metrics.pickupWaitSamples > 0
+                ? `At the pharmacy · ${metrics.pickupWaitCoverage}% of ${metrics.pickupWaitTotal} after-hours pickups`
+                : 'No after-hours pickups in range'
             }
             icon={Package}
             color="blue" />
