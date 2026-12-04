@@ -66,8 +66,46 @@ export function shouldReverseCodDeduction(delivery, truedUpAt) {
   return false;
 }
 
-/** Sum of adjustment cents per location_id (all adjustments, or since a stamp). */
-export function sumAdjustmentsByLoc(config, sinceIso = null) {
+/** Patient-name key used to compare one COD's money across records. */
+export function moneyNameKey(name) {
+  return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+/**
+ * Money the page is DEDUCTING right now, per location: `${nameKey}|${cents}`.
+ * Built from the same outstanding lists the deduction reads (items,
+ * deductItems, cashItems) so an adjustment can be checked against it.
+ */
+export function liveDeductKeysByLoc(outstandingByLoc) {
+  const out = new Map();
+  if (!outstandingByLoc) return out;
+  for (const loc of Object.keys(outstandingByLoc)) {
+    const sets = new Set();
+    const bucket = outstandingByLoc[loc] || {};
+    for (const listName of ['items', 'deductItems', 'cashItems']) {
+      for (const it of (Array.isArray(bucket[listName]) ? bucket[listName] : [])) {
+        const cents = Math.round(Number(it?.amount || 0) * 100);
+        const key = moneyNameKey(it?.patient);
+        if (cents > 0 && key) sets.add(`${key}|${cents}`);
+      }
+    }
+    if (sets.size) out.set(String(loc), sets);
+  }
+  return out;
+}
+
+/**
+ * Sum of adjustment cents per location_id (all adjustments, or since a stamp).
+ *
+ * OWNER REPORT Dec 3 2026 (Diana Watamaniuk $36.63, Callingwood): clearing the
+ * COD on a FAILED stop whose money is still carried by its retried stop is the
+ * right step, but the reversal then credited the card back too, so the one
+ * remaining deduction vanished and Callingwood read $36.63 HIGH. A reversal is
+ * only owed when that money no longer deducts anywhere. So any adjustment whose
+ * patient + cents is still live in the location's deduction lists is skipped
+ * (this also self-heals adjustments already written).
+ */
+export function sumAdjustmentsByLoc(config, sinceIso = null, liveKeysByLoc = null) {
   const out = new Map();
   const since = sinceIso ? new Date(sinceIso).getTime() : null;
   for (const a of Array.isArray(config?.card_adjustments) ? config.card_adjustments : []) {
@@ -79,6 +117,8 @@ export function sumAdjustmentsByLoc(config, sinceIso = null) {
     }
     const cents = Math.round(Number(a?.amount_cents || 0));
     if (!cents) continue;
+    const live = liveKeysByLoc?.get?.(loc);
+    if (live && live.has(`${moneyNameKey(a?.patient_name)}|${cents}`)) continue;
     out.set(loc, (out.get(loc) || 0) + cents);
   }
   return out;

@@ -11,7 +11,7 @@ import { toast } from "sonner";
 import { isAppOwner, userHasRole } from "@/components/utils/userRoles";
 import { edmontonBusinessDayKey, edmontonWallString, parseAnyTimestamp } from "@/components/utils/albertaTime";
 import { changeCodTender, refundCodDelivery } from "./codTenderActions";
-import { sumAdjustmentsByLoc } from '@/components/utils/cardBalanceAdjustments';
+import { sumAdjustmentsByLoc, liveDeductKeysByLoc } from '@/components/utils/cardBalanceAdjustments';
 import { addManualTransfer, deleteManualTransfer, manualTransfersSince, sumManualTransfersByLoc, FOLDER_KEY } from '@/components/utils/cardTransfers';
 import { buildStoreToLocMap, computeWeeklyCodTotalsByStore, weeklyAvgByLocFromStores, getBalanceLevel, safeBalanceLevel, BALANCE_LEVELS, computeCodOutstandingDetailed, loadCardPayouts, loadCardTopups, loadDeliveryCardCredits, computeNetCollected, DEFAULT_FOLDER_RATE, payoutsByLocation, computePendingCodDeduction, estimateCardFeeCents, folderCentsFor, markFailedCodRefunded, invalidateIdbReadCache, invalidateServerOverlay, sendFailedRefundAlerts, getAllDeliveriesIdb, publishFromBalancesPage, healDeliveryMirror } from "./useSquareBalancesSummary";
 import { getSummarySnapshot, deserializeSummary, mergeRowsIntoSummarySnapshot } from "./squareBalancesOfflineManager";
@@ -2822,7 +2822,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
     // the card estimate and then removed (COD cleared, or its delivery
     // deleted) is added back here so the balance stops reading short by that
     // exact amount. Scope mirrors credits/withdrawals: since the last true-up.
-    const adjustmentCentsByLoc = sumAdjustmentsByLoc(config, config?.trued_up_at || null);
+    // A reversal is only owed when the money no longer deducts anywhere: the
+    // same patient + cents still sitting in a deduction list means the charge
+    // is still on the card once, so crediting it back would read HIGH (owner
+    // report Dec 3 2026, Diana Watamaniuk $36.63 Callingwood).
+    const liveDeductKeys = liveDeductKeysByLoc(localOutstanding || codOutstandingByLoc || null);
+    const adjustmentCentsByLoc = sumAdjustmentsByLoc(config, config?.trued_up_at || null, liveDeductKeys);
     // MANUAL CARD TRANSFERS (owner report Dec 2 2026): money the owner moved
     // between the cards or out of the folder. Square never exposes these, so
     // they are recorded on the config and applied here — the source card loses

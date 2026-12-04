@@ -84,6 +84,35 @@ Deno.serve(async (req) => {
     }
     if (!locationId) return json({ success: false, skipped: 'no_location' });
 
+    // GUARD — OWNER REPORT Dec 3 2026 (Diana Watamaniuk $36.63, Callingwood):
+    // clearing the COD on a FAILED stop whose money is still carried by the
+    // retried stop removes a DUPLICATE deduction, which is the right step. It
+    // must not also credit the card back, or the charge disappears entirely and
+    // the card reads high by one COD. Skip the reversal when the same money
+    // (same store, same cents, same patient) still lives on another stop.
+    const normName = (v: any) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const removedKey = normName(patientName);
+    if (removedKey && storeId && amountCents > 0) {
+      try {
+        const recent = await base44.asServiceRole.entities.Delivery
+          .filter({ store_id: storeId }, '-created_date', 200)
+          .catch(() => []);
+        const candidates = (Array.isArray(recent) ? recent : []).filter((d: any) => {
+          if (!d?.id || String(d.id) === String(deliveryId || '')) return false;
+          if (['cancelled', 'returned'].includes(String(d?.status || ''))) return false;
+          return Math.round(Number(d?.cod_total_amount_required || 0) * 100) === amountCents;
+        });
+        for (const cand of candidates.slice(0, 25)) {
+          if (!cand?.patient_id) continue;
+          const pat = await base44.asServiceRole.entities.Patient.get(String(cand.patient_id)).catch(() => null);
+          const candKey = normName(pat?.full_name || pat?.name || (cand as any)?.patient_name);
+          if (candKey && candKey === removedKey) {
+            return json({ success: true, skipped: 'still_live', live_delivery_id: cand.id });
+          }
+        }
+      } catch (_) { /* best-effort guard: never block the reversal on it */ }
+    }
+
     const list = Array.isArray(config.card_adjustments) ? [...config.card_adjustments] : [];
     const dupe = list.some((a: any) => String(a?.delivery_id || '') === String(deliveryId || '')
       && String(a?.kind || '') === kind

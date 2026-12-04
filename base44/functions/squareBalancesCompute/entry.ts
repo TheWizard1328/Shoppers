@@ -655,6 +655,26 @@ async function computeSummary(b44, userId) {
   // delivery deleted) is added back here so the balance stops reading short.
   // Scope mirrors credits/withdrawals: since the last true-up.
   const adjCentsByLoc = new Map<string, number>();
+  // OWNER REPORT Dec 3 2026 (Diana Watamaniuk $36.63, Callingwood): clearing the
+  // COD on a FAILED stop whose money is still carried by the retried stop is the
+  // right step, but the reversal then also credited the card back, so the one
+  // remaining deduction vanished and the card read $36.63 HIGH. A reversal is
+  // only owed when that money no longer deducts anywhere, so any adjustment
+  // whose patient + cents is still live in the location's deduction lists is
+  // skipped (this also self-heals adjustments already written).
+  const _moneyKey = (name: any) => String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const liveDeductKeysByLoc = new Map<string, Set<string>>();
+  for (const [locId, bucket] of Object.entries((codOutstandingDetailed as any) || {})) {
+    const keys = new Set<string>();
+    for (const listName of ['items', 'deductItems', 'cashItems']) {
+      for (const it of (((bucket as any)?.[listName]) || [])) {
+        const cents = Math.round(Number(it?.amount || 0) * 100);
+        const key = _moneyKey(it?.patient);
+        if (cents > 0 && key) keys.add(`${key}|${cents}`);
+      }
+    }
+    if (keys.size) liveDeductKeysByLoc.set(String(locId), keys);
+  }
   for (const a of (Array.isArray((config as any)?.card_adjustments) ? (config as any).card_adjustments : [])) {
     const locId = String(a?.location_id || '');
     if (!locId) continue;
@@ -664,6 +684,8 @@ async function computeSummary(b44, userId) {
     }
     const cents = Math.round(Number(a?.amount_cents || 0));
     if (!cents) continue;
+    const liveKeys = liveDeductKeysByLoc.get(locId);
+    if (liveKeys && liveKeys.has(`${_moneyKey(a?.patient_name)}|${cents}`)) continue;
     adjCentsByLoc.set(locId, (adjCentsByLoc.get(locId) || 0) + cents);
   }
   for (const loc of (config.locations || [])) {
