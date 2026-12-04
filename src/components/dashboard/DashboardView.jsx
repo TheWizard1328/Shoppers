@@ -6,6 +6,7 @@ import { base44 } from "@/api/base44Client";
 import { fetchDriverDailyActivityCached } from '@/components/utils/driverDailyActivityCache';
 import { isAppOwner } from '@/components/utils/userRoles';
 import { useInterStoreLocation, useInterStoreDisplayName, isInterStoreDelivery } from '@/components/utils/interStoreDisplayName';
+import { useCyclingLocationName } from '@/components/utils/cyclingLocationCache';
 import SnapshotTimeline from "@/components/snapshot/SnapshotTimeline";
 import WinterModeBanner from "@/components/dashboard/WinterModeBanner";
 import PayrollConfirmBanner from "@/components/payroll/PayrollConfirmBanner";
@@ -332,9 +333,15 @@ function DashboardView({
         ? `${immersiveOverlayStore?.name || 'Store'} Pickup`
         : immersiveOverlayPatient?.full_name || immersiveOverlayDelivery?.patient_name || 'Next stop';
 
-  // For cycling markers, show formatted GPS coordinates as the address sub-line
+  // OWNER REPORT (Dec 4 2026): "instead of showing the GPS coordinates for the
+  // cycling start and the cycling end route markers it shows the name of the
+  // cycling marker location. For example this one should show Callingwood Flo."
+  // The sub-line now names the saved CyclingLocation the marker sits on, and the
+  // coordinates survive only as a last resort when no spot matches.
+  const immersiveCyclingLocationName = useCyclingLocationName(immersiveIsCyclingMarker ? immersiveOverlayDelivery : null);
   const immersiveCyclingGpsLabel = (() => {
     if (!immersiveIsCyclingMarker) return null;
+    if (immersiveCyclingLocationName) return immersiveCyclingLocationName;
     const lat = immersiveOverlayDelivery?.cycling_latitude;
     const lng = immersiveOverlayDelivery?.cycling_longitude;
     if (lat == null || lng == null) return null;

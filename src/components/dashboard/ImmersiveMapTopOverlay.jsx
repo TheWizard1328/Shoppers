@@ -50,8 +50,12 @@ export default function ImmersiveMapTopOverlay({ delivery, store, patient, isPic
   const resolvedAddress = (() => {
     if (address) return address;
     if (isCyclingMarker) {
-      // Address prop (from DashboardView) carries formatted GPS coordinates.
-      // If it's missing (legacy path), format them inline from the delivery record.
+      // OWNER REPORT (Dec 4 2026): the sub-line names the cycling marker's saved
+      // location ("Callingwood Flo"), never its raw coordinates. DashboardView
+      // resolves that name and passes it as `address`; the persisted
+      // cycling_location_name is the next rung, and coordinates are the last
+      // resort for a marker that sits on no saved spot.
+      if (delivery?.cycling_location_name) return delivery.cycling_location_name;
       const lat = delivery?.cycling_latitude;
       const lng = delivery?.cycling_longitude;
       if (lat != null && lng != null) {
