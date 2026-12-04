@@ -408,7 +408,10 @@ export default function RouteActionButtons({
         animate={{ scale: 1, opacity: hideForExpandedCard ? 0 : 1 }}
         exit={{ scale: 0, opacity: 0 }}
         transition={{ type: 'spring', stiffness: 260, damping: 20 }}
-        className="z-[100] flex items-center gap-2"
+        /* OWNER RULE Dec 3 2026: the manual route optimization FAB, the torch
+           FAB and the map-cycle FAB all sit at the same level (10080) and none
+           of them hides behind a form or dialog. Was z-[100]. */
+        className="z-[10080] flex items-center gap-2"
         style={{
           position: fabPosition,
           bottom: `${optimizeFabBottom}px`,
