@@ -1533,80 +1533,87 @@ export default function DeliveryMetrics() {
                 </CardContent>
               </Card>
             )}
-            <Card className="bg-surface border-surface">
-              <CardHeader>
-                <CardTitle className="text-sm leading-snug text-body sm:text-base">
-                  {dateRange === 'year' ? 'Monthly Delivery Performance' : 'Daily Delivery Performance'}
-                  {isWeeklyRangeForChart && showComparison ? " (Current vs. Previous Week)" : ""}
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="h-[230px] w-full sm:h-[300px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={metrics.dailyData}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey={isWeeklyRangeForChart ? "day" : "date"} tick={{ fontSize: 10 }} interval="preserveStartEnd" minTickGap={12} />
-                    <YAxis tick={{ fontSize: 10 }} width={30} />
-                    <Tooltip 
-                      formatter={(value, name, props) => {
-                        // Don't modify the displayed value, just show it as-is
-                        return [value, name];
-                      }}
-                      labelFormatter={(label) => label}
-                    />
-                    <Legend 
-                      content={({ payload }) => {
-                        if (!payload) return null;
-                        const currentItems = payload.filter(item => !item.dataKey.startsWith('prev'));
-                        const prevItems = payload.filter(item => item.dataKey.startsWith('prev'));
+            {/* OWNER RULE (Dec 4 2026): the Daily Delivery Performance line is
+                meaningless for Today — it is a single day, so the graph collapses
+                to one point per series. Today keeps only Deliveries by Hour of
+                Day. Every other range keeps the daily graph. */}
+            {dateRange !== 'today' && (
+              <Card className="bg-surface border-surface">
+                <CardHeader>
+                  <CardTitle className="text-sm leading-snug text-body sm:text-base">
+                    {dateRange === 'year' ? 'Monthly Delivery Performance' : 'Daily Delivery Performance'}
+                    {isWeeklyRangeForChart && showComparison ? " (Current vs. Previous Week)" : ""}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="h-[230px] w-full sm:h-[300px]">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={metrics.dailyData}>
+                      <CartesianGrid strokeDasharray="3 3" />
+                      <XAxis dataKey={isWeeklyRangeForChart ? "day" : "date"} tick={{ fontSize: 10 }} interval="preserveStartEnd" minTickGap={12} />
+                      <YAxis tick={{ fontSize: 10 }} width={30} />
+                      <Tooltip 
+                        formatter={(value, name, props) => {
+                          // Don't modify the displayed value, just show it as-is
+                          return [value, name];
+                        }}
+                        labelFormatter={(label) => label}
+                      />
+                      <Legend 
+                        content={({ payload }) => {
+                          if (!payload) return null;
+                          const currentItems = payload.filter(item => !item.dataKey.startsWith('prev'));
+                          const prevItems = payload.filter(item => item.dataKey.startsWith('prev'));
                         
-                        return (
-                          <div className="flex flex-col sm:flex-row justify-center gap-2 sm:gap-6 mt-2 text-xs">
-                            <div className="flex flex-col items-center gap-1">
-                              <span className="font-semibold text-slate-600 dark:text-slate-400">Current:</span>
-                              <div className="flex flex-wrap justify-center gap-x-3 gap-y-1">
-                                {currentItems.map((item, index) => (
-                                  <span key={index} className="flex items-center gap-1">
-                                    <span className="w-3 h-0.5 rounded" style={{ backgroundColor: item.color }}></span>
-                                    <span className="text-label">{item.value}</span>
-                                  </span>
-                                ))}
-                              </div>
-                            </div>
-                            {prevItems.length > 0 && (
+                          return (
+                            <div className="flex flex-col sm:flex-row justify-center gap-2 sm:gap-6 mt-2 text-xs">
                               <div className="flex flex-col items-center gap-1">
-                                <span className="font-semibold text-slate-400 dark:text-slate-400">Previous:</span>
+                                <span className="font-semibold text-slate-600 dark:text-slate-400">Current:</span>
                                 <div className="flex flex-wrap justify-center gap-x-3 gap-y-1">
-                                  {prevItems.map((item, index) => (
+                                  {currentItems.map((item, index) => (
                                     <span key={index} className="flex items-center gap-1">
-                                      <span className="w-3 h-0.5 rounded opacity-60" style={{ backgroundColor: item.color, backgroundImage: 'repeating-linear-gradient(90deg, transparent, transparent 2px, var(--bg-white) 2px, var(--bg-white) 4px)' }}></span>
-                                      <span style={{ color: 'var(--text-slate-400)' }}>{item.value.replace('Prev ', '')}</span>
+                                      <span className="w-3 h-0.5 rounded" style={{ backgroundColor: item.color }}></span>
+                                      <span className="text-label">{item.value}</span>
                                     </span>
                                   ))}
                                 </div>
                               </div>
-                            )}
-                          </div>
-                        );
-                      }}
-                    />
-                    <Line type="monotone" dataKey="completed" stroke="#10b981" name="Completed" strokeWidth={2} />
-                    <Line type="monotone" dataKey="failed" stroke="#ef4444" name="Failed" strokeWidth={2} />
-                    <Line type="monotone" dataKey="returned" stroke="#f59e0b" name="Returned" strokeWidth={2} />
-                    <Line type="monotone" dataKey="total" stroke="#3b82f6" name="Total" strokeWidth={2} />
-                    {showComparison && isWeeklyRangeForChart &&
-                    <>
-                        <Line type="monotone" dataKey="prevCompleted" stroke="#10b981" name="Prev Completed" strokeWidth={2} strokeDasharray="5 5" opacity={0.6} />
-                        <Line type="monotone" dataKey="prevFailed" stroke="#ef4444" name="Prev Failed" strokeWidth={2} strokeDasharray="5 5" opacity={0.6} />
-                        <Line type="monotone" dataKey="prevReturned" stroke="#f59e0b" name="Prev Returned" strokeWidth={2} strokeDasharray="5 5" opacity={0.6} />
-                        <Line type="monotone" dataKey="prevTotal" stroke="#3b82f6" name="Prev Total" strokeWidth={2} strokeDasharray="5 5" opacity={0.6} />
-                      </>
-                    }
-                  </LineChart>
-                </ResponsiveContainer>
-                </div>
-              </CardContent>
-            </Card>
+                              {prevItems.length > 0 && (
+                                <div className="flex flex-col items-center gap-1">
+                                  <span className="font-semibold text-slate-400 dark:text-slate-400">Previous:</span>
+                                  <div className="flex flex-wrap justify-center gap-x-3 gap-y-1">
+                                    {prevItems.map((item, index) => (
+                                      <span key={index} className="flex items-center gap-1">
+                                        <span className="w-3 h-0.5 rounded opacity-60" style={{ backgroundColor: item.color, backgroundImage: 'repeating-linear-gradient(90deg, transparent, transparent 2px, var(--bg-white) 2px, var(--bg-white) 4px)' }}></span>
+                                        <span style={{ color: 'var(--text-slate-400)' }}>{item.value.replace('Prev ', '')}</span>
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        }}
+                      />
+                      <Line type="monotone" dataKey="completed" stroke="#10b981" name="Completed" strokeWidth={2} />
+                      <Line type="monotone" dataKey="failed" stroke="#ef4444" name="Failed" strokeWidth={2} />
+                      <Line type="monotone" dataKey="returned" stroke="#f59e0b" name="Returned" strokeWidth={2} />
+                      <Line type="monotone" dataKey="total" stroke="#3b82f6" name="Total" strokeWidth={2} />
+                      {showComparison && isWeeklyRangeForChart &&
+                      <>
+                          <Line type="monotone" dataKey="prevCompleted" stroke="#10b981" name="Prev Completed" strokeWidth={2} strokeDasharray="5 5" opacity={0.6} />
+                          <Line type="monotone" dataKey="prevFailed" stroke="#ef4444" name="Prev Failed" strokeWidth={2} strokeDasharray="5 5" opacity={0.6} />
+                          <Line type="monotone" dataKey="prevReturned" stroke="#f59e0b" name="Prev Returned" strokeWidth={2} strokeDasharray="5 5" opacity={0.6} />
+                          <Line type="monotone" dataKey="prevTotal" stroke="#3b82f6" name="Prev Total" strokeWidth={2} strokeDasharray="5 5" opacity={0.6} />
+                        </>
+                      }
+                    </LineChart>
+                  </ResponsiveContainer>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
 
             {/* Render separate chart for previous period if not a weekly range and comparison is enabled */}
             {showComparison && !isWeeklyRangeForChart && metrics.prevDailyData.length > 0 &&
