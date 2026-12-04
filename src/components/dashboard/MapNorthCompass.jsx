@@ -130,7 +130,7 @@ export default function MapNorthCompass({ visible = false, alwaysShowWhenRotated
       onClick={handleReset}
       aria-label={source === 'device' ? 'Device compass — tap to point the map north up' : source === 'relative' ? 'Compass needs calibration — tap for north up' : 'North up'}
       title={source === 'device' ? 'Compass — tap for north up' : source === 'relative' ? 'Compass calibration needed — tap for north up' : 'North up'}
-      /* OWNER REQUEST (Nov 26 2026, second try): the stop cards' z-[10070] is
+      /* OWNER REQUEST (Nov 26 2026, second try): the stop cards' z-[10090] is
          TRAPPED inside their own wrapper (DashboardView's absolute
          inset-x-0 bottom-0 z-[700]), so a sibling at z-[10069] painted OVER the
          whole card layer. The needle must sit BELOW that container instead:

@@ -68,8 +68,8 @@ export default function FABControls({
   // Mirror GuideAssistant's pattern: hide the map FABs while a stop card is
   // expanded. The expanded card (StopCard.jsx anchored/full-height view) can
   // render taller than the collapsed-height measurement these FABs use for
-  // their `bottom` offset (stopCardsBaseHeight), and the card's z-index
-  // (z-[10070]) is far above the FABs' (z-[100]) — so without this, an
+  // their `bottom` offset (stopCardsBaseHeight), and the card container's
+  // z-index (z-[10090], one step above the FABs' 10080) — so without this, an
   // expanded card on portrait mobile visually covers the FABs entirely.
   // OWNER RULE Dec 3 2026 (supersedes the Nov expanded-card hide): "all three of
   // the fabs are disappearing ... when the cards expand. They should stay

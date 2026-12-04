@@ -84,10 +84,11 @@ export default function RouteOptimizationCompareDialog({ open, onClose, rows = [
     return orderBase;
   })();
 
-  // OWNER RULE (Dec 2 2026): this Before vs After panel must sit ABOVE the map
-  // cycle FAB. The FAB is fixed at zIndex 10080 (it floats over stop cards and
-  // dialogs), so the panel uses 10100 with its backdrop at 10090. Still below the
-  // mobile header/nav (51000) and the floating notices (62000).
+  // OWNER RULES: this Before vs After panel must sit ABOVE the three FABs (torch,
+  // map cycle, manual optimize — all at 10080) AND above the stop card container,
+  // which moved to 10090 on Dec 3 2026 so an expanded card blocks the FABs on
+  // narrow screens. The panel is now 10110 with its backdrop at 10100. Still well
+  // below the mobile header/nav (51000) and the floating notices (62000).
   // Mobile: center in the space between the top header (~56px) and bottom nav (~64px)
   // so the dialog sits visually centred in the usable viewport area
   const positionStyle = isMobile
@@ -98,7 +99,7 @@ export default function RouteOptimizationCompareDialog({ open, onClose, rows = [
         transform: "translate(-50%, -50%)",
         width: "calc(100vw - 24px)",
         maxWidth: 480,
-        zIndex: 10100,
+        zIndex: 10110,
       }
     : {
         position: "fixed",
@@ -108,7 +109,7 @@ export default function RouteOptimizationCompareDialog({ open, onClose, rows = [
         width: "auto",
         minWidth: 360,
         maxWidth: 520,
-        zIndex: 10100,
+        zIndex: 10110,
       };
 
   // Accent colors — hand-picked light/dark pairs (amber/emerald/blue/green/red)
@@ -135,7 +136,7 @@ export default function RouteOptimizationCompareDialog({ open, onClose, rows = [
     <>
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-black/40 z-[10090]"
+        className="fixed inset-0 bg-black/40 z-[10100]"
         onClick={onClose}
       />
 

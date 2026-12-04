@@ -93,7 +93,7 @@ export default function HeyDocOverlay({
             exit={{ opacity: 0, y: -8, scale: 0.95 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
             style={{ ...anchorStyle, transformOrigin: 'top left', pointerEvents: 'auto' }}
-            className="z-[10090] mx-auto max-w-sm rounded-xl border border-slate-200 bg-white/95 p-3 shadow-xl backdrop-blur dark:border-slate-700 dark:bg-slate-800/95"
+            className="z-[10120] mx-auto max-w-sm rounded-xl border border-slate-200 bg-white/95 p-3 shadow-xl backdrop-blur dark:border-slate-700 dark:bg-slate-800/95"
           >
             <div className="flex items-start gap-2">
               <div className="mt-0.5 shrink-0 text-slate-600 dark:text-slate-300">{chipIcon}</div>
@@ -125,7 +125,7 @@ export default function HeyDocOverlay({
             style={{ ...anchorStyle, transformOrigin: 'top left', pointerEvents: 'auto' }}
             // GREEN = active listening (matches the armed mic). Red stays
             // reserved for off/error.
-            className="z-[10090] mx-auto max-w-sm rounded-xl border border-emerald-300 bg-emerald-50/95 p-3 shadow-xl backdrop-blur dark:border-emerald-700 dark:bg-emerald-950/90"
+            className="z-[10120] mx-auto max-w-sm rounded-xl border border-emerald-300 bg-emerald-50/95 p-3 shadow-xl backdrop-blur dark:border-emerald-700 dark:bg-emerald-950/90"
           >
             <div className="flex items-start gap-2">
               <div className="mt-0.5 shrink-0 animate-pulse text-emerald-600 dark:text-emerald-400"><Mic className="w-4 h-4" /></div>

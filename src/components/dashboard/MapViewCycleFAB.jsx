@@ -323,12 +323,16 @@ export default function MapViewCycleFAB({
           to stay visible but be at the same z level as the manual route
           optimization Fab and the flashlight Fab."
          Visible z is 10080 — the exact level the torch FAB (TorchFAB) and the
-         manual route optimization FAB (RouteActionButtons) now share — so all
-         three float together above the stop cards (10070) and above the Add to
-         Route / patient form dimmers (10020 desktop, 60000 and 65000 on a phone).
-         Nothing hides the button for a form or dialog any more. An EXPANDED stop
-         card still drops it to z 100 with pointer events off, so a card that
-         grows over the FAB is never covered by it. */
+         manual route optimization FAB (RouteActionButtons) share — so all three
+         float together, and above the Add to Route / patient form dimmers (10020
+         desktop, 60000 and 65000 on a phone). Nothing hides the button for a form
+         or dialog any more.
+         STOP CARD LADDER (owner rule Dec 3 2026, supersedes "FABs above the
+         cards"): the stop card container is one step higher at 10090, so when a
+         card expands on a narrow screen the container paints over all three FABs
+         and eats their taps instead of the buttons covering the card controls.
+         The FABs stay visible underneath and come back the moment the card
+         collapses. */
       aria-hidden={hiddenForOverlay ? 'true' : undefined}
       style={{ position: fabPosition, bottom: `${bottomPixels}px`, right: `${rightPixels}px`, zIndex: hiddenForOverlay ? 100 : 10080, pointerEvents: hiddenForOverlay ? 'none' : 'auto', opacity: hiddenForOverlay ? 0 : 1 }}>
       

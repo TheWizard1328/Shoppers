@@ -209,7 +209,7 @@ function StopCardsSection({
       /* OWNER REQUEST (Nov 26 2026): the map FAB row measures THIS edge to sit
          exactly 5px above the panel instead of trusting a remembered height. */
       data-stop-cards-panel="true"
-      className="horizontal-cards-container absolute left-0 right-0 z-[10070] pointer-events-none flex flex-col justify-end transition-transform duration-500 ease-in-out will-change-transform"
+      className="horizontal-cards-container absolute left-0 right-0 z-[10090] pointer-events-none flex flex-col justify-end transition-transform duration-500 ease-in-out will-change-transform"
 
       style={{
         position: 'absolute',
