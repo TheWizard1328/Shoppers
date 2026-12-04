@@ -772,6 +772,10 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   const [noteSaving, setNoteSaving] = useState(false);
   const [driverNoteView, setDriverNoteView] = useState(null);
   const [codCollectedTodayByLoc, setCodCollectedTodayByLoc] = useState({}); // owner-only: today's collected CODs per card
+  // LOGGED-SWIPE MATCH INDEX (owner request Dec 4 2026): every COD delivery per
+  // card, built from the local delivery mirror, so a logged swipe can be retired
+  // by an exact COD that arrives days later (the collected-today window cannot).
+  const [codSwipeMatchByLoc, setCodSwipeMatchByLoc] = useState({});
   const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined); // owner-only: ACTIVE SquareCatalogItems = uncollected, all dates
   // ROW SNAPSHOT (owner request Nov 18 2026): the four row sections used to be
   // rebuilt from live reads on every load, so cards painted instantly and the
@@ -2323,6 +2327,36 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         console.warn('[SquareBalances] combined-transaction grouping skipped:', e?.message || e);
       }
 
+      // ── LOGGED SWIPE ↔ COD DELIVERY INDEX (owner request Dec 4 2026) ──────
+      // "there is a $5.82 swipe on the BD card that is not showing up on the
+      // deliveries yet ... if an exact COD delivery arrives that matches the
+      // Pending swipes I add in I would like the Pending swipe to be either
+      // marked as matched or just removed." A logged swipe is real money off the
+      // card with no delivery behind it, so it deducts; the moment a COD
+      // delivery with the SAME exact cents lands on that card, the delivery's own
+      // COD deduction takes over and the swipe must stop deducting. Built from
+      // the LOCAL delivery mirror (zero API cost) rather than the today/yesterday
+      // collected window, because the delivery can arrive days after the swipe.
+      const swipeMatch = {};
+      const matchSource = Array.isArray(idbAll) && idbAll.length ? idbAll : deliveryList;
+      for (const d of matchSource || []) {
+        const cents = centsOf(d?.cod_total_amount_required);
+        if (!(cents > 0)) continue;
+        const loc = storeToLoc.get(String(d?.store_id || ''));
+        if (!loc) continue;
+        const st = String(d?.status || '').toLowerCase();
+        // A cancelled/returned COD never deducts, so it can never retire a swipe.
+        if (st === 'cancelled' || st === 'returned') continue;
+        const createdMs = new Date(d?.created_date || d?.updated_date || 0).getTime();
+        if (!swipeMatch[loc]) swipeMatch[loc] = [];
+        swipeMatch[loc].push({
+          delivery_id: String(d.id),
+          cents,
+          createdMs: Number.isFinite(createdMs) ? createdMs : 0
+        });
+      }
+      setCodSwipeMatchByLoc(swipeMatch);
+
       const out = {};
       for (const [locId, rows] of byLoc) out[locId] = rows;
       codCollectedTodayRef.current = out;
@@ -3229,8 +3263,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
     });
   }, [perLocationBase, pendingSwipesByLoc, manualSwipes.rows, listedCodKeysByLoc, swipeAlreadyReconciled]);
 
-  // Auto-clear: a logged swipe disappears as soon as a collected delivery for
-  // the same card matches its amount (owner rule Nov 22 2026).
+  // Auto-clear: a logged swipe disappears as soon as an EXACT COD delivery for
+  // the same card exists, collected or not (owner rules Nov 22 2026 and
+  // Dec 4 2026).
   useEffect(() => {
     if (!ownerCanEdit || !manualSwipes.rows.length) return;
     // OWNER REPORT (Nov 26 2026): "I add a second swipe log item and it appears
@@ -3265,12 +3300,28 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // Only a collection newer than the log itself can satisfy it. With no
         // usable timestamps the log stays open (owner rule: it must be visible).
         && swipeMs != null && collectedMs(r) != null && collectedMs(r) > swipeMs);
-      if (hit) {
-        claimedDeliveryIds.add(String(hit.delivery_id));
-        manualSwipes.close(swipe.id, 'matched', hit.delivery_id);
+      let matchId = hit?.delivery_id ? String(hit.delivery_id) : null;
+      // OWNER REQUEST (Dec 4 2026): an EXACT COD delivery arriving on that card
+      // retires the logged swipe, even when nothing has been collected yet. The
+      // delivery must be at least as new as the log (1 h of slack for clock
+      // skew), because a delivery that already existed when the swipe was logged
+      // is the Nov 26 instant-clear bug: it would flip the row to cleared the
+      // second it saved and quietly raise the card.
+      if (!matchId && swipeMs != null) {
+        const floor = swipeMs - 3600000;
+        const pool = codSwipeMatchByLoc?.[swipe.location_id] || [];
+        const m = pool.find((r) => r?.delivery_id
+          && !claimedDeliveryIds.has(String(r.delivery_id))
+          && r.cents === cents
+          && r.createdMs >= floor);
+        if (m) matchId = String(m.delivery_id);
+      }
+      if (matchId) {
+        claimedDeliveryIds.add(matchId);
+        manualSwipes.close(swipe.id, 'matched', matchId);
       }
     }
-  }, [ownerCanEdit, manualSwipes.rows, manualSwipes.close, codCollectedTodayByLoc]);
+  }, [ownerCanEdit, manualSwipes.rows, manualSwipes.close, codCollectedTodayByLoc, codSwipeMatchByLoc]);
 
 
   // ── PAGE-TRUTH PUBLISH (owner fix Oct 20 2026) ───────────────────────────
