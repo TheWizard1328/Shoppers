@@ -703,10 +703,17 @@ export const createTurnPreviewController = (options) => {
     /**
      * @returns {{ bounds: number[][]|null, reason: string, turn: object|null }}
      */
-    evaluate({ legKey, encodedPoints, driverLat, driverLng, currentZoom, phase, userControlling, travelMode }) {
+    evaluate({ legKey, encodedPoints, driverLat, driverLng, currentZoom, phase, locked = true, userControlling, travelMode }) {
       if (phase !== 2) {
         activeTurn = null;
         return { bounds: null, reason: 'not_phase_2', turn: null };
+      }
+      // OWNER RULE (Dec 4 2026): the turn preview (zoom AND the heads-up rotation
+      // it drives) only runs while the map cycle FAB is LOCKED in Phase 2. An
+      // unlocked Phase 2 means the driver panned or zoomed and owns the view.
+      if (locked !== true) {
+        activeTurn = null;
+        return { bounds: null, reason: 'phase_2_unlocked', turn: null };
       }
       if (!Array.isArray(encodedPoints) || encodedPoints.length < 3) {
         activeTurn = null;

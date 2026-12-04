@@ -68,7 +68,22 @@ export default function MapSection({
     onImmersiveMapTap?.();
     if ((isDispatcher || isAdmin) && !isDriver) { handleMapViewCycle?.(); return; }
     if (!immersiveHidden) {
-      window.dispatchEvent(new CustomEvent('mapDoubleTapZoom', { detail: { delta: 0.5 } }));
+      // OWNER RULE (Dec 4 2026): "the double tap should just reset to North up if
+      // it's not already North up without doing any one step in zoom until the
+      // next double tap." So a rotated map's first double tap only swings it back
+      // north-up; the next double tap (now north-up) zooms as usual.
+      const bearing = (() => {
+        try {
+          const v = Number(typeof window.__getMapBearing === 'function' ? window.__getMapBearing() : window.__mapBearing);
+          return Number.isFinite(v) ? v : 0;
+        } catch { return 0; }
+      })();
+      const offNorthDeg = Math.abs(((bearing + 540) % 360) - 180);
+      if (offNorthDeg >= 1.5) {
+        try { if (typeof window.__resetMapNorth === 'function') window.__resetMapNorth(); } catch { /* cosmetic */ }
+      } else {
+        window.dispatchEvent(new CustomEvent('mapDoubleTapZoom', { detail: { delta: 0.5 } }));
+      }
       // Double-tap zoom is treated the same as a manual drag/pinch — it unlocks the FAB,
       // sets free-pan mode (mapUserUnlockedRef=true), and stays unlocked until the driver
       // explicitly taps the FAB to re-lock. This matches the user's expectation: any

@@ -242,7 +242,10 @@ export function decodeGooglePolyline(encoded) {
 
 // Merge two CONSECUTIVE legs' polylines into one continuous polyline
 // (drops the duplicated junction coordinate). Returns null if both inputs are null.
-function mergeGooglePolylines(first, second) {
+// Exported so repolylineActiveRoute can merge a via chain's sections the same way
+// (owner report Dec 4 2026: the current leg drew only as far as its first
+// deviation point because the caller kept sections[0] alone).
+export function mergeGooglePolylines(first, second) {
   if (!first) return second || null;
   if (!second) return first || null;
   const a = decodeGooglePolyline(first);

@@ -315,6 +315,9 @@ function DeliveryMap({
     let programmaticAt = 0;
     let prevPhase = null;
     let prevLocked = null;
+    // Owner rule Dec 4 2026: losing the FAB lock while still in Phase 2 stops
+    // heads-up, and the map goes back north up once (not every tick).
+    let unlockedNorthDone = false;
     // OWNER REQUEST (Nov 26 2026): returning north-up is ANIMATED, not a snap, so
     // the map swings back instead of jumping. One shared path for the FAB click,
     // the phase/lock fallback and the compass tap.
@@ -324,7 +327,12 @@ function DeliveryMap({
     const goNorth = (duration = 340) => {
       const m = headingMapRef.current;
       manualRotation = false;
-      lockedKey = null;
+      // OWNER REPORT (Dec 4 2026): "tapping the compass returns the map almost
+      // north up". Clearing lockedKey made the very next 120 ms tick see a NEW
+      // corner key and rotate straight back to the turn heading. Latch the corner
+      // that is already framed instead, so the reset HOLDS and only the next turn
+      // re-rotates.
+      try { lockedKey = (getMapHeading() || {}).key ?? null; } catch { lockedKey = null; }
       if (!m || typeof m.setBearing !== "function") {
         applied = 0;
         window.__mapBearing = 0;
@@ -368,7 +376,17 @@ function DeliveryMap({
         // occluded tab) left `animating` true forever, which killed every later
         // rotation for the rest of the session. The swing is 340 ms, so anything
         // still flagged after 1.5 s is abandoned.
-        if (Date.now() - animStart > 1500) { animating = false; applied = 0; }
+        if (Date.now() - animStart > 1500) {
+          // OWNER REPORT (Dec 4 2026, the same "almost north up"): abandoning the
+          // swing used to reset the internal angle to 0 while leaving the map at
+          // the last partial frame it applied, so the map sat a few degrees off
+          // north with the state claiming it was already there. Finish it.
+          animating = false;
+          applied = 0;
+          programmaticAt = Date.now();
+          try { map.setBearing(0); } catch { /* ignore */ }
+          window.__mapBearing = 0;
+        }
         else return;   // let the north-up swing finish undisturbed
       }
       const phase = readPhase();
@@ -399,6 +417,7 @@ function DeliveryMap({
         // Re-arm heads-up for the new turn preview.
         manualRotation = false;
         lockedKey = null;
+        unlockedNorthDone = false;
       }
       const headingState = getMapHeading() || {};
       // Diagnostics for the "rotation stopped" report: only a held heading is
@@ -411,6 +430,17 @@ function DeliveryMap({
         heldLoggedAt = nowMs;
         console.warn(`[HeadsUp] held (${why}) phase=${phase} locked=${locked} manual=${manualRotation} user=${userControlling}`);
       };
+      // OWNER RULE (Dec 4 2026): heads-up is a LOCKED-Phase-2 behaviour, not a
+      // Phase-2 behaviour. "When the map cycle FAB is in Phase 2 but not locked
+      // it's still attempting to rotate and zoom at a turn; this is only
+      // supposed to run when it is locked." Unlocking comes from a manual pan or
+      // zoom, so losing the lock also puts the map back north up, once.
+      if (inPhase2 && !locked) {
+        if (!unlockedNorthDone) { unlockedNorthDone = true; goNorth(); }
+        logHeld('phase 2 unlocked');
+        return;
+      }
+      if (inPhase2 && locked) unlockedNorthDone = false;
       if (manualRotation) { logHeld('driver pinched'); return; }   // hold whatever the driver pinched to
       if (!inPhase2) { logHeld('not phase 2'); return; }           // outside Phase 2 the map stays where it is
       if (userControlling) { logHeld('driver panning'); return; }

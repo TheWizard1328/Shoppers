@@ -1857,7 +1857,13 @@ function Dashboard() {
         // 30 m past it, at which point the very next GPS tick resumes the normal
         // Phase 2 framing (no timers, no map API calls of its own - it only
         // swaps the bounds that the existing fit pipeline already receives).
+        // OWNER RULE (Dec 4 2026): the turn zoom and the heads-up rotation it
+        // drives are LOCKED-Phase-2 behaviours. "When the map cycle FAB is in
+        // Phase 2 but not locked it's still attempting to rotate and possibly
+        // zoom at a turn; this is only supposed to run when it is locked."
+        const _tpLocked = (() => { try { return window.__fabIsLocked === true; } catch { return false; } })();
         if (fabTargetDriverLocation?.latitude && fabTargetDriverLocation?.longitude &&
+            _tpLocked &&
             localStorage.getItem('rxdeliver_turn_autozoom') !== 'off') {
           try {
             const _tpDriverId = selectedDriverIdRef.current !== 'all' ? selectedDriverIdRef.current : (isDriver ? currentUser?.id : null);
@@ -1946,6 +1952,7 @@ function Dashboard() {
               // cycling only, walking keeps the plain window.
               travelMode: _tpStop?.transport_mode || 'driving',
               phase: 2,
+              locked: _tpLocked,
               userControlling: (window._userMapControlUntil || 0) > Date.now() || window._isUserTouchingMap === true,
               lastStopLat: _tpLastStopLat,
               lastStopLng: _tpLastStopLng,

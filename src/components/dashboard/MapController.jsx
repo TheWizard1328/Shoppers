@@ -4,6 +4,18 @@ const markUserMapControlActive = (durationMs = 4000) => {
   if (typeof window === 'undefined') return;
   window._userMapControlUntil = Date.now() + durationMs;
 };
+
+// OWNER RULE (Dec 4 2026): "when the user manually pans or zooms or double taps
+// the map it should reset the map to North up as well." Any real user gesture on
+// the map therefore asks DeliveryMap to swing the map north-up (it holds there
+// until the next corner is picked up). Programmatic GPS fits never call this.
+const requestNorthUp = () => {
+  try {
+    if (typeof window !== 'undefined' && typeof window.__resetMapNorth === 'function') {
+      window.__resetMapNorth();
+    }
+  } catch { /* rotation is cosmetic */ }
+};
 import { useMapEvents } from 'react-leaflet';
 
 
@@ -90,6 +102,7 @@ export default function MapController({
         // signal when the user is actively dragging. Check real gesture FIRST.
         if (isRealUserGesture) {
           markUserMapControlActive();
+          requestNorthUp();
           if (onMapInteraction) {
             onMapInteraction(true);
           }
@@ -99,6 +112,7 @@ export default function MapController({
           const isProgrammaticDrag = timeSinceProgrammatic < 1500;
           if (!isProgrammaticDrag) {
             markUserMapControlActive();
+            requestNorthUp();
             if (onMapInteraction) {
               onMapInteraction(true);
             }
@@ -137,6 +151,7 @@ export default function MapController({
         // markUserMapControlActive + the optional zoom overlay remain.
         if (isUserZoom) {
           markUserMapControlActive();
+          requestNorthUp();
           if (zoomOverlayTimeoutRef.current) {
             clearTimeout(zoomOverlayTimeoutRef.current);
           }

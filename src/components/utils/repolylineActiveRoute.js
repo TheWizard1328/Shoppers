@@ -17,7 +17,7 @@
  * was just sequenced.
  */
 
-import { encodeGooglePolyline, getMultiStopRouteByProvider } from './routePolylineGenerator';
+import { decodeGooglePolyline, encodeGooglePolyline, getMultiStopRouteByProvider, mergeGooglePolylines, legEndsAtStop } from './routePolylineGenerator';
 import { getOrFetchPolylineConfig } from './polylineKeyStore';
 import { resolvePolylineOrigin } from './polylineOriginRules';
 import { buildSequentialLegs } from './sequentialPolylineBuilder';
@@ -209,11 +209,49 @@ export async function repolylineActiveRoute({
             userName,
             logPurpose: `Current leg (${source})${tag}`,
           });
-          const first = Array.isArray(res?.sections) ? res.sections[0] : null;
           // usedFallbackPolyline means HERE gave no geometry and the helper drew a
           // crow-flies line itself; that is not a usable provider section.
           if (res?.usedFallbackPolyline) return { sec: null, why: `${tag || 'first try'}: HERE returned no section (straight stub discarded)` };
-          return { sec: first?.encoded_polyline ? first : null, why: first?.encoded_polyline ? null : `${tag || 'first try'}: empty section` };
+          // OWNER REPORT (Dec 4 2026): "the current leg only drew from my home to
+          // the first deviation point, and from that deviation point to the
+          // Hamptons pickup there is no polyline". The chain is
+          // origin -> deviation vias -> (live GPS) -> stop, and the provider
+          // answers ONE SECTION PER HOP. Keeping sections[0] alone therefore
+          // stored only the first hop: origin -> first deviation point. Merge
+          // every section so the drawn leg runs the whole chain and reaches the
+          // stop; the LAST section still drives the distance/duration because it
+          // is the hop that remains to be driven.
+          const _secs = (Array.isArray(res?.sections) ? res.sections : [])
+            .slice(0, Math.max(1, legPts.length - 1))
+            .filter((sec) => sec && sec.encoded_polyline);
+          if (_secs.length === 0) return { sec: null, why: `${tag || 'first try'}: empty section` };
+          let merged = _secs.length > 1
+            ? _secs.reduce((acc, sec) => mergeGooglePolylines(acc, sec.encoded_polyline), null)
+            : _secs[0].encoded_polyline;
+          const last = _secs[_secs.length - 1];
+          // A chain that still stops short of the stop (a dropped final hop) is
+          // closed with a short straight tail rather than stored half-drawn.
+          const _target = legPts[legPts.length - 1];
+          if (merged && _target && !legEndsAtStop(merged, Number(_target.lat), Number(_target.lon))) {
+            try {
+              const _hp = decodeGooglePolyline(merged);
+              const _tail = _hp[_hp.length - 1];
+              if (_tail) {
+                merged = encodeGooglePolyline([..._hp, [Number(_target.lat), Number(_target.lon)]]);
+                console.warn(`[FullRepolyline] ${source} — current leg stopped short of its stop after merging ${_secs.length} section(s); closed with a straight tail`);
+              }
+            } catch (_) { /* leave as returned */ }
+          }
+          if (!merged) return { sec: null, why: `${tag || 'first try'}: sections did not merge` };
+          return {
+            sec: {
+              encoded_polyline: merged,
+              estimated_distance_km: last?.estimated_distance_km,
+              estimated_duration_minutes: last?.estimated_duration_minutes,
+            },
+            why: null,
+            sections: _secs.length,
+          };
         } catch (e) {
           return { sec: null, why: `${tag || 'first try'}: ${e?.name || 'Error'} ${String(e?.message || e).slice(0, 80)}` };
         }
