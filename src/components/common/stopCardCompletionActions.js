@@ -1003,7 +1003,23 @@ export function useStopCardCompletionActions({
         // isNextDelivery=true through the optimizer run below lets the route engine
         // use it as the origin / pickup for the new interstore drop-off leg.
         let ispFreshDeliveriesOverride = acceptAllFreshDeliveries;
-        const pickupDeliveryIsISP = isPickup && String(delivery?.delivery_id || '').toUpperCase().startsWith('ISP');
+        // OWNER REPORT (Dec 4 2026): "I am currently at a Rexall pharmacy to do
+        // an ISP for interstore pickup and I would expect to see a pop-up dialogue
+        // asking me if I want to return this interstore back to its originating
+        // Pharmacy... we've already got this built in, it's just not been working
+        // correctly lately." The gate required isPickup, but isPickup is now only a
+        // STORE_PICKUP (an ISP/ISD is a delivery, not a pickup), so it could never
+        // be true for the very stop this prompt exists for and the dialog stopped
+        // appearing. Ask the record what it is: the ISP prefix, the transfer flow's
+        // own "InterStore PickUp" label, or the explicit pickup stop type. A
+        // drop-off label and a patient delivery's incidental notes never match.
+        const _ispIdUpper = String(delivery?.delivery_id || '').toUpperCase();
+        const _ispNotesLower = String(delivery?.delivery_notes || '').trim().toLowerCase();
+        const pickupDeliveryIsISP = !_ispIdUpper.startsWith('ISD') && (
+          _ispIdUpper.startsWith('ISP')
+          || (_ispNotesLower.startsWith('interstore') && _ispNotesLower.includes('pick'))
+          || String(delivery?._interstore_stop_type || '').toLowerCase() === 'pickup'
+        );
         if (pickupDeliveryIsISP) {
           const ispPromptOutcome = await promptInterStoreDropoff({
             delivery,
