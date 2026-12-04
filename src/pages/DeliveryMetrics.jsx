@@ -18,6 +18,7 @@ import {
   CheckCircle,
   XCircle,
   Truck,
+  User,
   Target } from
 "lucide-react";
 import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear, subDays, subWeeks, subMonths, subYears, parseISO, startOfQuarter, endOfQuarter, subQuarters } from "date-fns";
@@ -514,6 +515,48 @@ export default function DeliveryMetrics() {
     return null; // admin/driver with no restriction
   }, [selectedStore, patients, dispatcherStoreIds]);
 
+  // ── DRIVER SELF SCOPE (owner request Dec 4 2026) ───────────────────────────
+  // A driver must see only his own numbers and graphs. Before this, a driver's
+  // page still loaded the whole span and the metrics memo ran with
+  // selectedDriver 'all', so every aggregate, chart and the By Driver tab mixed
+  // in other drivers' stops. The scope is resolved here once and applied to the
+  // source rows, not to the filter controls, so nothing can leak through a tab.
+  // Declared BEFORE the filter lists below, which read scopedDeliveries.
+  const driverSelfScope = useMemo(() => {
+    const isAdmin = currentUser?.role === 'admin' || currentAppUser?.app_roles?.includes('admin');
+    const isDispatcher = currentAppUser?.app_roles?.includes('dispatcher') && !isAdmin;
+    if (isAdmin || isDispatcher) return null;
+    const ids = new Set();
+    [currentAppUser?.user_id, currentAppUser?.id, currentUser?.id, currentUser?.user_id]
+      .filter(Boolean)
+      .forEach((v) => ids.add(String(v)));
+    if (ids.size === 0) return null;
+    const names = new Set();
+    const addName = (v) => {
+      const n = String(v || '').trim().toLowerCase();
+      if (n) names.add(n);
+    };
+    addName(currentAppUser?.user_name);
+    addName(currentUser?.full_name);
+    addName(currentUser?.user_name);
+    return { ids, names };
+  }, [currentUser, currentAppUser]);
+
+  const isDriverOnly = !!driverSelfScope;
+
+  // Rows the whole page is allowed to see. Admins and dispatchers get everything
+  // the span holds; a driver gets only the rows stamped with his id (or, for a
+  // legacy row with no driver_id, his name).
+  const scopedDeliveries = useMemo(() => {
+    if (!driverSelfScope) return deliveries;
+    return deliveries.filter((d) => {
+      if (!d) return false;
+      if (d.driver_id) return driverSelfScope.ids.has(String(d.driver_id));
+      const name = String(d.driver_name || '').trim().toLowerCase();
+      return !!name && driverSelfScope.names.has(name);
+    });
+  }, [deliveries, driverSelfScope]);
+
   // ── DRIVERS FILTER LIST (owner request Dec 4 2026) ─────────────────────────
   // The dropdown listed every driver account on the books, inactive ones and
   // people who never drove in the selected period included, so picking a driver
@@ -554,47 +597,6 @@ export default function DeliveryMetrics() {
       return !!name && namesWithData.has(name);
     });
   }, [drivers, scopedDeliveries, startDate, endDate, selectedStore, storeFilteredPatientIds, dispatcherStoreIds, selectedDriver]);
-
-  // ── DRIVER SELF SCOPE (owner request Dec 4 2026) ───────────────────────────
-  // A driver must see only his own numbers and graphs. Before this, a driver's
-  // page still loaded the whole span and the metrics memo ran with
-  // selectedDriver 'all', so every aggregate, chart and the By Driver tab mixed
-  // in other drivers' stops. The scope is resolved here once and applied to the
-  // source rows, not to the filter controls, so nothing can leak through a tab.
-  const driverSelfScope = useMemo(() => {
-    const isAdmin = currentUser?.role === 'admin' || currentAppUser?.app_roles?.includes('admin');
-    const isDispatcher = currentAppUser?.app_roles?.includes('dispatcher') && !isAdmin;
-    if (isAdmin || isDispatcher) return null;
-    const ids = new Set();
-    [currentAppUser?.user_id, currentAppUser?.id, currentUser?.id, currentUser?.user_id]
-      .filter(Boolean)
-      .forEach((v) => ids.add(String(v)));
-    if (ids.size === 0) return null;
-    const names = new Set();
-    const addName = (v) => {
-      const n = String(v || '').trim().toLowerCase();
-      if (n) names.add(n);
-    };
-    addName(currentAppUser?.user_name);
-    addName(currentUser?.full_name);
-    addName(currentUser?.user_name);
-    return { ids, names };
-  }, [currentUser, currentAppUser]);
-
-  const isDriverOnly = !!driverSelfScope;
-
-  // Rows the whole page is allowed to see. Admins and dispatchers get everything
-  // the span holds; a driver gets only the rows stamped with his id (or, for a
-  // legacy row with no driver_id, his name).
-  const scopedDeliveries = useMemo(() => {
-    if (!driverSelfScope) return deliveries;
-    return deliveries.filter((d) => {
-      if (!d) return false;
-      if (d.driver_id) return driverSelfScope.ids.has(String(d.driver_id));
-      const name = String(d.driver_name || '').trim().toLowerCase();
-      return !!name && driverSelfScope.names.has(name);
-    });
-  }, [deliveries, driverSelfScope]);
 
   // ── STORES FILTER LIST (owner request Dec 4 2026) ─────────────────────────
   // Same rule as the Drivers filter: offer only stores that actually have a stop
