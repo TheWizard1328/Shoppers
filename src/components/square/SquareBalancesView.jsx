@@ -807,6 +807,11 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   const [weeklyCodAvgByLoc, setWeeklyCodAvgByLoc] = useState({}); // 7-day avg daily CODs per card (excl. today)
   const [isLoading, setIsLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
+  // Live background-sync state from the shared bus. MUST be declared here, above
+  // every early return, or the hook order changes between the loading render and
+  // the loaded render and React throws (owner report Dec 3 2026: an error on
+  // loading the Square Balances page).
+  const busSync = useSquareSyncState();
   // SNAPSHOT PROVENANCE (owner report Nov 20 2026: three devices, three different
   // balances). The page shows WHERE the numbers on screen were computed, so a
   // divergent device is visible instead of silently trusted.
@@ -3814,7 +3819,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // One busy flag for the button: a tap sync, the page-load sync, or ANY other
   // background sync reporting through the shared bus (owner request Dec 3 2026:
   // the button must spin and go blue for every background sync, not just taps).
-  const busSync = useSquareSyncState();
+  // busSync itself is subscribed at the TOP of the component — a hook can never
+  // sit below the "Loading balances…" early returns or React throws
+  // "Rendered more hooks than during the previous render" (w27 fix).
   const buttonBusy = isSyncing || isBootSyncing || busSync.busy;
   const buttonStage = syncStage || busSync.stage;
 
