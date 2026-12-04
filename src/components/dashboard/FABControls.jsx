@@ -71,6 +71,12 @@ export default function FABControls({
   // their `bottom` offset (stopCardsBaseHeight), and the card's z-index
   // (z-[10070]) is far above the FABs' (z-[100]) — so without this, an
   // expanded card on portrait mobile visually covers the FABs entirely.
+  // OWNER RULE Dec 3 2026 (supersedes the Nov expanded-card hide): "all three of
+  // the fabs are disappearing ... when the cards expand. They should stay
+  // visible." The torch, map-cycle and manual-optimize FABs now ignore an
+  // expanded stop card entirely (hideForExpandedCard is always false below), so
+  // they keep their 10080 level, full opacity and taps. The state is still
+  // tracked in case another control needs it.
   const [isStopCardExpanded, setIsStopCardExpanded] = useState(false);
   useEffect(() => {
     const handleExpand = (e) => setIsStopCardExpanded(!!(e?.detail?.cardId));
@@ -216,7 +222,7 @@ export default function FABControls({
         bottomPx={torchFabBottom}
         rightPx={immersiveHidden ? 12 : 16}
         driverLocation={driverLocation}
-        hideForExpandedCard={isStopCardExpanded}
+        hideForExpandedCard={false}
         hidden={immersiveHidden}
       />
       <MapViewCycleFAB
@@ -230,7 +236,7 @@ export default function FABControls({
         isEnabled={mapViewPhase === 1 || filteredDeliveries.length > 0}
         stopCardsHeight={stopCardsBaseHeight}
         immersiveHidden={immersiveHidden}
-        hideForExpandedCard={isStopCardExpanded}
+        hideForExpandedCard={false}
       />
       {/* OWNER REQUEST (Nov 25 2026): the north needle sits directly above the
           map-cycle FAB and only while immersive mode is active AND the FAB is in
@@ -258,7 +264,7 @@ export default function FABControls({
         stores={stores}
         cardsReadyForFAB={cardsReadyForFAB}
         stopCardsBaseHeight={stopCardsBaseHeight}
-        hideForExpandedCard={isStopCardExpanded}
+        hideForExpandedCard={false}
         isDateFinished={isDateFinished}
         isReoptimizing={isReoptimizing}
         setIsReoptimizing={setIsReoptimizing}
