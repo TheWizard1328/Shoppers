@@ -418,7 +418,7 @@ function writeLedgerCache(patch, userId) {
   const w = ledgerCache.data || { saved_at: null, trued_up_at: null, sales: [], payouts: [], topups: [], cod_sales: [], window_sales: [], window_since: null, evidence_sales: [], evidence_declines: [], evidence_since: null, fetched: {} };
   const fetchedPatch = {};
   for (const k of Object.keys(patch)) {
-    if (k === 'trued_up_at' || k === 'window_since' || k === 'evidence_since') continue; // metadata, not a data field
+    if (k === 'trued_up_at' || k === 'window_since' || k === 'evidence_since' || k === 'collected_since') continue; // metadata, not a data field
     fetchedPatch[k] = true;
   }
   ledgerCache.data = { ...w, ...patch, fetched: { ...(w.fetched || {}), ...fetchedPatch }, saved_at: new Date().toISOString() };
@@ -925,6 +925,50 @@ export async function loadFailedRefundEntries(cfgArg, userId = null) {
   const deduped = dedupeBySquareId(out);
   writeLedgerCache({ trued_up_at: cfgArg?.trued_up_at || null, refund_since: since, refund_rows: deduped }, userId);
   return deduped;
+}
+
+// ── SQUARE CARD COLLECTIONS (owner report Dec 4 2026) ───────────────────────
+// A COD whose money was actually taken on the Square card is COLLECTED, no
+// matter what the delivery's local tender says. Robert's four rows on Dec 3
+// (Dawn Mccoy $12.53 and Theresa Driscoll $51.45 at Bonnie Doon, Diana
+// Watamaniuk $36.63 and Ksenia Arontz $60.27 at Callingwood) were stamped
+// cod_confirmed_collected at 8:20 PM and Square holds APPROVED card collections
+// for every one of them, yet they came back as Uncollected cash: the delivery's
+// cod_payments still said 'Cash', and the cash rule then lists drawer money as
+// uncollected forever. Square is the authority (owner rule), so the ledger
+// decides here. Bounded, paginated, and cached in the shared ledger windows
+// record exactly like the refund scan.
+export async function loadSquareCardCollectedRows(cfgArg, userId = null, sinceOverride = null) {
+  const since = sinceOverride || windowSinceFor(cfgArg);
+  const cached = await freshLedgerWindows(cfgArg, userId);
+  if (cached && cached.collected_since === since && cached.fetched?.card_collected_rows) {
+    return cached.card_collected_rows || [];
+  }
+  const out = [];
+  let skip = 0;
+  for (let page = 0; page < 20; page++) {
+    const rows = await base44.entities.SquareLedgerEntry.filter(
+      { entry_kind: 'collected', occurred_at: { $gte: since } },
+      'created_date', 500, skip
+    ).catch(() => []);
+    const list = rows || [];
+    out.push(...list);
+    if (list.length < 500) break;
+    skip += 500;
+  }
+  const deduped = dedupeBySquareId(out);
+  writeLedgerCache({ trued_up_at: cfgArg?.trued_up_at || null, collected_since: since, card_collected_rows: deduped }, userId);
+  return deduped;
+}
+
+const CARD_TENDER_RE = /card|credit|debit/i;
+
+/** '12/03(BD)-Dawn Mccoy' → 'dawn mccoy' */
+export function codItemNameToPatient(name) {
+  return String(name || '')
+    .replace(/^\s*\d{1,2}\/\d{1,2}\s*\([A-Za-z]{2,4}\)\s*-?\s*/, '')
+    .trim()
+    .toLowerCase();
 }
 
 // A failed COD is released (money back on the card) when a refund entry is
@@ -1483,10 +1527,54 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
   // still uncollected money off the card — it stays in the Uncollected lists
   // and keeps its pending deduction until a refund is detected (auto from the
   // Square ledger, or manual via the owner clicking the red Failed badge).
-  const [refundRows, manualRefundMarks] = await Promise.all([
+  // The true-up window can begin AFTER a collection that still has to be
+  // recognised (Robert's Dec 3 rows were collected at 8:15 PM, minutes before
+  // that evening's true-up), so the collection scan reaches back to the oldest
+  // COD delivery the page can still list or deduct, capped at 60 days.
+  const collectedSinceFloor = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
+  const earliestCodDate = (allDeliveries || []).reduce((min, d) => {
+    if (Number(d?.cod_total_amount_required || 0) <= 0) return min;
+    const dd = String(d?.delivery_date || '').slice(0, 10);
+    if (!dd || dd < collectedSinceFloor) return min;
+    return (!min || dd < min) ? dd : min;
+  }, null);
+  const collectedSince = earliestCodDate ? `${earliestCodDate}T00:00:00Z` : null;
+  const [refundRows, manualRefundMarks, cardCollectedRows] = await Promise.all([
     loadFailedRefundEntries(cfg, userId).catch(() => []),
-    loadFailedRefundMarksMap().catch(() => ({}))
+    loadFailedRefundMarksMap().catch(() => ({})),
+    loadSquareCardCollectedRows(cfg, userId, collectedSince).catch(() => [])
   ]);
+  // SQUARE CARD COLLECTIONS (owner report Dec 4 2026): index the card
+  // collections Square actually took, by location + cents, so a COD can be
+  // recognised as collected even when its local tender still says 'Cash'.
+  const cardCollectedByLocCents = new Map();
+  for (const r of cardCollectedRows || []) {
+    if (!CARD_TENDER_RE.test(String(r?.tender_type || ''))) continue;
+    const st = String(r?.status || '').toUpperCase();
+    if (st && st !== 'APPROVED' && st !== 'COMPLETED' && st !== 'CAPTURED') continue;
+    const key = `${String(r?.location_id || '')}|${Math.round(Number(r?.amount_cents || 0))}`;
+    if (!cardCollectedByLocCents.has(key)) cardCollectedByLocCents.set(key, []);
+    cardCollectedByLocCents.get(key).push(r);
+  }
+  const isSquareCardCollected = (d) => {
+    const id = d?.id ? String(d.id) : null;
+    if (id && (cardCollectedRows || []).some((r) => String(r?.delivery_id || '') === id)) return true;
+    const cents = Math.round(Number(d?.cod_total_amount_required || 0) * 100);
+    if (cents <= 0) return false;
+    const locId = storeToLoc.get(String(d?.store_id || ''));
+    if (!locId) return false;
+    const rows = cardCollectedByLocCents.get(`${locId}|${cents}`) || [];
+    if (rows.length === 0) return false;
+    const delivDate = String(d?.delivery_date || '').slice(0, 10);
+    const patientName = String(patientNameOf(d?.patient_id) || '').trim().toLowerCase();
+    return rows.some((r) => {
+      const rDate = String(edmontonWallString(new Date(r.occurred_at))).slice(0, 10);
+      if (delivDate && rDate && rDate < delivDate) return false; // a collection before the stop cannot be this money
+      const rowName = codItemNameToPatient(r?.cod_item_name);
+      if (rowName && patientName && rowName !== patientName) return false; // same amount, different patient
+      return true;
+    });
+  };
   // LEGACY RETRY-PAIR INDEX (owner report Oct 8 2026, the $12.17 TR61/TR68
   // pair): a failed COD retried BEFORE the cod_retried_at stamp shipped (or
   // retried from a device still running pre-fix code, e.g. the lagging
@@ -1713,6 +1801,9 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
     if (!hasCash || hasCard) continue;
     const locId = storeToLoc.get(String(d?.store_id || ''));
     if (!locId) continue;
+    // The card already took this money: it belongs in Collected, never in the
+    // Uncollected cash rows, whatever the local tender still says.
+    if (isSquareCardCollected(d)) continue;
     if (!cashByLoc.has(locId)) cashByLoc.set(locId, []);
     cashByLoc.get(locId).push({
       delivery_id: d.id, status: 'completed', amount: centsOf(required) / 100,
@@ -1755,7 +1846,8 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
     // math for the report case: card 135.18 with the 29.26 deduction still
     // held = 105.92, matching the real card.
     const _pays = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
-    const _cardCollected = _pays.some((p) => ['debit', 'credit'].includes(String(p?.type || '').toLowerCase()));
+    const _cardCollected = _pays.some((p) => ['debit', 'credit'].includes(String(p?.type || '').toLowerCase()))
+      || isSquareCardCollected(d);
     if (!deductByLoc.has(locId)) deductByLoc.set(locId, []);
     // RETRY PAIR (Oct 27 2026): a completed retry of a failed ORIGINAL
     // carries the ORIGINAL's charge identity — the true-up gates then see
