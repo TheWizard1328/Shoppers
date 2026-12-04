@@ -514,6 +514,47 @@ export default function DeliveryMetrics() {
     return null; // admin/driver with no restriction
   }, [selectedStore, patients, dispatcherStoreIds]);
 
+  // ── DRIVERS FILTER LIST (owner request Dec 4 2026) ─────────────────────────
+  // The dropdown listed every driver account on the books, inactive ones and
+  // people who never drove in the selected period included, so picking a driver
+  // could land on an empty page. It now lists only drivers who actually have a
+  // stop inside the selected window, and inside the selected store when one is
+  // chosen (store_id first, then the patient's store, the same way the metrics
+  // memo resolves it). Whoever is currently selected always stays in the list so
+  // the control can never lose its own value. Matching is by driver_id, by
+  // AppUser user_id and by driver name, mirroring how the memo filters.
+  const driversForFilter = useMemo(() => {
+    if (!Array.isArray(drivers) || drivers.length === 0) return [];
+    if (!startDate || !endDate) return drivers;
+    const startStr = format(startDate, 'yyyy-MM-dd');
+    const endStr = format(endDate, 'yyyy-MM-dd');
+    const activeStoreIds = selectedStore !== 'all' ? new Set([selectedStore]) : dispatcherStoreIds;
+    const storeOk = (d) => {
+      if (!activeStoreIds) return true;
+      if (d?.store_id && activeStoreIds.has(d.store_id)) return true;
+      if (storeFilteredPatientIds && d?.patient_id) return storeFilteredPatientIds.has(d.patient_id);
+      return false;
+    };
+    const idsWithData = new Set();
+    const namesWithData = new Set();
+    for (const d of deliveries) {
+      if (!d?.delivery_date) continue;
+      if (d.delivery_date < startStr || d.delivery_date > endStr) continue;
+      if (!storeOk(d)) continue;
+      if (d.driver_id) idsWithData.add(String(d.driver_id));
+      if (d.driver_name) namesWithData.add(String(d.driver_name).toLowerCase());
+    }
+    return drivers.filter((dr) => {
+      const id = dr?.id || dr?.user_id;
+      if (!id) return false;
+      if (selectedDriver !== 'all' && String(id) === String(selectedDriver)) return true;
+      if (idsWithData.has(String(id))) return true;
+      if (dr?.user_id && idsWithData.has(String(dr.user_id))) return true;
+      const name = String(getDriverDisplayName(dr) || dr?.full_name || dr?.user_name || '').toLowerCase();
+      return !!name && namesWithData.has(name);
+    });
+  }, [drivers, deliveries, startDate, endDate, selectedStore, storeFilteredPatientIds, dispatcherStoreIds, selectedDriver]);
+
   const metrics = useMemo(() => {
     // CRITICAL: Filter to only include deliveries (has patient_id) OR after_hours_pickup
     // Excludes regular pickups from all stats
@@ -1264,8 +1305,8 @@ export default function DeliveryMetrics() {
                 <SelectValue placeholder="All Drivers" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Drivers ({drivers.length})</SelectItem>
-                {drivers.map((driver) => {
+                <SelectItem value="all">All Drivers ({driversForFilter.length})</SelectItem>
+                {driversForFilter.map((driver) => {
                   const driverId = driver.id || driver.user_id;
                   const driverName = getDriverDisplayName(driver) || driver.full_name || driver.user_name || 'Unknown';
                   return (
