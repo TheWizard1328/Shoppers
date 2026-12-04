@@ -22,7 +22,7 @@ import { invalidateLedgerWindows } from "./useSquareBalancesSummary";
 import { EDITOR_HOST_DEVICE_NAME, getCurrentDevice } from "@/components/utils/deviceManager";
 import PaymentDiscrepanciesList from "./PaymentDiscrepanciesList";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { StoreAbbrevBadge, DriverBadge } from "./CodCardBadges";
+import { StoreAbbrevBadge, DriverBadge, registerDriverColors } from "./CodCardBadges";
 import useManualSwipes from "./useManualSwipes";
 import LogSwipeDialog from "./LogSwipeDialog";
 
@@ -493,7 +493,7 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
                                 this COD is assigned to. Truncates on narrow cards so the
                                 status pill keeps its place. */}
                   {r.driverName &&
-                      <DriverBadge name={r.driverName} />}
+                      <DriverBadge name={r.driverName} driverId={r.driver_id} />}
                 </div>
                 <div className="flex items-center gap-1.5">
                   {showNetAmount &&
@@ -802,6 +802,13 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // Square-side reconcile takes to retire it. Refreshed by the background
   // delivery pass in computeCatalogUncollected; consumed at list-build time
   // so a re-added active item can't flicker back in on later passes.
+  // DRIVER NAMES THE OFFLINE CACHE DOES NOT HOLD (owner question Dec 3 2026:
+  // "why do these two items for the Bonnie Doon card not have a driver label
+  // next to them?"). The badge was resolved ONLY from the device's IDB delivery
+  // chunk, so a COD whose delivery is not cached locally (older rows, another
+  // device's writes) rendered with no driver at all even though the server row
+  // has one. This caches id -> {name, driverId} filled from the server.
+  const driverNameCacheRef = useRef(new Map());
   const cardPaidDeliveryIdsRef = useRef(new Set());
   const catalogUncollectedByLocRef = useRef({});
   const [weeklyCodAvgByLoc, setWeeklyCodAvgByLoc] = useState({}); // 7-day avg daily CODs per card (excl. today)
@@ -812,6 +819,25 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // the loaded render and React throws (owner report Dec 3 2026: an error on
   // loading the Square Balances page).
   const busSync = useSquareSyncState();
+  // DASHBOARD DRIVER COLOURS (owner request Dec 3 2026): register the AppUser
+  // list so every DriverBadge paints the SAME colour the driver has on the map
+  // legend (getDriverColor uses sort_order, not a name hash).
+  const [, setDriverColorTick] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const users = await base44.entities.AppUser.list('user_name', 500).catch(() => []);
+        if (cancelled || !users) return;
+        registerDriverColors(users);
+        // Re-render so badges painted before the list landed pick up the colour.
+        setDriverColorTick((n) => n + 1);
+      } catch (e) {
+        console.warn('[SquareBalances] driver colour registry load failed:', e?.message || e);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
   // SNAPSHOT PROVENANCE (owner report Nov 20 2026: three devices, three different
   // balances). The page shows WHERE the numbers on screen were computed, so a
   // divergent device is visible instead of silently trusted.
@@ -1480,6 +1506,44 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           date: date || null,
           cashAwaitingSquare: false
         });
+      }
+      // DRIVER-NAME BACKFILL (owner question Dec 3 2026): fill any row whose
+      // delivery is missing from the local IDB cache from the SERVER, so every
+      // COD row names its driver instead of silently dropping the badge.
+      try {
+        const missing = new Set();
+        for (const rowsRaw of byLoc.values()) {
+          for (const r of rowsRaw) {
+            if (r.driverName || !r.delivery_id) continue;
+            const cached = driverNameCacheRef.current.get(String(r.delivery_id));
+            if (cached) continue;
+            missing.add(String(r.delivery_id));
+          }
+        }
+        if (missing.size) {
+          const ids = Array.from(missing).slice(0, 300);
+          const found = await base44.entities.Delivery.filter({ id: { $in: ids } }, undefined, ids.length).catch(() => []);
+          (found || []).forEach((d) => {
+            if (!d?.id) return;
+            driverNameCacheRef.current.set(String(d.id), { name: d.driver_name || null, driverId: d.driver_id || null });
+          });
+          // Mark the misses so a genuinely driverless delivery is not re-fetched
+          // on every compute.
+          ids.forEach((id) => {
+            if (!driverNameCacheRef.current.has(id)) driverNameCacheRef.current.set(id, { name: null, driverId: null });
+          });
+        }
+      } catch (e) {
+        console.warn('[SquareBalances] driver-name backfill failed:', e?.message || e);
+      }
+      for (const rowsRaw of byLoc.values()) {
+        for (const r of rowsRaw) {
+          if (!r.delivery_id || r.driverName) continue;
+          const cached = driverNameCacheRef.current.get(String(r.delivery_id));
+          if (!cached) continue;
+          if (cached.name) r.driverName = cached.name;
+          if (!r.driver_id && cached.driverId) r.driver_id = cached.driverId;
+        }
       }
       // DEFENSIVE DEDUP (Oct 6 2026, owner report: Emilen Brochu COD shown
       // twice in Uncollected). The backend has a duplicate-guard against ever
