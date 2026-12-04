@@ -838,10 +838,21 @@ Deno.serve(async (req) => {
     // stitches [start marker] → [cycling ordered] → [end marker] → [driving
     // ordered]. Cycling shape WITHOUT an END marker falls back to the client
     // engine (Robert's rule, Sep 8 2026).
-    const _cyclingMarkers = routeStops.filter((s) => s.isCyclingMarker);
+    // OWNER REPORT (Dec 4 2026): "it's ignoring cycling marker loop. I have an
+    // active cycling loop going on with Callingwood pickup to deliveries and back
+    // to a cycling end marker with a cycling start marker finished. Several
+    // non-cycling markers into the loop." The mixed-mode split was skipped
+    // because the END marker arrived WITHOUT isCyclingMarker (a lighter local
+    // record had dropped the flag), so this route read as `_staleCyclingFlag`:
+    // "cycling flags but no markers" → ONE driving pool → the driving stops got
+    // sequenced inside the bike loop. The marker's own note is the durable
+    // signal, so a stop is a marker when EITHER the flag or the note says so.
+    const _isMarkerStop = (s: any) => s?.isCyclingMarker === true
+      || /cycling\s+route\s+(start|end)/i.test(String(s?.deliveryNotes || s?.delivery_notes || ''));
+    const _cyclingMarkers = routeStops.filter(_isMarkerStop);
     const _startMarker = _cyclingMarkers.find((s) => String(s.deliveryNotes || '').toLowerCase().includes('start')) || null;
     const _endMarker = _cyclingMarkers.find((s) => String(s.deliveryNotes || '').toLowerCase().includes('end')) || null;
-    const _hasCyclingStops = routeStops.some((s) => !s.isCyclingMarker &&
+    const _hasCyclingStops = routeStops.some((s) => !_isMarkerStop(s) &&
       String(s.transportMode || '').toLowerCase() === 'cycling');
     // OWNER REPORT (Nov 4 2026): "server optimizer has failed a few times today
     // and they were always when retrying failed deliveries from yesterday."
@@ -858,7 +869,7 @@ Deno.serve(async (req) => {
     // ride is not a cycling shape — it is the point where driving resumes. The
     // route then sequences and draws as ONE driving run, which is also why this
     // used to cost a second (bicycle) Directions call for a single marker.
-    const _cyclingLoopPending = hasPendingCyclingLoop(routeStops);
+    const _cyclingLoopPending = hasPendingCyclingLoop(routeStops.filter((s) => !_isMarkerStop(s)));
     const mixedMode = !!_endMarker && _cyclingLoopPending;
 
     const {
@@ -965,7 +976,7 @@ Deno.serve(async (req) => {
     const _isFutureRoute = _routeIsToday
       ? currentMinutes < 9 * 60
       : String(deliveryDate) > _edmontonToday;
-    const _hasCyclingMarkers = routeStops.some((s) => s.isCyclingMarker);
+    const _hasCyclingMarkers = routeStops.some(_isMarkerStop);
     if (_isFutureRoute && !routeInProgress && !preserveExistingOrder && !_hasCyclingMarkers) {
       console.log(`[rxServerRouteOptimizer] future-route parity: ${deliveryDate} (today=${_routeIsToday}) → falling back to client future fast-path`);
       return Response.json({ success: true, supported: false, reason: 'future_route_client_fastpath' });
@@ -1080,7 +1091,7 @@ Deno.serve(async (req) => {
       // Leg 2 (car): END marker → driving stops → home anchor.
       // Stitch: [start marker] → [cycling ordered] → [end marker] → [driving ordered].
       // The start marker is NOT a HERE waypoint — fixed positional anchor.
-      const pool = routeStops.filter((s) => !s.isCyclingMarker);
+      const pool = routeStops.filter((s) => !_isMarkerStop(s));
       const drivingPool = pool.filter((s) => String(s.transportMode || '').toLowerCase() !== 'cycling');
       const cyclingPool = pool.filter((s) => String(s.transportMode || '').toLowerCase() === 'cycling');
 
@@ -1128,6 +1139,15 @@ Deno.serve(async (req) => {
         _endMarker,
         ...orderedDriving,
       ];
+      // The LOCKED NEXT stop must stay first here too (the single-pool branch
+      // pins it; this branch did not). Without it a locked cycling stop could
+      // come back anywhere inside the loop.
+      const _mmLocked = explicitNextDeliveryId && !clearNextDeliveryLock
+        ? orderedStops.find((st) => String(st.id) === String(explicitNextDeliveryId)) || null
+        : null;
+      if (_mmLocked && orderedStops[0] !== _mmLocked) {
+        orderedStops = [_mmLocked, ...orderedStops.filter((st) => st !== _mmLocked)];
+      }
       console.log(`[rxServerRouteOptimizer] mixed mode: ${cyclingPool.length} cycling + ${drivingPool.length} driving + ${_cyclingMarkers.length} marker(s)`);
     } else {
       // PIN THE LOCKED NEXT STOP (client engine parity: routeOriginStop is
@@ -1188,7 +1208,7 @@ Deno.serve(async (req) => {
         coordsOf: (st) => (Number.isFinite(Number(st?.lat)) && Number.isFinite(Number(st?.lng))
           ? { lat: Number(st.lat), lng: Number(st.lng) } : null),
         puidOf: (st) => st?.puid || null,
-        eligible: (st) => !!st && !st.isPickup && !st.isInterStore && !st.isCyclingMarker &&
+        eligible: (st) => !!st && !st.isPickup && !st.isInterStore && !_isMarkerStop(st) &&
           ['pending', 'en_route', 'in_transit'].includes(String(st?.status || '').toLowerCase()) &&
           String(st?.deliveryId || '').toUpperCase().startsWith('DID'),
       });

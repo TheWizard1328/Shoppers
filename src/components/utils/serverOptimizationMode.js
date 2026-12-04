@@ -748,7 +748,17 @@ export const buildServerOptimizeRequest = async ({
       status: d.status,
       isPickup,
       isInterStore,
-      isCyclingMarker: !!d.is_cycling_marker,
+      // OWNER REPORT (Dec 4 2026): "that single pass on the route optimizer is
+      // working great except for the fact that it's ignoring cycling marker
+      // loop." The flag alone is not a safe signal: a lighter delivery payload
+      // merged into the local store can arrive without is_cycling_marker, and
+      // AppDataContext only re-preserves it when the in-memory copy still had
+      // it. A marker whose flag went missing was then shipped as an ordinary
+      // driving stop, the server read the route as "stale cycling flags" and
+      // sequenced ONE driving pool, which is exactly what drops driving stops
+      // into the middle of the bike loop. The marker's own note is the durable
+      // signal, so either one marks the stop.
+      isCyclingMarker: !!(d.is_cycling_marker || /cycling\s+route\s+(start|end)/i.test(String(d.delivery_notes || ''))),
       deliveryNotes: d.delivery_notes || null,
       transportMode: d.transport_mode || 'driving',
       extraTime: d.extra_time || (isPickup ? 15 : 5),
