@@ -48,17 +48,15 @@ export async function updateExistingDeliveries(existingDeliveries, hasCompletedD
     // CRITICAL: Convert 'Staged' to 'pending' for existing deliveries
     let finalStatus = updated.status;
     if (finalStatus === 'Staged') {
-      const patientName = (updated.patient_name || '').toLowerCase();
-      const deliveryNotes = (updated.delivery_notes || '').toLowerCase();
-      const patientNotes = (updated.delivery_instructions || '').toLowerCase();
-      const deliveryAddress = (updated.delivery_address || '').toLowerCase();
-      
-      const isInterStore = patientName.includes('interstore') || 
-                           deliveryNotes.includes('interstore') || 
-                           patientNotes.includes('interstore') ||
-                           deliveryAddress.includes('(isp)') || 
-                           deliveryAddress.includes('(isd)');
-      
+      // OWNER REPORT (Dec 4 2026): inter-store identity is the ISP-/ISD- id
+      // prefix plus the explicit _interstore_* fields. A patient delivery whose
+      // name, address, instructions or notes merely mention an interstore leg was
+      // being activated as in_transit, i.e. treated as an inter-store edit.
+      const isInterStore = !String(updated.patient_id || '').trim() && (
+        /^IS[PD]-/i.test(String(updated.delivery_id || '')) ||
+        !!(updated._interstore_source_id || updated._interstore_dest_id || updated._interstore_stop_type)
+      );
+
       finalStatus = isInterStore ? 'in_transit' : 'pending';
     }
 

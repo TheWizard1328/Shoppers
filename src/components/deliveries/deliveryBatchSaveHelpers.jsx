@@ -157,11 +157,17 @@ const _nowPlus5Local = () => {
   return `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 };
 
-// A regular patient delivery (delivery_id DID-…) whose patient name, address,
-// or notes reference interstore — containing "(ISD)", "(ISP)", or "InterStore"
-// (case-insensitive) — activates directly to in_transit instead of pending, so
-// interstore-related patient deliveries go straight onto the active route.
-const INTERSTORE_REFERENCE_RX = /\(ISD\)|\(ISP\)|INTERSTORE/i;
+// OWNER REPORT (Dec 4 2026): a patient delivery whose name or notes merely
+// MENTION an interstore leg ("(ISP)", "(ISD)", "InterStore") was activating as
+// in_transit, i.e. it was treated as an inter-store edit. Inter-store identity is
+// the ISP-/ISD- id prefix plus the explicit _interstore_* fields; free text is
+// never evidence. A record with a patient_id is a patient delivery, full stop.
+const isInterStoreRecord = (d) => {
+  if (!d) return false;
+  if (String(d.patient_id || '').trim()) return false;
+  if (/^IS[PD]-/i.test(String(d.delivery_id || ''))) return true;
+  return !!(d._interstore_source_id || d._interstore_dest_id || d._interstore_stop_type);
+};
 
 export const getStagedActivationStatus = (delivery) => {
   if (delivery.status !== 'Staged') return delivery.status;
@@ -173,11 +179,7 @@ export const getStagedActivationStatus = (delivery) => {
   } else if (!delivery.patient_id) {
     newStatus = 'en_route';
   } else {
-    const referencesInterStore = INTERSTORE_REFERENCE_RX.test(
-      [delivery.patient_name, delivery.delivery_address, delivery.delivery_instructions, delivery.delivery_notes]
-        .filter(Boolean).join(' ')
-    );
-    newStatus = referencesInterStore ? 'in_transit' : 'pending';
+    newStatus = isInterStoreRecord(delivery) ? 'in_transit' : 'pending';
   }
 
   return newStatus;

@@ -117,6 +117,24 @@ const isResumeHeartbeat = (url, method) => {
   if (String(method || 'get').toLowerCase() === 'get') return false;
   return HEARTBEAT_WRITE_ENTITIES.has(endpointOfRequest(url));
 };
+// OWNER REPORT (Dec 4 2026): "why every time the app on my phone always gives me
+// these warning messages whenever I foreground the app after it's been
+// backgrounded for a short period of time" — four balloons in a row:
+// GoogleAPILog · GET, Delivery · GET, fn getDailyApiLogCount and fn
+// dashboardWeatherPoll. All four are background housekeeping that fires in the
+// same second the dashboard remounts, while the radio is still reacquiring after
+// a background stretch, so every one dies on the 15s cap. Inside the same 25s
+// resume grace the heartbeat writes already get, these read paths get the longer
+// cap and never paint. Outside the grace window they behave exactly as before, so
+// a genuine route-load failure while the driver is working still surfaces.
+const RESUME_QUIET_READS = new Set(['GoogleAPILog', 'Delivery', 'getDailyApiLogCount', 'dashboardWeatherPoll']);
+const isResumeQuietRead = (url, method) => {
+  if (!inResumeGrace()) return false;
+  if (!RESUME_QUIET_READS.has(endpointOfRequest(url))) return false;
+  const verb = String(method || 'get').toLowerCase();
+  return verb === 'get' || verb === 'post';
+};
+
 const isResumeHeartbeatFailure = (url, method, error) => {
   if (!isResumeHeartbeat(url, method)) return false;
   const status = Number(error?.response?.status || error?.status || 0);
@@ -134,12 +152,14 @@ axios.create = (config) => {
   instance.interceptors.response.use((r) => r, (error) => {
     const failedUrl = error?.config?.url || error?.response?.config?.url;
     const failedMethod = error?.config?.method || error?.response?.config?.method;
-    if (!isSilentBackground(failedUrl, failedMethod) && !isResumeHeartbeatFailure(failedUrl, failedMethod, error)) publishApiIssue(error);
+    if (!isSilentBackground(failedUrl, failedMethod) && !isResumeHeartbeatFailure(failedUrl, failedMethod, error) && !isResumeQuietRead(failedUrl, failedMethod)) publishApiIssue(error);
     return Promise.reject(error);
   });
   instance.interceptors.request.use((cfg) => {
     const endpoint = endpointOfRequest(cfg?.url);
-    if (isResumeHeartbeat(cfg?.url, cfg?.method)) {
+    if (isResumeQuietRead(cfg?.url, cfg?.method)) {
+      cfg.timeout = RESUME_GRACE_TIMEOUT_MS;
+    } else if (isResumeHeartbeat(cfg?.url, cfg?.method)) {
       // Radio still waking up after a foreground return — give the heartbeat a
       // chance to land instead of killing it at the 15s cap.
       cfg.timeout = RESUME_GRACE_TIMEOUT_MS;

@@ -194,7 +194,10 @@ function StopCardsSection({
 
         // Driver: strip non-essential stops after route completion
         if (routeComplete) {
-          const isInterStore = delivery.patient_name?.toLowerCase().includes('interstore') || delivery.delivery_notes?.toLowerCase().includes('interstore');
+          // OWNER REPORT (Dec 4 2026): identity is the ISP-/ISD- prefix plus the
+          // explicit _interstore_* fields, never the patient name or notes text.
+          const isInterStore = /^IS[PD]-/i.test(String(delivery.delivery_id || ''))
+            || !!(delivery._interstore_source_id || delivery._interstore_dest_id || delivery._interstore_stop_type);
           const isStorePickup = !delivery.patient_id;
           if (!isInterStore && !isStorePickup) return { ...delivery, _isStripped: true };
         }

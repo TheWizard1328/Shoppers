@@ -184,7 +184,20 @@ export default function DeliveryForm({
   const [selectedPickupOption, setSelectedPickupOption] = useState('');
   const [selectedRoutePickup, setSelectedRoutePickup] = useState(null);
   const [pendingRoutePickup, setPendingRoutePickup] = useState(null);
-  const [isPickupMode, setIsPickupMode] = useState(defaultToPickupMode); const [isInterStoreMode, setIsInterStoreMode] = useState(openMode === 'interstore_edit' || openMode === 'interstore_add');
+  const [isPickupMode, setIsPickupMode] = useState(defaultToPickupMode);
+  // OWNER REPORT (Dec 4 2026): "when I try to edit a delivery that has the ISP
+  // or ISD in the patient name or the phrase interstore in the notes it's
+  // treating it as an actual interstore edit but yet the delivery ID does not
+  // start with ISP or ISD, it starts with a regular DID prefix." Inter-store
+  // identity is the ID prefix plus the explicit _interstore_* fields, never free
+  // text. A record that carries a patient_id and a DID- id IS a patient
+  // delivery, so no caller can force it into the InterStore editor.
+  const _recordIsInterStore = !!delivery && (
+    /^IS[PD]-/i.test(String(delivery.delivery_id || ''))
+    || !!(delivery._interstore_source_id || delivery._interstore_dest_id || delivery._interstore_stop_type)
+  );
+  const _patientDelivery = !!delivery && !!delivery.patient_id && !_recordIsInterStore;
+  const [isInterStoreMode, setIsInterStoreMode] = useState(!_patientDelivery && (openMode === 'interstore_edit' || openMode === 'interstore_add'));
 
   // Auto-select "in_transit" status when switching to InterStore mode on a new form,
   // OR when editing an existing interstore that has 'en_route' in the DB (a legacy

@@ -17,9 +17,13 @@ const isInterStoreStop = (delivery) => {
   if (!delivery) return false;
   const deliveryId = String(delivery.delivery_id || '');
   if (/^IS[PD]/i.test(deliveryId)) return true;
-  if (delivery._interstore_source_id || delivery._interstore_dest_id) return true;
+  if (delivery._interstore_source_id || delivery._interstore_dest_id || delivery._interstore_stop_type) return true;
+  // OWNER REPORT (Dec 4 2026): a patient delivery whose notes or name mention an
+  // interstore leg is NOT an interstore stop. Only a container with no patient
+  // (a transfer leg) can be identified by its notes.
+  if (String(delivery.patient_id || '').trim() || delivery.patient_name) return false;
   const firstLine = String(delivery.delivery_notes || '').split('\n')[0];
-  return /interstore/i.test(`${delivery.patient_name || ''} ${firstLine}`);
+  return /interstore/i.test(firstLine);
 };
 
 const isPickup = (delivery) => !!delivery && !delivery.patient_id
