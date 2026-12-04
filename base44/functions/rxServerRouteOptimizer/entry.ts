@@ -4,10 +4,17 @@
 //
 // DATA-FRESHNESS SAFEGUARD (the reason the previous server-side attempt failed):
 // this function uses ONLY the live data passed in the request body. It performs
-// ZERO Delivery/Patient/Store reads. The client sends fully-resolved waypoints
-// (coords, windows, service times) + origin/home anchors computed from its own
-// fresh IDB/local state. If anything is missing the function fails fast and the
-// client falls back to its own engine — no stale-data optimization can happen.
+// ZERO Patient/Store reads and takes no route geometry (coords, windows, dwell,
+// order) from the database. The client sends fully-resolved waypoints + origin/
+// home anchors computed from its own fresh IDB/local state. If anything is
+// missing the function fails fast and the client falls back to its own engine —
+// no stale-data optimization can happen.
+//
+// ONE DELIBERATE EXCEPTION (owner report Dec 4 2026): the cycling MARKER IDENTITY
+// (is_cycling_marker + delivery_notes, and a cycling transport mode) is read from
+// the route's own Delivery rows. That is not route geometry — it is a fixed fact
+// about the stop — and the client's local copy has now twice arrived without it,
+// which silently turned a cycling loop into a single driving pool.
 //
 // Auth: requester must be authenticated; the OWNER-ONLY rollout is enforced on
 // the client (the admin toggle only arms server mode on the app owner's
@@ -800,6 +807,44 @@ Deno.serve(async (req) => {
     if (routeStops.length === 0) {
       return Response.json({ success: true, supported: false, reason: 'no_mappable_stops' });
     }
+    // ── MARKER IDENTITY FROM THE DATABASE (owner report Dec 4 2026) ──────────
+    // "it's ignoring cycling marker loop... Several non-cycling markers into the
+    // loop." The loop split, the cycling/driving pools and enforceCyclingBlock all
+    // hinge on knowing WHICH stops are the cycling start/end markers, and that was
+    // taken from the caller's payload. A lighter local delivery record can arrive
+    // without is_cycling_marker, and a page running an older bundle can arrive
+    // without the note as well; either way the route then reads as "cycling
+    // transport modes but no markers", the stale-flag branch treats it as a plain
+    // driving route, and the driving stops get sequenced inside the bike loop.
+    // Marker identity is a database fact, so it is read here. Only identity and a
+    // cycling mode are taken: every coordinate, window, dwell and order still
+    // comes from the payload alone.
+    try {
+      const _markerRows = await base44.asServiceRole.entities.Delivery.filter(
+        { driver_id: driverId, delivery_date: deliveryDate }, null, 500,
+      );
+      const _markerById = new Map((Array.isArray(_markerRows) ? _markerRows : []).map((r: any) => [String(r.id), r]));
+      let _markerStamped = 0;
+      for (const st of routeStops as any[]) {
+        const row: any = _markerById.get(String(st.id));
+        if (!row) continue;
+        const dbIsMarker = row.is_cycling_marker === true
+          || /cycling\s+route\s+(start|end)/i.test(String(row.delivery_notes || ''));
+        if (dbIsMarker) {
+          if (st.isCyclingMarker !== true) { st.isCyclingMarker = true; _markerStamped++; }
+          if (!st.deliveryNotes && row.delivery_notes) { st.deliveryNotes = row.delivery_notes; _markerStamped++; }
+        }
+        if (String(row.transport_mode || '').toLowerCase() === 'cycling'
+          && String(st.transportMode || '').toLowerCase() !== 'cycling') {
+          st.transportMode = 'cycling';
+        }
+      }
+      if (_markerStamped > 0) {
+        console.warn(`[rxServerRouteOptimizer] marker identity restored from the database for ${_markerStamped} field(s) — the payload had lost it`);
+      }
+    } catch (markerErr: any) {
+      console.warn(`[rxServerRouteOptimizer] marker identity read skipped: ${markerErr?.message || markerErr}`);
+    }
     // OWNER RULE (Nov 30 2026, server side so an older client gets it too): a
     // delivery with NO start of its own is floored IN MEMORY at its own
     // pickup's delivery start + 5 min (never persisted). A windowless pending
@@ -1310,7 +1355,7 @@ Deno.serve(async (req) => {
       orderedStops = sharedEnforceCyclingBlock(orderedStops, {
         idOf: (st) => st?.id,
         notesOf: (st) => st?.deliveryNotes,
-        isMarkerOf: (st) => st?.isCyclingMarker === true,
+        isMarkerOf: (st) => _isMarkerStop(st),
         transportModeOf: (st) => st?.transportMode,
         statusOf: (st) => st?.status,
       });

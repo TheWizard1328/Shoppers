@@ -2926,7 +2926,11 @@ let _inheritedWindowCount = 0;
     activeStops = sharedEnforceCyclingBlock(activeStops, {
       idOf: (st) => st?.id,
       notesOf: (st) => st?.delivery_notes,
-      isMarkerOf: (st) => st?.is_cycling_marker === true,
+      // OWNER REPORT (Dec 4 2026): the flag alone let a loop read as a plain
+      // driving route when a lighter local record had dropped it. The marker's
+      // own note is the durable signal, so either one marks the stop.
+      isMarkerOf: (st) => st?.is_cycling_marker === true
+        || /cycling\s+route\s+(start|end)/i.test(String(st?.delivery_notes || '')),
       transportModeOf: (st) => st?.transport_mode,
       statusOf: (st) => st?.status,
     });

@@ -15,6 +15,7 @@
  */
 
 import { edmontonNowMinutes, edmontonTodayKey } from './albertaTime';
+import { WEB_VERSION } from '@/version';
 import { useEffect, useState } from 'react';
 import { inheritPickupWindows as sharedInheritPickupWindows } from '../../../base44/functions/rxServerRouteOptimizer/routeRules.js';
 import { getPolylineRoutePrefs } from '@/components/utils/polylineRoutePrefs';
@@ -915,6 +916,14 @@ export const runServerSideOptimization = async (buildArgs) => {
   try {
     const _rqStops = Array.isArray(request?.stops) ? request.stops : [];
     const _rqSig = _rqStops.map((st) => `${String(st?.stopId || st?.id || '').slice(-4)}:${st?.windowStart || '-'}/${st?.windowEnd || '-'}`).join(' ');
+    // OWNER REPORT (Dec 4 2026): "my phone got the 56 update between 12:12 and
+    // 12:15". Whether the run that mis-sequenced the loop was running the new
+    // bundle or a stale one could not be proven afterwards, so every parity line
+    // now carries the build that produced it and how many markers the payload
+    // actually shipped (flag / note / stops). One line settles it next time.
+    const _markerFlagCount = (_rqStops || []).filter((s) => s?.isCyclingMarker === true).length;
+    const _markerNoteCount = (_rqStops || []).filter((s) => /cycling\s+route\s+(start|end)/i.test(String(s?.deliveryNotes || ''))).length;
+    console.warn(`[SeqParity] build=w${WEB_VERSION} markers flag=${_markerFlagCount} note=${_markerNoteCount} stops=${(_rqStops || []).length}`);
     console.warn(`[SeqParity] server-request now=${request?.currentMinutes} pref=${request?.routePrefs?.routePreference || 'unset'} traffic=${request?.routePrefs?.trafficAware === true ? 'on' : 'off'} n=${_rqStops.length} origin=${request?.origin?.lat?.toFixed?.(5) ?? '?'},${request?.origin?.lng?.toFixed?.(5) ?? '?'} date=${request?.deliveryDate} explicitNext=${request?.options?.explicitNextDeliveryId || 'none'}`);
     console.warn(`[SeqParity] server-request windows ${_rqSig}`);
   } catch (_) {}
