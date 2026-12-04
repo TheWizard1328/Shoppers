@@ -14,6 +14,7 @@ import {
   LEGEND_ITEMS, sourceMeta, describeSource,
   loadDutyStatusLogsForDate, buildAnnotationMap
 } from '@/components/utils/dutySegmentSources';
+import { resolveStopNamesByIds, humanizeStopReferences, RECORD_ID_RE } from '@/components/utils/stopReferenceName';
 
 const STATUS_COLORS = {
   on_duty: { bg: 'bg-emerald-500', light: 'bg-emerald-100', text: 'text-emerald-700', border: 'border-emerald-300', label: 'On Duty' },
@@ -610,7 +611,36 @@ export default function DriverActivityTab({ appUsers = [], cities = [], stores =
   }, [selectedDate, records.length]);
 
   // record id -> [{ open, close }] per segment
-  const annotations = useMemo(() => buildAnnotationMap(records, dutyLogs), [records, dutyLogs]);
+  const rawAnnotations = useMemo(() => buildAnnotationMap(records, dutyLogs), [records, dutyLogs]);
+
+  // OWNER REQUEST (Dec 4 2026): a duty reason must name the stop it happened at,
+  // never print its id. Reasons written before the writer fix still carry a raw
+  // delivery id, so the ids found in today's log are resolved to the same names
+  // the stop cards use (store pickup, patient, cycling marker, inter-store).
+  const [stopNameById, setStopNameById] = useState(() => new Map());
+  useEffect(() => {
+    const ids = new Set();
+    for (const row of dutyLogs || []) {
+      const found = String(row?.reason || '').match(RECORD_ID_RE);
+      if (found) found.forEach((id) => ids.add(String(id).toLowerCase()));
+    }
+    if (!ids.size) { setStopNameById(new Map()); return; }
+    let alive = true;
+    resolveStopNamesByIds([...ids])
+      .then((map) => { if (alive) setStopNameById(map); })
+      .catch(() => { if (alive) setStopNameById(new Map()); });
+    return () => { alive = false; };
+  }, [dutyLogs]);
+
+  const annotations = useMemo(() => {
+    if (!stopNameById.size) return rawAnnotations;
+    const rewrite = (entry) => (entry ? { ...entry, reason: humanizeStopReferences(entry.reason, stopNameById) } : entry);
+    const out = new Map();
+    rawAnnotations.forEach((segs, key) => {
+      out.set(key, (segs || []).map((seg) => ({ open: rewrite(seg?.open), close: rewrite(seg?.close) })));
+    });
+    return out;
+  }, [rawAnnotations, stopNameById]);
 
   // Live WebSocket subscription — reload when any DriverDailyActivity record changes
   useEffect(() => {

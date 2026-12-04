@@ -147,12 +147,17 @@ export async function checkAutoDutyOnArrival({
         }
       }
 
+      // OWNER REQUEST (Dec 4 2026): the reason names the stop (store pickup,
+      // patient, cycling marker or inter-store stop) instead of printing a raw
+      // delivery id into the duty log and the Edit Activity Segments dialog.
+      const { describeStopForReason } = await import('./stopReferenceName');
+      const stopLabel = await describeStopForReason(stop);
       const { setDriverStatus } = await import('@/functions/setDriverStatus');
       await setDriverStatus({
         newStatus: 'on_duty',
         selectedDate: deliveryDate,
         source: 'auto_arrival',
-        reason: `arrival geofence dwell at stop ${stop.id}`,
+        reason: `arrival geofence dwell at ${stopLabel}`,
       });
 
       console.warn(

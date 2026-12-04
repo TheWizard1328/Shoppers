@@ -26,7 +26,7 @@
 // Add one entry per shipped change, with the build number of the push that
 // carried it. Keep it to one short sentence.
 
-export const BUILD_NUMBER = 120;
+export const BUILD_NUMBER = 121;
 
 /**
  * PUSH COUNT — the monotonic per-push counter (git commit count), injected by
@@ -156,6 +156,7 @@ export const CHANGE_LOG = [
   { build: 56, area: 'Sidebar', audience: 'owner', summary: 'The version number is plain text again and the update log lives on its own Change Logs link under it.' },
   { build: 57, area: 'Theme', audience: 'all', summary: 'A refresh can no longer come up part dark on a dark computer: the app starts from the theme you last saved instead of guessing from the system first. The Change Logs link also sits tighter under the version number.' },
   { build: 58, area: 'Patients', audience: 'dispatchers+admins', summary: 'Edited patient distances now save and stay: opening the edit form no longer wipes the stored distance and replaces it with a fresh lookup, and the stop panel only re-heals a distance that is still the straight-line value.' },
+  { build: 121, area: 'Driver Activity', audience: 'admins', summary: 'Activity segment reasons now name the stop (store pickup, patient, cycling marker or inter-store stop) instead of printing its id.' },
   { build: 120, area: 'Square Balances', audience: 'owner', summary: 'A Logged swipe a delivery matched now stays on the card until the day ends, marked Matched, with the delivery patient name and store badge.' },
   { build: 119, area: 'Square Balances', audience: 'owner', summary: 'A Pending Swipe you log now clears itself the moment an exact COD delivery with the same amount arrives on that card, instead of double deducting.' },
   { build: 117, area: 'Device setup', audience: 'owner', summary: 'Returning stations no longer get the first-time device chooser every morning. A device already linked to the account is re-linked automatically on login.' },
