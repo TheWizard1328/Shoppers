@@ -108,7 +108,7 @@ Deno.serve(async (req) => {
       if (!Number.isFinite(Number(v?.cardEstimate))) {
         flags.push(`${v?.name || locId}: card balance is missing from the compute.`);
       } else if (cents(v.cardEstimate) < 0) {
-        negativeLocs.push({ location_id: locId, name: v?.name || base.name || locId });
+        negativeLocs.push({ location_id: locId, name: v?.name || base.name || locId, card: dollars(cents(v.cardEstimate)) });
       }
       if (!Number.isFinite(Number(v?.loanRemaining))) {
         flags.push(`${v?.name || locId}: loan balance is missing from the compute.`);
@@ -136,7 +136,15 @@ Deno.serve(async (req) => {
     for (const neg of negativeLocs) {
       const before = prevByLoc.get(neg.location_id);
       const wasNegative = before && Number.isFinite(Number(before.card)) && Number(before.card) < 0;
-      if (!wasNegative) flags.push(`${neg.name}'s Square card has gone negative.`);
+      // OWNER REPORT (Dec 4 2026): "Just got one for Londonderry that said the
+      // Londonderry card was negative but it's actually not negative in the app
+      // or on the Square card." A Square card has no overdraft, so a negative
+      // figure is always the ESTIMATE (C.O.D charges running ahead of the
+      // true-up baseline), never the real card. Say exactly that and quote the
+      // estimate, so the line can never be read as a real negative balance.
+      if (!wasNegative) {
+        flags.push(`${neg.name}'s card estimate is ${neg.card.toFixed(2)} (below zero): C.O.D charges are running ahead of the true-up baseline. The Square card itself cannot go negative — check the card on Square before acting.`);
+      }
     }
 
     const deltas = [];

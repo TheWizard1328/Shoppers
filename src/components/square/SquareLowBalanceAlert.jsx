@@ -217,7 +217,7 @@ function LowBalanceBalloon({ active, anchorSelector, direction, title, lines, ct
             <div key={l.key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: '12.5px' }}>
               <span style={{ color: '#e5e7eb', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.name}</span>
               <span style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-                <span style={{ color: l.color, fontWeight: 600 }}>${Math.round(l.balance).toLocaleString()}</span>
+                <span style={{ color: l.color, fontWeight: 600 }}>${Math.max(0, Math.round(Number(l.balance) || 0)).toLocaleString()}</span>
                 <span style={{ color: '#9ca3af' }}> · needs ~${Math.round(l.codAvg).toLocaleString()}</span>
               </span>
             </div>
@@ -427,11 +427,21 @@ export default function SquareLowBalanceAlert({ ready, byLocId, currentUser, sid
           }
           return;
         }
+        // NEVER QUOTE A NEGATIVE CARD BALANCE (owner report Dec 4 2026: "Just got
+        // one for Londonderry that said the Londonderry card was negative but it's
+        // actually not negative in the app or on the Square card"). A Square card
+        // has no overdraft, so a negative estimate is the app's own arithmetic
+        // (CODs charged to the card exceeding the true-up baseline), never a real
+        // card balance. The push says how much room is left, floored at zero.
+        const _room = (v) => Math.max(0, Math.round(Number(v) || 0));
         let body;
         if (pushCards.length === 1) {
-          body = `${pushCards[0].name} card is at $${Math.round(pushCards[0].balance).toLocaleString()} — a day of C.O.D's needs about $${Math.round(pushCards[0].codAvg).toLocaleString()}. Tap to review balances.`;
+          const c0 = pushCards[0];
+          body = Number(c0.balance) < 0
+            ? `${c0.name} card has no money left after its C.O.D charges — a day of C.O.D's needs about $${_room(c0.codAvg).toLocaleString()}. Tap to review balances.`
+            : `${c0.name} card is at $${_room(c0.balance).toLocaleString()} — a day of C.O.D's needs about $${_room(c0.codAvg).toLocaleString()}. Tap to review balances.`;
         } else {
-          body = `${pushCards.length} Square cards are low: ${pushCards.slice(0, 3).map((c) => `${c.name} $${Math.round(c.balance).toLocaleString()}`).join(', ')}${pushCards.length > 3 ? '…' : ''}. Tap to review balances.`;
+          body = `${pushCards.length} Square cards are low: ${pushCards.slice(0, 3).map((c) => `${c.name} $${_room(c.balance).toLocaleString()}`).join(', ')}${pushCards.length > 3 ? '…' : ''}. Tap to review balances.`;
         }
         // Claim BEFORE sending: concurrent owner devices read the claim and
         // stay silent. If the push fails, roll the claim back so the next

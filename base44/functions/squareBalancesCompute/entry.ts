@@ -688,6 +688,27 @@ async function computeSummary(b44, userId) {
     if (liveKeys && liveKeys.has(`${_moneyKey(a?.patient_name)}|${cents}`)) continue;
     adjCentsByLoc.set(locId, (adjCentsByLoc.get(locId) || 0) + cents);
   }
+  // MANUAL CARD TRANSFERS (owner report Dec 4 2026: the low-balance alert called
+  // Londonderry's card negative while the Balances page showed it positive, and
+  // the gap was exactly the owner's own +70.00 BD->LD move). The page has always
+  // applied these; this compute did not, so anything reading it (the balance
+  // watch workflow included) quoted a card short by its transfers. Same rule:
+  // the source card loses it, the destination card gains it, folder moves are
+  // the folder total's business.
+  const transferCentsByLoc = new Map<string, number>();
+  for (const t of (Array.isArray((config as any)?.manual_transfers) ? (config as any).manual_transfers : [])) {
+    const cents = Math.round(Number(t?.amount_cents || 0));
+    if (!(cents > 0)) continue;
+    const from = String(t?.from || '');
+    const to = String(t?.to || '');
+    if (!from && !to) continue;
+    if (tuMs != null) {
+      const at = t?.at ? new Date(t.at).getTime() : null;
+      if (at == null || !Number.isFinite(at) || at < tuMs) continue;
+    }
+    if (from) transferCentsByLoc.set(from, (transferCentsByLoc.get(from) || 0) - cents);
+    if (to) transferCentsByLoc.set(to, (transferCentsByLoc.get(to) || 0) + cents);
+  }
   for (const loc of (config.locations || [])) {
     const _dc = deliveryCredits.get?.(loc.location_id) || {};
     const credits = Number(_dc.credits || 0);
@@ -732,7 +753,8 @@ async function computeSummary(b44, userId) {
       pendingDeductCents += cents; pendingDeductCount += 1;
     }
     const adjCents = adjCentsByLoc.get(String(loc.location_id)) || 0;
-    const cardEstimate = (Math.round(Number(loc.card_start || 0) * 100) + Math.round(credits * 100) - Math.round(withdrawn * 100) - pendingDeductCents + adjCents) / 100;
+    const transferCents = transferCentsByLoc.get(String(loc.location_id)) || 0;
+    const cardEstimate = (Math.round(Number(loc.card_start || 0) * 100) + Math.round(credits * 100) - Math.round(withdrawn * 100) - pendingDeductCents + adjCents + transferCents) / 100;
     const codAvg = Math.round(Number(weeklyAvgByLoc?.[loc.location_id] || 0) * 100) / 100;
     byLocId.set(loc.location_id, {
       name: loc.name || loc.location_id,

@@ -13,6 +13,7 @@ import { EDITOR_HOST_DEVICE_NAME } from '@/components/utils/deviceManager';
 // compute threw 'getBalanceLevel is not defined' (rollup does not catch it). w332 imports
 // them locally as well.
 import { BALANCE_BAND, BALANCE_LEVELS, getBalanceLevel, safeBalanceLevel } from './balanceLevels';
+import { sumManualTransfersByLoc } from '@/components/utils/cardTransfers';
 
 /**
  * useSquareBalancesSummary — lightweight per-card balance estimates for the
@@ -2260,6 +2261,19 @@ function computeByLocId({ config, deliveryCredits, weeklyAvgByLoc, payoutsByLoc,
   // collections (broken link chains, pending entries, unlinked rings).
   const byLocId = new Map();
   const adjustmentCentsByLoc = sumCardAdjustmentsByLoc(config, config?.trued_up_at || null);
+  // MANUAL CARD TRANSFERS (owner report Dec 4 2026: "I'm getting notifications
+  // for balances that are not even correct to what's in the app. Just got one
+  // for Londonderry that said the Londonderry card was negative but it's
+  // actually not negative in the app or on the Square card.") The Balances page
+  // has always applied the owner's own card-to-card / folder moves, but THIS
+  // compute — the one behind the sidebar badge, the low-balance balloon and the
+  // low-balance push — never did, so a card that had just received a transfer
+  // still read short by exactly that amount. Londonderry: true-up 10.94 minus
+  // 41.89 of CODs charged to the card reads -30.95 without its +70.00 BD->LD
+  // move and 39.05 with it, which is what the page shows and what the push
+  // quoted as negative. Same rule as the page: the source card loses it, the
+  // destination card gains it, folder moves are handled on the folder total.
+  const transferCentsByLoc = sumManualTransfersByLoc(config, config?.trued_up_at || null);
   for (const loc of (config.locations || [])) {
     const _dc = deliveryCredits?.get?.(loc.location_id) || {};
     const credits = Number(_dc.credits || 0);
@@ -2341,11 +2355,13 @@ function computeByLocId({ config, deliveryCredits, weeklyAvgByLoc, payoutsByLoc,
     // that was deducted and then removed (COD cleared, or its delivery deleted)
     // is added back so the estimate stops reading short by that amount.
     const adjCents = adjustmentCentsByLoc.get(String(loc.location_id)) || 0;
-    const cardEstimate = (Math.round(Number(loc.card_start || 0) * 100) + Math.round(credits * 100) - Math.round(withdrawn * 100) - pendingDeductCents + adjCents) / 100;
+    const transferCents = transferCentsByLoc.get(String(loc.location_id)) || 0;
+    const cardEstimate = (Math.round(Number(loc.card_start || 0) * 100) + Math.round(credits * 100) - Math.round(withdrawn * 100) - pendingDeductCents + adjCents + transferCents) / 100;
     const codAvg = Math.round(Number(weeklyAvgByLoc?.[loc.location_id] || 0) * 100) / 100;
     byLocId.set(loc.location_id, {
       name: loc.name || loc.location_id,
       cardEstimate,
+      cardTransfers: Math.round(transferCents) / 100,
       loanRemaining: Math.round(Math.max(0, Number(loc.loan_start || 0) - loan) * 100) / 100,
       codAvg,
       sweptOut: Math.round(withdrawn * 100) / 100, // real withdrawals since true-up
