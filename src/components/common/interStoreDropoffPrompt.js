@@ -18,6 +18,8 @@
 // resolving the backend match lookup in parallel avoids blocking the prompt on
 // a server round-trip — the dialog is interactive the moment Complete is tapped.
 
+import { parseInterStoreDeliveryId } from '../utils/interStoreDisplayName';
+
 export function promptInterStoreDropoff({
   delivery,
   setInterStoreMatch,
@@ -37,7 +39,11 @@ export function promptInterStoreDropoff({
 
   // Resolve the matching ISD patient in the background. When it arrives, the
   // dialog's "Yes, create" button enables; the user can still dismiss via "No".
-  if (base44?.functions?.invoke) {
+  // A dual-store ISP id already carries both store phone numbers, so its drop-off
+  // needs no ISD patient lookup at all (owner rule Dec 4 2026).
+  const _ispParts = parseInterStoreDeliveryId(delivery?.delivery_id);
+  const _realInterStoreLeg = _ispParts?.type === 'ISP' && !!_ispParts.pickupLocationPhone && !!_ispParts.assignedStorePhone;
+  if (base44?.functions?.invoke && !_realInterStoreLeg) {
     base44.functions
       .invoke('findInterStoreDropoff', { deliveryId: delivery.id })
       .then((interStoreResponse) => {

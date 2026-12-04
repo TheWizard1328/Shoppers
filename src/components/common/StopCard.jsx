@@ -1481,6 +1481,9 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
             open={showInterStoreDialog}
             delivery={delivery}
             match={interStoreMatch}
+            realInterStoreLeg={parseInterStoreDeliveryId(delivery?.delivery_id)?.type === 'ISP'
+              && !!parseInterStoreDeliveryId(delivery?.delivery_id)?.pickupLocationPhone
+              && !!parseInterStoreDeliveryId(delivery?.delivery_id)?.assignedStorePhone}
             pickupPatientName={patient?.full_name || delivery?.patient_name}
             originatingStoreName={store?.name}
             onSkip={() => {
@@ -1491,7 +1494,19 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
               window.dispatchEvent(new CustomEvent('interStoreDropoffSkipped'));
             }}
             onConfirm={async () => {
-              if (!interStoreMatch) {
+              // OWNER RULE (Dec 4 2026): a true store-to-store pickup is an ISP id
+              // that carries the two store phone numbers, so its drop-off is the
+              // same record shape — ISD, a fresh timestamp, the SAME two numbers in
+              // the same order and no patient — which keeps it a real inter-store
+              // leg that edits in the InterStore form. Any other pickup (a DID- id,
+              // like the Rexall run) uses that store's ISD patient row instead and
+              // edits like a patient. An ISP id with no phone pair has nothing to
+              // copy, so it falls back to the patient version.
+              const ispParts = parseInterStoreDeliveryId(delivery?.delivery_id);
+              const realInterStoreLeg = ispParts?.type === 'ISP'
+                && !!ispParts.pickupLocationPhone
+                && !!ispParts.assignedStorePhone;
+              if (!realInterStoreLeg && !interStoreMatch) {
                 setShowInterStoreDialog(false);
                 setInterStoreMatch(null);
                 window.dispatchEvent(new CustomEvent('interStoreDropoffSkipped'));
@@ -1501,8 +1516,7 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
               const now = new Date();
               const startInFiveMinutes = new Date(now.getTime() + 5 * 60 * 1000);
               const deliveryTimeStart = `${String(startInFiveMinutes.getHours()).padStart(2, '0')}:${String(startInFiveMinutes.getMinutes()).padStart(2, '0')}`;
-              const newDropoff = await createDeliveryLocal({
-                patient_id: interStoreMatch.id,
+              const dropoffBase = {
                 store_id: delivery.store_id,
                 driver_id: delivery.driver_id,
                 driver_name: delivery.driver_name,
@@ -1515,8 +1529,26 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
                 tracking_number: nextTrackingNumber,
                 ampm_deliveries: delivery.ampm_deliveries,
                 extra_time: 5,
-                delivery_notes: 'InterStore Drop-off'
-              });
+              };
+              const storePairLine = delivery._interstore_source_name && delivery._interstore_dest_name
+                ? `${delivery._interstore_source_name} -> ${delivery._interstore_dest_name}`
+                : null;
+              const newDropoff = realInterStoreLeg
+                ? await createDeliveryLocal({
+                    ...dropoffBase,
+                    delivery_id: `ISD-${Date.now()}-${ispParts.pickupLocationPhone}-${ispParts.assignedStorePhone}`,
+                    transport_mode: delivery.transport_mode || 'driving',
+                    _interstore_source_id: delivery._interstore_source_id || null,
+                    _interstore_source_name: delivery._interstore_source_name || null,
+                    _interstore_dest_id: delivery._interstore_dest_id || null,
+                    _interstore_dest_name: delivery._interstore_dest_name || null,
+                    delivery_notes: ['InterStore Drop-off', storePairLine].filter(Boolean).join('\n'),
+                  })
+                : await createDeliveryLocal({
+                    ...dropoffBase,
+                    patient_id: interStoreMatch.id,
+                    delivery_notes: 'InterStore Drop-off'
+                  });
               setShowInterStoreDialog(false);
               setInterStoreMatch(null);
               // Hand control back to useStopCardActions — the route optimizer now
