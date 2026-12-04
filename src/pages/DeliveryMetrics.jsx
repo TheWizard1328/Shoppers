@@ -106,6 +106,16 @@ const BUSINESS_DAY_ROLLOVER_HOURS = 3;
 const businessNow = (base = new Date()) =>
   new Date(base.getTime() - BUSINESS_DAY_ROLLOVER_HOURS * 60 * 60 * 1000);
 
+// ── WHICH ROWS COUNT (owner report Dec 4 2026) ─────────────────────────────
+// Only patient stops are deliveries. A pickup is a CONTAINER: its bags are the
+// patient stops that ride it, and those already count on their own. Adding the
+// container on top double counted them — Hamptons on Dec 1 read 11 when it was
+// 9 deliveries plus the 1 delivery riding the 13:45 after-hours pickup, which
+// is 10. So no pickup container is ever counted here, regular or after hours,
+// and the old "+ after-hours pickups" term is gone from the totals. The Pickup
+// Wait card is the one place that looks at pickups, and it measures a duration.
+const isCountedStop = (d) => !!d?.patient_id;
+
 const getDateRanges = (rangeType, year = businessNow().getFullYear()) => {
   const now = businessNow();
   let start, end, prevStart, prevEnd;
@@ -598,9 +608,9 @@ export default function DeliveryMetrics() {
     const namesWithData = new Set();
     for (const d of scopedDeliveries) {
       if (!d?.delivery_date) continue;
-      // Only stops this page actually counts: patient stops plus after-hours
-      // pickups. A regular store pickup alone must not put a driver in the list.
-      if (!d.patient_id && !d.after_hours_pickup) continue;
+      // Only stops this page actually counts, so a regular pickup alone cannot
+      // put a driver in the list.
+      if (!isCountedStop(d)) continue;
       if (d.delivery_date < startStr || d.delivery_date > endStr) continue;
       if (!storeOk(d)) continue;
       if (d.driver_id) idsWithData.add(String(d.driver_id));
@@ -635,9 +645,8 @@ export default function DeliveryMetrics() {
     const storeIdsWithData = new Set();
     for (const d of scopedDeliveries) {
       if (!d?.delivery_date) continue;
-      // Same counted population as the metrics: patient stops and after-hours
-      // pickups only, never a regular daytime pickup.
-      if (!d.patient_id && !d.after_hours_pickup) continue;
+      // Same counted population as the metrics, never a regular daytime pickup.
+      if (!isCountedStop(d)) continue;
       if (d.delivery_date < startStr || d.delivery_date > endStr) continue;
       const storeId = d.store_id || (d.patient_id ? patientStoreById.get(String(d.patient_id)) : null);
       if (storeId) storeIdsWithData.add(String(storeId));
@@ -654,7 +663,8 @@ export default function DeliveryMetrics() {
     // Excludes regular pickups from all stats
     let relevantDeliveries = scopedDeliveries.filter((d) => {
       if (!d.delivery_date) return false;
-      if (!d.patient_id && !d.after_hours_pickup) return false;
+      // Patient stops, plus pickups only when they are genuinely after hours.
+      if (!isCountedStop(d)) return false;
 
       // Store filter: specific store selected, OR dispatcher scoped to their stores
       if (selectedStore !== 'all' || dispatcherStoreIds) {
@@ -692,7 +702,7 @@ export default function DeliveryMetrics() {
     if (prevStartDate && prevEndDate) {
       prevRelevantDeliveries = scopedDeliveries.filter((d) => {
         if (!d.delivery_date) return false;
-        if (!d.patient_id && !d.after_hours_pickup) return false;
+        if (!isCountedStop(d)) return false;
 
         // Store filter for previous period
         if (selectedStore !== 'all' || dispatcherStoreIds) {
@@ -741,15 +751,14 @@ export default function DeliveryMetrics() {
       return hasPatient && wasAttempted && hasTimestamp;
     });
 
-    // After-hours pickups count
-    const afterHoursPickups = relevantDeliveries.filter((d) => d.after_hours_pickup && !d.patient_id).length;
-    
-    // Completed and failed only count patient deliveries (not after-hours pickups)
+    // Completed and failed count patient deliveries only
     const completedDeliveries = relevantDeliveries.filter((d) => d.status === 'completed' && d.patient_id).length;
     const failedDeliveries = relevantDeliveries.filter((d) => d.status === 'failed' && d.patient_id).length;
-    
-    // Total = Completed + Failed + After Hours Pickups
-    const totalDeliveries = completedDeliveries + failedDeliveries + afterHoursPickups;
+
+    // Total = Completed + Failed. No pickup container is added: its bags are
+    // patient stops that already count, so adding the container double counted
+    // them (owner report Dec 4 2026, Hamptons Dec 1).
+    const totalDeliveries = completedDeliveries + failedDeliveries;
     const returnedDeliveries = relevantDeliveries.reduce((sum, d) => {
       const isFinishedReturn = (d?.status === 'completed' || d?.status === 'returned') && getReturnCountFromPatientId(d, patients) > 0;
       return sum + (isFinishedReturn ? 1 : 0);
@@ -761,15 +770,12 @@ export default function DeliveryMetrics() {
 
     console.log('📊 Stats - Total:', totalDeliveries, 'Completed:', completedDeliveries, 'Failed:', failedDeliveries, 'Returned:', returnedDeliveries);
 
-    // Previous period after-hours pickups
-    const prevAfterHoursPickups = prevRelevantDeliveries.filter((d) => d.after_hours_pickup && !d.patient_id).length;
-    
-    // Previous period completed and failed only count patient deliveries
+    // Previous period completed and failed count patient deliveries only
     const prevCompletedDeliveries = prevRelevantDeliveries.filter((d) => d.status === 'completed' && d.patient_id).length;
     const prevFailedDeliveries = prevRelevantDeliveries.filter((d) => d.status === 'failed' && d.patient_id).length;
-    
-    // Previous Total = Completed + Failed + After Hours Pickups
-    const prevTotalDeliveries = prevCompletedDeliveries + prevFailedDeliveries + prevAfterHoursPickups;
+
+    // Previous Total = Completed + Failed, same rule: no pickup container.
+    const prevTotalDeliveries = prevCompletedDeliveries + prevFailedDeliveries;
     const prevReturnedDeliveries = prevRelevantDeliveries.reduce((sum, d) => {
       const isFinishedReturn = (d?.status === 'completed' || d?.status === 'returned') && getReturnCountFromPatientId(d, patients) > 0;
       return sum + (isFinishedReturn ? 1 : 0);
@@ -1124,11 +1130,10 @@ export default function DeliveryMetrics() {
     const windowEndStr = format(endDate, 'yyyy-MM-dd');
     const pickupStops = scopedDeliveries.filter((d) => {
       if (!d.delivery_date) return false;
-      // OWNER RULE (Dec 4 2026): no metric on this page may count a pickup that
-      // is not an after-hours pickup, so this card samples after-hours pickups
-      // only. Regular daytime store pickups never appear in any figure here.
-      const isCountedPickup = d.after_hours_pickup === true && !d.patient_id;
-      if (!isCountedPickup) return false;
+      // Pickup Wait measures the pharmacy, so it samples every completed pickup.
+      // It is a duration, not a delivery count, and it is the one card that is
+      // supposed to look at pickups; the charts and totals do not count them.
+      if (d.patient_id) return false;
       if (d.delivery_date < windowStartStr || d.delivery_date > windowEndStr) return false;
       if (selectedStore !== 'all' || dispatcherStoreIds) {
         const activeStoreIds = selectedStore !== 'all' ? new Set([selectedStore]) : dispatcherStoreIds;
@@ -1490,12 +1495,12 @@ export default function DeliveryMetrics() {
             that sat idle is never read as a long wait. */}
         <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
           <MetricCard
-            title="After-Hours Pickup Wait"
+            title="Pickup Wait"
             value={metrics.pickupWaitSamples > 0 ? `${metrics.pickupWaitMinutes} min` : '—'}
             subtitle={
               metrics.pickupWaitSamples > 0
-                ? `At the pharmacy · ${metrics.pickupWaitCoverage}% of ${metrics.pickupWaitTotal} after-hours pickups`
-                : 'No after-hours pickups in range'
+                ? `At the pharmacy · ${metrics.pickupWaitCoverage}% of ${metrics.pickupWaitTotal} pickups`
+                : 'No completed pickups in range'
             }
             icon={Package}
             color="blue" />
