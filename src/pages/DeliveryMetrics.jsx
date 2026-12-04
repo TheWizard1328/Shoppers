@@ -555,6 +555,35 @@ export default function DeliveryMetrics() {
     });
   }, [drivers, deliveries, startDate, endDate, selectedStore, storeFilteredPatientIds, dispatcherStoreIds, selectedDriver]);
 
+  // ── STORES FILTER LIST (owner request Dec 4 2026) ─────────────────────────
+  // Same rule as the Drivers filter: offer only stores that actually have a stop
+  // in the selected window, so choosing a store can never land on an empty page.
+  // A stop resolves its store from store_id, or from the patient when the row
+  // carries none. The store already selected always stays in the list so the
+  // Select can never lose its own value.
+  const storesForFilter = useMemo(() => {
+    if (!Array.isArray(stores) || stores.length === 0) return [];
+    if (!startDate || !endDate) return stores;
+    const startStr = format(startDate, 'yyyy-MM-dd');
+    const endStr = format(endDate, 'yyyy-MM-dd');
+    const patientStoreById = new Map();
+    for (const p of patients || []) {
+      if (p?.id && p?.store_id) patientStoreById.set(String(p.id), p.store_id);
+    }
+    const storeIdsWithData = new Set();
+    for (const d of deliveries) {
+      if (!d?.delivery_date) continue;
+      if (d.delivery_date < startStr || d.delivery_date > endStr) continue;
+      const storeId = d.store_id || (d.patient_id ? patientStoreById.get(String(d.patient_id)) : null);
+      if (storeId) storeIdsWithData.add(String(storeId));
+    }
+    return stores.filter((st) => {
+      if (!st?.id) return false;
+      if (selectedStore !== 'all' && String(st.id) === String(selectedStore)) return true;
+      return storeIdsWithData.has(String(st.id));
+    });
+  }, [stores, deliveries, patients, startDate, endDate, selectedStore]);
+
   const metrics = useMemo(() => {
     // CRITICAL: Filter to only include deliveries (has patient_id) OR after_hours_pickup
     // Excludes regular pickups from all stats
@@ -1281,10 +1310,15 @@ export default function DeliveryMetrics() {
               const isAdmin = currentUser?.role === 'admin' || currentAppUser?.app_roles?.includes('admin');
               const isDispatcher = currentAppUser?.app_roles?.includes('dispatcher') && !isAdmin;
               const dispatcherStoreIds = currentAppUser?.store_ids || [];
-              const visibleStores = isDispatcher
+              // Scope first (a dispatcher only ever sees their own stores), then
+              // narrow to the ones with data in this window.
+              const scopedStores = isDispatcher
                 ? stores.filter(s => dispatcherStoreIds.includes(s.id))
                 : stores;
-              if (visibleStores.length <= 1 && !isAdmin) return null;
+              const visibleStores = storesForFilter.filter(s => !isDispatcher || dispatcherStoreIds.includes(s.id));
+              // The control itself is hidden on the scope, not on the data, so it
+              // does not appear and disappear as the range changes.
+              if (scopedStores.length <= 1 && !isAdmin) return null;
               return (
                 <Select value={selectedStore} onValueChange={setSelectedStore}>
                   <SelectTrigger className="w-full sm:w-48">
