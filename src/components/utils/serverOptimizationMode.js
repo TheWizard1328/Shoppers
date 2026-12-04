@@ -738,7 +738,11 @@ export const buildServerOptimizeRequest = async ({
     // no patient_id as a pickup (clientRouteEngine `isPickup: !patient_id`),
     // which also covers InterStore runs. Only the window GATING and dwell use
     // this, and an InterStore leg is a transport, never a patient appointment.
-    const isPickup = !d.patient_id;
+    // OWNER REPORT (Dec 4 2026): an inter-store leg has no patient_id but is NOT a
+    // pickup. A pickup with no window END is never gated, so an ISD/ISP shipped as
+    // a pickup lost its own 18:00 start and HERE placed it by geography, right
+    // after the next-flagged stop.
+    const isPickup = !d.patient_id && !isInterStore;
     stops.push({
       id: d.id,
       deliveryId: d.delivery_id,

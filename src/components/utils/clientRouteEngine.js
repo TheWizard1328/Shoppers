@@ -93,6 +93,28 @@ async function logHereApiCall({ apiType, purpose, source, driverId, userName, ca
 
 // Consolidated into geoUtils — identical math, single source of truth.
 import { haversineKm } from './geoUtils';
+
+// ── AN INTER-STORE LEG IS NEVER A PICKUP (owner report Dec 4 2026) ───────────
+// "the route optimizer keeps optimizing an ISP from Beverly to Cromdale before
+// all other stops even though I have another stop set as is next delivery then it
+// places it just after the is next delivery stop even though it has a delivery
+// start time of 1800 for the ISP then it places all the rest of my stops eta'd
+// after the ISP."
+// An ISP/ISD carries no patient_id, so every `!patient_id` pickup adapter in this
+// engine read it as a PICKUP CONTAINER. The worst consequence was in the HERE
+// constraint builder: a pickup with no window END is deliberately never gated
+// ("pickups are never gated"), so the ISD's own 18:00 start was thrown away and
+// HERE sequenced it purely by geography — landing it right after the next-flagged
+// stop with the whole rest of the route ETA'd behind it. It also took a pickup's
+// 15-minute service time and was registered as the pickup window for its stop_id.
+// An inter-store leg is a real stop with its own window, so it is never a pickup.
+const isInterStoreLegRecord = (d) => {
+  if (!d) return false;
+  if (isInterStoreDelivery(d.delivery_id)) return true;
+  const notes = String(d.delivery_notes || '').toLowerCase();
+  return notes.includes('interstore');
+};
+const isPickupRecord = (d) => !!d && !String(d.patient_id || '').trim() && !isInterStoreLegRecord(d);
 const calculateCrowFliesDistance = (lat1, lng1, lat2, lng2) => haversineKm(lat1, lng1, lat2, lng2);
 
 // parseTimeToMinutes / formatMinutesToTime now come from the shared rule base.
@@ -296,7 +318,7 @@ const rescueLatePickups = (stops, nowMin) => {
   if (!Array.isArray(stops) || stops.length < 3 || !Number.isFinite(nowMin)) return stops;
   const startOf = (st) => { const m = parseTimeToMinutes(st?.delivery?.delivery_time_start ?? st?.windowStartRaw ?? st?.windowStart ?? st?.delivery_time_start); return Number.isFinite(m) ? m : null; };
   const endOf = (st) => { const m = parseTimeToMinutes(st?.delivery?.delivery_time_end ?? st?.windowEnd ?? st?.windowEndRaw ?? st?.delivery_time_end); return Number.isFinite(m) ? m : null; };
-  const isPickupOf = (st) => st?.isPickup === true || st?.__isPickup === true || (!st?.delivery?.patient_id && !st?.patient_id);
+  const isPickupOf = (st) => st?.isPickup === true || st?.__isPickup === true || isPickupRecord(st?.delivery || st);
   const svc = (st) => Math.round(Number(st?.delivery?.extra_time ?? st?.extraTime ?? (isPickupOf(st) ? 15 : 5)));
   const coordsOf = (st) => {
     const lat = Number(st?.delivery?.latitude ?? st?.lat); const lng = Number(st?.delivery?.longitude ?? st?.lng);
@@ -419,14 +441,14 @@ export function fillUnopenedWindowWait(stops, legs, nowMin) {
       const cand = order[k];
       if (!cand) continue;
       const cd = cand.delivery || {};
-      if ((cand.isPickup === true || !cd.patient_id) && String(cd.stop_id || cd.puid || '') === pid) return k;
+      if ((cand.isPickup === true || isPickupRecord(cd)) && String(cd.stop_id || cd.puid || '') === pid) return k;
     }
     return -1;
   };
   const freeToMove = (st, windowedPos) => {
     if (!st) return false;
     const d = st.delivery || {};
-    if (st.isPickup === true || !d.patient_id) return true;
+    if (st.isPickup === true || isPickupRecord(d)) return true;
     const status = String(d.status || '').toLowerCase();
     if (['en_route', 'in_transit'].includes(status)) return true;
     if (status === 'pending') {
@@ -873,7 +895,7 @@ export async function optimizeRouteClientSide({
   // Build pickup window lookup
   const pickupWindowByStopId = new Map(
     optimizableDeliveries
-      .filter(d => d && !d.patient_id && d.stop_id)
+      .filter(d => isPickupRecord(d) && d.stop_id)
       .map(d => [d.stop_id, { start: d.delivery_time_start || null, end: d.delivery_time_end || null }])
   );
 
@@ -1044,7 +1066,7 @@ let _inheritedWindowCount = 0;
       deadlineOnly,
       lat: coords?.lat,
       lng: coords?.lng,
-      isPickup: !delivery.patient_id,
+      isPickup: isPickupRecord(delivery),
       windowStart,
       windowEnd,
       hasLateWindow: isLateWindowStop(windowStart, currentMinutes),
@@ -1817,7 +1839,7 @@ let _inheritedWindowCount = 0;
       // OWNER RULE (Nov 30 2026): the pickup is the anchor of its block and
       // always comes FIRST — a return/retry at the same location can never
       // outrank it, and the pickup keeps isNextDelivery.
-      const _isPickupRow = (st) => st?.isPickup === true || !st?.delivery?.patient_id;
+      const _isPickupRow = (st) => st?.isPickup === true || isPickupRecord(st?.delivery || st);
       const sorted = arr
         .map((st, i) => ({
           st, i, floor: _floorOf(st),
@@ -2258,7 +2280,7 @@ let _inheritedWindowCount = 0;
           patientOf: (st) => st.patient_id,
           puidOf: (st) => st.puid,
           statusOf: (st) => _orderingStatus(st),
-          isPickupOf: (st) => !st.patient_id,
+          isPickupOf: (st) => isPickupRecord(st),
           pickupKeyOf: (st) => st.stop_id,
         },
       );
@@ -2815,7 +2837,7 @@ let _inheritedWindowCount = 0;
     // A pickup is a stop with no patient — `st.isPickup` only exists on the routeStops
     // WRAPPER, never on the delivery record, so the old adapter matched no pickups and
     // this rule was a no-op (owner report Nov 24 2026).
-    isPickupOf: (st) => !st.patient_id,
+    isPickupOf: (st) => isPickupRecord(st),
     pickupKeyOf: (st) => st.stop_id,
   });
 
@@ -2896,7 +2918,7 @@ let _inheritedWindowCount = 0;
     statusOf: (st) => st.status,
     // A pickup is a stop with NO patient — `isPickup` only exists on routeStops
     // wrappers, never on a delivery record (same fix as the pending rule).
-    isPickupOf: (st) => !st.patient_id,
+    isPickupOf: (st) => isPickupRecord(st),
     pickupKeyOf: (st) => st.stop_id,
     startOf: (st) => st.delivery_time_start,
     parseStart: parseTimeToMinutes,

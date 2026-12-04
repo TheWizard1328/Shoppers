@@ -272,7 +272,15 @@ const rescueLatePickupsServer = (stops: any[], nowMin: number) => {
   if (!Array.isArray(stops) || stops.length < 3 || !Number.isFinite(nowMin)) return stops;
   const startOf = (st: any) => { const m = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart); return Number.isFinite(m) ? (m as number) : null; };
   const endOf = (st: any) => { const m = parseTimeToMinutes(st?.windowEnd ?? st?.windowEndRaw); return Number.isFinite(m) ? (m as number) : null; };
-  const svc = (st: any) => Math.round(Number(st?.extraTime || (st?.isPickup ? 15 : 5)));
+  // OWNER REPORT (Dec 4 2026, client parity): an ISP/ISD has no patientId, so
+  // `!patientId` made the server read an inter-store leg as a pickup too. A
+  // pickup with no window END is deliberately never gated, so the ISD's own 18:00
+  // start was dropped and HERE sequenced it by geography alone — right after the
+  // next-flagged stop. An inter-store leg is a transport with its own window.
+  const _isInterStoreStop = (st: any) =>
+    st?.isInterStore === true || /^IS[PD]-/i.test(String(st?.deliveryId || ''));
+  const _isPickupStopOf = (st: any) => !_isInterStoreStop(st) && (st?.isPickup === true || !st?.patientId);
+  const svc = (st: any) => Math.round(Number(st?.extraTime || (_isPickupStopOf(st) ? 15 : 5)));
   const travel = (a: any, b: any) => (a && b && Number.isFinite(Number(a.lat)) && Number.isFinite(Number(b.lat)))
     ? Math.ceil((crowFliesKm(Number(a.lat), Number(a.lng), Number(b.lat), Number(b.lng)) / 40) * 60 * 1.3) : 0;
   const arrivals = (o: any[]) => {
@@ -284,7 +292,7 @@ const rescueLatePickupsServer = (stops: any[], nowMin: number) => {
   let moved = false;
   for (let guard = 0; guard < order.length; guard += 1) {
     const arr = arrivals(order);
-    const idx = order.findIndex((st, i) => i > 1 && (st?.isPickup === true || !st?.patientId)
+    const idx = order.findIndex((st, i) => i > 1 && _isPickupStopOf(st)
       && Number.isFinite(endOf(st)) && arr[i] > (endOf(st) as number) - 2);
     if (idx < 0) break;
     const pk = order[idx];
@@ -318,7 +326,7 @@ const fillUnopenedWindowWaitServer = (stops: any[], nowMin: number) => {
   const svc = (st: any) => Math.round(Number(st?.extraTime || (st?.isPickup ? 15 : 5)));
   const travel = (a: any, b: any) => (a && b && Number.isFinite(Number(a.lat)) && Number.isFinite(Number(b.lat)))
     ? Math.ceil((crowFliesKm(Number(a.lat), Number(a.lng), Number(b.lat), Number(b.lng)) / 40) * 60 * 1.3) : 0;
-  const isPickupStop = (st: any) => st?.isPickup === true || !st?.patientId;
+  const isPickupStop = (st: any) => _isPickupStopOf(st);
   const pickupIdxOf = (st: any, order: any[]) => {
     const pid = String(st?.puid || st?.stopId || '');
     if (!pid) return -1;
@@ -854,7 +862,7 @@ Deno.serve(async (req) => {
     {
       const _pickupStartByStopId = new Map<string, string | null>();
       for (const s of routeStops as any[]) {
-        if (!s || !(s.isPickup || !s.patientId)) continue;
+        if (!s || !_isPickupStopOf(s)) continue;
         const key = String(s.stopId || s.puid || '');
         if (key) _pickupStartByStopId.set(key, s.deliveryTimeStart || s.windowStart || null);
       }
