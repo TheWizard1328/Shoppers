@@ -84,26 +84,37 @@ export default function RouteOptimizationCompareDialog({ open, onClose, rows = [
   };
   const sorted = [...rows].sort((a, b) => {
     if (isLoading) {
-      // OWNER REPORT (Dec 4 2026): "when the optimizer starts it's putting all of
-      // the pending stops at the top of the list even though they may have
-      // pre-generated ETAs that filter them further down the list and their stop
-      // order numbers would filter them further down as well." While loading, the
-      // list is the route AS IT STANDS, so it must read in the order the driver
-      // already has: the stored stop_order first (that is the real sequence), the
-      // pre-generated ETA as the tie-break. The old sort used the recorded START
-      // as the only key, and every pending Londonderry stop carries the pickup's
-      // 16:05 start, so all of them leapt ahead of 17:00 to 19:30 stops that run
-      // long before them. A start time is a gate, never a position.
+      // OWNER RULE (Dec 4 2026, second pass): "those pending stops if they've got
+      // no etas yet or stop order numbers possibly they should be at the bottom of
+      // the list before the optimizer finishes if they've already got etas or stop
+      // numbers they should be sorted on that list based on those etas and stop
+      // order numbers not placing them at the top out of sequence from a previous
+      // optimization."
+      // While the optimizer runs, the panel is the route AS IT STANDS:
+      //   1. a row that already has a pre-generated ETA or a stored stop_order is
+      //      placed on that timeline — ETA first (the real arrival), stored
+      //      stop_order as the tie-break;
+      //   2. a row with NEITHER goes to the BOTTOM of the list, never the top;
+      //   3. the recorded START is only a last tie-break inside a group, because a
+      //      start is a gate ("usable any time after"), never a position. Every
+      //      pending Londonderry stop carries the pickup's own 16:05 start, which
+      //      is what used to launch the whole block to the top.
+      const ea = _etaMinutes(a.oldEta);
+      const eb = _etaMinutes(b.oldEta);
       const oa = Number(a.oldStopOrder);
       const ob = Number(b.oldStopOrder);
       const hasA = Number.isFinite(oa) && oa > 0;
       const hasB = Number.isFinite(ob) && ob > 0;
-      if (hasA && hasB && oa !== ob) return oa - ob;
-      if (hasA !== hasB) return hasA ? -1 : 1; // an un-ordered stop goes last
-      const ea = _etaMinutes(a.oldEta);
-      const eb = _etaMinutes(b.oldEta);
-      if (ea != null && eb != null && ea !== eb) return ea - eb;
-      if ((ea == null) !== (eb == null)) return ea == null ? 1 : -1;
+      const seqA = ea != null || hasA;
+      const seqB = eb != null || hasB;
+      if (seqA !== seqB) return seqA ? -1 : 1; // un-sequenced rows sink to the bottom
+      if (seqA) {
+        const ka = ea != null ? ea : Infinity;
+        const kb = eb != null ? eb : Infinity;
+        if (ka !== kb) return ka - kb;
+        if (hasA && hasB && oa !== ob) return oa - ob;
+        if (hasA !== hasB) return hasA ? -1 : 1;
+      }
       const ta = _startMinutes(a.startTime) ?? Infinity;
       const tb = _startMinutes(b.startTime) ?? Infinity;
       if (ta !== tb) return ta - tb;
