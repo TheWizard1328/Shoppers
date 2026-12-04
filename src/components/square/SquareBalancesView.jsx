@@ -3833,11 +3833,10 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           Estimates since true-up {new Date(config.trued_up_at).toLocaleString()} ({trueUpDays}d ago)
         </div>
         <div className="ml-auto flex gap-2 items-center">
-          {ownerCanEdit && (syncStatusText || buttonBusy) &&
-          <span data-square-sync-status className="text-xs italic text-blue-600 dark:text-blue-400 whitespace-nowrap overflow-hidden text-ellipsis max-w-[300px] sm:max-w-[420px]" title={syncStatusText}>
-              {syncStatusText || 'Syncing…'}
-            </span>
-          }
+          {/* SYNC STATUS TEXT RETIRED (owner request Dec 3 2026): "we need to
+              remove this syncing text to the left of the button since we don't
+              need it anymore". The stage now lives INSIDE the button, and the
+              long detail stays available as the button's tooltip. */}
           {ownerCanEdit &&
           <Button
             size="sm"
@@ -3849,9 +3848,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                complete, words back to "Refresh Square". min-w keeps the header row
                from shifting as the label changes length. */
             className={`min-w-[140px] ${buttonBusy
-              ? 'bg-blue-600 hover:bg-blue-600 text-white border-blue-600 disabled:opacity-100'
+              ? 'bg-blue-600 hover:bg-blue-600 text-white border-blue-600 font-semibold disabled:!opacity-100'
               : syncCompleted
-                ? 'bg-green-600 hover:bg-green-700 text-white border-green-600'
+                ? 'bg-green-600 hover:bg-green-700 text-white border-green-600 font-semibold'
                 : ''}`}
             title={buttonBusy ? (syncStatusText || 'Syncing…') : 'Refresh Square'}>
             <RefreshCw className={`w-4 h-4 mr-1 ${buttonBusy ? 'animate-spin' : ''}`} />
