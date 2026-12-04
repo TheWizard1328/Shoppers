@@ -549,10 +549,35 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
   // Every (card, gross/settled) pair the delivery pass credits, so the
   // unlinked-arrival pass below never counts the same money twice.
   const creditedKeys = new Set();
+  // Every individual credit per card, so a COMBINED swipe's single top-up can be
+  // matched against the SUM of its per-item credits (see the unlinked pass).
+  const creditedItemsByLoc = new Map();
   const markCredited = (locId, grossC, settledC) => {
     if (!locId) return;
     if (grossC > 0) creditedKeys.add(`${locId}|g|${grossC}`);
     if (settledC > 0) creditedKeys.add(`${locId}|s|${settledC}`);
+    if (!creditedItemsByLoc.has(locId)) creditedItemsByLoc.set(locId, []);
+    creditedItemsByLoc.get(locId).push({ g: grossC > 0 ? grossC : 0, s: settledC > 0 ? settledC : 0 });
+  };
+  // OWNER REPORT (Dec 3 2026, Londonderry inflated by exactly $79.74): one
+  // Interac swipe paid Alice Bosma $78.77 + Teresa Duda $20.99. The ledger holds
+  // ONE store_topup of 7974 cents, but the delivery pass credits the two items
+  // separately (settled 6296 + 1678). The unlinked-arrival pass only matched a
+  // top-up against ONE credit at a time, so the combined top-up never matched
+  // and was credited a second time on top of both items. A top-up whose cents
+  // equal the sum of ANY subset of this card's credits (2+ items) is the same
+  // money. Capped to the 16 newest credits so the subset search stays trivial.
+  const topupCoveredBySum = (locId, grossC, settledC) => {
+    const items = (creditedItemsByLoc.get(locId) || []).slice(-16);
+    const n = items.length;
+    if (n < 2) return false;
+    for (let mask = 3; mask < (1 << n); mask++) {
+      if ((mask & (mask - 1)) === 0) continue; // single items are matched elsewhere
+      let g = 0; let sv = 0;
+      for (let i = 0; i < n; i++) if (mask & (1 << i)) { g += items[i].g; sv += items[i].s; }
+      if (sv === settledC || g === grossC) return true;
+    }
+    return false;
   };
   const aggFor = (locId) => {
     if (!byLoc.has(locId)) byLoc.set(locId, { gross: 0, fees: 0, loan: 0, folder: 0, credits: 0, count: 0, lastAt: null });
@@ -848,6 +873,7 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
         const folderC = Math.round(Number(r?.folder_cents || 0));
         const grossC = settledC + feeC + loanC + folderC;
         if (creditedKeys.has(`${locId}|g|${grossC}`) || creditedKeys.has(`${locId}|s|${settledC}`)) continue;
+        if (topupCoveredBySum(locId, grossC, settledC)) continue;
         const agg = aggFor(locId);
         agg.gross += grossC; agg.fees += feeC; agg.loan += loanC; agg.folder += folderC;
         agg.credits += settledC; agg.count += 1;

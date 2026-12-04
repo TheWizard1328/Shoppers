@@ -699,6 +699,23 @@ function usePendingSwipes(locationIds, enabled) {
   return { byLocation, loading, reload: load };
 }
 
+/**
+ * SQUARE CARD-SALE STATUS (owner report Dec 3 2026, Scona + Bonnie Doon).
+ * A Square card payment sits at APPROVED (authorized, money already taken off
+ * the card) before it settles to COMPLETED, and some card-present sales stay
+ * APPROVED in the API for good. useSquareBalancesSummary has treated APPROVED
+ * as a real card sale since Oct 6 2026 (the Card Spend evidence read), so the
+ * balances page must classify the same way: requiring COMPLETED here left
+ * CODs that were genuinely swiped on the card sitting in Uncollected forever
+ * and missing from Collected (Diana Watamaniuk + Ksenia Arontz on the
+ * Callingwood card, Dawn Mccoy + Theresa Driscoll on Bonnie Doon — all four
+ * ledger rows were APPROVED with card_brand MASTERCARD 7759).
+ */
+const isCollectedLedgerStatus = (status) => {
+  const s = String(status || '').toUpperCase();
+  return s === 'COMPLETED' || s === 'APPROVED';
+};
+
 export default function SquareBalancesView({ currentUser, visibleLocationIds = null }) {
   const [config, setConfig] = useState(null);
   const [configRecordId, setConfigRecordId] = useState(null);
@@ -1657,12 +1674,30 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             ).catch(() => null);
             for (const e of ledgerRows || []) {
               if (!e?.delivery_id || !String(e?.card_brand || '')) continue;
-              if (String(e?.status || '').toUpperCase() !== 'COMPLETED') continue;
+              if (!isCollectedLedgerStatus(e?.status)) continue;
               ledgerCardPaidIds.add(String(e.delivery_id));
             }
           }
         } catch {/* ledger read failed — badges stay as they are this pass */}
-        const isCardPaid = (d) => ledgerCardPaidIds.has(String(d?.id)) || (Array.isArray(d?.cod_payments) ? d.cod_payments : []).some((p) => ['debit', 'credit'].includes(String(p?.type || '').toLowerCase()));
+        // SECOND CARD EVIDENCE (owner report Dec 3 2026): a delivery whose
+        // SquareTransaction row is COMPLETED with a real Square payment id has
+        // been rung on the card, even when the ledger row for it is missing or
+        // still pending. Without this, a COD matched by the COD sync but not yet
+        // mirrored into the ledger stayed amber 'Cash' in Uncollected.
+        const txCardPaidIds = new Set();
+        try {
+          for (let i = 0; i < deliveryIdsForCashCheck.length; i += 200) {
+            const chunk = deliveryIdsForCashCheck.slice(i, i + 200);
+            const txRows = await base44.entities.SquareTransaction.filter(
+              { delivery_id: { $in: chunk }, status: 'completed' }, '-created_date', 500, 0
+            ).catch(() => null);
+            for (const t of txRows || []) {
+              if (!t?.delivery_id || !String(t?.square_transaction_id || '')) continue;
+              txCardPaidIds.add(String(t.delivery_id));
+            }
+          }
+        } catch {/* transaction read failed — ledger + cod_payments still decide */}
+        const isCardPaid = (d) => txCardPaidIds.has(String(d?.id)) || ledgerCardPaidIds.has(String(d?.id)) || (Array.isArray(d?.cod_payments) ? d.cod_payments : []).some((p) => ['debit', 'credit'].includes(String(p?.type || '').toLowerCase()));
         for (let i = 0; i < deliveryIdsForCashCheck.length; i += 400) {
           const chunk = deliveryIdsForCashCheck.slice(i, i + 400);
           const rows = await base44.entities.Delivery.filter({ id: { $in: chunk } }, undefined, 400).catch(() => []);
@@ -1874,7 +1909,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           }
           for (const e of rows || []) {
             if (!e?.delivery_id || !String(e?.card_brand || '')) continue;
-            if (String(e?.status || '').toUpperCase() !== 'COMPLETED') continue;
+            if (!isCollectedLedgerStatus(e?.status)) continue;
             if (edmontonBusinessDayKey(parseAnyTimestamp(e.occurred_at)) !== today) continue;
             const k = String(e.delivery_id);
             if (!swipedTodayByDelivery.has(k)) swipedTodayByDelivery.set(k, e);
@@ -2178,7 +2213,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         for (const e of ledgerRaw) {
           if (!e?.id || seenEntryId.has(e.id)) continue;
           seenEntryId.add(e.id);
-          if (String(e?.status || '').toUpperCase() !== 'COMPLETED') continue;
+          if (!isCollectedLedgerStatus(e?.status)) continue;
           if (!e?.square_id || !e?.delivery_id) continue;
           // OWNER REPORT (Nov 17 2026): a five-COD ring swiped on Nov 16 showed
           // as five separate cards. The rows were split correctly (one child per
