@@ -214,6 +214,14 @@ export default function DeliveryMetrics() {
   // On-duty segments for the productivity metric (loaded in the background).
   const [activityRows, setActivityRows] = useState([]);
   const activityCacheRef = useRef(new Map());
+  // ── ONE-TIME DEFAULTS (owner report Dec 4 2026) ───────────────────────────
+  // The dispatcher branch below used to set the view to This Month on EVERY
+  // loadData run. Since a range change re-runs loadData, choosing Today / This
+  // Week / anything else immediately flipped back to This Month, forever. The
+  // default now applies once per session, and the same guard keeps the driver
+  // filter from snapping back to All Drivers after a dispatcher picks someone.
+  const dispatcherRangeDefaultedRef = useRef(false);
+  const dispatcherDriverDefaultedRef = useRef(false);
   
   const availableYears = useMemo(() => {
     const currentYear = businessNow().getFullYear();
@@ -400,9 +408,13 @@ export default function DeliveryMetrics() {
           console.log('👥 [DeliveryMetrics] Fallback drivers from AppUser:', allDrivers.length);
         }
       } else if (isDispatcher) {
-        // Dispatchers: show all drivers (active AND inactive) for their city's stores
-        // Default to This Month view for dispatchers
-        setDateRange('month');
+        // Dispatchers: show all drivers (active AND inactive) for their city's stores.
+        // This Month is the default view, applied ONCE per session — never on a
+        // later load, or every view change would be undone.
+        if (!dispatcherRangeDefaultedRef.current) {
+          dispatcherRangeDefaultedRef.current = true;
+          setDateRange('month');
+        }
         // selectedDriver defaults to 'all'
         try {
           // Fetch ALL AppUsers directly (bypassing cache which may filter active-only)
@@ -436,8 +448,12 @@ export default function DeliveryMetrics() {
               app_roles: au.app_roles
             }));
         }
-        // Ensure driver filter stays at 'all' for dispatchers
-        setSelectedDriver('all');
+        // Default the driver filter to 'all' for dispatchers, once. After that a
+        // dispatcher's own pick survives a reload or a range change.
+        if (!dispatcherDriverDefaultedRef.current) {
+          dispatcherDriverDefaultedRef.current = true;
+          setSelectedDriver('all');
+        }
       } else {
         // Regular driver: only show themselves
         if (currentAppUser) {
