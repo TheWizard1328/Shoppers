@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { beginSquareSync, setSquareSyncStage } from '@/components/utils/squareSyncBus';
 import { getAppSettingRows, getFreshAppSettingRows } from '@/components/utils/appSettingsCache';
 import { base44 } from '@/api/base44Client';
 import { isCashLikeType } from '@/components/utils/codPaymentTypes';
@@ -2837,8 +2838,18 @@ let storeReloadInFlight = null;
 const storeReload = (force = false, attempt = 0, opts = {}) => {
   if (storeReloadInFlight) return storeReloadInFlight;
   storeReloadInFlight = (async () => {
-    try { return await storeReloadInner(force, attempt, opts); }
-    finally { storeReloadInFlight = null; }
+    // OWNER REQUEST Dec 3 2026: every background sync reports its stage to the
+    // shared bus, so the Square Balances page's Refresh Square button spins,
+    // turns blue and names the step even when nobody tapped it. This is the
+    // badge/summary reload — the compute + snapshot leg of the pipeline.
+    const doneBus = beginSquareSync('Badge…');
+    try {
+      setSquareSyncStage('Balances…');
+      return await storeReloadInner(force, attempt, opts);
+    } finally {
+      doneBus();
+      storeReloadInFlight = null;
+    }
   })();
   return storeReloadInFlight;
 };

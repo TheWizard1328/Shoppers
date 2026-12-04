@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { beginSquareSync, setSquareSyncStage, useSquareSyncState } from "@/components/utils/squareSyncBus";
 import { getAppSettingRows, getFreshAppSettingRows } from '@/components/utils/appSettingsCache';
 import { base44 } from "@/api/base44Client";
 import { isCashLikeType } from "@/components/utils/codPaymentTypes";
@@ -673,6 +674,7 @@ function usePendingSwipes(locationIds, enabled) {
   const load = useCallback(async () => {
     if (!enabled || !idsKey) return;
     setLoading(true);
+    const doneSwipes = beginSquareSync('Swipes…');
     try {
       const res = await base44.functions.invoke('squarePendingSwipes', {
         hours: 18,
@@ -684,6 +686,7 @@ function usePendingSwipes(locationIds, enabled) {
       // A failed probe must never break the balance page.
       console.warn('[PendingSwipes] probe failed:', e?.message || e);
     } finally {
+      doneSwipes();
       setLoading(false);
     }
   }, [enabled, idsKey]);
@@ -815,6 +818,21 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // the Refresh Square button — "Syncing Catalog Items. (Adding/Deleting
   // [name - $amount])" then "Syncing Square Balances."
   const [syncStatusText, setSyncStatusText] = useState('');
+  // BUTTON STATE (owner request Dec 3 2026): "I want the spinner on the button to
+  // spin while it's syncing and I want the text on the button to be replaced with
+  // one or two words describing what is being synced or what path in the sync is
+  // being processed at the time. And then returning back to the words Refresh
+  // Square once the cycles complete. Make the button green when the sync is
+  // complete and blue while syncing."
+  // syncStage is the 1-2 word label painted INSIDE the button while it runs;
+  // syncCompleted flips the button green once a whole cycle finishes cleanly.
+  const [syncStage, setSyncStage] = useState('');
+  const [syncCompleted, setSyncCompleted] = useState(false);
+  // The page-load sync runs detached from the button's own isSyncing flag, so it
+  // gets its own busy flag; the button reads the OR of the two (owner request
+  // Dec 3 2026: the button must show the live stage when the page refreshes on
+  // load, not just when it is tapped).
+  const [isBootSyncing, setIsBootSyncing] = useState(false);
   const [showTrueUp, setShowTrueUp] = useState(false);
   const [trueUpDraft, setTrueUpDraft] = useState({});
   const [showTopUp, setShowTopUp] = useState(false);
@@ -2423,6 +2441,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       // catalog reconcile stays on the Sync button.
       if (ownerCanEditRef.current && !pageBootCancelled) {
         void (async () => {
+          let bootDoneSync = null;
           try {
             // OWNER DIRECTIVE (Oct 27 2026): no cash-collection gate — the
             // sync runs on page load too (a driver's card swipe for a
@@ -2438,7 +2457,17 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
               return;
             }
             const tu = configRef.current?.trued_up_at || new Date(Date.now() - 3 * 86400000).toISOString();
+            // Paint the button with the live stage for the boot sync too.
+            setSyncCompleted(false);
+            setIsBootSyncing(true);
+            bootDoneSync = beginSquareSync('Payments…');
+            setSyncStage('Payments…');
+            setSyncStatusText('Syncing Square payments…');
             await base44.functions.invoke('squareLedgerSync', { startDate: tu, includeCodOutstanding: true });
+            if (pageBootCancelled) return;
+            setSyncStage('Catalog…');
+            setSquareSyncStage('Catalog…');
+            setSyncStatusText('Verifying Catalog Items.');
             if (pageBootCancelled) return;
             localStorage.setItem(LS_BAL_COD_SYNC, String(_nowMs));
             invalidateLedgerWindows();
@@ -2454,14 +2483,25 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             // and recompute the page lists so rows updated to Collected LEAVE
             // the Uncollected sections immediately (no WS echo arrives for
             // service-role writes).
+            setSyncStage('Deliveries…');
+            setSquareSyncStage('Deliveries…');
             invalidateServerOverlay();
             invalidateIdbReadCache('deliveries');
             await healDeliveryMirror().catch(() => {});
+            setSyncStage('Balances…');
+            setSquareSyncStage('Balances…');
+            setSyncStatusText('Syncing Square Balances.');
             computeCodCollectedTodayRef.current?.();
             computeLocalOutstandingRef.current?.();
             computeCatalogUncollectedRef.current?.();
           } catch (e) {
             console.warn('[SquareBalances] page-load COD sync failed (compute keeps cached ledger):', e?.message || e);
+          } finally {
+            bootDoneSync?.();
+            setIsBootSyncing(false);
+            setSyncStage('');
+            setSyncCompleted(true);
+            setTimeout(() => setSyncStatusText(''), 4000);
           }
         })();
       }
@@ -2512,6 +2552,10 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
 
   const syncFromSquare = useCallback(async () => {
     setIsSyncing(true);
+    const doneSync = beginSquareSync('Payments…');
+    setSyncStage('');
+    setSyncCompleted(false);
+    let cycleOk = true;
     try {
       try { await swipeRefreshRef.current?.(); } catch { /* a failed swipe probe never blocks the sync */ }
       // OWNER REPORT (Nov 26 2026): Refresh Square must re-read the true-up
@@ -2536,6 +2580,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       // gate was skipping those).
       if (ownerCanEdit) {
         const startDate = cfg?.trued_up_at || new Date(Date.now() - 3 * 86400000).toISOString();
+        setSyncStage('Payments…');
+        setSquareSyncStage('Payments…');
         setSyncStatusText('Syncing Square payments…');
         try {
           const res = await base44.functions.invoke('squareLedgerSync', { startDate, includeCodOutstanding: true });
@@ -2558,6 +2604,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // Collected items clear; uncollected items are never touched. Shares
         // the Square COD page's localStorage lease so the two syncs never run
         // concurrently (shared Square rate-limit budget).
+        setSyncStage('Catalog…');
+        setSquareSyncStage('Catalog…');
         setSyncStatusText('Verifying Catalog Items.');
         try {
           const LS_INFLIGHT = 'squareCodSync_inFlightUntil';
@@ -2592,6 +2640,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       // mirror heal the recomputes below still read the STALE IDB copy and a
       // COD updated to Collected kept showing in the Uncollected sections.
       // Pull the recently-updated deliveries into IDB first, then recompute.
+      setSyncStage('Deliveries…');
+      setSquareSyncStage('Deliveries…');
       try {
         invalidateServerOverlay();
         invalidateIdbReadCache('deliveries');
@@ -2599,6 +2649,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       } catch (e) {
         console.warn('[SquareBalances] delivery mirror heal failed (recomputes may be stale):', e?.message || e);
       }
+      setSyncStage('Balances…');
+      setSquareSyncStage('Balances…');
       setSyncStatusText('Syncing Square Balances.');
       await loadSales(cfg);
       await computeLocalOutstanding(cfg);
@@ -2621,12 +2673,16 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       window.dispatchEvent(new CustomEvent('squareBalancesRefreshed'));
       toast.success(codSyncNote ? `${codSyncNote}, delivery data refreshed` : 'Delivery data refreshed');
     } catch (err) {
+      cycleOk = false;
       console.error('delivery-data refresh failed:', err);
       toast.error('Refresh failed');
     } finally {
       // Keep the final status line up briefly so the owner can read what the
       // catalog reconcile did before it fades.
       setTimeout(() => setSyncStatusText(''), 4000);
+      setSyncStage('');
+      setSyncCompleted(cycleOk);
+      doneSync();
       setIsSyncing(false);
     }
   }, [config, loadConfig, loadSales, computeLocalOutstanding, computeCodCollectedToday, ownerCanEdit, loadPaymentDiscrepancies]);
@@ -3755,6 +3811,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   }
 
   const trueUpDays = daysSince(config.trued_up_at);
+  // One busy flag for the button: a tap sync, the page-load sync, or ANY other
+  // background sync reporting through the shared bus (owner request Dec 3 2026:
+  // the button must spin and go blue for every background sync, not just taps).
+  const busSync = useSquareSyncState();
+  const buttonBusy = isSyncing || isBootSyncing || busSync.busy;
+  const buttonStage = syncStage || busSync.stage;
 
   return (
     <div className="space-y-3">
@@ -3764,15 +3826,29 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           Estimates since true-up {new Date(config.trued_up_at).toLocaleString()} ({trueUpDays}d ago)
         </div>
         <div className="ml-auto flex gap-2 items-center">
-          {ownerCanEdit && (syncStatusText || isSyncing) &&
+          {ownerCanEdit && (syncStatusText || buttonBusy) &&
           <span data-square-sync-status className="text-xs italic text-blue-600 dark:text-blue-400 whitespace-nowrap overflow-hidden text-ellipsis max-w-[300px] sm:max-w-[420px]" title={syncStatusText}>
               {syncStatusText || 'Syncing…'}
             </span>
           }
           {ownerCanEdit &&
-          <Button size="sm" variant="outline" onClick={syncFromSquare} disabled={isSyncing || isLoading}>
-            <RefreshCw className={`w-4 h-4 mr-1 ${isSyncing ? 'animate-spin' : ''}`} />
-            {isSyncing ? 'Syncing…' : 'Refresh Square'}
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={syncFromSquare}
+            disabled={buttonBusy || isLoading}
+            data-square-sync-button
+            /* Owner spec Dec 3 2026: blue while syncing, green when the cycle is
+               complete, words back to "Refresh Square". min-w keeps the header row
+               from shifting as the label changes length. */
+            className={`min-w-[140px] ${buttonBusy
+              ? 'bg-blue-600 hover:bg-blue-600 text-white border-blue-600 disabled:opacity-100'
+              : syncCompleted
+                ? 'bg-green-600 hover:bg-green-700 text-white border-green-600'
+                : ''}`}
+            title={buttonBusy ? (syncStatusText || 'Syncing…') : 'Refresh Square'}>
+            <RefreshCw className={`w-4 h-4 mr-1 ${buttonBusy ? 'animate-spin' : ''}`} />
+            {buttonBusy ? (buttonStage || 'Syncing…') : 'Refresh Square'}
           </Button>
           }
           {ownerCanEdit &&
