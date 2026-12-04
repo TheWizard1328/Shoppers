@@ -252,7 +252,7 @@ const mergeById = (local, serverRows) => {
 };
 
 export const ensureMetricsDeliverySpan = async (spanStart, spanEnd, options = {}) => {
-  const { forceRefresh = false, onLocal = null } = options;
+  const { forceRefresh = false, onLocal = null, todayKey: todayKeyOption = null } = options;
 
   let local = [];
   try {
@@ -270,7 +270,9 @@ export const ensureMetricsDeliverySpan = async (spanStart, spanEnd, options = {}
     } catch {}
   }
 
-  const todayKey = format(new Date(), 'yyyy-MM-dd');
+  // The caller may hand in its own "today" (the metrics page rolls its day over
+  // at 3:00 AM), so the live-resync TTL agrees with the window on screen.
+  const todayKey = todayKeyOption || format(new Date(), 'yyyy-MM-dd');
   const pastDays = spanDayKeys(spanStart, spanEnd, todayKey);
   const todayInSpan = todayKey >= spanStart && todayKey <= spanEnd;
   const haveDates = new Set(local.map((d) => d?.delivery_date).filter(Boolean));

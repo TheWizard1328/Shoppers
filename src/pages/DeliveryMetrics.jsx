@@ -93,8 +93,20 @@ const MetricCard = ({ title, value, subtitle, icon: Icon, trend, previousValue, 
 };
 
 // Helper function to get date ranges based on selection
-const getDateRanges = (rangeType, year = new Date().getFullYear()) => {
-  const now = new Date();
+// ── BUSINESS DAY ROLLOVER (owner request Dec 4 2026) ───────────────────────
+// Every window on this page used to flip at midnight, so a driver still out
+// after 12:00 AM watched Today go blank while the route he was on carried the
+// previous calendar date. The division now happens at 3:00 AM: 'now' is shifted
+// back three hours before any boundary is computed, which moves Today, This
+// Week, Last Week, This Month, Last Month, the quarters and the previous period
+// with it. Only the window moves — no stored delivery_date changes, so a route
+// dated Dec 4 stays Dec 4 and keeps showing under Today until 3:00 AM.
+const BUSINESS_DAY_ROLLOVER_HOURS = 3;
+const businessNow = (base = new Date()) =>
+  new Date(base.getTime() - BUSINESS_DAY_ROLLOVER_HOURS * 60 * 60 * 1000);
+
+const getDateRanges = (rangeType, year = businessNow().getFullYear()) => {
+  const now = businessNow();
   let start, end, prevStart, prevEnd;
 
   switch (rangeType) {
@@ -180,9 +192,9 @@ const getDateRanges = (rangeType, year = new Date().getFullYear()) => {
 
 export default function DeliveryMetrics() {
   const [dateRange, setDateRange] = useState('week');
-  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
-  const [startDate, setStartDate] = useState(startOfWeek(new Date(), { weekStartsOn: 1 }));
-  const [endDate, setEndDate] = useState(endOfWeek(new Date(), { weekStartsOn: 1 }));
+  const [selectedYear, setSelectedYear] = useState(businessNow().getFullYear());
+  const [startDate, setStartDate] = useState(startOfWeek(businessNow(), { weekStartsOn: 1 }));
+  const [endDate, setEndDate] = useState(endOfWeek(businessNow(), { weekStartsOn: 1 }));
   const [prevStartDate, setPrevStartDate] = useState(null);
   const [prevEndDate, setPrevEndDate] = useState(null);
   const [deliveries, setDeliveries] = useState([]);
@@ -203,7 +215,7 @@ export default function DeliveryMetrics() {
   const activityCacheRef = useRef(new Map());
   
   const availableYears = useMemo(() => {
-    const currentYear = new Date().getFullYear();
+    const currentYear = businessNow().getFullYear();
     return [currentYear, currentYear - 1, currentYear - 2];
   }, []);
 
@@ -315,6 +327,7 @@ export default function DeliveryMetrics() {
       // Phase 2 (gated): ensureMetricsDeliverySpan only touches the server when
       // a day in the span is missing or its marker is stale, then merges.
       const deliveriesData = await ensureMetricsDeliverySpan(spanStart, spanEnd, {
+      todayKey: format(businessNow(), 'yyyy-MM-dd'),
         forceRefresh,
         onLocal: (localRows) => {
           if (Array.isArray(localRows) && localRows.length > 0) {
