@@ -106,15 +106,13 @@ const BUSINESS_DAY_ROLLOVER_HOURS = 3;
 const businessNow = (base = new Date()) =>
   new Date(base.getTime() - BUSINESS_DAY_ROLLOVER_HOURS * 60 * 60 * 1000);
 
-// ── WHICH ROWS COUNT (owner report Dec 4 2026) ─────────────────────────────
-// Only patient stops are deliveries. A pickup is a CONTAINER: its bags are the
-// patient stops that ride it, and those already count on their own. Adding the
-// container on top double counted them — Hamptons on Dec 1 read 11 when it was
-// 9 deliveries plus the 1 delivery riding the 13:45 after-hours pickup, which
-// is 10. So no pickup container is ever counted here, regular or after hours,
-// and the old "+ after-hours pickups" term is gone from the totals. The Pickup
-// Wait card is the one place that looks at pickups, and it measures a duration.
-const isCountedStop = (d) => !!d?.patient_id;
+// ── WHICH ROWS COUNT (owner decision Dec 4 2026) ───────────────────────────
+// A patient stop always counts. An after-hours pickup counts as ONE delivery of
+// its own, on top of the patient stops it carries: Hamptons on Dec 1 is 10
+// deliveries plus 1 after-hours pickup = 11, and Robert confirmed 11 is right.
+// A regular daytime pickup never counts, because it is only a container for
+// stops that are already counted (it carries no bags of its own).
+const isCountedStop = (d) => !!d?.patient_id || d?.after_hours_pickup === true;
 
 const getDateRanges = (rangeType, year = businessNow().getFullYear()) => {
   const now = businessNow();
@@ -751,14 +749,16 @@ export default function DeliveryMetrics() {
       return hasPatient && wasAttempted && hasTimestamp;
     });
 
+    // After-hours pickups count as one delivery each (owner confirmed Dec 4 2026:
+    // Hamptons Dec 1 = 10 deliveries + 1 after-hours pickup = 11)
+    const afterHoursPickups = relevantDeliveries.filter((d) => d.after_hours_pickup && !d.patient_id).length;
+
     // Completed and failed count patient deliveries only
     const completedDeliveries = relevantDeliveries.filter((d) => d.status === 'completed' && d.patient_id).length;
     const failedDeliveries = relevantDeliveries.filter((d) => d.status === 'failed' && d.patient_id).length;
 
-    // Total = Completed + Failed. No pickup container is added: its bags are
-    // patient stops that already count, so adding the container double counted
-    // them (owner report Dec 4 2026, Hamptons Dec 1).
-    const totalDeliveries = completedDeliveries + failedDeliveries;
+    // Total = Completed + Failed + After Hours Pickups
+    const totalDeliveries = completedDeliveries + failedDeliveries + afterHoursPickups;
     const returnedDeliveries = relevantDeliveries.reduce((sum, d) => {
       const isFinishedReturn = (d?.status === 'completed' || d?.status === 'returned') && getReturnCountFromPatientId(d, patients) > 0;
       return sum + (isFinishedReturn ? 1 : 0);
@@ -770,12 +770,15 @@ export default function DeliveryMetrics() {
 
     console.log('📊 Stats - Total:', totalDeliveries, 'Completed:', completedDeliveries, 'Failed:', failedDeliveries, 'Returned:', returnedDeliveries);
 
+    // Previous period after-hours pickups
+    const prevAfterHoursPickups = prevRelevantDeliveries.filter((d) => d.after_hours_pickup && !d.patient_id).length;
+
     // Previous period completed and failed count patient deliveries only
     const prevCompletedDeliveries = prevRelevantDeliveries.filter((d) => d.status === 'completed' && d.patient_id).length;
     const prevFailedDeliveries = prevRelevantDeliveries.filter((d) => d.status === 'failed' && d.patient_id).length;
 
-    // Previous Total = Completed + Failed, same rule: no pickup container.
-    const prevTotalDeliveries = prevCompletedDeliveries + prevFailedDeliveries;
+    // Previous Total = Completed + Failed + After Hours Pickups
+    const prevTotalDeliveries = prevCompletedDeliveries + prevFailedDeliveries + prevAfterHoursPickups;
     const prevReturnedDeliveries = prevRelevantDeliveries.reduce((sum, d) => {
       const isFinishedReturn = (d?.status === 'completed' || d?.status === 'returned') && getReturnCountFromPatientId(d, patients) > 0;
       return sum + (isFinishedReturn ? 1 : 0);
