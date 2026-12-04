@@ -13,6 +13,7 @@ export {
 } from './dataManagerCacheExports';
 export {
   getDeliveriesForDateRange,
+  ensureMetricsDeliverySpan,
   loadDeliveriesForDate,
   loadFullMonthDeliveries,
   loadPriorityDeliveriesForSelection,

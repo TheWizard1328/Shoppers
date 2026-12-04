@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { base44 } from "@/api/base44Client";
-import { getData, getDeliveriesForDateRange } from '../components/utils/dataManager';
+import { getData, ensureMetricsDeliverySpan } from '../components/utils/dataManager';
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -21,7 +21,7 @@ import {
   Target } from
 "lucide-react";
 import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear, subDays, subWeeks, subMonths, subYears, parseISO, startOfQuarter, endOfQuarter, subQuarters } from "date-fns";
-import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
+import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import { getEffectiveUser } from "../components/utils/auth";
 import { getDriverDisplayName, getDriverNameForComparison } from '../components/utils/driverUtils';
 import { sortUsers } from '../components/utils/sorting';
@@ -220,7 +220,11 @@ export default function DeliveryMetrics() {
     if (currentUser) {
       loadData(selectedYear);
     }
-  }, [currentUser, selectedYear]); // Reload when user or year changes
+    // The loaded span is derived from the selected range, so switching Week ->
+    // Month has to re-run the loader. ensureMetricsDeliverySpan keeps that
+    // cheap: it only touches the server when a day in the new span is missing
+    // from the device and the span marker is stale.
+  }, [currentUser, selectedYear, dateRange]); // Reload when user, year or range changes
 
   // Listen for broadcast sync events to refresh data
   useEffect(() => {
@@ -238,22 +242,40 @@ export default function DeliveryMetrics() {
     };
   }, [currentUser]);
 
-  const loadData = async (forceYear = null) => {
+  const loadData = async (forceYear = null, options = {}) => {
     if (!currentUser) return;
+    const forceRefresh = options?.forceRefresh === true;
 
     setIsLoading(true);
     try {
       const yearToFetch = (typeof forceYear === 'number' && !isNaN(forceYear)) ? forceYear : selectedYear;
-      console.log('🔄 [DeliveryMetrics] Fetching data for year:', yearToFetch);
-      
-      // Use dataManager to fetch deliveries - leverages caching and offline DB
-      const yearStart = `${yearToFetch}-01-01`;
-      const yearEnd = `${yearToFetch}-12-31`;
-      
-      // Use getDeliveriesForDateRange which handles caching and rate limiting
-      const deliveriesData = await getDeliveriesForDateRange(yearStart, yearEnd);
-      
-      console.log(`✅ [DeliveryMetrics] Fetched ${deliveriesData.length} deliveries for ${yearToFetch}`);
+      console.log('🔄 [DeliveryMetrics] Fetching metrics span for:', dateRange, yearToFetch);
+
+      // SPAN LOAD (owner report Dec 3 2026): the previous period read low or
+      // missing because the page asked the offline cache for the whole year and
+      // only hit the server when that cache was empty. Now we ask for exactly
+      // the span we display — current period plus previous period as ONE range —
+      // and ensureMetricsDeliverySpan throttles it (one query per span, a
+      // persisted marker so reloads inside 5 min / 6 h cost nothing, and never
+      // a pull wider than 400 days). Year and quarter views compare against the
+      // same window a year earlier, which is too wide to pull, so those narrow
+      // to the current window and keep whatever the cache already holds.
+      const ranges = getDateRanges(dateRange, yearToFetch);
+      let spanStart = format(ranges.start, 'yyyy-MM-dd');
+      let spanEnd = format(ranges.end, 'yyyy-MM-dd');
+      if (ranges.prevStart && ranges.prevEnd) {
+        const unionStart = ranges.prevStart < ranges.start ? ranges.prevStart : ranges.start;
+        const unionEnd = ranges.prevEnd > ranges.end ? ranges.prevEnd : ranges.end;
+        const spanDays = Math.round((unionEnd - unionStart) / 86400000) + 1;
+        if (spanDays <= 400) {
+          spanStart = format(unionStart, 'yyyy-MM-dd');
+          spanEnd = format(unionEnd, 'yyyy-MM-dd');
+        }
+      }
+
+      const deliveriesData = await ensureMetricsDeliverySpan(spanStart, spanEnd, { forceRefresh });
+
+      console.log(`✅ [DeliveryMetrics] Loaded ${deliveriesData.length} deliveries for span ${spanStart}..${spanEnd}`);
 
       // Use getData for other entities - also uses caching
       const [patientsData, storesData, appUsersData] = await Promise.all([
@@ -655,6 +677,23 @@ export default function DeliveryMetrics() {
       returned: returnedDeliveries
     };
 
+    // STATUS ROWS (owner request Dec 3 2026): the status tab now draws a stacked
+    // bar plus counted rows, so the counts have to be mutually consistent — a
+    // returned stop is not also counted as completed, exactly like the daily
+    // chart. Kept beside statusCounts so nothing else changes.
+    const statusRows = (() => {
+      const rows = { completed: 0, inTransit: 0, pending: 0, failed: 0, returned: 0 };
+      for (const d of relevantDeliveries) {
+        const isReturned = getReturnCountFromPatientId(d, patients) > 0;
+        if (isReturned) rows.returned++;
+        else if (d.status === 'completed') rows.completed++;
+        if (d.status === 'failed') rows.failed++;
+        if (d.status === 'in_transit') rows.inTransit++;
+        if (d.status === 'pending' || d.status === 'Ready For Pickup') rows.pending++;
+      }
+      return rows;
+    })();
+
     const prevStatusCounts = {
       completed: prevRelevantDeliveries.filter((d) => d.status === 'completed').length,
       inTransit: prevRelevantDeliveries.filter((d) => d.status === 'in_transit').length,
@@ -911,6 +950,7 @@ export default function DeliveryMetrics() {
       onTimeRate,
       avgTimeAtStops,
       statusCounts,
+      statusRows,
       dailyData: currentPeriodDailyData, // This will be the merged weekly data OR date-based current data
       prevDailyData: previousPeriodDailyData, // This will be empty for weekly, or date-based previous data for others
       driverData: mergedDriverData,
@@ -932,8 +972,6 @@ export default function DeliveryMetrics() {
     console.log('✅ [DeliveryMetrics] Final metrics:', result);
     return result;
   }, [deliveries, patients, selectedDriver, selectedStore, storeFilteredPatientIds, dispatcherStoreIds, drivers, prevStartDate, prevEndDate, startDate, endDate, dateRange, selectedYear]);
-
-  const COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#ef4444']; // Added a color for 'returned' if needed in pie chart
 
   // Determine if we should show comparison overlays
   const showComparison = ['week', 'lastWeek', 'month', 'lastMonth', 'q1', 'q2', 'q3', 'q4', 'year'].includes(dateRange);
@@ -1056,7 +1094,7 @@ export default function DeliveryMetrics() {
               </SelectContent>
             </Select>
 
-            <Button onClick={() => loadData()} variant="outline" style={{ borderColor: 'var(--border-slate-300)' }} className="col-span-2 w-full text-body bg-surface sm:col-span-1 sm:w-auto">
+            <Button onClick={() => loadData(null, { forceRefresh: true })} variant="outline" style={{ borderColor: 'var(--border-slate-300)' }} className="col-span-2 w-full text-body bg-surface sm:col-span-1 sm:w-auto">
               Refresh Data
             </Button>
           </div>
@@ -1273,53 +1311,69 @@ export default function DeliveryMetrics() {
           </TabsContent>
 
           <TabsContent value="status" className="space-y-4">
+            {/* STATUS BREAKDOWN (owner request Dec 3 2026): the pie said very
+                little and its labels clipped on a phone. A single 100% stacked
+                bar shows the mix at a glance, and the counted rows underneath
+                carry the exact numbers and shares — which is what a dispatcher
+                actually reads. Counts come from metrics.statusRows, where a
+                returned stop is not double-counted as completed. */}
             <Card className="bg-surface border-surface">
               <CardHeader>
                 <CardTitle className="text-sm leading-snug text-body sm:text-base">Delivery Status Distribution</CardTitle>
               </CardHeader>
-              <CardContent className="flex justify-center">
-                <div className="h-[230px] w-full sm:h-[300px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={(() => {
-                        const isAdmin = currentUser?.role === 'admin' || currentAppUser?.app_roles?.includes('admin');
-                        const isDispatcher = currentAppUser?.app_roles?.includes('dispatcher') && !isAdmin;
-                        const base = [
-                          { name: 'Completed', value: metrics.statusCounts.completed },
-                          { name: 'Failed', value: metrics.statusCounts.failed },
-                          { name: 'Returned', value: metrics.statusCounts.returned },
-                        ];
-                        if (!isDispatcher) {
-                          base.splice(1, 0, { name: 'In Transit', value: metrics.statusCounts.inTransit });
-                          base.splice(2, 0, { name: 'Pending', value: metrics.statusCounts.pending });
-                        }
-                        return base;
-                      })()}
-                      cx="50%"
-                      cy="50%"
-                      labelLine={false}
-                      label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(0)}%`}
-                      outerRadius="65%"
-                      fill="#8884d8"
-                      dataKey="value">
+              <CardContent>
+                {(() => {
+                  const isAdmin = currentUser?.role === 'admin' || currentAppUser?.app_roles?.includes('admin');
+                  const isDispatcher = currentAppUser?.app_roles?.includes('dispatcher') && !isAdmin;
+                  const counts = metrics.statusRows || {};
+                  const rows = [
+                    { key: 'completed', name: 'Completed', value: counts.completed || 0, color: '#10b981' },
+                    ...(isDispatcher ? [] : [
+                      { key: 'inTransit', name: 'In Transit', value: counts.inTransit || 0, color: '#3b82f6' },
+                      { key: 'pending', name: 'Pending', value: counts.pending || 0, color: '#8b5cf6' }
+                    ]),
+                    { key: 'failed', name: 'Failed', value: counts.failed || 0, color: '#ef4444' },
+                    { key: 'returned', name: 'Returned', value: counts.returned || 0, color: '#f59e0b' }
+                  ];
+                  const total = rows.reduce((sum, row) => sum + row.value, 0);
 
-                      {(() => {
-                        const isAdmin = currentUser?.role === 'admin' || currentAppUser?.app_roles?.includes('admin');
-                        const isDispatcher = currentAppUser?.app_roles?.includes('dispatcher') && !isAdmin;
-                        if (isDispatcher) {
-                          // Completed, Failed, Returned
-                          return [COLORS[0], COLORS[3], '#f59e0b'].map((fill, i) => <Cell key={`cell-${i}`} fill={fill} />);
-                        }
-                        // Completed, In Transit, Pending, Failed, Returned
-                        return [COLORS[0], COLORS[1], '#f59e0b', COLORS[3], '#eab308'].map((fill, i) => <Cell key={`cell-${i}`} fill={fill} />);
-                      })()}
-                    </Pie>
-                    <Tooltip />
-                    <Legend />
-                  </PieChart>
-                </ResponsiveContainer>
-                </div>
+                  if (total === 0) {
+                    return <p className="py-6 text-center text-xs text-soft sm:text-sm">No deliveries in this period.</p>;
+                  }
+
+                  return (
+                    <div className="space-y-4">
+                      <div className="flex h-7 w-full overflow-hidden rounded-md" style={{ background: 'var(--bg-slate-100)' }}>
+                        {rows.filter((row) => row.value > 0).map((row) => (
+                          <div
+                            key={row.key}
+                            title={`${row.name}: ${row.value} (${((row.value / total) * 100).toFixed(1)}%)`}
+                            className="h-full"
+                            style={{ width: `${(row.value / total) * 100}%`, backgroundColor: row.color }} />
+                        ))}
+                      </div>
+
+                      <div className="space-y-2">
+                        {rows.map((row) => {
+                          const share = total > 0 ? (row.value / total) * 100 : 0;
+                          return (
+                            <div key={row.key} className="flex items-center gap-2 text-xs sm:text-sm">
+                              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: row.color }} />
+                              <span className="min-w-0 flex-1 truncate text-body-2">{row.name}</span>
+                              <span className="shrink-0 font-semibold text-body">{row.value}</span>
+                              <span className="w-11 shrink-0 text-right text-[11px] text-soft sm:text-xs">{share.toFixed(1)}%</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex items-center justify-between border-t pt-2 text-xs sm:text-sm" style={{ borderColor: 'var(--border-slate-300)' }}>
+                        <span className="font-semibold text-body">Total</span>
+                        <span className="font-bold text-body">{total}</span>
+                      </div>
+                    </div>
+                  );
+                })()}
               </CardContent>
             </Card>
           </TabsContent>

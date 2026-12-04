@@ -1,5 +1,6 @@
 export {
   getDeliveriesForDateRange,
+  ensureMetricsDeliverySpan,
   loadDeliveriesForDate,
   loadFullMonthDeliveries,
   loadPriorityDeliveriesForSelection,
