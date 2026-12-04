@@ -274,68 +274,86 @@ export async function repolylineActiveRoute({
         return { list, idx };
       };
 
+      // ── TWO PASSES, ALWAYS: ONE DRIVE OVER EVERYTHING, THEN THE RIDE (w58) ──
+      // OWNER SPEC (Dec 4 2026): "we could potentially cut down the API calls for
+      // the polyline generation by one when there's a cycling route active by
+      // poly lining everything on the first pass as driving and then a second
+      // pass just for the cycling loop from the cycling start or the last
+      // finished cycling stop to the cycling end marker... even if the driver's
+      // on their way to the cycling start marker we've already got that initial
+      // current leg with that initial pass for all the driving stops."
+      //
+      // So the shape is fixed instead of derived from the stop flags:
+      //   PASS 1 — the WHOLE chain as one DRIVE: origin, deviations, live GPS,
+      //            every active stop in stop_order. One provider request.
+      //   PASS 2 — only when a loop is on the route: the loop span as one RIDE,
+      //            from the loop entry (the cycling start marker, or the point the
+      //            chain already stands on when that marker is finished) through
+      //            the cycling end marker. Its sections overwrite the drive's for
+      //            those hops, so the loop draws on bike routing and everything
+      //            else keeps the road line.
+      // A route without a loop is one request, a loop route is two, and the
+      // pre-loop shape (drive to the start marker, ride, drive on) is two as
+      // well because the first pass already carried the drive-in. If the ride
+      // ever fails, the loop keeps the road line instead of going blank.
+      const _callChain = async (pts, mode, tag) => {
+        try {
+          const res = await getMultiStopRouteByProvider(pts, mode, {
+            provider: _provider,
+            polylineApiKey: _polyKey,
+            hereApiKey,
+            driverId,
+            userName,
+            logPurpose: `Full active set (${source})${tag || ''} — ${pts.length} points`,
+          });
+          // usedFallbackPolyline means the helper drew a crow-flies line itself;
+          // that is not a usable provider section.
+          if (res?.usedFallbackPolyline) {
+            console.warn(`[FullRepolyline] ${source}${tag || ''}: no provider section (straight stub discarded)`);
+            return null;
+          }
+          return Array.isArray(res?.sections) ? res.sections : null;
+        } catch (e) {
+          console.warn(`[FullRepolyline] ${source}${tag || ''} failed: ${e?.name || 'Error'} ${String(e?.message || e).slice(0, 80)}`);
+          return null;
+        }
+      };
+
       // One hop = one consecutive point pair; the hop belongs to the stop it leads into.
       const _runChain = async (viaList, tag) => {
         const { list, idx } = _chainPts(viaList);
-        const hopMode = new Array(list.length - 1).fill(null);
-        // ── DRAW BY THE LOOP SPAN, NOT BY THE STOP'S FLAG (owner spec, Dec 4 2026)
-        // "once the loop has been generated for both halves we send that entire
-        // ordered set to the polyline generator using the correct travel modes for
-        // each stop... I'm hoping [it] will be able to do it all in one pass but
-        // making sure that each stop sends its travel mode." A provider still
-        // takes ONE travel mode per request, so a loop route is two requests: the
-        // RIDE from the loop entry through the cycling end marker, and the DRIVE
-        // for every hop outside the loop. Tagging each hop with the mode of the
-        // stop it leads into fragmented an alternating route into one request per
-        // run of same-mode stops (four requests on a loop that had driving stops
-        // sequenced inside it), which is exactly the shape the owner just had.
-        // The loop span is the real boundary: every hop from the loop entry (the
-        // cycling start marker, or the chain's own first stop when that marker is
-        // already finished) up to and including the cycling end marker is ridden.
+        const nHops = list.length - 1;
+        const sectionByHop = new Array(nHops).fill(null);
+
+        // PASS 1 — every hop drawn as a drive.
+        const driveSecs = await _callChain(list, 'driving', `${tag || ''} — drive`);
+        if (driveSecs) {
+          for (let k = 0; k < nHops; k += 1) sectionByHop[k] = driveSecs[k] || null;
+        }
+
+        // PASS 2 — the loop span redrawn as a ride.
         const _loopEndIdx = chain.findIndex((c) => _isCyclingMarker(c.delivery) && _noteOf(c.delivery).includes('end'));
         const _loopStartIdx = chain.findIndex((c) => _isCyclingMarker(c.delivery) && _noteOf(c.delivery).includes('start'));
-        const _hopModeFor = (i) => {
-          if (_loopEndIdx < 0) return _modeOf(chain[i]);
-          if (i > _loopEndIdx) return 'driving';
-          if (_loopStartIdx >= 0) return i > _loopStartIdx ? 'cycling' : 'driving';
-          return 'cycling';
-        };
-        let cursor = 0;
-        chain.forEach((c, i) => {
-          for (let j = cursor; j < idx[i]; j += 1) hopMode[j] = _hopModeFor(i);
-          cursor = idx[i];
-        });
-        // Consecutive hops with the same mode travel together in one request.
-        const groups = [];
-        let gStart = 0;
-        for (let j = 1; j <= hopMode.length; j += 1) {
-          if (j === hopMode.length || hopMode[j] !== hopMode[gStart]) {
-            groups.push({ start: gStart, end: j - 1, mode: hopMode[gStart] });
-            gStart = j;
-          }
-        }
-        const sectionByHop = new Array(hopMode.length).fill(null);
-        for (const g of groups) {
-          const gPts = list.slice(g.start, g.end + 2);
-          try {
-            const res = await getMultiStopRouteByProvider(gPts, g.mode, {
-              provider: _provider,
-              polylineApiKey: _polyKey,
-              hereApiKey,
-              driverId,
-              userName,
-              logPurpose: `Full active set (${source})${tag || ''} — ${gPts.length} points`,
-            });
-            // usedFallbackPolyline means the helper drew a crow-flies line itself;
-            // that is not a usable provider section.
-            if (res?.usedFallbackPolyline) {
-              console.warn(`[FullRepolyline] ${source} — chain group ${g.start}-${g.end}${tag || ''}: no provider section (straight stub discarded)`);
-              continue;
+        const _loopSpan = (() => {
+          if (_loopEndIdx < 0) return null;
+          // The ride starts at the cycling start marker itself when it is still on
+          // the route, otherwise at the point the chain already stands on.
+          const firstLoopIdx = _loopStartIdx >= 0 ? _loopStartIdx + 1 : 0;
+          if (firstLoopIdx > _loopEndIdx) return null;
+          const firstHop = idx[firstLoopIdx] - 1;
+          const lastHop = idx[_loopEndIdx] - 1;
+          if (firstHop < 0 || lastHop < firstHop) return null;
+          return { firstHop, lastHop, pts: list.slice(firstHop, lastHop + 2) };
+        })();
+        if (_loopSpan) {
+          const rideSecs = await _callChain(_loopSpan.pts, 'cycling', `${tag || ''} — ride`);
+          if (rideSecs) {
+            for (let k = 0; k <= _loopSpan.lastHop - _loopSpan.firstHop; k += 1) {
+              const sec = rideSecs[k];
+              if (sec?.encoded_polyline) sectionByHop[_loopSpan.firstHop + k] = sec;
             }
-            const secs = Array.isArray(res?.sections) ? res.sections : [];
-            for (let k = 0; k < gPts.length - 1; k += 1) sectionByHop[g.start + k] = secs[k] || null;
-          } catch (e) {
-            console.warn(`[FullRepolyline] ${source} — chain group ${g.start}-${g.end}${tag || ''} failed: ${e?.name || 'Error'} ${String(e?.message || e).slice(0, 80)}`);
+          } else {
+            console.warn(`[FullRepolyline] ${source}${tag || ''} — ride pass returned nothing; the loop keeps the road line from the drive pass`);
           }
         }
         return { sectionByHop, idx };
