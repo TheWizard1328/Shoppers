@@ -790,7 +790,47 @@ export default function DeliveryMetrics() {
 
     // Helper: accumulate per-stop metrics (on-time, time-at-stop) for ALL stops in a route,
     // and inter-stop metrics (distance, time-between) for consecutive pairs.
-    const accumulateRouteMetrics = (routeDeliveries, acc) => {
+    // ── BREAK WINDOWS (owner question Dec 4 2026) ───────────────────────────
+    // A driver going on break between two stops used to inflate Avg Time
+    // Between Stops by the entire break, and a break taken mid-stop inflated
+    // Avg Time at Stops. Per the DriverDailyActivity schema the gaps between
+    // on-duty segments ARE the breaks, so they are built per driver per day and
+    // subtracted from every gap and every arrival-to-completion window.
+    const breakWindowsByDriverDay = new Map();
+    (activityRows || []).forEach((row) => {
+      const driverKey = row?.driver_id;
+      const dateKey = row?.activity_date;
+      if (!driverKey || !dateKey) return;
+      const segs = (row.activity_segments || [])
+        .map((seg) => ({
+          start: seg?.start_time ? new Date(seg.start_time).getTime() : NaN,
+          end: seg?.end_time ? new Date(seg.end_time).getTime() : NaN
+        }))
+        .filter((seg) => Number.isFinite(seg.start))
+        .sort((a, b) => a.start - b.start);
+      const gaps = [];
+      for (let i = 0; i < segs.length - 1; i++) {
+        const curEnd = segs[i].end;
+        const nextStart = segs[i + 1].start;
+        if (Number.isFinite(curEnd) && Number.isFinite(nextStart) && nextStart > curEnd) {
+          gaps.push({ start: curEnd, end: nextStart });
+        }
+      }
+      if (gaps.length > 0) breakWindowsByDriverDay.set(`${driverKey}|${dateKey}`, gaps);
+    });
+
+    const breakOverlapMs = (gaps, fromMs, toMs) => {
+      if (!gaps || !Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return 0;
+      let total = 0;
+      for (const g of gaps) {
+        const s = Math.max(fromMs, g.start);
+        const e = Math.min(toMs, g.end);
+        if (e > s) total += e - s;
+      }
+      return total;
+    };
+
+    const accumulateRouteMetrics = (routeDeliveries, acc, breakGaps = null) => {
       const sorted = [...routeDeliveries].sort((a, b) =>
         new Date(a.actual_delivery_time) - new Date(b.actual_delivery_time)
       );
@@ -807,10 +847,16 @@ export default function DeliveryMetrics() {
           if (actualTime >= wStart && actualTime <= wEnd) acc.onTimeDeliveries++;
         }
         if (d.status === 'completed' && d.arrival_time && d.actual_delivery_time) {
-          const timeAtStop = (new Date(d.actual_delivery_time) - new Date(d.arrival_time)) / 60000;
-          if (timeAtStop >= 0 && timeAtStop < 120) {
+          const arriveMs = new Date(d.arrival_time).getTime();
+          const doneMs = new Date(d.actual_delivery_time).getTime();
+          const rawMin = (doneMs - arriveMs) / 60000;
+          // A break taken between arriving and completing is not time at the door.
+          const breakMin = breakOverlapMs(breakGaps, arriveMs, doneMs) / 60000;
+          const timeAtStop = rawMin - breakMin;
+          if (Number.isFinite(timeAtStop) && timeAtStop >= 0 && timeAtStop < 120) {
             acc.totalTimeAtStops += timeAtStop;
             acc.stopsWithTimeAtStop++;
+            if (breakMin > 0) acc.breakMinutesDeducted += breakMin;
           }
         }
       });
@@ -822,7 +868,19 @@ export default function DeliveryMetrics() {
         const nxtPatient = patients.find((p) => p.id === nxt.patient_id);
         if (curPatient?.latitude && curPatient?.longitude && nxtPatient?.latitude && nxtPatient?.longitude) {
           acc.totalDistance += calculateDistance(curPatient.latitude, curPatient.longitude, nxtPatient.latitude, nxtPatient.longitude);
-          acc.totalTimeBetweenStops += (new Date(nxt.actual_delivery_time) - new Date(cur.actual_delivery_time)) / 60000;
+          const fromMs = new Date(cur.actual_delivery_time).getTime();
+          const toMs = new Date(nxt.actual_delivery_time).getTime();
+          const rawGapMin = (toMs - fromMs) / 60000;
+          // Subtract the break taken between the two stops. If the whole gap was
+          // break there was no working time to average, so the pair is dropped
+          // from the time mean instead of counting as zero and dragging it down.
+          const breakMin = breakOverlapMs(breakGaps, fromMs, toMs) / 60000;
+          const workedGapMin = rawGapMin - breakMin;
+          if (Number.isFinite(workedGapMin) && workedGapMin > 0) {
+            acc.totalTimeBetweenStops += workedGapMin;
+            acc.timeBetweenSamples++;
+            if (breakMin > 0) acc.breakMinutesDeducted += breakMin;
+          }
           acc.stopCount++;
         }
       }
@@ -842,10 +900,12 @@ export default function DeliveryMetrics() {
 
     const acc = {
       totalDistance: 0, totalTimeBetweenStops: 0, stopCount: 0,
+      timeBetweenSamples: 0, breakMinutesDeducted: 0,
       onTimeDeliveries: 0, totalDeliveriesWithTimeWindow: 0,
       totalTimeAtStops: 0, stopsWithTimeAtStop: 0
     };
-    routeGroups.forEach((routeDeliveries) => accumulateRouteMetrics(routeDeliveries, acc));
+    routeGroups.forEach((routeDeliveries, key) =>
+      accumulateRouteMetrics(routeDeliveries, acc, breakWindowsByDriverDay.get(key) || null));
     const { totalDistance, totalTimeBetweenStops, stopCount, onTimeDeliveries,
       totalDeliveriesWithTimeWindow, totalTimeAtStops, stopsWithTimeAtStop } = acc;
 
@@ -864,24 +924,26 @@ export default function DeliveryMetrics() {
 
     const prevAcc = {
       totalDistance: 0, totalTimeBetweenStops: 0, stopCount: 0,
+      timeBetweenSamples: 0, breakMinutesDeducted: 0,
       onTimeDeliveries: 0, totalDeliveriesWithTimeWindow: 0,
       totalTimeAtStops: 0, stopsWithTimeAtStop: 0
     };
-    prevRouteGroups.forEach((routeDeliveries) => accumulateRouteMetrics(routeDeliveries, prevAcc));
+    prevRouteGroups.forEach((routeDeliveries, key) =>
+      accumulateRouteMetrics(routeDeliveries, prevAcc, breakWindowsByDriverDay.get(key) || null));
     const { totalDistance: prevTotalDistance, totalTimeBetweenStops: prevTotalTimeBetweenStops,
       stopCount: prevStopCount, onTimeDeliveries: prevOnTimeDeliveries,
       totalDeliveriesWithTimeWindow: prevTotalDeliveriesWithTimeWindow,
       totalTimeAtStops: prevTotalTimeAtStops, stopsWithTimeAtStop: prevStopsWithTimeAtStop } = prevAcc;
 
     const avgDistance = stopCount > 0 ? (totalDistance / stopCount).toFixed(2) : 0;
-    const avgTimeBetweenStops = stopCount > 0 ? Math.round(totalTimeBetweenStops / stopCount) : 0;
+    const avgTimeBetweenStops = timeBetweenSamples > 0 ? Math.round(totalTimeBetweenStops / timeBetweenSamples) : 0;
     const onTimeRate = totalDeliveriesWithTimeWindow > 0 ?
     (onTimeDeliveries / totalDeliveriesWithTimeWindow * 100).toFixed(1) :
     0;
     const avgTimeAtStops = stopsWithTimeAtStop > 0 ? Math.round(totalTimeAtStops / stopsWithTimeAtStop) : 0;
 
     const prevAvgDistance = prevStopCount > 0 ? (prevTotalDistance / prevStopCount).toFixed(2) : 0;
-    const prevAvgTimeBetweenStops = prevStopCount > 0 ? Math.round(prevTotalTimeBetweenStops / prevStopCount) : 0;
+    const prevAvgTimeBetweenStops = prevTimeBetweenSamples > 0 ? Math.round(prevTotalTimeBetweenStops / prevTimeBetweenSamples) : 0;
     const prevOnTimeRate = prevTotalDeliveriesWithTimeWindow > 0 ?
     (prevOnTimeDeliveries / prevTotalDeliveriesWithTimeWindow * 100).toFixed(1) :
     0;
@@ -1150,7 +1212,17 @@ export default function DeliveryMetrics() {
     let pickupWaitSamples = 0;
     completedPickups.forEach((d) => {
       if (!d.arrival_time || !d.actual_delivery_time) return;
-      const mins = (new Date(d.actual_delivery_time) - new Date(d.arrival_time)) / 60000;
+      const arriveMs = new Date(d.arrival_time).getTime();
+      const leaveMs = new Date(d.actual_delivery_time).getTime();
+      const rawMin = (leaveMs - arriveMs) / 60000;
+      // Same rule as the other time metrics: a break taken while sitting at the
+      // pharmacy is not wait time.
+      const breakMin = breakOverlapMs(
+        breakWindowsByDriverDay.get(`${d.driver_id || d.driver_name}|${d.delivery_date}`) || null,
+        arriveMs,
+        leaveMs
+      ) / 60000;
+      const mins = rawMin - breakMin;
       if (!Number.isFinite(mins) || mins < 0 || mins > 600) return;
       pickupWaitTotal += mins;
       pickupWaitSamples++;
@@ -1262,6 +1334,7 @@ export default function DeliveryMetrics() {
       completionRate,
       avgDistance,
       avgTimeBetweenStops,
+      breakMinutesDeducted: Math.round(acc.breakMinutesDeducted || 0),
       totalDistance: totalDistance.toFixed(2),
       avgDeliveriesPerDay,
       onTimeRate,
@@ -1478,7 +1551,11 @@ export default function DeliveryMetrics() {
           <MetricCard
             title="Avg Time Between Stops"
             value={`${metrics.avgTimeBetweenStops} min`}
-            subtitle={`${metrics.avgDistance} km per stop`}
+            subtitle={
+              metrics.breakMinutesDeducted > 0
+                ? `${metrics.avgDistance} km · breaks deducted`
+                : `${metrics.avgDistance} km per stop`
+            }
             icon={Clock}
             color="purple"
             previousValue={showComparison ? `${metrics.prevAvgTimeBetweenStops}` : null} />
