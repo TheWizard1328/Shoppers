@@ -481,7 +481,27 @@ async function callHereSequence({ origin, stops, home, destination, mode = 'car'
         // PARITY: pickups gate on their START only (see clientRouteEngine) — a
         // close side on a pickup made Beverly/Londonderry overlap and let HERE
         // pick Londonderry first.
-        if (stop.isPickup === true) closeMin = null;
+        // OWNER REPORT (Dec 4 2026, client parity): a pickup with a REAL window
+        // gates on BOTH sides. Dropping the close side turned a 17:30-18:30
+        // collection into a "not before 17:30" with no deadline, so HERE looped
+        // the far side of the city first and served the pickup at 20:05. Small
+        // 5-minute outward sway keeps consecutive pickup windows strictly
+        // ascending; a start-only stamp still gates on the start alone.
+        if (stop.isPickup === true) {
+          const _pkStartRaw = parseTimeToMinutes(stop.windowStartRaw ?? stop.windowStart);
+          const _pkEndRaw = parseTimeToMinutes(stop.windowEnd);
+          const _pkOpenSway = 5;
+          const _pkCloseSway = 10;
+          const _pkNow = Number.isFinite(currentMinutes) ? (currentMinutes as number) : 0;
+          if (Number.isFinite(_pkEndRaw) && (_pkEndRaw as number) > _pkNow) {
+            openMin = Number.isFinite(_pkStartRaw)
+              ? Math.max(0, Math.max(_pkStartRaw as number, _pkNow) - _pkOpenSway)
+              : null;
+            closeMin = Math.min(23 * 60 + 59, (_pkEndRaw as number) + _pkCloseSway);
+          } else {
+            closeMin = null;
+          }
+        }
         const acc = buildAccessConstraint(
           deliveryDate,
           Number.isFinite(openMin) ? formatMinutesToTime(openMin) : null,

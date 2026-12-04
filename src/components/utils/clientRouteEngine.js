@@ -625,7 +625,45 @@ async function callHereSequence({ sequenceStart, stopsToSequence, resolvedHomePo
         // sway is applied, and HERE then picks freely — Londonderry first. Gate
         // the START only: Beverly must open at 14:00, Londonderry at 16:00, and
         // the ascending order is forced while geography stays free.
-        if (isPickupStop) closeMin = null;
+        // ── A REAL COLLECTION WINDOW GATES BOTH SIDES (owner report Dec 4 2026)
+        // "it's having issues trying to decide whether or not to put deliveries
+        // with 6:00 p.m. start times ahead of a pickup that has a Time window that
+        // ends at 5:30 ... it wants me to go all the way to the West End and South
+        // Side before coming all the way back to the north side to do
+        // londonderry."
+        // The Nov 4 rule (pickups gate on their START only) fixed a pickup with an
+        // auto "5 min after accept" stamp being parked at the end of the day, but
+        // it also threw away the END of a REAL window: a 17:30-18:30 collection
+        // reached HERE as "not before 17:30" with no deadline at all, so nothing
+        // pushed it ahead of 18:00 starts across town. HERE was free to loop the
+        // West End and South Side first and come back north afterwards (one
+        // pickup was sequenced at 20:05 against an 18:30 close), and every run
+        // flipped the tie between "pickup that closes at 17:30" and "delivery that
+        // opens at 18:00". A real window is a scheduled collection: gate BOTH
+        // sides, with a small 5-minute outward sway so two consecutive pickup
+        // windows can never overlap (Beverly 14:00-15:30, Londonderry 16:00-17:00
+        // stays strictly ascending). A start-only stamp and a window that has
+        // already closed still gate on the start alone, exactly as before.
+        if (isPickupStop) {
+          const _pkStartRaw = parseTimeToMinutes(stop.windowStart);
+          const _pkEndRaw = parseTimeToMinutes(stop.windowEnd);
+          // Fixed small sway, not the ladder's: a collection window is a real
+          // promise, and a generous close keeps one late arrival from making the
+          // whole request infeasible (each rejection costs a HERE call). +10 on
+          // the close and -5 on the open cannot overlap the next store's window
+          // (Beverly closes 15:40, Londonderry opens 15:55) and still lands the
+          // pickup strictly before any 18:00 start.
+          const _pkOpenSway = 5;
+          const _pkCloseSway = 10;
+          if (Number.isFinite(_pkEndRaw) && _pkEndRaw > nowMin) {
+            openMin = Number.isFinite(_pkStartRaw)
+              ? Math.max(0, Math.max(_pkStartRaw, nowMin) - _pkOpenSway)
+              : null;
+            closeMin = Math.min(23 * 60 + 59, _pkEndRaw + _pkCloseSway);
+          } else {
+            closeMin = null;
+          }
+        }
         // An open side that is at/after the close side is an impossible window;
         // sending it to HERE parks the stop at the end of the route (owner report
         // Nov 25 2026). Keep the deadline, drop the bogus start.
