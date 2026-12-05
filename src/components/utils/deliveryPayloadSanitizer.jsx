@@ -1,4 +1,5 @@
 import { ensureDeliveryIdentity } from './deliveryIdentity';
+import { normalizeCodType } from './codPaymentTypes';
 import { base44 } from '@/api/base44Client';
 import { offlineDB } from './offlineDatabase';
 
@@ -200,6 +201,7 @@ export const sanitizeDeliveryPayload = async (delivery = {}, options = {}) => {
     ? new Set(Object.keys(schemaProperties))
     : FALLBACK_ALLOWED_FIELDS;
 
+
   const clean = Object.entries(delivery).reduce((acc, [key, rawValue]) => {
     if (INTERNAL_ONLY_FIELDS.has(key)) return acc;
     if (!allowedFields.has(key)) return acc;
@@ -210,6 +212,40 @@ export const sanitizeDeliveryPayload = async (delivery = {}, options = {}) => {
     acc[key] = value;
     return acc;
   }, {});
+
+  // COLLECTION CONFLICT CLEARING (owner rule Dec 5 2026): "all data for her COD
+  // that said her COD was collected should be cleared so there is no conflicts.
+  // Even if I just edit and save without making any collection type changes."
+  // Any write that asserts the COD tender is authoritative for the money. When
+  // the asserted tender carries NO card type (Cash / E-Transfer / Cheque) the
+  // money never came back on a card, so the collected-on-card stamps are stale
+  // and are cleared here, and the correction note is added when the payload
+  // carries the notes (so an existing note is never wiped by a partial patch).
+  // The note is what stops a Square ledger row from speaking for this COD.
+  if (Array.isArray(delivery?.cod_payments) && delivery.cod_payments.length > 0) {
+    const types = delivery.cod_payments.map((pm) => normalizeCodType(pm?.type));
+    const cardTender = types.includes('debit') || types.includes('credit');
+    const nonCard = types.some((t) => t && t !== 'debit' && t !== 'credit');
+    if (!cardTender && nonCard) {
+      clean.cod_confirmed_collected = false;
+      clean.cod_confirmed_collected_at = '';
+      clean.cod_card_spend_at = '';
+      if (typeof clean.delivery_notes === 'string') {
+        const lc = clean.delivery_notes.toLowerCase();
+        const hasMarker = lc.includes('collected in cash.')
+          || lc.includes('collected by cheque.')
+          || lc.includes('collected by e-transfer.');
+        if (!hasMarker) {
+          const marker = types.includes('cheque') ? 'Collected by cheque.'
+            : types.includes('e-transfer') ? 'Collected by e-transfer.'
+            : 'Collected in cash.';
+          clean.delivery_notes = clean.delivery_notes ? `${clean.delivery_notes} ${marker}` : marker;
+        }
+      }
+    }
+  }
+
+
 
   // NOTE: Status is intentionally NOT coerced here. The caller (handleStatusUpdate,
   // handleFailureConfirm, etc.) is responsible for sending the correct status.
