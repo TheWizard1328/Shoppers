@@ -81,10 +81,18 @@ export default function useManualSwipes(enabled) {
       // marked Matched the moment the delivery matches, no reload needed.
       if (how === 'matched') {
         setMatchedRows((prev) => [{ ...closed, ...payload, id }, ...prev.filter((r) => String(r.id) !== String(id))]);
+      } else {
+        // OWNER REPORT (Dec 5 2026): "the x to delete the pending swipes does not
+        // work." A MATCHED row lives in matchedRows, and dismissing it only
+        // touched rows, so it stayed on the card until the 2-minute reload
+        // finally dropped it. Drop it from both lists now.
+        setMatchedRows((prev) => prev.filter((r) => String(r.id) !== String(id)));
       }
+      // Re-read so the strip shows the record's real state, not just the guess.
+      load();
     } catch (e) {
       console.warn('[ManualSwipes] close failed:', e?.message || e);
     }
-  }, []);
+  }, [load]);
   return { rows, matchedRows, busy, add, close, reload: load };
 }

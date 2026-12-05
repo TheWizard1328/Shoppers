@@ -186,7 +186,13 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
     return /^\d{4}-\d{2}-\d{2}/.test(sub) ? sub.slice(0, 10) : '';
   };
   const pastDayLabel = (r) => {
-    const d = dayOfRow(r);
+    // OWNER (Dec 5 2026): "the processing date for the items in the image should
+    // be Dec 5 not Dec 3." A card row is dated by when Square TOOK the money, not
+    // by the delivery date of the first item it covers (the 3:00 AM Callingwood
+    // sale carries Maureen's 12/03 delivery, so the card read 12/03 while Square
+    // processed it on Dec 5). sortMs is that moment, so read the day from it.
+    const ms = Number(r?.sortMs);
+    const d = Number.isFinite(ms) && ms > 0 ? edmontonBusinessDayKey(new Date(ms)) : dayOfRow(r);
     if (!d || d === todayKey) return '';
     return `${d.slice(5, 7)}/${d.slice(8, 10)}`;
   };
@@ -329,9 +335,12 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
                       <div className="flex items-center gap-1.5 min-w-0">
                         <StoreAbbrevBadge abbrev="$" color={r.direction === 'in' ? '#059669' : '#e11d48'} />
                         <p className="font-semibold leading-4 text-slate-900 dark:text-slate-50 text-[13px] truncate">{r.patientName}</p>
-                        <span className="shrink-0 text-[11px] tabular-nums text-slate-500 dark:text-slate-400">• {r.timeLabel || ''} • {fmtMoney(r.amount)}</span>
+                        <span className="shrink-0 text-[11px] tabular-nums text-slate-500 dark:text-slate-400">• {r.timeLabel || ''}</span>
                       </div>
                       <div className="shrink-0 flex items-center gap-1.5">
+                        {/* OWNER (Dec 5 2026): "move the transfer amounts next to the
+                            badges like the money amounts for the other cards." */}
+                        <span className={`text-sm font-bold tabular-nums ${r.direction === 'in' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{fmtMoney(r.amount)}</span>
                         <span className={`rounded-full border px-2 font-medium text-[11px] text-center leading-none min-w-[96px] py-1 ${r.direction === 'in' ? inPill : outPill}`}>Transfer</span>
                       </div>
                     </div>
@@ -5073,10 +5082,21 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                     if (ap === 'a' && hh === 12) hh = 0;
                     return (hh * 60 + mm) * 60000;
                   };
+                  // OWNER (Dec 5 2026): "make sure the items are sorted via date and
+                  // time so that items processed after midnight but before 5am are
+                  // later then the items processed before midnight." The business day
+                  // starts at 05:00, so a 2:16 AM row is LATE in its day, not early:
+                  // elapsed = (minutes - 300) wrapped into 0..1439.
+                  const _bizOffsetMs = (min) => {
+                    const el = ((Math.round(Number(min) || 0) - 300) % 1440 + 1440) % 1440;
+                    return el * 60000;
+                  };
                   const _rowMs = (r) => {
                     if (Number.isFinite(Number(r?.sortMs)) && Number(r.sortMs) > 0) return Number(r.sortMs);
                     const lm = _labelMs(r);
-                    return lm == null ? null : (Date.parse(`${r?.date || todayStr}T00:00:00-06:00`) || 0) + lm;
+                    if (lm == null) return null;
+                    const base = Date.parse(`${r?.date || todayStr}T00:00:00-06:00`) || 0;
+                    return base + _bizOffsetMs(lm / 60000);
                   };
                   const _sortCollected = (rows) => rows.map((r, i) => ({ r, i, ms: _rowMs(r) })).
                   sort((a, b) => {
