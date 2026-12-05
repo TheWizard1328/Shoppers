@@ -4489,12 +4489,13 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           view only. ORDER (owner request Dec 5 2026): "i need the Card, Loan &
           Folder balance cards to be in this order, Card, Folder, Loan ... for
           desktops and wider screens only." Desktop reads Card, Folder, Loan
-          across one row. A phone keeps what it had: Card and Loan side by side
-          with Folder full width underneath. CSS order does the swap, so the DOM
-          stays in the desktop order. */}
+          across one row. A phone now stacks them as three full-width rows in the
+          same order (owner: "on mobile I guess we can make them 3 separate rows
+          of cards. like the folder card with Card, folder & loans order"), so one
+          grid with a single column on phones and three on md and up does it. */}
       {!restricted &&
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-2 sm:gap-3">
-        <div className="order-1 md:order-1 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 px-3 py-3 min-w-0">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-2 sm:gap-3">
+        <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 px-3 py-3 min-w-0">
           <div className="flex items-center gap-1.5 text-[11px] sm:text-sm font-medium text-slate-700 dark:text-slate-300 min-w-0">
             <Wallet className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
             <span className="truncate">Card balances</span>
@@ -4502,7 +4503,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           <div className="mt-1 text-lg sm:text-xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400 truncate">{fmtMoney(allCardsTotal)}</div>
           <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate">all cards</div>
         </div>
-        <div className="order-3 md:order-2 col-span-2 md:col-span-1 rounded-xl border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 px-3 py-3 min-w-0">
+        <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 px-3 py-3 min-w-0">
           <div className="flex items-center gap-1.5 text-[11px] sm:text-sm font-medium text-slate-700 dark:text-slate-300 min-w-0">
             <PiggyBank className="w-4 h-4 shrink-0 text-blue-600 dark:text-blue-400" />
             <span className="truncate">Folder</span>
@@ -4510,7 +4511,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           <div className="mt-1 text-lg sm:text-xl font-bold tabular-nums text-blue-600 dark:text-blue-400 truncate">{fmtMoney(folderTotal)}</div>
           <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate">all cards · 2% per sale</div>
         </div>
-        <div className="order-2 md:order-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-900 px-3 py-3 min-w-0">
+        <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-900 px-3 py-3 min-w-0">
           <div className="flex items-center gap-1.5 text-[11px] sm:text-sm font-medium text-slate-700 dark:text-slate-300 min-w-0">
             <Landmark className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
             <span className="truncate">Loan balances</span>
