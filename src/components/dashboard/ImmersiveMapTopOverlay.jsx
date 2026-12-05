@@ -37,6 +37,27 @@ export default function ImmersiveMapTopOverlay({ delivery, store, patient, isPic
     if (delivery) primeEtaTrendBus([delivery]);
   }, [delivery]);
 
+  // OWNER (Dec 4 2026): the special-symbols pill grows with every symbol it
+  // carries ($ N O signature, call, bell, mailbox, back door, notes), and because
+  // it sits in the left cell of the address row it shoved the address off centre.
+  // Its measured width is mirrored as an invisible spacer on the right of the same
+  // row, so the address line stays centred however many symbols are present.
+  const specialsRef = React.useRef(null);
+  const [specialsWidth, setSpecialsWidth] = React.useState(0);
+  React.useEffect(() => {
+    const el = specialsRef.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const next = el.offsetWidth || 0;
+      setSpecialsWidth((prev) => (Math.abs(prev - next) < 0.5 ? prev : next));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [delivery?.id, isPickup, patient]);
+
   if (!delivery) return null;
 
   // Detect special stop types
@@ -83,19 +104,27 @@ export default function ImmersiveMapTopOverlay({ delivery, store, patient, isPic
     delivery?.delivery_time_eta || (isPickup ? delivery?.delivery_time_start : null) || delivery?.delivery_time_start || "00:00"
   );
 
+  // OWNER (Dec 4 2026): the four info badges share one fixed box, 24px tall and
+  // 56px wide with the text centred, so the left and right columns are exactly the
+  // same width and the name and address stay centred between them. 56px clears the
+  // widest content measured in the real font stack ("13.7 km" 44px, "CW108" 40px,
+  // "20:18" 33px, "#38" 22px). Badge font sizes are unchanged: stop order and ETA
+  // stay 13px, batch tracking and distance stay 12px.
+  const infoBadgeClass = "h-6 w-[3.5rem] shrink-0 justify-center rounded-full border-0 px-0 font-bold text-white";
+
   // OWNER (Dec 4 2026): the panel sits 5px higher (topOffset + 3, floor 3), and the
   // name and address rows are one point larger (16px / 14px). The badge font sizes
   // are deliberately unchanged: stop order and ETA stay 13px, batch tracking and
   // distance stay 12px.
-  // Both text rows are sized by their badges (h-6 / h-5), so the larger type stays
-  // inside those row heights and the panel keeps its overall height.
+  // Both text rows are now sized by the same 24px badge box, so the larger type
+  // stays inside the row height.
   return (
     <div data-immersive-top-panel="true" className="absolute left-2 right-2 z-[800] pointer-events-none" style={{ top: `${Math.max(3, topOffset + 3)}px` }}>
       <div className="rounded-2xl border border-white/60 bg-transparent px-2.5 py-1.5 shadow-md backdrop-blur-md dark:border-slate-800/70 dark:bg-transparent">
         <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2 text-slate-900 dark:text-slate-100 dark:text-white">
           <Badge
             variant="secondary"
-            className="h-6 min-w-[2.4rem] justify-center rounded-full border-0 px-2 py-0 text-[13px] font-bold text-white"
+            className={`${infoBadgeClass} text-[13px]`}
             style={{ backgroundColor: storeColor || "#10B981", color: "white" }}
           >
             {formatStopOrder(delivery?.display_stop_order || delivery?.stop_order)}
@@ -107,7 +136,7 @@ export default function ImmersiveMapTopOverlay({ delivery, store, patient, isPic
 
           <Badge
             variant="secondary"
-            className="h-6 shrink-0 rounded-full border-0 px-2 py-0 text-[13px] font-bold text-white"
+            className={`${infoBadgeClass} text-[13px]`}
             style={{ backgroundColor: `${storeColor}`, color: "white" }}
           >
             {formatEta(liveEta)}
@@ -116,16 +145,21 @@ export default function ImmersiveMapTopOverlay({ delivery, store, patient, isPic
 
         <div className="mt-1 grid grid-cols-[auto_1fr_auto] items-center gap-2 text-slate-800 dark:text-slate-200 dark:text-white">
           <div className="flex items-center gap-1.5 overflow-hidden">
-            {batchTracking && (
+            {/* The slot is always 56px: cycling and interstore stops carry no batch
+                tracking number, and an empty slot would tilt the address line the
+                same way a wider pill does. */}
+            {batchTracking ? (
               <Badge
                 variant="secondary"
-                className="h-5 shrink-0 rounded-full border-0 px-2 py-0 text-[12px] font-bold text-white"
+                className={`${infoBadgeClass} text-[12px]`}
                 style={{ backgroundColor: `${storeColor}`, color: "white" }}
               >
                 {batchTracking}
               </Badge>
+            ) : (
+              <div aria-hidden="true" className="h-6 w-[3.5rem] shrink-0" />
             )}
-            <div className="flex shrink-0 items-center">
+            <div ref={specialsRef} className="flex shrink-0 items-center">
               <SpecialSymbolsBadges delivery={delivery} patient={patient} isPickup={isPickup} size="card" />
             </div>
           </div>
@@ -134,13 +168,20 @@ export default function ImmersiveMapTopOverlay({ delivery, store, patient, isPic
             {resolvedAddress}
           </div>
 
-          <Badge
-            variant="secondary"
-            className="h-5 shrink-0 rounded-full border-0 px-2 py-0 text-[12px] font-bold text-white"
-            style={{ backgroundColor: `${storeColor}`, color: "white" }}
-          >
-            {formatDistance(remainingDistanceKm)}
-          </Badge>
+          <div className="flex items-center justify-end gap-1.5">
+            <Badge
+              variant="secondary"
+              className={`${infoBadgeClass} text-[12px]`}
+              style={{ backgroundColor: `${storeColor}`, color: "white" }}
+            >
+              {formatDistance(remainingDistanceKm)}
+            </Badge>
+            {/* Mirror of the special-symbols pill so the address stays centred. It
+                renders even at 0px: the left cell keeps an empty pill wrapper as a
+                flex child, so its gap is always present and the right cell must
+                carry the same gap to stay symmetric. */}
+            <div aria-hidden="true" className="shrink-0" style={{ width: `${specialsWidth}px` }} />
+          </div>
         </div>
       </div>
     </div>
