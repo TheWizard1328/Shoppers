@@ -4308,6 +4308,19 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   const buttonBusy = isSyncing || isBootSyncing || busSync.busy;
   const buttonStage = syncStage || busSync.stage;
 
+  // OWNER REQUEST (Dec 5 2026): "on desktop devices I want to see a new card next
+  // to the Folder card that shows the overall totals for all the card balances and
+  // another for the Loan balances. On mobile these will be 2 cards side by side
+  // above the folder card." Same per-card numbers the store cards show, summed.
+  const allCardsTotal = useMemo(
+    () => (perLocation || []).reduce((s, l) => s + Number(l.cardEstimate || 0), 0),
+    [perLocation]
+  );
+  const allLoansTotal = useMemo(
+    () => (perLocation || []).reduce((s, l) => s + Number(l.loanRemaining || 0), 0),
+    [perLocation]
+  );
+
   return (
     <div className="space-y-3">
       {/* Header row */}
@@ -4318,7 +4331,10 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         {/* OWNER SPEC (Dec 4 2026): Top Up and True-Up are the same width on desktop
             as on mobile, and on a phone all three buttons fill the row like the
             Folder card does. One 140px basis at sm and up does both. */}
-        <div className="w-full sm:ml-auto sm:w-auto grid grid-cols-1 sm:flex gap-2 items-stretch">
+        {/* OWNER REQUEST (Dec 5 2026): "On mobile I need the Refresh Square, Top Up
+            & True-Up buttons on a single row." Three columns on a phone instead of
+            three stacked rows; tighter padding and text so the labels fit. */}
+        <div className="w-full sm:ml-auto sm:w-auto grid grid-cols-3 sm:flex gap-1.5 sm:gap-2 items-stretch">
           {/* SYNC STATUS TEXT RETIRED (owner request Dec 3 2026): "we need to
               remove this syncing text to the left of the button since we don't
               need it anymore". The stage now lives INSIDE the button, and the
@@ -4333,7 +4349,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             /* Owner spec Dec 3 2026: blue while syncing, green when the cycle is
                complete, words back to "Refresh Square". min-w keeps the header row
                from shifting as the label changes length. */
-            className={`w-full sm:w-[140px] ${buttonBusy
+            className={`w-full min-w-0 px-1 sm:px-3 text-[11px] sm:text-sm sm:w-[140px] ${buttonBusy
               ? 'bg-blue-600 hover:bg-blue-600 text-white border-blue-600 font-semibold disabled:!opacity-100'
               : syncCompleted
                 ? 'bg-green-600 hover:bg-green-700 text-white border-green-600 font-semibold'
@@ -4344,12 +4360,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           </Button>
           }
           {ownerCanEdit &&
-          <Button size="sm" variant="outline" className="w-full sm:w-[140px]" onClick={startTopUp} disabled={isSaving || isLoading}>
+          <Button size="sm" variant="outline" className="w-full min-w-0 px-1 sm:px-3 text-[11px] sm:text-sm sm:w-[140px]" onClick={startTopUp} disabled={isSaving || isLoading}>
               Top Up
             </Button>
           }
           {ownerCanEdit &&
-          <Button size="sm" className='w-full sm:w-[140px] bg-blue-600 hover:bg-blue-700 text-white' onClick={startTrueUp} disabled={isSaving}>
+          <Button size="sm" className='w-full min-w-0 px-1 sm:px-3 text-[11px] sm:text-sm sm:w-[140px] bg-blue-600 hover:bg-blue-700 text-white' onClick={startTrueUp} disabled={isSaving}>
               True-Up
             </Button>
           }
@@ -4491,12 +4507,32 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         </div>
       }
 
-      {/* Single combined Folder total — owner/admin view only (spans all cards) */}
+      {/* Single combined Folder total plus the two all-card totals — owner/admin
+          view only. Desktop: three cards in one row, Folder last. Phone: the card
+          and loan totals side by side, Folder full width underneath. */}
       {!restricted &&
-      <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 px-4 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-300"><PiggyBank className="w-4 h-4 text-blue-600 dark:text-blue-400" /> Folder (all cards, 2% per sale)</div>
-        <div className="flex items-center gap-2">
-          <div className="text-xl font-bold tabular-nums text-blue-600 dark:text-blue-400">{fmtMoney(folderTotal)}</div>
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-2 sm:gap-3">
+        <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 px-3 py-3 min-w-0">
+          <div className="flex items-center gap-1.5 text-[11px] sm:text-sm font-medium text-slate-700 dark:text-slate-300 min-w-0">
+            <Wallet className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span className="truncate">Card balances</span>
+          </div>
+          <div className="mt-1 text-lg sm:text-xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400 truncate">{fmtMoney(allCardsTotal)}</div>
+          <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate">all cards</div>
+        </div>
+        <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-900 px-3 py-3 min-w-0">
+          <div className="flex items-center gap-1.5 text-[11px] sm:text-sm font-medium text-slate-700 dark:text-slate-300 min-w-0">
+            <Landmark className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span className="truncate">Loan balances</span>
+          </div>
+          <div className="mt-1 text-lg sm:text-xl font-bold tabular-nums text-amber-600 dark:text-amber-400 truncate">{fmtMoney(allLoansTotal)}</div>
+          <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate">all cards</div>
+        </div>
+        <div className="col-span-2 md:col-span-1 rounded-xl border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 px-4 py-3 flex items-center justify-between min-w-0">
+          <div className="flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-300 min-w-0"><PiggyBank className="w-4 h-4 shrink-0 text-blue-600 dark:text-blue-400" /> <span className="truncate">Folder (all cards, 2% per sale)</span></div>
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="text-xl font-bold tabular-nums text-blue-600 dark:text-blue-400">{fmtMoney(folderTotal)}</div>
+          </div>
         </div>
       </div>
       }
