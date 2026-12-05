@@ -2304,7 +2304,14 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           // Per-item ledger entries for THIS group's deliveries only —
           // sibling items collected on another day keep their own share.
           const groupDelIds = new Set(group.map((r) => String(r.delivery_id)));
-          const groupEntries = (entriesBySquare.get(sq) || []).filter((e) => groupDelIds.has(String(e.delivery_id)));
+          // OWNER REPORT (Dec 5 2026, LD 3:25 PM three-COD swipe): entriesBySquare is
+          // keyed by the TRANSACTION key alone, but this loop's key carries the store
+          // bucket (txKey::locId), so the lookup never matched and every grouped card
+          // fell back to ESTIMATING the fee/folder/loan instead of using Square's own
+          // cents. Square charged 0.22 fee on the 26.75 swipe while the card printed a
+          // guessed 0.41 and shaved the settled net from 21.40 to 21.21. Look the
+          // entries up by the bare transaction key.
+          const groupEntries = (entriesBySquare.get(String(sq).split('::')[0]) || []).filter((e) => groupDelIds.has(String(e.delivery_id)));
           const grossC = Math.round(group.reduce((s, r) => s + r.amount, 0) * 100);
           const label = group.find((r) => r.collectedLabel === 'Debit')?.collectedLabel || group[0].collectedLabel || 'Debit';
           const feeC = sumCents(groupEntries, 'fee_cents');
@@ -2312,6 +2319,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           const loanC = sumCents(groupEntries, 'loan_cents');
           const settledC = sumCents(groupEntries, 'settled_cents');
           const hasLedgerCents = groupEntries.length > 0 && (feeC > 0 || folderC > 0 || loanC > 0 || settledC > 0);
+          // Square's cents are authoritative, and the S/F/L line must always sum to
+          // gross minus net. If a split left the four components off by a cent or two
+          // against the gross, trust Square's settled figure and derive the fee, so a
+          // grouped card can never print a fee that disagrees with its own settle.
+          const feeShownC = hasLedgerCents && (feeC + folderC + loanC + settledC) !== grossC ?
+            Math.max(0, grossC - loanC - folderC - settledC) : feeC;
           const names = [...new Set(group.map((r) => r.patientName).filter(Boolean))];
           const mergedRow = {
             key: `tx-${sq}`,
@@ -2334,7 +2347,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             settledC / 100 :
             group.reduce((s, r) => s + (Number(r.netAmount) || 0), 0),
             feeParts: hasLedgerCents ?
-            { fee: feeC / 100, folder: folderC / 100, loan: loanC / 100 } :
+            { fee: feeShownC / 100, folder: folderC / 100, loan: loanC / 100 } :
             group[0].feeParts ?
             { // no ledger cents — sum the stored per-item splits
               fee: group.reduce((s, r) => s + (r.feeParts?.fee || 0), 0),
