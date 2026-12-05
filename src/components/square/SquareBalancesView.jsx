@@ -185,6 +185,19 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
     const sub = String(r?.sub || '');
     return /^\d{4}-\d{2}-\d{2}/.test(sub) ? sub.slice(0, 10) : '';
   };
+  // OWNER REQUEST (Dec 5 2026): "on the Card Transfers (Since True-Up) instead of
+  // Callingwood Shoppers for the item names for card sales show '[Store Name] -
+  // X2 Items'." A Square sale that covered several COD items has no single
+  // patient, so its row fell back to the CARD name and told him nothing about
+  // what the money was. Count the items from the joined ledger label
+  // ('12/03(CW)-Beverly Peitzsche, 12/03(LD)-Catherine Hudson, …').
+  const ledgerItemCount = (label) => {
+    const s = String(label || '').trim();
+    if (!s) return 0;
+    const stamped = s.match(/\d{2}\/\d{2}\([^)]*\)-/g);
+    if (stamped && stamped.length) return stamped.length;
+    return s.split(/,\s*/).filter(Boolean).length;
+  };
   const pastDayLabel = (r) => {
     // OWNER (Dec 5 2026): "the processing date for the items in the image should
     // be Dec 5 not Dec 3." A card row is dated by when Square TOOK the money, not
@@ -4451,6 +4464,15 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             const isCardSale = t.sale_class === 'card_sale';
             const lbl = transferLabels[t.square_id] || null;
             const cardLabel = t.card_name || 'Square Card';
+            // No patient label means the sale covered more than one COD item (or
+            // the patient is not on this device), so name the store and say how
+            // many items the sale carried instead of repeating the card name.
+            const itemCount = lbl?.name ? 0 : ledgerItemCount(t.cod_item_name);
+            const saleLabel = itemCount >= 1
+              // Keep the name the row already shows (the Square card name, e.g.
+              // 'Callingwood Shoppers') and only add the count.
+              ? `${cardLabel || storeName} - ${itemCount} ${itemCount === 1 ? 'Item' : 'Items'}`
+              : null;
             return (
               <div key={t.id || t.square_id} className="flex items-center justify-between gap-2 text-xs px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/40">
                   <div className="min-w-0 flex-1">
@@ -4459,7 +4481,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                       <span className="font-medium text-slate-700 dark:text-slate-200 truncate">{cardLabel}</span> :
                       <>
                           {lbl?.abbrev && <StoreAbbrevBadge abbrev={lbl.abbrev} color={lbl.color} />}
-                          <span className="font-medium text-slate-700 dark:text-slate-200 truncate">{lbl?.name || cardLabel}</span>
+                          <span className="font-medium text-slate-700 dark:text-slate-200 truncate">{saleLabel || lbl?.name || cardLabel}</span>
                         </>
                       }
                     </div>
