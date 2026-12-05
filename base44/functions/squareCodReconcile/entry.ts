@@ -46,7 +46,7 @@ const iei = (v) => /^[a-f0-9]{24}$/i.test(String(v || ''));
 const ru = async (b) => { const ok = await b.auth.isAuthenticated().catch(() => false); if (!ok) return null; const u = await b.auth.me().catch(() => null); if (!u) throw new HE(401, 'Unauthorized'); return u; };
 
 // ── PAYMENT SEMANTICS — the ONLY place these are defined ──
-const CASH_TYPES = ['cash'];
+const CASH_TYPES = ['cash', 'e-transfer', 'etransfer', 'e_transfer', 'e transfer', 'interac e-transfer', 'interac etransfer'];
 // 'archived' (Oct 1 2026): the Square page Archive action — COD written off.
 // Behaves like a direct payment for the catalog: any existing item is deleted and
 // NEVER re-created, but it is not a collection (no confirmed-collected stamping).
@@ -89,6 +89,17 @@ const isSameDayOrFuture = (txMs, dateStr) => {
   return tDay >= dDay;
 };
 
+// OWNER CORRECTION (Dec 5 2026): the Balances page's Set tender writes one of
+// these notes when the owner changes a Debit/Credit COD to money that is not on
+// a card. The delivery's own tender is then the newest word: a completed Square
+// transaction from BEFORE the correction is stale evidence, so it must never
+// block the catalogue item from being (re)created.
+const OWNER_CORRECTION_NOTE = /Collected in cash\.|Collected by cheque\.|Collected by e-transfer\./i;
+const ownerCorrectedToNonCard = (d) => {
+  if (!OWNER_CORRECTION_NOTE.test(String(d?.delivery_notes || ''))) return false;
+  return !hasDirectPayment(d) || !hasCardPayment(d);
+};
+const hasCardPayment = (d) => (Array.isArray(d?.cod_payments) ? d.cod_payments : []).some((p) => ['debit', 'credit'].includes(String(p?.type || '').toLowerCase()) && Number(p?.amount || 0) > 0);
 const hasCashPayment = (d) => (Array.isArray(d?.cod_payments) ? d.cod_payments : []).some((p) => CASH_TYPES.includes(String(p?.type || '').toLowerCase()) && Number(p?.amount || 0) > 0);
 const hasDirectPayment = (d) => (Array.isArray(d?.cod_payments) ? d.cod_payments : []).some((p) => DIRECT_TYPES.includes(String(p?.type || '').toLowerCase()) && Number(p?.amount || 0) > 0);
 
@@ -522,7 +533,7 @@ Deno.serve(async (req) => {
         // BEFORE the delivery date is not this COD's money, so it must not stop
         // the item from being (re)created when the tender is edited back to cash.
         const mine = (cts || []).filter((t) => isSameDayOrFuture(txMomentMs(t), c.delivery.delivery_date));
-        if (mine.length > 0) txSkipIds.add(c.delivery.id);
+        if (mine.length > 0 && !ownerCorrectedToNonCard(c.delivery)) txSkipIds.add(c.delivery.id);
       }
       if (txSkipIds.size > 0) {
         for (const did of txSkipIds) { await removeBookkeeping(b, did, 'completed_transaction_exists', 'cancelled').catch(() => null); }

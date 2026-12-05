@@ -70,6 +70,13 @@ const fetchDelivery = async (id) => {
  */
 export async function changeCodTender({ deliveryId, toType, combineIds = [], config = null }) {
   const target = String(toType || '').toLowerCase();
+  // OWNER SPEC (Dec 5 2026): the tender set is Cash, Debit, Credit, E-Trans,
+  // Cheque (plus Refunded, handled separately). Only Debit and Credit are CARD
+  // tenders; E-Transfer and Cheque are not — they convert the money back to
+  // drawer/direct money exactly like Cash, so they carry no card fee, loan or
+  // folder slice and they clear the card collection stamps.
+  const isCardTarget = target === 'debit' || target === 'credit';
+  const targetLabel = target === 'e-transfer' || target === 'etransfer' ? 'E-Trans' : toType;
   try {
     const mainId = String(deliveryId);
     const others = Array.from(new Set((combineIds || []).map(String).filter((x) => x && x !== mainId)));
@@ -86,7 +93,9 @@ export async function changeCodTender({ deliveryId, toType, combineIds = [], con
     // (owner rule Oct 9 2026) converts card payments back to drawer cash.
     // E-Transfer is cash-like (owner spec Nov 20 2026): it converts to a card
     // tender exactly like cash does.
-    const convertible = target === 'cash' ? ['debit', 'credit'] : ['cash', 'e-transfer', 'etransfer', 'e_transfer', 'e transfer'];
+    const convertible = isCardTarget
+      ? ['cash', 'e-transfer', 'etransfer', 'e_transfer', 'e transfer', 'cheque', 'check']
+      : ['debit', 'credit'];
     const allRecs = [d, ...otherRecs];
     const plan = allRecs.map((rec) => {
       const recPayments = Array.isArray(rec.cod_payments) ? rec.cod_payments : [];
@@ -101,7 +110,7 @@ export async function changeCodTender({ deliveryId, toType, combineIds = [], con
       // UNCOLLECTED ITEM IN A COMBINED SWIPE (owner rule Oct 9 2026): a pending
       // COD has no payments yet — the swipe IS its collection. Create its card
       // payment for the outstanding amount so it joins the fee split.
-      if (!convIdx.length && target !== 'cash') {
+      if (!convIdx.length && isCardTarget) {
         const requiredC = Math.round(Number(rec?.cod_total_amount_required || 0) * 100);
         const nonCashC = recPayments.
         filter((p) => ['debit', 'credit', 'cheque'].includes(String(p?.type || '').toLowerCase())).
@@ -124,7 +133,7 @@ export async function changeCodTender({ deliveryId, toType, combineIds = [], con
     if (others.length && !plan.every((x) => x.changed)) return { ok: false, message: 'A combined item has no matching payment' };
 
     const totalCents = plan.reduce((sm, x) => sm + x.convCents, 0);
-    if (target !== 'cash') {
+    if (isCardTarget) {
       // ONE SWIPE, ONE FEE SET (owner rule Oct 9 2026): fees / loan / folder are
       // computed on the COMBINED swipe total, then split proportionally.
       const storeToLoc = await buildStoreToLocMap().catch(() => new Map());
@@ -167,16 +176,18 @@ export async function changeCodTender({ deliveryId, toType, combineIds = [], con
       }));
     }
 
-    const noteSuffix =
-    target === 'cash' ?
-    'Collected in cash.' :
-    `Paid Via Drivers ${toType} card${others.length ? ` (combined swipe $${(totalCents / 100).toFixed(2)})` : ''}.`;
+    const noteSuffix = isCardTarget
+      ? `Paid Via Drivers ${targetLabel} card${others.length ? ` (combined swipe $${(totalCents / 100).toFixed(2)})` : ''}.`
+      : target === 'cheque' ? 'Collected by cheque.' : target === 'cash' ? 'Collected in cash.' : 'Collected by e-transfer.';
     // CARD -> CASH clears every collection stamp; CASH -> CARD stamps the
     // conversion instant so the credit math counts this new card money.
-    const stampUpdate =
-    target === 'cash' ?
-    { cod_card_spend_at: '', cod_confirmed_collected: false, cod_confirmed_collected_at: '' } :
-    { cod_card_spend_at: new Date().toISOString() };
+    // A card target is NEW card money (stamp the conversion instant so the
+    // credit math counts it). Cash, E-Trans and Cheque are not card money, so
+    // every card collection stamp is cleared — including the Square confirmation,
+    // because the tender now says the money never landed on a card.
+    const stampUpdate = isCardTarget
+      ? { cod_card_spend_at: new Date().toISOString() }
+      : { cod_card_spend_at: '', cod_confirmed_collected: false, cod_confirmed_collected_at: '' };
 
     const updatedRecs = [];
     for (const x of plan) {
@@ -211,9 +222,7 @@ export async function changeCodTender({ deliveryId, toType, combineIds = [], con
     return {
       ok: true,
       message:
-      target === 'cash' ?
-      'COD payment set to Cash' :
-      `COD payment set to ${toType}${others.length ? ` (${plan.length} items, one swipe)` : ''}`,
+      `COD payment set to ${targetLabel}${isCardTarget && others.length ? ` (${plan.length} items, one swipe)` : ''}`,
     };
   } catch (e) {
     console.error('changeCodTender failed:', e);

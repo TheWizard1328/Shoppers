@@ -1562,7 +1562,21 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
   }
   const isSquareCardCollected = (d) => {
     const id = d?.id ? String(d.id) : null;
-    if (id && (cardCollectedRows || []).some((r) => String(r?.delivery_id || '') === id)) return true;
+    // OWNER RULE (Dec 5 2026): a Square collection only speaks for this COD
+    // while the delivery's OWN recorded tender is still a card type. Correcting
+    // a Debit/Credit to Cash, E-Trans or Cheque stamps the delivery AFTER that
+    // ledger row, and the old card collection must not keep the COD out of the
+    // Uncollected lists (report: "the page refuses to update when the delivery's
+    // collection type changed"). A collection newer than the edit still wins.
+    const _tenderTypes = (Array.isArray(d?.cod_payments) ? d.cod_payments : []).map((pm) => String(pm?.type || '').toLowerCase());
+    const _stillCard = _tenderTypes.includes('debit') || _tenderTypes.includes('credit');
+    const _editedAt = d?.updated_date ? new Date(d.updated_date).getTime() : 0;
+    const _afterEdit = (row) => {
+      if (_stillCard) return true;
+      const occ = row?.occurred_at ? new Date(row.occurred_at).getTime() : 0;
+      return !(Number.isFinite(_editedAt) && _editedAt > 0 && Number.isFinite(occ) && occ < _editedAt);
+    };
+    if (id && (cardCollectedRows || []).some((r) => String(r?.delivery_id || '') === id && _afterEdit(r))) return true;
     const cents = Math.round(Number(d?.cod_total_amount_required || 0) * 100);
     if (cents <= 0) return false;
     const locId = storeToLoc.get(String(d?.store_id || ''));
@@ -1572,6 +1586,7 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
     const delivDate = String(d?.delivery_date || '').slice(0, 10);
     const patientName = String(patientNameOf(d?.patient_id) || '').trim().toLowerCase();
     return rows.some((r) => {
+      if (!_afterEdit(r)) return false;
       const rDate = String(edmontonWallString(new Date(r.occurred_at))).slice(0, 10);
       if (delivDate && rDate && rDate < delivDate) return false; // a collection before the stop cannot be this money
       const rowName = codItemNameToPatient(r?.cod_item_name);

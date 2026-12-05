@@ -430,7 +430,7 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
                 title="Tap to set this failed COD to Debit, Credit or Refunded"
                 // No role="button" (same min-height CSS trap as the pills).
                 className={`cursor-pointer rounded-full border px-2 font-medium text-[11px] text-center leading-none min-w-[96px] py-1 ${statusColorCls} ring-1 ring-red-400/60 dark:ring-red-500/50`}>{statusLabel}</span> :
-              (r.collected || r.cashAwaitingSquare) && ['Cash', 'E-Transfer', 'Debit', 'Credit'].includes(statusLabel) && canMarkSpend && !!r.delivery_id && onCashToCard ?
+              (r.collected || r.cashAwaitingSquare) && ['Cash', 'E-Transfer', 'E-Trans', 'Debit', 'Credit', 'Cheque'].includes(statusLabel) && canMarkSpend && !!r.delivery_id && onCashToCard ?
               <span
                 onClick={(e) => {
                   const rect = e.currentTarget.getBoundingClientRect();
@@ -584,16 +584,20 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
             bottom: cashPick.anchorBottom ? Math.max(8, window.innerHeight - cashPick.y + 6) : undefined
           }}>
           <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 text-center">Set tender</div>
-          <div className="grid grid-cols-2 gap-1.5">
-            <Button size="sm" className="h-9 px-0 bg-blue-600 hover:bg-blue-700 text-white" disabled={cashPickBusy || cashPick.label === 'Debit'} onClick={async () => {setCashPickBusy(true);try {const ids = Object.keys(cashPick.sel || {}).filter((k) => cashPick.sel[k]);await onCashToCard?.(cashPick.row.delivery_id, 'Debit', ids);setCashPick(null);} finally {setCashPickBusy(false);}}}>Debit</Button>
-            <Button size="sm" className="h-9 px-0 bg-blue-600 hover:bg-blue-700 text-white" disabled={cashPickBusy || cashPick.label === 'Credit'} onClick={async () => {setCashPickBusy(true);try {const ids = Object.keys(cashPick.sel || {}).filter((k) => cashPick.sel[k]);await onCashToCard?.(cashPick.row.delivery_id, 'Credit', ids);setCashPick(null);} finally {setCashPickBusy(false);}}}>Credit</Button>
-            {/* Card -> Cash clears cod_card_spend_at + cod_confirmed_collected
-                     (/_at) so the fee/loan/folder credit and ledger confirmation
-                     stop counting it (owner rule Oct 9 2026). */}
+          {/* OWNER SPEC (Dec 5 2026): the full collection-type set, two rows of
+              three — Cash, Debit / Credit, E-Trans / Cheque, Refunded. E-Trans
+              and Cheque are NOT card tenders: they convert the money back to
+              drawer/direct money exactly like Cash, so they carry no card fee,
+              loan or folder slice and clear the card collection stamps. */}
+          <div className="grid grid-cols-3 gap-1.5">
             {cashPick.kind !== 'failed' &&
             <Button size="sm" className="h-9 px-0" variant="outline" disabled={cashPickBusy || cashPick.label === 'Cash'} onClick={async () => {setCashPickBusy(true);try {await onCashToCard?.(cashPick.row.delivery_id, 'Cash');setCashPick(null);} finally {setCashPickBusy(false);}}}>Cash</Button>}
-            {/* Refunded (owner spec Nov 8 2026): clears the COD amount, collected
-                  amount and Type, notes the refund, then refreshes the page. */}
+            <Button size="sm" className="h-9 px-0 bg-blue-600 hover:bg-blue-700 text-white" disabled={cashPickBusy || cashPick.label === 'Debit'} onClick={async () => {setCashPickBusy(true);try {const ids = Object.keys(cashPick.sel || {}).filter((k) => cashPick.sel[k]);await onCashToCard?.(cashPick.row.delivery_id, 'Debit', ids);setCashPick(null);} finally {setCashPickBusy(false);}}}>Debit</Button>
+            <Button size="sm" className="h-9 px-0 bg-blue-600 hover:bg-blue-700 text-white" disabled={cashPickBusy || cashPick.label === 'Credit'} onClick={async () => {setCashPickBusy(true);try {const ids = Object.keys(cashPick.sel || {}).filter((k) => cashPick.sel[k]);await onCashToCard?.(cashPick.row.delivery_id, 'Credit', ids);setCashPick(null);} finally {setCashPickBusy(false);}}}>Credit</Button>
+            {cashPick.kind !== 'failed' &&
+            <Button size="sm" className="h-9 px-0" variant="outline" disabled={cashPickBusy || cashPick.label === 'E-Trans' || cashPick.label === 'E-Transfer'} onClick={async () => {setCashPickBusy(true);try {await onCashToCard?.(cashPick.row.delivery_id, 'E-Transfer');setCashPick(null);} finally {setCashPickBusy(false);}}}>E-Trans</Button>}
+            {cashPick.kind !== 'failed' &&
+            <Button size="sm" className="h-9 px-0" variant="outline" disabled={cashPickBusy || cashPick.label === 'Cheque'} onClick={async () => {setCashPickBusy(true);try {await onCashToCard?.(cashPick.row.delivery_id, 'Cheque');setCashPick(null);} finally {setCashPickBusy(false);}}}>Cheque</Button>}
             {/* Refunded — ONLY for a completed-as-cash COD or a failed delivery
                   (owner spec Nov 10 2026). A failed COD uses the failed-refund
                   mark (amount returns to the card balance); a cash COD uses the
@@ -2038,7 +2042,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         const label = types.includes('debit') ? 'Debit' :
         types.includes('credit') ? 'Credit' :
         types.includes('cheque') ? 'Cheque' :
-        types.some((t) => t.startsWith('e-transfer') || t.startsWith('etransfer') || t.startsWith('e_transfer') || t.startsWith('e transfer')) ? 'E-Transfer' :
+        types.some((t) => t.startsWith('e-transfer') || t.startsWith('etransfer') || t.startsWith('e_transfer') || t.startsWith('e transfer')) ? 'E-Trans' :
         'Cash';
         // OWNER RULE (Oct 8 2026, late): a CASH (or cheque) collection is
         // UNCOLLECTED, period — it never appears in "Collected today", even
@@ -2048,7 +2052,17 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // lists with their CLICKABLE 'Cash' badge (CardCodList) until the
         // tender is corrected to Debit/Credit, which moves the row here with
         // real fee math.
-        const swipedEntry = swipedTodayByDelivery.get(String(d.id)) || null;
+        let swipedEntry = swipedTodayByDelivery.get(String(d.id)) || null;
+        // OWNER RULE (Dec 5 2026): the ledger may only prove this COD was
+        // collected on a card while the delivery's own tender still says card.
+        // Correcting Debit/Credit to Cash, E-Trans or Cheque stamps the delivery
+        // AFTER the old Square row, and that row must stop dragging the COD back
+        // into Collected ("the page refuses to update when the delivery changed").
+        if (swipedEntry && !isCard) {
+          const _updMs = d?.updated_date ? new Date(d.updated_date).getTime() : 0;
+          const _occMs = swipedEntry?.occurred_at ? new Date(swipedEntry.occurred_at).getTime() : 0;
+          if (Number.isFinite(_updMs) && _updMs > 0 && Number.isFinite(_occMs) && _occMs < _updMs) swipedEntry = null;
+        }
         // A cash-recorded COD whose money landed on a card TODAY is collected
         // card money — never dropped by the cash rule above.
         if (!isCard && !swipedEntry && !refundedAt) continue;
@@ -2257,7 +2271,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         for (const r of allRows) {
           const e = r.delivery_id ? entryByDelivery.get(String(r.delivery_id)) : null;
           if (e) {
-            const sq = txKeyOf(e.square_id);
+            // OWNER RULE (Dec 5 2026): one Square payment can cover COD items
+            // from several stores (the 9:25 PM $100 ring: 3 LD, 1 CW, 1 HS,
+            // 2 BD). Each store's share must stay on ITS OWN card, so the
+            // group key carries the row's own bucket — a swipe still merges
+            // into one combined card per store, never across stores.
+            const sq = `${txKeyOf(e.square_id)}::${r.__locId}`;
             if (!groupsBySquare.has(sq)) groupsBySquare.set(sq, []);
             groupsBySquare.get(sq).push(r);
           } else {
@@ -2267,10 +2286,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         for (const locId of byLoc.keys()) byLoc.set(locId, []);
         for (const r of ungrouped) {const { __locId, ...rest } = r;byLoc.get(__locId)?.push(rest);}
         for (const [sq, group] of groupsBySquare) {
-          const locId = (() => {
-            const swLoc = String(entryByDelivery.get(String(group.find((r) => r.delivery_id)?.delivery_id))?.location_id || '');
-            return byLoc.has(swLoc) ? swLoc : group[0].__locId;
-          })();
+          // Every row in this group shares one bucket by construction, so the
+          // combined card lands on the card the STORE's money belongs to.
+          const locId = group[0].__locId;
           // Same-driver check (driver scoping rule) — enforced ONLY for
           // driver viewers (scopeId set): their rows are already filtered to
           // their own deliveries, so mixed groups can't form for them anyway.
