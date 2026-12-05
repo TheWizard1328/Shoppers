@@ -2392,14 +2392,31 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // because if Square charged the same item in two payments that double
         // charge is real and must stay visible until it is refunded.
         const nameOfItem = (raw) => String(raw || '').replace(/^\s*\d+\/\d+\s*(\([^)]*\))?\s*-\s*/, '').trim();
+        // Index by patient name, and ALSO index every item INSIDE an existing
+        // combined group. Without the second pass the lookup only knew the joined
+        // label ('Marta Marguc + Beverly Peitzsche + Melanie Brigden'), so a
+        // payment's item could not find its own amount or store badge and the card
+        // printed $0.00 with no badge for three of the four items (owner report
+        // Dec 5 2026).
         const rowsByLocName = new Map();
+        const indexName = (locId, nm, row) => {
+          const key = `${locId}|${String(nm || '').trim().toLowerCase()}`;
+          if (!String(nm || '').trim()) return;
+          if (!rowsByLocName.has(key)) rowsByLocName.set(key, []);
+          rowsByLocName.get(key).push(row);
+        };
         for (const [locId, rows] of byLoc.entries()) {
           for (const r of rows || []) {
-            const nm = String(r?.patientName || '').trim().toLowerCase();
-            if (!nm) continue;
-            const k = `${locId}|${nm}`;
-            if (!rowsByLocName.has(k)) rowsByLocName.set(k, []);
-            rowsByLocName.get(k).push(r);
+            indexName(locId, r?.patientName, r);
+            for (const it of Array.isArray(r?.combinedItems) ? r.combinedItems : []) {
+              indexName(locId, it?.patientName, {
+                patientName: it?.patientName || null,
+                amount: it?.amount,
+                storeAbbrev: it?.storeAbbrev || null,
+                storeColor: it?.storeColor || null,
+                sub: it?.sub || null
+              });
+            }
           }
         }
         const coveredByLoc = {};
