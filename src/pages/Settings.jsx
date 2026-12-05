@@ -476,7 +476,14 @@ export function SettingsDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className={`w-full max-w-[calc(100vw-1rem)] max-h-[85vh] overflow-y-auto overflow-x-hidden px-3 sm:px-4 py-4 ${contentClassName}`}
+        // OWNER REPORT (Dec 5 2026): "fix the devices panel for mobile devices,
+        // many elements are not being rendered within the screens viewable area."
+        // Two causes. (1) contentClassName lands AFTER the viewport cap in the
+        // class string, so tailwind-merge kept max-w-[96rem] and the dialog could
+        // grow past the screen; the cap is now the last class so it always wins.
+        // (2) 85vh on a phone WebView leaves the bottom row (Delete) outside the
+        // visible area, so the height is capped in dvh and the body scrolls.
+        className={`w-full min-w-0 max-h-[85dvh] overflow-y-auto overflow-x-hidden overscroll-contain px-3 sm:px-4 py-4 ${contentClassName} max-w-[calc(100vw-1rem)]`}
         style={{
           ...(mainAreaCentered && leftInset > 0
             ? { left: `calc(${leftInset}px + (100vw - ${leftInset}px) / 2)` }

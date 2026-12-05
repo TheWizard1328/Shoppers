@@ -463,11 +463,15 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
       // wider than a phone, so the dialog overflowed the viewport horizontally.
       // Narrow screens now get a smaller card minimum and every width is capped
       // to the viewport itself.
+      // OWNER REPORT (Dec 5 2026): on a phone the panel still overflowed the
+      // screen. The dialog adds 24px of its own padding, so a phone now gets ONE
+      // column and a width that leaves that padding room instead of 48px of slack.
+      const isPhone = vw < 640;
       const minCardPx = vw < 400 ? 220 : (vw < 480 ? 250 : CARD_MIN_PX);
       const viewportCapPx = Math.max(260, vw - 16);
       const avail = Math.max(240, Math.min(viewportCapPx, vw - sidebar - 48));
       const fit = Math.max(1, Math.floor((avail + GRID_GAP_PX) / (minCardPx + GRID_GAP_PX)));
-      const wanted = Math.min(3, fit, Math.max(1, devices.length || 1));
+      const wanted = isPhone ? 1 : Math.min(3, fit, Math.max(1, devices.length || 1));
       // Exact dialog width for those columns: one card keeps the old
       // single-card panel width, two and three get CARD_TARGET_PX cards plus the
       // gaps and panel padding, never wider than the main content area.
@@ -475,7 +479,7 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
       const basePx = wanted === 1
         ? Math.min(SINGLE_COLUMN_PANEL_PX, targetCardPx + 40)
         : wanted * targetCardPx + (wanted - 1) * GRID_GAP_PX + 40;
-      const widthPx = Math.min(avail, basePx, viewportCapPx);
+      const widthPx = isPhone ? Math.max(280, vw - 32) : Math.min(avail, basePx, viewportCapPx);
       setColumns(wanted);
       layoutRef.current = { columns: wanted, widthPx: Math.round(widthPx) };
     };
@@ -511,7 +515,7 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
     <div className="space-y-4">
       {/* Toolbar: user picker (admin only) + Add Device + Refresh share one row
           (owner request Oct 29 2026 — the picker no longer spans the panel). */}
-      <div className="flex items-center gap-2 w-full min-w-0 max-w-full">
+      <div className="flex flex-wrap items-center gap-2 w-full min-w-0 max-w-full">
         {isAdminViewer && (() => {
           // Owner request Oct 29 2026: the "View devices for" list is colour
           // coded by domain migration — green (all devices on the new domain),
@@ -597,7 +601,7 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
       </div>
 
       {!isOwnDevices && (
-        <p className="text-[11px] text-amber-600 dark:text-amber-400">
+        <p className="text-[11px] text-amber-600 dark:text-amber-400 break-words min-w-0">
           Showing {viewUserName}'s devices. Edits, primary flags, disables and deletes apply to their account.
         </p>
       )}
