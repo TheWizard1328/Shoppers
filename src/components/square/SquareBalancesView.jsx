@@ -4603,7 +4603,15 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                   const _coveredNames = wholePayCoveredRef.current?.[loc.location_id];
                   const _notCovered = (r) => !(_coveredNames && _coveredNames.has(String(r?.patient || r?.patientName || '').trim().toLowerCase()));
                   const outItems = _unionById(_localLoc?.items, _serverLoc?.items).filter(_notCovered);
-                  const cashItems = _unionById(_localLoc?.cashItems, _serverLoc?.cashItems).filter(_notCovered);
+                  // OWNER ARCHITECTURE (Dec 5 2026): "The uncollected sections are
+                  // derived from the actual items on the Square Catalog API.
+                  // Collected items are from the Square Transactions API." A COD
+                  // lives in the catalogue until the sync removes its item, so a
+                  // delivery-derived cash row proves nothing about what is still
+                  // owed and kept listing items Square had already collected
+                  // (Melinda Martin and Sharon Yamkovy after the 3:00 AM payment).
+                  // The delivery cash feed is no longer a source for these lists.
+                  const cashItems = [];
                   // EARLIEST-DATE RULE (Oct 27 2026): kept failed items carry
                   // covers_retry_ids — the ACTIVE retry deliveries whose
                   // charge they already represent. Those retries' catalog
@@ -4695,7 +4703,14 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                   // the delivery items assigned to them. The card/balance
                   // math above stays global — it is the store's real card
                   // money — only the visible rows are scoped.
-                  const combinedSrc = !driverScopeId ? [...deliveryRows, ...catRows] : [...deliveryRows, ...catRows].filter((it) => String(it.driver_id || '') === driverScopeId);
+                  // Only stops that have NOT been delivered yet come from the
+                  // delivery records (they are Awaiting Pickup), plus the catalogue
+                  // items, which are the sole source for money still owed. A
+                  // completed COD appears here only while its Square catalogue item
+                  // still exists, which is exactly what the sync controls.
+                  const _openStop = (it) => !!(it.pendingPickup || it.inTransit || it.failed);
+                  const _srcRows = [...deliveryRows.filter(_openStop), ...catRows];
+                  const combinedSrc = !driverScopeId ? _srcRows : _srcRows.filter((it) => String(it.driver_id || '') === driverScopeId);
                   // Owner spec (Oct 6 2026): cash-collected CODs STAY in
                   // Uncollected / Past uncollected — they are technically
                   // uncollected until processed back to the Square card. They
