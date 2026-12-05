@@ -4491,18 +4491,20 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           which will folder with just the folder percent in brackets with the balance
           on the second row third card will show loan balances with the balance on the
           second row no other texts or Fields." Three across at every width, label on
-          row 1 and the money on row 2, nothing else. Order stays Card, Folder, Loan. */}
+          row 1 and the money on row 2, nothing else. Order stays Card, Folder, Loan.
+          CENTRED ON A PHONE (owner: "Now on mobile devices Center the items inside
+          each card"): text-center below sm, left aligned from sm up. */}
       {!restricted &&
       <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
-        <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 px-2 py-2 sm:px-3 sm:py-3 min-w-0">
+        <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 px-2 py-2 sm:px-3 sm:py-3 min-w-0 text-center sm:text-left">
           <div className="text-[10px] sm:text-xs font-medium text-slate-600 dark:text-slate-300 truncate">Card balances</div>
           <div className="mt-0.5 text-sm sm:text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400 truncate">{fmtMoney(allCardsTotal)}</div>
         </div>
-        <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 px-2 py-2 sm:px-3 sm:py-3 min-w-0">
+        <div className="rounded-xl border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 px-2 py-2 sm:px-3 sm:py-3 min-w-0 text-center sm:text-left">
           <div className="text-[10px] sm:text-xs font-medium text-slate-600 dark:text-slate-300 truncate">Folder (2%)</div>
           <div className="mt-0.5 text-sm sm:text-lg font-bold tabular-nums text-blue-600 dark:text-blue-400 truncate">{fmtMoney(folderTotal)}</div>
         </div>
-        <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-900 px-2 py-2 sm:px-3 sm:py-3 min-w-0">
+        <div className="rounded-xl border border-amber-200 dark:border-amber-800 bg-white dark:bg-slate-900 px-2 py-2 sm:px-3 sm:py-3 min-w-0 text-center sm:text-left">
           <div className="text-[10px] sm:text-xs font-medium text-slate-600 dark:text-slate-300 truncate">Loan balances</div>
           <div className="mt-0.5 text-sm sm:text-lg font-bold tabular-nums text-amber-600 dark:text-amber-400 truncate">{fmtMoney(allLoansTotal)}</div>
         </div>
