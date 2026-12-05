@@ -1775,20 +1775,17 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
     const _cashDay = String(d?.delivery_date || '').slice(0, 10);
     if (required <= 0 || !_cashDay) continue; // display only — deduction comes from deductItems
     if (d?.cod_refunded_at) continue; // refunded → not uncollected money
-    if (!isCounted(d)) {
-      // Outside the display window: keep it ONLY when Square holds an
-      // unlinked refund for exactly this COD at this store. Linked refunds
-      // and ordinary matched CODs stay hidden, so no flood.
-      const _locForStore = storeToLoc.get(String(d?.store_id || ''));
-      const _cents = Math.round(centsOf(required));
-      const _orphanRefund = !!_locForStore && (refundRows || []).some((r) =>
-        !r?.delivery_id &&
-        Math.round(Number(r?.amount_cents || 0)) === _cents &&
-        String(r?.location_id || '') === String(_locForStore) &&
-        String(r?.occurred_at || '').slice(0, 10) >= _cashDay
-      );
-      if (!_orphanRefund) continue;
-    }
+    // OWNER RULE (Dec 5 2026): "i really need to have any COD item that is cash
+    // and that is uncollected to show on the Balances page even if it is dated
+    // before the last true up. Why, because it was some how miss recorded as
+    // collected debit or credit and I had to change it back to cash or E-Trans."
+    // A COD corrected back to Cash/E-Trans is money still owed, and the true-up
+    // window is a CARD-CREDIT concept: it decides what counts as new card money,
+    // never whether an uncollected cash COD is visible. The only bound here is
+    // the card's balance scope, the same scope the deduction math uses, so the
+    // list cannot run away into ancient history. The old orphan-refund escape
+    // hatch is gone with it, because the window that made it necessary is gone.
+    if (!inBalanceScope(d)) continue;
     const payments = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
     const hasCash = payments.some((p) => isCashLikeType(p?.type));
     const hasCard = payments.some((p) => ['debit', 'credit'].includes(String(p?.type || '').toLowerCase()));
