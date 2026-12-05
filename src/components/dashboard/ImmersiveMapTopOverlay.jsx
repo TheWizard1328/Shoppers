@@ -83,8 +83,12 @@ export default function ImmersiveMapTopOverlay({ delivery, store, patient, isPic
     delivery?.delivery_time_eta || (isPickup ? delivery?.delivery_time_start : null) || delivery?.delivery_time_start || "00:00"
   );
 
+  // OWNER (Dec 4 2026): the panel sits 5px higher (topOffset + 3, floor 3), and the
+  // name and address rows are one point larger (16px / 14px). The badge font sizes
+  // are deliberately unchanged: stop order and ETA stay 13px, batch tracking and
+  // distance stay 12px.
   return (
-    <div data-immersive-top-panel="true" className="absolute left-2 right-2 z-[800] pointer-events-none" style={{ top: `${Math.max(8, topOffset + 8)}px` }}>
+    <div data-immersive-top-panel="true" className="absolute left-2 right-2 z-[800] pointer-events-none" style={{ top: `${Math.max(3, topOffset + 3)}px` }}>
       <div className="rounded-2xl border border-white/60 bg-transparent px-2.5 py-1.5 shadow-md backdrop-blur-md dark:border-slate-800/70 dark:bg-transparent">
         <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2 text-slate-900 dark:text-slate-100 dark:text-white">
           <Badge
@@ -95,7 +99,7 @@ export default function ImmersiveMapTopOverlay({ delivery, store, patient, isPic
             {formatStopOrder(delivery?.display_stop_order || delivery?.stop_order)}
           </Badge>
 
-          <div className="min-w-0 truncate text-center text-[15px] font-semibold text-slate-900 dark:text-slate-100 dark:text-white">
+          <div className="min-w-0 truncate text-center text-[16px] font-semibold text-slate-900 dark:text-slate-100 dark:text-white">
             {finalDisplayName}
           </div>
 
@@ -124,7 +128,7 @@ export default function ImmersiveMapTopOverlay({ delivery, store, patient, isPic
             </div>
           </div>
 
-          <div className="min-w-0 truncate text-center text-[13px] font-medium text-slate-800 dark:text-slate-200 dark:text-white">
+          <div className="min-w-0 truncate text-center text-[14px] font-medium text-slate-800 dark:text-slate-200 dark:text-white">
             {resolvedAddress}
           </div>
 
