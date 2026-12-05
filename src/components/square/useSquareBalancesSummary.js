@@ -1770,6 +1770,8 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
   // cleaned up, which removed the only row that had been showing it). Those
   // rows are DISPLAY ONLY; the deduction math still runs off deductItems.
   const cashByLoc = new Map();
+  // Rolling 180-day floor for the uncollected cash list (owner rule Dec 5 2026).
+  const cashDisplayFloor = edmontonBusinessDayKey(new Date(Date.now() - 180 * 864e5));
   for (const d of deliveriesWithStatus(allDeliveries, 'completed') || []) {
     const required = Number(d?.cod_total_amount_required || 0);
     const _cashDay = String(d?.delivery_date || '').slice(0, 10);
@@ -1785,11 +1787,21 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
     // the card's balance scope, the same scope the deduction math uses, so the
     // list cannot run away into ancient history. The old orphan-refund escape
     // hatch is gone with it, because the window that made it necessary is gone.
-    if (!inBalanceScope(d)) continue;
+    // The bound is now a plain rolling 180 days on the delivery date: no true-up,
+    // no card window, nothing about money that moved. Beverly Peitzsche's Sep 28
+    // 16.89 is inside it, and it stops the list growing forever.
+    if (_cashDay < cashDisplayFloor) continue;
     const payments = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
-    const hasCash = payments.some((p) => isCashLikeType(p?.type));
     const hasCard = payments.some((p) => ['debit', 'credit'].includes(String(p?.type || '').toLowerCase()));
-    if (!hasCash || hasCard) continue;
+    // OWNER RULE (Dec 5 2026, Beverly Peitzsche report): a completed COD that
+    // still owes money and carries NO card tender is drawer money, whether its
+    // record says Cash, E-Trans, Cheque, or lists NO payment row at all. The old
+    // test demanded an explicit cash-like row, so a COD whose payment rows were
+    // never written (Beverly's 16.89 at Londonderry, cod_confirmed_collected but
+    // no payments) listed nowhere: not Collected, because it is not card money,
+    // and not Uncollected, because it had no cash row to prove it. Anything that
+    // is not a card tender is uncollected now.
+    if (hasCard) continue;
     const locId = storeToLoc.get(String(d?.store_id || ''));
     if (!locId) continue;
     // The card already took this money: it belongs in Collected, never in the

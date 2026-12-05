@@ -4439,7 +4439,20 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                   // everything else reads as Pending (out with a driver).
                   // Every row defaults to the Card Spend pill (owner rule) —
                   // tapping toggles it to "Not Tapped".
-                  const outItems = (localOutstanding?.[loc.location_id] || codOutstandingByLoc[loc.location_id] || {}).items || [];
+                  // OWNER REPORT (Dec 5 2026, "they appear then disappear on page
+                  // load"): the local compute and the server payload were an either/or,
+                  // so whichever landed second replaced the other and any row only one
+                  // of them knew about blinked out. Both feeds are now UNIONED by
+                  // delivery_id, local first, so a row can only ever be added, never
+                  // dropped by a feed that has not caught up.
+                  const _unionById = (a, b) => {
+                    const seen = new Set((a || []).map((r) => String(r?.delivery_id || '')));
+                    return [...(a || []), ...(b || []).filter((r) => !seen.has(String(r?.delivery_id || '')))];
+                  };
+                  const _localLoc = localOutstanding?.[loc.location_id] || null;
+                  const _serverLoc = codOutstandingByLoc[loc.location_id] || null;
+                  const outItems = _unionById(_localLoc?.items, _serverLoc?.items);
+                  const cashItems = _unionById(_localLoc?.cashItems, _serverLoc?.cashItems);
                   // EARLIEST-DATE RULE (Oct 27 2026): kept failed items carry
                   // covers_retry_ids — the ACTIVE retry deliveries whose
                   // charge they already represent. Those retries' catalog
@@ -4470,7 +4483,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                   // (Debit/Credit via the clickable 'Cash' badge, or ledger
                   // confirmation) — these rows render with the emerald 'Cash'
                   // badge and take dedup precedence over catalog rows.
-                  const cashItems = (localOutstanding?.[loc.location_id] || codOutstandingByLoc[loc.location_id] || {}).cashItems || [];
+
                   const deliveryRows = [...outItems.map((it) => ({
                     key: `o-${it.delivery_id}`,
                     delivery_id: it.delivery_id,
