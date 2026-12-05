@@ -246,6 +246,16 @@ const enforceWindowBands = (stops: any[], nowMin: number) => {
   return keyed.sort((a, b) => a.b - b.b || a.i - b.i).map((x) => x.st);
 };
 
+// MODULE-LEVEL pickup test (Dec 4 2026, w67). w63 defined this INSIDE
+// rescueLatePickupsServer, but the in-memory pickup-start floor in the main
+// handler also calls it, so the server optimizer threw "_isPickupStopOf is not
+// defined" and every run fell back to the client engine. One definition here is
+// visible to both. An ISP/ISD has no patientId but is a transport with its own
+// window, never a pickup container.
+const _isInterStoreStop = (st: any) =>
+  st?.isInterStore === true || /^IS[PD]-/i.test(String(st?.deliveryId || ''));
+const _isPickupStopOf = (st: any) => !_isInterStoreStop(st) && (st?.isPickup === true || !st?.patientId);
+
 // ── IDLE-WAIT FILL (owner report Nov 30 2026, CLIENT PARITY) ────────────────
 // "Two stops within walking distance of the Hamptons store are optimized to after
 // 2:00pm when they should be stops two and three, and my Callingwood pickup
@@ -277,9 +287,6 @@ const rescueLatePickupsServer = (stops: any[], nowMin: number) => {
   // pickup with no window END is deliberately never gated, so the ISD's own 18:00
   // start was dropped and HERE sequenced it by geography alone — right after the
   // next-flagged stop. An inter-store leg is a transport with its own window.
-  const _isInterStoreStop = (st: any) =>
-    st?.isInterStore === true || /^IS[PD]-/i.test(String(st?.deliveryId || ''));
-  const _isPickupStopOf = (st: any) => !_isInterStoreStop(st) && (st?.isPickup === true || !st?.patientId);
   const svc = (st: any) => Math.round(Number(st?.extraTime || (_isPickupStopOf(st) ? 15 : 5)));
   const travel = (a: any, b: any) => (a && b && Number.isFinite(Number(a.lat)) && Number.isFinite(Number(b.lat)))
     ? Math.ceil((crowFliesKm(Number(a.lat), Number(a.lng), Number(b.lat), Number(b.lng)) / 40) * 60 * 1.3) : 0;
