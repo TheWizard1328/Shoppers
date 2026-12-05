@@ -294,6 +294,44 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
           </div>
           {sec.rows.length === 0 && <div className="text-slate-400 text-[13px]">none</div>}
           {sec.rows.map((r) => {
+              // OWNER LAYOUT (Dec 5 2026) for the card activity rows added to
+              // Collected: a top up shows the full amount that landed, the settled
+              // amount beneath it and the fee / loan / folder items on the third
+              // line, with a $ badge in place of the store badge, a Transfer badge
+              // in place of Card Spend and the transaction's own Debit or Credit in
+              // place of Pending. A card transfer reads --> <store> when the money
+              // leaves this card and <-- <store> when it arrives, with its time on
+              // the second line and Transfer In / Transfer Out badges.
+              if (r.isCardActivity) {
+                const isTop = r.kind === 'topup';
+                const badgeMain = isTop ? 'Transfer' : r.direction === 'in' ? 'Transfer In' : 'Transfer Out';
+                const mainCls = isTop ?
+                'bg-sky-100 dark:bg-sky-900/30 border-sky-300 dark:border-sky-700 text-sky-700 dark:text-sky-300' :
+                r.direction === 'in' ?
+                'bg-emerald-100 dark:bg-emerald-900/30 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300' :
+                'bg-rose-100 dark:bg-rose-900/30 border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300';
+                return (
+                  <div key={r.key} className="border-b border-slate-200 px-2 py-2 last:border-0 dark:border-slate-700">
+                    <div className="flex items-start gap-2">
+                      <StoreAbbrevBadge abbrev="$" color={isTop ? '#0284c7' : r.direction === 'in' ? '#059669' : '#e11d48'} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13px] font-medium text-slate-800 dark:text-slate-100">{r.patientName}</div>
+                        {r.sub ? <div className="text-[11px] text-slate-500 dark:text-slate-400">{r.sub}</div> : null}
+                        {r.feesLine ? <div className="text-[11px] text-slate-500 dark:text-slate-400">{r.feesLine}</div> : null}
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <div className="text-[13px] font-semibold text-slate-900 dark:text-slate-50">{fmtMoney(r.amount)}</div>
+                        <div className="mt-1 flex items-center justify-end gap-1">
+                          <span className={`rounded-full border px-2 py-1 text-[11px] font-medium leading-none ${mainCls}`}>{badgeMain}</span>
+                          {r.tenderLabel ?
+                        <span className="rounded-full border border-violet-300 bg-violet-100 px-2 py-1 text-[11px] font-medium leading-none text-violet-700 dark:border-violet-700 dark:bg-violet-900/30 dark:text-violet-300">{r.tenderLabel}</span> :
+                        null}
+                        </div>
+                      </div>
+                    </div>
+                  </div>);
+
+              }
               // Owner spec (Oct 5 2026): left side is identity (name+store on
               // top, date/time below); right side is a 2x2 value/badge grid so
               // every number and pill stays lined up on the far right —
@@ -4861,31 +4899,69 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                   const _edmDay = (iso) => {
                     try {return new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' });} catch {return '';}
                   };
+                  const _edmTime = (iso) => {
+                    try {return new Date(iso).toLocaleTimeString('en-CA', { timeZone: 'America/Edmonton', hour: 'numeric', minute: '2-digit' });} catch {return '';}
+                  };
                   const _locLabel = (id) => (config?.locations || []).find((l) => String(l.location_id) === String(id))?.name || id;
                   const _dayKey = String(todayStr || '');
+                  // OWNER REQUEST (Dec 5 2026): the top-up row's lower badge reads
+                  // Debit or Credit straight from the transaction. Square reports the
+                  // card brand on the source collection row - INTERAC is a debit
+                  // card, VISA / MASTERCARD / AMEX / DISCOVER are credit.
+                  const _tenderLabel = (tp) => {
+                    const brand = String(tp?.card_brand || '').toUpperCase();
+                    const tender = String(tp?.tender_type || '').toUpperCase();
+                    if (tender === 'DEBIT' || brand === 'INTERAC') return 'Debit';
+                    if (tender === 'CREDIT' || ['VISA', 'MASTERCARD', 'AMEX', 'AMERICAN EXPRESS', 'DISCOVER'].includes(brand)) return 'Credit';
+                    return 'Card';
+                  };
+                  const _money = (v) => `$${Number(v || 0).toFixed(2)}`;
                   const dayActivityRows = [
                   ...(topups || []).
                   filter((tp) => String(tp?.card_location_id || '') === String(loc.location_id) && _edmDay(tp?.occurred_at) >= _dayKey).
-                  map((tp) => ({
-                    key: `tu-${tp?.square_id || tp?.id}`,
-                    patientName: tp?.sale_class === 'top_up' ? 'Card Top Up' : 'Card Load',
-                    sub: tp?.sale_class === 'top_up' ? 'Square card load' : 'Card load from a sale',
-                    amount: Number(tp?.amount || 0),
-                    date: _edmDay(tp?.occurred_at),
-                    nonCounted: true,
-                    isCardActivity: true
-                  })),
+                  map((tp) => {
+                    const gross = Number(tp?.amount || 0);
+                    const feeD = tp?.fee_cents != null ? Number(tp.fee_cents) / 100 : null;
+                    const loanD = tp?.loan_cents != null ? Number(tp.loan_cents) / 100 : null;
+                    const folderD = tp?.folder_cents != null ? Number(tp.folder_cents) / 100 : null;
+                    const settle = feeD != null && loanD != null && folderD != null ? Math.round((gross - feeD - loanD - folderD) * 100) / 100 : null;
+                    const feesLine = [
+                    feeD != null ? `Fee ${_money(feeD)}` : null,
+                    loanD != null ? `Loan ${_money(loanD)}` : null,
+                    folderD != null ? `Folder ${_money(folderD)}` : null].
+                    filter(Boolean).join('  ·  ');
+                    return {
+                      key: `tu-${tp?.square_id || tp?.id}`,
+                      kind: 'topup',
+                      // row 1 the full amount that landed, row 2 what settled to the
+                      // card, row 3 the same fee / loan / folder items a payment card
+                      // shows, so a top up reads exactly like a collected sale.
+                      patientName: tp?.sale_class === 'top_up' ? 'Card Top Up' : 'Card Load',
+                      sub: settle != null ? `Settle ${_money(settle)}` : null,
+                      feesLine: feesLine || null,
+                      amount: gross,
+                      settle,
+                      tenderLabel: _tenderLabel(tp),
+                      date: _edmDay(tp?.occurred_at),
+                      timeLabel: _edmTime(tp?.occurred_at),
+                      nonCounted: true,
+                      isCardActivity: true
+                    };
+                  }),
                   ...(Array.isArray(config?.manual_transfers) ? config.manual_transfers : []).
                   filter((tr) => _edmDay(tr?.at) >= _dayKey).
                   flatMap((tr) => {
                     const cents = Math.round(Number(tr?.amount_cents || 0));
                     if (!(cents > 0)) return [];
+                    const when = _edmTime(tr?.at);
                     const rows = [];
+                    // Money leaving this card points AT the card it went to; money
+                    // arriving points BACK at the card it came from.
                     if (String(tr?.from || '') === String(loc.location_id)) {
-                      rows.push({ key: `tr-out-${tr?.id || tr?.at}`, patientName: `Transfer to ${_locLabel(tr?.to)}`, sub: 'Card transfer out', amount: -cents / 100, date: _edmDay(tr?.at), nonCounted: true, isCardActivity: true });
+                      rows.push({ key: `tr-out-${tr?.id || tr?.at}`, kind: 'transfer', direction: 'out', patientName: `--> ${_locLabel(tr?.to)}`, sub: when, amount: -cents / 100, date: _edmDay(tr?.at), timeLabel: when, nonCounted: true, isCardActivity: true });
                     }
                     if (String(tr?.to || '') === String(loc.location_id)) {
-                      rows.push({ key: `tr-in-${tr?.id || tr?.at}`, patientName: `Transfer from ${_locLabel(tr?.from)}`, sub: 'Card transfer in', amount: cents / 100, date: _edmDay(tr?.at), nonCounted: true, isCardActivity: true });
+                      rows.push({ key: `tr-in-${tr?.id || tr?.at}`, kind: 'transfer', direction: 'in', patientName: `<-- ${_locLabel(tr?.from)}`, sub: when, amount: cents / 100, date: _edmDay(tr?.at), timeLabel: when, nonCounted: true, isCardActivity: true });
                     }
                     return rows;
                   })];

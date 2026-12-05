@@ -1405,6 +1405,12 @@ export async function loadCardTopups(cfg, userId = null) {
       delivery_id: src?.delivery_id || null,
       patient_id: src?.patient_id || null,
       cod_item_name: src?.cod_item_name || null,
+      // OWNER REQUEST (Dec 5 2026): the top-up row's tender badge must read
+      // Debit or Credit from the TRANSACTION data, not a guessed 'Pending'.
+      // Square gives the card brand on the source collection row (INTERAC for a
+      // debit card, VISA / MASTERCARD for credit), so carry both through.
+      card_brand: src?.card_brand || r?.card_brand || null,
+      tender_type: src?.tender_type || r?.tender_type || null,
     });
   }
   writeLedgerCache({ trued_up_at: cfg.trued_up_at, topups: out }, userId);
