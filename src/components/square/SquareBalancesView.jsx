@@ -2059,9 +2059,17 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // AFTER the old Square row, and that row must stop dragging the COD back
         // into Collected ("the page refuses to update when the delivery changed").
         if (swipedEntry && !isCard) {
+          // A correction NOTE is timestamp-free proof the owner set this COD to
+          // non-card money, so the old card row can never pull it back into Collected.
+          const _notesLc = String(d?.delivery_notes || '').toLowerCase();
+          const _nonCardNote = Math.max(_notesLc.lastIndexOf('collected in cash.'), _notesLc.lastIndexOf('collected by cheque.'), _notesLc.lastIndexOf('collected by e-transfer.'));
+          const _cardNote = _notesLc.lastIndexOf('paid via drivers');
+          if (_nonCardNote >= 0 && _nonCardNote > _cardNote) swipedEntry = null;
+          else {
           const _updMs = d?.updated_date ? new Date(d.updated_date).getTime() : 0;
           const _occMs = swipedEntry?.occurred_at ? new Date(swipedEntry.occurred_at).getTime() : 0;
           if (Number.isFinite(_updMs) && _updMs > 0 && Number.isFinite(_occMs) && _occMs < _updMs) swipedEntry = null;
+        }
         }
         // A cash-recorded COD whose money landed on a card TODAY is collected
         // card money — never dropped by the cash rule above.

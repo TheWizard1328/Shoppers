@@ -1560,6 +1560,26 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
     if (!cardCollectedByLocCents.has(key)) cardCollectedByLocCents.set(key, []);
     cardCollectedByLocCents.get(key).push(r);
   }
+  // OWNER CORRECTION MARKER (Dec 5 2026, the Sherry Lee Reynolds Dec 3 report):
+  // the durable, TIMESTAMP-FREE proof that the owner set this COD to non-card
+  // money. changeCodTender and the delivery card's type editor append these to
+  // delivery_notes and the LAST marker wins. While a non-card marker stands, no
+  // Square ledger row may call this COD card-collected. The earlier guard keyed
+  // on d.updated_date, but the delivery projections this math receives can omit
+  // that field, so the guard failed OPEN and her corrected Cash COD vanished from
+  // both Collected (tender is cash) and Uncollected (the old $35 row still
+  // "proved" it was on the card).
+  const ownerCorrectedToNonCard = (d) => {
+    const notes = String(d?.delivery_notes || '').toLowerCase();
+    if (!notes) return false;
+    const cardMark = notes.lastIndexOf('paid via drivers');
+    const nonCardMark = Math.max(
+      notes.lastIndexOf('collected in cash.'),
+      notes.lastIndexOf('collected by cheque.'),
+      notes.lastIndexOf('collected by e-transfer.')
+    );
+    return nonCardMark >= 0 && nonCardMark > cardMark;
+  };
   const isSquareCardCollected = (d) => {
     const id = d?.id ? String(d.id) : null;
     // OWNER RULE (Dec 5 2026): a Square collection only speaks for this COD
@@ -1573,6 +1593,7 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
     const _editedAt = d?.updated_date ? new Date(d.updated_date).getTime() : 0;
     const _afterEdit = (row) => {
       if (_stillCard) return true;
+      if (ownerCorrectedToNonCard(d)) return false; // the owner says this is not card money
       const occ = row?.occurred_at ? new Date(row.occurred_at).getTime() : 0;
       return !(Number.isFinite(_editedAt) && _editedAt > 0 && Number.isFinite(occ) && occ < _editedAt);
     };
