@@ -154,6 +154,22 @@ function resolveCodLink(order: any, catalogByObjectId: Map<string, any>) {
 function normalizeCatalogName(v: any): string {
   return String(v || '').replace(/\s+/g, '').toLowerCase();
 }
+// OWNER CORRECTION WINS (owner report Dec 5 2026: every time I change a delivery's
+// collection type it reverts back, Shirley Solderer twice from Debit to Cash).
+// changeCodTender appends a marker to delivery_notes when the owner corrects a
+// tender, and the LAST marker wins. While a non-card marker stands, Square ledger
+// evidence must never rewrite the tender back to Debit/Credit, because the owner
+// has declared this money is not card money.
+const NONCARD_MARKERS = ["collected in cash.", "collected by cheque.", "collected by e-transfer."];
+const ownerCorrectedToNonCard = (d: any) => {
+  const notes = String(d?.delivery_notes || "").toLowerCase();
+  if (!notes) return false;
+  const cardMark = notes.lastIndexOf("paid via drivers");
+  let cashMark = -1;
+  for (const m of NONCARD_MARKERS) cashMark = Math.max(cashMark, notes.lastIndexOf(m));
+  return cashMark >= 0 && cashMark > cardMark;
+};
+
 function resolveCodLineItems(order: any, catalogByObjectId: Map<string, any>, catalogByName?: Map<string, any> | null) {
   const seenDeliveryIds = new Set<string>();
   const out: any[] = [];
@@ -177,6 +193,7 @@ function resolveCodLineItems(order: any, catalogByObjectId: Map<string, any>, ca
 async function confirmCodDeliveryWithCard(base44: any, deliveryId: string, codType: string, cents: number, swipeIso?: string | null): Promise<boolean> {
   try {
     const del: any = await base44.asServiceRole.entities.Delivery.get(deliveryId).catch(() => null);
+    if (ownerCorrectedToNonCard(del)) return false;
     const payments = Array.isArray(del?.cod_payments) ? del.cod_payments : [];
     const centsOf = (n: any) => Math.round(Number(n || 0) * 100);
     let updated = false;
@@ -2439,6 +2456,7 @@ Deno.serve(async (req) => {
             const locId = storeToLoc.get(String(d?.store_id || ''));
             if (!locId) continue;
             if (confirmedByLedgerHas(d)) {
+              if (ownerCorrectedToNonCard(d)) continue;
               await base44.asServiceRole.entities.Delivery.update(String(d.id), {
                 cod_confirmed_collected: true,
                 cod_confirmed_collected_at: new Date().toISOString(),
