@@ -294,41 +294,62 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
           </div>
           {sec.rows.length === 0 && <div className="text-slate-400 text-[13px]">none</div>}
           {sec.rows.map((r) => {
-              // OWNER LAYOUT (Dec 5 2026) for the card activity rows added to
-              // Collected: a top up shows the full amount that landed, the settled
-              // amount beneath it and the fee / loan / folder items on the third
-              // line, with a $ badge in place of the store badge, a Transfer badge
-              // in place of Card Spend and the transaction's own Debit or Credit in
-              // place of Pending. A card transfer reads --> <store> when the money
-              // leaves this card and <-- <store> when it arrives, with its time on
-              // the second line and Transfer In / Transfer Out badges.
-              if (r.isCardActivity) {
-                const isTop = r.kind === 'topup';
-                const badgeMain = isTop ? 'Transfer' : r.direction === 'in' ? 'Transfer In' : 'Transfer Out';
-                const mainCls = isTop ?
-                'bg-sky-100 dark:bg-sky-900/30 border-sky-300 dark:border-sky-700 text-sky-700 dark:text-sky-300' :
-                r.direction === 'in' ?
-                'bg-emerald-100 dark:bg-emerald-900/30 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300' :
-                'bg-rose-100 dark:bg-rose-900/30 border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300';
+              // OWNER LAYOUT (Dec 5 2026, second pass) for the card activity rows in
+              // Collected, drawn in the same card shell as a collected COD.
+              // TRANSFER: $ badge, arrow + store name, then bullet-separated time and
+              // amount on the same line, with the Transfer badge far right.
+              // TOP UP row 1: $ badge, Card Top Up, then the actual top up amount and
+              // the Debit or Credit badge far right (same size as every other tender
+              // badge). Row 2: the settled amount far right, just the number, then a
+              // Top Up badge the size of a Card Spend badge. Row 3: the fees, centred,
+              // exactly like a collected COD's S / F / L line.
+              if (r.isCardActivity && r.kind === 'transfer') {
+                const inPill = 'bg-emerald-100 dark:bg-emerald-900/30 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300';
+                const outPill = 'bg-rose-100 dark:bg-rose-900/30 border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300';
                 return (
-                  <div key={r.key} className="border-b border-slate-200 px-2 py-2 last:border-0 dark:border-slate-700">
-                    <div className="flex items-start gap-2">
-                      <StoreAbbrevBadge abbrev="$" color={isTop ? '#0284c7' : r.direction === 'in' ? '#059669' : '#e11d48'} />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[13px] font-medium text-slate-800 dark:text-slate-100">{r.patientName}</div>
-                        {r.sub ? <div className="text-[11px] text-slate-500 dark:text-slate-400">{r.sub}</div> : null}
-                        {r.feesLine ? <div className="text-[11px] text-slate-500 dark:text-slate-400">{r.feesLine}</div> : null}
+                  <div key={r.key} className="flex flex-col gap-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2.5 py-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <StoreAbbrevBadge abbrev="$" color={r.direction === 'in' ? '#059669' : '#e11d48'} />
+                        <p className="font-semibold leading-4 text-slate-900 dark:text-slate-50 text-[13px] truncate">{r.patientName}</p>
+                        <span className="shrink-0 text-[11px] tabular-nums text-slate-500 dark:text-slate-400">• {r.timeLabel || ''} • {fmtMoney(r.amount)}</span>
                       </div>
-                      <div className="shrink-0 text-right">
-                        <div className="text-[13px] font-semibold text-slate-900 dark:text-slate-50">{fmtMoney(r.amount)}</div>
-                        <div className="mt-1 flex items-center justify-end gap-1">
-                          <span className={`rounded-full border px-2 py-1 text-[11px] font-medium leading-none ${mainCls}`}>{badgeMain}</span>
-                          {r.tenderLabel ?
-                        <span className="rounded-full border border-violet-300 bg-violet-100 px-2 py-1 text-[11px] font-medium leading-none text-violet-700 dark:border-violet-700 dark:bg-violet-900/30 dark:text-violet-300">{r.tenderLabel}</span> :
-                        null}
-                        </div>
+                      <div className="shrink-0 flex items-center gap-1.5">
+                        <span className={`rounded-full border px-2 font-medium text-[11px] text-center leading-none min-w-[96px] py-1 ${r.direction === 'in' ? inPill : outPill}`}>Transfer</span>
                       </div>
                     </div>
+                  </div>);
+
+              }
+              if (r.isCardActivity) {
+                return (
+                  <div key={r.key} className="flex flex-col gap-1 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2.5 py-1">
+                    {/* ROW 1 - $ badge, Card Top Up, actual top up amount, Debit / Credit */}
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <StoreAbbrevBadge abbrev="$" color="#0284c7" />
+                        <p className="font-semibold leading-4 text-slate-900 dark:text-slate-50 text-[13px] truncate">{r.patientName}</p>
+                      </div>
+                      <div className="shrink-0 flex items-center gap-1.5">
+                        <span className="text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{fmtMoney(r.amount)}</span>
+                        <span className="rounded-full border px-2 font-medium text-[11px] text-center leading-none min-w-[96px] py-1 bg-violet-100 dark:bg-violet-900/30 border-violet-300 dark:border-violet-700 text-violet-700 dark:text-violet-300">{r.tenderLabel || 'Card'}</span>
+                      </div>
+                    </div>
+                    {/* ROW 2 - settled amount, then the Top Up badge */}
+                    <div className="flex items-center justify-end gap-1.5">
+                      <span className="text-sm font-bold tabular-nums text-slate-700 dark:text-slate-200">{r.settle != null ? fmtMoney(r.settle) : '—'}</span>
+                      <span className="rounded-full bg-sky-100 dark:bg-sky-900/30 border border-sky-300 dark:border-sky-700 px-2 py-1 text-[11px] font-medium text-sky-700 dark:text-sky-300 text-center leading-none min-w-[96px]">Top Up</span>
+                    </div>
+                    {/* ROW 3 - fees, centred, same as a collected COD */}
+                    {r.feeParts ?
+                    <div className="relative flex items-center justify-center gap-2 text-[12px] tabular-nums text-slate-500 dark:text-slate-400">
+                        <span>S: {Number(r.feeParts.fee || 0).toFixed(2)}</span>
+                        <span className="text-slate-300 dark:text-slate-600">·</span>
+                        <span>F: {Number(r.feeParts.folder || 0).toFixed(2)}</span>
+                        <span className="text-slate-300 dark:text-slate-600">·</span>
+                        <span>L: {Number(r.feeParts.loan || 0).toFixed(2)}</span>
+                      </div> :
+                    null}
                   </div>);
 
               }
@@ -4943,6 +4964,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                       patientName: tp?.sale_class === 'top_up' ? 'Card Top Up' : 'Card Load',
                       sub: settle != null ? `Settle ${_money(settle)}` : null,
                       feesLine: feesLine || null,
+                      // Row 3 uses the COD fee layout (S / F / L), so carry the
+                      // three amounts as numbers, not just a string.
+                      feeParts: feeD != null || folderD != null || loanD != null ? { fee: feeD || 0, folder: folderD || 0, loan: loanD || 0 } : null,
                       amount: gross,
                       settle,
                       tenderLabel: _tenderLabel(tp),
