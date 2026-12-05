@@ -1598,6 +1598,13 @@ export function useStopCardStartActions({
     // optimizer sequenced it all evening. So the old pending filter was not the
     // cause: the CLIENT LIST was wrong about it at 21:42, which made the route
     // look empty. Two independent reads now have to agree before a route ends.
+    // DIAGNOSTIC (owner question Dec 4 2026): "the optimizer and the counts saw the
+    // stop but the Complete path did not". This path reads ONE in-memory array, so
+    // when it decides a route is finished it now writes down exactly which rows it
+    // had and what the device store and the server said. One line per route end.
+    let _diagLocalOpen = -1;
+    let _diagServerOpen = -1;
+
     if (routeIsFinished) {
       // 1) The device store, which is where the optimizer reads the route from.
       //    Catches a stop the dashboard array simply never received.
@@ -1605,9 +1612,8 @@ export function useStopCardStartActions({
       try {
         const { offlineDB } = await import('../utils/offlineDatabase');
         localRows = (await offlineDB.getDeliveriesByDateRange(delivery.delivery_date, delivery.delivery_date)) || [];
-        if (localRows.some((row) => row && row.driver_id === delivery.driver_id && isOutstandingStop(row))) {
-          routeIsFinished = false;
-        }
+        _diagLocalOpen = localRows.filter((row) => row && row.driver_id === delivery.driver_id && isOutstandingStop(row)).length;
+        if (_diagLocalOpen > 0) routeIsFinished = false;
       } catch { /* no device store answer — fall through to the server */ }
 
       // 2) The server. Catches a device row carrying a stale delivery_date (the
@@ -1627,16 +1633,20 @@ export function useStopCardStartActions({
             new Promise((resolve) => setTimeout(() => resolve(null), 6000)),
           ]);
           if (Array.isArray(remoteRows)) {
-            const stillOpenOnServer = remoteRows.some((row) => {
+            _diagServerOpen = remoteRows.filter((row) => {
               if (!isOutstandingStop(row)) return false;
               const local = localById.get(String(row.id));
               return !(local && FINISHED_STATUSES.includes(local.status));
-            });
-            if (stillOpenOnServer) routeIsFinished = false;
+            }).length;
+            if (_diagServerOpen > 0) routeIsFinished = false;
           }
         } catch { /* offline or server refused — keep the device answer */ }
       }
     }
+
+    try {
+      console.warn(`[RouteFinish] driver=${delivery.driver_id} date=${delivery.delivery_date} completed=${delivery.id} status=${delivery.status} arrayRows=${allDriverDeliveries.length} arrayOpen=${allDriverDeliveries.filter(isOutstandingStop).map((d) => d.id).join('|') || 'none'} localOpen=${_diagLocalOpen} serverOpen=${_diagServerOpen} decision=${routeIsFinished ? 'FINISHED' : 'stillOpen'}`);
+    } catch { /* never let the diagnostic break a completion */ }
 
     // CRITICAL: Lock completion fields BEFORE setAndCenterNextDelivery fires.
     // Without this, the fire-and-forget refreshDriverRoute (step 6) and WebSocket
