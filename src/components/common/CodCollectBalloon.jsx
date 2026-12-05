@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { loadPatientPaymentProfile } from '../utils/codPaymentHistory';
 
-const AUTO_HIDE_MS = 12000;
+const AUTO_HIDE_MS = 45000;
 const BALLOON_WIDTH = 236;
 const GAP = 10;
 
@@ -20,9 +20,19 @@ const GAP = 10;
  *      share bar per method (Cash / Card / Other per the owner's rule).
  *
  * It is informational only: it never launches Square and never blocks the
- * button underneath. Tapping it dismisses it. It auto-hides after 12s and does
- * not come back for the same stop (session-scoped, keyed on the delivery and its
+ * button underneath. Tapping it dismisses it. It auto-hides after 45s (w74: 12s
+ * was too short to read the payment rows while walking to a door) and does not
+ * come back for the same stop (session-scoped, keyed on the delivery and its
  * date), so a driver parked at a stop is not nagged.
+ *
+ * Two reliability rules (w74, owner report "not popping up reliably or it's
+ * popping up and disappearing too soon"):
+ *   1. LATCHED. Once shown for a stop it stays until dismissed, auto-hidden, or
+ *      the COD is fully collected. It never disappears because live GPS drifted
+ *      past the 100 m arrival radius.
+ *   2. RETRIED. If the anchored button cannot be measured yet (card still
+ *      expanding, layout not settled) it keeps retrying for up to 10s instead of
+ *      silently giving up on the stop.
  *
  * Added in w69. Rendering uses createPortal to document.body above the stop cards' stacking
  * context (cards are 10070/10090 inside a z-[700] wrapper), the same way the
@@ -73,29 +83,51 @@ export default function CodCollectBalloon({
     return { left, top, tailLeft, bottom: rect.bottom };
   }, [anchorRef]);
 
-  // Show / hide lifecycle, keyed on the delivery so a different stop can still fire.
+  // Reset ONLY when the stop changes. Hiding on `active` going false was the
+  // flicker: `active` includes the live 100 m GPS check, so one drifting fix made
+  // the balloon flash and vanish, and `alreadySeen()` then kept it away forever.
   useEffect(() => {
-    if (!active) {
-      setVisible(false);
-      setPos(null);
-      return undefined;
-    }
-    if (alreadySeen()) return undefined;
+    shownForRef.current = null;
+    setVisible(false);
+    setPos(null);
+  }, [deliveryId, deliveryDate]);
+
+  // Show lifecycle, latched per stop and retried until it can place itself.
+  useEffect(() => {
+    if (!active || !deliveryId) return undefined;
+    if (shownForRef.current === deliveryId) return undefined;
+    if (alreadySeen()) { shownForRef.current = deliveryId; return undefined; }
 
     let cancelled = false;
-    const timer = setTimeout(() => {
+    let attempts = 0;
+    let timer = null;
+
+    const attempt = () => {
       if (cancelled) return;
       const placement = measure();
-      if (!placement) return;
-      setPos(placement);
-      setVisible(true);
-      shownForRef.current = deliveryId;
-      markSeen();
-    }, showDelayMs);
+      if (placement) {
+        setPos(placement);
+        setVisible(true);
+        shownForRef.current = deliveryId;
+        markSeen();
+        return;
+      }
+      // The button is not measurable yet; try again rather than skipping the stop.
+      attempts += 1;
+      if (attempts < 40) timer = setTimeout(attempt, 250);
+    };
 
+    timer = setTimeout(attempt, showDelayMs);
     return () => { cancelled = true; clearTimeout(timer); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, deliveryId, deliveryDate, showDelayMs]);
+  }, [active, deliveryId, deliveryDate, showDelayMs, measure, alreadySeen, markSeen]);
+
+  // Nothing left to collect: retire it even while it is on screen.
+  useEffect(() => {
+    if (!visible) return;
+    if (Number(amountOwing) > 0) return;
+    setVisible(false);
+    setPos(null);
+  }, [visible, amountOwing]);
 
   // Load the patient's habit the first time this stop's balloon is needed.
   useEffect(() => {
