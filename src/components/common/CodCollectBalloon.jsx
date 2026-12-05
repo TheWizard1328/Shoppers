@@ -34,7 +34,8 @@ const GAP = 10;
  *      expanding, layout not settled) it keeps retrying for up to 10s instead of
  *      silently giving up on the stop.
  *
- * Added in w69. Rendering uses createPortal to document.body above the stop cards' stacking
+ * Added in w69, hardened in w74 (latch, retry, 45s).
+ * Rendering uses createPortal to document.body above the stop cards' stacking
  * context (cards are 10070/10090 inside a z-[700] wrapper), the same way the
  * update balloon does, so no card can cover it.
  */
