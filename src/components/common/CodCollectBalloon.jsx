@@ -1,0 +1,246 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
+import { loadPatientPaymentProfile } from '../utils/codPaymentHistory';
+
+const AUTO_HIDE_MS = 12000;
+const BALLOON_WIDTH = 236;
+const GAP = 10;
+
+/**
+ * CodCollectBalloon — the info balloon that pops out of the Square COD button
+ * the moment the driver arrives at a COD stop (owner request Dec 4 2026).
+ *
+ * Same visual language as UpdateInfoBalloon (dark #1f2937 card, small tail
+ * pointing at the anchored button, scale+fade expansion out of the tail), so it
+ * reads as the same family of prompt the drivers already know.
+ *
+ * It shows:
+ *   1. the amount owing on this stop,
+ *   2. how this patient usually pays, most frequent first, with a count and a
+ *      share bar per method (Cash / Card / Other per the owner's rule).
+ *
+ * It is informational only: it never launches Square and never blocks the
+ * button underneath. Tapping it dismisses it. It auto-hides after 12s and does
+ * not come back for the same stop (session-scoped, keyed on the delivery and its
+ * date), so a driver parked at a stop is not nagged.
+ *
+ * Rendering uses createPortal to document.body above the stop cards' stacking
+ * context (cards are 10070/10090 inside a z-[700] wrapper), the same way the
+ * update balloon does, so no card can cover it.
+ */
+export default function CodCollectBalloon({
+  active = false,
+  anchorRef = null,
+  deliveryId = null,
+  deliveryDate = null,
+  patientId = null,
+  amountOwing = 0,
+  patientName = '',
+  showDelayMs = 700,
+}) {
+  const [visible, setVisible] = useState(false);
+  const [pos, setPos] = useState(null);
+  const [profile, setProfile] = useState(null);
+  const [profileLoaded, setProfileLoaded] = useState(false);
+  const shownForRef = useRef(null);
+  const hideTimerRef = useRef(null);
+
+  const dismissKey = deliveryId ? `rx_cod_balloon_seen:${deliveryId}:${deliveryDate || ''}` : null;
+
+  const alreadySeen = useCallback(() => {
+    if (!dismissKey) return false;
+    try { return sessionStorage.getItem(dismissKey) === '1'; } catch { return false; }
+  }, [dismissKey]);
+
+  const markSeen = useCallback(() => {
+    if (!dismissKey) return;
+    try { sessionStorage.setItem(dismissKey, '1'); } catch { /* private mode */ }
+  }, [dismissKey]);
+
+  // Place the balloon above the anchor button, tail pointing down at it.
+  const measure = useCallback(() => {
+    const el = anchorRef?.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (!rect || (rect.width === 0 && rect.height === 0)) return null;
+    const viewportW = window.innerWidth || document.documentElement.clientWidth;
+    // Centre the balloon on the button, then keep it fully on screen.
+    const anchorCenter = rect.left + rect.width / 2;
+    let left = anchorCenter - BALLOON_WIDTH / 2;
+    left = Math.max(8, Math.min(left, viewportW - BALLOON_WIDTH - 8));
+    const tailLeft = Math.max(14, Math.min(anchorCenter - left - 6, BALLOON_WIDTH - 26));
+    const top = rect.top - GAP; // balloon sits ABOVE the button
+    return { left, top, tailLeft, bottom: rect.bottom };
+  }, [anchorRef]);
+
+  // Show / hide lifecycle, keyed on the delivery so a different stop can still fire.
+  useEffect(() => {
+    if (!active) {
+      setVisible(false);
+      setPos(null);
+      return undefined;
+    }
+    if (alreadySeen()) return undefined;
+
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      const placement = measure();
+      if (!placement) return;
+      setPos(placement);
+      setVisible(true);
+      shownForRef.current = deliveryId;
+      markSeen();
+    }, showDelayMs);
+
+    return () => { cancelled = true; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, deliveryId, deliveryDate, showDelayMs]);
+
+  // Load the patient's habit the first time this stop's balloon is needed.
+  useEffect(() => {
+    if (!active || !patientId) return undefined;
+    let cancelled = false;
+    setProfileLoaded(false);
+    loadPatientPaymentProfile(patientId)
+      .then((result) => { if (!cancelled) { setProfile(result); setProfileLoaded(true); } })
+      .catch(() => { if (!cancelled) setProfileLoaded(true); });
+    return () => { cancelled = true; };
+  }, [active, patientId]);
+
+  // Auto-hide.
+  useEffect(() => {
+    if (!visible) return undefined;
+    hideTimerRef.current = setTimeout(() => { setVisible(false); setPos(null); }, AUTO_HIDE_MS);
+    return () => clearTimeout(hideTimerRef.current);
+  }, [visible]);
+
+  // Keep the tail on the button through a rotate or a keyboard-driven resize.
+  useEffect(() => {
+    if (!visible) return undefined;
+    const onReflow = () => {
+      const placement = measure();
+      if (placement) setPos(placement);
+      else { setVisible(false); setPos(null); }
+    };
+    window.addEventListener('resize', onReflow);
+    window.addEventListener('orientationchange', onReflow);
+    return () => {
+      window.removeEventListener('resize', onReflow);
+      window.removeEventListener('orientationchange', onReflow);
+    };
+  }, [visible, measure]);
+
+  if (!visible || !pos) return null;
+
+  const amount = Number(amountOwing) || 0;
+  const amountText = `$${amount.toFixed(2)}`;
+
+  return createPortal(
+    <div
+      role="status"
+      aria-live="polite"
+      onClick={(e) => { e.stopPropagation(); setVisible(false); setPos(null); }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onTouchStart={(e) => e.stopPropagation()}
+      className="cod-collect-balloon fixed cursor-pointer select-none"
+      style={{
+        left: `${pos.left}px`,
+        top: `${pos.top}px`,
+        transform: 'translateY(-100%)',
+        width: `${BALLOON_WIDTH}px`,
+        // Above the patient portal message balloons (z 2147482000) and the
+        // update balloon (2147483000) is deliberately above both, so this one
+        // sits just under it and still clears every stop card and dialog.
+        zIndex: 2147482900,
+        background: '#1f2937',
+        color: '#fff',
+        borderRadius: '10px',
+        padding: '10px 12px 11px',
+        boxShadow: '0 6px 20px rgba(0,0,0,0.28)',
+        fontSize: '13px',
+        lineHeight: 1.35,
+        transformOrigin: 'center bottom',
+        animation: 'cod-balloon-expand 0.42s cubic-bezier(0.16, 1, 0.3, 1) both',
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginBottom: 2 }}>
+        <span style={{ color: '#34d399', fontSize: 14 }}>💳</span>
+        <span style={{ fontWeight: 600 }}>Collect {amountText}</span>
+      </div>
+      {patientName ? (
+        <div style={{ color: '#d1d5db', fontSize: '12px', marginBottom: 6 }}>{patientName}</div>
+      ) : <div style={{ height: 4 }} />}
+
+      {profile && profile.rows.length > 0 ? (
+        <div style={{ borderTop: '1px solid rgba(255,255,255,0.14)', paddingTop: 7 }}>
+          <div style={{ color: '#9ca3af', fontSize: '10.5px', letterSpacing: '0.04em', textTransform: 'uppercase', fontWeight: 700, marginBottom: 5 }}>
+            Usually pays
+          </div>
+          {profile.rows.map((row, index) => {
+            const isTop = index === 0;
+            const accent = row.key === 'cash' ? '#34d399' : row.key === 'card' ? '#60a5fa' : '#a78bfa';
+            return (
+              <div key={row.key} style={{ marginBottom: index === profile.rows.length - 1 ? 0 : 6 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '12.5px' }}>
+                  <span style={{ color: accent, fontWeight: isTop ? 700 : 600, minWidth: 40 }}>{row.label}</span>
+                  <span style={{ color: isTop ? '#f3f4f6' : '#9ca3af', fontWeight: isTop ? 700 : 500 }}>
+                    {row.share}%
+                  </span>
+                  <span style={{ color: '#6b7280', fontSize: '11px', marginLeft: 'auto' }}>
+                    {row.count} {row.count === 1 ? 'payment' : 'payments'}
+                  </span>
+                </div>
+                <div style={{ height: 3, borderRadius: 2, background: 'rgba(255,255,255,0.12)', marginTop: 3, overflow: 'hidden' }}>
+                  <div style={{ height: '100%', width: `${Math.max(4, row.share)}%`, background: accent, borderRadius: 2 }} />
+                </div>
+                {isTop && (
+                  <div style={{ color: '#9ca3af', fontSize: '10.5px', marginTop: 3 }}>
+                    {row.hint}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : profileLoaded ? (
+        <div style={{ color: '#9ca3af', fontSize: '11.5px', borderTop: '1px solid rgba(255,255,255,0.14)', paddingTop: 6 }}>
+          No past COD payments recorded for this patient.
+        </div>
+      ) : (
+        <div style={{ color: '#6b7280', fontSize: '11.5px', borderTop: '1px solid rgba(255,255,255,0.14)', paddingTop: 6 }}>
+          Checking how they usually pay…
+        </div>
+      )}
+
+      <div style={{ marginTop: 7, color: '#6b7280', fontSize: '10.5px' }}>
+        {profile && profile.total > 0
+          ? `Based on ${profile.total} past ${profile.total === 1 ? 'payment' : 'payments'}`
+          : 'Tap to dismiss'}
+      </div>
+
+      {/* tail — points down at the Square button */}
+      <div
+        className="absolute"
+        style={{
+          bottom: '-6px',
+          left: `${pos.tailLeft}px`,
+          transform: 'rotate(45deg)',
+          width: '12px',
+          height: '12px',
+          background: '#1f2937',
+          borderRadius: '2px',
+        }}
+      />
+
+      <style>{`
+        @keyframes cod-balloon-expand {
+          0%   { opacity: 0; transform: translateY(calc(-100% + 6px)) scale(0.7); }
+          70%  { opacity: 1; transform: translateY(-100%) scale(1.04); }
+          100% { opacity: 1; transform: translateY(-100%) scale(1); }
+        }
+      `}</style>
+    </div>,
+    document.body,
+  );
+}

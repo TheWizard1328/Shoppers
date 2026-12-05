@@ -8,6 +8,7 @@ import StopCardFooterMenu from "./StopCardFooterMenu";
 import { _cachedSquareAppId as _sharedSquareAppIdCache } from "./StopCard";
 import { toast } from "sonner";
 import { useAppData } from "../utils/AppDataContext";
+import CodCollectBalloon from "./CodCollectBalloon";
 import { launchSquarePOS } from "../utils/squarePOSLauncher";
 import { recordSquarePosLaunch } from "../utils/squareTenderVerify";
 import { remoteLogger } from "../utils/remoteLogger";
@@ -218,6 +219,28 @@ export default function StopCardActionButtons(props) {
     setShowRestartDialog(false);
     await restartCurrentDelivery(false);
   }, [restartCurrentDelivery]);
+
+  // COD COLLECT BALLOON (owner request Dec 4 2026): when the driver ARRIVES at a
+  // COD stop, the Square button pops an info balloon with the amount owing and
+  // how that patient usually pays. Arrival is the same signal the Complete gate
+  // uses: a stamped arrival_time, or live GPS inside the stop's range (<=100m),
+  // so the prompt still fires if the 30s-stationary stamp was missed. It only
+  // ever fires on the active stop, never on a pickup, and stops once the COD is
+  // fully collected. One pop per stop per session (see CodCollectBalloon).
+  const codButtonAnchorRef = useRef(null);
+  // arrival_time persists in IDB across restarts, so a stamp from a previous day
+  // must not pop the balloon on a fresh stop. A stamp inside the last 24h counts
+  // (the driver did arrive today); live proximity always counts.
+  const codArrivalFresh = useMemo(() => {
+    const stampMs = Date.parse(delivery?.arrival_time || '');
+    if (!Number.isFinite(stampMs)) return false;
+    return Date.now() - stampMs < 24 * 60 * 60 * 1000;
+  }, [delivery?.arrival_time]);
+  const codArrivedAtStop = codArrivalFresh || !!driverWithinStopRange;
+  const codBalloonActive = Boolean(
+    isNextDelivery && hasCODRequired && !isCODComplete && codArrivedAtStop && !isPickup
+  );
+  const codAmountOwing = Math.max(0, Number(codTotalRequired || 0) - Number(codTotalCollected || 0));
 
   // Reactive Square location configs — from AppDataContext (avoids stale window cache)
   const appData = useAppData();
@@ -520,7 +543,7 @@ export default function StopCardActionButtons(props) {
          isMobileDevice() &&
         <>
 
-          <div className="relative mr-2 flex-shrink-0">
+          <div ref={codButtonAnchorRef} className="relative mr-2 flex-shrink-0">
             <button
               type="button"
               disabled={!hasValidSquareLocation}
@@ -550,6 +573,14 @@ export default function StopCardActionButtons(props) {
               </span>
             ) : null}
           </div>
+          <CodCollectBalloon
+            active={codBalloonActive}
+            anchorRef={codButtonAnchorRef}
+            deliveryId={delivery?.id}
+            deliveryDate={delivery?.delivery_date}
+            patientId={delivery?.patient_id}
+            amountOwing={codAmountOwing}
+            patientName={patient?.full_name || delivery?.patient_name || ''} />
         </>
         }
         {/* Start is shown for non-next stops. On the next-delivery card, Start replaces
