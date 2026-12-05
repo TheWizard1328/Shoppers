@@ -867,9 +867,22 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
         transferRows = dedupeBySquareId(transferRows);
         writeLedgerCache({ trued_up_at: tuIso, transfers_since: tuIso, transfers: transferRows }, userId);
       }
+      // A top-up the page already applied into card_start must NEVER be credited
+      // here as a card arrival (owner suspicion Dec 5 2026, confirmed in the live
+      // config: after the 8:12 AM true-up, BD 79.93, CW 80.68 and LD 79.93 were
+      // applied to card_start and recorded in applied_topups, and this pass then
+      // credited the same payout rows again into deliveryCredits, so each of those
+      // cards carried one whole extra top-up).
+      const appliedTopupIds = new Set();
+      for (const a of (cfgArg?.applied_topups || [])) {
+        if (a?.payment_id) appliedTopupIds.add(String(a.payment_id));
+        if (a?.square_id) appliedTopupIds.add(String(a.square_id));
+      }
       for (const r of transferRows) {
         const locId = String(r?.location_id || '');
         if (!locId) continue;
+        const _topupIds = [r?.square_id, r?.source_payment_id, r?.payment_id].filter(Boolean).map(String);
+        if (_topupIds.some((k) => appliedTopupIds.has(k))) continue;
         const settledC = Math.round(Number(r?.settled_cents ?? r?.amount_cents ?? 0));
         if (!(settledC > 0)) continue;
         const feeC = Math.round(Number(r?.fee_cents || 0));
