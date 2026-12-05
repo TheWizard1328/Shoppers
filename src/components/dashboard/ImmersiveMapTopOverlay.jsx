@@ -169,6 +169,15 @@ export default function ImmersiveMapTopOverlay({ delivery, store, patient, isPic
           </div>
 
           <div className="flex items-center justify-end gap-1.5">
+            {/* Mirror of the special-symbols pill so the address stays centred. It
+                sits INSIDE the distance badge, never outside it (owner correction
+                Dec 4 2026), so the distance badge stays flush with the panel's right
+                edge and lines up with the ETA badge above it while the extra space
+                is absorbed between the address and the badge. It renders even at
+                0px because the left cell always keeps an empty pill wrapper as a
+                flex child: that gap is always present, so this side must carry the
+                same gap or the row tilts 3px. */}
+            <div aria-hidden="true" className="shrink-0" style={{ width: `${specialsWidth}px` }} />
             <Badge
               variant="secondary"
               className={`${infoBadgeClass} text-[12px]`}
@@ -176,11 +185,6 @@ export default function ImmersiveMapTopOverlay({ delivery, store, patient, isPic
             >
               {formatDistance(remainingDistanceKm)}
             </Badge>
-            {/* Mirror of the special-symbols pill so the address stays centred. It
-                renders even at 0px: the left cell keeps an empty pill wrapper as a
-                flex child, so its gap is always present and the right cell must
-                carry the same gap to stay symmetric. */}
-            <div aria-hidden="true" className="shrink-0" style={{ width: `${specialsWidth}px` }} />
           </div>
         </div>
       </div>
