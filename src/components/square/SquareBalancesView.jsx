@@ -2222,6 +2222,24 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           ledgerRaw.push(...list);
           if (list.length < 500) break;
         }
+        // WHOLE-PAYMENT ROWS (owner report Dec 5 2026, LD $127.73 sale). When
+        // Square books several COD items as ONE sale, squareLedgerSync stores a
+        // single row with sale_class 'other_sale', no delivery_id and every item
+        // named in cod_item_name. The read above filters sale_class
+        // 'cod_collection', so that row was invisible to this page and the money
+        // could only appear as separate per-delivery rows with estimated fees.
+        // Robert's own Square receipt for it: $127.73 sale, fee $1.03, deposit
+        // $126.70. Read those rows separately; the set is tiny (unlinked
+        // collected rows in the last two days).
+        for (let page = 0; page < 5; page++) {
+          const orphanRows = await base44.entities.SquareLedgerEntry.filter(
+            { entry_kind: 'collected', delivery_id: null, occurred_at: { $gte: since2d } },
+            'occurred_at', 200, page * 200
+          ).catch(() => null);
+          if (!orphanRows) break;
+          ledgerRaw.push(...orphanRows);
+          if (orphanRows.length < 200) break;
+        }
         if (ledgerReadFailed) {/* rows stay separate this pass; next pass retries */}
         const entryByDelivery = new Map(); // delivery_id -> first matching entry
         const entriesBySquare = new Map(); // TRANSACTION key -> [entries]
@@ -2359,6 +2377,70 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
               loan: Math.round(grossC * Number(loanRateByLoc.get(locId) || 0)) / 100 }
           };
           byLoc.get(locId)?.push(mergedRow);
+        }
+        // WHOLE-PAYMENT CARD (owner report Dec 5 2026): render the single-row
+        // payment above as ONE collected card on its own location, carrying
+        // Square's exact fee / folder / loan / settle cents and listing every
+        // COD item it covered. Additive by design: it never hides another row,
+        // because if Square charged the same item in two payments that double
+        // charge is real and must stay visible until it is refunded.
+        const nameOfItem = (raw) => String(raw || '').replace(/^\s*\d+\/\d+\s*(\([^)]*\))?\s*-\s*/, '').trim();
+        const rowsByLocName = new Map();
+        for (const [locId, rows] of byLoc.entries()) {
+          for (const r of rows || []) {
+            const nm = String(r?.patientName || '').trim().toLowerCase();
+            if (!nm) continue;
+            const k = `${locId}|${nm}`;
+            if (!rowsByLocName.has(k)) rowsByLocName.set(k, []);
+            rowsByLocName.get(k).push(r);
+          }
+        }
+        for (const e of ledgerRaw) {
+          if (!e?.id || e?.delivery_id) continue;
+          const namesRaw = String(e?.cod_item_name || '').split(',').map((s) => s.trim()).filter(Boolean);
+          if (namesRaw.length < 2) continue;
+          const locId = String(e?.location_id || '');
+          if (!locId || !byLoc.has(locId)) continue;
+          const amountC = Math.round(Number(e?.amount_cents || 0));
+          if (!(amountC > 0)) continue;
+          const items = namesRaw.map((raw) => {
+            const label = nameOfItem(raw);
+            const match = (rowsByLocName.get(`${locId}|${label.toLowerCase()}`) || []).find((r) => r && !r.combinedCount);
+            return {
+              storeAbbrev: match?.storeAbbrev || null,
+              storeColor: match?.storeColor || null,
+              patientName: label,
+              amount: match ? match.amount : null,
+              sub: match?.sub || null
+            };
+          });
+          const first = (rowsByLocName.get(`${locId}|${nameOfItem(namesRaw[0]).toLowerCase()}`) || [])[0] || null;
+          let wall = null;
+          try { wall = edmontonWallString(parseAnyTimestamp(e.occurred_at)); } catch (_) {/* no wall clock */}
+          const feeC = Math.round(Number(e.fee_cents) || 0);
+          const folderC = Math.round(Number(e.folder_cents) || 0);
+          const loanC = Math.round(Number(e.loan_cents) || 0);
+          const settledC = Math.round(Number(e.settled_cents) || 0);
+          byLoc.get(locId).push({
+            key: `tx-${e.id}`,
+            date: wall ? String(wall).slice(0, 10) : null,
+            delivery_id: null,
+            combinedCount: items.length,
+            combinedItems: items,
+            driver_id: first?.driver_id || null,
+            driverName: first?.driverName || null,
+            patientName: items.map((i) => i.patientName).filter(Boolean).join(' + ') || 'COD',
+            storeAbbrev: first?.storeAbbrev || null,
+            storeColor: first?.storeColor || null,
+            amount: amountC / 100,
+            sub: wall ? String(wall).slice(11, 16) : '',
+            collected: true,
+            hasCardSpend: true,
+            manualCardSpend: false,
+            collectedLabel: 'Debit',
+            netAmount: settledC > 0 ? settledC / 100 : Math.max(0, amountC - feeC - folderC - loanC) / 100,
+            feeParts: { fee: feeC / 100, folder: folderC / 100, loan: loanC / 100 }
+          });
         }
       } catch (e) {
         console.warn('[SquareBalances] combined-transaction grouping skipped:', e?.message || e);
