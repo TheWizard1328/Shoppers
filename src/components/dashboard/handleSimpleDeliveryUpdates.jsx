@@ -1,6 +1,7 @@
 import { updateDeliveryLocal } from "@/components/utils/offlineMutations";
 import { invalidate } from "@/components/utils/dataManager";
 import { smartRefreshManager } from "@/components/utils/smartRefreshManager";
+import { normalizeCodType, codTypeLabel } from '@/components/utils/codPaymentTypes';
 
 export async function handleNotesUpdate(deliveryId, notes, { refreshData }) {
   try {
@@ -28,6 +29,32 @@ export async function handleCODUpdate(deliveryId, codPayments, {
     const updateData = Array.isArray(codPayments)
       ? { cod_payments: codPayments }
       : (codPayments && typeof codPayments === 'object' ? codPayments : { cod_payments: codPayments });
+    // OWNER REPORT (Dec 5 2026, Shirley Solderer): changing the type in this
+    // editor wrote ONLY cod_payments. It left cod_card_spend_at and
+    // cod_confirmed_collected standing and wrote no correction note, so the
+    // Square ledger sync read the delivery as card money and put Debit straight
+    // back. Every type change now carries the same stamps and the same note as
+    // the Balances picker, which is what the sync's owner-correction lock reads.
+    const nextRows = Array.isArray(updateData.cod_payments) ? updateData.cod_payments : null;
+    if (nextRows && nextRows.length > 0) {
+      const rawType = String(nextRows[0]?.type || '');
+      const norm = normalizeCodType(rawType) || rawType.trim().toLowerCase();
+      const isCard = norm === 'debit' || norm === 'credit';
+      if (isCard) {
+        updateData.cod_card_spend_at = new Date().toISOString();
+      } else {
+        updateData.cod_card_spend_at = '';
+        updateData.cod_confirmed_collected = false;
+        updateData.cod_confirmed_collected_at = '';
+      }
+      const marker = isCard
+        ? `Paid Via Drivers ${codTypeLabel(rawType) || rawType} card.`
+        : norm === 'cheque' ? 'Collected by cheque.'
+        : norm === 'e-transfer' ? 'Collected by e-transfer.'
+        : 'Collected in cash.';
+      const notes = String(delivery.delivery_notes || '');
+      if (!notes.includes(marker)) updateData.delivery_notes = notes ? `${notes} ${marker}` : marker;
+    }
     await updateDeliveryLocal(deliveryId, updateData, { skipSmartRefresh: true });
     if (updateDeliveriesLocally) {
       updateDeliveriesLocally([{ ...delivery, ...updateData }], false);
