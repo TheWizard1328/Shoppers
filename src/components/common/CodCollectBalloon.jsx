@@ -24,7 +24,7 @@ const GAP = 10;
  * not come back for the same stop (session-scoped, keyed on the delivery and its
  * date), so a driver parked at a stop is not nagged.
  *
- * Rendering uses createPortal to document.body above the stop cards' stacking
+ * Added in w69. Rendering uses createPortal to document.body above the stop cards' stacking
  * context (cards are 10070/10090 inside a z-[700] wrapper), the same way the
  * update balloon does, so no card can cover it.
  */
