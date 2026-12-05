@@ -169,6 +169,12 @@ export const edmontonHHmm = (timestamp) => {
 };
 
 // Edmonton wall date "YYYY-MM-DD" for an instant (defaults to now).
+// OWNER RULE (Dec 4 2026): this is the ONLY correct way to derive a day key in
+// this app. Every date and time uses the store/driver/dispatcher city's local day;
+// only messaging stores UTC, and it renders in each reader's own timezone.
+// Never `new Date().toISOString().slice(0,10)` (that is the UTC day, which reads as
+// tomorrow from 5 PM Edmonton onward) and never the "-6 hours then toISOString"
+// trick (that is MDT-only and flips an hour early on MST, when the offset is 7).
 export const edmontonTodayKey = (date = new Date()) => DAY_FMT.format(date);
 
 // UTC instant -> naive Edmonton wall string "YYYY-MM-DDTHH:mm:ss" (storage convention
