@@ -6,6 +6,7 @@ import { isCurrentDevicePrimary } from '@/components/utils/deviceManager';
 import { isAppOwner } from '@/components/utils/userRoles';
 import PatientStoreMapDialog from './PatientStoreMapDialog';
 import { useDevice } from '@/components/utils/DeviceContext';
+import { edmontonTodayKey } from '@/components/utils/albertaTime';
 
 // OWNER SPEC (Nov 12 2026): on an ACTIVE or FINISHED stop the App Owner's map
 // badge opens the Stop Details "Polyline & Deviation Points" tool instead of the
@@ -96,7 +97,7 @@ export default function GpsPinBadge({
     }
     const relevant = rows.filter((d) => POLYLINE_MAP_STATUSES.includes(String(d?.status || '').toLowerCase()));
     if (relevant.length === 0) return null;
-    const today = new Date().toLocaleDateString('en-CA');
+    const today = edmontonTodayKey();
     const todays = relevant.filter((d) => String(d?.delivery_date || '').slice(0, 10) === today);
     const pool = todays.length ? todays : relevant;
     return pool.slice().sort((a, b) =>

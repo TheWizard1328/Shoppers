@@ -29,6 +29,7 @@ const STORAGE_KEY = 'rxdeliver_guide_seen';
 const CONVERSATION_KEY = 'rxdeliver_guide_conversation';
 const DAILY_GREETING_KEY = 'rxdeliver_guide_daily_greeting_v4';
 import { isFirstRunSetupComplete, FIRST_RUN_EVENT } from '@/components/utils/firstRunGate';
+import { edmontonTodayKey } from '@/components/utils/albertaTime';
 
 
 const MOTIVATIONAL_QUOTES = [
@@ -346,7 +347,7 @@ export default function GuideAssistant() {
   const [hasShownDailyGreeting, setHasShownDailyGreeting] = useState(() => {
     try {
       const stored = localStorage.getItem(DAILY_GREETING_KEY);
-      const today = new Date().toLocaleDateString('en-CA');
+      const today = edmontonTodayKey();
       return stored === today;
     } catch { return false; }
   });
@@ -447,7 +448,7 @@ export default function GuideAssistant() {
 
   const markDailyGreetingShown = useCallback(() => {
     try {
-      const today = new Date().toLocaleDateString('en-CA');
+      const today = edmontonTodayKey();
       localStorage.setItem(DAILY_GREETING_KEY, today);
       setHasShownDailyGreeting(true);
     } catch { /* ignore */ }

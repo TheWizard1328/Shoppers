@@ -14,6 +14,7 @@ import { EDITOR_HOST_DEVICE_NAME } from '@/components/utils/deviceManager';
 // them locally as well.
 import { BALANCE_BAND, BALANCE_LEVELS, getBalanceLevel, safeBalanceLevel } from './balanceLevels';
 import { sumManualTransfersByLoc } from '@/components/utils/cardTransfers';
+import { edmontonTodayKey } from '@/components/utils/albertaTime';
 
 /**
  * useSquareBalancesSummary — lightweight per-card balance estimates for the
@@ -134,7 +135,7 @@ async function loadServerDeliveryOverlay() {
   if (serverOverlay.rows && Date.now() - serverOverlay.at < IDB_DELIVERIES_TTL) return serverOverlay.rows;
   if (serverOverlay.inflight) return serverOverlay.inflight;
   serverOverlay.inflight = (async () => {
-    const since = new Date(Date.now() - SERVER_OVERLAY_DAYS * 86400000).toISOString().slice(0, 10);
+    const since = edmontonTodayKey(new Date(Date.now() - SERVER_OVERLAY_DAYS * 86400000));
     // ── DELTA PASS: only rows changed since the stamp ────────────────────
     const stamp = await readOverlayStamp();
     let stampOk = false;
@@ -504,7 +505,9 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
   const loanRateByLoc = new Map();
   (cfg?.locations || []).forEach((l) => { if (l?.location_id) loanRateByLoc.set(l.location_id, Number(l.loan_rate || 0)); });
   const tu = cfg?.trued_up_at ? new Date(cfg.trued_up_at) : null;
-  const cutoffDate = (tu ? new Date(tu.getTime() - 6 * 3600000) : new Date(Date.now() - 6 * 3600000)).toISOString().slice(0, 10);
+  // OWNER RULE (Dec 4 2026): the city's local day, not the UTC day. The old
+  // '-6h then toISOString' trick is only right on MDT and flips an hour early on MST.
+  const cutoffDate = tu ? edmontonTodayKey(tu) : edmontonTodayKey();
   // OWNER SPEC (Oct 8 2026): the true-up value is the REAL card balance at the
   // true-up instant — every collection already made (and every card-spend /
   // not-tapped classification already on record) is baked into that number and
@@ -769,7 +772,7 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
   // IDB prunes deliveries older than 60 days — sweep the API tail once when
   // the true-up window extends beyond that horizon (same pattern as
   // computeCodOutstandingDetailed).
-  const idbHorizon = new Date(Date.now() - 59 * 86400000).toISOString().slice(0, 10);
+  const idbHorizon = edmontonTodayKey(new Date(Date.now() - 59 * 86400000));
   if (cutoffDate < idbHorizon) {
     for (let page = 0; page < 4; page++) {
       const list = await base44.entities.Delivery.list('-created_date', 2000, page * 2000).catch(() => []);
@@ -1113,7 +1116,7 @@ export async function markFailedCodRefunded(deliveryId, byId = null) {
 
 function windowSinceFor(cfg) {
   const tu = cfg?.trued_up_at ? new Date(cfg.trued_up_at) : null;
-  const cutoffD = (tu ? new Date(tu.getTime() - 6 * 3600000) : new Date(Date.now() - 6 * 3600000)).toISOString().slice(0, 10);
+  const cutoffD = tu ? edmontonTodayKey(tu) : edmontonTodayKey();
   return new Date(new Date(`${cutoffD}T00:00:00Z`).getTime() - 3 * 86400000).toISOString();
 }
 
@@ -1502,7 +1505,7 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
   // charged for since the last True-Up. Otherwise a 3-day-old past-due stop
   // silently drops its deduction and the estimate inflates by that amount.
   // Cutoff mirrors computePendingCodDeduction (true-up − 6h, compared by date).
-  const tuCutoffDate = tu != null ? new Date(tu.getTime() - 6 * 3600000).toISOString().slice(0, 10) : null;
+  const tuCutoffDate = tu != null ? edmontonTodayKey(tu) : null;
   const inBalanceScope = (d) => {
     if (isCounted(d)) return true;
     const dd = String(d?.delivery_date || '').slice(0, 10);
@@ -1532,7 +1535,7 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
   // recognised (Robert's Dec 3 rows were collected at 8:15 PM, minutes before
   // that evening's true-up), so the collection scan reaches back to the oldest
   // COD delivery the page can still list or deduct, capped at 60 days.
-  const collectedSinceFloor = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
+  const collectedSinceFloor = edmontonTodayKey(new Date(Date.now() - 60 * 86400000));
   const earliestCodDate = (allDeliveries || []).reduce((min, d) => {
     if (Number(d?.cod_total_amount_required || 0) <= 0) return min;
     const dd = String(d?.delivery_date || '').slice(0, 10);
@@ -2161,7 +2164,7 @@ export function computePendingCodDeduction(outstandingItems, marksMap, excludeId
   // Delivery-date cutoff the true-up compute used (mirrors isCounted in
   // computeCodOutstandingDetailed) — decides whether a delivery was IN the
   // true-up snapshot's compute scope.
-  const tuCutoffDate = tu != null ? new Date(tu - 6 * 3600000).toISOString().slice(0, 10) : null;
+  const tuCutoffDate = tu != null ? edmontonTodayKey(new Date(tu)) : null;
   for (const it of outstandingItems || []) {
     // 'failed' included (owner spec Oct 8 2026): a failed delivery keeps its
     // COD off the card (card spend already registered) until refunded.

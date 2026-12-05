@@ -1,4 +1,5 @@
 import { base44 } from '@/api/base44Client';
+import { edmontonTodayKey } from './albertaTime';
 
 /**
  * COD payment-habit profile (owner request Dec 4 2026).
@@ -187,9 +188,11 @@ const MAX_AGE_DAYS = 400;
 const profileCache = new Map(); // patientId -> { at, profile }
 
 const daysAgoIso = (days) => {
+  // OWNER RULE (Dec 4 2026): every date the app derives uses the city's local day,
+  // never the UTC day. Taking toISOString() here read as tomorrow after 5 PM MST.
   const d = new Date();
   d.setDate(d.getDate() - days);
-  return d.toISOString().slice(0, 10);
+  return edmontonTodayKey(d);
 };
 
 /**

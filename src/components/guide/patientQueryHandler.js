@@ -204,7 +204,7 @@ export function getLastDeliveryInfo(patientId, deliveries) {
   if (patientDeliveries.length === 0) return null;
   const last = patientDeliveries[0];
   const dateStr = last.actual_delivery_time
-    ? new Date(last.actual_delivery_time).toLocaleDateString('en-CA')
+    ? new Date(last.actual_delivery_time).toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' })
     : last.delivery_date || null;
   let codAmount = null;
   let codType = null;

@@ -19,6 +19,7 @@ import {
 import resolveNextStopDisplayName from "./nextStopDisplayName";
 import { connectionMonitor } from '../utils/connectionMonitor';
 import { hasPendingDriverStatusMutation } from '../utils/pendingAppUserMutations';
+import { edmontonTodayKey } from '@/components/utils/albertaTime';
 
 // Lazy load broadcastMutation to avoid circular dependency issues
 const broadcastMutation = async (entity, action, id, data) => {
@@ -1043,7 +1044,7 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
         const driverId = detail.driverId;
         if (!driverId || driverId !== effectiveUser?.id) return;
         // Fetch remaining stops for today
-        const today = new Date().toLocaleDateString('en-CA');
+        const today = edmontonTodayKey();
         const routeDate = detail.deliveryDate || today;
         const deliveries = await base44.entities.Delivery.filter({
           driver_id: effectiveUser.id,
