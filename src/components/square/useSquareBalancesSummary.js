@@ -4,6 +4,11 @@ import { getAppSettingRows, getFreshAppSettingRows } from '@/components/utils/ap
 import { base44 } from '@/api/base44Client';
 import { isCashLikeType } from '@/components/utils/codPaymentTypes';
 import { edmontonBusinessDayKey, edmontonWallString } from '@/components/utils/albertaTime';
+// w110: isSquareCardCollected() calls codIsCollectedOnCard but the import was
+// missing, so every balances reload threw "codIsCollectedOnCard is not defined",
+// retried four times and left the page on a stale snapshot (missing Collected
+// rows and stale rows that never cleared). Import it explicitly.
+import { codIsCollectedOnCard } from '@/components/square/codTenderAuthority';
 import { saveSummarySnapshot, getSummarySnapshot, deserializeSummary, saveLedgerWindows, getLedgerWindows } from '@/components/square/squareBalancesOfflineManager';
 import { buildSummaryPayload, publishSharedSnapshot, fetchLatestSharedSnapshot, subscribeSharedSnapshot } from '@/components/square/squareBalancesSharedSnapshot';
 import { offlineDB } from '@/components/utils/offlineDatabase';

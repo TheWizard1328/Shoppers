@@ -199,7 +199,7 @@ const getDateRanges = (rangeType, year = businessNow().getFullYear()) => {
   return { start, end, prevStart, prevEnd };
 };
 
-export default function DeliveryMetrics() {
+function DeliveryMetricsInner() {
   const [dateRange, setDateRange] = useState('week');
   const [selectedYear, setSelectedYear] = useState(businessNow().getFullYear());
   const [startDate, setStartDate] = useState(startOfWeek(businessNow(), { weekStartsOn: 1 }));
@@ -1913,4 +1913,37 @@ export default function DeliveryMetrics() {
       </div>
     </div>);
 
+}
+// OWNER REPORT (Dec 5 2026): "assess and fix the route metrics page it will not
+// load." A render crash used to blank the whole page with no clue why, so the
+// page is now wrapped: any crash prints its real message on screen with a reload
+// button instead of an empty screen, and it is logged for the hourly digest.
+class MetricsErrorBoundary extends React.Component {
+  constructor(props) {super(props);this.state = { err: null };}
+  static getDerivedStateFromError(err) {return { err };}
+  componentDidCatch(err, info) {console.error('DeliveryMetrics crash:', err, info);}
+  render() {
+    if (this.state.err) {
+      return (
+        <div className="p-4 sm:p-6">
+          <div className="rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-800">
+            <p className="font-semibold">Route Metrics could not load</p>
+            <p className="mt-1 break-words">{String(this.state.err?.message || this.state.err)}</p>
+            <button
+              onClick={() => window.location.reload()}
+              className="mt-3 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-700">
+              Reload the page
+            </button>
+          </div>
+        </div>);
+    }
+    return this.props.children;
+  }
+}
+
+export default function DeliveryMetrics(props) {
+  return (
+    <MetricsErrorBoundary>
+      <DeliveryMetricsInner {...props} />
+    </MetricsErrorBoundary>);
 }

@@ -250,9 +250,19 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
                 <div className="shrink-0 flex flex-col items-end gap-1">
                   <div className="text-[13px] font-bold tabular-nums text-slate-900 dark:text-slate-50">{fmtMoney(r.amount)}</div>
                   {r.matched ?
-              <span className="rounded-full bg-emerald-100 dark:bg-emerald-900/30 border border-emerald-300 dark:border-emerald-700 px-2 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 w-[96px] text-center">
-                      Matched
-                    </span> :
+              <div className="flex items-center gap-1">
+                      <span className="rounded-full bg-emerald-100 dark:bg-emerald-900/30 border border-emerald-300 dark:border-emerald-700 px-2 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 w-[76px] text-center">
+                        Matched
+                      </span>
+                      {onDismissSwipe && r.manualId ?
+                <span
+                  onClick={(e) => {e.stopPropagation();onDismissSwipe(r.manualId);}}
+                  title="Remove this swipe"
+                  className="cursor-pointer flex items-center justify-center w-[18px] h-[22px] rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-[11px] leading-none text-slate-500 dark:text-slate-400">
+                          ✕
+                        </span> :
+                null}
+                    </div> :
               r.manualId && onDismissSwipe ?
               <span
                 onClick={(e) => {e.stopPropagation();onDismissSwipe(r.manualId);}}
@@ -2481,6 +2491,11 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             hasCardSpend: true,
             manualCardSpend: group.some((r) => r.manualCardSpend),
             collectedLabel: label,
+            // A grouped/combined payment card sorts by its latest item's moment.
+            sortMs: (() => {
+              const ms = group.map((r) => Number(r.sortMs)).filter((x) => Number.isFinite(x) && x > 0);
+              return ms.length ? Math.max(...ms) : null;
+            })(),
             netAmount: hasLedgerCents && settledC > 0 ?
             settledC / 100 :
             group.reduce((s, r) => s + (Number(r.netAmount) || 0), 0),
@@ -5160,7 +5175,11 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                           const meta = badgeById.get(String(r.cleared_delivery_id || '')) || {};
                           return {
                             key: `mm-${r.id}`,
-                            manualId: null,
+                            // OWNER (Dec 5 2026): "still unable to manually delete the
+                            // Pending Swipes items" - a MATCHED row is listed in that
+                            // strip too, and it had no Dismiss at all. It carries its
+                            // record id so the owner can clear it like any other.
+                            manualId: r.id,
                             matched: true,
                             amount: Number(r.amount_cents || 0) / 100,
                             storeName: r.store_name || meta.storeAbbrev || 'Logged swipe',
