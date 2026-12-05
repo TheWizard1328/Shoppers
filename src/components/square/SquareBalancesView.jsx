@@ -4943,7 +4943,16 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                   const _money = (v) => `$${Number(v || 0).toFixed(2)}`;
                   const dayActivityRows = [
                   ...(topups || []).
-                  filter((tp) => String(tp?.card_location_id || '') === String(loc.location_id) && _edmDay(tp?.occurred_at) >= _dayKey).
+                  // OWNER CORRECTION (Dec 5 2026): "we do not need the card load
+                  // cards because those are the same as the collected COD's. they
+                  // are actually duplicates." A card_sale sweep is Square moving a
+                  // sale's own net onto the card - that money is ALREADY listed as
+                  // the collected COD card above it, so listing the sweep again
+                  // shows one settlement twice. Only a real card TOP UP (money
+                  // loaded onto the card from outside, sale_class top_up) belongs
+                  // here. The sweep is still what credits the balance; it just is
+                  // not a second row.
+                  filter((tp) => String(tp?.card_location_id || '') === String(loc.location_id) && _edmDay(tp?.occurred_at) >= _dayKey && String(tp?.sale_class || '') === 'top_up').
                   map((tp) => {
                     const gross = Number(tp?.amount || 0);
                     const feeD = tp?.fee_cents != null ? Number(tp.fee_cents) / 100 : null;
@@ -4961,7 +4970,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                       // row 1 the full amount that landed, row 2 what settled to the
                       // card, row 3 the same fee / loan / folder items a payment card
                       // shows, so a top up reads exactly like a collected sale.
-                      patientName: tp?.sale_class === 'top_up' ? 'Card Top Up' : 'Card Load',
+                      patientName: 'Card Top Up',
                       sub: settle != null ? `Settle ${_money(settle)}` : null,
                       feesLine: feesLine || null,
                       // Row 3 uses the COD fee layout (S / F / L), so carry the
