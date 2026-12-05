@@ -907,7 +907,8 @@ function DeliveryMetricsInner() {
     routeGroups.forEach((routeDeliveries, key) =>
       accumulateRouteMetrics(routeDeliveries, acc, breakWindowsByDriverDay.get(key) || null));
     const { totalDistance, totalTimeBetweenStops, stopCount, onTimeDeliveries,
-      totalDeliveriesWithTimeWindow, totalTimeAtStops, stopsWithTimeAtStop } = acc;
+      totalDeliveriesWithTimeWindow, totalTimeAtStops, stopsWithTimeAtStop,
+      timeBetweenSamples } = acc;
 
     console.log('📊 Route metrics - Distance:', totalDistance.toFixed(2), 'Time (min):', totalTimeBetweenStops.toFixed(0), 'Stops:', stopCount);
 
@@ -933,7 +934,8 @@ function DeliveryMetricsInner() {
     const { totalDistance: prevTotalDistance, totalTimeBetweenStops: prevTotalTimeBetweenStops,
       stopCount: prevStopCount, onTimeDeliveries: prevOnTimeDeliveries,
       totalDeliveriesWithTimeWindow: prevTotalDeliveriesWithTimeWindow,
-      totalTimeAtStops: prevTotalTimeAtStops, stopsWithTimeAtStop: prevStopsWithTimeAtStop } = prevAcc;
+      totalTimeAtStops: prevTotalTimeAtStops, stopsWithTimeAtStop: prevStopsWithTimeAtStop,
+      timeBetweenSamples: prevTimeBetweenSamples } = prevAcc;
 
     const avgDistance = stopCount > 0 ? (totalDistance / stopCount).toFixed(2) : 0;
     const avgTimeBetweenStops = timeBetweenSamples > 0 ? Math.round(totalTimeBetweenStops / timeBetweenSamples) : 0;

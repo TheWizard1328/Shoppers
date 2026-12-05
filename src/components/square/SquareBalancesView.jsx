@@ -150,10 +150,9 @@ function buildPatientResolver(patientsRaw) {
 // Pickup). pendingPickup rows previously used the sky "Card Spend" pill as a
 // status; that wording now belongs to the transaction-evidence pill, so
 // their status pill reads "Awaiting Pickup".
-// COMBINED-SWIPE SUPPORT (owner rule Oct 9 2026): proportional largest-
-// remainder split of one swipe's fee/loan/folder cents across the combined
-// items so the parts sum EXACTLY to the whole (same pattern as the ledger
-// ring split in squareLedgerSync).
+// COMBINED-SWIPE SUPPORT (owner rule Oct 9 2026): proportional largest-remainder split of one swipe's fee/loan/folder cents across the combined items so the parts sum EXACTLY to the whole (same pattern as the ledger ring split in squareLedgerSync).
+// OWNER REQUEST (Dec 5 2026): count the items a Square sale covered from the joined ledger label ('12/03(CW)-Name, 12/03(LD)-Name, …') so a multi-item card row can read '[Store] - X2 Items'. Module scope: used by CardCodList and SquareBalancesView.
+const ledgerItemCount = (label) => { const s = String(label || '').trim(); if (!s) return 0; const stamped = s.match(/\d{2}\/\d{2}\([^)]*\)-/g); if (stamped && stamped.length) return stamped.length; return s.split(/,\s*/).filter(Boolean).length; };
 function splitSwipeCents(total, weights) {
   const w = weights.map((x) => Math.max(0, Number(x) || 0));
   const sum = w.reduce((a, b) => a + b, 0);
@@ -184,19 +183,6 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
     if (raw) return raw.slice(0, 10);
     const sub = String(r?.sub || '');
     return /^\d{4}-\d{2}-\d{2}/.test(sub) ? sub.slice(0, 10) : '';
-  };
-  // OWNER REQUEST (Dec 5 2026): "on the Card Transfers (Since True-Up) instead of
-  // Callingwood Shoppers for the item names for card sales show '[Store Name] -
-  // X2 Items'." A Square sale that covered several COD items has no single
-  // patient, so its row fell back to the CARD name and told him nothing about
-  // what the money was. Count the items from the joined ledger label
-  // ('12/03(CW)-Beverly Peitzsche, 12/03(LD)-Catherine Hudson, …').
-  const ledgerItemCount = (label) => {
-    const s = String(label || '').trim();
-    if (!s) return 0;
-    const stamped = s.match(/\d{2}\/\d{2}\([^)]*\)-/g);
-    if (stamped && stamped.length) return stamped.length;
-    return s.split(/,\s*/).filter(Boolean).length;
   };
   const pastDayLabel = (r) => {
     // OWNER (Dec 5 2026): "the processing date for the items in the image should
