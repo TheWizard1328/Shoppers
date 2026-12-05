@@ -178,7 +178,7 @@ export const resolveSamePersonPatientIds = async ({ patientId, patientName = '',
   return [...ids];
 };
 
-// ── Cached loader ───────────────────────────────────────────────────────────
+// ── Cached loader (one entry per stop's own patient id) ─────────────────────
 // A handful of small filtered reads per arrival, kept for the session. The
 // balloon only fires when a driver actually arrives at a COD stop, so this is
 // never a per-card or per-render query.
