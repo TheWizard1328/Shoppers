@@ -572,6 +572,9 @@ export default function Layout({ children, currentPageName }) {
   // "your app was just updated automatically" message instead of the
   // "update available" prompt.
   const [autoUpdatedNotice, setAutoUpdatedNotice] = useState(false);
+  // When the update really landed (the stamp the auto-update writes), formatted in
+  // Edmonton time for the top right of the Update installed balloon.
+  const [autoUpdatedAtLabel, setAutoUpdatedAtLabel] = useState(null);
 
   useEffect(() => {
     // Boot side: if a recent background auto-reload happened, surface the
@@ -580,6 +583,9 @@ export default function Layout({ children, currentPageName }) {
       const ts = Number(localStorage.getItem('rxdeliver_auto_updated_at')) || 0;
       if (ts && Date.now() - ts < 15 * 60 * 1000) {
         localStorage.removeItem('rxdeliver_auto_updated_at');
+        try {
+          setAutoUpdatedAtLabel(new Date(ts).toLocaleTimeString('en-CA', { timeZone: 'America/Edmonton', hour: 'numeric', minute: '2-digit' }));
+        } catch { /* label is cosmetic */ }
         if (document.hidden) {
           const onVis = () => {
             if (!document.hidden) {
@@ -2099,6 +2105,7 @@ export default function Layout({ children, currentPageName }) {
                   latestBuildNumber={latestBuild?.buildNumber ?? null}
                   hasWebUpdate={hasWebUpdate}
                   autoUpdatedNotice={autoUpdatedNotice}
+                  autoUpdatedAtLabel={autoUpdatedAtLabel}
                   onAutoUpdatedDismiss={() => setAutoUpdatedNotice(false)}
                   currentUser={effectiveCurrentUser}
                   setCurrentUser={setCurrentUser}
@@ -2176,6 +2183,7 @@ export default function Layout({ children, currentPageName }) {
                 isOverlayOpen={sidebarOpen || showMessaging || showInviteQRModal || showCitySelectionPopup || isFormOverlayOpen}
                 hasWebUpdate={hasWebUpdate}
                 autoUpdatedNotice={autoUpdatedNotice}
+                  autoUpdatedAtLabel={autoUpdatedAtLabel}
                 onAutoUpdatedDismiss={() => setAutoUpdatedNotice(false)} />
               }
 

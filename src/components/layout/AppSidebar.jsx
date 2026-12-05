@@ -86,6 +86,7 @@ export default function AppSidebar({
   latestBuildNumber,
   hasWebUpdate,
   autoUpdatedNotice,
+  autoUpdatedAtLabel = null,
   onAutoUpdatedDismiss
 }) {
   const { isMobile, isTabletPortrait, isWideScreenMobile, deviceType } = useDevice();
@@ -407,6 +408,7 @@ export default function AppSidebar({
               persistent
               accent="#10b981"
               icon={hasWebUpdate ? "⬆️" : "✅"}
+        timeLabel={!hasWebUpdate ? autoUpdatedAtLabel : null}
               title={hasWebUpdate ? "Update available" : "Update installed"}
               message={hasWebUpdate ?
               "A new version of RxDeliver is ready. Click here to refresh, or press F5." :

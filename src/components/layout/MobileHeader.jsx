@@ -37,6 +37,7 @@ export default function MobileHeader({
   users,
   hasWebUpdate,
   autoUpdatedNotice,
+  autoUpdatedAtLabel = null,
   onAutoUpdatedDismiss
 }) {
   const { canGoBack: canGoBackInTab, goBack } = useMobileNavigation();
@@ -349,6 +350,7 @@ export default function MobileHeader({
         direction="down"
         accent="#10b981"
         icon={hasWebUpdate ? "⬆️" : "✅"}
+        timeLabel={!hasWebUpdate ? autoUpdatedAtLabel : null}
         title={hasWebUpdate ? "Update available" : "Update installed"}
         message={hasWebUpdate
           ? "A new version of the app is ready. Tap to refresh and pick it up."

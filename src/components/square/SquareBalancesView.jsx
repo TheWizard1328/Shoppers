@@ -2134,6 +2134,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           date: String(d?.delivery_date || '').slice(0, 10) || doneDay || spendDay || '',
           // OWNER REPORT (Nov 17 2026): collection times read in UTC. Always
           // format the moment in Edmonton local time.
+          // OWNER REQUEST (Dec 5 2026): every Collected item sorts by its time
+          // stamp, so each row carries the real moment (ms) of its collection.
+          sortMs: (() => {const ms = parseAnyTimestamp(collectionMoment);return ms ? Number(ms) : null;})(),
           sub: (() => {
             const ms = parseAnyTimestamp(collectionMoment);
             if (!ms) return String(collectionMoment || '').slice(11, 16);
@@ -2525,6 +2528,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             storeAbbrev: first?.storeAbbrev || null,
             storeColor: first?.storeColor || null,
             amount: amountC / 100,
+            sortMs: (() => {const ms = parseAnyTimestamp(e.occurred_at);return ms ? Number(ms) : null;})(),
             sub: wall ? String(wall).slice(11, 16) : '',
             collected: true,
             hasCardSpend: true,
@@ -4944,6 +4948,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                       tenderLabel: _tenderLabel(tp),
                       date: _edmDay(tp?.occurred_at),
                       timeLabel: _edmTime(tp?.occurred_at),
+                      sortMs: (() => {const ms = new Date(tp?.occurred_at || 0).getTime();return Number.isFinite(ms) && ms > 0 ? ms : null;})(),
                       nonCounted: true,
                       isCardActivity: true
                     };
@@ -4958,15 +4963,43 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                     // Money leaving this card points AT the card it went to; money
                     // arriving points BACK at the card it came from.
                     if (String(tr?.from || '') === String(loc.location_id)) {
-                      rows.push({ key: `tr-out-${tr?.id || tr?.at}`, kind: 'transfer', direction: 'out', patientName: `--> ${_locLabel(tr?.to)}`, sub: when, amount: -cents / 100, date: _edmDay(tr?.at), timeLabel: when, nonCounted: true, isCardActivity: true });
+                      rows.push({ key: `tr-out-${tr?.id || tr?.at}`, kind: 'transfer', direction: 'out', patientName: `--> ${_locLabel(tr?.to)}`, sub: when, amount: -cents / 100, date: _edmDay(tr?.at), timeLabel: when, sortMs: new Date(tr?.at || 0).getTime() || null, nonCounted: true, isCardActivity: true });
                     }
                     if (String(tr?.to || '') === String(loc.location_id)) {
-                      rows.push({ key: `tr-in-${tr?.id || tr?.at}`, kind: 'transfer', direction: 'in', patientName: `<-- ${_locLabel(tr?.from)}`, sub: when, amount: cents / 100, date: _edmDay(tr?.at), timeLabel: when, nonCounted: true, isCardActivity: true });
+                      rows.push({ key: `tr-in-${tr?.id || tr?.at}`, kind: 'transfer', direction: 'in', patientName: `<-- ${_locLabel(tr?.from)}`, sub: when, amount: cents / 100, date: _edmDay(tr?.at), timeLabel: when, sortMs: new Date(tr?.at || 0).getTime() || null, nonCounted: true, isCardActivity: true });
                     }
                     return rows;
                   })];
                   const allCollectedRows = [...(codCollectedTodayByLoc[loc.location_id] || []), ...carryOverNotTappedRows, ...dayActivityRows];
-                  const collectedTodayRows = !driverScopeId ? allCollectedRows : allCollectedRows.filter((r) => String(r.driver_id || '') === driverScopeId);
+                  // OWNER REQUEST (Dec 5 2026): "make sure all the collected items are
+                  // sorted via the time stamps." Collected mixes delivery collections,
+                  // Square payment cards, top ups and transfers, so each row is ordered
+                  // by its real moment (sortMs), falling back to its printed time label
+                  // ('3:02 AM' or '15:02') on today's date. Newest first; a row with no
+                  // time at all sinks to the bottom, ties keep their original order.
+                  const _labelMs = (r) => {
+                    const m = String(r?.sub || r?.timeLabel || '').match(/(\d{1,2}):(\d{2})\s*([AaPp])?\.?[Mm]?/);
+                    if (!m) return null;
+                    let hh = Number(m[1]);
+                    const mm = Number(m[2]);
+                    const ap = (m[3] || '').toLowerCase();
+                    if (ap === 'p' && hh < 12) hh += 12;
+                    if (ap === 'a' && hh === 12) hh = 0;
+                    return (hh * 60 + mm) * 60000;
+                  };
+                  const _rowMs = (r) => {
+                    if (Number.isFinite(Number(r?.sortMs)) && Number(r.sortMs) > 0) return Number(r.sortMs);
+                    const lm = _labelMs(r);
+                    return lm == null ? null : (Date.parse(`${r?.date || todayStr}T00:00:00-06:00`) || 0) + lm;
+                  };
+                  const _sortCollected = (rows) => rows.map((r, i) => ({ r, i, ms: _rowMs(r) })).
+                  sort((a, b) => {
+                    if (a.ms == null && b.ms == null) return a.i - b.i;
+                    if (a.ms == null) return 1;
+                    if (b.ms == null) return -1;
+                    return b.ms - a.ms || a.i - b.i;
+                  }).map((x) => x.r);
+                  const collectedTodayRows = _sortCollected(!driverScopeId ? allCollectedRows : allCollectedRows.filter((r) => String(r.driver_id || '') === driverScopeId));
                   // Refunded rows show the refunded COD amount but are NOT kept money, so they never join the total.
                   // OWNER SPEC (Nov 14 2026): the Uncollected and Awaiting Pickup
                   // lists read by date, SOONEST FIRST, so whatever has been

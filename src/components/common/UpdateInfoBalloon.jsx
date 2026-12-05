@@ -40,7 +40,7 @@ const BALLOON_WIDTH = 250;
  * Rendering uses createPortal to document.body with z-index 1000000 — outside
  * the nav/header stacking contexts, so nothing (stop cards included) covers it.
  */
-function UpdateInfoBalloon({ active, anchorSelector, direction = 'up', accent = '#2563EB', icon = '⬆️', title, message, cta, onClick, persistent = false, offsetY = 0 }) {
+function UpdateInfoBalloon({ active, anchorSelector, direction = 'up', accent = '#2563EB', icon = '⬆️', title, message, cta, onClick, persistent = false, offsetY = 0, timeLabel = null }) {
   const [visible, setVisible] = useState(false);
   const [pos, setPos] = useState(null); // { left, main (top|bottom), tailLeft }
   const shownRef = useRef(false);
@@ -147,6 +147,9 @@ function UpdateInfoBalloon({ active, anchorSelector, direction = 'up', accent = 
       <div style={{ fontWeight: 600, marginBottom: 2, display: 'flex', alignItems: 'center', gap: 6 }}>
         <span style={{ color: accent, fontSize: 14 }}>{icon}</span>
         <span>{title}</span>
+        {/* OWNER REQUEST (Dec 5 2026): the Update installed balloon shows WHEN the
+            update landed, in its top right corner. */}
+        {timeLabel ? <span style={{ marginLeft: 'auto', color: '#9ca3af', fontSize: 11, fontWeight: 500, whiteSpace: 'nowrap' }}>{timeLabel}</span> : null}
       </div>
       <div style={{ color: '#d1d5db', fontSize: '12.5px' }}>{message}</div>
       <div style={{ marginTop: 6, color: accent, fontWeight: 600, fontSize: '12px', display: 'flex', alignItems: 'center', gap: 4 }}>
