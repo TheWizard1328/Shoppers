@@ -1533,7 +1533,14 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         const date = parsedDate || String(it.delivery_date || '').slice(0, 10) || null;
         const abbrev = sInfo?.abbreviation || parsed?.abbrev || null;
         const sInfoByAbbrev = abbrev ? storeByAbbrev.get(String(abbrev).toUpperCase()) : null;
-        if (it.delivery_id && (cardPaidDeliveryIdsRef.current.has(String(it.delivery_id)) || refundedDeliveryIds.has(String(it.delivery_id)))) continue;
+        // CATALOGUE IS THE AUTHORITY (owner Robert, Dec 5 2026). An ACTIVE Square
+        // catalogue item means the COD is still uncollected, so ledger or
+        // transaction evidence must NOT remove the row here. That removal is what
+        // kept dropping Shirley Solderer's active Bonnie Doon item off the card:
+        // a 21:25 CARD row for her 26.09 sits in the 100.00 ring at Londonderry
+        // while her delivery itself records Cash. If Square really did collect the
+        // money, the sync deletes her catalogue item and she leaves by that route.
+        if (it.delivery_id && refundedDeliveryIds.has(String(it.delivery_id))) continue;
         byLoc.get(it.location_id).push({
           key: `cat-${it.id || it.square_catalog_object_id}`,
           objectId: it.square_catalog_object_id || null,
@@ -1751,17 +1758,14 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // Refresh the build-time filter (full recompute each pass — a badge
         // flipped BACK to Cash re-shows the register row on the next pass).
         cardPaidDeliveryIdsRef.current = cardPaidDeliveryIds;
-        if (cardPaidDeliveryIds.size > 0 && isLatest()) {
-          setCatalogUncollectedByLoc((prev) => {
-            if (!prev) return prev;
-            const next = {};
-            for (const [locId, rows] of Object.entries(prev)) {
-              next[locId] = rows.filter((r) => !(r.delivery_id && cardPaidDeliveryIds.has(String(r.delivery_id))));
-            }
-            catalogUncollectedByLocRef.current = next;
-            return next;
-          });
-        }
+        // The card-paid filter that used to run here REMOVED active catalogue
+        // items from the Uncollected lists (owner report Dec 5 2026: "there is
+        // still one delivery for Shirley Solderer @ BD Dec 4 not showing up on the
+        // Bonnie Doon balances card as uncollected today"). Under the owner's
+        // architecture the catalogue decides what is uncollected and the
+        // transactions decide what is collected, so a card ledger row may never
+        // strike an item that still exists. cardPaidDeliveryIds is kept only for
+        // the badge work below, never for removal.
         // OWNER SPEC (Oct 8 2026, REVISED same day): cash-completed rows
         // STAY in Uncollected / Past uncollected with the emerald 'Cash'
         // badge — the delivery is done but the money is not back on the
