@@ -21,7 +21,13 @@ export async function handleCODUpdate(deliveryId, codPayments, {
   try {
     const delivery = deliveriesWithStopOrder.find((d) => d?.id === deliveryId);
     if (!delivery) throw new Error('Delivery not found');
-    const updateData = { cod_payments: codPayments };
+    // Two callers, one handler (Dec 5 2026): the stop card passes the payments
+    // ARRAY, and the delivery card's collection-type editor passes a PATCH
+    // ({ cod_payment_type, cod_payments }) so its change reaches the rows every
+    // badge and every balance actually reads instead of only the legacy field.
+    const updateData = Array.isArray(codPayments)
+      ? { cod_payments: codPayments }
+      : (codPayments && typeof codPayments === 'object' ? codPayments : { cod_payments: codPayments });
     await updateDeliveryLocal(deliveryId, updateData, { skipSmartRefresh: true });
     if (updateDeliveriesLocally) {
       updateDeliveriesLocally([{ ...delivery, ...updateData }], false);

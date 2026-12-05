@@ -30,7 +30,7 @@ import { getStoreColor, hexToRgba } from "../utils/colorGenerator";
 import { getDriverDisplayName } from "../utils/driverUtils";
 import { shouldShowStoreBadges } from "../utils/userRoles";
 import { isInterStoreDeliveryId } from "../utils/deliveryTypeUtils";
-import { COD_TYPE_OPTIONS_ACTIVE } from "../utils/codPaymentTypes";
+import { COD_TYPE_OPTIONS_ACTIVE, normalizeCodType, codTypeLabel } from "../utils/codPaymentTypes";
 
 function DeliveryCard({
   delivery,
@@ -65,6 +65,25 @@ function DeliveryCard({
   const isCompleted = completedStatuses.includes(delivery.status) || (isPickup && delivery.status === 'in_transit');
 
   const canBeDragged = !isCompleted && !isProjected; // Projected cards cannot be dragged
+
+  // One reader for the stored collection type: the payment rows are the
+  // authority (a lowercase 'debit' from an old ledger sync still reads as
+  // Debit), with cod_payment_type as the legacy fallback.
+  const storedCodType = (() => {
+    const rows = Array.isArray(delivery?.cod_payments) ? delivery.cod_payments : [];
+    const rowType = rows.find((r) => normalizeCodType(r?.type));
+    if (rowType) {
+      const norm = normalizeCodType(rowType.type);
+      const match = COD_TYPE_OPTIONS_ACTIVE.find((o) => normalizeCodType(o.value) === norm);
+      return match ? match.value : 'No Payment';
+    }
+    const legacy = normalizeCodType(delivery?.cod_payment_type);
+    if (legacy) {
+      const match = COD_TYPE_OPTIONS_ACTIVE.find((o) => normalizeCodType(o.value) === legacy);
+      return match ? match.value : 'No Payment';
+    }
+    return 'No Payment';
+  })();
 
   const canEditDelivery = !isProjected && (!isCompleted || currentUser?.app_role === 'admin' || currentUser?.app_role === 'dispatcher');
   // const canDeleteDelivery = !isProjected && (currentUser?.app_role === 'admin' || currentUser?.app_role === 'dispatcher'); // This variable is no longer needed with the simplified delete condition
@@ -393,8 +412,23 @@ function DeliveryCard({
             {canEditDelivery && !isPickup && !isCompleted && !isProjected && (
               <div className="flex gap-2">
                 <Select
-                    value={delivery.cod_payment_type || "No Payment"}
-                    onValueChange={(value) => onCODUpdate && onCODUpdate(delivery.id, { cod_payment_type: value })}
+                    value={storedCodType || "No Payment"}
+                    onValueChange={(value) => onCODUpdate && onCODUpdate(delivery.id, {
+                      // OWNER REPORT (Dec 5 2026): this select used to write only
+                      // cod_payment_type while every badge and every balance read
+                      // cod_payments, so a change here looked like it reverted.
+                      // Write the authoritative payment row as well, in the
+                      // canonical casing, and keep the legacy field in step.
+                      cod_payment_type: value,
+                      cod_payments: value === 'No Payment'
+                        ? (Array.isArray(delivery.cod_payments) ? delivery.cod_payments : [])
+                        : (() => {
+                            const rows = Array.isArray(delivery.cod_payments) ? delivery.cod_payments : [];
+                            const amount = Number(delivery.cod_total_amount_required || delivery.cod_amount || 0) || 0;
+                            if (rows.length === 0) return [{ type: value, amount }];
+                            return rows.map((r) => ({ ...r, type: value }));
+                          })(),
+                    })}
                     disabled={isUpdating}
                 >
                     <SelectTrigger className="flex-1 h-7 text-xs">
@@ -422,9 +456,9 @@ function DeliveryCard({
             )}
 
             {/* Display COD info for completed deliveries */}
-            {!isProjected && isCompleted && delivery.cod_payment_type && delivery.cod_payment_type !== 'No Payment' && (
+            {!isProjected && isCompleted && storedCodType && storedCodType !== 'No Payment' && (
               <div className="text-right text-xs font-semibold text-slate-700 dark:text-slate-300 pr-1">
-                {delivery.cod_payment_type}: ${delivery.cod_amount || '0.00'}
+                {codTypeLabel(storedCodType) || storedCodType}: ${delivery.cod_amount || '0.00'}
               </div>
             )}
           </div>

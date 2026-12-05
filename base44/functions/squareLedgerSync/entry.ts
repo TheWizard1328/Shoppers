@@ -194,6 +194,12 @@ async function confirmCodDeliveryWithCard(base44: any, deliveryId: string, codTy
   try {
     const del: any = await base44.asServiceRole.entities.Delivery.get(deliveryId).catch(() => null);
     if (ownerCorrectedToNonCard(del)) return false;
+    // OWNER REPORT (Dec 5 2026): the split pass stamped a Debit as lowercase
+    // 'debit', which matched none of the collection-type options, so the editor
+    // showed BLANK and the badge looked unchanged. Every card tender is written
+    // in the canonical label casing from here on, whichever caller got here.
+    const _t = String(codType || '').trim().toLowerCase();
+    codType = _t === 'credit' ? 'Credit' : _t === 'debit' ? 'Debit' : codType;
     const payments = Array.isArray(del?.cod_payments) ? del.cod_payments : [];
     const centsOf = (n: any) => Math.round(Number(n || 0) * 100);
     let updated = false;
@@ -2334,7 +2340,7 @@ Deno.serve(async (req) => {
           const codCents = Math.round(Number(del?.cod_total_amount_required || 0) * 100)
             || Math.round(Number(cps?.[0]?.amount || 0) * 100);
           if (!codCents) continue;
-          const codType = info.brand.toUpperCase().includes('INTERAC') ? 'debit' : 'credit';
+          const codType = info.brand.toUpperCase().includes('INTERAC') ? 'Debit' : 'Credit';
           const okConvert = await confirmCodDeliveryWithCard(base44, did, codType, codCents, info.iso)
             .catch(() => false);
           if (okConvert) { spendStampsHealed += 1; await sleep(30); }
