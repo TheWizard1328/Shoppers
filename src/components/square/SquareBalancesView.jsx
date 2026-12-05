@@ -4458,6 +4458,19 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                   // rows must be suppressed too or the pair double-shows.
                   const coveredRetryIds = new Set();
                   for (const it of outItems) (it?.covers_retry_ids || []).forEach((cid) => coveredRetryIds.add(String(cid)));
+                  // RETRY COVER IS ONLY VALID WHILE THE RETRY REALLY COLLECTED ON
+                  // THIS CARD (owner report Dec 5 2026, Maureen Mcdannold's 5.19
+                  // redelivery): the pair logic hides the failed original because
+                  // "a completed delivery later for the same amount collected the
+                  // money", and covers_retry_ids then suppresses the retry's own
+                  // catalogue row. When the owner corrects that retry to Cash the
+                  // money is still owed, yet both sides stayed hidden and she
+                  // vanished from the page entirely. A card-collected COD has no
+                  // live catalogue item (the reconcile deletes it) and does appear
+                  // in this card's Collected rows, so the cover only applies when
+                  // the covered delivery is actually in Collected here.
+                  const collectedIdsHere = new Set((codCollectedTodayByLoc?.[loc.location_id] || []).map((r) => String(r?.delivery_id || '')));
+                  const retryCoverHides = (id) => coveredRetryIds.has(String(id)) && collectedIdsHere.has(String(id));
                   const notTapped = (id) => !!id && !!manualSpendMarksRef.current?.[String(id)]?.notTapped;
                   const driverTappedMark = (id) => manualSpendMarksRef.current?.[String(id)]?.mode === 'driver_tapped';
                   const manualMark = (id) => !!id && !!manualSpendMarksRef.current?.[String(id)];
@@ -4510,7 +4523,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                   // no delivery link always show.
                   const srcDeliveryIds = new Set(deliveryRows.map((it) => String(it.delivery_id)).filter((it) => it !== 'null' && it !== 'undefined'));
                   const catRows = (catalogUncollectedByLoc?.[loc.location_id] || []).
-                  filter((it) => !it.delivery_id || !srcDeliveryIds.has(String(it.delivery_id)) && !coveredRetryIds.has(String(it.delivery_id))).
+                  filter((it) => !it.delivery_id || !srcDeliveryIds.has(String(it.delivery_id)) && !retryCoverHides(it.delivery_id)).
                   map((it) => ({
                     key: it.key || `cat-${it.delivery_id || it.patientName}`,
                     delivery_id: it.delivery_id || null,
