@@ -422,14 +422,23 @@ function SegmentDialog({ record, onSave, onClose, annotations }) {
           global "reserve the bottom nav height" dialog rule in layoutStyles —
           that reservation was the dead band under Add Segment / Cancel / Save.
           The dialog already floats above the nav, so it reserves nothing. */}
-      <DialogContent data-compact-dialog="true" className="max-w-lg max-h-[80vh] overflow-y-auto gap-2 p-4 pb-0">
-        <DialogHeader>
+      {/* OWNER (Dec 4 2026): only the segment cards scroll. The title, the colour
+          legend and the Add Segment / Cancel / Save row are pinned, so the legend
+          stays readable and the buttons stay reachable however many segments the
+          day has. The panel is a flex column capped at 80vh: the header, legend and
+          footer are shrink-0, and the card list is the single flex-1 min-h-0 child
+          with overflow-y-auto, which is what lets it shrink below its content and
+          scroll. overflow-hidden on the panel stops the old whole-panel scroll, and
+          overscroll-contain keeps a scroll that reaches the end of the list from
+          dragging the page behind the dialog. */}
+      <DialogContent data-compact-dialog="true" className="max-w-lg max-h-[80vh] overflow-hidden gap-2 p-4 pb-0 flex flex-col">
+        <DialogHeader className="shrink-0">
           <DialogTitle>{record?.id ? 'Edit Activity Segments' : 'Add Activity Record'}</DialogTitle>
         </DialogHeader>
-        <div className="space-y-3 py-2">
-          {/* Owner request Dec 3 2026: the legend lives in the edit dialog too, so
-              the colour on each segment can be read without leaving the panel. */}
-          <SegmentLegend />
+        {/* Owner request Dec 3 2026: the legend lives in the edit dialog too, so
+            the colour on each segment can be read without leaving the panel. */}
+        <div className="shrink-0"><SegmentLegend /></div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-3 pt-1 pb-2">
           {segments.map((seg, i) => {
             // The stored segment (naive wall clock) is what the log is matched
             // against — the editable inputs below can be changed before saving.
@@ -463,7 +472,7 @@ function SegmentDialog({ record, onSave, onClose, annotations }) {
         </div>
         {/* OWNER SPEC (Nov 17 2026): Add Segment, Cancel and Save share ONE row,
             all the same size, with no empty footer space below them. */}
-        <div className="flex items-center gap-2 pt-1 pb-0">
+        <div className="shrink-0 flex items-center gap-2 pt-1 pb-0">
           <Button variant="outline" onClick={addSegment} className="flex-1 min-w-0">
             <Plus className="w-3 h-3 mr-1 shrink-0" /> Add Segment
           </Button>
