@@ -4260,11 +4260,11 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
     return driverScopeId ? all.filter((it) => String(it.driver_id || '') === driverScopeId) : all;
   })();
 
-  if (isLoading && !config) {
-    return <div className="text-sm text-slate-500 p-4">Loading balances…</div>;
-  }
+  // All-card + all-loan totals (owner request Dec 5 2026). Hooks stay ABOVE the early returns.
+  const allCardsTotal = useMemo(() => (perLocation || []).reduce((s, l) => s + Number(l.cardEstimate || 0), 0), [perLocation]);
+  const allLoansTotal = useMemo(() => (perLocation || []).reduce((s, l) => s + Number(l.loanRemaining || 0), 0), [perLocation]);
 
-  if (visibleLocationIds === undefined) {
+  if ((isLoading && !config) || visibleLocationIds === undefined) {
     return <div className="text-sm text-slate-500 p-4">Loading balances…</div>;
   }
 
@@ -4286,11 +4286,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
 
   }
 
-  // OWNER REQUEST (Dec 4 2026): picking ONLY a From store narrows the list to that
-  // store's moves, so one store's history can be read without the whole feed.
-  // Picking a To store as well means a transfer is being entered, so the feed
-  // stays complete. Manual rows match either side; Square-fed rows match the
-  // store the card belongs to.
+  // Only a From store narrows the feed to that store's moves; a To store means a transfer is being entered.
   const activeTransferFilter = transferDraft.from && !transferDraft.to ? transferDraft.from : '';
   const visibleTransfers = activeTransferFilter
     ? transferFeed.filter((t) => t.manual
@@ -4299,27 +4295,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
     : transferFeed;
 
   const trueUpDays = daysSince(config.trued_up_at);
-  // One busy flag for the button: a tap sync, the page-load sync, or ANY other
-  // background sync reporting through the shared bus (owner request Dec 3 2026:
-  // the button must spin and go blue for every background sync, not just taps).
-  // busSync itself is subscribed at the TOP of the component — a hook can never
-  // sit below the "Loading balances…" early returns or React throws
-  // "Rendered more hooks than during the previous render" (w27 fix).
+  // One busy flag for the button: a tap sync, the page-load sync, or any background sync on the shared bus.
   const buttonBusy = isSyncing || isBootSyncing || busSync.busy;
   const buttonStage = syncStage || busSync.stage;
-
-  // OWNER REQUEST (Dec 5 2026): "on desktop devices I want to see a new card next
-  // to the Folder card that shows the overall totals for all the card balances and
-  // another for the Loan balances. On mobile these will be 2 cards side by side
-  // above the folder card." Same per-card numbers the store cards show, summed.
-  const allCardsTotal = useMemo(
-    () => (perLocation || []).reduce((s, l) => s + Number(l.cardEstimate || 0), 0),
-    [perLocation]
-  );
-  const allLoansTotal = useMemo(
-    () => (perLocation || []).reduce((s, l) => s + Number(l.loanRemaining || 0), 0),
-    [perLocation]
-  );
 
   return (
     <div className="space-y-3">
