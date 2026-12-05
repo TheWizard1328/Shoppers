@@ -4849,7 +4849,47 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                     }
                     return out;
                   })();
-                  const allCollectedRows = [...(codCollectedTodayByLoc[loc.location_id] || []), ...carryOverNotTappedRows];
+                  // OWNER REQUEST (Dec 5 2026): "I think we can also show the card
+                  // Top Ups and Transfers in the collected sections of store card
+                  // too so every thing is viewable through out the day." A card load
+                  // (Square's sweep of a sale's net, or a manual top up) is money
+                  // ARRIVING on the card, and a card-to-card transfer moves money
+                  // between cards, so both belong in the day's activity for the card
+                  // they touch. They are marked nonCounted: the Collected TOTAL stays
+                  // collections only, so the balance math and the true-up are
+                  // untouched and these rows are purely what happened today.
+                  const _edmDay = (iso) => {
+                    try {return new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' });} catch {return '';}
+                  };
+                  const _locLabel = (id) => (config?.locations || []).find((l) => String(l.location_id) === String(id))?.name || id;
+                  const _dayKey = String(todayStr || '');
+                  const dayActivityRows = [
+                  ...(topups || []).
+                  filter((tp) => String(tp?.card_location_id || '') === String(loc.location_id) && _edmDay(tp?.occurred_at) >= _dayKey).
+                  map((tp) => ({
+                    key: `tu-${tp?.square_id || tp?.id}`,
+                    patientName: tp?.sale_class === 'top_up' ? 'Card Top Up' : 'Card Load',
+                    sub: tp?.sale_class === 'top_up' ? 'Square card load' : 'Card load from a sale',
+                    amount: Number(tp?.amount || 0),
+                    date: _edmDay(tp?.occurred_at),
+                    nonCounted: true,
+                    isCardActivity: true
+                  })),
+                  ...(Array.isArray(config?.manual_transfers) ? config.manual_transfers : []).
+                  filter((tr) => _edmDay(tr?.at) >= _dayKey).
+                  flatMap((tr) => {
+                    const cents = Math.round(Number(tr?.amount_cents || 0));
+                    if (!(cents > 0)) return [];
+                    const rows = [];
+                    if (String(tr?.from || '') === String(loc.location_id)) {
+                      rows.push({ key: `tr-out-${tr?.id || tr?.at}`, patientName: `Transfer to ${_locLabel(tr?.to)}`, sub: 'Card transfer out', amount: -cents / 100, date: _edmDay(tr?.at), nonCounted: true, isCardActivity: true });
+                    }
+                    if (String(tr?.to || '') === String(loc.location_id)) {
+                      rows.push({ key: `tr-in-${tr?.id || tr?.at}`, patientName: `Transfer from ${_locLabel(tr?.from)}`, sub: 'Card transfer in', amount: cents / 100, date: _edmDay(tr?.at), nonCounted: true, isCardActivity: true });
+                    }
+                    return rows;
+                  })];
+                  const allCollectedRows = [...(codCollectedTodayByLoc[loc.location_id] || []), ...carryOverNotTappedRows, ...dayActivityRows];
                   const collectedTodayRows = !driverScopeId ? allCollectedRows : allCollectedRows.filter((r) => String(r.driver_id || '') === driverScopeId);
                   // Refunded rows show the refunded COD amount but are NOT kept money, so they never join the total.
                   // OWNER SPEC (Nov 14 2026): the Uncollected and Awaiting Pickup
@@ -4863,7 +4903,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                     if (da !== db) return da < db ? -1 : 1;
                     return String(a?.patientName || '').localeCompare(String(b?.patientName || ''));
                   });
-                  const sumOf = (rows) => rows.reduce((s, r) => s + (r.refunded ? 0 : Number(r.amount || 0)), 0);
+                  // Card activity rows (top ups, transfers) are shown but never
+                  // counted: the Collected total is collections only.
+                  const sumOf = (rows) => rows.reduce((s, r) => s + (r.refunded || r.nonCounted ? 0 : Number(r.amount || 0)), 0);
                   return (
                     <CardCodList
                       canMarkSpend={!!currentUser}
