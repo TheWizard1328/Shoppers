@@ -108,10 +108,80 @@ export const buildPaymentProfile = (deliveries = []) => {
   };
 };
 
+// ── Same-person matching (owner rule Dec 4 2026) ─────────────────────────────
+// A patient can hold MORE THAN ONE RECORD because they moved, so the habit must
+// not stop at the stop's own patient_id. The owner asked for the id lookup to be
+// backed up by a name match, and by a name + phone match.
+//
+//   same patient id           always counts
+//   same name AND same phone  strongest alias (the usual moved-patient case)
+//   same name only            the owner's backup match
+//   same phone only           also the same person, so it counts too
+//
+// Names compare case/space/punctuation insensitive; phones compare digits only
+// and on the last 10 digits, so '(780) 555-1234' and '7805551234' agree.
+const normalisePersonName = (raw) => String(raw ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+const normalisePhone = (raw) => {
+  const digits = String(raw ?? '').replace(/\D/g, '');
+  return digits.length > 10 ? digits.slice(-10) : digits;
+};
+
+const personPhones = (row) => [row?.phone, row?.phone_secondary]
+  .map(normalisePhone)
+  .filter((value) => value && value.length >= 7);
+
+/**
+ * Every patient id that belongs to this person: the stop's own id, plus any
+ * record matching on name and/or phone.
+ */
+export const resolveSamePersonPatientIds = async ({ patientId, patientName = '', patientPhone = '' } = {}) => {
+  const ids = new Set();
+  const anchorId = String(patientId || '').trim();
+  if (anchorId) ids.add(anchorId);
+
+  let name = String(patientName || '').trim();
+  let phone = String(patientPhone || '').trim();
+
+  // The caller may only know the id (older call sites). Read the anchor record
+  // once so the name/phone backup still works, and pick up its transfer source.
+  if (!name && anchorId) {
+    const rows = await base44.entities.Patient.filter({ id: anchorId }, 'id', 1).catch(() => []);
+    const anchor = Array.isArray(rows) ? rows[0] : null;
+    if (anchor) {
+      name = String(anchor.full_name || '').trim();
+      phone = phone || String(anchor.phone || '').trim();
+      if (anchor.source_patient_id) ids.add(String(anchor.source_patient_id));
+    }
+  }
+
+  const wantedName = normalisePersonName(name);
+  const wantedPhones = new Set(personPhones({ phone, phone_secondary: '' }));
+  if (!wantedName && wantedPhones.size === 0) return [...ids];
+
+  // Two small filtered reads at most: exact name, exact primary phone. Each is
+  // server-side and capped, so this never pages the patient table.
+  const reads = [];
+  if (name) reads.push(base44.entities.Patient.filter({ full_name: name }, '-updated_date', 50).catch(() => []));
+  if (phone) reads.push(base44.entities.Patient.filter({ phone }, '-updated_date', 50).catch(() => []));
+  if (reads.length === 0) return [...ids];
+
+  const [byName = [], byPhone = []] = await Promise.all(reads);
+
+  for (const row of [...byName, ...byPhone]) {
+    if (!row?.id) continue;
+    const sameName = wantedName && normalisePersonName(row.full_name) === wantedName;
+    const samePhone = personPhones(row).some((value) => wantedPhones.has(value));
+    if (sameName || samePhone) ids.add(String(row.id));
+  }
+
+  return [...ids];
+};
+
 // ── Cached loader ───────────────────────────────────────────────────────────
-// One small filtered read per patient, kept for the session. The balloon only
-// fires when a driver actually arrives at a COD stop, so this is a handful of
-// reads a day, never a per-card or per-render query.
+// A handful of small filtered reads per arrival, kept for the session. The
+// balloon only fires when a driver actually arrives at a COD stop, so this is
+// never a per-card or per-render query.
 const CACHE_TTL_MS = 30 * 60 * 1000;
 const MAX_AGE_DAYS = 400;
 const profileCache = new Map(); // patientId -> { at, profile }
@@ -127,7 +197,10 @@ const daysAgoIso = (days) => {
  * Returns null when the patient has no recorded COD payments (or on failure —
  * the balloon still shows the amount owing).
  */
-export const loadPatientPaymentProfile = async (patientId, { force = false } = {}) => {
+export const loadPatientPaymentProfile = async (
+  patientId,
+  { patientName = '', patientPhone = '', force = false } = {},
+) => {
   const key = String(patientId || '');
   if (!key) return null;
 
@@ -135,15 +208,23 @@ export const loadPatientPaymentProfile = async (patientId, { force = false } = {
   if (!force && cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.profile;
 
   try {
-    // A patient's own deliveries only — a few dozen rows at most. The date floor
-    // keeps the read small while still covering a couple of years of habit.
+    // OWNER RULE (Dec 4 2026): include every record that is the same person, so a
+    // patient who moved keeps their habit instead of showing "no history".
+    const ids = await resolveSamePersonPatientIds({ patientId: key, patientName, patientPhone });
+
+    // A patient's own deliveries — a few dozen rows at most. The date floor keeps
+    // the read small while still covering a couple of years of habit.
     const rows = await base44.entities.Delivery.filter(
-      { patient_id: key, delivery_date: { $gte: daysAgoIso(MAX_AGE_DAYS) } },
+      {
+        patient_id: ids.length > 1 ? { $in: ids } : (ids[0] || key),
+        delivery_date: { $gte: daysAgoIso(MAX_AGE_DAYS) },
+      },
       '-delivery_date',
       200,
     ).catch(() => []);
 
     const profile = buildPaymentProfile(rows || []);
+    if (profile) profile.matchedPatients = ids.length;
     profileCache.set(key, { at: Date.now(), profile });
     return profile;
   } catch {

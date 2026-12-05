@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import { loadPatientPaymentProfile } from '../utils/codPaymentHistory';
 
 const AUTO_HIDE_MS = 45000;
-const BALLOON_WIDTH = 236;
+// w75: 236 was too narrow — the no-history line wrapped to two rows.
+const BALLOON_WIDTH = 272;
 const GAP = 10;
 
 /**
@@ -47,6 +48,7 @@ export default function CodCollectBalloon({
   patientId = null,
   amountOwing = 0,
   patientName = '',
+  patientPhone = '',
   showDelayMs = 700,
 }) {
   const [visible, setVisible] = useState(false);
@@ -135,11 +137,13 @@ export default function CodCollectBalloon({
     if (!active || !patientId) return undefined;
     let cancelled = false;
     setProfileLoaded(false);
-    loadPatientPaymentProfile(patientId)
+    // Name and phone are passed so a patient who moved (a second record with the
+    // same name, or the same name and phone) still contributes their history.
+    loadPatientPaymentProfile(patientId, { patientName, patientPhone })
       .then((result) => { if (!cancelled) { setProfile(result); setProfileLoaded(true); } })
       .catch(() => { if (!cancelled) setProfileLoaded(true); });
     return () => { cancelled = true; };
-  }, [active, patientId]);
+  }, [active, patientId, patientName, patientPhone]);
 
   // Auto-hide.
   useEffect(() => {
@@ -182,6 +186,11 @@ export default function CodCollectBalloon({
         top: `${pos.top}px`,
         transform: 'translateY(-100%)',
         width: `${BALLOON_WIDTH}px`,
+        // BALLOON_WIDTH is the balloon's real on-screen width. Without border-box
+        // the 24px of horizontal padding sat OUTSIDE it (260px rendered from a
+        // 236px constant), so the placement clamp under-estimated and a widened
+        // balloon could hang off a 360px screen.
+        boxSizing: 'border-box',
         // Above the patient portal message balloons (z 2147482000) and the
         // update balloon (2147483000) is deliberately above both, so this one
         // sits just under it and still clears every stop card and dialog.
@@ -238,7 +247,7 @@ export default function CodCollectBalloon({
         </div>
       ) : profileLoaded ? (
         <div style={{ color: '#9ca3af', fontSize: '11.5px', borderTop: '1px solid rgba(255,255,255,0.14)', paddingTop: 6 }}>
-          No past COD payments recorded for this patient.
+          No past COD payments on record.
         </div>
       ) : (
         <div style={{ color: '#6b7280', fontSize: '11.5px', borderTop: '1px solid rgba(255,255,255,0.14)', paddingTop: 6 }}>

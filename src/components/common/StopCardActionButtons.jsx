@@ -580,7 +580,8 @@ export default function StopCardActionButtons(props) {
             deliveryDate={delivery?.delivery_date}
             patientId={delivery?.patient_id}
             amountOwing={codAmountOwing}
-            patientName={patient?.full_name || delivery?.patient_name || ''} />
+            patientName={patient?.full_name || delivery?.patient_name || ''}
+            patientPhone={patient?.phone || ''} />
         </>
         }
         {/* Start is shown for non-next stops. On the next-delivery card, Start replaces
