@@ -362,7 +362,25 @@ export async function handleStatusUpdate(deliveryId, newStatus, extraData = {}, 
       if (d.id === deliveryId) return activeStatuses.includes(newStatus); // use the new status for the updating stop
       return activeStatuses.includes(d.status);
     });
-    const routeComplete = finishedStatuses.includes(newStatus) && !hasActiveStops;
+
+    // OWNER REPORT (Dec 4 2026): the same hole as the stop card's terminal
+    // action — a stop that was never accepted is 'pending', and treating only
+    // in_transit/en_route as outstanding set the driver off duty while his
+    // interstore drop-off was still on the board. A pending stop counts when it
+    // is already sequenced into this route (stop_order > 0); an unsequenced
+    // pending row is a store stage and still does not hold the route open.
+    const isOutstandingStop = (d) => {
+      if (!d) return false;
+      const status = d.id === deliveryId ? newStatus : d.status;
+      if (finishedStatuses.includes(status)) return false;
+      if (status === 'pending') {
+        const order = Number(d.stop_order);
+        return Number.isFinite(order) && order > 0;
+      }
+      return true;
+    };
+    const hasOutstandingStops = allDriverDeliveries.some(isOutstandingStop);
+    const routeComplete = finishedStatuses.includes(newStatus) && !hasOutstandingStops;
 
     const wasLastStop = !hasActiveStops;
     let wasLastDispatcherStop = false;

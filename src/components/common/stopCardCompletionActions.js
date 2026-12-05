@@ -1003,6 +1003,12 @@ export function useStopCardCompletionActions({
         // isNextDelivery=true through the optimizer run below lets the route engine
         // use it as the origin / pickup for the new interstore drop-off leg.
         let ispFreshDeliveriesOverride = acceptAllFreshDeliveries;
+        // OWNER REPORT (Dec 4 2026): the drop-off this dialog just minted must
+        // keep the route open even if the optimizer gives us nothing back and the
+        // dashboard array is still one refresh behind it. Without this the pickup
+        // completed, the route looked empty and the driver was set off duty with
+        // the drop-off still to deliver.
+        let ispCreatedDropoffId = null;
         // OWNER REPORT (Dec 4 2026): "I am currently at a Rexall pharmacy to do
         // an ISP for interstore pickup and I would expect to see a pop-up dialogue
         // asking me if I want to return this interstore back to its originating
@@ -1028,6 +1034,7 @@ export function useStopCardCompletionActions({
             base44,
           });
           if (ispPromptOutcome?.confirmed) {
+            ispCreatedDropoffId = ispPromptOutcome.createdDeliveryId || null;
             // The dialog's onConfirm has just created the new in_transit drop-off.
             // Run the optimizer now while the ISP pickup still has isNextDelivery=true
             // — it becomes the optimizer's route origin. freshDeliveries from the
@@ -1079,6 +1086,7 @@ export function useStopCardCompletionActions({
           etaBaseTime: useRetroactiveTiming ? completionActualTime : localTimeString,
           etaSkipWindowFloor: useRetroactiveTiming === true,
           freshDeliveriesOverride: ispFreshDeliveriesOverride,
+          outstandingStopIds: ispCreatedDropoffId ? [ispCreatedDropoffId] : [],
         });
         // ────────────────────────────────────────────────────────────────────
 

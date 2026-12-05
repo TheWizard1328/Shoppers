@@ -1523,6 +1523,9 @@ export function useStopCardStartActions({
     // keeps the Sep 29 window-floor rule.
     etaSkipWindowFloor = false,
     freshDeliveriesOverride = null, // Post-Accept-All fresh deliveries (avoids stale allDeliveries closure)
+    // Ids the caller KNOWS are still to do even if the dashboard array has not
+    // caught up yet (the ISP drop-off the dialog minted seconds ago).
+    outstandingStopIds = [],
   }) => {
     // 1. Atomic IDB write — offline-first, no smart-refresh trigger.
     //    This is ESSENTIAL WRITE #1: status + actual_delivery_time.
@@ -1558,7 +1561,47 @@ export function useStopCardStartActions({
       .sort((a, b) => (a.stop_order || 0) - (b.stop_order || 0));
 
     const nextStop = incompleteDeliveries[0] || null;
-    const routeIsFinished = incompleteDeliveries.length === 0;
+
+    // ── ROUTE FINISHED (owner report Dec 4 2026) ────────────────────────────
+    // Ending the route on the last IN-TRANSIT stop was wrong: Robert completed a
+    // stop at 21:42 and was set off duty while an interstore drop-off still sat
+    // on his board. That stop was never accepted, so it was 'pending', and the
+    // old test threw pending away — the route looked empty.
+    //
+    // A pending stop holds the route open when it is already sequenced into this
+    // route (stop_order > 0): that is his own remaining work. An unsequenced
+    // pending row is a store stage that is not part of his run yet, so it still
+    // does not hold the route open.
+    //
+    // The next-flag promotion above stays ACTIVE-ONLY on purpose — a pending stop
+    // must never be promoted to isNextDelivery.
+    const isOutstandingStop = (row) => {
+      if (!row || String(row.id) === String(delivery.id)) return false;
+      if (FINISHED_STATUSES.includes(row.status)) return false;
+      if (row.status === 'pending') {
+        const order = Number(row.stop_order);
+        return Number.isFinite(order) && order > 0;
+      }
+      return true;
+    };
+    const knownOutstandingIds = (Array.isArray(outstandingStopIds) ? outstandingStopIds : [])
+      .filter(Boolean)
+      .map(String)
+      .filter((id) => id !== String(delivery.id));
+
+    let routeIsFinished = !allDriverDeliveries.some(isOutstandingStop) && knownOutstandingIds.length === 0;
+
+    if (routeIsFinished) {
+      // The in-memory list lags a stop created seconds ago, so the device store
+      // gets the last word. One read, and only on the finish path.
+      try {
+        const { offlineDB } = await import('../utils/offlineDatabase');
+        const storedRows = await offlineDB.getDeliveriesByDateRange(delivery.delivery_date, delivery.delivery_date);
+        if (Array.isArray(storedRows) && storedRows.some((row) => row && row.driver_id === delivery.driver_id && isOutstandingStop(row))) {
+          routeIsFinished = false;
+        }
+      } catch { /* keep the in-memory answer */ }
+    }
 
     // CRITICAL: Lock completion fields BEFORE setAndCenterNextDelivery fires.
     // Without this, the fire-and-forget refreshDriverRoute (step 6) and WebSocket
