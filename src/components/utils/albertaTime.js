@@ -66,13 +66,6 @@ const WALL_FMT = new Intl.DateTimeFormat('en-CA', {
   hourCycle: 'h23',
 });
 
-const DAY_FMT = new Intl.DateTimeFormat('en-CA', {
-  timeZone: TZ,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
-
 // UTC instant -> Alberta wall components
 export const toEdmontonWall = (date) => {
   // Permanent UTC-6 from Nov 1 2026 (see PERMANENT_MDT_FROM_MS): pure math, no
@@ -172,10 +165,15 @@ export const edmontonHHmm = (timestamp) => {
 // OWNER RULE (Dec 4 2026): this is the ONLY correct way to derive a day key in
 // this app. Every date and time uses the store/driver/dispatcher city's local day;
 // only messaging stores UTC, and it renders in each reader's own timezone.
-// Never `new Date().toISOString().slice(0,10)` (that is the UTC day, which reads as
-// tomorrow from 5 PM Edmonton onward) and never the "-6 hours then toISOString"
-// trick (that is MDT-only and flips an hour early on MST, when the offset is 7).
-export const edmontonTodayKey = (date = new Date()) => DAY_FMT.format(date);
+// Never `new Date().toISOString().slice(0,10)`: that is the UTC day, and Alberta is
+// UTC-6 all year (permanent daylight time since Nov 1 2026, owner confirmed Dec 4),
+// so the UTC date only agrees with the Alberta date from 06:00 to 18:00 local.
+// Derived through toEdmontonWall, NOT through Intl directly, so a day key can never
+// disagree with the wall stamps (arrival times, segments, payroll) that use it.
+export const edmontonTodayKey = (date = new Date()) => {
+  const w = toEdmontonWall(date);
+  return `${w.y}-${pad(w.mo)}-${pad(w.d)}`;
+};
 
 // UTC instant -> naive Edmonton wall string "YYYY-MM-DDTHH:mm:ss" (storage convention
 // for client-generated wall timestamps like actual_delivery_time)
