@@ -87,6 +87,8 @@ export default function ImmersiveMapTopOverlay({ delivery, store, patient, isPic
   // name and address rows are one point larger (16px / 14px). The badge font sizes
   // are deliberately unchanged: stop order and ETA stay 13px, batch tracking and
   // distance stay 12px.
+  // Both text rows are sized by their badges (h-6 / h-5), so the larger type stays
+  // inside those row heights and the panel keeps its overall height.
   return (
     <div data-immersive-top-panel="true" className="absolute left-2 right-2 z-[800] pointer-events-none" style={{ top: `${Math.max(3, topOffset + 3)}px` }}>
       <div className="rounded-2xl border border-white/60 bg-transparent px-2.5 py-1.5 shadow-md backdrop-blur-md dark:border-slate-800/70 dark:bg-transparent">
