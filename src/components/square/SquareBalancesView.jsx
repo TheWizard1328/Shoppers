@@ -167,7 +167,7 @@ function splitSwipeCents(total, weights) {
   return base;
 }
 
-function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMarkRefunded, onCashToCard, onRefundCod, loading, isOwner = true, combineCandidates = null, locationOrder = [], cardLocId = null,
+function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMarkRefunded, onCashToCard, onRefundCod, loading, isOwner = true, combineCandidates = null, locationOrder = [], cardLocId = null, onDismissSwipeKey = null,
   // ADMIN NOTES (owner request Nov 3 2026): a pen on every delivery item card
   // opens a note dialog that saves to that balance item, and a note-paper icon
   // appears when the DRIVER left a note on the delivery (tapping shows it).
@@ -260,6 +260,13 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
                 className="cursor-pointer rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 w-[96px] text-center">
                       Dismiss
                     </span> :
+              onDismissSwipeKey && r.key ?
+              <span
+                onClick={(e) => {e.stopPropagation();onDismissSwipeKey(r.key);}}
+                title="Remove this pending swipe"
+                className="cursor-pointer rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 w-[96px] text-center">
+                      Dismiss
+                    </span> :
               <span className="rounded-full bg-sky-100 dark:bg-sky-900/30 border border-sky-300 dark:border-sky-700 px-2 py-1 text-[11px] font-medium text-sky-700 dark:text-sky-300 w-[96px] text-center">
                       Swiped
                     </span>}
@@ -332,13 +339,15 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
                       </div>
                       <div className="shrink-0 flex items-center gap-1.5">
                         <span className="text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{fmtMoney(r.amount)}</span>
-                        <span className="rounded-full border px-2 font-medium text-[11px] text-center leading-none min-w-[96px] py-1 bg-violet-100 dark:bg-violet-900/30 border-violet-300 dark:border-violet-700 text-violet-700 dark:text-violet-300">{r.tenderLabel || 'Card'}</span>
+                        {/* OWNER (Dec 5 2026): the Top Up badge sits on row 1 and the
+                            Debit / Credit badge moves down to row 2. */}
+                        <span className="rounded-full bg-sky-100 dark:bg-sky-900/30 border border-sky-300 dark:border-sky-700 px-2 py-1 text-[11px] font-medium text-sky-700 dark:text-sky-300 text-center leading-none min-w-[96px]">Top Up</span>
                       </div>
                     </div>
                     {/* ROW 2 - settled amount, then the Top Up badge */}
                     <div className="flex items-center justify-end gap-1.5">
                       <span className="text-sm font-bold tabular-nums text-slate-700 dark:text-slate-200">{r.settle != null ? fmtMoney(r.settle) : '—'}</span>
-                      <span className="rounded-full bg-sky-100 dark:bg-sky-900/30 border border-sky-300 dark:border-sky-700 px-2 py-1 text-[11px] font-medium text-sky-700 dark:text-sky-300 text-center leading-none min-w-[96px]">Top Up</span>
+                      <span className="rounded-full border px-2 font-medium text-[11px] text-center leading-none min-w-[96px] py-1 bg-violet-100 dark:bg-violet-900/30 border-violet-300 dark:border-violet-700 text-violet-700 dark:text-violet-300">{r.tenderLabel || 'Card'}</span>
                     </div>
                     {/* ROW 3 - fees, centred, same as a collected COD */}
                     {r.feeParts ?
@@ -791,6 +800,35 @@ const isCollectedLedgerStatus = (status) => {
 export default function SquareBalancesView({ currentUser, visibleLocationIds = null }) {
   const [config, setConfig] = useState(null);
   const [configRecordId, setConfigRecordId] = useState(null);
+  // OWNER REQUEST (Dec 5 2026): "We also need a way for me to remove the pending
+  // swipes." A logged swipe has its own record and already dismisses; a swipe read
+  // from Square's open tabs has no record of ours, so the owner's removal is kept
+  // in the balances config as dismissed_swipes and those keys never list again.
+  const [dismissedSwipeKeys, setDismissedSwipeKeys] = useState(() => new Set());
+  useEffect(() => {
+    const list = Array.isArray(config?.dismissed_swipes) ? config.dismissed_swipes : [];
+    setDismissedSwipeKeys(new Set(list.map((d) => String(d?.key || d)).filter(Boolean)));
+  }, [config]);
+  const dismissSquareSwipe = useCallback(async (key) => {
+    const k = String(key || '');
+    if (!k) return;
+    try {
+      const recs = await base44.entities.AppSettings.filter({ setting_key: SETTING_KEY }).catch(() => []);
+      const rec = recs && recs[0];
+      if (!rec?.id || !rec.setting_value) {toast.error('Could not remove that swipe');return;}
+      const cfg = rec.setting_value;
+      const list = Array.isArray(cfg.dismissed_swipes) ? cfg.dismissed_swipes : [];
+      if (list.some((d) => String(d?.key || d) === k)) return;
+      const newConfig = { ...cfg, dismissed_swipes: [...list, { key: k, at: new Date().toISOString() }].slice(-500) };
+      await base44.entities.AppSettings.update(rec.id, { setting_value: newConfig });
+      setConfig(newConfig);
+      setDismissedSwipeKeys((prev) => new Set([...prev, k]));
+      toast.success('Pending swipe removed');
+    } catch (err) {
+      console.error('dismiss swipe failed:', err);
+      toast.error('Could not remove that swipe');
+    }
+  }, []);
   // OWNER SPEC (Oct 7 2026): card credits are computed STRICTLY from
   // finished deliveries' recorded Debit/Credit cod_payments (net of the fee
   // rate sheet + loan% + folder%) — the Square-ledger sale scan is retired
@@ -5093,6 +5131,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                         const sqr = (pendingSwipesByLoc?.[loc.location_id] || []).
                         filter((r) => {
                           if (swipeAlreadyReconciled(loc.location_id, r)) return false;
+                          if (dismissedSwipeKeys.has(String(r.key))) return false;
                           const parsed = parseCatalogItemName(r.item_name);
                           const k = dedupeKey(parsed?.patientName || r.item_name, Number(r.amount_cents || 0) / 100);
                           return !(k && listedCodKeys.has(k));
@@ -5138,6 +5177,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                         };
                       })()}
                       onDismissSwipe={ownerCanEdit ? (id) => manualSwipes.close(id, 'dismissed') : null}
+                      onDismissSwipeKey={ownerCanEdit ? dismissSquareSwipe : null}
                       loading={isLoading || localOutstanding === null || catalogUncollectedByLoc === undefined}
                       sections={[
                       { label: 'Collected', color: '#059669', rows: collectedTodayRows, total: sumOf(collectedTodayRows) },
