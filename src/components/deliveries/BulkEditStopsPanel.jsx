@@ -42,7 +42,7 @@ const getStoreSlotOptions = (store, deliveryDate, driverId = null) => {
   }));
 };
 
-function TimeField({ value, onChange, onClear, disabled, style }) {
+function TimeField({ value, onChange, onClear, disabled, style, className = '' }) {
   return (
     <div className="relative">
       <Input
@@ -50,13 +50,13 @@ function TimeField({ value, onChange, onClear, disabled, style }) {
         value={value}
         onChange={onChange}
         disabled={disabled}
-        className="pr-8 [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-inner-spin-button]:hidden [&::-webkit-clear-button]:hidden"
+        className={`pr-8 [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-inner-spin-button]:hidden [&::-webkit-clear-button]:hidden ${className}`}
         style={style} />
       {value && !disabled && (
         <button
           type="button"
           onClick={onClear}
-          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-slate-400 dark:text-slate-400 hover:text-slate-900"
+          className="bulk-clear-x absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
           aria-label="Clear time">
           <X className="w-3.5 h-3.5" />
         </button>
@@ -88,7 +88,7 @@ function TravelModeButtons({ value, onChange, disabled, isMixed = false }) {
             aria-label={option.label}
             onClick={() => onChange(option.value)}
             disabled={disabled}
-            className={`h-9 w-9 rounded-full border transition-all flex items-center justify-center ${isActive ? 'bg-emerald-600 border-emerald-600 text-white' : isGrayMixed ? 'bg-slate-200 border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-400' : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300'}`}>
+            className={`h-9 w-9 rounded-full border transition-all flex items-center justify-center ${isActive ? 'bg-emerald-600 border-emerald-600 text-white' : isGrayMixed ? 'bg-slate-200 dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-500 dark:text-slate-400' : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-500 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>
             
             <Icon className="w-4 h-4" />
           </button>);
@@ -110,8 +110,13 @@ function BulkEditStopsForm({ selectedCount, drivers, stores, allDeliveries, pati
     [selectedDeliveries, allDeliveries]
   );
   const effectiveDriverId = values.driverChoice !== "unchanged" && values.driverChoice !== "unassigned" ? values.driverChoice : null;
-  const changedFieldStyle = { background: '#fef3c7', borderColor: '#f59e0b' };
-  const getFieldStyle = (fieldName) => values[fieldName] !== initialValues[fieldName] ? changedFieldStyle : undefined;
+  // CHANGED-FIELD HIGHLIGHT (owner report Dec 4 2026): the old inline pale-amber
+  // background (#fef3c7) was fixed for light mode, so in dark mode the field's
+  // light text (white) sat on near-white yellow and vanished. The highlight now
+  // comes from the bulk-changed class, which has a light and a dark variant that
+  // both keep the text readable. It is a class, not an inline style, so the dark
+  // rule can win.
+  const changedClass = (fieldName) => values[fieldName] !== initialValues[fieldName] ? 'bulk-changed' : '';
 
   // Disable pickup-related fields if stops have mixed PUIDs
   const pickupFieldsDisabled = isSaving || hasMixedPuids;
@@ -220,6 +225,7 @@ function BulkEditStopsForm({ selectedCount, drivers, stores, allDeliveries, pati
         if (!hasChanges || isSaving) return;
         onApply(values);
       }}
+      data-bulk-edit
       className="flex h-full flex-col">
       
       <div className="flex-1 overflow-y-auto px-4 space-y-2 pb-2">
@@ -239,7 +245,7 @@ function BulkEditStopsForm({ selectedCount, drivers, stores, allDeliveries, pati
               value={values.driverChoice}
               onValueChange={(value) => setValues((current) => ({ ...current, driverChoice: value }))}>
               
-              <SelectTrigger style={getFieldStyle('driverChoice')}>
+              <SelectTrigger className={changedClass('driverChoice')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="z-[50060]">
@@ -260,8 +266,7 @@ function BulkEditStopsForm({ selectedCount, drivers, stores, allDeliveries, pati
               type="date"
               value={values.delivery_date}
               onChange={(event) => setValues((current) => ({ ...current, delivery_date: event.target.value }))}
-              className="h-9"
-              style={getFieldStyle('delivery_date')} />
+              className={`h-9 ${changedClass('delivery_date')}`} />
           </div>
 
           {(isDriver || isAdmin) ? (
@@ -283,7 +288,7 @@ function BulkEditStopsForm({ selectedCount, drivers, stores, allDeliveries, pati
               value={values.statusChoice}
               onValueChange={(value) => setValues((current) => ({ ...current, statusChoice: value }))}>
               
-              <SelectTrigger style={getFieldStyle('statusChoice')}>
+              <SelectTrigger className={changedClass('statusChoice')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent className="z-[50060]">
@@ -297,7 +302,7 @@ function BulkEditStopsForm({ selectedCount, drivers, stores, allDeliveries, pati
           <div className="space-y-2">
             <Label className="text-body">
               Pickup Location
-              {hasMixedPuids && <span className="ml-1 text-xs text-amber-600">(mixed)</span>}
+              {hasMixedPuids && <span className="ml-1 text-xs text-amber-600 dark:text-amber-300">(mixed)</span>}
             </Label>
             <Select
               value={values.storeChoice}
@@ -312,7 +317,7 @@ function BulkEditStopsForm({ selectedCount, drivers, stores, allDeliveries, pati
               }}
               disabled={pickupFieldsDisabled || pickupOptions.length === 0}>
               
-              <SelectTrigger style={getFieldStyle('storeChoice')}>
+              <SelectTrigger className={changedClass('storeChoice')}>
                 <SelectValue placeholder={hasMixedPuids ? "Mixed — disabled" : pickupOptions.length === 0 ? "No store slots available" : "Select store [AM/PM]"} />
               </SelectTrigger>
               <SelectContent className="z-[50060]">
@@ -346,7 +351,7 @@ function BulkEditStopsForm({ selectedCount, drivers, stores, allDeliveries, pati
                   });
                 }}
                 disabled={isSaving}>
-                <SelectTrigger style={getFieldStyle('ampmChoice')}>
+                <SelectTrigger className={changedClass('ampmChoice')}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent className="z-[50060]">
@@ -365,7 +370,7 @@ function BulkEditStopsForm({ selectedCount, drivers, stores, allDeliveries, pati
                 value={values.puid}
                 onChange={(event) => setValues((current) => ({ ...current, puid: event.target.value }))}
                 disabled={pickupFieldsDisabled}
-                style={getFieldStyle('puid')}
+                className={changedClass('puid')}
                 placeholder={hasMixedPuids ? "Mixed — disabled" : ""} />
             </div>
           )}
@@ -391,7 +396,7 @@ function BulkEditStopsForm({ selectedCount, drivers, stores, allDeliveries, pati
                   });
                 }}
                 disabled={isSaving}>
-                <SelectTrigger style={getFieldStyle('ampmChoice')}>
+                <SelectTrigger className={changedClass('ampmChoice')}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent className="z-[50060]">
@@ -410,7 +415,7 @@ function BulkEditStopsForm({ selectedCount, drivers, stores, allDeliveries, pati
                     onChange={(event) => setValues((current) => ({ ...current, delivery_time_start: event.target.value }))}
                     onClear={() => setValues((current) => ({ ...current, delivery_time_start: '' }))}
                     disabled={isSaving}
-                    style={getFieldStyle('delivery_time_start')} />
+                    className={changedClass('delivery_time_start')} />
                 </div>
                 <div className="space-y-2">
                   <Label className="text-body">Time Window End</Label>
@@ -419,7 +424,7 @@ function BulkEditStopsForm({ selectedCount, drivers, stores, allDeliveries, pati
                     onChange={(event) => setValues((current) => ({ ...current, delivery_time_end: event.target.value }))}
                     onClear={() => setValues((current) => ({ ...current, delivery_time_end: '' }))}
                     disabled={isSaving}
-                    style={getFieldStyle('delivery_time_end')} />
+                    className={changedClass('delivery_time_end')} />
                 </div>
               </>
             )}
@@ -442,7 +447,7 @@ function BulkEditStopsForm({ selectedCount, drivers, stores, allDeliveries, pati
                 onChange={(event) => setValues((current) => ({ ...current, delivery_time_start: event.target.value }))}
                 onClear={() => setValues((current) => ({ ...current, delivery_time_start: '' }))}
                 disabled={isSaving}
-                style={getFieldStyle('delivery_time_start')} />
+                className={changedClass('delivery_time_start')} />
             </div>
             <div className="space-y-2">
               <Label className="text-body">Time Window End</Label>
@@ -451,7 +456,7 @@ function BulkEditStopsForm({ selectedCount, drivers, stores, allDeliveries, pati
                 onChange={(event) => setValues((current) => ({ ...current, delivery_time_end: event.target.value }))}
                 onClear={() => setValues((current) => ({ ...current, delivery_time_end: '' }))}
                 disabled={isSaving}
-                style={getFieldStyle('delivery_time_end')} />
+                className={changedClass('delivery_time_end')} />
             </div>
           </div>
         )}
@@ -464,7 +469,7 @@ function BulkEditStopsForm({ selectedCount, drivers, stores, allDeliveries, pati
               checked={values.after_hours_pickup}
               disabled={!afterHoursEnabled || isSaving}
               onCheckedChange={(checked) => setValues(current => ({ ...current, after_hours_pickup: !!checked }))}
-              className="peer h-4 w-4 min-h-4 min-w-4 shrink-0 mt-0.5 rounded-sm border border-primary shadow focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=checked]:border-primary data-[state=indeterminate]:bg-slate-400 data-[state=indeterminate]:border-slate-400 data-[state=indeterminate]:text-white dark:data-[state=indeterminate]:bg-slate-500 dark:data-[state=indeterminate]:border-slate-500">
+              className="peer h-4 w-4 min-h-4 min-w-4 shrink-0 mt-0.5 rounded-sm border border-primary dark:border-slate-400 shadow focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=checked]:border-primary data-[state=indeterminate]:bg-slate-400 data-[state=indeterminate]:border-slate-400 data-[state=indeterminate]:text-white dark:data-[state=indeterminate]:bg-slate-500 dark:data-[state=indeterminate]:border-slate-500">
               <CheckboxPrimitive.Indicator className="flex items-center justify-center text-current">
                 {values.after_hours_pickup === "indeterminate"
                   ? <Minus className="h-3 w-3" />
@@ -476,10 +481,13 @@ function BulkEditStopsForm({ selectedCount, drivers, stores, allDeliveries, pati
             </span>
           </label>
           <div className="flex gap-2 ml-auto shrink-0">
-            <Button type="button" variant="outline" onClick={onCancel} disabled={isSaving}>
+            <Button type="button" variant="outline" onClick={onCancel} disabled={isSaving} className="bulk-cancel-btn text-slate-900 dark:text-slate-100 dark:border-slate-500 dark:bg-transparent dark:hover:bg-slate-800">
               Cancel
             </Button>
-            <Button type="submit" disabled={!hasChanges || isSaving}>
+            <Button
+              type="submit"
+              disabled={!hasChanges || isSaving}
+              className="bulk-apply-btn bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-600 dark:text-white dark:hover:bg-emerald-500 disabled:bg-slate-300 disabled:text-slate-500 dark:disabled:bg-slate-700 dark:disabled:text-slate-400 disabled:opacity-100">
               {isSaving ? "Updating..." : "Apply"}
             </Button>
           </div>

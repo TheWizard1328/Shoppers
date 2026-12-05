@@ -764,6 +764,42 @@ html.auto-theme.dark input[type="month"] {
   color-scheme: dark;
 }
 
+/* BULK EDIT: CHANGED-FIELD HIGHLIGHT (owner report Dec 4 2026). A field the
+   owner changes on the Bulk Edit Stops panel used to get an inline pale-amber
+   background (#fef3c7) that ignored the theme, so in dark mode its white value
+   text landed on near-white yellow and disappeared (Time Window Start read as a
+   blank yellow box). The highlight is now a class with a light and a dark
+   variant, each pairing its own background with a readable text colour. The dark
+   rules repeat the native-field selectors so they outrank the "native fields
+   never paint a white box" rule above. */
+.bulk-changed {
+  background-color: #fef3c7 !important;
+  border-color: #f59e0b !important;
+  color: #0f172a !important;
+}
+html.dark-theme .bulk-changed,
+html.auto-theme.dark .bulk-changed,
+html.dark-theme input.bulk-changed[type="date"],
+html.dark-theme input.bulk-changed[type="time"],
+html.auto-theme.dark input.bulk-changed[type="date"],
+html.auto-theme.dark input.bulk-changed[type="time"],
+html.dark-theme button.bulk-changed[role="combobox"],
+html.auto-theme.dark button.bulk-changed[role="combobox"] {
+  background-color: rgba(245, 158, 11, 0.22) !important;
+  border-color: #f59e0b !important;
+  color: #fef3c7 !important;
+  -webkit-text-fill-color: #fef3c7;
+}
+html.dark-theme .bulk-changed span,
+html.auto-theme.dark .bulk-changed span { color: #fef3c7 !important; }
+/* Clear (x) button inside the time field stays visible on both highlights. */
+.bulk-changed ~ .bulk-clear-x { color: #78350f; }
+html.dark-theme .bulk-changed ~ .bulk-clear-x,
+html.auto-theme.dark .bulk-changed ~ .bulk-clear-x { color: #fde68a; }
+/* Disabled / placeholder text in a bulk-edit select must stay legible on dark. */
+html.dark-theme [data-bulk-edit] button[role="combobox"]:disabled,
+html.auto-theme.dark [data-bulk-edit] button[role="combobox"]:disabled { color: #94a3b8; }
+
 /* iOS date field containment (owner report Nov 15 2026, iPhone photo of Edit Delivery).
    Safari renders <input type="date"> as a native control with an intrinsic min-width and
    its own box (-webkit-appearance), so inside a narrow flex/grid panel it ignored width:100%
