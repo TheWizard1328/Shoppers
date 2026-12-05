@@ -2058,25 +2058,13 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // Correcting Debit/Credit to Cash, E-Trans or Cheque stamps the delivery
         // AFTER the old Square row, and that row must stop dragging the COD back
         // into Collected ("the page refuses to update when the delivery changed").
-        if (swipedEntry && !isCard) {
-          // A correction NOTE is timestamp-free proof the owner set this COD to
-          // non-card money, so the old card row can never pull it back into Collected.
-          const _notesLc = String(d?.delivery_notes || '').toLowerCase();
-          const _nonCardNote = Math.max(_notesLc.lastIndexOf('collected in cash.'), _notesLc.lastIndexOf('collected by cheque.'), _notesLc.lastIndexOf('collected by e-transfer.'));
-          const _cardNote = _notesLc.lastIndexOf('paid via drivers');
-          if (_nonCardNote >= 0 && _nonCardNote > _cardNote) swipedEntry = null;
-          else if (!d?.cod_confirmed_collected && !d?.cod_card_spend_at) swipedEntry = null;
-          else {
-          const _updMs = d?.updated_date ? new Date(d.updated_date).getTime() : 0;
-          const _occMs = swipedEntry?.occurred_at ? new Date(swipedEntry.occurred_at).getTime() : 0;
-          if (Number.isFinite(_updMs) && _updMs > 0 && Number.isFinite(_occMs) && _occMs < _updMs) swipedEntry = null;
-        }
-        }
-        // A cash-recorded COD whose money landed on a card TODAY is collected
-        // card money — never dropped by the cash rule above.
-        if (!isCard && !swipedEntry && !refundedAt) continue;
-        const effLabel = refundedAt ? 'Refunded' : isCard ? label :
-        String(swipedEntry?.card_brand || '').toUpperCase() === 'INTERAC' ? 'Debit' : 'Credit';
+        // ONE RULE (owner rule Dec 5 2026): the delivery decides. A COD is on
+        // this Collected card only when its own record says Debit or Credit; a
+        // Square row annotates the money on that row and never adds or removes a
+        // delivery from the list. Every marker/timestamp guard that used to sit
+        // here is gone, so the page cannot disagree with the delivery again.
+        if (!isCard && !refundedAt) continue;
+        const effLabel = refundedAt ? 'Refunded' : label;
 
         const gross = refundedAt ? Number(d?.cod_refunded_amount || 0) : (required > 0 ? required : paidSum) / 100;
         const mark = manualSpendMarksRef.current?.[String(d.id)];

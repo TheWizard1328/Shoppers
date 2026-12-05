@@ -1560,74 +1560,15 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
     if (!cardCollectedByLocCents.has(key)) cardCollectedByLocCents.set(key, []);
     cardCollectedByLocCents.get(key).push(r);
   }
-  // OWNER CORRECTION MARKER (Dec 5 2026, the Sherry Lee Reynolds Dec 3 report):
-  // the durable, TIMESTAMP-FREE proof that the owner set this COD to non-card
-  // money. changeCodTender and the delivery card's type editor append these to
-  // delivery_notes and the LAST marker wins. While a non-card marker stands, no
-  // Square ledger row may call this COD card-collected. The earlier guard keyed
-  // on d.updated_date, but the delivery projections this math receives can omit
-  // that field, so the guard failed OPEN and her corrected Cash COD vanished from
-  // both Collected (tender is cash) and Uncollected (the old $35 row still
-  // "proved" it was on the card).
-  const ownerCorrectedToNonCard = (d) => {
-    const notes = String(d?.delivery_notes || '').toLowerCase();
-    if (!notes) return false;
-    const cardMark = notes.lastIndexOf('paid via drivers');
-    const nonCardMark = Math.max(
-      notes.lastIndexOf('collected in cash.'),
-      notes.lastIndexOf('collected by cheque.'),
-      notes.lastIndexOf('collected by e-transfer.')
-    );
-    return nonCardMark >= 0 && nonCardMark > cardMark;
-  };
-  const isSquareCardCollected = (d) => {
-    const id = d?.id ? String(d.id) : null;
-    // OWNER RULE (Dec 5 2026): a Square collection only speaks for this COD
-    // while the delivery's OWN recorded tender is still a card type. Correcting
-    // a Debit/Credit to Cash, E-Trans or Cheque stamps the delivery AFTER that
-    // ledger row, and the old card collection must not keep the COD out of the
-    // Uncollected lists (report: "the page refuses to update when the delivery's
-    // collection type changed"). A collection newer than the edit still wins.
-    // FIELD-BASED TENDER RULE (owner report Dec 5 2026, w91): "Sherry Lee
-    // Reynolds now shows up for a fraction of a sec then gone again." The note
-    // marker and updated_date both live only on the full delivery record; the
-    // stripped delivery projections this math re-runs against omit them, so the
-    // marker guard answered "collected" on the second pass and the row vanished.
-    // A completed COD whose payments carry NO card type, with NO card-spend stamp
-    // and NO confirmed-collected stamp, is drawer money — the owner corrected the
-    // tender, so no ledger row may pull it back out of the Uncollected lists.
-    // A COD Square really did collect carries cod_confirmed_collected and/or
-    // cod_card_spend_at (the Dec 4 w46 case), so those rows are untouched.
-    const _tenderTypes = (Array.isArray(d?.cod_payments) ? d.cod_payments : []).map((pm) => String(pm?.type || '').trim().toLowerCase());
-    const _stillCard = _tenderTypes.some((t) => t === 'debit' || t === 'credit');
-    const _hasNonCard = _tenderTypes.some((t) => !!t && t !== 'debit' && t !== 'credit');
-    const _stampedCollected = !!d?.cod_confirmed_collected || !!d?.cod_card_spend_at;
-    if (_hasNonCard && !_stillCard && !_stampedCollected) return false;
-    const _editedAt = d?.updated_date ? new Date(d.updated_date).getTime() : 0;
-    const _afterEdit = (row) => {
-      if (_stillCard) return true;
-      if (ownerCorrectedToNonCard(d)) return false; // the owner says this is not card money
-      const occ = row?.occurred_at ? new Date(row.occurred_at).getTime() : 0;
-      return !(Number.isFinite(_editedAt) && _editedAt > 0 && Number.isFinite(occ) && occ < _editedAt);
-    };
-    if (id && (cardCollectedRows || []).some((r) => String(r?.delivery_id || '') === id && _afterEdit(r))) return true;
-    const cents = Math.round(Number(d?.cod_total_amount_required || 0) * 100);
-    if (cents <= 0) return false;
-    const locId = storeToLoc.get(String(d?.store_id || ''));
-    if (!locId) return false;
-    const rows = cardCollectedByLocCents.get(`${locId}|${cents}`) || [];
-    if (rows.length === 0) return false;
-    const delivDate = String(d?.delivery_date || '').slice(0, 10);
-    const patientName = String(patientNameOf(d?.patient_id) || '').trim().toLowerCase();
-    return rows.some((r) => {
-      if (!_afterEdit(r)) return false;
-      const rDate = String(edmontonWallString(new Date(r.occurred_at))).slice(0, 10);
-      if (delivDate && rDate && rDate < delivDate) return false; // a collection before the stop cannot be this money
-      const rowName = codItemNameToPatient(r?.cod_item_name);
-      if (rowName && patientName && rowName !== patientName) return false; // same amount, different patient
-      return true;
-    });
-  };
+  // ONE RULE (owner rule Dec 5 2026): the delivery's own cod_payments decide
+  // whether a COD is collected on a card. Square's ledger annotates a collected
+  // row with money detail (fee, loan, folder, settle) and never moves a COD
+  // between Collected and Uncollected. The guards that used to live here
+  // (updated_date, note markers, confirmed stamps, ledger cents+name matching)
+  // are deleted on purpose: each one let money evidence outvote the delivery,
+  // which is exactly the "confusing rules" the owner called out.
+  const isSquareCardCollected = (d) => codIsCollectedOnCard(d);
+
   // LEGACY RETRY-PAIR INDEX (owner report Oct 8 2026, the $12.17 TR61/TR68
   // pair): a failed COD retried BEFORE the cod_retried_at stamp shipped (or
   // retried from a device still running pre-fix code, e.g. the lagging
