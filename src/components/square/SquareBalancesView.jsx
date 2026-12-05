@@ -845,6 +845,13 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   const driverNameCacheRef = useRef(new Map());
   const cardPaidDeliveryIdsRef = useRef(new Set());
   const catalogUncollectedByLocRef = useRef({});
+  // Patient names already accounted for by a whole-payment card (one Square sale
+  // covering several COD items). Those items are INSIDE that card, so they must
+  // not also appear as their own Collected or Uncollected rows (owner report
+  // Dec 5 2026: 'now you've duplicated the same 4 items and their card spend and
+  // settlements, and Catherine Hudson is duplicated as uncollected and
+  // collected').
+  const wholePayCoveredRef = useRef({});
   const [weeklyCodAvgByLoc, setWeeklyCodAvgByLoc] = useState({}); // 7-day avg daily CODs per card (excl. today)
   const [isLoading, setIsLoading] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -2395,6 +2402,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             rowsByLocName.get(k).push(r);
           }
         }
+        const coveredByLoc = {};
         for (const e of ledgerRaw) {
           if (!e?.id || e?.delivery_id) continue;
           const namesRaw = String(e?.cod_item_name || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -2415,6 +2423,22 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             };
           });
           const first = (rowsByLocName.get(`${locId}|${nameOfItem(namesRaw[0]).toLowerCase()}`) || [])[0] || null;
+          // THE CARD OWNS ITS ITEMS. Drop every Collected row for these patients
+          // at this location — their own single rows and any older combined card
+          // whose items are all covered here — so the money is shown once, by the
+          // payment that actually took it.
+          const coveredNames = new Set(items.map((i) => String(i.patientName || '').trim().toLowerCase()).filter(Boolean));
+          byLoc.set(locId, (byLoc.get(locId) || []).filter((r) => {
+            const nm = String(r?.patientName || '').trim().toLowerCase();
+            if (nm && coveredNames.has(nm)) return false;
+            if (Array.isArray(r?.combinedItems) && r.combinedItems.length) {
+              const all = r.combinedItems.every((it) => coveredNames.has(String(it?.patientName || '').trim().toLowerCase()));
+              if (all) return false;
+            }
+            return true;
+          }));
+          if (!coveredByLoc[locId]) coveredByLoc[locId] = new Set();
+          for (const nm of coveredNames) coveredByLoc[locId].add(nm);
           let wall = null;
           try { wall = edmontonWallString(parseAnyTimestamp(e.occurred_at)); } catch (_) {/* no wall clock */}
           const feeC = Math.round(Number(e.fee_cents) || 0);
@@ -2442,6 +2466,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             feeParts: { fee: feeC / 100, folder: folderC / 100, loan: loanC / 100 }
           });
         }
+        wholePayCoveredRef.current = coveredByLoc;
       } catch (e) {
         console.warn('[SquareBalances] combined-transaction grouping skipped:', e?.message || e);
       }
@@ -4546,8 +4571,13 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                   };
                   const _localLoc = localOutstanding?.[loc.location_id] || null;
                   const _serverLoc = codOutstandingByLoc[loc.location_id] || null;
-                  const outItems = _unionById(_localLoc?.items, _serverLoc?.items);
-                  const cashItems = _unionById(_localLoc?.cashItems, _serverLoc?.cashItems);
+                  // An item inside a whole-payment card is not uncollected money any
+                  // more: the card shows it as collected by that payment. Filter both
+                  // feeds by the names the ledger pass recorded for this location.
+                  const _coveredNames = wholePayCoveredRef.current?.[loc.location_id];
+                  const _notCovered = (r) => !(_coveredNames && _coveredNames.has(String(r?.patient || r?.patientName || '').trim().toLowerCase()));
+                  const outItems = _unionById(_localLoc?.items, _serverLoc?.items).filter(_notCovered);
+                  const cashItems = _unionById(_localLoc?.cashItems, _serverLoc?.cashItems).filter(_notCovered);
                   // EARLIEST-DATE RULE (Oct 27 2026): kept failed items carry
                   // covers_retry_ids — the ACTIVE retry deliveries whose
                   // charge they already represent. Those retries' catalog
