@@ -1563,15 +1563,17 @@ export function useStopCardStartActions({
     const nextStop = incompleteDeliveries[0] || null;
 
     // ── ROUTE FINISHED (owner report Dec 4 2026) ────────────────────────────
-    // Ending the route on the last IN-TRANSIT stop was wrong: Robert completed a
-    // stop at 21:42 and was set off duty while an interstore drop-off still sat
-    // on his board. That stop was never accepted, so it was 'pending', and the
-    // old test threw pending away — the route looked empty.
+    // Robert completed a stop at 21:42 and was set off duty while an interstore
+    // drop-off was still on his route. That drop-off was NEVER pending (owner
+    // correction: interstore legs are written in_transit and stay that way), so
+    // the fault was not the status filter — the client list did not carry the
+    // stop at all. It is now verified against the device store and the server
+    // before a route may end (see below).
     //
-    // A pending stop holds the route open when it is already sequenced into this
-    // route (stop_order > 0): that is his own remaining work. An unsequenced
-    // pending row is a store stage that is not part of his run yet, so it still
-    // does not hold the route open.
+    // A pending stop still holds the route open when it is sequenced into this
+    // route (stop_order > 0): that is the driver's own remaining work, and
+    // autoIdleDetector.readTodayStops has always counted it that way. An
+    // unsequenced pending row is a store stage that is not part of his run yet.
     //
     // The next-flag promotion above stays ACTIVE-ONLY on purpose — a pending stop
     // must never be promoted to isNextDelivery.
@@ -1591,16 +1593,49 @@ export function useStopCardStartActions({
 
     let routeIsFinished = !allDriverDeliveries.some(isOutstandingStop) && knownOutstandingIds.length === 0;
 
+    // CORRECTION (owner, Dec 4 2026): his interstore drop-off was NEVER pending —
+    // it was written with status in_transit at 16:27 and stayed that way, and the
+    // optimizer sequenced it all evening. So the old pending filter was not the
+    // cause: the CLIENT LIST was wrong about it at 21:42, which made the route
+    // look empty. Two independent reads now have to agree before a route ends.
     if (routeIsFinished) {
-      // The in-memory list lags a stop created seconds ago, so the device store
-      // gets the last word. One read, and only on the finish path.
+      // 1) The device store, which is where the optimizer reads the route from.
+      //    Catches a stop the dashboard array simply never received.
+      let localRows = [];
       try {
         const { offlineDB } = await import('../utils/offlineDatabase');
-        const storedRows = await offlineDB.getDeliveriesByDateRange(delivery.delivery_date, delivery.delivery_date);
-        if (Array.isArray(storedRows) && storedRows.some((row) => row && row.driver_id === delivery.driver_id && isOutstandingStop(row))) {
+        localRows = (await offlineDB.getDeliveriesByDateRange(delivery.delivery_date, delivery.delivery_date)) || [];
+        if (localRows.some((row) => row && row.driver_id === delivery.driver_id && isOutstandingStop(row))) {
           routeIsFinished = false;
         }
-      } catch { /* keep the in-memory answer */ }
+      } catch { /* no device store answer — fall through to the server */ }
+
+      // 2) The server. Catches a device row carrying a stale delivery_date (the
+      //    transfer passes were stamping 2026-12-05 onto tonight's stops), which
+      //    hides a real stop from BOTH the array and the date-filtered store read.
+      //    A stop the device already holds as terminal is ignored — that is a
+      //    completion whose server write has not landed yet.
+      if (routeIsFinished) {
+        try {
+          const { base44 } = await import('@/api/base44Client');
+          const localById = new Map(localRows.filter(Boolean).map((row) => [String(row.id), row]));
+          const remoteRows = await Promise.race([
+            base44.entities.Delivery.filter({
+              driver_id: delivery.driver_id,
+              delivery_date: delivery.delivery_date,
+            }),
+            new Promise((resolve) => setTimeout(() => resolve(null), 6000)),
+          ]);
+          if (Array.isArray(remoteRows)) {
+            const stillOpenOnServer = remoteRows.some((row) => {
+              if (!isOutstandingStop(row)) return false;
+              const local = localById.get(String(row.id));
+              return !(local && FINISHED_STATUSES.includes(local.status));
+            });
+            if (stillOpenOnServer) routeIsFinished = false;
+          }
+        } catch { /* offline or server refused — keep the device answer */ }
+      }
     }
 
     // CRITICAL: Lock completion fields BEFORE setAndCenterNextDelivery fires.
