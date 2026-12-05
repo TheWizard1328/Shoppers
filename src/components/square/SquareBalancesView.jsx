@@ -2065,6 +2065,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           const _nonCardNote = Math.max(_notesLc.lastIndexOf('collected in cash.'), _notesLc.lastIndexOf('collected by cheque.'), _notesLc.lastIndexOf('collected by e-transfer.'));
           const _cardNote = _notesLc.lastIndexOf('paid via drivers');
           if (_nonCardNote >= 0 && _nonCardNote > _cardNote) swipedEntry = null;
+          else if (!d?.cod_confirmed_collected && !d?.cod_card_spend_at) swipedEntry = null;
           else {
           const _updMs = d?.updated_date ? new Date(d.updated_date).getTime() : 0;
           const _occMs = swipedEntry?.occurred_at ? new Date(swipedEntry.occurred_at).getTime() : 0;

@@ -1588,8 +1588,21 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
     // ledger row, and the old card collection must not keep the COD out of the
     // Uncollected lists (report: "the page refuses to update when the delivery's
     // collection type changed"). A collection newer than the edit still wins.
-    const _tenderTypes = (Array.isArray(d?.cod_payments) ? d.cod_payments : []).map((pm) => String(pm?.type || '').toLowerCase());
-    const _stillCard = _tenderTypes.includes('debit') || _tenderTypes.includes('credit');
+    // FIELD-BASED TENDER RULE (owner report Dec 5 2026, w91): "Sherry Lee
+    // Reynolds now shows up for a fraction of a sec then gone again." The note
+    // marker and updated_date both live only on the full delivery record; the
+    // stripped delivery projections this math re-runs against omit them, so the
+    // marker guard answered "collected" on the second pass and the row vanished.
+    // A completed COD whose payments carry NO card type, with NO card-spend stamp
+    // and NO confirmed-collected stamp, is drawer money — the owner corrected the
+    // tender, so no ledger row may pull it back out of the Uncollected lists.
+    // A COD Square really did collect carries cod_confirmed_collected and/or
+    // cod_card_spend_at (the Dec 4 w46 case), so those rows are untouched.
+    const _tenderTypes = (Array.isArray(d?.cod_payments) ? d.cod_payments : []).map((pm) => String(pm?.type || '').trim().toLowerCase());
+    const _stillCard = _tenderTypes.some((t) => t === 'debit' || t === 'credit');
+    const _hasNonCard = _tenderTypes.some((t) => !!t && t !== 'debit' && t !== 'credit');
+    const _stampedCollected = !!d?.cod_confirmed_collected || !!d?.cod_card_spend_at;
+    if (_hasNonCard && !_stillCard && !_stampedCollected) return false;
     const _editedAt = d?.updated_date ? new Date(d.updated_date).getTime() : 0;
     const _afterEdit = (row) => {
       if (_stillCard) return true;
