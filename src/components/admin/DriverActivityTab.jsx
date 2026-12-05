@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RefreshCw, Plus, Edit, Trash2, Loader2, Clock, User, LayoutGrid, List, BarChart2, AlertCircle } from 'lucide-react';
-import { edmontonDateTimeInput, edmontonTodayKey, edmontonWallHM, wallMinutesBetween } from '@/components/utils/albertaTime';
+import { edmontonDateTimeInput, edmontonTodayKey, edmontonWallHM, edmontonWallString, wallMinutesBetween } from '@/components/utils/albertaTime';
 import {
   LEGEND_ITEMS, sourceMeta, describeSource,
   loadDutyStatusLogsForDate, buildAnnotationMap
@@ -26,8 +26,43 @@ const formatDuration = (minutes) => {
   if (!minutes || minutes <= 0) return '0m';
   const h = Math.floor(minutes / 60);
   const m = Math.round(minutes % 60);
-  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+  // Minutes are padded so every duration in this tab reads the same way
+  // ("3h 05m", never "3h 5m") — the segment cards now sit beside the day total.
+  return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m`;
 };
+
+// OWNER SPEC (Dec 4 2026): in the Edit Activity Segments panel every segment
+// shows its own duration, and every segment after the first also shows the
+// running total of the segments above it in brackets, so the last card's
+// bracket is the whole day. Running total is the SUM of the segments, not the
+// clock elapsed from the first start — the gaps between them are breaks and are
+// deliberately not counted (they are unpaid).
+const segmentMinutesFromInputs = (seg) => {
+  if (!seg?.start_time) return null;
+  // A segment with no end time is the live one; show what it has run so far.
+  const end = seg.end_time || edmontonWallString(new Date());
+  const mins = wallMinutesBetween(seg.start_time, end);
+  return Number.isFinite(mins) && mins >= 0 ? mins : null;
+};
+
+// Cumulative minutes for cards 1..i (nulls contribute nothing).
+const runningTotalsFor = (list) => {
+  let acc = 0;
+  return list.map((m) => { acc += m || 0; return acc; });
+};
+
+// The duration block that sits in the empty space beside "Segment N".
+function SegmentDurationBadge({ minutes, running, showRunning }) {
+  if (minutes == null) return null;
+  return (
+    <span className="ml-auto mr-2 flex items-baseline gap-1.5 tabular-nums">
+      <span className="text-xs font-semibold text-label">{formatDuration(minutes)}</span>
+      {showRunning && (
+        <span className="text-[11px] text-slate-500 dark:text-slate-400">({formatDuration(running)})</span>
+      )}
+    </span>
+  );
+}
 
 const formatTime = (isoStr) => {
   if (!isoStr) return '—';
@@ -383,6 +418,9 @@ function SegmentDialog({ record, onSave, onClose, annotations }) {
   );
   const [saving, setSaving] = useState(false);
 
+  const segmentMinutes = segments.map(segmentMinutesFromInputs);
+  const runningTotals = runningTotalsFor(segmentMinutes);
+
   const addSegment = () => setSegments((prev) => [...prev, { start_time: '', end_time: '', tot: '' }]);
   const removeSegment = (i) => setSegments((prev) => prev.filter((_, idx) => idx !== i));
   const updateSegment = (i, field, val) => setSegments((prev) => prev.map((s, idx) => idx === i ? { ...s, [field]: val } : s));
@@ -450,6 +488,10 @@ function SegmentDialog({ record, onSave, onClose, annotations }) {
             style={openMeta ? { borderLeftWidth: 4, borderLeftColor: openMeta.hex } : undefined}>
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-label">Segment {i + 1}</span>
+                <SegmentDurationBadge
+                  minutes={segmentMinutes[i]}
+                  running={runningTotals[i]}
+                  showRunning={i > 0} />
                 <Button variant="ghost" size="icon" className="h-6 w-6 text-red-500" aria-label={`Remove segment ${i + 1}`} onClick={() => removeSegment(i)}><Trash2 className="w-3 h-3" /></Button>
               </div>
               <div className="grid grid-cols-2 gap-2 items-end">
@@ -745,6 +787,10 @@ export default function DriverActivityTab({ appUsers = [], cities = [], stores =
   const [showNewForm, setShowNewForm] = useState(false);
   const [newSegments, setNewSegments] = useState([{ start_time: '', end_time: '', tot: '' }]);
   const [savingNew, setSavingNew] = useState(false);
+  // Same duration + running-total readout as the edit panel, so a record being
+  // typed in shows the day's total before it is saved (owner spec Dec 4 2026).
+  const newSegmentMinutes = newSegments.map(segmentMinutesFromInputs);
+  const newRunningTotals = runningTotalsFor(newSegmentMinutes);
 
   const handleCreateNew = async () => {
     if (!newDriverId) {alert('Please select a driver.');return;}
@@ -893,6 +939,10 @@ export default function DriverActivityTab({ appUsers = [], cities = [], stores =
               <div key={i} className="border border-slate-200 dark:border-slate-700 rounded-lg p-3 space-y-2 bg-slate-50 dark:bg-slate-800">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">Segment {i + 1}</span>
+                      <SegmentDurationBadge
+                        minutes={newSegmentMinutes[i]}
+                        running={newRunningTotals[i]}
+                        showRunning={i > 0} />
                       {newSegments.length > 1 &&
                   <Button variant="ghost" size="icon" className="h-6 w-6 text-red-500"
                   aria-label={`Remove segment ${i + 1}`}
