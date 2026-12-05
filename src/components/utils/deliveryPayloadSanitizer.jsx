@@ -1,5 +1,6 @@
 import { ensureDeliveryIdentity } from './deliveryIdentity';
 import { base44 } from '@/api/base44Client';
+import { offlineDB } from './offlineDatabase';
 
 const FALLBACK_ALLOWED_FIELDS = new Set([
   // ── Identity / assignment ──────────────────────────────────────────────────
@@ -160,6 +161,34 @@ const normalizeValue = (key, value, fieldSchema) => {
   return value;
 };
 
+// ▸ DRIVER NAME SAFETY NET (owner report Dec 5 2026): Sharuk's Add to Route
+// stops created from 4:03 PM on landed with the platform login name "sharu
+// harshan" while everything before carried the AppUser name "Sharuk", and the
+// Square Balances badge showed both spellings for one driver. Rule (w39):
+// Delivery.driver_name is ALWAYS the AppUser.user_name for that driver_id, no
+// matter which path built the payload. Every create and update funnels through
+// this sanitizer, so the name is resolved HERE from the AppUser the device
+// already holds. It only ever REPLACES a name with the AppUser's; when no
+// AppUser resolves the incoming value is left exactly as it was, so this can
+// never blank a name. Cached per driver id so a batch of nine stops costs one
+// lookup, and a miss is not cached so a late-loading AppUser still resolves.
+const driverNameCache = new Map();
+const canonicalDriverName = async (driverId) => {
+  const id = driverId ? String(driverId) : '';
+  if (!id || id === 'unassigned') return null;
+  if (driverNameCache.has(id)) return driverNameCache.get(id);
+  try {
+    let rows = await offlineDB.getByIndex(offlineDB.STORES.APP_USERS, 'user_id', id).catch(() => []);
+    let name = String(rows?.[0]?.user_name || '').trim();
+    if (!name) {
+      const byId = await offlineDB.getById?.(offlineDB.STORES.APP_USERS, id).catch(() => null);
+      name = String(byId?.user_name || '').trim();
+    }
+    if (name) { driverNameCache.set(id, name); return name; }
+  } catch { /* fall through: leave the incoming name alone */ }
+  return null;
+};
+
 export const sanitizeDeliveryPayload = async (delivery = {}, options = {}) => {
   // stampIdentity:false — for UPDATE payloads. An update is a partial object with
   // no delivery_id, so stamping here minted a brand-new DID- id and the caller
@@ -191,6 +220,13 @@ export const sanitizeDeliveryPayload = async (delivery = {}, options = {}) => {
   // this sanitizer, so stamping delivery_id + company_id HERE means no caller
   // can ship a stop with a blank company_id even if it never called
   // ensureDeliveryIdentity itself.
+  // Only touch the name when the payload actually carries a driver_id and a
+  // driver_name (a partial update with neither never gains one).
+  if (clean.driver_id && Object.prototype.hasOwnProperty.call(clean, 'driver_name')) {
+    const canonical = await canonicalDriverName(clean.driver_id);
+    if (canonical && clean.driver_name !== canonical) clean.driver_name = canonical;
+  }
+
   return stampIdentity ? ensureDeliveryIdentity(clean) : clean;
 };
 
