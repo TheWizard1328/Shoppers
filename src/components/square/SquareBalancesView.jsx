@@ -2274,7 +2274,16 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           const sq = txKeyOf(e.square_id);
           if (!entriesBySquare.has(sq)) entriesBySquare.set(sq, []);
           entriesBySquare.get(sq).push(e);
-          if (!entryByDelivery.has(String(e.delivery_id))) entryByDelivery.set(String(e.delivery_id), e);
+          // NEWEST WINS (owner report Dec 5 2026, the 3:00 AM $13.13 sale).
+          // A delivery that was charged in two payments has a ledger row for
+          // each, and keeping the FIRST one left two items pinned to yesterday's
+          // ring while the third moved to today's payment, so one swipe rendered
+          // as TWO transactions. The latest collection is the one that took the
+          // money, so it is the one the row belongs to.
+          const _prevEntry = entryByDelivery.get(String(e.delivery_id));
+          if (!_prevEntry || String(e.occurred_at || '') >= String(_prevEntry.occurred_at || '')) {
+            entryByDelivery.set(String(e.delivery_id), e);
+          }
         }
         const sumCents = (arr, f) => arr.reduce((s, e) => s + (Number.isFinite(e?.[f]) ? Math.round(Number(e[f])) : 0), 0);
         // GLOBAL TX GROUPING (owner report Oct 26 2026, Somia Siffledeen KW +
