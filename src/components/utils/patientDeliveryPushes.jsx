@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { base44 } from '@/api/base44Client';
+import { edmontonTodayKey } from '../utils/albertaTime';
 
 /**
  * Patient delivery pushes (owner spec Nov 24 2026).
@@ -148,13 +149,17 @@ async function pushPatient(patientId, title, body, tag, store = {}) {
   }).catch(() => ({ sent: 0, in_app: false }));
 }
 
+// OWNER REPORT (Dec 4 2026): "it's this UTC time issue again". These two used to
+// subtract a flat 6 hours and then take the UTC date, which is only right while
+// Edmonton is on MDT. In MST the day flips an hour early, so between 11 PM and
+// midnight "today" read as tomorrow. Use the Edmonton formatter instead.
 function albertaTodayKey() {
-  return new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return edmontonTodayKey(new Date());
 }
 
 /** YYYY-MM-DD for tomorrow in Edmonton, so a move can say "Tomorrow". */
 function albertaTomorrowKey() {
-  return new Date(Date.now() - 6 * 60 * 60 * 1000 + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return edmontonTodayKey(new Date(Date.now() + 24 * 60 * 60 * 1000));
 }
 
 /** "Tomorrow" / "Thu, Nov 27" for the moved notice. */

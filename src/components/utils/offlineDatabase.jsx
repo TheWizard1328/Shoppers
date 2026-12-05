@@ -912,11 +912,20 @@ const _enforceBlankTransferredWindow = (record) => {
  * server already held the new one. Any bulk write whose incoming record is
  * OLDER than the stored copy keeps the stored delivery_date.
  */
-const _protectTransferredDate = async (records) => {
+const _protectTransferredDate = async (records, dominantDate = '') => {
   const out = [];
   for (const rec of records) {
     try {
-      if (!rec || !rec.id || !String(rec.delivery_notes || '').includes('Delivery Transferred')) { out.push(rec); continue; }
+      if (!rec || !rec.id) { out.push(rec); continue; }
+      // OWNER REPORT (Dec 4 2026): the note test was too narrow. A stop that was
+      // never transferred can still be written with the wrong day by a stale full
+      // route snapshot, and a wrong delivery_date hides that stop from every
+      // date-filtered list — including the route-finished check, which then set
+      // the driver off duty with the stop still to do. A row that is the odd date
+      // out in its own batch is exactly that shape, so it gets the same test.
+      const _noted = String(rec.delivery_notes || '').includes('Delivery Transferred');
+      const _oddDate = !!dominantDate && String(rec.delivery_date || '') !== dominantDate;
+      if (!_noted && !_oddDate) { out.push(rec); continue; }
       const stored = await getById(STORES.DELIVERIES, rec.id);
       if (!stored) { out.push(rec); continue; }
       const storedDate = String(stored.delivery_date || '');
@@ -925,7 +934,7 @@ const _protectTransferredDate = async (records) => {
       const storedMs = new Date(stored.updated_date || 0).getTime();
       const incomingMs = new Date(rec.updated_date || 0).getTime();
       if (Number.isFinite(storedMs) && storedMs > incomingMs) {
-        console.warn('[WINDOW-GATE] kept stored date', storedDate, 'over stale', incomingDate, 'on', rec.id);
+        console.warn('[WINDOW-GATE] kept stored date', storedDate, 'over stale', incomingDate, 'on', rec.id, _noted ? '(transferred)' : '(odd date in batch)');
         out.push({ ...rec, delivery_date: storedDate });
       } else {
         out.push(rec);
@@ -973,7 +982,21 @@ const bulkSave = async (storeName, records) => {
     // (owner report Nov 25 2026: the stop "disappeared" from tomorrow until the
     // app was refreshed, because a local bulk write carrying the pre-transfer
     // date landed after the move). Keep the newer stored date.
-    try { records = await _protectTransferredDate(records); } catch (_) { /* keep originals */ }
+    // The modal delivery_date of THIS batch: a row carrying a different day is the
+    // shape that a stale route snapshot produces, so those rows get the stored-date
+    // comparison too (reads stay limited to the odd rows, never the whole chunk).
+    let _dominantDate = '';
+    try {
+      const _counts = new Map();
+      for (const r of records) {
+        const k = String(r?.delivery_date || '');
+        if (k) _counts.set(k, (_counts.get(k) || 0) + 1);
+      }
+      let _best = 0;
+      for (const [k, c] of _counts) { if (c > _best) { _best = c; _dominantDate = k; } }
+      if (_best < 2) _dominantDate = '';
+    } catch (_) { _dominantDate = ''; }
+    try { records = await _protectTransferredDate(records, _dominantDate); } catch (_) { /* keep originals */ }
   }
 
   const isPHI = isPHIStore(storeName);
