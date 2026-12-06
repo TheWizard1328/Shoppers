@@ -883,8 +883,9 @@ public class MainActivity extends BridgeActivity {
                     .putString("rxdeliver_preview_boot_pending", "false")
                     .apply();
             } catch (Throwable ignored) { }
-            String hop = mintPreviewHop(prefs);
+            String hop = mintPreviewHopOffThread(prefs);
             savePreviewDiag(prefs, "recover", hop != null, ageH, hop != null ? "re-mint-ok" : "re-mint-failed");
+            postBootDiag("recover", hop != null, ageH, (hop != null ? "re-mint-ok" : "re-mint-failed") + ";hop=" + String.valueOf(hop));
             WebView wv = this.bridge != null ? this.bridge.getWebView() : null;
             if (hop != null && wv != null) {
                 prefs.edit().putString("rxdeliver_preview_blocked", "false").apply();
@@ -900,7 +901,7 @@ public class MainActivity extends BridgeActivity {
                     if (retryWv != null) {
                         new Handler(Looper.getMainLooper()).postDelayed(() -> {
                             try {
-                                String hop2 = mintPreviewHop(getSharedPreferences("CapacitorStorage", MODE_PRIVATE));
+                                String hop2 = mintPreviewHopOffThread(getSharedPreferences("CapacitorStorage", MODE_PRIVATE));
                                 if (hop2 != null) retryWv.loadUrl(hop2);
                             } catch (Throwable ignored) { }
                         }, 5000);
@@ -920,6 +921,53 @@ public class MainActivity extends BridgeActivity {
      * builder sandbox, but its one-time ticket is app-scoped, so the origin is
      * swapped to the real preview deployment. Returns null on any failure.
      */
+    /**
+     * Posts the boot decision to the agent's apkBootDiag endpoint (off the UI thread,
+     * best effort). This is the ONLY evidence path that survives a failed boot: the
+     * 401 page runs no JavaScript, so RemoteLogEntry stays empty and the native
+     * decision would otherwise exist only in logcat, which the owner cannot reach.
+     */
+    private void postBootDiag(final String stage, final boolean mintOk, final double ageH, final String detail) {
+        try {
+            final SharedPreferences prefs = getSharedPreferences("CapacitorStorage", MODE_PRIVATE);
+            final String mintErr = prefs.getString("rxdeliver_preview_mint_error", "");
+            final String version;
+            String v = "";
+            try {
+                android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+                v = pi.versionName + " (" + pi.versionCode + ")";
+            } catch (Throwable ignored) { }
+            version = v;
+            new Thread(() -> {
+                java.net.HttpURLConnection c = null;
+                try {
+                    c = (java.net.HttpURLConnection) new java.net.URL("https://the-users-cdc3be5b.base44.app/functions/apkBootDiag").openConnection();
+                    c.setConnectTimeout(6000);
+                    c.setReadTimeout(6000);
+                    c.setRequestMethod("POST");
+                    c.setDoOutput(true);
+                    c.setRequestProperty("Content-Type", "application/json");
+                    org.json.JSONObject o = new org.json.JSONObject();
+                    o.put("device", android.os.Build.MODEL);
+                    o.put("os_version", android.os.Build.VERSION.RELEASE);
+                    o.put("app_version", version);
+                    o.put("stage", stage);
+                    o.put("mint_ok", mintOk);
+                    o.put("session_age_h", ageH);
+                    o.put("detail", detail == null ? "" : detail);
+                    o.put("mint_error", mintErr == null ? "" : mintErr);
+                    o.put("at", new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).format(new java.util.Date()));
+                    c.getOutputStream().write(o.toString().getBytes("UTF-8"));
+                    int code = c.getResponseCode();
+                    android.util.Log.i("RxDeliver", "boot diag posted: " + code);
+                } catch (Throwable ignored) {
+                } finally {
+                    if (c != null) { try { c.disconnect(); } catch (Throwable ignored) { } }
+                }
+            }, "preview-diag").start();
+        } catch (Throwable ignored) { }
+    }
+
     /**
      * Age in hours of the stored preview_session cookie, read from the JWT's own
      * iat/exp: -1 when there is no cookie at all, 999 when it has already expired.
@@ -977,6 +1025,13 @@ public class MainActivity extends BridgeActivity {
             o.put("mint_ok", mintOk);
             o.put("session_age_h", ageH);
             o.put("app", extra == null ? "" : extra);
+            try {
+                String mintErr = prefs.getString("rxdeliver_preview_mint_error", "");
+                if (mintErr != null && !mintErr.isEmpty()) {
+                    o.put("mint_error", mintErr);
+                    prefs.edit().remove("rxdeliver_preview_mint_error").apply();
+                }
+            } catch (Throwable ignored) { }
             prefs.edit().putString("rxdeliver_preview_diag", o.toString()).apply();
         } catch (Throwable ignored) { }
     }
@@ -1024,8 +1079,31 @@ public class MainActivity extends BridgeActivity {
             return hop.toString();
         } catch (Throwable t) {
             android.util.Log.w("RxDeliver", "Native preview mint failed: " + t);
+            try { prefs.edit().putString("rxdeliver_preview_mint_error", String.valueOf(t)).apply(); } catch (Throwable ignored) { }
             return null;
         }
+    }
+
+    /**
+     * ROOT CAUSE (Dec 6 2026, owner: both devices on 2.40 build 402 STILL 401):
+     * every native mint ran on the UI thread. mintPreviewHop opens an
+     * HttpURLConnection, and Android has thrown NetworkOnMainThreadException for
+     * any main-thread network since Honeycomb, so onCreate's catch swallowed it
+     * and the mint ALWAYS returned null. That is why the only recovery that ever
+     * worked was a storage clear: with no cookie and no env pref the app boots the
+     * live URL, the bundle loads, and UserContext's JavaScript hop (a server-side
+     * function call) mints the ticket instead. The native path could never do it.
+     * This runs the mint off the UI thread and waits for it, so onCreate still gets
+     * a synchronous answer without blocking the network call on the main thread.
+     */
+    private String mintPreviewHopOffThread(SharedPreferences prefs) {
+        final String[] out = new String[] { null };
+        Thread t = new Thread(() -> {
+            try { out[0] = mintPreviewHop(prefs); } catch (Throwable ignored) { }
+        }, "preview-mint");
+        t.start();
+        try { t.join(9000); } catch (InterruptedException ignored) { }
+        return out[0];
     }
 
     @Override
@@ -1104,7 +1182,7 @@ public class MainActivity extends BridgeActivity {
                 haveSession = false;
                 android.util.Log.i("RxDeliver", "Dropped stale preview_session (age " + sessionAgeH + "h)");
             }
-            String freshHop = mintPreviewHop(prefs);
+            String freshHop = mintPreviewHopOffThread(prefs);
             boolean mintOk = freshHop != null;
             if (mintOk) {
                 serverUrl = freshHop;
@@ -1116,8 +1194,9 @@ public class MainActivity extends BridgeActivity {
                 serverUrl = PREVIEW_URL;
                 android.util.Log.i("RxDeliver", "Mint unavailable and no usable session — booting PREVIEW host anyway (never live)");
             }
-            savePreviewDiag(prefs, "boot", mintOk, sessionAgeH,
-                (sessionStale ? "stale-cookie-dropped;" : "") + (haveSession ? "session-kept;" : "no-session;") + (mintOk ? "mint-ok" : "mint-failed"));
+            String bootDetail = (sessionStale ? "stale-cookie-dropped;" : "") + (haveSession ? "session-kept;" : "no-session;") + (mintOk ? "mint-ok" : "mint-failed");
+            savePreviewDiag(prefs, "boot", mintOk, sessionAgeH, bootDetail);
+            postBootDiag("boot", mintOk, sessionAgeH, bootDetail + ";host=" + serverUrl);
             try { prefs.edit().putString("rxdeliver_preview_blocked", "false").apply(); } catch (Throwable ignored) {}
         } else {
             serverUrl = LIVE_URL;
