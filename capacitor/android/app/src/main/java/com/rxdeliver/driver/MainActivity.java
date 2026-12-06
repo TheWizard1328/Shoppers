@@ -837,9 +837,16 @@ public class MainActivity extends BridgeActivity {
                         value -> {
                             try {
                                 String text = value == null ? "" : value.toLowerCase();
-                                if (text.contains("invalid or missing preview authentication") || text.contains("unauthorized")) {
+                                // OWNER RULE (Dec 6 2026): never treat Base44's
+                                // "Preview is starting up" page as a working app. It
+                                // is a 2xx wake-up screen served by the proxy, so it
+                                // is a failure signal here exactly like the 401.
+                                boolean unauthorized = text.contains("invalid or missing preview authentication") || text.contains("unauthorized");
+                                boolean startingUp = text.contains("preview is starting") || text.contains("starting up");
+                                if (unauthorized || startingUp) {
                                     recoveries[0]++;
-                                    android.util.Log.w("RxDeliver", "Preview auth 401 on screen — reminting (attempt " + recoveries[0] + ")");
+                                    android.util.Log.w("RxDeliver", (unauthorized ? "Preview auth 401" : "Preview starting-up page")
+                                        + " on screen — reminting (attempt " + recoveries[0] + ")");
                                     recoverPreviewAuth();
                                 }
                             } catch (Throwable ignored) { }
@@ -858,16 +865,26 @@ public class MainActivity extends BridgeActivity {
      */
     private void recoverPreviewAuth() {
         try {
-            String previewRoot = "https://preview--rx-deliver-2408a9d6.base44.app/";
-            try {
-                android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
-                // Expire only the preview session; the app's own auth lives in
-                // localStorage as a bearer token, so nothing else is disturbed.
-                cm.setCookie(previewRoot, "preview_session=; Max-Age=0; Path=/");
-                cm.flush();
-            } catch (Throwable ignored) { }
+            // Expire only the preview session; the app's own auth lives in
+            // localStorage as a bearer token, so nothing else is disturbed.
+            String previewCookies = null;
+            try { previewCookies = android.webkit.CookieManager.getInstance().getCookie("https://preview--rx-deliver-2408a9d6.base44.app/"); } catch (Throwable ignored) {}
+            double ageH = previewSessionAgeHours(previewCookies);
+            clearPreviewSessionCookie();
             SharedPreferences prefs = getSharedPreferences("CapacitorStorage", MODE_PRIVATE);
+            // Clear the stale routing state that could otherwise pin the next boot:
+            // the boot-pending and blocked flags both make the app distrust preview.
+            // The env preference is re-stamped to preview rather than removed, so a
+            // recovery can never send the owner to the live path.
+            try {
+                prefs.edit()
+                    .putString("rxdeliver_env", "preview")
+                    .putString("rxdeliver_preview_blocked", "false")
+                    .putString("rxdeliver_preview_boot_pending", "false")
+                    .apply();
+            } catch (Throwable ignored) { }
             String hop = mintPreviewHop(prefs);
+            savePreviewDiag(prefs, "recover", hop != null, ageH, hop != null ? "re-mint-ok" : "re-mint-failed");
             WebView wv = this.bridge != null ? this.bridge.getWebView() : null;
             if (hop != null && wv != null) {
                 prefs.edit().putString("rxdeliver_preview_blocked", "false").apply();
@@ -903,6 +920,67 @@ public class MainActivity extends BridgeActivity {
      * builder sandbox, but its one-time ticket is app-scoped, so the origin is
      * swapped to the real preview deployment. Returns null on any failure.
      */
+    /**
+     * Age in hours of the stored preview_session cookie, read from the JWT's own
+     * iat/exp: -1 when there is no cookie at all, 999 when it has already expired.
+     * OWNER REQUEST (Dec 6 2026): "treat a preview_session cookie older than a set
+     * age as stale and skip the sandbox boot entirely." The session lasts 12h, so
+     * anything over 10h is treated as stale: it is dropped before the hop so the
+     * WebView never presents a dead session to the proxy.
+     */
+    private double previewSessionAgeHours(String cookies) {
+        try {
+            if (cookies == null || cookies.isEmpty()) return -1;
+            String tok = null;
+            for (String part : cookies.split(";")) {
+                String p = part.trim();
+                if (p.startsWith("preview_session=")) { tok = p.substring("preview_session=".length()); break; }
+            }
+            if (tok == null || tok.isEmpty()) return -1;
+            String[] seg = tok.split("\\.");
+            if (seg.length < 2) return 999;
+            byte[] raw = android.util.Base64.decode(seg[1],
+                android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING | android.util.Base64.NO_WRAP);
+            org.json.JSONObject claims = new org.json.JSONObject(new String(raw, "UTF-8"));
+            long iat = claims.optLong("iat", 0L);
+            long exp = claims.optLong("exp", 0L);
+            long now = System.currentTimeMillis() / 1000L;
+            if (exp > 0 && exp <= now) return 999;
+            if (iat <= 0) return -1;
+            return (now - iat) / 3600.0;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** Drops only the preview session cookie; the app's own auth is untouched. */
+    private void clearPreviewSessionCookie() {
+        try {
+            android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+            String root = "https://preview--rx-deliver-2408a9d6.base44.app/";
+            cm.setCookie(root, "preview_session=; Max-Age=0; Path=/");
+            cm.flush();
+        } catch (Throwable ignored) { }
+    }
+
+    /**
+     * Records what the native preview boot decided, for the remote log. The mint
+     * and cookie decisions otherwise only reach logcat, which the owner cannot
+     * read (no desktop connection), so this is the only way the next failure can
+     * be identified. UserContext logs and clears this key on boot.
+     */
+    private void savePreviewDiag(SharedPreferences prefs, String stage, boolean mintOk, double ageH, String extra) {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject();
+            o.put("at", new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).format(new java.util.Date()));
+            o.put("stage", stage);
+            o.put("mint_ok", mintOk);
+            o.put("session_age_h", ageH);
+            o.put("app", extra == null ? "" : extra);
+            prefs.edit().putString("rxdeliver_preview_diag", o.toString()).apply();
+        } catch (Throwable ignored) { }
+    }
+
     private String mintPreviewHop(SharedPreferences prefs) {
         try {
             // OWNER REPORT Dec 3 2026 (tablet stuck on "Invalid or missing preview
@@ -1015,18 +1093,31 @@ public class MainActivity extends BridgeActivity {
             try {
                 previewCookies = android.webkit.CookieManager.getInstance().getCookie(PREVIEW_URL);
             } catch (Throwable ignored) {}
-            boolean haveSession = previewCookies != null && previewCookies.contains("preview_session");
+            double sessionAgeH = previewSessionAgeHours(previewCookies);
+            boolean haveSession = sessionAgeH >= 0;
+            // OWNER RULE (Dec 6 2026): a session older than the set age is STALE.
+            // Drop it before anything else, so the WebView can never present a dead
+            // cookie to the proxy (that is what answers with the 401 page instantly).
+            boolean sessionStale = haveSession && sessionAgeH > 10.0;
+            if (sessionStale) {
+                clearPreviewSessionCookie();
+                haveSession = false;
+                android.util.Log.i("RxDeliver", "Dropped stale preview_session (age " + sessionAgeH + "h)");
+            }
             String freshHop = mintPreviewHop(prefs);
-            if (freshHop != null) {
+            boolean mintOk = freshHop != null;
+            if (mintOk) {
                 serverUrl = freshHop;
-                android.util.Log.i("RxDeliver", "Booting PREVIEW with a freshly minted ticket (cookie age is irrelevant)");
+                android.util.Log.i("RxDeliver", "Booting PREVIEW with a freshly minted ticket");
             } else if (haveSession) {
                 serverUrl = PREVIEW_URL;
                 android.util.Log.i("RxDeliver", "Mint unavailable — booting PREVIEW host on the stored session");
             } else {
                 serverUrl = PREVIEW_URL;
-                android.util.Log.i("RxDeliver", "Mint unavailable and no stored session — booting PREVIEW host anyway (never live)");
+                android.util.Log.i("RxDeliver", "Mint unavailable and no usable session — booting PREVIEW host anyway (never live)");
             }
+            savePreviewDiag(prefs, "boot", mintOk, sessionAgeH,
+                (sessionStale ? "stale-cookie-dropped;" : "") + (haveSession ? "session-kept;" : "no-session;") + (mintOk ? "mint-ok" : "mint-failed"));
             try { prefs.edit().putString("rxdeliver_preview_blocked", "false").apply(); } catch (Throwable ignored) {}
         } else {
             serverUrl = LIVE_URL;

@@ -111,6 +111,19 @@ export const UserProvider = ({ children, initialUser = null }) => {
           if (_tok) await Preferences.set({ key: 'rxdeliver_token', value: _tok });
         } catch (_) {}
 
+        // PREVIEW BOOT DIAGNOSTICS (Dec 6 2026): MainActivity's mint and cookie
+        // decisions only reach logcat, which the owner cannot read. It now leaves
+        // the last decision in rxdeliver_preview_diag, and console.warn survives
+        // the prod minifier, so the next preview failure shows up in the remote
+        // logs instead of being invisible.
+        try {
+          const _diag = await Preferences.get({ key: 'rxdeliver_preview_diag' });
+          if (_diag?.value) {
+            console.warn('[PreviewBoot] native boot diag:', _diag.value);
+            await Preferences.remove({ key: 'rxdeliver_preview_diag' });
+          }
+        } catch (_) {}
+
         const currentHost = window.location.hostname;
         if (currentHost === targetHost) return; // Already on the correct domain
 
