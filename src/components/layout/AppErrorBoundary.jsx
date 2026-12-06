@@ -227,7 +227,20 @@ export default class AppErrorBoundary extends React.Component {
       crashCount: prev.crashCount + 1,
     }));
 
-    console.error('❌ CRITICAL ERROR CAUGHT BY ERROR BOUNDARY', error, errorInfo);
+    // LOGGING FIX (owner report Dec 5 2026): this used to pass the raw Error as a
+    // console argument, and the remote logger serialised it to "{}" — every crash
+    // arrived in the logs as "CRITICAL ERROR ... {}" with no name, no message and
+    // no stack, which is why Sharuk's move-to-tomorrow crash could not be traced.
+    // Always log a STRING built from the error's own fields.
+    try {
+      const _errName = (error && (error.name || typeof error)) || 'unknown';
+      const _errMsg = (error && error.message) || String(error || 'no message');
+      const _errStack = String((error && error.stack) || '').slice(0, 1200);
+      const _compStack = String((errorInfo && errorInfo.componentStack) || '').slice(0, 900);
+      console.error(`❌ CRITICAL ERROR CAUGHT BY ERROR BOUNDARY [${_errName}] ${_errMsg} | stack=${_errStack} | componentStack=${_compStack}`);
+    } catch (_logErr) {
+      console.error('❌ CRITICAL ERROR CAUGHT BY ERROR BOUNDARY (unserialisable error)');
+    }
   }
 
   render() {

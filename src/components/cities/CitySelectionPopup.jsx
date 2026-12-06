@@ -12,6 +12,13 @@ export default function CitySelectionPopup({ cities: citiesProp, currentUser, on
   const [error, setError] = useState(null);
   const [cities, setCities] = useState(citiesProp || []);
   const [isLoadingCities, setIsLoadingCities] = useState(!cities.length);
+  // REMEMBERED CITY (owner report Dec 5 2026 — Sharuk, move to tomorrow): a
+  // crash screen forced a restart, and the driver then had to pick his city
+  // again even though AppUser already held it. Keep the last choice on the
+  // device so a restart (or a failed AppUser read) can never re-prompt.
+  const [rememberedCity, setRememberedCity] = useState(() => {
+    try { return localStorage.getItem('rxdeliver_city_id') || null; } catch (_) { return null; }
+  });
 
   // Self-recover: if the boot reached the city-selection path but no cities
   // were loaded from the offline DB / priority fetch (timeout or empty result),
@@ -34,6 +41,19 @@ export default function CitySelectionPopup({ cities: citiesProp, currentUser, on
     })();
     return () => { cancelled = true; };
   }, [citiesProp]);
+
+  // Re-apply the remembered city as soon as the city list is known. A stale id
+  // (city deleted or renamed) is dropped so the picker still shows.
+  useEffect(() => {
+    if (!rememberedCity) return;
+    if (!cities.length) return;
+    if (cities.some((c) => c && c.id === rememberedCity)) {
+      try { onCitySelected?.(rememberedCity); } catch (_) { /* ignore */ }
+    } else {
+      try { localStorage.removeItem('rxdeliver_city_id'); } catch (_) { /* ignore */ }
+      setRememberedCity(null);
+    }
+  }, [cities, rememberedCity]);
 
   const handleSave = async () => {
     if (!selectedCityId) {
@@ -73,6 +93,8 @@ export default function CitySelectionPopup({ cities: citiesProp, currentUser, on
         console.log('✅ [CitySelectionPopup] Created new AppUser record');
       }
 
+      try { localStorage.setItem('rxdeliver_city_id', selectedCityId); } catch (_) { /* ignore */ }
+
       // Call the callback to update global filters and close popup
       onCitySelected(selectedCityId);
     } catch (err) {
@@ -81,6 +103,9 @@ export default function CitySelectionPopup({ cities: citiesProp, currentUser, on
       setIsSaving(false);
     }
   };
+
+  // A remembered city means there is nothing to ask: skip the dialog entirely.
+  if (rememberedCity) return null;
 
   return (
     <AnimatePresence>

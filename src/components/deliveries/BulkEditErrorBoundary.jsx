@@ -29,30 +29,50 @@ export default class BulkEditErrorBoundary extends React.Component {
   }
 
   componentDidCatch(error, errorInfo) {
-    const describe = (value) => {
-      if (value === null) return 'null';
-      if (value === undefined) return 'undefined';
-      if (typeof value !== 'object') return `${typeof value}: ${String(value)}`;
-      let keys = [];
-      try { keys = Object.keys(value); } catch (_) { keys = ['<unreadable>']; }
-      return `object keys=[${keys.join(',')}] name=${value.name || ''} message=${value.message || ''}`;
-    };
-    const detail = describe(error);
-    this.setState({ detail });
+    // CONTAINMENT FIX (owner report Dec 5 2026 — Sharuk, move to tomorrow):
+    // this handler used to run describe()/logging OUTSIDE any try/catch and the
+    // reset in componentDidUpdate re-rendered the crashing children on every
+    // selection change. A panel crash could therefore escalate past this guard
+    // into the app-wide boundary ("Something went wrong" + Clear Cache/Restart),
+    // and the restart dropped the driver's chosen city. Nothing in here may
+    // throw, and the panel is only re-tried a bounded number of times.
+    this._crashCount = (this._crashCount || 0) + 1;
+    let detail = 'unserialisable error';
     try {
-      remoteLogger.error(
-        `❌ BULK EDIT PANEL CRASH ${detail} stack=${String(error?.stack || '').slice(0, 900)} componentStack=${String(errorInfo?.componentStack || '').slice(0, 900)}`,
-      );
-    } catch (_) { /* logging must never throw */ }
+      const describe = (value) => {
+        if (value === null) return 'null';
+        if (value === undefined) return 'undefined';
+        if (typeof value !== 'object') return `${typeof value}: ${String(value)}`;
+        let keys = [];
+        try { keys = Object.keys(value); } catch (_) { keys = ['<unreadable>']; }
+        return `object keys=[${keys.join(',')}] name=${value.name || ''} message=${value.message || ''}`;
+      };
+      detail = describe(error);
+    } catch (_) { /* keep the fallback detail */ }
+    this._lastDetail = detail;
     try {
-      console.error('[BulkEditErrorBoundary]', error, errorInfo);
-    } catch (_) { /* ignore */ }
+      const stack = String((error && error.stack) || '').slice(0, 1200);
+      const compStack = String((errorInfo && errorInfo.componentStack) || '').slice(0, 900);
+      const msg = `❌ BULK EDIT PANEL CRASH #${this._crashCount} ${detail} stack=${stack} componentStack=${compStack}`;
+      try { remoteLogger.error(msg); } catch (_) { /* logging must never throw */ }
+      try { console.error('[BulkEditErrorBoundary]', msg); } catch (_) { /* ignore */ }
+      try {
+        localStorage.setItem('rxdeliver_last_bulk_edit_error', JSON.stringify({
+          detail, stack, compStack, timestamp: new Date().toISOString(),
+        }));
+      } catch (_) { /* ignore */ }
+    } catch (_) { /* the panel stays contained no matter what */ }
+    try { this.setState({ detail }); } catch (_) { /* ignore */ }
   }
 
   componentDidUpdate(prevProps) {
-    if (this.state.failed && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ failed: false, detail: '' });
-    }
+    if (!this.state.failed) return;
+    if (prevProps.resetKey === this.props.resetKey) return;
+    // Re-try the panel at most twice. After that the same crash would only
+    // loop (and each loop is a chance to escalate), so stay on the retry line
+    // until the user taps Try again.
+    if ((this._crashCount || 0) >= 3) return;
+    try { this.setState({ failed: false, detail: '' }); } catch (_) { /* ignore */ }
   }
 
   render() {
