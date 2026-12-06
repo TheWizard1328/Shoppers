@@ -2,10 +2,6 @@
   "name": "DeliveryBreadcrumbs",
   "type": "object",
   "properties": {
-    "family_id": {
-      "type": "string",
-      "description": "Family that owns this record. Every read and write is scoped to the family stored on this device (see familyScope.jsx), so one family can never see another family's rows."
-    },
     "pre_snap_polyline": {
       "type": "string",
       "description": "Encoded master polyline captured immediately before a road snap, kept as the revert path"

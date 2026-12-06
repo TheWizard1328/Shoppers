@@ -2,10 +2,6 @@
   "name": "ConversationGroup",
   "type": "object",
   "properties": {
-    "family_id": {
-      "type": "string",
-      "description": "Family that owns this record. Every read and write is scoped to the family stored on this device (see familyScope.jsx), so one family can never see another family's rows."
-    },
     "name": {
       "type": "string",
       "description": "Display name of the group thread"

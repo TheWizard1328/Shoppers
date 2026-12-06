@@ -9,8 +9,6 @@ import DriverAvailabilityPrompt from './DriverAvailabilityPrompt';
 import AppIssueSupport from './AppIssueSupport';
 import CitySelectionPopup from '../cities/CitySelectionPopup';
 import DeviceRegistration from '../devices/DeviceRegistration';
-import FamilyGate from '../family/FamilyGate';
-import { familyGateReason, FAMILY_GATE_COMPLETED } from '../utils/familyScope';
 // FIRST-RUN ORDER (owner Nov 30 2026): registration -> first-boot notices and
 // grants -> AI assistant window. These report each step to the shared gate.
 import { setGateDeviceRegistered, setGateCitySelectionOpen } from '@/components/utils/firstRunGate';
@@ -73,14 +71,6 @@ export default function GlobalOverlays({
   // never opened). While the chooser is up nothing else may open, and any stray
   // lock is cleared when it appears.
   const [deviceDialogUp, setDeviceDialogUp] = useState(false);
-  // FAMILY GATE (owner Dec 6 2026): the family name + PIN step comes before every
-  // other first-boot surface, so nothing else may paint or take a tap while it is up.
-  const [familyGate, setFamilyGate] = useState(() => familyGateReason());
-  useEffect(() => {
-    const onFamilyDone = () => setFamilyGate(null);
-    window.addEventListener(FAMILY_GATE_COMPLETED, onFamilyDone);
-    return () => window.removeEventListener(FAMILY_GATE_COMPLETED, onFamilyDone);
-  }, []);
   useEffect(() => {
     const onOpened = () => {
       setDeviceDialogUp(true);
@@ -101,35 +91,29 @@ export default function GlobalOverlays({
   useSquareLedgerCacheGuard(currentUser);
   return (
     <>
-      {familyGate && (
-        <FamilyGate
-          reason={familyGate}
-          currentUser={currentUser}
-          onDone={() => setFamilyGate(null)} />
-      )}
       <ConnectionRecoveryBanner currentUser={currentUser} />
       {/* Location permission gate (owner request Nov 20 2026): explains the grant
           and re-triggers the OS approval when it is missing or denied. */}
-      {!familyGate && !deviceDialogUp && <LocationPermissionModal />}
+      {!deviceDialogUp && <LocationPermissionModal />}
       <MobileOverlayBackHandler isMobile={isMobile} isTabletPortrait={isTabletPortrait} isOverlayOpen={sidebarOpen || showMessaging || showInviteQRModal || showCitySelectionPopup || isFormOverlayOpen} onRequestCloseOverlay={() => {if (sidebarOpen) setSidebarOpen(false);if (showMessaging) {setShowMessaging(false);setInitialConversation(null);}if (showInviteQRModal) setShowInviteQRModal(false);if (isFormOverlayOpen) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));}} />
 
       {/* wizardworxx.com migration notice (owner Oct 25 2026) */}
-      {!familyGate && <DomainMigrationNotice />}
+      <DomainMigrationNotice />
 
       {/* PWA Install Prompt */}
-      {!familyGate && !deviceDialogUp && <PWAInstallPrompt />}
+      {!deviceDialogUp && <PWAInstallPrompt />}
 
       {/* Push Notification Permission Prompt */}
-      {!familyGate && !deviceDialogUp && <PushNotificationPrompt userId={currentUser?.id} />}
+      {!deviceDialogUp && <PushNotificationPrompt userId={currentUser?.id} />}
 
       {/* Driver-side Yes/No prompt for an active availability request —
           the in-app fallback for pushes received while the app was killed */}
-      {!familyGate && !deviceDialogUp && <DriverAvailabilityPrompt currentUser={currentUser} />}
+      {!deviceDialogUp && <DriverAvailabilityPrompt currentUser={currentUser} />}
 
       {/* Headless: restart-detection boot beacon + App Issues push deep link */}
       <AppIssueSupport currentUser={currentUser} />
 
-      {!familyGate && showCitySelectionPopup && currentUser &&
+      {showCitySelectionPopup && currentUser &&
       <CitySelectionPopup
         cities={cities || []}
         currentUser={currentUser}
@@ -140,7 +124,7 @@ export default function GlobalOverlays({
       <FirstRunStepReporter deviceRegistered={deviceRegistered} citySelectionOpen={showCitySelectionPopup} />
 
       {/* Device Registration - Shows existing devices or option to create new - ALL USERS */}
-      {!familyGate && !showCitySelectionPopup && !deviceRegistered && currentUser &&
+      {!showCitySelectionPopup && !deviceRegistered && currentUser &&
       <DeviceRegistration
         currentUser={currentUser}
         onDeviceRegistered={(device) => {

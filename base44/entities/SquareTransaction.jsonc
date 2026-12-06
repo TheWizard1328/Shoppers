@@ -2,10 +2,6 @@
   "name": "SquareTransaction",
   "type": "object",
   "properties": {
-    "family_id": {
-      "type": "string",
-      "description": "Family that owns this record. Every read and write is scoped to the family stored on this device (see familyScope.jsx), so one family can never see another family's rows."
-    },
     "sync_frozen": {
       "type": "boolean",
       "description": "Set once a row is settled, its delivery is collected and it is past the refund grace window. Frozen rows are skipped by every Square sync and exempt from retention prune."
