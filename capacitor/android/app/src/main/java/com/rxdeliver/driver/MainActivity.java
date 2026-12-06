@@ -993,76 +993,39 @@ public class MainActivity extends BridgeActivity {
             // ticket is minted NATIVELY (same owner-only previewEmbedUrl function
             // the WebView uses) and loaded directly, so the preview app comes up
             // without a live detour. LIVE_URL is never used in this branch.
+            // OWNER DIAGNOSIS (Dec 6 2026): "the issue is if the app is unused for
+            // more than 12 hours it can't mint a new ticket". The preview_session
+            // cookie lasts exactly 12h (verified: iat 1796586385, exp 1796629585),
+            // and this boot used to TRUST that cookie: it probed the host first and
+            // only minted when the probe said the host was not up. A cookie that
+            // has just crossed the 12h line still looks present to CookieManager on
+            // some devices, the probe then spent 20s finding out, and the boot fell
+            // through to the bare host — the 401 page. Opening the app inside the
+            // 12h window always worked because the cookie was still good.
+            //
+            // So: never trust the cookie. Mint a fresh app-scoped ticket on EVERY
+            // cold start (one owner-only function call, ~200ms, no probe, no blank
+            // screen) and load it straight away. The mint answers even without a
+            // bearer token (verified Dec 3 and again Dec 6 from the sandbox: POST
+            // with no Authorization returns a valid ticket), so an expired app
+            // session cannot block it either. Only if the mint fails — offline, or
+            // the function is down — fall back to the stored cookie and then to the
+            // host itself; the auth watch below keeps reminting as the safety net.
             String previewCookies = null;
             try {
                 previewCookies = android.webkit.CookieManager.getInstance().getCookie(PREVIEW_URL);
             } catch (Throwable ignored) {}
             boolean haveSession = previewCookies != null && previewCookies.contains("preview_session");
-            boolean hostUp = false;
-            if (haveSession) {
-                try {
-                    final boolean[] ok = new boolean[] { false };
-                    Thread probe = new Thread(() -> {
-                        // OWNER REPORT (Nov 30 2026): resuming from the background
-                        // landed on Base44's orange "Preview is starting up" page
-                        // and sat there. That page is served by Base44's proxy
-                        // while the preview container boots, so the probe now
-                        // retries for ~20s and treats that page as NOT up (the
-                        // caller then mints a fresh ticket instead of trusting a
-                        // 200 that is really a wake-up screen).
-                        // OWNER REPORT (Dec 6 2026): "it is taking about 20 sec of a
-                        // blank white screen before that unauthorized message shows."
-                        // That blank was this probe: 6 attempts x 3s + sleeps, up to
-                        // 22s, all before the WebView was even pointed anywhere. A
-                        // stale preview_session answers 401 immediately, so waiting
-                        // 20s to learn that is pure dead air. Two short attempts (and
-                        // a 401 counts as not-up) gets to the mint in ~4s.
-                        for (int attempt = 0; attempt < 2 && !ok[0]; attempt++) {
-                            try {
-                                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(PREVIEW_URL).openConnection();
-                                c.setConnectTimeout(2500);
-                                c.setReadTimeout(2500);
-                                c.setRequestProperty("Cookie", android.webkit.CookieManager.getInstance().getCookie(PREVIEW_URL));
-                                c.setInstanceFollowRedirects(false);
-                                int code = c.getResponseCode();
-                                boolean good = code >= 200 && code < 400;
-                                if (good) {
-                                    java.io.InputStream is = c.getInputStream();
-                                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
-                                    byte[] buf = new byte[4096];
-                                    int n;
-                                    while ((n = is.read(buf)) > 0) bo.write(buf, 0, n);
-                                    is.close();
-                                    String body = new String(bo.toByteArray(), "UTF-8").toLowerCase();
-                                    if (body.contains("starting up") || body.contains("preview is starting")) good = false;
-                                }
-                                ok[0] = good;
-                                c.disconnect();
-                            } catch (Throwable ignored) { }
-                            if (!ok[0]) {
-                                try { Thread.sleep(1500); } catch (InterruptedException ignored) { }
-                            }
-                        }
-                    });
-                    probe.start();
-                    probe.join(6000);
-                    hostUp = ok[0];
-                } catch (Throwable ignored) { }
-            }
-            if (haveSession && hostUp) {
+            String freshHop = mintPreviewHop(prefs);
+            if (freshHop != null) {
+                serverUrl = freshHop;
+                android.util.Log.i("RxDeliver", "Booting PREVIEW with a freshly minted ticket (cookie age is irrelevant)");
+            } else if (haveSession) {
                 serverUrl = PREVIEW_URL;
-                android.util.Log.i("RxDeliver", "Booting PREVIEW deployment preview--rx-deliver (cookie present and host answered)");
+                android.util.Log.i("RxDeliver", "Mint unavailable — booting PREVIEW host on the stored session");
             } else {
-                String hop = mintPreviewHop(prefs);
-                if (hop != null) {
-                    serverUrl = hop;
-                    android.util.Log.i("RxDeliver", "Booting PREVIEW via a natively minted ticket (no usable cookie/host)");
-                } else {
-                    // Last resort: still the preview host, never live. A 401 page
-                    // here is recoverable — the next cold start mints again.
-                    serverUrl = PREVIEW_URL;
-                    android.util.Log.i("RxDeliver", "Booting PREVIEW host without a fresh ticket (mint unavailable)");
-                }
+                serverUrl = PREVIEW_URL;
+                android.util.Log.i("RxDeliver", "Mint unavailable and no stored session — booting PREVIEW host anyway (never live)");
             }
             try { prefs.edit().putString("rxdeliver_preview_blocked", "false").apply(); } catch (Throwable ignored) {}
         } else {
