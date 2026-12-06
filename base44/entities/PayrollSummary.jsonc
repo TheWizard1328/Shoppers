@@ -3,6 +3,10 @@
   "type": "object",
   "description": "Durable server-side payroll payload snapshot per city+year. Month records hold that month's payroll-whitelisted deliveries + referenced patients; the refs record holds stores/appUsers/cities/cityName/appFeeRate/payrollRecords. Served by getAdminMetricsAndPayrollData (summary-first fast path) and kept fresh by the completion-driven slicer cycle after every stop finish.",
   "properties": {
+    "family_id": {
+      "type": "string",
+      "description": "Family that owns this record. Every read and write is scoped to the family stored on this device (see familyScope.jsx), so one family can never see another family's rows."
+    },
     "city_id": {
       "type": "string",
       "description": "City this snapshot belongs to"

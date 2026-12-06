@@ -3,6 +3,10 @@
   "type": "object",
   "description": "Admin note pinned to a COD delivery item on the Square Balances page (owner request Nov 3 2026: \"add for Admin's the ability to add notes (Pen Icon on each card) to each Square Balance delivery item card\"). One record per delivery. Deliberately a SEPARATE entity from Delivery: writing a Delivery record fires the COD-relevant refresh chain (every device re-runs squareBalancesCompute) and the realtime sync field whitelists, so a note would cost far more than it should.",
   "properties": {
+    "family_id": {
+      "type": "string",
+      "description": "Family that owns this record. Every read and write is scoped to the family stored on this device (see familyScope.jsx), so one family can never see another family's rows."
+    },
     "delivery_id": {
       "type": "string",
       "description": "Delivery id this note belongs to (one note per delivery)"

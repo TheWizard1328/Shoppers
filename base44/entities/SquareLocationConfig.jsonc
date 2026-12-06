@@ -2,6 +2,10 @@
   "name": "SquareLocationConfig",
   "type": "object",
   "properties": {
+    "family_id": {
+      "type": "string",
+      "description": "Family that owns this record. Every read and write is scoped to the family stored on this device (see familyScope.jsx), so one family can never see another family's rows."
+    },
     "name": {
       "type": "string",
       "description": "Friendly name for this Square location (e.g., 'Main Terminal', 'Driver 1 Card')"

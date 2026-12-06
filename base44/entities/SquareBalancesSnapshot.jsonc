@@ -3,6 +3,10 @@
   "type": "object",
   "description": "ONE shared, whole-database broadcast of the computed Square Balances summary (owner spec Oct 9 2026). The owner device's badge pipeline computes the full summary (card balances, loan/folder math, weekly averages, outstanding/cash/deduct items, delivery credits, payouts, config) and publishes the finished numbers here as a single record; every other device's WS ping pulls the whole record, paints UI instantly and refreshes its IDB mirror, then verifies with its own background compute. Whole-snapshot broadcast by design: no per-item events, no merge conflicts \u2014 one record, one monotonic version.",
   "properties": {
+    "family_id": {
+      "type": "string",
+      "description": "Family that owns this record. Every read and write is scoped to the family stored on this device (see familyScope.jsx), so one family can never see another family's rows."
+    },
     "payload": {
       "type": "object",
       "additionalProperties": true,

@@ -4,6 +4,7 @@ import { appParams } from '@/lib/app-params';
 import { connectionMonitor } from '@/components/utils/connectionMonitor';
 import { publishApiIssue } from '@/components/utils/apiIssueBus';
 import { installEntityReadCoalescer } from '@/components/utils/entityReadCoalescer';
+import { installFamilyWriteStamp } from '@/components/utils/familyWriteStamp';
 
 const { appId, serverUrl, token, functionsVersion } = appParams;
 
@@ -211,3 +212,5 @@ export const base44 = createClient({
 // duplicates plus a 4s TTL on settled reads removes the burst; every write
 // invalidates the cache so a read after a write is always fresh.
 installEntityReadCoalescer(base44);
+// FAMILY SCOPING (owner Dec 6 2026): stamp family_id on every create, once, here.
+installFamilyWriteStamp(base44);
