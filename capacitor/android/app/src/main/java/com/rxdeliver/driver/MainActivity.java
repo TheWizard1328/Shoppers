@@ -1067,15 +1067,43 @@ public class MainActivity extends BridgeActivity {
             is.close();
             c.disconnect();
             String body = new String(bo.toByteArray(), "UTF-8");
-            int i = body.indexOf("\"embed_url\":\"");
-            if (i < 0) return null;
-            int s0 = i + 12;
-            int e0 = body.indexOf('"', s0);
-            if (e0 < 0) return null;
-            String embed = body.substring(s0, e0).replace("\\/", "/");
+            // OFF-BY-ONE ROOT CAUSE (Dec 6 2026, found from the ApkBootDiag rows):
+            // this used to start the URL at i + 12, but the literal "\"embed_url\":\""
+            // is THIRTEEN characters long, so the substring began on the closing
+            // quote and every mint produced an EMPTY embed string. The hop then came
+            // out as the bare host, "https://preview--rx-deliver-…base44.app", with
+            // no ?ott= ticket — which is exactly what the diag rows show — and the
+            // proxy answered with the 55-byte 401 page on every boot and every one of
+            // the eight remints. The path was dead code until the mint moved off the
+            // UI thread, which is why this never surfaced before. Parse the JSON
+            // properly and, if the ticket is missing, treat the mint as FAILED rather
+            // than loading a bare host.
+            String embed = null;
+            try {
+                org.json.JSONObject mintJson = new org.json.JSONObject(body);
+                embed = mintJson.optString("embed_url", null);
+            } catch (Throwable ignored) { }
+            if (embed == null || embed.isEmpty()) {
+                String key = "\"embed_url\":\"";
+                int i = body.indexOf(key);
+                if (i >= 0) {
+                    int s0 = i + key.length();
+                    int e0 = body.indexOf('"', s0);
+                    if (e0 > s0) embed = body.substring(s0, e0).replace("\\/", "/");
+                }
+            }
+            if (embed == null || embed.isEmpty()) {
+                try { prefs.edit().putString("rxdeliver_preview_mint_error", "no embed_url in mint response").apply(); } catch (Throwable ignored) { }
+                return null;
+            }
             java.net.URI u = java.net.URI.create(embed);
+            String q = u.getQuery();
+            if (q == null || q.indexOf("ott=") < 0) {
+                try { prefs.edit().putString("rxdeliver_preview_mint_error", "minted url has no ott ticket: " + embed).apply(); } catch (Throwable ignored) { }
+                return null;
+            }
             java.net.URI hop = new java.net.URI("https", null,
-                "preview--rx-deliver-2408a9d6.base44.app", -1, u.getPath(), u.getQuery(), u.getFragment());
+                "preview--rx-deliver-2408a9d6.base44.app", -1, u.getPath(), q, u.getFragment());
             return hop.toString();
         } catch (Throwable t) {
             android.util.Log.w("RxDeliver", "Native preview mint failed: " + t);
