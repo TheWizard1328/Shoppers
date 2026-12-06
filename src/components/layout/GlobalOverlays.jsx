@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import ConnectionRecoveryBanner from './ConnectionRecoveryBanner';
 import MobileOverlayBackHandler from './MobileOverlayBackHandler';
 import PWAInstallPrompt from '../common/PWAInstallPrompt';
@@ -60,6 +60,33 @@ export default function GlobalOverlays({
   setPendingBlinkConversationId,
 }) {
   const { isMobile, isTabletPortrait } = useDevice();
+
+  // ONE PROMPT AT A TIME ON FIRST BOOT (owner report Dec 6 2026): on a cold boot
+  // with no cached data several windows stack up, and on his phone the device list
+  // was visible but unclickable while the tablet was fine. The device chooser is a
+  // Radix dialog, and every Radix dialog locks the body with pointer-events:none;
+  // when the location/permission/install prompts mount while the chooser is open,
+  // their lock wins and the device list behind them stops accepting clicks (the
+  // tablet was unaffected because it already held the location grant, so that modal
+  // never opened). While the chooser is up nothing else may open, and any stray
+  // lock is cleared when it appears.
+  const [deviceDialogUp, setDeviceDialogUp] = useState(false);
+  useEffect(() => {
+    const onOpened = () => {
+      setDeviceDialogUp(true);
+      try { document.body.style.pointerEvents = 'auto'; } catch (_) {}
+    };
+    const onDone = () => {
+      setDeviceDialogUp(false);
+      try { document.body.style.pointerEvents = ''; } catch (_) {}
+    };
+    window.addEventListener('deviceDialogOpened', onOpened);
+    window.addEventListener('deviceRegistrationCompleted', onDone);
+    return () => {
+      window.removeEventListener('deviceDialogOpened', onOpened);
+      window.removeEventListener('deviceRegistrationCompleted', onDone);
+    };
+  }, []);
   // Owner-only: Square finance-audit ledger IDB cache is purged for non-owner accounts
   useSquareLedgerCacheGuard(currentUser);
   return (
@@ -67,21 +94,21 @@ export default function GlobalOverlays({
       <ConnectionRecoveryBanner currentUser={currentUser} />
       {/* Location permission gate (owner request Nov 20 2026): explains the grant
           and re-triggers the OS approval when it is missing or denied. */}
-      <LocationPermissionModal />
+      {!deviceDialogUp && <LocationPermissionModal />}
       <MobileOverlayBackHandler isMobile={isMobile} isTabletPortrait={isTabletPortrait} isOverlayOpen={sidebarOpen || showMessaging || showInviteQRModal || showCitySelectionPopup || isFormOverlayOpen} onRequestCloseOverlay={() => {if (sidebarOpen) setSidebarOpen(false);if (showMessaging) {setShowMessaging(false);setInitialConversation(null);}if (showInviteQRModal) setShowInviteQRModal(false);if (isFormOverlayOpen) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));}} />
 
       {/* wizardworxx.com migration notice (owner Oct 25 2026) */}
       <DomainMigrationNotice />
 
       {/* PWA Install Prompt */}
-      <PWAInstallPrompt />
+      {!deviceDialogUp && <PWAInstallPrompt />}
 
       {/* Push Notification Permission Prompt */}
-      <PushNotificationPrompt userId={currentUser?.id} />
+      {!deviceDialogUp && <PushNotificationPrompt userId={currentUser?.id} />}
 
       {/* Driver-side Yes/No prompt for an active availability request —
           the in-app fallback for pushes received while the app was killed */}
-      <DriverAvailabilityPrompt currentUser={currentUser} />
+      {!deviceDialogUp && <DriverAvailabilityPrompt currentUser={currentUser} />}
 
       {/* Headless: restart-detection boot beacon + App Issues push deep link */}
       <AppIssueSupport currentUser={currentUser} />

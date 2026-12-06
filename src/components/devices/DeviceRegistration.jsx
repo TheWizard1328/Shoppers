@@ -58,6 +58,41 @@ export default function DeviceRegistration({ currentUser, onDeviceRegistered }) 
     try { window.dispatchEvent(new CustomEvent('deviceRegistrationCompleted', { detail: { skipped: true } })); } catch (_) {}
   };
 
+  // FIRST-BOOT TAP BLOCK (owner report Dec 6 2026, video): on a fresh open the
+  // device list shows but taps do nothing on the phone, while the tablet works.
+  // While the chooser is up, (a) clear any pointer-events lock that a second modal
+  // left on <body> or the app root, and (b) sample what is actually on top of the
+  // first device row so the blocker is named in the remote log instead of guessed.
+  useEffect(() => {
+    if (isLoading || !showDialog) return undefined;
+    let stopped = false;
+    const unlock = () => {
+      try {
+        if (document.body.style.pointerEvents === 'none') document.body.style.pointerEvents = 'auto';
+        const root = document.getElementById('root');
+        if (root && root.style.pointerEvents === 'none') root.style.pointerEvents = '';
+      } catch (_) {}
+    };
+    const probe = (label) => {
+      try {
+        const row = document.querySelector('[role="dialog"] .cursor-pointer');
+        if (!row) return;
+        const r = row.getBoundingClientRect();
+        const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        const blocked = el && !row.contains(el);
+        if (blocked) {
+          const cs = window.getComputedStyle(el);
+          const desc = `${el.tagName.toLowerCase()}.${String(el.className || '').toString().slice(0, 120)} z=${cs.zIndex} pe=${cs.pointerEvents} bodyPE=${document.body.style.pointerEvents || 'unset'}`;
+          console.warn(`[DeviceChooser] first row is covered (${label}) by ${desc}`);
+        }
+      } catch (_) {}
+    };
+    unlock();
+    const timers = [1500, 4000, 8000, 15000].map((ms) => setTimeout(() => { if (!stopped) { unlock(); probe(`t+${ms}`); } }, ms));
+    const iv = setInterval(() => { if (!stopped) unlock(); }, 1000);
+    return () => { stopped = true; timers.forEach(clearTimeout); clearInterval(iv); };
+  }, [isLoading, showDialog]);
+
   useEffect(() => {
     if (!currentUser) return;
     let cancelled = false;
@@ -271,7 +306,9 @@ export default function DeviceRegistration({ currentUser, onDeviceRegistered }) 
         className="max-w-md bg-surface z-[67000]"
         overlayClassName="z-[67000]"
         onPointerDownOutside={(e) => e.preventDefault()}
-        style={{ borderColor: 'var(--border-slate-300)' }}>
+        onInteractOutside={(e) => e.preventDefault()}
+        onFocusOutside={(e) => e.preventDefault()}
+        style={{ borderColor: 'var(--border-slate-300)', pointerEvents: 'auto', touchAction: 'manipulation' }}>
         <DialogHeader>
           <DialogTitle className="text-body">Device Registration</DialogTitle>
           <DialogDescription className="text-label">
