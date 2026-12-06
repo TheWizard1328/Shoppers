@@ -822,12 +822,16 @@ public class MainActivity extends BridgeActivity {
     private void startPreviewAuthWatch() {
         final Handler handler = new Handler(Looper.getMainLooper());
         final int[] ticks = { 0 };
+        // OWNER REPORT (Dec 6 2026): closing and reopening 5-6 times never got
+        // him in, and the only thing that worked was a storage clear (which also
+        // wipes the cached map tiles). Three remints inside ~60s was too few and
+        // too quick to give up; this now remints up to eight times over ~2.5 min.
         final int[] recoveries = { 0 };
         final Runnable[] tick = new Runnable[1];
         tick[0] = () -> {
             try {
                 WebView wv = this.bridge != null ? this.bridge.getWebView() : null;
-                if (wv != null && recoveries[0] < 3) {
+                if (wv != null && recoveries[0] < 8) {
                     wv.evaluateJavascript(
                         "(function(){try{return ((document.body&&document.body.innerText)||'').slice(0,200);}catch(e){return '';}})()",
                         value -> {
@@ -843,7 +847,7 @@ public class MainActivity extends BridgeActivity {
                 }
             } catch (Throwable ignored) { }
             ticks[0]++;
-            if (ticks[0] < 20) handler.postDelayed(tick[0], 3000);
+            if (ticks[0] < 36) handler.postDelayed(tick[0], 4000);
         };
         handler.postDelayed(tick[0], 4000);
     }
@@ -871,6 +875,20 @@ public class MainActivity extends BridgeActivity {
                 android.util.Log.i("RxDeliver", "Preview auth recovered with a freshly minted ticket");
             } else {
                 android.util.Log.w("RxDeliver", "Preview auth recovery could not mint a ticket");
+                // A failed mint used to leave the 401 page on screen until the
+                // next cold start. Ask again shortly instead, without touching any
+                // stored data (a storage clear also wipes the cached map tiles).
+                try {
+                    final WebView retryWv = this.bridge != null ? this.bridge.getWebView() : null;
+                    if (retryWv != null) {
+                        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                            try {
+                                String hop2 = mintPreviewHop(getSharedPreferences("CapacitorStorage", MODE_PRIVATE));
+                                if (hop2 != null) retryWv.loadUrl(hop2);
+                            } catch (Throwable ignored) { }
+                        }, 5000);
+                    }
+                } catch (Throwable ignored) { }
             }
         } catch (Throwable t) {
             android.util.Log.w("RxDeliver", "Preview auth recovery failed: " + t);
@@ -992,11 +1010,18 @@ public class MainActivity extends BridgeActivity {
                         // retries for ~20s and treats that page as NOT up (the
                         // caller then mints a fresh ticket instead of trusting a
                         // 200 that is really a wake-up screen).
-                        for (int attempt = 0; attempt < 6 && !ok[0]; attempt++) {
+                        // OWNER REPORT (Dec 6 2026): "it is taking about 20 sec of a
+                        // blank white screen before that unauthorized message shows."
+                        // That blank was this probe: 6 attempts x 3s + sleeps, up to
+                        // 22s, all before the WebView was even pointed anywhere. A
+                        // stale preview_session answers 401 immediately, so waiting
+                        // 20s to learn that is pure dead air. Two short attempts (and
+                        // a 401 counts as not-up) gets to the mint in ~4s.
+                        for (int attempt = 0; attempt < 2 && !ok[0]; attempt++) {
                             try {
                                 java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(PREVIEW_URL).openConnection();
-                                c.setConnectTimeout(3000);
-                                c.setReadTimeout(3000);
+                                c.setConnectTimeout(2500);
+                                c.setReadTimeout(2500);
                                 c.setRequestProperty("Cookie", android.webkit.CookieManager.getInstance().getCookie(PREVIEW_URL));
                                 c.setInstanceFollowRedirects(false);
                                 int code = c.getResponseCode();
@@ -1015,12 +1040,12 @@ public class MainActivity extends BridgeActivity {
                                 c.disconnect();
                             } catch (Throwable ignored) { }
                             if (!ok[0]) {
-                                try { Thread.sleep(3000); } catch (InterruptedException ignored) { }
+                                try { Thread.sleep(1500); } catch (InterruptedException ignored) { }
                             }
                         }
                     });
                     probe.start();
-                    probe.join(22000);
+                    probe.join(6000);
                     hostUp = ok[0];
                 } catch (Throwable ignored) { }
             }
