@@ -256,12 +256,15 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
     //    accidental tap: ignore it and leave the driver where he was.
     // 2) Ending a break inside 15 minutes asks the driver to confirm first:
     //    yes ends the break as normal, no keeps him on break.
+    // Keyed by USER id, the same key the idle detector writes with. appUserId is
+    // the AppUser RECORD id, so keying on it made the two writers disagree and the
+    // guard read "0 minutes" for a break the detector had started (owner report
+    // Dec 7 2026: 42 minutes on break, dialog said 0). Declared out here because
+    // the success path below stamps the same key - keeping it inside the guard's
+    // try block made it a ReferenceError on every confirmed status change, which
+    // is the failed status update Sharuk hit at 1:2x PM (hourly report fix).
+    const statusUserId = effectiveUser?.id || appUserId;
     try {
-      // Keyed by USER id, the same key the idle detector writes with. appUserId
-      // is the AppUser RECORD id, so keying on it made the two writers disagree
-      // and the guard read "0 minutes" for a break the detector had started
-      // (owner report Dec 7 2026: 42 minutes on break, dialog said 0).
-      const statusUserId = effectiveUser?.id || appUserId;
       const since = readStatusSince(statusUserId);
       if (since && since.status !== newStatus && (Date.now() - since.at) < 60 * 1000) {
         toast.info(`Ignored — status changed less than a minute ago. Still ${String(since.status).replace('_', ' ')}.`);
@@ -552,9 +555,7 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
       pendingStatusMutationRef.current = null;
       setStatus(confirmedStatus);
       // Stamp when this status began so the 60 s and 15 min guards stay accurate.
-      writeStatusSince(statusUserId, confirmedStatus, {
-        startedAt: confirmedStatus === 'on_break' || confirmedStatus === 'off_duty' ? Date.now() : Date.now(),
-      });
+      writeStatusSince(statusUserId, confirmedStatus, { startedAt: Date.now() });
       if (isOwnUser) locationTracker.setDriverStatus(confirmedStatus);
       if (confirmedStatus === lastRequestedStatusRef.current) lastRequestedStatusRef.current = null;
 
