@@ -66,12 +66,72 @@ const writeBuffer = (items) => {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(items.slice(-MAX_BUFFER)));
 };
 
+// OWNER-APPROVED FIX (Dec 7 2026, from the 9:02-10:02 AM hourly report): both
+// errors that hour arrived as "connect_error {}" and "error {}", which told us
+// nothing about what broke. Cause: JSON.stringify of an Error (or of any object
+// with no enumerable own properties) returns "{}", so name, message, code and
+// stack were all discarded before the row was written. Errors and error-like
+// payloads are unwrapped FIRST, so the next one says what actually failed.
+const describeError = (err) => {
+  const parts = [];
+  const push = (k, v) => {
+    if (v === undefined || v === null) return;
+    const s = String(v).trim();
+    if (s) parts.push(`${k}=${s}`);
+  };
+  try {
+    if (err && typeof err === 'object') {
+      const ctor = err.constructor && err.constructor.name;
+      if (ctor && ctor !== 'Object') push('type', ctor);
+      push('name', err.name);
+      push('message', err.message);
+      push('code', err.code);
+      push('status', err.status);
+      push('description', err.description);
+      push('reason', err.reason);
+      push('context', err.context);
+      const inner = err.error;
+      if (inner && typeof inner === 'object') push('error', inner.message || inner.name || '');
+      else push('error', inner);
+      // One stack frame is enough to name the call site without bloating the row.
+      if (typeof err.stack === 'string') {
+        const frame = err.stack.split('\n')[1];
+        if (frame) push('at', frame.trim().replace(/^at\s+/, '').slice(0, 160));
+      }
+    } else if (err !== undefined && err !== null) {
+      push('value', err);
+    }
+  } catch { /* formatting must never throw */ }
+  return parts.join(' ');
+};
+
 const stringifyArg = (arg) => {
   if (typeof arg === 'string') return arg;
+  const isErrorish = arg instanceof Error
+    || (arg && typeof arg === 'object' && (arg.message || arg.stack || arg.name === 'Error'));
+  if (isErrorish) {
+    const d = describeError(arg);
+    if (d) return `{${d}}`;
+  }
   try {
-    return JSON.stringify(arg);
+    const json = JSON.stringify(arg);
+    // A payload that serializes to "{}" is useless in a log row: fall back to
+    // the constructor name and any readable error fields it does carry.
+    if (json === '{}') {
+      const d = describeError(arg);
+      const ctor = arg && arg.constructor && arg.constructor.name;
+      const label = ctor && ctor !== 'Object' ? `${ctor} ` : '';
+      if (d) return `{${label}${d}}`;
+      if (label) return `{${ctor}}`;
+      const keys = arg && typeof arg === 'object'
+        ? Object.getOwnPropertyNames(arg).filter((k) => k !== 'stack')
+        : [];
+      if (keys.length) return `{${keys.join(',')}}`;
+      return '{}';
+    }
+    return json === undefined ? String(arg) : json;
   } catch {
-    return String(arg);
+    try { return String(arg); } catch { return '[unprintable]'; }
   }
 };
 
