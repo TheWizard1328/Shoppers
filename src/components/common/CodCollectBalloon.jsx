@@ -6,11 +6,11 @@ const AUTO_HIDE_MS = 45000;
 // w75: 236 was too narrow — the no-history line wrapped to two rows.
 const BALLOON_WIDTH = 272;
 // Owner requests Dec 7 2026: the balloon kept covering the address line on the
-// card under it, first at 10 px and still at 26 px, so the stand-off is 52 px now
-// and the tail spans the whole of it, still landing a few px above the Square
+// card under it, first at 10 px, then 26 px, then 52 px, so the stand-off is 72 px
+// now and the tail spans the whole of it, still landing a few px above the Square
 // button. If the address ever sits lower than this, raise GAP again: the tail
 // follows automatically.
-const GAP = 52;
+const GAP = 72;
 const TAIL_W = 7;          // half-width of the tail triangle
 const TAIL_H = GAP - 4;    // tip stops 4 px above the button
 
@@ -255,7 +255,10 @@ export default function CodCollectBalloon({
                       borderRadius: `${index === 0 ? 4 : 0}px ${isLast ? 4 : 0}px ${isLast ? 4 : 0}px ${index === 0 ? 4 : 0}px`,
                     }}
                   />
-                  <div style={{ textAlign: 'center', fontSize: 9.5, lineHeight: 1.2, color: '#6b7280', marginTop: 3 }}>
+                  {/* nowrap on purpose (owner Dec 7 2026): a narrow segment, e.g. a
+                      20% Card share, must still print "debit or credit" on ONE line
+                      even though it overflows its own colour's width. */}
+                  <div style={{ textAlign: 'center', whiteSpace: 'nowrap', fontSize: 9.5, lineHeight: 1.2, color: '#6b7280', marginTop: 3, overflow: 'visible' }}>
                     {row.hint}
                   </div>
                 </div>
