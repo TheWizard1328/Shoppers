@@ -73,7 +73,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // including this one. RULE, unchanged and to be followed on every web push: this
 // digit increments in the SAME commit as the change; only a successful APK build
 // resets it to 0.
-export const WEB_VERSION = 14;
+export const WEB_VERSION = 15;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

@@ -408,14 +408,15 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
     s.pending = { kind, mark, askedAt: nowMs(), deadline, question, requestId, ...extra };
     persist();
     setPrompt({ kind, question, askedAt: nowMs(), deadline });
+    // OWNER REQUEST (Dec 7 2026): the driver must also get a push carrying the
+    // same wording as the in-app panel. No action buttons: an interactive
+    // data-only push is not drawn by Android unless the app is already alive
+    // (the same rule that removed the Stops Accepted button), so the push is a
+    // plain card and the panel's Yes / No stay in the app.
     await push({
       title: kind === 'resume' ? 'Back on duty?' : 'RxDeliver',
       body: question,
       tag: `rxdeliver_auto_idle_${kind}`,
-      actions: [
-        { action: 'auto_idle_yes', title: kind === 'resume' ? 'Yes, on duty' : 'Yes' },
-        { action: 'auto_idle_no', title: 'No' },
-      ],
       data: { auto_idle_kind: kind, request_id: requestId },
     });
   }, [persist, push]);
@@ -459,6 +460,16 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
         await push({
           title: 'RxDeliver',
           body: `You were set off duty at ${hhmm(p.mark)} — backdated to when you stopped moving with no stops left.`,
+          tag: 'rxdeliver_auto_idle_applied',
+        });
+      }
+      // OWNER REQUEST (Dec 7 2026): when the 5-minute window closes with no answer
+      // the system applies the break itself, and the driver gets a second push
+      // naming the time movement stopped.
+      if (p.kind === 'break' && answer === 'timeout') {
+        await push({
+          title: 'RxDeliver',
+          body: `No answer, so you were put on break at ${hhmm(p.mark)} — the time your movement stopped.`,
           tag: 'rxdeliver_auto_idle_applied',
         });
       }
@@ -773,6 +784,24 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
       busyRef.current = false;
     }
   }, [applyStatus, askQuestion, currentUser?.id, finishPending, persist, push, readStatus, readTodayStops, resolveStopPoint, stampStopTime]);
+
+  // OWNER REPORT (Dec 7 2026): the 5-minute auto-answer must still land when the
+  // phone was asleep or the app was in the background, where timers are throttled.
+  // Check the pending deadline the moment the app is visible again and apply it
+  // there and then, at the suggested time rather than the time he looked at it.
+  useEffect(() => {
+    if (!allowed) return undefined;
+    const onVisible = () => {
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      tick();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+  }, [allowed, tick]);
 
   useEffect(() => {
     if (!allowed) return undefined;

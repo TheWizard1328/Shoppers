@@ -346,7 +346,15 @@ Deno.serve(async (req) => {
     let activityAnchorTime = null;
     const targetDate = selectedDate || edmontonTodayKey();
 
-    if (newStatus === 'off_duty' && previousStatus === 'on_duty') {
+    // OWNER FIX (Dec 7 2026): a break asked for at 2:00 and answered at 2:20 was
+    // starting its activity segment at 2:20, because only off_duty honoured the
+    // client's anchorTime. The break question already carries the time the driver
+    // stopped moving (the same mark it prints), so a break honours it identically
+    // and the segment starts at the suggested time, not when Yes was tapped.
+    if (newStatus === 'on_break' && clientAnchorTime) {
+      activityAnchorTime = clientAnchorTime;
+      console.log(`⏱️ [setDriverStatus] Using client-provided anchorTime for on_break: ${activityAnchorTime}`);
+    } else if (newStatus === 'off_duty' && previousStatus === 'on_duty') {
       if (clientAnchorTime) {
         // Client passed the exact completion time — use it directly (most accurate)
         activityAnchorTime = clientAnchorTime;
