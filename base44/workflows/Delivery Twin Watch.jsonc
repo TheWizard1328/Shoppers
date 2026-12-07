@@ -1,0 +1,39 @@
+{
+  "name": "Delivery Twin Watch",
+  "description": "Event-driven duplicate-stop watcher (Dec 7 2026, owner request). Fires when a Delivery is created already carrying status completed or failed, i.e. the moment a finished stop reaches the server, and wakes the agent app's twin check, which covers every driver and ignores failed attempts and COD retries. The duplicate arrives as a brand-new row pushed up in the completion flush, so create-time is the right hook; the agent app then sends one WhatsApp alert per twin.",
+  "trigger": {
+    "condition": "${ .trigger.data.status == \"completed\" or .trigger.data.status == \"failed\" }",
+    "config": {
+      "trigger_type": "entity",
+      "entity_name": "Delivery",
+      "events": ["create"]
+    }
+  },
+  "definition": {
+    "do": [
+      {
+        "ping_twin_check": {
+          "call": "invoke_backend_function",
+          "then": "end",
+          "with": {
+            "args": {
+              "delivery_id": "${ .trigger.entity_id }",
+              "driver_id": "${ .trigger.data.driver_id }"
+            },
+            "function_name": "twinWatchPing"
+          },
+          "x-base44": {
+            "description": "Wake the twin check the moment a finished stop lands",
+            "title": "Check for a duplicate stop"
+          }
+        }
+      }
+    ],
+    "document": {
+      "dsl": "1.0.0",
+      "name": "delivery_twin_watch",
+      "namespace": "base44",
+      "version": "1.0"
+    }
+  }
+}
