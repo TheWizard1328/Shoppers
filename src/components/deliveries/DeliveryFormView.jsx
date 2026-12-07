@@ -145,7 +145,7 @@ export default function DeliveryFormView({
   // Staged panel
   sortedStagedDeliveries, sortedProjectedDeliveries, stagedDeliveries,
   projectedDeliveries, setProjectedDeliveries, fullPredictionListRef,
-  setEditingStagedId, handleStagedDeliveryClick, handleClearForm,
+  setEditingStagedId, handleStagedDeliveryClick, onOpenExistingPatient, handleClearForm,
   confirmAddProjectedToStaged, isLoadingPredictions,
   handleRefreshProjections, showStagedPanel, setShowStagedPanel,
   // Delete dialog
@@ -1536,7 +1536,7 @@ export default function DeliveryFormView({
                           isMultiSelectMode={isMultiSelectMode} isSaving={isSaving} isScanning={isScanning}
                           formData={formData} stores={stores} currentUser={currentUser}
                           patientSearchInputRef={patientSearchInputRef} addPatientButtonRef={addPatientButtonRef}
-                          onPatientSelect={handlePatientSelect} onAddSelectedPatients={handleAddSelectedPatients}
+                          onPatientSelect={handlePatientSelect} onAddSelectedPatients={handleAddSelectedPatients} onOpenExistingPatient={onOpenExistingPatient}
                           onStartCamera={() => {setShowCameraOverlay(true);startCamera();}}
                           onDuplicatePatient={handleDuplicatePatient} onNewAddressPatient={handleNewAddressPatient}
                           onTransferPatient={handleTransferPatient} otherStoresMode={otherStoresMode}
@@ -1591,7 +1591,7 @@ export default function DeliveryFormView({
                           isMultiSelectMode={isMultiSelectMode} isSaving={isSaving} isScanning={isScanning}
                           formData={formData} stores={stores} currentUser={currentUser}
                           patientSearchInputRef={patientSearchInputRef} addPatientButtonRef={addPatientButtonRef}
-                          onPatientSelect={handlePatientSelect} onAddSelectedPatients={handleAddSelectedPatients}
+                          onPatientSelect={handlePatientSelect} onAddSelectedPatients={handleAddSelectedPatients} onOpenExistingPatient={onOpenExistingPatient}
                           onStartCamera={() => {setShowCameraOverlay(true);startCamera();}}
                           onDuplicatePatient={handleDuplicatePatient} onNewAddressPatient={handleNewAddressPatient}
                           onTransferPatient={handleTransferPatient} otherStoresMode={otherStoresMode}

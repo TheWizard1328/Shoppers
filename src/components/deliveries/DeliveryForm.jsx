@@ -788,6 +788,7 @@ export default function DeliveryForm({
     if (!searchLower) return [];
     let availablePatients = patients || [];
     const stagedPatientIds = new Set(stagedDeliveries.map((d) => d.patient_id).filter(Boolean));
+    const stagedPendingIds = new Set(stagedDeliveries.filter((d) => d && d.patient_id && d.id).map((d) => d.patient_id));
     if (userHasRole(currentUser, 'dispatcher')) {
       const dispatcherStoreIds = currentUser.store_ids || [];
       if (dispatcherStoreIds.length > 0) availablePatients = availablePatients.filter((p) => p && p.store_id && dispatcherStoreIds.includes(p.store_id));
@@ -846,7 +847,7 @@ export default function DeliveryForm({
       }
     }
     results = sortFilteredPatients(results, { currentUser, userHasRole, stores, stagedPatientIds, calculateDistance });
-    return results.slice(0, 50).map(patient => ({ ...patient, _isAlreadyStaged: stagedPatientIds.has(patient.id) }));
+    return results.slice(0, 50).map(patient => ({ ...patient, _isAlreadyStaged: stagedPatientIds.has(patient.id), _alreadyPending: stagedPendingIds.has(patient.id) }));
   }, [patientSearch, patients, stores, currentUser, formData.patient_id, stagedDeliveries, allDeliveries]);
 
   // ── CROSS-STORE PEEK ────────────────────────────────────────────────────────
@@ -881,6 +882,7 @@ export default function DeliveryForm({
     const allowed = new Set(otherCompanyStores.map((st) => st && st.id).filter(Boolean));
     if (allowed.size === 0) return [];
     const stagedPatientIds = new Set(stagedDeliveries.map((d) => d.patient_id).filter(Boolean));
+    const stagedPendingIds = new Set(stagedDeliveries.filter((d) => d && d.patient_id && d.id).map((d) => d.patient_id));
     const careProKeywordSearch = isCareProSearch(searchLower);
     const matches = (patient) => {
       if (!patient || !patient.store_id || !allowed.has(patient.store_id)) return false;
@@ -898,6 +900,7 @@ export default function DeliveryForm({
       .map((patient) => ({
         ...patient,
         _isAlreadyStaged: stagedPatientIds.has(patient.id),
+        _alreadyPending: stagedPendingIds.has(patient.id),
         _isOtherStore: true,
       }));
   }, [otherStoresUnlocked, patientSearch, patients, otherCompanyStores, formData.patient_id, stagedDeliveries]);
@@ -920,6 +923,7 @@ export default function DeliveryForm({
       try {
         const needle = term.toLowerCase();
         const stagedIds = new Set(stagedDeliveries.map((d) => d.patient_id).filter(Boolean));
+        const stagedPendingIds = new Set(stagedDeliveries.filter((d) => d && d.patient_id && d.id).map((d) => d.patient_id));
         const matchFn = (p) => {
           if (!p) return false;
           const name = (p.full_name || '').toLowerCase();
@@ -980,6 +984,7 @@ export default function DeliveryForm({
         setServerPatientHits(hits.slice(0, 50).map((p) => ({
           ...p,
           _isAlreadyStaged: stagedIds.has(p.id),
+          _alreadyPending: stagedPendingIds.has(p.id),
           ...(otherStoresUnlocked ? { _isOtherStore: true } : {}),
         })));
       } catch {
@@ -1257,6 +1262,22 @@ export default function DeliveryForm({
     }
     if (staged.patient_id && patients) { const patient = patients.find((p) => p && p.id === staged.patient_id); if (patient) setSelectedPatient(patient); }
   }, [isPickupMode, stores, patients, availableStores, stagedDeliveries, allDeliveries]);
+
+  // OWNER REQUEST (Dec 7 2026): "if a user types in a patient in the search and the
+  // search field shows that that patient is already staged or pending ... if they
+  // select that patient in the drop-down search it reopens that staged or pending
+  // patient from the sidebar. It's currently blocked from being clicked because
+  // they're already staged or pending." The dropdown used to swallow that click.
+  // Now it loads the entry back into the form from the Deliveries list beside it
+  // (S: staged drafts, P: pending deliveries), the same thing clicking that card does.
+  const handleOpenExistingPatient = useCallback((patient) => {
+    if (!patient?.id) return;
+    setPatientSearch('');
+    setHighlightedPatientIndex(-1);
+    const entry = stagedDeliveries.find((s) => s && s.patient_id === patient.id);
+    if (!entry) return;
+    handleStagedDeliveryClick(entry);
+  }, [stagedDeliveries, handleStagedDeliveryClick, setPatientSearch, setHighlightedPatientIndex]);
 
   const isFormValid = useMemo(() => {
     if (delivery) return true;
@@ -2432,7 +2453,7 @@ export default function DeliveryForm({
       completionTime={completionTime} setCompletionTime={setCompletionTime}
       sortedStagedDeliveries={sortedStagedDeliveries} pendingSourceDeliveries={sortedStagedDeliveriesAll} sortedProjectedDeliveries={sortedProjectedDeliveries} stagedDeliveries={stagedDeliveries}
       projectedDeliveries={projectedDeliveries} setProjectedDeliveries={setProjectedDeliveries} fullPredictionListRef={fullPredictionListRef}
-      setEditingStagedId={setEditingStagedId} handleStagedDeliveryClick={handleStagedDeliveryClick} handleClearForm={handleClearForm}
+      setEditingStagedId={setEditingStagedId} handleStagedDeliveryClick={handleStagedDeliveryClick} onOpenExistingPatient={handleOpenExistingPatient} handleClearForm={handleClearForm}
       confirmAddProjectedToStaged={confirmAddProjectedToStaged} isLoadingPredictions={isLoadingPredictions}
       handleRefreshProjections={handleRefreshProjections} showStagedPanel={showStagedPanel} setShowStagedPanel={setShowStagedPanel}
       deleteConfirmation={deleteConfirmation} setDeleteConfirmation={setDeleteConfirmation} isDeletingPending={isDeletingPending}

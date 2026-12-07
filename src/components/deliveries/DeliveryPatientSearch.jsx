@@ -38,6 +38,7 @@ export default function DeliveryPatientSearch({
   patientSearchInputRef,
   addPatientButtonRef,
   onPatientSelect,
+  onOpenExistingPatient,
   onAddSelectedPatients,
   onStartCamera,
   onDuplicatePatient,
@@ -110,6 +111,10 @@ export default function DeliveryPatientSearch({
         } else {
           onPatientSelect(highlightedPatient, false);
         }
+      } else if (highlightedPatient) {
+        // OWNER REQUEST (Dec 7 2026): Enter on an already staged / pending patient
+        // reopens that entry instead of being a dead key press.
+        onOpenExistingPatient?.(highlightedPatient);
       }
       setPatientSearch('');
       setHighlightedPatientIndex(-1);
@@ -277,7 +282,14 @@ export default function DeliveryPatientSearch({
                     <button
                   type="button"
                   onClick={(e) => {
-                    if (isAlreadyStaged) {setPatientSearch('');setHighlightedPatientIndex(-1);return;}
+                    if (isAlreadyStaged) {
+                      // OWNER REQUEST (Dec 7 2026): an already staged / pending
+                      // patient used to be a dead click. Selecting it reopens that
+                      // entry from the Deliveries list instead of starting a duplicate.
+                      setPatientSearch('');setHighlightedPatientIndex(-1);
+                      onOpenExistingPatient?.(patient);
+                      return;
+                    }
                     if (e.shiftKey || e.ctrlKey || e.metaKey) {
                       setSelectedPatientIds((prev) => {
                         const newSet = new Set(prev);
@@ -296,7 +308,7 @@ export default function DeliveryPatientSearch({
                       setHighlightedPatientIndex(-1);
                     }
                   }}
-                  className={`flex-1 text-left ${isAlreadyStaged ? 'cursor-not-allowed' : ''}`}>
+                  className="flex-1 text-left cursor-pointer">
                   
                       <div className="font-medium truncate flex items-center gap-1.5">
                         {patient.full_name}
@@ -318,7 +330,7 @@ export default function DeliveryPatientSearch({
                           );
                         })()}
                         {patient.care_pros && patient.cp_name && <span className="text-xs text-slate-500 dark:text-slate-400 font-normal">({patient.cp_name})</span>}
-                        {isAlreadyStaged && <Badge className="bg-amber-200/80 text-amber-900 dark:text-amber-950 text-[10px] px-1.5 py-0 h-4">STAGED</Badge>}
+                        {isAlreadyStaged && <Badge className="bg-amber-200/80 text-amber-900 dark:text-amber-950 text-[10px] px-1.5 py-0 h-4">{patient._alreadyPending ? 'PENDING' : 'STAGED'}</Badge>}
                         {storeAbbr && (shouldShowStoreBadges(currentUser) || isOtherStorePatient) && (() => {
                       const color = patientStore ? getStoreColor(patientStore) : '#64748b';
                       return <Badge className="text-white text-[10px] px-1.5 py-0 h-4" style={{ backgroundColor: color }}>{storeAbbr}</Badge>;
