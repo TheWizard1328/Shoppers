@@ -19,6 +19,12 @@
     }
   },
   "definition": {
+    "document": {
+      "dsl": "1.0.0",
+      "name": "patient_history_nightly_reconcile",
+      "version": "1.0",
+      "namespace": "base44"
+    },
     "do": [
       {
         "reconcile_patient_history": {
