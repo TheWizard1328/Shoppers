@@ -29,10 +29,21 @@ export default function RouteDatesDrawer({
   onDateSelect,
 }) {
   const isDispatcherOnly = userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin');
+  // OWNER REVISION (Dec 7 2026): drivers can open this drawer too, but a driver
+  // must only ever see HIS OWN days. Without this branch a driver-only account
+  // (whose dashboard filter is always 'all') would have fetched every driver's
+  // deliveries for 120 days.
+  const isDriverOnly = !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'dispatcher') && userHasRole(currentUser, 'driver');
+  const canExportManifests = userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher');
   const storeIds = useMemo(() => (currentUser?.store_ids || []).filter(Boolean), [currentUser?.store_ids]);
+  const driverScopeId = selectedDriverId && selectedDriverId !== 'all' ? selectedDriverId : currentUser?.id;
   // Anything that changes the scope re-fetches once; reopening with the same
   // scope reuses what is already loaded.
-  const loadKey = isDispatcherOnly ? `dispatcher|${storeIds.join(',')}` : `admin|${selectedDriverId || 'all'}`;
+  const loadKey = isDispatcherOnly
+    ? `dispatcher|${storeIds.join(',')}`
+    : isDriverOnly
+      ? `driver|${driverScopeId || ''}`
+      : `admin|${selectedDriverId || 'all'}`;
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -56,6 +67,11 @@ export default function RouteDatesDrawer({
               { store_id: sid, delivery_date: { $gte: startStr } }, '-delivery_date', FETCH_LIMIT);
             if (Array.isArray(part)) out.push(...part);
           }
+        } else if (isDriverOnly) {
+          out = driverScopeId
+            ? await base44.entities.Delivery.filter(
+              { driver_id: driverScopeId, delivery_date: { $gte: startStr } }, '-delivery_date', FETCH_LIMIT)
+            : [];
         } else if (selectedDriverId && selectedDriverId !== 'all') {
           out = await base44.entities.Delivery.filter(
             { driver_id: selectedDriverId, delivery_date: { $gte: startStr } }, '-delivery_date', FETCH_LIMIT);
@@ -75,7 +91,7 @@ export default function RouteDatesDrawer({
       }
     })();
     return () => { cancelled = true; };
-  }, [open, loadKey, isDispatcherOnly, storeIds, selectedDriverId]);
+  }, [open, loadKey, isDispatcherOnly, isDriverOnly, driverScopeId, storeIds, selectedDriverId]);
 
   useEffect(() => {
     if (!open) return;
@@ -86,9 +102,22 @@ export default function RouteDatesDrawer({
 
   const selectedDateStr = selectedDate ? format(new Date(selectedDate), 'yyyy-MM-dd') : null;
 
+  // OWNER REQUEST (Dec 7 2026): "give it an easier way to look at days without
+  // actually switching to them if you actually need to". Tapping a day now only
+  // highlights it inside the drawer - nothing on the dashboard changes and the
+  // drawer stays open - and switching is a deliberate button press below. This
+  // matters most for drivers, whose dashboard reloads its whole route on a date
+  // change just to read a count.
+  const [viewDate, setViewDate] = useState(null);
+  useEffect(() => { if (open) setViewDate(selectedDateStr); }, [open, selectedDateStr]);
+
   const handleSelect = (value) => {
-    const d = value instanceof Date ? value : new Date(`${String(value).slice(0, 10)}T00:00:00`);
-    onDateSelect?.(d);
+    setViewDate(String(value).slice(0, 10));
+  };
+
+  const handleOpenDay = () => {
+    if (!viewDate) return;
+    onDateSelect?.(new Date(`${viewDate}T00:00:00`));
     onClose?.();
   };
 
@@ -136,7 +165,7 @@ export default function RouteDatesDrawer({
         <div className="flex-1 overflow-y-auto p-2">
           <DateListPanel
             deliveries={rows}
-            selectedDate={selectedDateStr}
+            selectedDate={viewDate || selectedDateStr}
             onDateSelect={handleSelect}
             patients={patients}
             selectedDriverId={selectedDriverId}
@@ -144,14 +173,26 @@ export default function RouteDatesDrawer({
           />
         </div>
 
-        <div className="p-3" style={{ borderTop: '1px solid var(--border-slate-100)' }}>
-          <ExportRouteButton
-            currentUser={currentUser}
-            driverFilter={selectedDriverId}
-            selectedDate={selectedDate}
-            driverFilteredDeliveries={rows}
-            stores={stores}
-          />
+        <div className="p-3 space-y-2" style={{ borderTop: '1px solid var(--border-slate-100)' }}>
+          {viewDate && viewDate !== selectedDateStr && (
+            <button
+              type="button"
+              onClick={handleOpenDay}
+              className="w-full h-10 rounded-lg text-sm font-semibold text-white transition-colors"
+              style={{ background: '#059669' }}
+            >
+              Open {format(new Date(`${viewDate}T00:00:00`), 'MMM d')} on the dashboard
+            </button>
+          )}
+          {canExportManifests && (
+            <ExportRouteButton
+              currentUser={currentUser}
+              driverFilter={selectedDriverId}
+              selectedDate={selectedDate}
+              driverFilteredDeliveries={rows}
+              stores={stores}
+            />
+          )}
         </div>
       </aside>
     </>

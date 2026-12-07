@@ -2,9 +2,13 @@ import { userHasRole } from '@/components/utils/userRoles';
 
 export const canShowExportRoute = (currentUser) => {
   if (!currentUser) return false;
-  // OWNER RULE (Dec 7 2026): route export is dispatchers and admins only. Drivers
-  // have no use for the multi-day route list, so the button is not shown to them.
-  return userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'admin');
+  // OWNER RULE (Dec 7 2026, revised same day): every role gets the Route Dates
+  // drawer, drivers included - Robert: "let's give the drivers access to it too,
+  // didn't realize how useful it would be even for drivers even though they don't
+  // have the print option". Print stays admin/dispatcher only (canPrintManifest in
+  // DateListPanel already excludes drivers), and the drawer scopes a driver to his
+  // own deliveries so nothing else is exposed.
+  return userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'driver');
 };
 
 export const getUserAvatarGradient = (currentUser) => {

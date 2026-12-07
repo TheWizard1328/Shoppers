@@ -2,7 +2,7 @@ import { TEMP_MONITORING_DISABLED } from '@/components/utils/tempFeatureFlag';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { getAppSettingRows } from '@/components/utils/appSettingsCache';
 import { Button } from '@/components/ui/button';
-import { Phone, MessageCircle, QrCode, Thermometer, MapPin, ChevronDown, LogOut } from 'lucide-react';
+import { Phone, MessageCircle, QrCode, Thermometer, MapPin, ChevronDown, LogOut, CalendarDays } from 'lucide-react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 
 // Consolidated into geoUtils — identical math, single source of truth.
@@ -695,7 +695,11 @@ export default function SidebarUserFooter({
         {canShowExportRoute &&
         <div className="mt-3">
             {/* OWNER REQUEST (Dec 7 2026): this opens the dashboard's Route Dates
-                drawer. When the dashboard is mounted its listener calls
+                drawer. OWNER REQUEST (Dec 7 2026, follow-up): "make sure that button
+                is back to the color it was before" - the emerald Export Route
+                button that used to sit here was replaced by a neutral bordered one,
+                so this carries the original bg-emerald-600 / hover:bg-emerald-700
+                white-on-green look for every role, including drivers. When the dashboard is mounted its listener calls
                 preventDefault, so dispatchEvent returns false and we stay put;
                 from any other page nothing handles it and we navigate there. */}
             <button
@@ -704,9 +708,9 @@ export default function SidebarUserFooter({
               const handled = !window.dispatchEvent(new CustomEvent('rx:open-route-dates', { cancelable: true }));
               if (!handled) window.location.assign('/?routeDates=1');
             }}
-            className="w-full h-11 px-3 flex items-center justify-center gap-2 rounded-lg text-sm font-medium transition-colors hover:bg-slate-100 dark:hover:bg-slate-800"
-            style={{ border: '1px solid var(--border-slate-200)', color: 'var(--text-slate-700)' }}
+            className="w-full h-10 px-3 flex items-center justify-center gap-2 rounded-md text-sm font-medium text-white transition-colors bg-emerald-600 hover:bg-emerald-700"
             title="Open route dates">
+            <CalendarDays className="w-4 h-4" />
             Route Dates
             </button>
           </div>
