@@ -45,10 +45,23 @@ import { isEditorPreview } from '@/lib/utils'
 // keeps 404-ing the same chunk and this handler reloads every 1.5s forever, which
 // surfaces as the "dashboard refreshes every second until white screen" boot loop.
 import { hardReload } from '@/components/utils/hardReload';
+import { purgeStaleServiceWorkerAndCaches } from '@/components/utils/ChunkErrorBoundary';
 
 const CHUNK_RELOAD_FLAG = 'rxdeliver_chunk_reload_attempted';
-const chunkReloadAlreadyTried = () => {
-  try { return sessionStorage.getItem(CHUNK_RELOAD_FLAG) === '1'; } catch { return false; }
+// OWNER REPORT (Dec 7 2026, hourly digest: "15 stale chunk errors" on his phone in
+// one hour, every one just logged and never recovered): this guard allowed ONE
+// reload per session, so after the first stale chunk the app sat on the old build
+// for the rest of the session. It is now time based — at most one recovery every
+// 45 s and six per session — so a fresh deploy heals every time while a genuinely
+// broken deployment still cannot boot-loop.
+// NOTE: these two keys deliberately avoid the word "chunk": the cache purge strips
+// any storage key containing it, and clearing the counters would re-open the loop.
+const CHUNK_ATTEMPT_AT = 'rxdeliver_staleasset_at';
+const CHUNK_ATTEMPT_COUNT = 'rxdeliver_staleasset_count';
+const CHUNK_RECOVERY_COOLDOWN_MS = 45000;
+const CHUNK_RECOVERY_MAX = 6;
+const readNum = (key) => {
+  try { return Number(sessionStorage.getItem(key) || 0) || 0; } catch { return 0; }
 };
 const markChunkReloadTried = () => {
   try { sessionStorage.setItem(CHUNK_RELOAD_FLAG, '1'); } catch {}
@@ -59,38 +72,50 @@ const markChunkReloadTried = () => {
 // network", not "new build" — never reload for it; ChunkErrorBoundary shows the
 // offline panel and recovers when the link returns.
 const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+
+// The purge is what actually fixes a stale chunk: a service worker answers the
+// navigation with its PRECACHED index.html whatever cache-busting param the reload
+// carries, so without dropping the caches first the reload lands on the same old
+// shell and 404s the same hashed chunk again. Tile caches are preserved inside the
+// helper, so a recovery costs no HERE tiles.
+const recoverFromStaleChunk = async (tag) => {
+  if (isOffline()) {
+    console.warn('⚠️ [ChunkLoad] Dynamic import failed while offline — keeping the app running (no reload)');
+    return;
+  }
+  const now = Date.now();
+  const lastAt = readNum(CHUNK_ATTEMPT_AT);
+  const count = readNum(CHUNK_ATTEMPT_COUNT);
+  if (count >= CHUNK_RECOVERY_MAX || (lastAt > 0 && now - lastAt < CHUNK_RECOVERY_COOLDOWN_MS)) {
+    console.warn(`⚠️ [ChunkLoad] Stale chunk (${tag}) persists — leaving recovery to ChunkErrorBoundary (no loop)`);
+    return;
+  }
+  try {
+    sessionStorage.setItem(CHUNK_ATTEMPT_AT, String(now));
+    sessionStorage.setItem(CHUNK_ATTEMPT_COUNT, String(count + 1));
+  } catch {}
+  markChunkReloadTried();
+  console.warn(`⚠️ [ChunkLoad] Stale chunk (${tag}) — purging caches and service worker, then loading the current build`);
+  try {
+    await Promise.race([
+      purgeStaleServiceWorkerAndCaches(),
+      new Promise((resolve) => setTimeout(resolve, 2500)),
+    ]);
+  } catch (_) { /* best effort: reload anyway */ }
+  hardReload(0);
+};
+
 window.addEventListener('error', (event) => {
   const msg = event?.message || '';
   if (msg.includes('Failed to fetch dynamically imported module') || msg.includes('Importing a module script failed')) {
-    if (isOffline()) {
-      console.warn('⚠️ [ChunkLoad] Dynamic import failed while offline — keeping the app running (no reload)');
-      return;
-    }
-    if (chunkReloadAlreadyTried()) {
-      console.warn('⚠️ [ChunkLoad] Stale chunk persists after reload — leaving recovery to ChunkErrorBoundary (no loop)');
-      return;
-    }
-    console.warn('⚠️ [ChunkLoad] Stale chunk detected — reloading once for fresh build');
-    markChunkReloadTried();
-    // Small delay so any in-flight saves can complete
-    hardReload(1500);
+    recoverFromStaleChunk('error');
   }
 });
 window.addEventListener('unhandledrejection', (event) => {
   const msg = String(event?.reason?.message || event?.reason || '');
   if (msg.includes('Failed to fetch dynamically imported module') || msg.includes('Importing a module script failed')) {
     event.preventDefault();
-    if (isOffline()) {
-      console.warn('⚠️ [ChunkLoad] Dynamic import failed while offline — keeping the app running (no reload)');
-      return;
-    }
-    if (chunkReloadAlreadyTried()) {
-      console.warn('⚠️ [ChunkLoad] Stale chunk (unhandledrejection) persists — leaving recovery to ChunkErrorBoundary (no loop)');
-      return;
-    }
-    console.warn('⚠️ [ChunkLoad] Stale chunk (unhandledrejection) — reloading once for fresh build');
-    markChunkReloadTried();
-    hardReload(1500);
+    recoverFromStaleChunk('unhandledrejection');
   }
 });
 
