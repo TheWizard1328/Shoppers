@@ -296,7 +296,33 @@ export default function DeviceRegistration({ currentUser, onDeviceRegistered }) 
   };
 
   return (
-    <Dialog open={showDialog} onOpenChange={() => {}}>
+    <Dialog open={showDialog} onOpenChange={(next) => {
+      // CLOSE MUST DO SOMETHING (owner report Dec 7 2026): this handler used to be a
+      // deliberate no-op, so the X and the back gesture dismissed nothing and the owner
+      // was trapped on the chooser. A close request now resolves to a real device: the
+      // one this browser profile already remembers, otherwise the one marked primary,
+      // otherwise the most recently active. A device-less account (nothing to pick) has
+      // no safe default, so for that case the dialog stays open as before.
+      if (next || isSaving) return;
+      try {
+        if (!existingDevices || existingDevices.length === 0) return;
+        const remembered = (() => { try { return localStorage.getItem(DEVICE_ID_KEY); } catch (_) { return null; } })();
+        const fallback =
+          existingDevices.find((d) => d.device_identifier && d.device_identifier === remembered) ||
+          existingDevices.find((d) => d.is_primary_tracker) ||
+          [...existingDevices].sort((a, b) => new Date(b.last_active_at || 0) - new Date(a.last_active_at || 0))[0];
+        if (!fallback?.device_identifier) return;
+        setIsSaving(true);
+        try {
+          localStorage.setItem(DEVICE_ID_KEY, fallback.device_identifier);
+          localStorage.setItem(`rxdeliver_device_registered_${fallback.device_identifier}`, 'true');
+        } catch (_) { /* storage blocked */ }
+        completeRegistration(fallback);
+      } catch (err) {
+        console.warn('[DeviceChooser] close fallback failed:', err?.message || err);
+        setIsSaving(false);
+      }
+    }}>
       {/* OWNER RULE (Nov 30 2026): registration is the FIRST thing the owner
           must handle on a fresh device, so it sits above every other overlay —
           the AI assistant panel is z 10060 and the stock dialog is 10001, which
@@ -336,22 +362,32 @@ export default function DeviceRegistration({ currentUser, onDeviceRegistered }) 
                           background: 'var(--bg-slate-50)', 
                           borderColor: 'var(--border-slate-300)'
                         }}
-                        onClick={async () => {
+                        onClick={() => {
                           if (isSaving) return;
                           setIsSaving(true);
+                          // TAP MUST NOT WAIT ON THE NETWORK (owner report Dec 7 2026, video:
+                          // "I am still stuck on the device registration dialogue"). Choosing
+                          // an existing device is a purely LOCAL decision: the identifier goes
+                          // into storage and boot resumes. This handler used to await
+                          // UserDevice.update before doing anything, and on a fresh sign-in
+                          // that write has no settled auth yet or sits in the throttler queue,
+                          // so the tap appeared dead, isSaving then swallowed every later tap,
+                          // and onOpenChange is a deliberate no-op so the panel could not be
+                          // closed either. last_active_at is bookkeeping, so it is written in
+                          // the background and a failure only logs.
                           try {
                             localStorage.setItem(DEVICE_ID_KEY, device.device_identifier);
                             localStorage.setItem(`rxdeliver_device_registered_${device.device_identifier}`, 'true');
-                            await base44.entities.UserDevice.update(device.id, {
-                              last_active_at: new Date().toISOString()
-                            });
-                            console.log('✅ Device selected:', device);
-                            completeRegistration(device);
-                          } catch (error) {
-                            console.error('Failed to select device:', error);
-                            alert('Failed to select device. Please try again.');
-                            setIsSaving(false);
+                          } catch (storageError) {
+                            console.warn('[DeviceChooser] could not persist device id:', storageError?.message);
                           }
+                          Promise.resolve()
+                            .then(() => base44.entities.UserDevice.update(device.id, {
+                              last_active_at: new Date().toISOString()
+                            }))
+                            .catch((error) => console.warn('[DeviceChooser] last_active_at write failed (non-blocking):', error?.message || error));
+                          console.log('✅ Device selected:', device);
+                          completeRegistration(device);
                         }}
                       >
                         <div className="flex items-center gap-2 flex-1">
