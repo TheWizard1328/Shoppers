@@ -5,7 +5,12 @@ import { loadPatientPaymentProfile } from '../utils/codPaymentHistory';
 const AUTO_HIDE_MS = 45000;
 // w75: 236 was too narrow — the no-history line wrapped to two rows.
 const BALLOON_WIDTH = 272;
-const GAP = 10;
+// Owner request Dec 7 2026: the balloon sat low enough to cover the address line
+// on the card under it, so the body now clears GAP px and the tail spans the
+// whole stand-off, still landing a few px above the Square button.
+const GAP = 26;
+const TAIL_W = 7;          // half-width of the tail triangle
+const TAIL_H = GAP - 4;    // tip stops 4 px above the button
 
 /**
  * CodCollectBalloon — the info balloon that pops out of the Square COD button
@@ -82,7 +87,7 @@ export default function CodCollectBalloon({
     const anchorCenter = rect.left + rect.width / 2;
     let left = anchorCenter - BALLOON_WIDTH / 2;
     left = Math.max(8, Math.min(left, viewportW - BALLOON_WIDTH - 8));
-    const tailLeft = Math.max(14, Math.min(anchorCenter - left - 6, BALLOON_WIDTH - 26));
+    const tailLeft = Math.max(10, Math.min(anchorCenter - left - TAIL_W, BALLOON_WIDTH - TAIL_W * 2 - 10));
     const top = rect.top - GAP; // balloon sits ABOVE the button
     return { left, top, tailLeft, bottom: rect.bottom };
   }, [anchorRef]);
@@ -272,17 +277,18 @@ export default function CodCollectBalloon({
           : 'Tap to dismiss'}
       </div>
 
-      {/* tail — points down at the Square button */}
+      {/* tail — spans the stand-off and points down at the Square button, so the
+          body can sit high enough to clear the address line below it */}
       <div
         className="absolute"
         style={{
-          bottom: '-6px',
+          bottom: `${-TAIL_H}px`,
           left: `${pos.tailLeft}px`,
-          transform: 'rotate(45deg)',
-          width: '12px',
-          height: '12px',
-          background: '#1f2937',
-          borderRadius: '2px',
+          width: 0,
+          height: 0,
+          borderLeft: `${TAIL_W}px solid transparent`,
+          borderRight: `${TAIL_W}px solid transparent`,
+          borderTop: `${TAIL_H}px solid #1f2937`,
         }}
       />
 
