@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { loadPatientPaymentProfile } from '../utils/codPaymentHistory';
 
-const AUTO_HIDE_MS = 45000;
 // w75: 236 was too narrow — the no-history line wrapped to two rows.
 const BALLOON_WIDTH = 272;
 // Owner requests Dec 7 2026: the balloon kept covering the address line on the
@@ -29,10 +28,11 @@ const TAIL_H = GAP - 4;    // tip stops 4 px above the button
  *      count sit directly above its own colour (owner request Dec 7 2026).
  *
  * It is informational only: it never launches Square and never blocks the
- * button underneath. Tapping it dismisses it. It auto-hides after 45s (w74: 12s
- * was too short to read the payment rows while walking to a door) and does not
- * come back for the same stop (session-scoped, keyed on the delivery and its
- * date), so a driver parked at a stop is not nagged.
+ * button underneath. It stays up until the driver taps the balloon or taps
+ * anywhere else on the screen (owner Dec 7 2026 replaced the old 45s auto-hide,
+ * which could vanish while he was still reading it) and does not come back for
+ * the same stop (session-scoped, keyed on the delivery and its date), so a
+ * driver parked at a stop is not nagged.
  *
  * Two reliability rules (w74, owner report "not popping up reliably or it's
  * popping up and disappearing too soon"):
@@ -64,7 +64,6 @@ export default function CodCollectBalloon({
   const [profile, setProfile] = useState(null);
   const [profileLoaded, setProfileLoaded] = useState(false);
   const shownForRef = useRef(null);
-  const hideTimerRef = useRef(null);
 
   const dismissKey = deliveryId ? `rx_cod_balloon_seen:${deliveryId}:${deliveryDate || ''}` : null;
 
@@ -153,11 +152,22 @@ export default function CodCollectBalloon({
     return () => { cancelled = true; };
   }, [active, patientId, patientName, patientPhone]);
 
-  // Auto-hide.
+  // Dismiss on the driver's next tap, anywhere (owner Dec 7 2026). No timer: the
+  // balloon now stays until it is tapped, so a driver reading the payment habit
+  // at the door never loses it. Capture phase, because the stop card and the
+  // Square button both stop propagation on their own taps.
   useEffect(() => {
     if (!visible) return undefined;
-    hideTimerRef.current = setTimeout(() => { setVisible(false); setPos(null); }, AUTO_HIDE_MS);
-    return () => clearTimeout(hideTimerRef.current);
+    const dismiss = () => { setVisible(false); setPos(null); };
+    const onKey = (event) => { if (event.key === 'Escape') dismiss(); };
+    document.addEventListener('pointerdown', dismiss, true);
+    document.addEventListener('touchstart', dismiss, true);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss, true);
+      document.removeEventListener('touchstart', dismiss, true);
+      document.removeEventListener('keydown', onKey, true);
+    };
   }, [visible]);
 
   // Keep the tail pinned just above the Square button: through a rotate, a
