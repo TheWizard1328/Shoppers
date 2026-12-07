@@ -1359,7 +1359,7 @@ public class MainActivity extends BridgeActivity {
                                             }
                                         }, 1500);
                                     } catch (Throwable ignored) { }
-                                    try { webView.postDelayed(blankProbe, 12000); } catch (Throwable ignored) { }
+                                    try { webView.postDelayed(this, 12000); } catch (Throwable ignored) { }
                                 });
                         } catch (Throwable ignored) { }
                     }
