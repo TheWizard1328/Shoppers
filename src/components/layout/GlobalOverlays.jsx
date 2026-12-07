@@ -71,20 +71,35 @@ export default function GlobalOverlays({
   // never opened). While the chooser is up nothing else may open, and any stray
   // lock is cleared when it appears.
   const [deviceDialogUp, setDeviceDialogUp] = useState(false);
+  // The chooser is either ABOUT to own the screen (mounted, still loading) or
+  // already does. Both states suppress the other first-boot prompts, so the
+  // location prompt can no longer open for a beat and then be pulled away while
+  // the owner is mid-selection, and both are cleared by the close event as well
+  // as the completion event (owner report Dec 7 2026: the prompt never came back
+  // because only completion cleared the flag, and a chooser that unmounted any
+  // other way left it set for the life of the page).
+  const [devicePromptPending, setDevicePromptPending] = useState(false);
   useEffect(() => {
+    const onPending = () => setDevicePromptPending(true);
     const onOpened = () => {
+      setDevicePromptPending(false);
       setDeviceDialogUp(true);
       try { document.body.style.pointerEvents = 'auto'; } catch (_) {}
     };
-    const onDone = () => {
+    const release = () => {
+      setDevicePromptPending(false);
       setDeviceDialogUp(false);
       try { document.body.style.pointerEvents = ''; } catch (_) {}
     };
+    window.addEventListener('deviceDialogPending', onPending);
     window.addEventListener('deviceDialogOpened', onOpened);
-    window.addEventListener('deviceRegistrationCompleted', onDone);
+    window.addEventListener('deviceRegistrationCompleted', release);
+    window.addEventListener('deviceDialogClosed', release);
     return () => {
+      window.removeEventListener('deviceDialogPending', onPending);
       window.removeEventListener('deviceDialogOpened', onOpened);
-      window.removeEventListener('deviceRegistrationCompleted', onDone);
+      window.removeEventListener('deviceRegistrationCompleted', release);
+      window.removeEventListener('deviceDialogClosed', release);
     };
   }, []);
   // Owner-only: Square finance-audit ledger IDB cache is purged for non-owner accounts
@@ -92,27 +107,31 @@ export default function GlobalOverlays({
   // Which first-boot surface, if any, owns the screen right now. Order is fixed:
   // city selection, then device registration. null means normal operation.
   const firstBootStage = !currentUser ? null : (showCitySelectionPopup ? 'city' : (!deviceRegistered ? 'device' : null));
+  // Nothing else may open while a first-boot surface owns the screen or the device
+  // chooser is mounting/up. The location prompt is not made to wait on the chooser
+  // itself: the moment the chooser finishes or closes, these re-evaluate.
+  const bootPromptsAllowed = !firstBootStage && !deviceDialogUp && !devicePromptPending;
 
   return (
     <>
       <ConnectionRecoveryBanner currentUser={currentUser} />
       {/* Location permission gate (owner request Nov 20 2026): explains the grant
           and re-triggers the OS approval when it is missing or denied. */}
-      {!firstBootStage && !deviceDialogUp && <LocationPermissionModal />}
+      {bootPromptsAllowed && <LocationPermissionModal />}
       <MobileOverlayBackHandler isMobile={isMobile} isTabletPortrait={isTabletPortrait} isOverlayOpen={sidebarOpen || showMessaging || showInviteQRModal || showCitySelectionPopup || isFormOverlayOpen} onRequestCloseOverlay={() => {if (sidebarOpen) setSidebarOpen(false);if (showMessaging) {setShowMessaging(false);setInitialConversation(null);}if (showInviteQRModal) setShowInviteQRModal(false);if (isFormOverlayOpen) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));}} />
 
       {/* wizardworxx.com migration notice (owner Oct 25 2026) */}
       <DomainMigrationNotice />
 
       {/* PWA Install Prompt */}
-      {!firstBootStage && !deviceDialogUp && <PWAInstallPrompt />}
+      {bootPromptsAllowed && <PWAInstallPrompt />}
 
       {/* Push Notification Permission Prompt */}
-      {!firstBootStage && !deviceDialogUp && <PushNotificationPrompt userId={currentUser?.id} />}
+      {bootPromptsAllowed && <PushNotificationPrompt userId={currentUser?.id} />}
 
       {/* Driver-side Yes/No prompt for an active availability request —
           the in-app fallback for pushes received while the app was killed */}
-      {!firstBootStage && !deviceDialogUp && <DriverAvailabilityPrompt currentUser={currentUser} />}
+      {bootPromptsAllowed && <DriverAvailabilityPrompt currentUser={currentUser} />}
 
       {/* Headless: restart-detection boot beacon + App Issues push deep link */}
       <AppIssueSupport currentUser={currentUser} />

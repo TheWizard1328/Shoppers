@@ -57,6 +57,21 @@ export default function DeviceRegistration({ currentUser, onDeviceRegistered }) 
   const notifyRegistrationDone = () => {
     try { window.dispatchEvent(new CustomEvent('deviceRegistrationCompleted', { detail: { skipped: true } })); } catch (_) {}
   };
+  // FIRST-BOOT HANDOFF (owner report Dec 7 2026: the location prompt vanished
+  // before he could pick a device). Two gaps closed here: the chooser now says
+  // "I am taking the screen" the moment it mounts, so no other first-boot prompt
+  // opens a heartbeat earlier and is then yanked away mid-tap, and it says "I am
+  // gone" whenever it unmounts without a registration. Without that second
+  // event the parent kept believing the chooser was still up, so the location
+  // prompt stayed suppressed for the rest of the page's life.
+  const notifyDialogPending = () => {
+    try { window.dispatchEvent(new CustomEvent('deviceDialogPending')); } catch (_) {}
+  };
+  const notifyDialogClosed = () => {
+    try { window.dispatchEvent(new CustomEvent('deviceDialogClosed')); } catch (_) {}
+  };
+
+  useEffect(() => () => { notifyDialogClosed(); }, []);
 
   // FIRST-BOOT TAP BLOCK (owner report Dec 6 2026, video): on a fresh open the
   // device list shows but taps do nothing on the phone, while the tablet works.
@@ -95,6 +110,7 @@ export default function DeviceRegistration({ currentUser, onDeviceRegistered }) 
 
   useEffect(() => {
     if (!currentUser) return;
+    notifyDialogPending();
     let cancelled = false;
 
     const _withTimeout = (p, ms) =>
