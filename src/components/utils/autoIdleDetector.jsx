@@ -161,6 +161,13 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
   });
   const timerRef = useRef(null);
   const busyRef = useRef(false);
+  // OWNER FIX (Dec 7 2026): the break write and the state machine must never
+  // race. While a status write is in flight - and for 90 s after one lands - the
+  // detector trusts the status it just applied instead of the offline mirror,
+  // which can still echo the pre-break record. That echo is what made the break
+  // flip back to on duty and the question re-post three times.
+  const writingRef = useRef(false);
+  const lastWriteAtRef = useRef(0);
 
   const allowed = enabled && isAppOwner(currentUser);
 
@@ -221,6 +228,9 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
   const readStatus = useCallback(async () => {
     const s = stateRef.current;
     if (!s.appUserRecordId) return s.status;
+    // A break/off-duty we just applied wins over a lagging mirror read.
+    if (writingRef.current) return s.status;
+    if (s.applied && (nowMs() - lastWriteAtRef.current) < 90 * 1000) return s.status;
     try {
       const rec = await offlineDB.getById(offlineDB.STORES.APP_USERS, s.appUserRecordId);
       if (rec?.driver_status) {
@@ -277,6 +287,7 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
   // ── writes ────────────────────────────────────────────────────────────────
   const applyStatus = useCallback(async (newStatus, anchorMs, reason, opts = {}) => {
     const s = stateRef.current;
+    writingRef.current = true;
     const anchorIso = new Date(anchorMs).toISOString();
     log(`APPLY ${newStatus} anchored ${edmontonWallString(new Date(anchorMs))} (${reason})`);
     const previousStatus = s.status || null;
@@ -339,6 +350,8 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
         const { writeStatusSince } = await import('./statusSince');
         writeStatusSince(driverId, newStatus, { at: Date.now(), startedAt: anchorMs });
       } catch { /* non-fatal */ }
+      lastWriteAtRef.current = nowMs();
+      writingRef.current = false;
       return true;
     } catch (e) {
       log('status write FAILED', e?.message || e);
@@ -351,6 +364,8 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
         try { locationTracker.setDriverStatus(previousStatus); } catch { /* non-fatal */ }
       }
       persist();
+      lastWriteAtRef.current = nowMs();
+      writingRef.current = false;
       return false;
     }
   }, [persist, currentUser]);
@@ -732,11 +747,20 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
           ? `You have not moved for ${minutes} min since your last stop. Would you like to start your break for ${hhmm(mark)}?`
           : `You have not moved for ${minutes} min. Would you like to start your break for ${hhmm(mark)}?`;
 
+      // OWNER FIX (Dec 7 2026): the break question never armed the re-ask clock,
+      // so any hiccup in the status write made the very next tick ask again -
+      // three prompts for one answer. Arm it before asking, exactly like the
+      // resume question does.
+      s.reaskAt = t + REASK_MS;
+      persist();
+
       if (active.length > 0) {
         await askQuestion('break', mark, breakQuestion, {
           anchor: s.window.anchor,
         });
       } else {
+        s.reaskAt = t + REASK_MS;
+        persist();
         await askQuestion('offduty', mark, `Still ${minutes} min ${where} with no stops left. Go off duty at ${hhmm(mark)}?`, {
           anchor: s.window.anchor,
           lastStop: lastFinished || null,
