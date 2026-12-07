@@ -64,7 +64,16 @@ export const APP_VERSION_MAJOR = resolveAppMajorVersion();
 export const APK_SUCCESS_BASELINE = 316;
 
 
-export const WEB_VERSION = 0;
+// OWNER REPORT (Dec 7 2026): "the version numbers for the preview path not
+// updating to reflect the current preview version numbers". The counter below is
+// hand-maintained and the three web deploys since the build-411 reset (c134d388
+// error logging, 9f60fd21 turn-jitter hold, 204c86d3 Route Dates drawer) went out
+// WITHOUT a bump, so preview kept reading v2.48.000 - identical to live - while it
+// was three builds ahead. Now counted up to date: 4 deploys since that reset,
+// including this one. RULE, unchanged and to be followed on every web push: this
+// digit increments in the SAME commit as the change; only a successful APK build
+// resets it to 0.
+export const WEB_VERSION = 4;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
