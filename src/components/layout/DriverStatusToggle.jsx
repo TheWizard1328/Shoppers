@@ -257,15 +257,20 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
     // 2) Ending a break inside 15 minutes asks the driver to confirm first:
     //    yes ends the break as normal, no keeps him on break.
     try {
-      const since = readStatusSince(appUserId);
+      // Keyed by USER id, the same key the idle detector writes with. appUserId
+      // is the AppUser RECORD id, so keying on it made the two writers disagree
+      // and the guard read "0 minutes" for a break the detector had started
+      // (owner report Dec 7 2026: 42 minutes on break, dialog said 0).
+      const statusUserId = effectiveUser?.id || appUserId;
+      const since = readStatusSince(statusUserId);
       if (since && since.status !== newStatus && (Date.now() - since.at) < 60 * 1000) {
         toast.info(`Ignored — status changed less than a minute ago. Still ${String(since.status).replace('_', ' ')}.`);
         return;
       }
-      if (newStatus === 'on_duty' && status === 'on_break') {
-        const breakStartedAt = since && since.status === 'on_break'
-          ? (since.startedAt || since.at)
-          : Date.now();
+      // Only ask when the break start is actually known. An unknown start must
+      // never be reported as "0 minutes".
+      if (newStatus === 'on_duty' && status === 'on_break' && since && since.status === 'on_break') {
+        const breakStartedAt = since.startedAt || since.at;
         const breakMinutes = Math.max(0, Math.floor((Date.now() - breakStartedAt) / 60000));
         if (breakMinutes < 15) {
           const confirmed = await new Promise((resolve) => setEarlyBreakPrompt({ minutes: breakMinutes, resolve }));
@@ -547,7 +552,7 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
       pendingStatusMutationRef.current = null;
       setStatus(confirmedStatus);
       // Stamp when this status began so the 60 s and 15 min guards stay accurate.
-      writeStatusSince(appUserId, confirmedStatus, {
+      writeStatusSince(statusUserId, confirmedStatus, {
         startedAt: confirmedStatus === 'on_break' || confirmedStatus === 'off_duty' ? Date.now() : Date.now(),
       });
       if (isOwnUser) locationTracker.setDriverStatus(confirmedStatus);
