@@ -179,8 +179,15 @@ export async function notifyDriverAcceptedStops({
   };
 
   const sendPush = async (userId, message, eventName, rule) => {
-    const ruleActions = (rule?.actions && rule.actions.length > 0) ? rule.actions :
-      (deliveryIds.length > 0 ? [{ action: 'acknowledge', title: 'Acknowledge' }] : undefined);
+    // OWNER DECISION (Dec 7 2026): "we don't need the acknowledge button for the
+    // stops accepted push notification". The default Acknowledge action made every
+    // one of these an INTERACTIVE push, which the backend deliberately sends as a
+    // data-only FCM message so buttons can be attached - and Android then draws no
+    // card at all unless the app's own JS listener is alive. That is exactly why
+    // Robert saw the in-app message with no notification. With no actions this
+    // becomes an ordinary displayable push that the OS shows even with the app
+    // closed. A rule that explicitly defines actions still gets them.
+    const ruleActions = (rule?.actions && rule.actions.length > 0) ? rule.actions : undefined;
     const isOversightCopy = String(userId) !== String(driverId);
     await sendPushForNotification({
       receiverId: userId,
