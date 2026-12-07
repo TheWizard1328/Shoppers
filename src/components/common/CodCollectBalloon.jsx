@@ -230,19 +230,21 @@ export default function CodCollectBalloon({
         animation: 'cod-balloon-expand 0.42s cubic-bezier(0.16, 1, 0.3, 1) both',
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginBottom: 2 }}>
+      {/* One top row (owner Dec 7 2026: "the patient's name and the amount of the
+          COD are all in the top row") — the name truncates rather than wrapping, so
+          the balloon never grows a second header line. */}
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginBottom: 6 }}>
         <span style={{ color: '#34d399', fontSize: 14 }}>💳</span>
-        <span style={{ fontWeight: 600 }}>Collect {amountText}</span>
+        <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>Collect {amountText}</span>
+        {patientName ? (
+          <span style={{ color: '#d1d5db', fontSize: 11.5, flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {patientName}
+          </span>
+        ) : null}
       </div>
-      {patientName ? (
-        <div style={{ color: '#d1d5db', fontSize: '12px', marginBottom: 6 }}>{patientName}</div>
-      ) : <div style={{ height: 4 }} />}
 
       {profile && profile.rows.length > 0 ? (
         <div style={{ borderTop: '1px solid rgba(255,255,255,0.14)', paddingTop: 7 }}>
-          <div style={{ color: '#9ca3af', fontSize: '10.5px', letterSpacing: '0.04em', textTransform: 'uppercase', fontWeight: 700, marginBottom: 5 }}>
-            Usually pays
-          </div>
           <div style={{ display: 'flex', alignItems: 'flex-end' }}>
             {profile.rows.map((row, index) => {
               const isTop = index === 0;
@@ -251,12 +253,13 @@ export default function CodCollectBalloon({
               const narrow = row.share < 30;
               return (
                 <div key={row.key} style={{ flex: `${Math.max(1, row.share)} 1 0%`, minWidth: 0 }}>
-                  <div style={{ textAlign: 'center', whiteSpace: 'nowrap', fontSize: narrow ? 10 : 11.5, lineHeight: 1.25 }}>
+                  {/* Count sits in brackets beside the percentage, no words (owner
+                      Dec 7 2026), so the old "N payments" line disappears and the
+                      balloon gets shorter. */}
+                  <div style={{ textAlign: 'center', whiteSpace: 'nowrap', fontSize: narrow ? 10 : 11.5, lineHeight: 1.25, marginBottom: 4, overflow: 'visible' }}>
                     <span style={{ color: accent, fontWeight: isTop ? 700 : 600 }}>{row.label}</span>
                     <span style={{ color: isTop ? '#f3f4f6' : '#d1d5db', fontWeight: isTop ? 700 : 600 }}> {row.share}%</span>
-                  </div>
-                  <div style={{ textAlign: 'center', whiteSpace: 'nowrap', fontSize: 10, color: '#9ca3af', marginBottom: 4 }}>
-                    {row.count} {row.count === 1 ? 'payment' : 'payments'}
+                    <span style={{ color: '#9ca3af', fontWeight: 500 }}> ({row.count})</span>
                   </div>
                   <div
                     style={{
