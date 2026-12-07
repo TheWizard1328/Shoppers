@@ -377,14 +377,25 @@ export const createPatient = async (patientData, options = {}) => {
 export const updatePatient = async (patientId, updates, options = {}) => {
   if (mutationsPaused) throw new Error('Mutations are paused');
 
-  // ─── STEP 1: INSTANT optimistic UI update (no IDB read needed) ──────────
-  notifyMutation({ type: 'update', entity: 'Patient', id: patientId, data: { id: patientId, ...updates } });
-
   await pauseSmartRefresh();
   await pauseRealtime();
 
   try {
     const existing = await offlineDB.getById(offlineDB.STORES.PATIENTS, patientId).catch(() => null);
+
+    // ─── STEP 1: OPTIMISTIC UI UPDATE WITH THE MERGED RECORD ───────────────
+    // OWNER BUG (Dec 7 2026): this used to fire BEFORE the existing row was read
+    // and carried only the partial patch, { id, ...updates }. Any consumer that
+    // replaced its copy instead of merging then lost store_id, status and
+    // full_name, so the row fell out of the store, city and status filters on the
+    // Patient Database and the patient looked like it had vanished from the whole
+    // database until the next refresh manager sync put the full record back.
+    // The merge below is one targeted IDB getById, which this function already
+    // paid for two lines later, so nothing gets slower.
+    const optimisticRecord = existing
+      ? { ...existing, ...updates, updated_date: new Date().toISOString() }
+      : { id: patientId, ...updates };
+    notifyMutation({ type: 'update', entity: 'Patient', id: patientId, data: optimisticRecord });
 
     if (!existing) {
       // Not in IndexedDB - update backend directly, then sync to local
