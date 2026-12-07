@@ -1328,9 +1328,9 @@ public class MainActivity extends BridgeActivity {
                                 state -> {
                                     boolean booted = state != null && state.startsWith("\"OK|");
                                     postBootDiag("page", true, 0, "attempt=" + attempt[0] + ";booted=" + booted + ";state=" + String.valueOf(state));
-                                    if (booted || attempt[0] >= 6) return;
+                                    if (booted || attempt[0] >= 8) return;
                                     attempt[0]++;
-                                    android.util.Log.w("RxDeliver", "blank page, retry " + attempt[0] + " of 6");
+                                    android.util.Log.w("RxDeliver", "blank page, retry " + attempt[0] + " of 8");
                                     // EVIDENCE (build 406/408 on Robert's phone): readyState complete,
                                     // title RxDeliver, bodyLen 0, no #root, url = the preview root, while
                                     // the host serves a 45 KB shell with <div id="root"> to everyone else.
@@ -1354,20 +1354,29 @@ public class MainActivity extends BridgeActivity {
                                                 "ks.forEach(function(k){try{caches.delete(k);}catch(e){}});});}" +
                                                 "}catch(e){}return 'purged';})()", null);
                                         } catch (Throwable ignored) { }
-                                        try { webView.clearCache(true); } catch (Throwable ignored) { }
+                                        // Disk cache is deliberately NOT cleared here: the retry URL is unique so
+                                        // no stored page can answer it, and clearCache(true) on every cold launch
+                                        // threw away the cached map tiles and inflated HERE tile counts.
                                     }
                                     final String retryUrl = BARE_PREVIEW + "/?rx=" + System.currentTimeMillis() + "&a=" + attempt[0];
                                     retryHandler.postDelayed(new Runnable() {
                                         @Override public void run() {
                                             try { webView.loadUrl(retryUrl); } catch (Throwable ignored) { }
                                         }
-                                    }, 1500);
-                                    retryHandler.postDelayed(probe[0], 12000);
+                                    }, 600);
+                                    // FAST RE-CHECK (owner report Dec 7 2026: "whenever I force close the
+                                    // app I get the white screen for about 10 sec"). The repair works,
+                                    // every BLANK|0|-1 row in ApkBootDiag is followed by OK|160k on the next
+                                    // attempt, but the first look used to wait 10s and each re-check 12s,
+                                    // so the blank page sat there for ten-plus seconds before the retry
+                                    // even began. Look at 2.5s, reload 0.6s after detection, re-check every
+                                    // 3s, and allow eight attempts so the total window stays similar.
+                                    retryHandler.postDelayed(probe[0], 3000);
                                 });
                         } catch (Throwable ignored) { }
                     }
                 };
-                retryHandler.postDelayed(probe[0], 10000);
+                retryHandler.postDelayed(probe[0], 2500);
             } catch (Throwable ignored) { }
 
             webView.addJavascriptInterface(new NativeDownloadInterface(), "AndroidNative");
