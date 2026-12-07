@@ -1304,22 +1304,35 @@ public class MainActivity extends BridgeActivity {
             // cache and reload, twice at most. A working app is never touched.
             try {
                 final int[] blankAttempts = { 0 };
+                final String BARE_PREVIEW = "https://preview--rx-deliver-2408a9d6.base44.app";
                 final Runnable blankProbe = new Runnable() {
                     @Override
                     public void run() {
                         try {
+                            // Report what the page actually holds. The 401 page has text,
+                            // a white screen has an empty body, and a shell whose chunks
+                            // 404 has a #root with no children — three different faults
+                            // that all look identical to the owner.
                             webView.evaluateJavascript(
                                 "(function(){try{var r=document.getElementById('root');" +
-                                "return String(!!(window.__rxAppBooted||(r&&r.children&&r.children.length>0)));}" +
-                                "catch(e){return 'err';}})()",
-                                value -> {
-                                    boolean booted = value != null && value.contains("true");
+                                "var b=(document.body&&document.body.innerHTML||'');" +
+                                "return JSON.stringify({ready:document.readyState,title:(document.title||'').slice(0,60)," +
+                                "bodyLen:b.length,bodyHead:b.replace(/\\s+/g,' ').slice(0,160)," +
+                                "rootKids:(r&&r.children?r.children.length:-1),url:(location.href||'').split('?')[0]});}" +
+                                "catch(e){return 'err:'+e.message;}})()",
+                                state -> {
+                                    postBootDiag("page", true, 0, "attempt=" + blankAttempts[0] + ";state=" + String.valueOf(state));
+                                    boolean booted = state != null && state.contains("rootKids") && !state.contains("rootKids\":0") && !state.contains("rootKids\":-1");
                                     if (booted || blankAttempts[0] >= 2) return;
                                     blankAttempts[0]++;
-                                    android.util.Log.w("RxDeliver", "blank shell detected, cache-bypass reload #" + blankAttempts[0]);
+                                    android.util.Log.w("RxDeliver", "blank page, attempt " + blankAttempts[0] + " -> bare host");
                                     try { webView.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_NO_CACHE); } catch (Throwable ignored) { }
                                     try { webView.clearCache(false); } catch (Throwable ignored) { }
-                                    try { webView.reload(); } catch (Throwable ignored) { }
+                                    // Load the BARE host, never the spent one-time ott URL: the
+                                    // ott is single-use and the first load already exchanged it
+                                    // for the preview_session cookie, so re-requesting it cannot
+                                    // succeed and only paints white again.
+                                    try { webView.loadUrl(BARE_PREVIEW); } catch (Throwable ignored) { }
                                     try { webView.postDelayed(this, 12000); } catch (Throwable ignored) { }
                                 });
                         } catch (Throwable ignored) { }
