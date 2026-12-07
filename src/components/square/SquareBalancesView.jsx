@@ -5034,11 +5034,24 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                   // not a second row.
                   filter((tp) => String(tp?.card_location_id || '') === String(loc.location_id) && _edmDay(tp?.occurred_at) >= _dayKey && String(tp?.sale_class || '') === 'top_up').
                   map((tp) => {
-                    const gross = Number(tp?.amount || 0);
+                    const amountD = Number(tp?.amount || 0);
                     const feeD = tp?.fee_cents != null ? Number(tp.fee_cents) / 100 : null;
                     const loanD = tp?.loan_cents != null ? Number(tp.loan_cents) / 100 : null;
                     const folderD = tp?.folder_cents != null ? Number(tp.folder_cents) / 100 : null;
-                    const settle = feeD != null && loanD != null && folderD != null ? Math.round((gross - feeD - loanD - folderD) * 100) / 100 : null;
+                    const settledD = tp?.settled_cents != null ? Number(tp.settled_cents) / 100 : null;
+                    const feesSum = feeD != null && loanD != null && folderD != null ? Math.round((feeD + loanD + folderD) * 100) / 100 : null;
+                    // OWNER FIX (Dec 7 2026): "it was $79.93 that should have been the
+                    // settlement amount with $100 for the full amount ... the first row
+                    // between the card top up and the top up bad should have been $100
+                    // for the full amount that was topped up and then the next row should
+                    // have been the 79.93 for the settlement amount." Square's payout row
+                    // for a card load carries the NET that landed, not what was loaded, so
+                    // subtracting the fees again gave a second line of 59.86. When the row
+                    // amount already equals its settle, the gross load is the net plus the
+                    // fee, folder and loan slices (79.93 + 0.82 + 2.00 + 17.25 = 100.00).
+                    const isNetAmount = feesSum != null && settledD != null && feesSum > 0 && Math.abs(amountD - settledD) < 0.005;
+                    const gross = isNetAmount ? Math.round((amountD + feesSum) * 100) / 100 : amountD;
+                    const settle = settledD != null ? settledD : (feesSum != null ? Math.round((gross - feesSum) * 100) / 100 : null);
                     const feesLine = [
                     feeD != null ? `Fee ${_money(feeD)}` : null,
                     loanD != null ? `Loan ${_money(loanD)}` : null,
