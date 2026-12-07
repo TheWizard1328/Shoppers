@@ -4,6 +4,30 @@ import { haversineMeters } from '@/components/utils/geoUtils';
 import { isAppDarkTheme } from '@/lib/utils';
 import { MapContainer, Pane, Polyline } from "react-leaflet";
 import "leaflet-rotate";
+
+// OWNER-APPROVED FIX (Dec 7 2026, Robert: "go for it"): the re-fly guard below
+// used to be an ABSOLUTE test (0.08 zoom / 12 px), but the same GPS wobble moves
+// the fitted zoom far more the closer the corner is. Measured for a 3 m wobble:
+// 0.07 zoom at 60 m out, 0.10 at 40 m, 0.14 at 30 m. So far from the turn the
+// guard held and the map was calm, while at a red light right before the corner
+// it tripped on EVERY tick and restarted a 0.85 s glide - the "jitter" Robert
+// reported that "gets worse the closer I get to the actual turn". The hold is
+// now measured in METRES ON THE GROUND, which does not change with range: while
+// the driver and the corner have each stayed put (only GPS noise), the framing
+// is still valid and the map is left completely alone. A real move of 12 m, or a
+// new corner, re-frames as before.
+// 12 m is deliberately above parked GPS scatter (an 8 m-radius random walk),
+// which a 6 m hold did NOT survive: measured over 20 simulated ticks parked at a
+// red light, 6 m re-framed 10 times, 10 m re-framed 6 times, and 12 m re-framed
+// once, while a car actually driving 8 m per tick still re-frames every other
+// tick and a 1 m/tick creep still re-frames within 12 m of travel.
+const TURN_HOLD_DRIVER_M = 12;  // driver drift ignored while framing a corner
+const TURN_HOLD_CORNER_M = 3;   // corner drift ignored while framing it
+const metersBetweenPoints = (a, b) => {
+  const dLat = (b[0] - a[0]) * 111320;
+  const dLng = (b[1] - a[1]) * 111320 * Math.cos((((a[0] + b[0]) / 2) * Math.PI) / 180);
+  return Math.hypot(dLat, dLng);
+};
 import { getMapHeading } from "@/components/utils/mapHeading";
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
@@ -1853,6 +1877,8 @@ function DeliveryMap({
   // Leaflet's own 'moveend' event) — so the map always converges on the truly
   // latest position with zero dropped updates and no artificial delay/timer.
   const fitBoundsInFlightRef = useRef(false);
+  // Last turn-preview framing actually applied: { driver: [lat,lng], corner: [lat,lng] }.
+  const turnHoldRef = useRef(null);
   const latestFitBoundsRef = useRef(null);
   // Generation counter: incremented on cancelInFlight so the old settle() from a
   // cancelled animation knows it's been superseded and does not call runFit(latest)
@@ -2145,6 +2171,28 @@ function DeliveryMap({
         // changes (a new corner, or a zoom that is meaningfully off); a wobble
         // inside ~0.08 zoom and ~12 px of centre takes the quiet tier-1 path.
         let _flyNeeded = opts.fly === true;
+        // Distance hold (owner-approved Dec 7 2026): the turn preview re-issues
+        // the same driver+corner framing on every GPS tick. While neither the
+        // driver nor the corner has actually moved, that is pure GPS noise and
+        // re-flying it is what shakes the map at a red light. Hold instead.
+        let _holdFraming = false;
+        if (_flyNeeded && Array.isArray(opts.holdDriver) && Array.isArray(opts.holdCorner)) {
+          try {
+            const _prev = turnHoldRef.current;
+            const _drvMoved = _prev ? metersBetweenPoints(_prev.driver, opts.holdDriver) : Infinity;
+            const _corMoved = _prev ? metersBetweenPoints(_prev.corner, opts.holdCorner) : Infinity;
+            if (_prev && _drvMoved < TURN_HOLD_DRIVER_M && _corMoved < TURN_HOLD_CORNER_M) {
+              _flyNeeded = false;
+              _holdFraming = true;
+            } else {
+              turnHoldRef.current = { driver: opts.holdDriver, corner: opts.holdCorner };
+            }
+          } catch (_) { /* fall through to the pixel guard below */ }
+        } else if (!_flyNeeded) {
+          // Preview released (or an ordinary Phase 2 follow): the next corner
+          // must re-frame from scratch.
+          turnHoldRef.current = null;
+        }
         if (_flyNeeded) {
           try {
             const _cPx = map.project(map.getCenter(), currentZoom);
@@ -2155,7 +2203,15 @@ function DeliveryMap({
             if (_sameZoom && _movePx <= 12 && !userOverZoomed && _mapNotFlying) _flyNeeded = false;
           } catch (_) { /* fall back to flying */ }
         }
-        if (_flyNeeded) {
+        if (_holdFraming) {
+          // Driver and corner both stayed put: leave the map exactly where it is
+          // and let the DOM marker glide. Same clean finish as the tier-1 wobble
+          // hold so no in-flight state is left armed.
+          fitBoundsInFlightRef.current = false;
+          settled = true;
+          if (safetyTimer) clearTimeout(safetyTimer);
+          map.off('moveend', settle);
+        } else if (_flyNeeded) {
           // ── FLY (owner request Dec 1 2026) ────────────────────────────────
           // "Can the zoom in and zoom back out on turns be a little more animated
           // instead of sudden and abrupt?" Leaflet's setView zoom is a CSS

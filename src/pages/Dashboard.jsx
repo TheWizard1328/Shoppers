@@ -1986,7 +1986,17 @@ function Dashboard() {
                 bounds: _tpRes.bounds,
                 // OWNER REQUEST (Oct 29 2026): cap the direction-change auto
                 // zoom-in at 16 — 17.5 was too far in to read the turn.
-                options: { ...getMapPadding(immersiveHiddenRef.current), maxZoom: 16, animate: true, fly: true, duration: 0.85, easeLinearity: 0.25, edgeBufferZoom: 0.05 },
+                options: {
+                  ...getMapPadding(immersiveHiddenRef.current),
+                  maxZoom: 16, animate: true, fly: true, duration: 0.85, easeLinearity: 0.25, edgeBufferZoom: 0.05,
+                  // OWNER-APPROVED FIX (Dec 7 2026): the two endpoints of this
+                  // framing, so DeliveryMap can hold the view while neither has
+                  // actually moved instead of re-flying GPS noise every tick.
+                  holdDriver: [fabTargetDriverLocation.latitude, fabTargetDriverLocation.longitude],
+                  holdCorner: _tpRes.turn && Number.isFinite(_tpRes.turn.lat) && Number.isFinite(_tpRes.turn.lon)
+                    ? [_tpRes.turn.lat, _tpRes.turn.lon]
+                    : null,
+                },
                 cancelInFlight: _cancelInFlight,
               });
               turnPreviewWasActiveRef.current = true;
