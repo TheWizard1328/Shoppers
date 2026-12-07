@@ -4,6 +4,7 @@ import { globalFilters } from '../utils/globalFilters';
 import { requestThrottler } from '../utils/requestThrottler';
 import { queueEntityRequest } from '../utils/requestQueue';
 import { getEffectiveUser, clearUserCache } from '../utils/auth';
+import { hopOwnerToPreviewIfNeeded } from '../utils/ownerPreviewHop';
 import { destroyKey } from '../utils/idbCrypto';
 import { clearAllBreadcrumbCaches } from '../utils/locationBreadcrumbService';
 import { base44 } from '@/api/base44Client';
@@ -38,7 +39,7 @@ import { dedupeAppUsers } from '../utils/appUserDedupe';
 export function useLayoutInit({
   isLoadingLayout, isFormOverlayOpen, dataLoaded, currentUser, currentPageName,
   setIsLoadingLayout, setDeviceTypeDetected, setHasAccess, setCurrentUser,
-  setDataLoaded, setDeviceRegistered, setSidebarWidth, setThemePreference,
+  setDataLoaded, setDeviceRegistered, setAwaitingDeviceChooser, setSidebarWidth, setThemePreference,
   setDataSource, setUserSettingsLoaded, setAppVersion, setAdminImportEnabled,
   setBranding, setCities, setShowCitySelectionPopup, setSquareLocationConfigs,
   setCatalogItems, setSquareTransactions, setDeliveries, setPatients,
@@ -102,6 +103,19 @@ export function useLayoutInit({
           setHasAccess(false);setCurrentUser(null);setIsLoadingLayout(false);setDataLoaded(true);return;
         }
         if (!fetchedUser) {setHasAccess(false);setCurrentUser(null);setIsLoadingLayout(false);setDataLoaded(true);return;}
+        // OWNER HOP FIRST (owner report Dec 7 2026): the App Owner on the native APK is
+        // sent to the preview host the instant the user is known, BEFORE the device
+        // identifier restore, the device chooser, the location/install/push prompts
+        // or any data load. Previously the hop sat in UserProvider, which mounts only
+        // after this boot finishes, so on a fresh device the owner had to clear every
+        // overlay on the LIVE host (and the chooser stopped taking taps) before the
+        // app finally rebooted to preview. When the hop starts the page is about to be
+        // replaced, so stop booting and open nothing; if it cannot start (not the
+        // owner, not native, already on preview, mint failed) boot continues as before.
+        try {
+          const hopping = await hopOwnerToPreviewIfNeeded(fetchedUser);
+          if (hopping) return;
+        } catch (_) { /* never block boot on the hop */ }
         // OWNER FIX (Oct 8 2026): Android WebView localStorage eviction wiped the
         // device identifier → drivers were re-prompted to select a device from
         // the device manager on every boot. Restore from the IDB backup first,
@@ -269,6 +283,7 @@ export function useLayoutInit({
           // and trap the user in a loop before the modal appears. The modal calls
           // window.location.reload() itself once a device is chosen, resuming boot.
           waitingForDeviceRegistrationRef.current = true;
+          try { setAwaitingDeviceChooser && setAwaitingDeviceChooser(true); } catch (_) {}
           setCurrentUser(fetchedUser);
           // CRITICAL: Release the loading gate so GlobalOverlays (which hosts the
           // DeviceRegistration modal) actually renders. Previously the spinner
@@ -285,6 +300,7 @@ export function useLayoutInit({
           return;
         }
         localStorage.setItem(`rxdeliver_device_registered_${effectiveDeviceIdentifier}`, 'true');
+        try { setAwaitingDeviceChooser && setAwaitingDeviceChooser(false); } catch (_) {}
         setDeviceRegistered(true);
         // Remember the device this browser profile uses for this user, so the
         // next boot can re-link it silently instead of prompting.
@@ -761,6 +777,7 @@ export function useLayoutInit({
     const handleResume = () => {
       if (!initRef.current) return;
       waitingForDeviceRegistrationRef.current = false;
+      try { setAwaitingDeviceChooser && setAwaitingDeviceChooser(false); } catch (_) {}
       initRef.current();
     };
     window.addEventListener('deviceRegistrationCompleted', handleResume);

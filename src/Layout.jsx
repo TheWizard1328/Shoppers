@@ -718,6 +718,10 @@ export default function Layout({ children, currentPageName }) {
 
   const [showInviteQRModal, setShowInviteQRModal] = useState(false);
   const [deviceRegistered, setDeviceRegistered] = useState(false);
+  // True ONLY while init is paused on the Device Registration chooser (set and cleared by
+  // useLayoutInit). An init error or any other path that leaves deviceRegistered false must
+  // never blank the app, so the dashboard gate keys on this, not on deviceRegistered.
+  const [awaitingDeviceChooser, setAwaitingDeviceChooser] = useState(false);
   const [showDeviceSelectionModal, setShowDeviceSelectionModal] = useState(false);
   const [deviceTypeDetected, setDeviceTypeDetected] = useState(null);
   const [isSettingUpDevice, setIsSettingUpDevice] = useState(false);
@@ -818,7 +822,7 @@ export default function Layout({ children, currentPageName }) {
   useLayoutInit({
     isLoadingLayout, isFormOverlayOpen, dataLoaded, currentUser, currentPageName,
     setIsLoadingLayout, setDeviceTypeDetected, setHasAccess, setCurrentUser,
-    setDataLoaded, setDeviceRegistered, setSidebarWidth, setThemePreference,
+    setDataLoaded, setDeviceRegistered, setAwaitingDeviceChooser, setSidebarWidth, setThemePreference,
     setDataSource, setUserSettingsLoaded, setAppVersion, setAdminImportEnabled,
     setBranding, setCities, setShowCitySelectionPopup, setSquareLocationConfigs,
     setCatalogItems, setSquareTransactions, setDeliveries, setPatients,
@@ -2067,6 +2071,16 @@ export default function Layout({ children, currentPageName }) {
       <AppLoadingScreen showRetryHint={showInitRetryHint} onRetry={() => window.location.reload()} /> :
       !hasAccess || !currentUser ?
       <AuthRedirectScreen /> :
+      // DEVICE CHOOSER OWNS THE SCREEN (owner report Dec 7 2026, video): on a device
+      // with no registered UserDevice the boot pauses for the chooser but used to
+      // release the loading gate, so the whole dashboard mounted behind it (map, GPS
+      // tracker, header, bottom nav) and its work (location prompts, native
+      // permission sheet, map gestures) competed with the chooser for touches, which
+      // is why a device row could not be tapped and the panel would not close. Until
+      // a device is registered nothing but the chooser may render; registration
+      // dispatches deviceRegistrationCompleted, init resumes, and the app mounts.
+      awaitingDeviceChooser ?
+      <AppLoadingScreen showRetryHint={false} onRetry={() => window.location.reload()} /> :
 
       <UserProvider initialUser={currentUser}>
            <AppDataProvider value={{
