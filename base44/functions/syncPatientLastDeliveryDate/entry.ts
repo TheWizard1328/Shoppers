@@ -35,6 +35,15 @@ const shiftDateString = (dateString, days) => {
   return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`;
 };
 
+const daysBetween = (fromDate, toDate) => {
+  const from = normalizeDateString(fromDate);
+  const to = normalizeDateString(toDate);
+  if (!from || !to) return 0;
+  const a = Date.parse(`${from}T00:00:00Z`);
+  const b = Date.parse(`${to}T00:00:00Z`);
+  return Math.max(0, Math.round((b - a) / 86400000));
+};
+
 const resolvePatientLastDeliveryDate = (delivery) => {
   return normalizeDateString(delivery?.actual_delivery_time) ||
     normalizeDateString(delivery?.arrival_time) ||
@@ -169,10 +178,129 @@ const runBackfill = async (base44, backfillDays) => {
   });
 };
 
+/**
+ * reconcileRecentDays — repair patient history for whole days, not one delivery.
+ *
+ * OWNER REQUEST (Dec 6 2026): "is there a way we can make sure that all the patients
+ * for a day at the end of the day, say when the last driver finishes their shift are
+ * getting their last delivery date and delivery history updated. Because there are
+ * way too many that are out dated and the only 2 ways right now to fix them is to
+ * manually edit a patient or in the Admin Utilities patient page."
+ *
+ * WHY ROWS DRIFT: the per-delivery sync is fire-and-forget from the driver's device
+ * and also arrives as a Delivery automation. A completion that happens offline, or a
+ * status write that lands after the app is closed, never reaches either path, so the
+ * patient keeps an old last_delivery_date and a history with holes.
+ *
+ * This walks the deliveries of each requested day and rebuilds those two fields from
+ * the deliveries themselves, so it repairs whatever was missed instead of depending on
+ * the completion event having fired. Idempotent, and it never moves a date backwards.
+ */
+const runReconcile = async (base44, dayCount, options = {}) => {
+  const days = Math.max(1, Math.min(Number(dayCount) || 2, 14));
+  const dryRun = options.dryRun === true;
+  const maxPatients = Math.max(1, Math.min(Number(options.maxPatients) || 400, 1200));
+  const today = getEdmontonDateString();
+  const dates = Array.from({ length: days }, (_, i) => shiftDateString(today, -i));
+
+  const byPatient = new Map();
+  const perDay = {};
+  let deliveriesScanned = 0;
+
+  for (const date of dates) {
+    let dayDeliveries = [];
+    try {
+      dayDeliveries = await base44.asServiceRole.entities.Delivery.filter({ delivery_date: date }, '-created_date', 800);
+    } catch (err) {
+      perDay[date] = { error: String(err?.message || err) };
+      continue;
+    }
+    perDay[date] = { deliveries: dayDeliveries.length };
+    for (const delivery of dayDeliveries) {
+      if (!delivery?.patient_id || !TERMINAL_STATUSES.has(delivery.status)) continue;
+      deliveriesScanned += 1;
+      if (!byPatient.has(delivery.patient_id)) byPatient.set(delivery.patient_id, []);
+      byPatient.get(delivery.patient_id).push(delivery);
+    }
+  }
+
+  const patientIds = [...byPatient.keys()].slice(0, maxPatients);
+  let patientsUpdated = 0;
+  let historyRowsAdded = 0;
+  const failures = [];
+
+  for (const patientId of patientIds) {
+    try {
+      const patient = await getPatientById(base44, patientId);
+      if (!patient) continue;
+
+      const before = Array.isArray(patient.delivery_history) ? patient.delivery_history.length : 0;
+      let history = Array.isArray(patient.delivery_history) ? [...patient.delivery_history] : [];
+      for (const delivery of byPatient.get(patientId)) {
+        history = appendToHistory(history, buildHistoryEntry(delivery));
+      }
+      const added = Math.max(history.length - before, 0);
+
+      const currentLast = normalizeDateString(patient.last_delivery_date);
+      const computedLast = history.length ? normalizeDateString(history[0]?.delivery_date) : null;
+      const nextLast = !currentLast || (computedLast && computedLast > currentLast) ? computedLast : currentLast;
+
+      const historyChanged = JSON.stringify(history) !== JSON.stringify(patient.delivery_history || []);
+      if (!historyChanged && nextLast === currentLast) continue;
+
+      if (!dryRun) {
+        await base44.asServiceRole.entities.Patient.update(patient.id, {
+          delivery_history: history,
+          last_delivery_date: nextLast,
+        }).catch((error) => { if (isNotFoundError(error)) return null; throw error; });
+        await sleep(120);
+      }
+      patientsUpdated += 1;
+      historyRowsAdded += added;
+    } catch (err) {
+      if (failures.length < 10) failures.push({ patientId, error: String(err?.message || err) });
+    }
+  }
+
+  return Response.json({
+    success: true,
+    mode: 'reconcile',
+    dry_run: dryRun,
+    dates,
+    per_day: perDay,
+    deliveriesScanned,
+    patientsMatched: byPatient.size,
+    patientsProcessed: patientIds.length,
+    patientsUpdated,
+    historyRowsAdded,
+    remaining: Math.max(byPatient.size - patientIds.length, 0),
+    failures,
+  });
+};
+
 Deno.serve(async (req) => {
   try {
     const base44 = createClientFromRequest(req);
     const payload = await req.json().catch(() => ({}));
+
+    // Day-end / nightly reconcile (owner request Dec 6 2026). No admin gate: the
+    // scheduled workflow calls it with the service role, which has no user, and a
+    // user call is allowed only for an admin so nobody can rewrite patient history.
+    if (payload?.reconcile_recent_days || payload?.reconcile_date) {
+      let allowed = false;
+      try {
+        const user = await base44.auth.me();
+        allowed = !!user && ['admin', 'App Owner'].includes(user.role);
+      } catch (_) {
+        allowed = true; // service-role call from the scheduled workflow
+      }
+      if (!allowed) return Response.json({ error: 'Forbidden: Admin access required' }, { status: 403 });
+
+      const days = payload?.reconcile_recent_days
+        ? Number(payload.reconcile_recent_days)
+        : Math.max(1, daysBetween(payload.reconcile_date, getEdmontonDateString()) + 1);
+      return await runReconcile(base44, days, { dryRun: payload?.dry_run === true, maxPatients: payload?.max_patients });
+    }
 
     if (payload?.backfillDays) {
       const user = await base44.auth.me();

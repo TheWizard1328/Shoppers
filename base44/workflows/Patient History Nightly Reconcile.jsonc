@@ -1,0 +1,41 @@
+{
+  "name": "Patient History Nightly Reconcile",
+  "description": "Every night at 11:15 PM Edmonton, rebuild every patient's last_delivery_date and delivery_history from that day's completed and failed deliveries, so a completion that happened offline or after the app closed can no longer leave a patient out of date. Idempotent, never moves a date backwards, and touches only the two fields it owns. Requested by the owner Dec 6 2026: too many patients were stale and the only fixes were a manual patient edit or the Admin Utilities patient page.",
+  "trigger": {
+    "condition": null,
+    "config": {
+      "trigger_type": "scheduled",
+      "events": [],
+      "schedule_mode": "recurring",
+      "cron_expression": "15 23 * * *",
+      "one_time_date": null,
+      "timezone": "America/Edmonton",
+      "interval_value": null,
+      "interval_unit": null,
+      "interval_anchor": null,
+      "ends_type": "never",
+      "ends_on_date": null,
+      "ends_after_count": null
+    }
+  },
+  "definition": {
+    "do": [
+      {
+        "reconcile_patient_history": {
+          "call": "invoke_backend_function",
+          "then": "end",
+          "with": {
+            "args": {
+              "reconcile_recent_days": 2
+            },
+            "function_name": "syncPatientLastDeliveryDate"
+          },
+          "x-base44": {
+            "description": "Today and yesterday, from the deliveries themselves",
+            "title": "Rebuild patient dates and history"
+          }
+        }
+      }
+    ]
+  }
+}
