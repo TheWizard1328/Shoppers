@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import RouteDatesDrawer from '@/components/dashboard/RouteDatesDrawer';
 import { useDevice } from '@/components/utils/DeviceContext'; import { base44 } from "@/api/base44Client";
 import { useDashboardPolylineMaintenance } from "@/components/dashboard/useDashboardPolylineMaintenance";
 import { format, startOfDay } from 'date-fns';
@@ -72,6 +73,28 @@ function Dashboard() {
   const isDispatcher = currentUser ? userHasRole(currentUser, 'dispatcher') : false;
   const [selectedDate, setSelectedDate] = useState(() => { const urlParams = new URLSearchParams(window.location.search); const dateParam = urlParams.get('date'); if (dateParam) return new Date(dateParam + 'T00:00:00'); const saved = globalFilters.getSelectedDate(); const savedDate = typeof saved === 'string' && saved ? new Date(saved + 'T00:00:00') : null; return savedDate || new Date(); });
   const [selectedDriverId, setSelectedDriverId] = useState(() => new URLSearchParams(window.location.search).get('driver') || globalFilters.getSelectedDriverId() || 'all');
+
+  // OWNER REQUEST (Dec 7 2026): the sidebar's Route Dates button opens a
+  // right-side drawer hosting the Route Dates panel - the selected driver's
+  // panel for admins, the store-only panel for dispatchers.
+  const [routeDatesOpen, setRouteDatesOpen] = useState(false);
+  useEffect(() => {
+    const onOpen = (e) => { if (e && e.cancelable) e.preventDefault(); setRouteDatesOpen(true); };
+    window.addEventListener('rx:open-route-dates', onOpen);
+    return () => window.removeEventListener('rx:open-route-dates', onOpen);
+  }, []);
+  // Arriving from another page with ?routeDates=1 opens it once, then the flag is
+  // stripped from the URL so a later reload does not reopen it.
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('routeDates') !== '1') return;
+      setRouteDatesOpen(true);
+      params.delete('routeDates');
+      const qs = params.toString();
+      window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
+    } catch { /* ignore */ }
+  }, []);
   const [isExpanded, setIsExpanded] = useState(false);
   const _isDispatcherOnly = currentUser && userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'driver');
   const [showRoutes, setShowRoutes] = useState(() => {
@@ -3375,7 +3398,21 @@ function Dashboard() {
     refreshData, refreshUser, updateDeliveriesLocally, updateAppUsersLocally, dataSource,
   };
 
-  return <DashboardScreen {...dashboardProps} />;
+  return (
+    <>
+      <DashboardScreen {...dashboardProps} />
+      <RouteDatesDrawer
+        open={routeDatesOpen}
+        onClose={() => setRouteDatesOpen(false)}
+        currentUser={currentUser}
+        selectedDriverId={selectedDriverId}
+        selectedDate={selectedDate}
+        stores={stores}
+        patients={patients}
+        onDateSelect={handleDateChange}
+      />
+    </>
+  );
 }
 
 export default Dashboard;

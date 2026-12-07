@@ -2,7 +2,9 @@ import { userHasRole } from '@/components/utils/userRoles';
 
 export const canShowExportRoute = (currentUser) => {
   if (!currentUser) return false;
-  return userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'driver');
+  // OWNER RULE (Dec 7 2026): route export is dispatchers and admins only. Drivers
+  // have no use for the multi-day route list, so the button is not shown to them.
+  return userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'admin');
 };
 
 export const getUserAvatarGradient = (currentUser) => {

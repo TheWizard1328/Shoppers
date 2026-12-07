@@ -694,11 +694,21 @@ export default function SidebarUserFooter({
 
         {canShowExportRoute &&
         <div className="mt-3">
-            <ExportRouteButton
-            currentUser={currentUser}
-            driverFilter={selectedDriverId}
-            selectedDate={selectedDate}
-            driverFilteredDeliveries={filteredDeliveries} />
+            {/* OWNER REQUEST (Dec 7 2026): this opens the dashboard's Route Dates
+                drawer. When the dashboard is mounted its listener calls
+                preventDefault, so dispatchEvent returns false and we stay put;
+                from any other page nothing handles it and we navigate there. */}
+            <button
+            type="button"
+            onClick={() => {
+              const handled = !window.dispatchEvent(new CustomEvent('rx:open-route-dates', { cancelable: true }));
+              if (!handled) window.location.assign('/?routeDates=1');
+            }}
+            className="w-full h-11 px-3 flex items-center justify-center gap-2 rounded-lg text-sm font-medium transition-colors hover:bg-slate-100 dark:hover:bg-slate-800"
+            style={{ border: '1px solid var(--border-slate-200)', color: 'var(--text-slate-700)' }}
+            title="Open route dates">
+            Route Dates
+            </button>
           </div>
         }
       </div>
