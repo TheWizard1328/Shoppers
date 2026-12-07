@@ -1311,16 +1311,22 @@ public class MainActivity extends BridgeActivity {
                     @Override
                     public void run() {
                         try {
+                            // Verdict first, details after it, as PLAIN pipe-separated text.
+                            // BUG FIXED (build 410): this used to return JSON, and the Java side
+                            // tested for the literal rootKids":-1. evaluateJavascript hands back a
+                            // JSON-encoded string, so the real text is rootKids\":-1 WITH a
+                            // backslash, the test never matched, and every blank page was recorded
+                            // as booted=true. That is why build 409's six-attempt repair never ran a
+                            // single retry on Robert's phone.
                             webView.evaluateJavascript(
                                 "(function(){try{var r=document.getElementById('root');" +
                                 "var b=(document.body&&document.body.innerHTML||'');" +
-                                "return JSON.stringify({ready:document.readyState,title:(document.title||'').slice(0,60)," +
-                                "bodyLen:b.length,bodyHead:b.slice(0,160)," +
-                                "rootKids:(r&&r.children?r.children.length:-1),url:(location.href||'').split('?')[0]});}" +
-                                "catch(e){return 'err:'+e.message;}})()",
+                                "var kids=(r&&r.children)?r.children.length:-1;" +
+                                "var ok=(kids>0)||b.length>200;" +
+                                "return (ok?'OK':'BLANK')+'|'+b.length+'|'+kids+'|'+(location.href||'').split('?')[0];" +
+                                "}catch(e){return 'ERR|0|-1|'+e.message;}})()",
                                 state -> {
-                                    boolean booted = state != null && state.contains("rootKids")
-                                        && !state.contains("rootKids\":0") && !state.contains("rootKids\":-1");
+                                    boolean booted = state != null && state.startsWith("\"OK|");
                                     postBootDiag("page", true, 0, "attempt=" + attempt[0] + ";booted=" + booted + ";state=" + String.valueOf(state));
                                     if (booted || attempt[0] >= 6) return;
                                     attempt[0]++;
