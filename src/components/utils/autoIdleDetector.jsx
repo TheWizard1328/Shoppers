@@ -67,7 +67,10 @@ const ELSE_TRIGGER_MS = 10 * 60 * 1000;
 const HOME_RADIUS_M = 250;
 const HOME_SLOW_KMH = 5;
 const ANSWER_WINDOW_MS = 5 * 60 * 1000;
-const REASK_MS = 30 * 60 * 1000;
+// OWNER SPEC (Dec 7 2026): "the 30-minute wait for the return from break is a
+// bit long we can make it one minute just in case it was an accidental toggle".
+// A break or a decline can be re-asked after a minute instead of half an hour.
+const REASK_MS = 60 * 1000;
 const SLOW_KMH = 2;
 // OWNER SPEC (Dec 2 2026): once every stop is finished and it is past 6 PM the
 // "are you back on duty?" question is switched OFF for the night — he was being
@@ -330,6 +333,12 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
         source: autoSource,
         reason,
       });
+      // Share the change time with the toggle's 60 s / 15 min guards; a break
+      // starts at the backdated mark, not at the moment it was written.
+      try {
+        const { writeStatusSince } = await import('./statusSince');
+        writeStatusSince(driverId, newStatus, { at: Date.now(), startedAt: anchorMs });
+      } catch { /* non-fatal */ }
       return true;
     } catch (e) {
       log('status write FAILED', e?.message || e);

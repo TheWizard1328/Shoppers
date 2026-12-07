@@ -10,6 +10,7 @@ import { loadUserSettings } from "../utils/userSettingsManager";
 import { reconcilePendingBreadcrumbsOnDuty } from "../utils/pendingBreadcrumbReconciliation";
 import { seedHomeAnchorOnDuty } from "../utils/locationBreadcrumbService";
 import { globalFilters } from "../utils/globalFilters";
+import { readStatusSince, writeStatusSince } from "../utils/statusSince";
 import {
   showTrackingNotification,
   hideTrackingNotification,
@@ -242,10 +243,36 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
   }, [appUserId, effectiveUser?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Main toggle handler ──
+  // OWNER SPEC (Dec 7 2026): ending a break inside 15 minutes asks first.
+  const [earlyBreakPrompt, setEarlyBreakPrompt] = useState(null);
+
   const handleStatusChange = useCallback(async (newStatus) => {
     if (isUpdating || pendingStatus || isTogglingRef.current) return;
     if (newStatus === status) return;
     if (!appUserId) { console.error('[DriverStatusToggle] No AppUser ID'); return; }
+
+    // ── OWNER SPEC (Dec 7 2026) ───────────────────────────────────────────────
+    // 1) A flip in EITHER direction inside 60 s of the last status change is an
+    //    accidental tap: ignore it and leave the driver where he was.
+    // 2) Ending a break inside 15 minutes asks the driver to confirm first:
+    //    yes ends the break as normal, no keeps him on break.
+    try {
+      const since = readStatusSince(appUserId);
+      if (since && since.status !== newStatus && (Date.now() - since.at) < 60 * 1000) {
+        toast.info(`Ignored — status changed less than a minute ago. Still ${String(since.status).replace('_', ' ')}.`);
+        return;
+      }
+      if (newStatus === 'on_duty' && status === 'on_break') {
+        const breakStartedAt = since && since.status === 'on_break'
+          ? (since.startedAt || since.at)
+          : Date.now();
+        const breakMinutes = Math.max(0, Math.floor((Date.now() - breakStartedAt) / 60000));
+        if (breakMinutes < 15) {
+          const confirmed = await new Promise((resolve) => setEarlyBreakPrompt({ minutes: breakMinutes, resolve }));
+          if (!confirmed) return;
+        }
+      }
+    } catch { /* never let a guard block a status change */ }
 
     isTogglingRef.current = true;
 
@@ -519,6 +546,10 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
       if (pendingMutationId) await offlineDB.removePendingMutation(pendingMutationId);
       pendingStatusMutationRef.current = null;
       setStatus(confirmedStatus);
+      // Stamp when this status began so the 60 s and 15 min guards stay accurate.
+      writeStatusSince(appUserId, confirmedStatus, {
+        startedAt: confirmedStatus === 'on_break' || confirmedStatus === 'off_duty' ? Date.now() : Date.now(),
+      });
       if (isOwnUser) locationTracker.setDriverStatus(confirmedStatus);
       if (confirmedStatus === lastRequestedStatusRef.current) lastRequestedStatusRef.current = null;
 
@@ -1116,6 +1147,32 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
           </button>
         ))}
       </div>
+      {earlyBreakPrompt && (
+        <div className="fixed inset-0 z-[10200] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-sm rounded-xl bg-white dark:bg-slate-900 p-5 shadow-xl">
+            <p className="text-base font-semibold text-slate-900 dark:text-slate-100">End your break?</p>
+            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+              You have only been on break for {earlyBreakPrompt.minutes} minute{earlyBreakPrompt.minutes === 1 ? '' : 's'}. Are you sure you want to end the break now?
+            </p>
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                onClick={() => { const r = earlyBreakPrompt.resolve; setEarlyBreakPrompt(null); r(false); }}
+                className="flex-1 h-10 rounded-lg border border-slate-300 dark:border-slate-600 text-sm font-semibold text-slate-700 dark:text-slate-200"
+              >
+                No, stay on break
+              </button>
+              <button
+                type="button"
+                onClick={() => { const r = earlyBreakPrompt.resolve; setEarlyBreakPrompt(null); r(true); }}
+                className="flex-1 h-10 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-sm font-semibold text-white"
+              >
+                Yes, end break
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
