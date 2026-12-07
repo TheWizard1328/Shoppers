@@ -1303,68 +1303,65 @@ public class MainActivity extends BridgeActivity {
             // whether the app actually rendered; if #root is still empty, bypass the
             // cache and reload, twice at most. A working app is never touched.
             try {
-                final int[] blankAttempts = { 0 };
                 final String BARE_PREVIEW = "https://preview--rx-deliver-2408a9d6.base44.app";
-                final Runnable blankProbe = new Runnable() {
+                final android.os.Handler retryHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+                final int[] attempt = { 0 };
+                final Runnable[] probe = new Runnable[1];
+                probe[0] = new Runnable() {
                     @Override
                     public void run() {
                         try {
-                            // Report what the page actually holds. The 401 page has text,
-                            // a white screen has an empty body, and a shell whose chunks
-                            // 404 has a #root with no children — three different faults
-                            // that all look identical to the owner.
                             webView.evaluateJavascript(
                                 "(function(){try{var r=document.getElementById('root');" +
                                 "var b=(document.body&&document.body.innerHTML||'');" +
                                 "return JSON.stringify({ready:document.readyState,title:(document.title||'').slice(0,60)," +
-                                "bodyLen:b.length,bodyHead:b.replace(/\\s+/g,' ').slice(0,160)," +
+                                "bodyLen:b.length,bodyHead:b.slice(0,160)," +
                                 "rootKids:(r&&r.children?r.children.length:-1),url:(location.href||'').split('?')[0]});}" +
                                 "catch(e){return 'err:'+e.message;}})()",
                                 state -> {
-                                    postBootDiag("page", true, 0, "attempt=" + blankAttempts[0] + ";state=" + String.valueOf(state));
-                                    boolean booted = state != null && state.contains("rootKids") && !state.contains("rootKids\":0") && !state.contains("rootKids\":-1");
-                                    if (booted || blankAttempts[0] >= 2) return;
-                                    blankAttempts[0]++;
-                                    android.util.Log.w("RxDeliver", "blank page, attempt " + blankAttempts[0] + " -> purge workers + disk cache");
-                                    // EVIDENCE (Dec 7 2026, build 406 on Robert's phone): the page
-                                    // reported readyState complete, title "RxDeliver", bodyLen 0 and NO
-                                    // #root element. A real shell is 45 KB with <div id="root">, and
-                                    // the host still serves that, so nothing was wrong with the server,
-                                    // the ticket or the chunk files. An HTML document that keeps its
-                                    // title but has an empty body is what a service worker returns when
-                                    // it answers a navigation from a stored empty response. Service
-                                    // worker registrations survive Settings > Clear cache (only Clear
-                                    // data removes them), which is why the tablet on 404 is fine while
-                                    // this phone stays white across 404, 405 and 406.
-                                    // Repair from inside the page, then wipe the disk cache and
-                                    // navigate to a cache-busted URL so no stored entry can answer.
-                                    try {
-                                        webView.evaluateJavascript(
-                                            "(function(){try{" +
-                                            "if(navigator.serviceWorker&&navigator.serviceWorker.getRegistrations){" +
-                                            "navigator.serviceWorker.getRegistrations().then(function(rs){" +
-                                            "rs.forEach(function(r){try{r.unregister();}catch(e){}});});}" +
-                                            "if(window.caches&&caches.keys){caches.keys().then(function(ks){" +
-                                            "ks.forEach(function(k){try{caches.delete(k);}catch(e){}});});}" +
-                                            "}catch(e){}return 'purged';})()", null);
-                                    } catch (Throwable ignored) { }
-                                    try { webView.clearCache(true); } catch (Throwable ignored) { }
-                                    try {
-                                        webView.postDelayed(new Runnable() {
-                                            @Override public void run() {
-                                                try {
-                                                    webView.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_NO_CACHE);
-                                                    webView.loadUrl(BARE_PREVIEW + "/?rx=" + System.currentTimeMillis());
-                                                } catch (Throwable ignored) { }
-                                            }
-                                        }, 1500);
-                                    } catch (Throwable ignored) { }
-                                    try { webView.postDelayed(this, 12000); } catch (Throwable ignored) { }
+                                    boolean booted = state != null && state.contains("rootKids")
+                                        && !state.contains("rootKids\":0") && !state.contains("rootKids\":-1");
+                                    postBootDiag("page", true, 0, "attempt=" + attempt[0] + ";booted=" + booted + ";state=" + String.valueOf(state));
+                                    if (booted || attempt[0] >= 6) return;
+                                    attempt[0]++;
+                                    android.util.Log.w("RxDeliver", "blank page, retry " + attempt[0] + " of 6");
+                                    // EVIDENCE (build 406/408 on Robert's phone): readyState complete,
+                                    // title RxDeliver, bodyLen 0, no #root, url = the preview root, while
+                                    // the host serves a 45 KB shell with <div id="root"> to everyone else.
+                                    // Build 408's retry never re-fired (each launch logged exactly one
+                                    // attempt=0 row and then stopped), so the phone got a single try and
+                                    // gave up. This loop is Handler-driven and cannot go missing: six
+                                    // attempts about twelve seconds apart, each with a unique URL, so a
+                                    // stored or half-warm response can never answer twice. The first
+                                    // retry also unregisters service workers and deletes Cache Storage,
+                                    // because those survive Settings > Clear cache and can hand back a
+                                    // body-less document.
+                                    try { webView.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_NO_CACHE); } catch (Throwable ignored) { }
+                                    if (attempt[0] == 1) {
+                                        try {
+                                            webView.evaluateJavascript(
+                                                "(function(){try{" +
+                                                "if(navigator.serviceWorker&&navigator.serviceWorker.getRegistrations){" +
+                                                "navigator.serviceWorker.getRegistrations().then(function(rs){" +
+                                                "rs.forEach(function(r){try{r.unregister();}catch(e){}});});}" +
+                                                "if(window.caches&&caches.keys){caches.keys().then(function(ks){" +
+                                                "ks.forEach(function(k){try{caches.delete(k);}catch(e){}});});}" +
+                                                "}catch(e){}return 'purged';})()", null);
+                                        } catch (Throwable ignored) { }
+                                        try { webView.clearCache(true); } catch (Throwable ignored) { }
+                                    }
+                                    final String retryUrl = BARE_PREVIEW + "/?rx=" + System.currentTimeMillis() + "&a=" + attempt[0];
+                                    retryHandler.postDelayed(new Runnable() {
+                                        @Override public void run() {
+                                            try { webView.loadUrl(retryUrl); } catch (Throwable ignored) { }
+                                        }
+                                    }, 1500);
+                                    retryHandler.postDelayed(probe[0], 12000);
                                 });
                         } catch (Throwable ignored) { }
                     }
                 };
-                webView.postDelayed(blankProbe, 12000);
+                retryHandler.postDelayed(probe[0], 10000);
             } catch (Throwable ignored) { }
 
             webView.addJavascriptInterface(new NativeDownloadInterface(), "AndroidNative");
