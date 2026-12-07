@@ -1292,6 +1292,42 @@ public class MainActivity extends BridgeActivity {
                 webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
             } catch (Throwable ignored) { /* older WebView */ }
 
+            // BLANK-WHITE SELF-HEAL (owner report Dec 7 2026: "my phone's APK is
+            // stuck on a blank white screen on a fresh load"). The boot diag proved the
+            // mint was fine and the WebView did load the preview host WITH a live
+            // ott ticket, yet RemoteLogEntry had no app_start row from that phone at
+            // all while the desktop PWA on the same host logged normally — so the
+            // shell was served from the WebView's HTTP cache and pointed at chunk
+            // files the newest deploy no longer has. The page painted nothing, so no
+            // JavaScript, and therefore no error, ever ran. After every boot, probe
+            // whether the app actually rendered; if #root is still empty, bypass the
+            // cache and reload, twice at most. A working app is never touched.
+            try {
+                final int[] blankAttempts = { 0 };
+                final Runnable blankProbe = new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            webView.evaluateJavascript(
+                                "(function(){try{var r=document.getElementById('root');" +
+                                "return String(!!(window.__rxAppBooted||(r&&r.children&&r.children.length>0)));}" +
+                                "catch(e){return 'err';}})()",
+                                value -> {
+                                    boolean booted = value != null && value.contains("true");
+                                    if (booted || blankAttempts[0] >= 2) return;
+                                    blankAttempts[0]++;
+                                    android.util.Log.w("RxDeliver", "blank shell detected, cache-bypass reload #" + blankAttempts[0]);
+                                    try { webView.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_NO_CACHE); } catch (Throwable ignored) { }
+                                    try { webView.clearCache(false); } catch (Throwable ignored) { }
+                                    try { webView.reload(); } catch (Throwable ignored) { }
+                                    try { webView.postDelayed(this, 12000); } catch (Throwable ignored) { }
+                                });
+                        } catch (Throwable ignored) { }
+                    }
+                };
+                webView.postDelayed(blankProbe, 12000);
+            } catch (Throwable ignored) { }
+
             webView.addJavascriptInterface(new NativeDownloadInterface(), "AndroidNative");
             // window.RxTorch.set(true|false) / isAvailable() / isOn()
             webView.addJavascriptInterface(new TorchInterface(), "RxTorch");
