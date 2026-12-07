@@ -70,6 +70,40 @@ Deno.serve(async (req) => {
     const topHours = Object.entries(byHour).sort((a, b) => b[1] - a[1]).slice(0, 6)
       .map(([h, t]) => ({ hour: h.replace('T', ' ') + ' UTC', tiles: t }));
 
+    // OWNER DELIVERY (Dec 7 2026): this report used to be composed and sent by an
+    // AI-agent step inside the Weekly HERE Tile Usage Check workflow. This app's
+    // workflow engine has no agent-turn activity, so that step cannot be saved any
+    // more and the workflow now just calls this function. Without this block the
+    // Friday check would compute the numbers and deliver them to nobody, so the
+    // function posts the report into the owner's in-app thread itself.
+    try {
+      const adminsRes = await base44.asServiceRole.entities.User.filter({ role: 'admin' }).catch(() => []);
+      const admins = Array.isArray(adminsRes) ? adminsRes : (adminsRes?.data || []);
+      const owner = admins[0] || null;
+      if (owner?.id) {
+        const avg = fullDaysCount ? Math.round(fullDaysTotal / fullDaysCount) : 0;
+        const top = byUser.slice(0, 3).map((u) => `${u.user || 'unknown'} ${u.tiles}`).join(', ');
+        const spikes = days.filter((d) => Number(d?.tiles || 0) > 2000).map((d) => `${d.date || d.day} ${d.tiles}`);
+        const lines = [
+          `HERE tiles this week: ${weekTotal} total, about ${avg} a day across ${fullDaysCount} full days.`,
+          top ? `Top users: ${top}.` : '',
+          spikes.length ? `Days over 2,000: ${spikes.join(', ')}.` : 'No day went over 2,000 tiles.',
+        ].filter(Boolean);
+        await base44.asServiceRole.entities.Message.create({
+          sender_id: 'here_tile_check',
+          sender_name: 'HERE Tile Usage',
+          receiver_id: owner.id,
+          receiver_name: owner.full_name || owner.email || 'Owner',
+          conversation_id: ['here_tile_check', owner.id].sort().join('_'),
+          content: lines.join('\n'),
+          read: false,
+          message_type: 'text',
+        });
+      }
+    } catch (err) {
+      console.log('[here-tile-check] owner delivery failed:', err?.message || String(err));
+    }
+
     return Response.json({
       generated_at: now.toISOString(),
       note: 'Days bucketed by America/Edmonton (UTC-6 MDT). Fri Oct 30 is PARTIAL (through run time ~9 PM MDT).',

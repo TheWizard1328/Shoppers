@@ -1,6 +1,6 @@
 {
   "name": "Square COD Pre-Briefing Sync",
-  "description": "Every evening at 8:50pm Edmonton (10 min before the 9pm COD briefing): calls the RxDeliver squareGetCodData2 sync via REST so catalog items, transactions, and confirmed-collected stamps are fresh for the briefing. Silent on success, alerts the owner only on failure.",
+  "description": "8:50pm Edmonton, ten minutes before the 9pm COD briefing: calls the RxDeliver squareGetCodData2 function with the same arguments the agent step used, pulling the latest Square catalogue and transactions, stamping confirmed-collected deliveries, purging collected records and creating missing catalogue items. Converted from an AI-agent step to a plain backend-function call on Dec 7 2026 because this app's engine has no agent-turn activity.",
   "trigger": {
     "condition": null,
     "config": {
@@ -21,15 +21,19 @@
   "definition": {
     "do": [
       {
-        "run_pre_briefing_sync": {
-          "call": "invoke_superagent_step",
+        "squaregetcoddata2_run": {
+          "call": "invoke_backend_function",
           "then": "end",
           "with": {
-            "message": "It is 8:50pm \u2014 the pre-briefing Square COD sync is running now (10 minutes before the 9pm COD briefing). Follow these steps exactly:\n\n1. Run this bash command (it triggers the RxDeliver Square COD sync, which pulls the latest catalog and transactions from Square, stamps confirmed-collected deliveries, purges collected records, and creates missing catalog items):\ncurl -s --max-time 480 -X POST 'https://base44.app/api/apps/68570f3cd01bfa2d2408a9d6/functions/squareGetCodData2' -H \"Authorization: Bearer $BASE44_SERVICE_TOKEN\" -H 'Content-Type: application/json' -d '{\"daysBack\": 90, \"forceDeliveryRefresh\": true}'\n\n2. Check the JSON result. If it contains an error field or the curl failed, send the owner ONE short WhatsApp message via broadcast_message describing what failed, then stop.\n3. On success, do NOT message the owner \u2014 the sync is routine. Stop."
+            "function_name": "squareGetCodData2",
+            "args": {
+              "daysBack": 90,
+              "forceDeliveryRefresh": true
+            }
           },
           "x-base44": {
-            "description": "Run squareGetCodData2 sync before the 9pm COD briefing",
-            "title": "Pre-briefing Square COD sync"
+            "title": "Square COD pre-briefing sync",
+            "description": "Catalogue and transactions refreshed before the briefing"
           }
         }
       }
@@ -37,8 +41,8 @@
     "document": {
       "dsl": "1.0.0",
       "name": "square_cod_pre_briefing_sync",
-      "namespace": "base44",
-      "version": "1.0.0"
+      "version": "1.1.0",
+      "namespace": "base44"
     }
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "Weekly HERE Tile Usage Check",
-  "description": "Every Friday at 9pm Edmonton: pull HERE raster tile usage from GoogleAPILog for the past week, compare vs the ~2,900/day August baseline, and send the owner a short summary.",
+  "description": "Friday 9pm Edmonton weekly HERE map-tile report: calls the RxDeliver hereTileWeeklyCheck function, which sums GoogleAPILog 'Map Tiles (HERE)' call_count for the last seven full days and compares them with the August pre-cache baseline and the September post-cache norm. The function now posts the report to the owner itself, because the composing agent step this app cannot run is gone. Converted to a plain backend-function call on Dec 7 2026.",
   "trigger": {
     "condition": null,
     "config": {
@@ -22,20 +22,21 @@
     "document": {
       "dsl": "1.0.0",
       "name": "weekly_here_tile_check",
-      "namespace": "base44",
-      "version": "1.0"
+      "version": "1.1",
+      "namespace": "base44"
     },
     "do": [
       {
-        "weekly_tile_check": {
-          "call": "invoke_superagent_step",
+        "heretileweeklycheck_run": {
+          "call": "invoke_backend_function",
           "then": "end",
           "with": {
-            "message": "Weekly HERE tile usage report (Friday 9pm check, agreed with owner Sep 11-12, 2026).\n\n1. Read the RxDeliver app (id 68570f3cd01bfa2d2408a9d6) GoogleAPILog entity records for api_type 'Map Tiles (HERE)' covering the last 7 full days (Saturday through Friday).\n2. Sum metadata.call_count per day and compute the weekly total and the daily average.\n3. Compare against the ~2,900/day August pre-cache baseline and the ~950-1,050/day post-cache norm from the Sep 7-11 week.\n4. Flag any single-day spikes or unusually large fetch bursts (check whether they look like legit new-tile fetches from panning/zoom vs a cache regression).\n5. Report the results to the owner with broadcast_message. Keep the WhatsApp reply SHORT (owner uses text-to-speech; long replies get truncated): weekly total, daily average, % vs baseline, one line on anything unusual."
+            "function_name": "hereTileWeeklyCheck",
+            "args": {}
           },
           "x-base44": {
-            "description": "Pull Map Tiles logs, compare vs baseline, brief the owner",
-            "title": "Weekly HERE tile usage check"
+            "title": "Weekly HERE tile usage",
+            "description": "Seven-day tile totals and spike check"
           }
         }
       }
