@@ -5,10 +5,12 @@ import { loadPatientPaymentProfile } from '../utils/codPaymentHistory';
 const AUTO_HIDE_MS = 45000;
 // w75: 236 was too narrow — the no-history line wrapped to two rows.
 const BALLOON_WIDTH = 272;
-// Owner request Dec 7 2026: the balloon sat low enough to cover the address line
-// on the card under it, so the body now clears GAP px and the tail spans the
-// whole stand-off, still landing a few px above the Square button.
-const GAP = 26;
+// Owner requests Dec 7 2026: the balloon kept covering the address line on the
+// card under it, first at 10 px and still at 26 px, so the stand-off is 52 px now
+// and the tail spans the whole of it, still landing a few px above the Square
+// button. If the address ever sits lower than this, raise GAP again: the tail
+// follows automatically.
+const GAP = 52;
 const TAIL_W = 7;          // half-width of the tail triangle
 const TAIL_H = GAP - 4;    // tip stops 4 px above the button
 
