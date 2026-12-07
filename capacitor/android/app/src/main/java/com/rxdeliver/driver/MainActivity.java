@@ -1325,15 +1325,41 @@ public class MainActivity extends BridgeActivity {
                                     boolean booted = state != null && state.contains("rootKids") && !state.contains("rootKids\":0") && !state.contains("rootKids\":-1");
                                     if (booted || blankAttempts[0] >= 2) return;
                                     blankAttempts[0]++;
-                                    android.util.Log.w("RxDeliver", "blank page, attempt " + blankAttempts[0] + " -> bare host");
-                                    try { webView.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_NO_CACHE); } catch (Throwable ignored) { }
-                                    try { webView.clearCache(false); } catch (Throwable ignored) { }
-                                    // Load the BARE host, never the spent one-time ott URL: the
-                                    // ott is single-use and the first load already exchanged it
-                                    // for the preview_session cookie, so re-requesting it cannot
-                                    // succeed and only paints white again.
-                                    try { webView.loadUrl(BARE_PREVIEW); } catch (Throwable ignored) { }
-                                    try { webView.postDelayed(this, 12000); } catch (Throwable ignored) { }
+                                    android.util.Log.w("RxDeliver", "blank page, attempt " + blankAttempts[0] + " -> purge workers + disk cache");
+                                    // EVIDENCE (Dec 7 2026, build 406 on Robert's phone): the page
+                                    // reported readyState complete, title "RxDeliver", bodyLen 0 and NO
+                                    // #root element. A real shell is 45 KB with <div id="root">, and
+                                    // the host still serves that, so nothing was wrong with the server,
+                                    // the ticket or the chunk files. An HTML document that keeps its
+                                    // title but has an empty body is what a service worker returns when
+                                    // it answers a navigation from a stored empty response. Service
+                                    // worker registrations survive Settings > Clear cache (only Clear
+                                    // data removes them), which is why the tablet on 404 is fine while
+                                    // this phone stays white across 404, 405 and 406.
+                                    // Repair from inside the page, then wipe the disk cache and
+                                    // navigate to a cache-busted URL so no stored entry can answer.
+                                    try {
+                                        webView.evaluateJavascript(
+                                            "(function(){try{" +
+                                            "if(navigator.serviceWorker&&navigator.serviceWorker.getRegistrations){" +
+                                            "navigator.serviceWorker.getRegistrations().then(function(rs){" +
+                                            "rs.forEach(function(r){try{r.unregister();}catch(e){}});});}" +
+                                            "if(window.caches&&caches.keys){caches.keys().then(function(ks){" +
+                                            "ks.forEach(function(k){try{caches.delete(k);}catch(e){}});});}" +
+                                            "}catch(e){}return 'purged';})()", null);
+                                    } catch (Throwable ignored) { }
+                                    try { webView.clearCache(true); } catch (Throwable ignored) { }
+                                    try {
+                                        webView.postDelayed(new Runnable() {
+                                            @Override public void run() {
+                                                try {
+                                                    webView.getSettings().setCacheMode(android.webkit.WebSettings.LOAD_NO_CACHE);
+                                                    webView.loadUrl(BARE_PREVIEW + "/?rx=" + System.currentTimeMillis());
+                                                } catch (Throwable ignored) { }
+                                            }
+                                        }, 1500);
+                                    } catch (Throwable ignored) { }
+                                    try { webView.postDelayed(blankProbe, 12000); } catch (Throwable ignored) { }
                                 });
                         } catch (Throwable ignored) { }
                     }
