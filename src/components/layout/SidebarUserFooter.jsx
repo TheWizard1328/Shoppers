@@ -705,6 +705,12 @@ export default function SidebarUserFooter({
             <button
             type="button"
             onClick={() => {
+              // OWNER REPORT (Dec 7 2026): on a phone the drawer opened with the
+              // left menu still sitting over it. Dismiss the mobile menu first,
+              // guarded to small screens so a desktop click never collapses it.
+              try {
+                if (window.matchMedia('(max-width: 1023px)').matches) onCloseSidebar?.();
+              } catch { /* ignore */ }
               const handled = !window.dispatchEvent(new CustomEvent('rx:open-route-dates', { cancelable: true }));
               if (!handled) window.location.assign('/?routeDates=1');
             }}

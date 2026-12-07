@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { format } from 'date-fns';
-import { CalendarIcon, X } from 'lucide-react';
+import { CalendarIcon, Loader2, X } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import DateListPanel from '@/components/deliveries/DateListPanel';
 import ExportRouteButton from '@/components/deliveries/ExportRouteButton';
@@ -102,22 +102,14 @@ export default function RouteDatesDrawer({
 
   const selectedDateStr = selectedDate ? format(new Date(selectedDate), 'yyyy-MM-dd') : null;
 
-  // OWNER REQUEST (Dec 7 2026): "give it an easier way to look at days without
-  // actually switching to them if you actually need to". Tapping a day now only
-  // highlights it inside the drawer - nothing on the dashboard changes and the
-  // drawer stays open - and switching is a deliberate button press below. This
-  // matters most for drivers, whose dashboard reloads its whole route on a date
-  // change just to read a count.
-  const [viewDate, setViewDate] = useState(null);
-  useEffect(() => { if (open) setViewDate(selectedDateStr); }, [open, selectedDateStr]);
-
+  // OWNER REPORT (Dec 7 2026): "if we select a card on that new sidebar it's not
+  // actually closing the sidebar switching to that date like it does for
+  // dispatchers". The highlight-only step made the tap look dead to admins and
+  // drivers, so a card now switches the dashboard to that day and closes the
+  // drawer for EVERY role, which is what the dispatcher path already did.
   const handleSelect = (value) => {
-    setViewDate(String(value).slice(0, 10));
-  };
-
-  const handleOpenDay = () => {
-    if (!viewDate) return;
-    onDateSelect?.(new Date(`${viewDate}T00:00:00`));
+    const d = value instanceof Date ? value : new Date(`${String(value).slice(0, 10)}T00:00:00`);
+    onDateSelect?.(d);
     onClose?.();
   };
 
@@ -159,31 +151,29 @@ export default function RouteDatesDrawer({
           </button>
         </div>
 
-        {loading && <div className="px-3 py-2 text-xs text-body-2">Loading route dates…</div>}
         {loadError && <div className="px-3 py-2 text-xs text-red-600">{loadError}</div>}
 
         <div className="flex-1 overflow-y-auto p-2">
+          {/* OWNER REQUEST (Dec 7 2026): the first open fetches 120 days, so show a
+              centred spinner with the word Loading... instead of a thin text line. */}
+          {loading ? (
+            <div className="h-full flex flex-col items-center justify-center gap-3 text-body-2" role="status" aria-live="polite">
+              <Loader2 className="w-7 h-7 animate-spin" />
+              <p className="text-sm font-medium">Loading...</p>
+            </div>
+          ) : (
           <DateListPanel
             deliveries={rows}
-            selectedDate={viewDate || selectedDateStr}
+            selectedDate={selectedDateStr}
             onDateSelect={handleSelect}
             patients={patients}
             selectedDriverId={selectedDriverId}
             currentUser={currentUser}
           />
+          )}
         </div>
 
         <div className="p-3 space-y-2" style={{ borderTop: '1px solid var(--border-slate-100)' }}>
-          {viewDate && viewDate !== selectedDateStr && (
-            <button
-              type="button"
-              onClick={handleOpenDay}
-              className="w-full h-10 rounded-lg text-sm font-semibold text-white transition-colors"
-              style={{ background: '#059669' }}
-            >
-              Open {format(new Date(`${viewDate}T00:00:00`), 'MMM d')} on the dashboard
-            </button>
-          )}
           {canExportManifests && (
             <ExportRouteButton
               currentUser={currentUser}
