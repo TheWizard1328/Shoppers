@@ -17,8 +17,9 @@ const GAP = 10;
  *
  * It shows:
  *   1. the amount owing on this stop,
- *   2. how this patient usually pays, most frequent first, with a count and a
- *      share bar per method (Cash / Card / Other per the owner's rule).
+ *   2. how this patient usually pays, most frequent first, as ONE multicolored
+ *      bar: each method owns a segment, and that method's percentage and payment
+ *      count sit directly above its own colour (owner request Dec 7 2026).
  *
  * It is informational only: it never launches Square and never blocks the
  * button underneath. Tapping it dismisses it. It auto-hides after 45s (w74: 12s
@@ -152,7 +153,10 @@ export default function CodCollectBalloon({
     return () => clearTimeout(hideTimerRef.current);
   }, [visible]);
 
-  // Keep the tail on the button through a rotate or a keyboard-driven resize.
+  // Keep the tail pinned just above the Square button: through a rotate, a
+  // keyboard-driven resize, or the card scrolling under it. The balloon is
+  // fixed-position, so without the capture-phase scroll listener the anchor
+  // moved and the tail drifted off the button (owner report Dec 7 2026).
   useEffect(() => {
     if (!visible) return undefined;
     const onReflow = () => {
@@ -162,9 +166,12 @@ export default function CodCollectBalloon({
     };
     window.addEventListener('resize', onReflow);
     window.addEventListener('orientationchange', onReflow);
+    // capture: true catches scrolls inside the card list, not just the window.
+    window.addEventListener('scroll', onReflow, true);
     return () => {
       window.removeEventListener('resize', onReflow);
       window.removeEventListener('orientationchange', onReflow);
+      window.removeEventListener('scroll', onReflow, true);
     };
   }, [visible, measure]);
 
@@ -219,31 +226,35 @@ export default function CodCollectBalloon({
           <div style={{ color: '#9ca3af', fontSize: '10.5px', letterSpacing: '0.04em', textTransform: 'uppercase', fontWeight: 700, marginBottom: 5 }}>
             Usually pays
           </div>
-          {profile.rows.map((row, index) => {
-            const isTop = index === 0;
-            const accent = row.key === 'cash' ? '#34d399' : row.key === 'card' ? '#60a5fa' : '#a78bfa';
-            return (
-              <div key={row.key} style={{ marginBottom: index === profile.rows.length - 1 ? 0 : 6 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '12.5px' }}>
-                  <span style={{ color: accent, fontWeight: isTop ? 700 : 600, minWidth: 40 }}>{row.label}</span>
-                  <span style={{ color: isTop ? '#f3f4f6' : '#9ca3af', fontWeight: isTop ? 700 : 500 }}>
-                    {row.share}%
-                  </span>
-                  <span style={{ color: '#6b7280', fontSize: '11px', marginLeft: 'auto' }}>
+          <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+            {profile.rows.map((row, index) => {
+              const isTop = index === 0;
+              const isLast = index === profile.rows.length - 1;
+              const accent = row.key === 'cash' ? '#34d399' : row.key === 'card' ? '#60a5fa' : '#a78bfa';
+              const narrow = row.share < 30;
+              return (
+                <div key={row.key} style={{ flex: `${Math.max(1, row.share)} 1 0%`, minWidth: 0 }}>
+                  <div style={{ textAlign: 'center', whiteSpace: 'nowrap', fontSize: narrow ? 10 : 11.5, lineHeight: 1.25 }}>
+                    <span style={{ color: accent, fontWeight: isTop ? 700 : 600 }}>{row.label}</span>
+                    <span style={{ color: isTop ? '#f3f4f6' : '#d1d5db', fontWeight: isTop ? 700 : 600 }}> {row.share}%</span>
+                  </div>
+                  <div style={{ textAlign: 'center', whiteSpace: 'nowrap', fontSize: 10, color: '#9ca3af', marginBottom: 4 }}>
                     {row.count} {row.count === 1 ? 'payment' : 'payments'}
-                  </span>
-                </div>
-                <div style={{ height: 3, borderRadius: 2, background: 'rgba(255,255,255,0.12)', marginTop: 3, overflow: 'hidden' }}>
-                  <div style={{ height: '100%', width: `${Math.max(4, row.share)}%`, background: accent, borderRadius: 2 }} />
-                </div>
-                {isTop && (
-                  <div style={{ color: '#9ca3af', fontSize: '10.5px', marginTop: 3 }}>
+                  </div>
+                  <div
+                    style={{
+                      height: 8,
+                      background: accent,
+                      borderRadius: `${index === 0 ? 4 : 0}px ${isLast ? 4 : 0}px ${isLast ? 4 : 0}px ${index === 0 ? 4 : 0}px`,
+                    }}
+                  />
+                  <div style={{ textAlign: 'center', fontSize: 9.5, lineHeight: 1.2, color: '#6b7280', marginTop: 3 }}>
                     {row.hint}
                   </div>
-                )}
-              </div>
-            );
-          })}
+                </div>
+              );
+            })}
+          </div>
         </div>
       ) : profileLoaded ? (
         <div style={{ color: '#9ca3af', fontSize: '11.5px', borderTop: '1px solid rgba(255,255,255,0.14)', paddingTop: 6 }}>
