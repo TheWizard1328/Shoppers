@@ -596,6 +596,19 @@ export function useLayoutInit({
         // city_id is authoritative — only a user with NO city at all should see
         // the selection popup.
         if (!initialCityId && fetchedUser?.city_id) initialCityId = fetchedUser.city_id;
+        // REMEMBERED CITY FIRST (owner report Dec 7 2026): CitySelectionPopup re-applies
+        // rxdeliver_city_id the moment its list loads and then closes itself, so on a fresh
+        // device the picker appeared for a few hundred milliseconds and vanished before he
+        // could tap a city, leaving him on the device chooser. Consuming the remembered id
+        // here means the picker is never shown at all when the device already knows the city.
+        if (!initialCityId) {
+          try {
+            const rememberedCityId = localStorage.getItem('rxdeliver_city_id');
+            if (rememberedCityId && (!citiesData.length || citiesData.some((c) => c?.id === rememberedCityId))) {
+              initialCityId = rememberedCityId;
+            }
+          } catch (_) { /* storage blocked */ }
+        }
         if (!initialCityId) {setShowCitySelectionPopup(true);globalFilters.setSelectedCityId('waiting-for-selection');setIsLoadingLayout(false);return;}
         globalFilters.setSelectedCityId(initialCityId);
 

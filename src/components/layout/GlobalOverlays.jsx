@@ -89,31 +89,41 @@ export default function GlobalOverlays({
   }, []);
   // Owner-only: Square finance-audit ledger IDB cache is purged for non-owner accounts
   useSquareLedgerCacheGuard(currentUser);
+  // Which first-boot surface, if any, owns the screen right now. Order is fixed:
+  // city selection, then device registration. null means normal operation.
+  const firstBootStage = !currentUser ? null : (showCitySelectionPopup ? 'city' : (!deviceRegistered ? 'device' : null));
+
   return (
     <>
       <ConnectionRecoveryBanner currentUser={currentUser} />
       {/* Location permission gate (owner request Nov 20 2026): explains the grant
           and re-triggers the OS approval when it is missing or denied. */}
-      {!deviceDialogUp && <LocationPermissionModal />}
+      {!firstBootStage && !deviceDialogUp && <LocationPermissionModal />}
       <MobileOverlayBackHandler isMobile={isMobile} isTabletPortrait={isTabletPortrait} isOverlayOpen={sidebarOpen || showMessaging || showInviteQRModal || showCitySelectionPopup || isFormOverlayOpen} onRequestCloseOverlay={() => {if (sidebarOpen) setSidebarOpen(false);if (showMessaging) {setShowMessaging(false);setInitialConversation(null);}if (showInviteQRModal) setShowInviteQRModal(false);if (isFormOverlayOpen) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));}} />
 
       {/* wizardworxx.com migration notice (owner Oct 25 2026) */}
       <DomainMigrationNotice />
 
       {/* PWA Install Prompt */}
-      {!deviceDialogUp && <PWAInstallPrompt />}
+      {!firstBootStage && !deviceDialogUp && <PWAInstallPrompt />}
 
       {/* Push Notification Permission Prompt */}
-      {!deviceDialogUp && <PushNotificationPrompt userId={currentUser?.id} />}
+      {!firstBootStage && !deviceDialogUp && <PushNotificationPrompt userId={currentUser?.id} />}
 
       {/* Driver-side Yes/No prompt for an active availability request —
           the in-app fallback for pushes received while the app was killed */}
-      {!deviceDialogUp && <DriverAvailabilityPrompt currentUser={currentUser} />}
+      {!firstBootStage && !deviceDialogUp && <DriverAvailabilityPrompt currentUser={currentUser} />}
 
       {/* Headless: restart-detection boot beacon + App Issues push deep link */}
       <AppIssueSupport currentUser={currentUser} />
 
-      {showCitySelectionPopup && currentUser &&
+      {/* FIRST-BOOT ORDER (owner report Dec 7 2026): the city picker and the device
+          chooser used to be able to sit on screen together — the picker at z 9999 under
+          the chooser at z 67000 — so the city list was covered and could not be tapped,
+          and the chooser underneath the picker's backdrop took no taps either. Exactly
+          one first-boot surface may render: city first, then the device chooser. The
+          location prompt, install and push prompts wait until both are done. */}
+      {firstBootStage === 'city' && currentUser &&
       <CitySelectionPopup
         cities={cities || []}
         currentUser={currentUser}
@@ -124,7 +134,7 @@ export default function GlobalOverlays({
       <FirstRunStepReporter deviceRegistered={deviceRegistered} citySelectionOpen={showCitySelectionPopup} />
 
       {/* Device Registration - Shows existing devices or option to create new - ALL USERS */}
-      {!showCitySelectionPopup && !deviceRegistered && currentUser &&
+      {firstBootStage === 'device' && currentUser &&
       <DeviceRegistration
         currentUser={currentUser}
         onDeviceRegistered={(device) => {
