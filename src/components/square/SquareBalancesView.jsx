@@ -5050,7 +5050,10 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                     // amount already equals its settle, the gross load is the net plus the
                     // fee, folder and loan slices (79.93 + 0.82 + 2.00 + 17.25 = 100.00).
                     const isNetAmount = feesSum != null && settledD != null && feesSum > 0 && Math.abs(amountD - settledD) < 0.005;
-                    const gross = isNetAmount ? Math.round((amountD + feesSum) * 100) / 100 : amountD;
+                    // The source payment's own amount is the money that was actually
+                    // loaded, so it wins over any reconstruction from the net.
+                    const srcGrossD = tp?.gross != null && Number(tp.gross) > 0 ? Number(tp.gross) : null;
+                    const gross = srcGrossD != null && srcGrossD >= amountD ? srcGrossD : (isNetAmount ? Math.round((amountD + feesSum) * 100) / 100 : amountD);
                     const settle = settledD != null ? settledD : (feesSum != null ? Math.round((gross - feesSum) * 100) / 100 : null);
                     const feesLine = [
                     feeD != null ? `Fee ${_money(feeD)}` : null,

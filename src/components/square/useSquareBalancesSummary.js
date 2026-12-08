@@ -1433,6 +1433,11 @@ export async function loadCardTopups(cfg, userId = null) {
       // 'top_up' (blue) | 'card_sale' (green); older rows fall back to the source sale
       sale_class: r.sale_class === 'top_up' || src?.sale_class === 'top_up' ? 'top_up' : (r.entry_kind === 'store_topup' ? 'card_sale' : null),
       gross: src ? Number(src.amount_cents || 0) / 100 : null,
+      // OWNER REPORT (Dec 7 2026, Callingwood): the Card Top Up row printed
+      // 79.93 on the full-amount line and 59.86 on the settled line. The feed
+      // never carried settled_cents, so the row could not tell Square's net
+      // (79.93) from a gross and fell back to net minus fees. Carry it through.
+      settled_cents: r.settled_cents != null ? Number(r.settled_cents) : null,
       fee_cents: r.fee_cents != null ? Number(r.fee_cents) : null,
       loan_cents: r.loan_cents != null ? Number(r.loan_cents) : null,
       folder_cents: r.folder_cents != null ? Number(r.folder_cents) : null,
