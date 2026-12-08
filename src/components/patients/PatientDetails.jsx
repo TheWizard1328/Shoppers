@@ -42,8 +42,14 @@ const getStatusStyle = (status) => {
 // Renders the scrollable list of delivery cards + "Show more" pagination.
 // Receives the FULL (patient-scoped, self-fetched) delivery list — not a
 // globally-capped subset — so pagination always has real data to reveal.
+import DeliveryBarcodeDetails, { BarcodeCounts } from "@/components/patients/DeliveryBarcodeDetails";
+
 const RecentDeliveries = ({ allDeliveries, isLoading, patient, currentUser, onEditDelivery }) => {
   const [codOnly, setCodOnly] = useState(false);
+  // OWNER REQUEST (Dec 8 2026): a dispatcher taps a recent delivery card and it
+  // opens to the scanned receipt and RX barcodes with the TX numbers beneath.
+  const [expandedId, setExpandedId] = useState(null);
+  const canExpandBarcodes = userHasRole(currentUser, "dispatcher") || userHasRole(currentUser, "admin");
   const [visibleCount, setVisibleCount] = useState(60);
 
   // Reset pagination whenever the selected patient changes
@@ -97,7 +103,8 @@ const RecentDeliveries = ({ allDeliveries, isLoading, patient, currentUser, onEd
             return (
               <div
                 key={delivery.id}
-                className={`p-3 rounded-lg border border-surface`} style={{ background: 'var(--bg-slate-50)' }}>
+                onClick={() => canExpandBarcodes && setExpandedId((cur) => cur === delivery.id ? null : delivery.id)}
+                className={`p-3 rounded-lg border border-surface ${canExpandBarcodes ? 'cursor-pointer' : ''}`} style={{ background: 'var(--bg-slate-50)' }}>
                   <div className="grid grid-cols-2 gap-3 mb-2">
                     <div className="text-xs space-y-1">
                       <div className="text-sm font-medium text-body">
@@ -167,8 +174,10 @@ const RecentDeliveries = ({ allDeliveries, isLoading, patient, currentUser, onEd
                           Edit
                         </button>
                     }
+                      {canExpandBarcodes && <BarcodeCounts delivery={delivery} />}
                       <Link
                       to={createPageUrl(`Dashboard?date=${delivery.delivery_date}&driver=${delivery.driver_id || ''}`)}
+                      onClick={(e) => e.stopPropagation()}
                       className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-800 font-medium shrink-0">
                       
                         <Eye className="w-3 h-3" />
@@ -176,6 +185,7 @@ const RecentDeliveries = ({ allDeliveries, isLoading, patient, currentUser, onEd
                       </Link>
                     </div>
                   </div>
+                  {canExpandBarcodes && expandedId === delivery.id && <DeliveryBarcodeDetails delivery={delivery} />}
                 </div>);
 
           })}

@@ -10,6 +10,7 @@ import { userHasRole } from "@/components/utils/userRoles";
 import SpecialSymbolsBadges from "@/components/utils/SpecialSymbolsBadges";
 import { formatPhoneNumber } from "@/components/utils/phoneFormatter";
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
+import DeliveryBarcodeDetails, { BarcodeCounts } from "@/components/patients/DeliveryBarcodeDetails";
 
 const dayAbbreviations = {
   'Monday': 'Mon', 'Tuesday': 'Tue', 'Wednesday': 'Wed',
@@ -27,6 +28,10 @@ const getStatusStyle = (status) => {
 };
 
 export default function PatientHistoryPanel({ patient, currentUser, onClose, onEditDelivery }) {
+  // OWNER REQUEST (Dec 8 2026): a dispatcher taps a recent delivery card and it
+  // opens to the scanned receipt and RX barcodes with the TX numbers beneath.
+  const [expandedBarcodeId, setExpandedBarcodeId] = useState(null);
+  const canExpandBarcodes = userHasRole(currentUser, "dispatcher") || userHasRole(currentUser, "admin");
   const [analyticsCollapsed, setAnalyticsCollapsed] = useState(false);
   const [codOnly, setCodOnly] = useState(false);
   const [deliveryStats, setDeliveryStats] = useState(null);
@@ -323,7 +328,8 @@ export default function PatientHistoryPanel({ patient, currentUser, onClose, onE
                       return (
                         <div
                           key={delivery.id}
-                          className="p-3 rounded-lg border border-surface" style={{ background: 'var(--bg-slate-50)' }}>
+                          onClick={() => canExpandBarcodes && setExpandedBarcodeId((cur) => cur === delivery.id ? null : delivery.id)}
+                          className={`p-3 rounded-lg border border-surface ${canExpandBarcodes ? 'cursor-pointer' : ''}`} style={{ background: 'var(--bg-slate-50)' }}>
                           
                             <div className="grid grid-cols-2 gap-3 mb-2">
                               <div className="text-xs space-y-1">
@@ -405,15 +411,17 @@ export default function PatientHistoryPanel({ patient, currentUser, onClose, onE
                                     Edit
                                   </button>
                               }
+                                {canExpandBarcodes && <BarcodeCounts delivery={delivery} />}
                                 <Link
                                 to={createPageUrl(`Dashboard?date=${delivery.delivery_date}&driver=${delivery.driver_id || ''}`)}
-                                onClick={onClose}
+                                onClick={(e) => { e.stopPropagation(); onClose?.(); }}
                                 className="flex items-center gap-1 text-xs text-blue-600 hover:text-blue-800 font-medium shrink-0">
                                 
                                   <Eye className="w-3 h-3" />
                                   View
                                 </Link>
                               </div>
+                            {canExpandBarcodes && expandedBarcodeId === delivery.id && <DeliveryBarcodeDetails delivery={delivery} />}
                             </div>
                           </div>);
 
