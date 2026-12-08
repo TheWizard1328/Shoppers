@@ -588,6 +588,23 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
     }
     return false;
   };
+  // OWNER REPORT (Dec 7 2026): Bonnie Doon's 5:39 PM sweep credited the day
+  // twice. Four older CODs rang in ONE sale (Square settled 84.19 and swept
+  // 84.19), the delivery pass credited them as 84.20 because it estimates
+  // fee/loan/folder from the rate sheet and lands a cent off Square's real
+  // payout, and topupCoveredBySum demands an EXACT cent match, so the sweep was
+  // credited on top of the collections it settled. A sweep's reason names the
+  // payment that funded it ('STORE_CARD_TOPUP | BATCH | ... | <paymentId>'), so
+  // tie the two: once any ledger row of that payment is credited to the card,
+  // the sweep is the same money and must be skipped. Deterministic, so a cent
+  // of estimate drift can never double a card again.
+  const creditedPaymentsByLoc = new Map();
+  const markCreditedPayment = (locId, squareId) => {
+    const key = String(squareId || '').split(':')[0];
+    if (!key) return;
+    if (!creditedPaymentsByLoc.has(locId)) creditedPaymentsByLoc.set(locId, new Set());
+    creditedPaymentsByLoc.get(locId).add(key);
+  };
   const aggFor = (locId) => {
     if (!byLoc.has(locId)) byLoc.set(locId, { gross: 0, fees: 0, loan: 0, folder: 0, credits: 0, count: 0, lastAt: null });
     return byLoc.get(locId);
@@ -673,10 +690,14 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
         const grossC = Math.round(Number(d?.cod_refunded_amount || 0) * 100);
         if (grossC > 0) {
           const agg = aggFor(locId);
-          const feeC = estimateCardFeeCents(grossC, 'credit');
-          const loanC = Math.round(grossC * loanRate);
-          const folderC = folderCentsFor(grossC, folderRate);
-          const settledC = Math.max(0, grossC - feeC - loanC - folderC);
+          // OWNER SPEC (Dec 7 2026): a refund takes NO fee, NO loan slice and
+          // NO folder slice — the entire refunded amount settles back to the card.
+          // Londonderry's 43.82 refund was crediting only 34.28 (fee 1.10, loan
+          // 7.56, folder 0.88) before this.
+          const feeC = 0;
+          const loanC = 0;
+          const folderC = 0;
+          const settledC = grossC;
           agg.gross += grossC; agg.fees += feeC; agg.loan += loanC; agg.folder += folderC;
           agg.credits += settledC; agg.count += 1;
           markCredited(locId, grossC, settledC);
@@ -690,10 +711,14 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
       const grossC = Math.round(Number(d?.cod_refunded_amount || 0) * 100);
       if (grossC > 0) {
         const agg = aggFor(locId);
-        const feeC = estimateCardFeeCents(grossC, 'credit');
-        const loanC = Math.round(grossC * loanRate);
-        const folderC = folderCentsFor(grossC, folderRate);
-        const settledC = Math.max(0, grossC - feeC - loanC - folderC);
+        // OWNER SPEC (Dec 7 2026): a refund takes NO fee, NO loan slice and
+        // NO folder slice — the entire refunded amount settles back to the card.
+        // Londonderry's 43.82 refund was crediting only 34.28 (fee 1.10, loan
+        // 7.56, folder 0.88) before this.
+        const feeC = 0;
+        const loanC = 0;
+        const folderC = 0;
+        const settledC = grossC;
         agg.gross += grossC; agg.fees += feeC; agg.loan += loanC; agg.folder += folderC;
         agg.credits += settledC; agg.count += 1;
         markCredited(locId, grossC, settledC);
@@ -717,6 +742,7 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
         agg.gross += grossC; agg.fees += feeC; agg.loan += loanC; agg.folder += folderC;
         agg.credits += settledC; agg.count += 1;
         markCredited(locId, grossC, settledC);
+        markCreditedPayment(locId, r?.square_id);
         const occ = String(r?.occurred_at || '');
         if (occ && String(agg.lastAt || '') < occ) agg.lastAt = occ;
       }
@@ -757,6 +783,7 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
       } else {
         const rows = swipeIdx.get(String(d?.id)) || [];
         const match = rows.find((r) => Math.round(Number(r?.amount_cents || 0)) === grossC) || (rows.length === 1 ? rows[0] : null);
+        if (match) markCreditedPayment(locId, match?.square_id);
         if (match && Number.isFinite(match?.fee_cents)) {
           feeC = Math.round(Number(match.fee_cents));
           loanC = Number.isFinite(match.loan_cents) ? Math.round(Number(match.loan_cents)) : loanC;
@@ -888,6 +915,9 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
         if (!locId) continue;
         const _topupIds = [r?.square_id, r?.source_payment_id, r?.payment_id].filter(Boolean).map(String);
         if (_topupIds.some((k) => appliedTopupIds.has(k))) continue;
+        // the sweep of a payment already credited on this card is the same money
+        const _srcPay = String(r?.reason || '').split('|').pop().trim();
+        if (/^[A-Za-z0-9]{20,40}$/.test(_srcPay) && creditedPaymentsByLoc.get(locId)?.has(_srcPay)) continue;
         const settledC = Math.round(Number(r?.settled_cents ?? r?.amount_cents ?? 0));
         if (!(settledC > 0)) continue;
         const feeC = Math.round(Number(r?.fee_cents || 0));
