@@ -34,6 +34,18 @@ const orderOf = (d) => {
   return Number.isFinite(n) ? n : 99999;
 };
 
+
+/**
+ * Highest stop_order on this route that is already FINISHED, or -Infinity when
+ * nothing is. The next stop can never sit behind this line (Dec 8 2026).
+ */
+const lastFinishedOrderOf = (routeDeliveries = []) =>
+  (routeDeliveries || []).reduce((max, d) => {
+    if (!d || isEntityDead(d.id)) return max;
+    if (!TERMINAL.includes(String(d.status || '').toLowerCase())) return max;
+    const order = orderOf(d);
+    return Number.isFinite(order) ? Math.max(max, order) : max;
+  }, -Infinity);
 // ── OWNER REPORT (Nov 12 2026): "three devices keep fixing the same flag" ────
 // The restore is a WRITE, and every device running a dashboard was willing to
 // perform it. Robert's route was restored 12 times in one hour on the SAME stop
@@ -79,7 +91,33 @@ export function pickNextStopCandidate(routeDeliveries = []) {
   const pool = nonInterStore.length > 0 ? nonInterStore : active;
   const accepted = pool.filter((d) => String(d.status || '').toLowerCase() !== 'pending');
   const candidates = accepted.length > 0 ? accepted : pool;
-  return [...candidates].sort((a, b) => orderOf(a) - orderOf(b))[0] || null;
+
+  // OWNER REPORT (Dec 8 2026, Guy Gravel completion): "it bounced back to the
+  // previous delivery, the center of the previous delivery's card ... then did not
+  // bounce back to the correct one." His phone's log pinned it: at 16:03 the guard
+  // decided route 6afa2c37d9eeb7fa09cec9c3 had NO next stop and "restored" the flag
+  // on stop 6b1867c54b (order 15) — a stop the SERVER had already marked completed
+  // at 13:50. The local row was stale, so it still looked open, and because it is
+  // the lowest order in the route the picker chose it over the real next stop
+  // (order 24). The dashboard then auto-centred that old card and stayed there
+  // until the cycle FAB re-derived the route.
+  //
+  // The route's next stop can never sit BEHIND the last stop that is already
+  // finished: the driver has physically passed it. Any candidate at or below that
+  // order is a stale row, not work to do, so it is dropped here — the completion
+  // path already picks the first open stop after the last finished one, and this
+  // makes the heal agree with it instead of fighting it.
+  const lastFinishedOrder = routeDeliveries.reduce((max, d) => {
+    if (!d || isEntityDead(d.id)) return max;
+    if (!TERMINAL.includes(String(d.status || '').toLowerCase())) return max;
+    const order = orderOf(d);
+    return Number.isFinite(order) ? Math.max(max, order) : max;
+  }, -Infinity);
+  const ahead = Number.isFinite(lastFinishedOrder)
+    ? candidates.filter((d) => orderOf(d) > lastFinishedOrder)
+    : candidates;
+  if (ahead.length === 0) return null;
+  return [...ahead].sort((a, b) => orderOf(a) - orderOf(b))[0] || null;
 }
 
 /**
@@ -295,6 +333,35 @@ export async function ensureRouteHasNextStop({
       (d) => d && d.driver_id === driverId && d.delivery_date === deliveryDate
     );
     if (route.length === 0) return null;
+    // OWNER REPORT (Dec 8 2026): a stale local row can also leave the flag sitting on
+    // a stop the driver already finished (order 15 flagged while order 23 was done).
+    // That route "has" a next stop, so every check below bailed out and the dashboard
+    // kept centring the old card. A flag behind the last finished stop is not a next
+    // stop — drop it here so the heal below can promote the real one.
+    const _lastFinished = lastFinishedOrderOf(route);
+    if (Number.isFinite(_lastFinished)) {
+      const _behind = route.filter((d) => d && d.isNextDelivery === true && orderOf(d) <= _lastFinished);
+      if (_behind.length > 0) {
+        for (const stale of _behind) {
+          await updateDeliveryLocal(stale.id, { isNextDelivery: false, next_flag_owner: null }, { skipSmartRefresh: true }).catch(() => {});
+          if (!skipServerWrite) {
+            try {
+              const { base44 } = await import('@/api/base44Client');
+              await base44.entities.Delivery.update(stale.id, { isNextDelivery: false, next_flag_owner: null }).catch(() => null);
+            } catch (_) { /* offline — the queued mutation carries it */ }
+          }
+          console.warn(`[nextDeliveryGuard] cleared the next flag on stop ${stale.id} (order ${orderOf(stale)}) — it sits behind finished work at order ${_lastFinished}`);
+        }
+        // The checks below read `route`, which holds the same objects, so the flag
+        // must be cleared there too — a re-read alone would leave the stale copy in
+        // the array and the "already flagged" bail-out would fire anyway.
+        const _behindIds = new Set(_behind.map((d) => String(d.id)));
+        route.forEach((row) => {
+          if (row && _behindIds.has(String(row.id))) row.isNextDelivery = false;
+        });
+      }
+    }
+
     // Already flagged (any stop, including one the optimizer just promoted).
     // A flag sitting on a record the server deleted is not a real next stop —
     // otherwise the route looks healthy while every write for it 404s.
@@ -327,7 +394,11 @@ export async function ensureRouteHasNextStop({
     // is terminal (drop the ghost row), a finished stop is never restored, and a
     // network failure falls through to the old local-only behaviour so an offline
     // driver still gets a next stop.
-    if (!skipServerWrite) {
+    // NOTE (Dec 8 2026): this check used to run only when the caller was allowed to
+    // write, so a read-only guard pass trusted whatever the local row said — which is
+    // how a stop completed at 13:50 got re-flagged at 16:03. It is a READ, so it now
+    // runs on every pass; only the writes below stay behind skipServerWrite.
+    {
       try {
         const { base44 } = await import('@/api/base44Client');
         const live = await base44.entities.Delivery.get(target.id);
