@@ -242,8 +242,20 @@ export async function performSaveAndCompleteCOD({
       }));
     }
 
+    // OWNER REPORT (Dec 8 2026, twice): "after I hit save and complete for a delivery
+    // with a COD ... the stop cards bounced back one, to the previous completed stop".
+    // This call used to hand the COMPLETED delivery back as the selection, so the
+    // carousel's selection effect (HorizontalStopCards, 400 ms) scrolled straight back
+    // to the card the driver had just finished — stop cards only, map untouched, which
+    // is exactly what he saw. The plain Complete button never re-selects, which is why
+    // only Save & Complete bounced.
+    //
+    // Select the stop that is actually next now (already where the carousel was put a
+    // few lines up), and clear the selection when the route is finished — never the
+    // completed stop.
+    const _nextSelectionId = incompleteDeliveries[0]?.id || null;
     if (onSelectionChange) {
-      onSelectionChange(delivery.id, false);
+      onSelectionChange(_nextSelectionId, false);
     } else if (onClick) {
       onClick(null);
     }
