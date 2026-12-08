@@ -28,6 +28,9 @@ export const barcodeSets = (delivery) => {
 };
 
 /** First eight digits/characters of a scanned code, as the owner asked. */
+// OWNER REQUEST (Dec 8 2026): the drawn barcode is the EIGHT-DIGIT code, not the
+// whole stored value — "only barcodes for the eight digits not the entire stored
+// barcode" — so both the mini tile and the enlarged view encode shortCode(value).
 const shortCode = (value) => String(value || "").replace(/\s+/g, "").slice(0, 8);
 
 /** "R: 2  T: 3" — receipt scans, then RX scans, sitting left of the View link. */
@@ -52,7 +55,7 @@ const BarcodeTile = ({ value, onOpen }) =>
     title="Tap to enlarge this barcode"
     className="flex flex-col items-center gap-0.5 min-w-0 w-full cursor-zoom-in">
     <div className="rounded border px-1.5 py-1 bg-white w-full flex justify-center" style={{ borderColor: "var(--border-slate-300)" }}>
-      <BarcodeThumb value={value} height={34} className="w-full h-[34px]" />
+      <BarcodeThumb value={shortCode(value)} height={34} className="w-full h-[34px]" />
     </div>
     <span className="text-[10px] font-mono leading-none text-label">{shortCode(value)}</span>
   </button>;
@@ -126,7 +129,7 @@ export default function DeliveryBarcodeDetails({ delivery }) {
             </button>
             <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 pt-1 pb-2">Scanned barcode</div>
             <div className="flex justify-center overflow-hidden">
-              <BarcodeThumb value={enlarged} height={110} barWidth={3} className="w-full h-[110px]" />
+              <BarcodeThumb value={shortCode(enlarged)} height={110} barWidth={3} className="w-full h-[110px]" />
             </div>
             <div className="mt-2 text-center text-xs font-mono text-slate-700 break-all">{shortCode(enlarged)}</div>
           </div>
