@@ -107,14 +107,25 @@ export const getNativeLocationAuthorization = async () => {
   // plugin queries the real OS permission directly, which is also what the plugin
   // itself checks before starting GPS tracking — so this check must use the same source.
   if (typeof BackgroundGeolocation?.checkPermissions === 'function') {
-    try {
-      const status = await BackgroundGeolocation.checkPermissions();
-      const granted = status?.location === 'granted';
-      const backgroundGranted = status?.backgroundLocation === 'granted' || status?.backgroundLocation === 'always';
-      return { granted, backgroundGranted, status: status?.location || 'unknown', nativeStatus: status };
-    } catch (e) {
-      console.warn('[capacitorRuntime] BackgroundGeolocation.checkPermissions failed:', e?.message);
-      // Fall through to Web Permissions API as a last-resort fallback
+    // OWNER FIX (Dec 8 2026): build 413 answers "plugin is not implemented on
+    // android" for the first calls of a cold start, then the bridge finishes
+    // registering it. Give it a few short retries before declaring it missing,
+    // otherwise the boot decides the permission is unknown on every launch.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const status = await BackgroundGeolocation.checkPermissions();
+        if (status) {
+          const grantedRetry = status?.location === 'granted';
+          const backgroundRetry = status?.backgroundLocation === 'granted' || status?.backgroundLocation === 'always';
+          return { granted: grantedRetry, backgroundGranted: backgroundRetry, status: status?.location || 'unknown', nativeStatus: status };
+        }
+      } catch (e) {
+        const msg = String(e?.message || '');
+        if (!/not implemented/i.test(msg) || attempt === 3) {
+          console.warn('[capacitorRuntime] BackgroundGeolocation.checkPermissions failed:', msg);
+        }
+      }
+      await new Promise((r) => setTimeout(r, 700));
     }
   }
 
