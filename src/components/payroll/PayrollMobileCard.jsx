@@ -31,6 +31,7 @@ const paidCoversNet = (paid, net) => {
  * Collapses stats into expandable sections and stacks pay summary vertically
  */
 export default function PayrollMobileCard({
+  wsRevision = 0,
   data,
   isAdmin,
   canFinalize,
@@ -100,7 +101,8 @@ export default function PayrollMobileCard({
         }
       } catch (_) {/* no-op */}
     })();
-  }, [currentPeriod?.start, currentPeriod?.end, data?.driver?.id]);
+  // wsRevision: another device edited notes or paid, so re-read this driver's record
+  }, [currentPeriod?.start, currentPeriod?.end, data?.driver?.id, wsRevision]);
 
   const canEditDriverNotes = isAdmin || currentUser?.id === data.driver.id;
   const canEditAdminNotes = !!isAdmin;

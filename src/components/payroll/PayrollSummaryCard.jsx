@@ -189,6 +189,7 @@ function ColumnDivider({ targetSelector, anchorSelector, children }) {
 }
 
 const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
+  wsRevision = 0,
   deliveries,
   drivers,
   appUsers,
@@ -2297,6 +2298,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
               if (shouldShowMobile) {
                 return (
                   <PayrollMobileCard
+                    wsRevision={wsRevision}
                     key={data.driver.id}
                     data={data}
                     isAdmin={isAdmin}

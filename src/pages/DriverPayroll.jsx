@@ -364,6 +364,8 @@ const buildDeliveryCycleClassifier = (appUsers) => {
 };
 
 export default function DriverPayroll() {
+  // bumped on every Payroll WebSocket event so the cards re-seed (owner Dec 8 2026)
+  const [payrollWsRevision, setPayrollWsRevision] = useState(0);
   // CRITICAL: ALL hooks must be at the top, before any conditional logic
   const { currentUser } = useUser();
   useAppData();
@@ -2201,7 +2203,12 @@ export default function DriverPayroll() {
 
   // Listen for real-time Payroll WebSocket updates and merge into local state immediately
   useEffect(() => {
+    // OWNER REQUEST (Dec 8 2026): notes and paid edits must reach the other
+    // devices. The WebSocket event already lands here, but the cards keep their
+    // own seeded copies of paid / notes, so a revision counter rides along and
+    // tells them to re-seed from the record that just changed.
     const handlePayrollUpdated = (event) => {
+      setPayrollWsRevision((n) => n + 1);
       const { type, id, data, payrollRecords: freshRecords, fullReplacement } = event.detail || {};
 
       if (fullReplacement && Array.isArray(freshRecords)) {
@@ -2534,6 +2541,7 @@ export default function DriverPayroll() {
           {/* Payroll Summary */}
           <div ref={summaryRef}>
           <PayrollSummaryCard
+            wsRevision={payrollWsRevision}
             deliveries={allCityDeliveries}
             drivers={sortedDrivers}
             appUsers={payrollData?.appUsers || []}
