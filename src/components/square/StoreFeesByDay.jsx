@@ -53,7 +53,13 @@ const COD_ITEM_NAME_RE = /\d{1,2}\/\d{1,2}\([A-Z]{2,3}\)/;
 const isCodCollectionRow = (e) =>
   String(e?.sale_class || '') === 'cod_collection' ||
   COD_ITEM_NAME_RE.test(String(e?.cod_item_name || ''));
-const money = (cents) => `$${(Math.max(0, cents) / 100).toFixed(2)}`;
+// OWNER REQUEST (Dec 7 2026): "i need all of these figures on the Fees by month
+// properly comma separated." Every money figure in the summary cards, the month
+// and day tables, the chart tooltip and the PDF export goes through these two
+// helpers, so thousands separators are applied once, here.
+const fmtDollars = (v) => `$${Number(v || 0).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const money = (cents) => fmtDollars(Math.max(0, Number(cents) || 0) / 100);
+const cnt = (n) => Number(n || 0).toLocaleString('en-CA');
 
 const MONTHS_BACK = 8; // selectable month range
 
@@ -279,7 +285,7 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
       doc.setFontSize(9);
       const yt = yearData.yearTotals;
       doc.text(
-        `Collected: ${money(yt.amountC)}    Square fees: ${money(yt.feeC)}    Folder fees: ${money(yt.folderC)}    Loan fees: ${money(yt.loanC)}    CODs: ${yt.cods} (${yt.swipes} swipes)`,
+        `Collected: ${money(yt.amountC)}    Square fees: ${money(yt.feeC)}    Folder fees: ${money(yt.folderC)}    Loan fees: ${money(yt.loanC)}    CODs: ${cnt(yt.cods)} (${cnt(yt.swipes)} swipes)`,
         14, 28
       );
       const cols = [14, 66, 100, 134, 168, 196];
@@ -304,7 +310,7 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
         doc.text(empty ? '—' : money(m.feeC), cols[2], y, { align: 'right' });
         doc.text(empty ? '—' : money(m.folderC), cols[3], y, { align: 'right' });
         doc.text(empty ? '—' : money(m.loanC), cols[4], y, { align: 'right' });
-        doc.text(empty ? '—' : String(m.cods), cols[5], y, { align: 'right' });
+        doc.text(empty ? '—' : cnt(m.cods), cols[5], y, { align: 'right' });
         if (bold) doc.setFont('helvetica', 'normal');
         y += 5;
       };
@@ -346,7 +352,7 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
       doc.text(monthLabel(month), 14, 22);
       doc.setFontSize(9);
       doc.text(
-        `Collected: ${money(totals.amountC)}    Square fees: ${money(totals.feeC)}    Folder fees: ${money(totals.folderC)}    Loan fees: ${money(totals.loanC)}    CODs: ${totals.cods} (${totals.swipes} swipes)`,
+        `Collected: ${money(totals.amountC)}    Square fees: ${money(totals.feeC)}    Folder fees: ${money(totals.folderC)}    Loan fees: ${money(totals.loanC)}    CODs: ${cnt(totals.cods)} (${cnt(totals.swipes)} swipes)`,
         14, 28
       );
       // Column x positions (mm) — Day, Collected, Square fees, Folder fees, Loan fees, CODs
@@ -371,7 +377,7 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
         doc.text(empty ? '—' : money(d.feeC), cols[2], y, { align: 'right' });
         doc.text(empty ? '—' : money(d.folderC), cols[3], y, { align: 'right' });
         doc.text(empty ? '—' : money(d.loanC), cols[4], y, { align: 'right' });
-        doc.text(empty ? '—' : (d.swipes && d.swipes < d.cods ? `${d.cods} (${d.swipes} swipes)` : String(d.cods)), cols[5], y, { align: 'right' });
+        doc.text(empty ? '—' : (d.swipes && d.swipes < d.cods ? `${cnt(d.cods)} (${cnt(d.swipes)} swipes)` : cnt(d.cods)), cols[5], y, { align: 'right' });
         y += 5;
       }
       const slug = (selectedNames.length === 1 ? selectedNames[0] : `${selectedNames.length}-stores`).replace(/[^a-z0-9]+/gi, '-').toLowerCase();
@@ -532,7 +538,7 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
         </div>
         <div className="rounded-md bg-blue-500/10 border border-blue-500/30 px-1 py-1.5 text-center">
           <div className="text-slate-500 dark:text-slate-400">CODs (swipes)</div>
-          <div className="font-bold tabular-nums text-blue-700 dark:text-blue-300">{T.cods} ({T.swipes})</div>
+          <div className="font-bold tabular-nums text-blue-700 dark:text-blue-300">{cnt(T.cods)} ({cnt(T.swipes)})</div>
         </div>
       </div>
       ); })()}
@@ -578,7 +584,7 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
                     <XAxis dataKey="month" tick={{ fontSize: 10, fill: '#94a3b8' }} />
                     <YAxis tick={{ fontSize: 10, fill: '#94a3b8' }} width={46} tickFormatter={(v) => `$${v}`} />
                     <Tooltip
-                      formatter={(v, name) => [`$${Number(v).toFixed(2)}`, nameOf(name)]}
+                      formatter={(v, name) => [fmtDollars(v), nameOf(name)]}
                       contentStyle={{ fontSize: 11, borderRadius: 8, background: '#0f172a', border: '1px solid #334155', color: '#e2e8f0' }}
                       labelStyle={{ color: '#e2e8f0' }}
                     />
@@ -612,7 +618,7 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
                         <td className={`py-1 px-2 text-right tabular-nums ${empty ? 'text-slate-400 dark:text-slate-500' : 'text-teal-700 dark:text-teal-300'}`}>{money(m.feeC)}</td>
                         <td className={`py-1 px-2 text-right tabular-nums ${empty ? 'text-slate-400 dark:text-slate-500' : 'text-violet-700 dark:text-violet-300'}`}>{money(m.folderC)}</td>
                         <td className={`py-1 px-2 text-right tabular-nums ${empty ? 'text-slate-400 dark:text-slate-500' : 'text-amber-700 dark:text-amber-300'}`}>{money(m.loanC)}</td>
-                        <td className={`py-1 pl-2 text-right tabular-nums whitespace-nowrap ${empty ? 'text-slate-400 dark:text-slate-500' : 'text-slate-500 dark:text-slate-400'}`}>{empty ? '0' : (m.swipes && m.swipes < m.cods ? `${m.cods} (${m.swipes})` : m.cods)}</td>
+                        <td className={`py-1 pl-2 text-right tabular-nums whitespace-nowrap ${empty ? 'text-slate-400 dark:text-slate-500' : 'text-slate-500 dark:text-slate-400'}`}>{empty ? '0' : (m.swipes && m.swipes < m.cods ? `${cnt(m.cods)} (${cnt(m.swipes)})` : cnt(m.cods))}</td>
                       </tr>
                     );
                   })}
@@ -664,7 +670,7 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
                     <td className="py-1 px-2 text-right tabular-nums text-violet-700 dark:text-violet-300">{empty ? '—' : money(d.folderC)}</td>
                     <td className="py-1 px-2 text-right tabular-nums text-amber-700 dark:text-amber-300">{empty ? '—' : money(d.loanC)}</td>
                     <td className="py-1 pl-2 text-right tabular-nums whitespace-nowrap text-slate-500 dark:text-slate-400">
-                      {empty ? '—' : (d.swipes && d.swipes < d.cods ? `${d.cods} (${d.swipes})` : d.cods)}
+                      {empty ? '—' : (d.swipes && d.swipes < d.cods ? `${cnt(d.cods)} (${cnt(d.swipes)})` : cnt(d.cods))}
                     </td>
                   </tr>
                 );
