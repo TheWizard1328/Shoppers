@@ -50,30 +50,27 @@ export default function SquareBalances() {
         storeIds = (currentUser?.store_ids || []).map(String).filter(Boolean);
       }
       // OWNER REQUEST (Dec 7 2026): "i need all card to be shown for a driver if
-      // their name appears on any uncollected COD's on other store cards." A COD
-      // is UNCOLLECTED while no Debit/Credit tender and no card stamp proves the
-      // money reached a card, and while it is not refunded — exactly the rows the
-      // Uncollected sections list (pending, in transit, failed, and cash still
-      // awaiting its deposit). Any store holding one in this driver's name gets
-      // its card added, whether or not the store is on today's route.
+      // their name appears on any uncollected COD's on other store cards."
+      // The Uncollected sections are the ACTIVE Square catalogue items (owner
+      // architecture rule), so that is the only source allowed here: an active
+      // item whose linked delivery belongs to this driver adds that store's card.
+      // A delivery-side scan is wrong — it treats already-collected cash as
+      // uncollected and showed Sharuk a Callingwood card that holds no COD of his.
       if (userHasRole(currentUser, "driver")) {
-        const floor = edmontonWallString(new Date(Date.now() - 120 * 86400000)).slice(0, 10);
-        const mine = await base44.entities.Delivery.filter({
-          driver_id: currentUser.id,
-          delivery_date: { $gte: floor }
-        }).catch(() => []);
-        for (const d of mine || []) {
-          const cents = Math.round(Number(d?.cod_total_amount_required || 0) * 100);
-          if (!(cents > 0) || !d?.store_id) continue;
-          const st = String(d?.status || "").toLowerCase();
-          if (st === "cancelled" || st === "returned") continue;
+        const items = await base44.entities.SquareCatalogItems.filter({ status: "active" }, undefined, 500).catch(() => []);
+        const delIds = [...new Set((items || []).map((it) => String(it?.delivery_id || "")).filter(Boolean))];
+        const delById = new Map();
+        for (let i = 0; i < delIds.length; i += 25) {
+          const chunk = delIds.slice(i, i + 25);
+          const found = await base44.entities.Delivery.filter({ id: { $in: chunk } }).catch(() => []);
+          (found || []).forEach((d) => delById.set(String(d.id), d));
+        }
+        for (const it of items || []) {
+          const d = delById.get(String(it?.delivery_id || ""));
+          if (!d || String(d?.driver_id || "") !== String(currentUser.id)) continue;
           if (d?.cod_refunded_at) continue;
-          const pays = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
-          const onCard =
-            !!d?.cod_card_spend_at ||
-            pays.some((pp) => ["debit", "credit"].includes(String(pp?.type || "").toLowerCase()) && Number(pp?.amount) > 0);
-          if (onCard) continue;
-          storeIds.push(String(d.store_id));
+          const sid = String(d?.store_id || it?.store_id || "");
+          if (sid) storeIds.push(sid);
         }
       }
       storeIds = [...new Set(storeIds.map(String).filter(Boolean))];
