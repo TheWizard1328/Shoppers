@@ -231,16 +231,23 @@ export default function CodCollectBalloon({
       }}
     >
       {/* One top row (owner Dec 7 2026: "the patient's name and the amount of the
-          COD are all in the top row") — the name truncates rather than wrapping, so
-          the balloon never grows a second header line. */}
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginBottom: 6 }}>
+          COD are all in the top row"). Order swapped and restyled Dec 8 2026:
+          "swap the order of the cod amount to collect and the patient's name ... 
+          increase the font size of the patient's name and bold it and put the cod
+          amount to collect right justified ... say it's COD: $[AMOUNT]".
+          The name now leads, larger and bolder, and still truncates rather than
+          wrapping so the balloon never grows a second header line. */}
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
         <span style={{ color: '#34d399', fontSize: 14 }}>💳</span>
-        <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>Collect {amountText}</span>
         {patientName ? (
-          <span style={{ color: '#d1d5db', fontSize: 11.5, flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <span style={{ color: '#f3f4f6', fontWeight: 700, fontSize: 15, flex: '1 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {patientName}
           </span>
-        ) : null}
+        ) : <span style={{ flex: '1 1 auto' }} />}
+        {/* Right justified, and labelled so the number is unambiguous on its own. */}
+        <span style={{ fontWeight: 600, whiteSpace: 'nowrap', marginLeft: 'auto', color: '#f3f4f6', fontSize: 13.5 }}>
+          COD: {amountText}
+        </span>
       </div>
 
       {profile && profile.rows.length > 0 ? (
