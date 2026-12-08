@@ -421,8 +421,8 @@ export default function PatientHistoryPanel({ patient, currentUser, onClose, onE
                                   View
                                 </Link>
                               </div>
-                            {canExpandBarcodes && expandedBarcodeId === delivery.id && <DeliveryBarcodeDetails delivery={delivery} />}
                             </div>
+                            {canExpandBarcodes && expandedBarcodeId === delivery.id && <DeliveryBarcodeDetails delivery={delivery} />}
                           </div>);
 
                     })}

@@ -51,30 +51,47 @@ const BarcodeTile = ({ value, label }) =>
     {label ? <span className="text-[9px] uppercase tracking-wide leading-none text-soft">{label}</span> : null}
   </div>;
 
-/** The expanded body: physical receipt + RX barcodes, TX numbers beneath. */
+/** A titled group of barcodes, two per row. */
+const BarcodeGroup = ({ title, values, label }) => {
+  if (!values.length) return null;
+  return (
+    <div className="space-y-1.5">
+      <div className="text-[10px] font-semibold uppercase tracking-wide text-soft">{title} ({values.length})</div>
+      <div className="grid grid-cols-2 gap-2">
+        {values.map((v, i) => <BarcodeTile key={`${title}-${v}-${i}`} value={v} label={label} />)}
+      </div>
+    </div>);
+};
+
+/**
+ * OWNER REQUEST (Dec 8 2026, second pass): "They should be sitting below the notes
+ * section below the link for the view and below the total counts ... in an entire
+ * section of their own below a divider below all these current items on the card
+ * with receipts on the first section and all the RX barcodes two at a time per row
+ * below the receipts."
+ *
+ * So this renders as a full-width block AFTER the notes / Edit / counts / View row,
+ * under its own divider: receipts first, two per row, then RX barcodes, two per row.
+ */
 export default function DeliveryBarcodeDetails({ delivery }) {
   const { receipts, rx } = barcodeSets(delivery);
-  const empty = !receipts.length && !rx.length;
-
+  if (!receipts.length && !rx.length) {
+    return (
+      <div className="w-full mt-2 pt-2 border-t" style={{ borderColor: "var(--border-slate-300)" }}>
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-body">
+          <ScanLine className="w-3.5 h-3.5" />
+          Scanned barcodes
+        </div>
+        <div className="text-xs mt-1 text-soft">No barcodes scanned on this delivery</div>
+      </div>);
+  }
   return (
-    <div className="mt-2 pt-2 border-t space-y-2" style={{ borderColor: "var(--border-slate-300)" }}>
+    <div className="w-full mt-2 pt-2 border-t space-y-3" style={{ borderColor: "var(--border-slate-300)" }}>
       <div className="flex items-center gap-1.5 text-xs font-semibold text-body">
         <ScanLine className="w-3.5 h-3.5" />
         Scanned barcodes
       </div>
-
-      {empty ?
-        <div className="text-xs text-soft">No barcodes scanned on this delivery</div> :
-        <>
-          {/* OWNER REQUEST (Dec 8 2026): the barcodes sit at the bottom of the
-              expanded section in a two-per-row grid that wraps into as many rows
-              as it needs — never pinned to the right where they covered the rest
-              of the card. The separate TX numbers block is gone; each barcode
-              still prints the first eight digits of its own code underneath. */}
-          <div className="grid grid-cols-2 gap-2">
-            {receipts.map((v, i) => <BarcodeTile key={`r-${v}-${i}`} value={v} label="Receipt" />)}
-            {rx.map((v, i) => <BarcodeTile key={`x-${v}-${i}`} value={v} label="RX" />)}
-          </div>
-        </>}
+      <BarcodeGroup title="Receipts" values={receipts} label="Receipt" />
+      <BarcodeGroup title="RX barcodes" values={rx} label="RX" />
     </div>);
 }
