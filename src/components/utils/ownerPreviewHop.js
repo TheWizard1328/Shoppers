@@ -27,6 +27,76 @@ const REDIRECT_FLAG = 'rxdeliver_env_redirect_done';
 
 let inFlight = false;
 
+/**
+ * OWNER REPORT (Dec 8 2026): "it went to this screen of course showing the live badge
+ * and then about 5 to 10 seconds in it was still spinning and then froze ... I've pulled
+ * down on the screen several times and I think the app is truly stuck."
+ *
+ * WHAT IS ACTUALLY HAPPENING: the freeze is the hop itself. window.location.replace()
+ * tears the live page down, and while the preview document and its 470 KB of JS are
+ * fetched and parsed, the OLD page stays painted but is completely dead: no JS runs, so
+ * the spinner stops animating and the pull-to-restart gesture cannot fire (its touch
+ * handlers belong to the page being destroyed). It is not a hung app, but it looks
+ * exactly like one.
+ *
+ * Two changes make the handoff honest and shorter:
+ *   1. Paint "Switching to preview" BEFORE navigating, so the last frame on screen
+ *      explains itself instead of showing a spinner that suddenly stops.
+ *   2. Warm the preview origin and document with a no-cors fetch first, so the real
+ *      navigation has DNS, TLS and the HTML already in hand and the dead window is
+ *      as short as it can be.
+ */
+function showPreviewHandoff() {
+  try {
+    const splash = document.getElementById('rx-boot-splash');
+    if (splash) {
+      const mark = splash.querySelector('.rx-boot-mark');
+      if (mark) mark.textContent = 'Switching to preview';
+      const bar = splash.querySelector('.rx-boot-bar');
+      if (bar) bar.style.background = 'rgba(5, 150, 105, .35)';
+      return;
+    }
+    if (document.getElementById('rx-preview-handoff')) return;
+    const el = document.createElement('div');
+    el.id = 'rx-preview-handoff';
+    el.style.cssText = [
+      'position:fixed', 'inset:0', 'z-index:2147483647',
+      'display:flex', 'flex-direction:column', 'align-items:center', 'justify-content:center',
+      'gap:14px', 'background:#0b1220', 'color:#e2e8f0', 'text-align:center', 'padding:24px',
+      'font:600 16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif'
+    ].join(';');
+    el.innerHTML =
+      '<div style="width:26px;height:26px;border-radius:50%;border:3px solid rgba(148,163,184,.35);border-top-color:#059669;animation:rx-handoff-spin 800ms linear infinite"></div>' +
+      '<div>Switching to preview</div>' +
+      '<div style="font-weight:400;opacity:.7;font-size:13px">Loading the preview build, a few seconds.</div>' +
+      '<style>@keyframes rx-handoff-spin{to{transform:rotate(360deg)}}</style>';
+    document.body.appendChild(el);
+    void el.offsetHeight;
+  } catch (_) { /* a missing overlay must never block the hop */ }
+}
+
+/**
+ * Warm the preview origin so the navigation is short: DNS, TLS and the document land in
+ * the HTTP cache before we replace the page. no-cors is required cross-origin and returns
+ * an opaque response, which is fine, we only want the connection and document warmed.
+ */
+async function warmPreviewDocument(url) {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    try {
+      await fetch(url, { credentials: 'include', mode: 'no-cors', signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (_) { /* best effort: a cold navigation still works, it is just slower */ }
+}
+
+/** Give the browser one painted frame so the handoff text is on screen before we leave. */
+const nextPaint = () => new Promise((resolve) => {
+  try { requestAnimationFrame(() => requestAnimationFrame(resolve)); } catch (_) { resolve(); }
+});
+
 export function isOwnerEmail(user) {
   return OWNER_EMAILS.has(String(user?.email || '').toLowerCase());
 }
@@ -77,6 +147,11 @@ export async function hopOwnerToPreviewIfNeeded(user) {
       }
     } catch (_) { /* keep the minted URL */ }
 
+    // Show what is about to happen, warm the preview, then leave. The order matters:
+    // the handoff must be painted before the navigation kills this page's JS.
+    showPreviewHandoff();
+    await nextPaint();
+    await warmPreviewDocument(hopUrl);
     window.location.replace(hopUrl);
     return true;
   } catch (err) {
