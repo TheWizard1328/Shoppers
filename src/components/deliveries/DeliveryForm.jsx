@@ -79,6 +79,8 @@ import DeliveryFormView from './DeliveryFormView';
 import { isAdminUser } from '@/components/utils/pastDateAddGuard';
 import { syncDeliverySquareCod } from '../utils/squareCodSync';
 import { calculateDistanceKmSafe as calculateDistance } from '@/components/utils/geoUtils';
+import { locationTracker } from '@/components/utils/locationTracker';
+import { remoteLogger } from '@/components/utils/remoteLogger';
 import { resolveHereDistanceKm } from '@/components/utils/hereDistance';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
 
@@ -808,7 +810,28 @@ export default function DeliveryForm({
     // own coordinates. Standing nowhere near any store opts NO store in, and the
     // search then keeps its normal store order instead of leading with a far-away one.
     const STORE_MATCH_RADIUS_M = 150;
-    const settle = (lat, lng, accuracy) => {
+    // OWNER REPORT (Dec 8 2026): parked at Beverly (0.2 m from the store, well inside the
+    // 150 m radius) the Add New Patient form still opened with the store blank. The only
+    // fix this form ever asked for was one navigator.geolocation call with a 6 s timeout;
+    // on a cold form that can come back empty or land after the driver has already tapped
+    // Add New Patient, and then no store is opted in at all. The live GPS tracker is
+    // already running and holds the position it is using for breadcrumbs, so read that
+    // first and keep the one-shot request as the fallback.
+    const STORE_FIX_MAX_AGE_MS = 5 * 60 * 1000;
+    const trackerFix = () => {
+      try {
+        const cached = locationTracker?.getCachedPosition?.();
+        if (!cached) return null;
+        const lat = Number(cached.latitude);
+        const lng = Number(cached.longitude);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+        const ts = Number(cached.timestamp);
+        if (Number.isFinite(ts) && ts > 1e12 && Date.now() - ts > STORE_FIX_MAX_AGE_MS) return null;
+        return { lat, lng, accuracy: Number(cached.accuracy) || 0, source: 'tracker' };
+      } catch (_) { return null; }
+    };
+
+    const settle = (lat, lng, accuracy, source) => {
       if (cancelled) return;
       const latN = Number(lat); const lngN = Number(lng);
       if (!Number.isFinite(latN) || !Number.isFinite(lngN)) return;
@@ -824,23 +847,44 @@ export default function DeliveryForm({
       const label = best.abbreviation || best.name || best.id;
       if (bestM > STORE_MATCH_RADIUS_M) {
         setNearestStoreId(null);
-        console.log(`[DeliveryForm] no store within ${STORE_MATCH_RADIUS_M} m (closest ${label} at ${bestM.toFixed(0)} m, fix accuracy ${Math.round(Number(accuracy) || 0)} m) — no store opted in`);
+        const line = `[DeliveryForm] no store within ${STORE_MATCH_RADIUS_M} m (closest ${label} at ${bestM.toFixed(0)} m, fix accuracy ${Math.round(Number(accuracy) || 0)} m, source ${source || '?'}) — no store opted in`;
+        console.log(line);
+        // console.log never reaches the server log, which is why the blank store could not
+        // be traced from the phone. This one line per form open makes the decision visible.
+        try { remoteLogger.warn(line); } catch (_) { /* logging must never break the form */ }
         return;
       }
       setNearestStoreId(best.id);
-      console.log(`[DeliveryForm] inside ${label} radius: ${bestM.toFixed(0)} m (fix accuracy ${Math.round(Number(accuracy) || 0)} m)`);
+      const okLine = `[DeliveryForm] inside ${label} radius: ${bestM.toFixed(0)} m (fix accuracy ${Math.round(Number(accuracy) || 0)} m, source ${source || '?'})`;
+      console.log(okLine);
+      try { remoteLogger.warn(okLine); } catch (_) { /* ignore */ }
     };
     // OWNER RULE (Dec 7 2026): if the fix is unavailable, no store is opted in either.
     // Guessing a store is what put far-away patients at the top in the first place.
-    const fallback = () => {
+    const fallback = (why) => {
       if (cancelled) return;
       setNearestStoreId(null);
-      console.log('[DeliveryForm] no location fix — no store opted in');
+      const line = `[DeliveryForm] no location fix (${why || 'unknown'}) — no store opted in`;
+      console.log(line);
+      try { remoteLogger.warn(line); } catch (_) { /* ignore */ }
     };
-    if (typeof navigator === 'undefined' || !navigator.geolocation) { fallback(); return () => { cancelled = true; }; }
+    // 1. The tracker already knows where the phone is (this is the fix breadcrumbs use).
+    const cached = trackerFix();
+    if (cached) {
+      settle(cached.lat, cached.lng, cached.accuracy, 'tracker');
+      return () => { cancelled = true; };
+    }
+    // 2. No usable tracker fix yet: ask the platform once.
+    if (typeof navigator === 'undefined' || !navigator.geolocation) { fallback('geolocation unavailable'); return () => { cancelled = true; }; }
     navigator.geolocation.getCurrentPosition(
-      (pos) => settle(pos?.coords?.latitude, pos?.coords?.longitude, pos?.coords?.accuracy),
-      fallback,
+      (pos) => settle(pos?.coords?.latitude, pos?.coords?.longitude, pos?.coords?.accuracy, 'geolocation'),
+      (err) => {
+        // 3. The one-shot failed (timeout / denied / unavailable). Re-check the tracker
+        //    before giving up: it may have landed a fix while the request was running.
+        const late = trackerFix();
+        if (late) { settle(late.lat, late.lng, late.accuracy, 'tracker-late'); return; }
+        fallback(`geolocation error ${err?.code ?? '?'}`);
+      },
       { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
     );
     return () => { cancelled = true; };

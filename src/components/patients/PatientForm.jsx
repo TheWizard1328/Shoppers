@@ -5,6 +5,7 @@ import { useDevice } from '@/components/utils/DeviceContext';
 import { haversineKm as geoHaversineKm, haversineMeters as geoHaversineMeters } from '@/components/utils/geoUtils';
 import { motion } from "framer-motion";
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
+import useKeyboardOpen from '@/components/utils/useKeyboardOpen';
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
@@ -1197,10 +1198,16 @@ export default function PatientForm({
       return /; wv\)/.test(navigator.userAgent || '') && !!window.androidBridge;
     } catch { return false; }
   })();
+  // OWNER REPORT (Dec 8 2026): the overlay forms lost the height of the phone's
+  // navigation bar on top of the keyboard height when the keyboard opened. This overlay
+  // is fixed inset-0 with a constant --app-inset-bottom reserve; under adjustResize the
+  // window already shrinks by the keyboard, so that reserve is dead space beneath it.
+  // Collapse it to 0 while the keyboard is up, restore it when the keyboard closes.
+  const isKeyboardOpen = useKeyboardOpen(isMobile);
   const mobileFormInsetStyle = isMobile
     ? {
         paddingTop: 'var(--app-inset-top)',
-        paddingBottom: 'var(--app-inset-bottom)'
+        paddingBottom: isKeyboardOpen ? '0px' : 'var(--app-inset-bottom)'
       }
     : undefined;
 

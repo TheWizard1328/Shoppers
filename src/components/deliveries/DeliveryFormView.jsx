@@ -895,10 +895,19 @@ export default function DeliveryFormView({
   // Deviation-point editor toggle for the cycling marker form (owner spec Nov 18 2026).
   const [showCyclingDeviationMap, setShowCyclingDeviationMap] = useState(false);
 
+  // OWNER REPORT (Dec 8 2026): "all the forms that overlay on top of the main area of the
+  // app seem to reduce in size by the exact height of the bottom nav bar on mobile
+  // devices as soon as the keyboard opens ... not just by the height of the keyboard but
+  // by the extra height of either the navigation bar of the phone or the app's bottom
+  // navbar." The overlay is fixed inset-0 with a CONSTANT --app-inset-bottom reserve.
+  // Under adjustResize the window already shrinks by the keyboard, so that reserve sits
+  // underneath the keyboard as dead space and costs the form one nav bar of height on top
+  // of the keyboard. The flag below has been computed here for months but never read;
+  // now it collapses the reserve to 0 while the keyboard is up and restores it on close.
   const mobileFormInsetStyle = useMobileLayout && isMobileDevice
     ? {
         paddingTop: 'var(--app-inset-top)',
-        paddingBottom: 'var(--app-inset-bottom)',
+        paddingBottom: isKeyboardLikelyOpen ? '0px' : 'var(--app-inset-bottom)',
       }
     : undefined;
   // OWNER SPEC (Nov 15 2026, second pass): "we can extend the height even more, there is
