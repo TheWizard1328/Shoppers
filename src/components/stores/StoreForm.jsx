@@ -332,7 +332,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
   };
 
   return (
-    <div className="space-y-6">
+    <div className="store-form-fit space-y-6 w-full max-w-full min-w-0 overflow-x-hidden">
             <form onSubmit={handleSubmit} className="space-y-8">
                 {/* Basic Information Section */}
                 <div className="space-y-4">
@@ -666,20 +666,20 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                 </div>
 
                 {/* Driver Assignments & Pickup Times Section - NEW TABLE LAYOUT */}
-                <div className="space-y-2">
+                <div className="space-y-2 min-w-0 overflow-x-auto">
                     <h3 className="text-lg font-semibold pb-2 text-body" style={{ borderBottom: '1px solid var(--border-slate-200)' }}>
                         Driver Assignments & Pickup Times
                     </h3>
 
                     {/* Table Header */}
-                    <div className="grid grid-cols-7 gap-2 text-sm font-semibold pb-1 text-body-2" style={{ borderBottom: '1px solid var(--border-slate-200)' }}>
+                    <div className="grid grid-cols-7 gap-2 min-w-[600px] text-sm font-semibold pb-1 text-body-2" style={{ borderBottom: '1px solid var(--border-slate-200)' }}>
                         <div className="col-span-1">Day</div>
                         <div className="col-span-3 text-center">AM Shift</div>
                         <div className="col-span-3 text-center">PM Shift</div>
                     </div>
 
                     {/* Weekdays Row */}
-                    <div className="grid grid-cols-7 gap-2 items-start" style={{ borderBottom: '1px solid var(--border-slate-100)' }}>
+                    <div className="grid grid-cols-7 gap-2 min-w-[600px] items-start" style={{ borderBottom: '1px solid var(--border-slate-100)' }}>
                         <div className="col-span-1 font-medium pt-2 text-body-2">
                             Mon-Fri
                         </div>
@@ -800,7 +800,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                     </div>
 
                     {/* Saturday Row */}
-                    <div className="grid grid-cols-7 gap-2 items-start" style={{ borderBottom: '1px solid var(--border-slate-100)' }}>
+                    <div className="grid grid-cols-7 gap-2 min-w-[600px] items-start" style={{ borderBottom: '1px solid var(--border-slate-100)' }}>
                         <div className="col-span-1 font-medium pt-2 text-body-2">
                             Saturday
                         </div>
@@ -919,7 +919,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                     </div>
 
                     {/* Sunday Row */}
-                    <div className="grid grid-cols-7 gap-2 items-start">
+                    <div className="grid grid-cols-7 gap-2 min-w-[600px] items-start">
                         <div className="col-span-1 font-medium pt-2 text-body-2">
                             Sunday
                         </div>
@@ -1039,7 +1039,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                 </div>
 
                 {/* Form Actions */}
-                <div className="flex justify-end gap-3 py-4" style={{ borderTop: '1px solid var(--border-slate-200)' }}>
+                <div className="flex flex-wrap justify-end gap-3 py-4" style={{ borderTop: '1px solid var(--border-slate-200)' }}>
                     <Button type="button" variant="outline" onClick={onCancel} style={{ borderColor: 'var(--border-slate-300)' }} className="text-body bg-surface">
                         Cancel
                     </Button>

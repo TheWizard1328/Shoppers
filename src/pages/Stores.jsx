@@ -447,7 +447,7 @@ export default function StoresPage() {
       </div>
 
       <Dialog open={showForm} onOpenChange={setShowForm}>
-        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto px-6 py-3 bg-surface border-surface">
+        <DialogContent className="w-full max-w-2xl max-h-[90vh] overflow-y-auto overflow-x-hidden px-4 sm:px-6 py-3 bg-surface border-surface">
           <StoreForm
             store={editingStore}
             onSave={handleSaveStore}

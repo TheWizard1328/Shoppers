@@ -1,1 +1,13 @@
 /* App-level styles */
+/* OWNER REPORT (Dec 8 2026): the store Basic Information form ran off the right
+   edge on phones. Grid and flex children default to min-width:auto, so a select
+   or input with long text forced the whole dialog wider than the screen. Inside
+   .store-form-fit every control may shrink, so the two-per-row layout actually
+   fits instead of overflowing. */
+.store-form-fit input,
+.store-form-fit select,
+.store-form-fit textarea,
+.store-form-fit button,
+.store-form-fit [role="combobox"] { min-width: 0; }
+.store-form-fit .grid > *,
+.store-form-fit .flex > * { min-width: 0; }
