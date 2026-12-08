@@ -1,5 +1,6 @@
 import '@/components/utils/storageQuotaGuard'
 import ChunkErrorBoundary from '@/components/utils/ChunkErrorBoundary'
+import PullToRestart from '@/components/layout/PullToRestart'
 import { SingleInstanceGate } from '@/components/utils/singleInstanceGuard'
 import '@/components/utils/remoteLoggerInit'
 import '@/components/utils/nativeCrashReporter'
@@ -198,6 +199,11 @@ function App() {
 
   return (
     <SingleInstanceGate>
+    {/* Owner request Dec 8 2026: pull down from the top of any mobile screen to
+        restart the app. Rendered here, above the error boundary and outside the
+        router, so it is live on every page AND on the loading and error screens,
+        which is where a stalled boot needs it most. */}
+    <PullToRestart />
     <ChunkErrorBoundary>
       <AuthProvider>
         <QueryClientProvider client={queryClientInstance}>
