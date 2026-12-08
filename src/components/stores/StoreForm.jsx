@@ -4,7 +4,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { formatPhoneNumber } from '../utils/phoneFormatter';
-import { Building, MapPin, X, CreditCard, Plus, Trash2 } from 'lucide-react';
+import { Building, MapPin, X, CreditCard, Plus, Trash2, Mail } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { sortUsers } from '../utils/sorting';
 import { PhoneInput } from "@/components/ui/phone-input";
@@ -274,6 +274,25 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
     }));
   };
 
+  // OWNER REQUEST (Dec 8 2026): the route-export email lists moved out of the
+  // export panel and onto the store record itself, so each store carries its own
+  // recipients beside its Square location. Stored on Store.route_export_emails.
+  const [emailDraft, setEmailDraft] = useState('');
+  const addExportEmail = () => {
+    const email = String(emailDraft || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return;
+    setFormData((prev) => {
+      const list = Array.isArray(prev.route_export_emails) ? prev.route_export_emails : [];
+      if (list.includes(email)) return prev;
+      return { ...prev, route_export_emails: [...list, email] };
+    });
+    setEmailDraft('');
+  };
+  const removeExportEmail = (email) => setFormData((prev) => ({
+    ...prev,
+    route_export_emails: (Array.isArray(prev.route_export_emails) ? prev.route_export_emails : []).filter((e) => e !== email)
+  }));
+
   const handleSubmit = (e) => {
     e.preventDefault();
 
@@ -319,7 +338,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                 <div className="space-y-4">
                     <h3 className="text-lg font-semibold pb-2 text-body" style={{ borderBottom: '1px solid var(--border-slate-200)' }}>Basic Information</h3>
                     
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-4">
                         <div>
                             <Label htmlFor="name" className="text-body">Store Name *</Label>
                             <Input
@@ -360,7 +379,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                         </div>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
                         <div>
                             <Label htmlFor="address" className="text-body">Address *</Label>
                             <Input
@@ -418,7 +437,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                         </div>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
                         <div>
                             <Label htmlFor="latitude" className="text-body">Latitude</Label>
                             <Input
@@ -519,6 +538,36 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                   )}
                             </SelectContent>
                           </Select>
+                        </div>
+                        <div className="col-span-2">
+                          <Label className="text-body">
+                            <span className="flex items-center gap-2">
+                              <Mail className="w-4 h-4" />
+                              Route Export Emails
+                            </span>
+                          </Label>
+                          <div className="flex items-center gap-2 mt-1">
+                            <Input
+                              value={emailDraft}
+                              onChange={(e) => setEmailDraft(e.target.value)}
+                              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addExportEmail(); } }}
+                              placeholder="name@example.com"
+                              className="text-body bg-surface min-w-0" />
+                            <Button type="button" size="sm" variant="outline" onClick={addExportEmail} className="gap-1 shrink-0">
+                              <Plus className="w-4 h-4" /> Add
+                            </Button>
+                          </div>
+                          <div className="flex flex-wrap gap-2 mt-2">
+                            {(formData.route_export_emails || []).length === 0 &&
+                              <span className="text-xs text-slate-500 dark:text-slate-400">No export emails yet.</span>}
+                            {(formData.route_export_emails || []).map((email) =>
+                              <span key={email} className="inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs bg-surface" style={{ borderColor: 'var(--menu-border)' }}>
+                                {email}
+                                <button type="button" onClick={() => removeExportEmail(email)} className="text-red-600 hover:text-red-700" aria-label={`Remove ${email}`}>
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </span>)}
+                          </div>
                         </div>
                     </div>
 

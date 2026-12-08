@@ -130,12 +130,12 @@ export default function RouteDatesDrawer({
         role="dialog"
         aria-label="Route Dates"
         aria-hidden={!open}
-        className="fixed top-0 right-0 h-full w-80 max-w-[85vw] flex flex-col bg-surface transition-transform duration-200 ease-out"
+        className="fixed top-0 left-0 h-full w-80 max-w-[85vw] flex flex-col bg-surface transition-transform duration-200 ease-out"
         style={{
           zIndex: 10120,
-          borderLeft: '1px solid var(--border-slate-200)',
-          transform: open ? 'translateX(0)' : 'translateX(100%)',
-          boxShadow: open ? '-8px 0 24px rgba(15,23,42,0.18)' : 'none',
+          borderRight: '1px solid var(--border-slate-200)',
+          transform: open ? 'translateX(0)' : 'translateX(-100%)',
+          boxShadow: open ? '8px 0 24px rgba(15,23,42,0.18)' : 'none',
         }}
       >
         <div className="flex items-center gap-2 p-3" style={{ borderBottom: '1px solid var(--border-slate-100)' }}>
