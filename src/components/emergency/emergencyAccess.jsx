@@ -16,7 +16,7 @@
 // userRoles.jsx, which keeps Sharuk's device enabled through this change).
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { isAppOwner, isTestingUser } from '@/components/utils/userRoles';
+import { isAppOwner } from '@/components/utils/userRoles';
 
 export const EMERGENCY_SETTINGS_CACHE_KEY = 'rxdeliver_emergency_settings_v1';
 
@@ -123,8 +123,14 @@ export const isEmergencyEnabledForUser = (currentUser, settings) => {
     if (candidates.some((id) => allowed.has(id))) return true;
   }
 
-  // Legacy fallback (hardcoded field testers, e.g. Sharuk on Nov 14 2026).
-  return isTestingUser(currentUser);
+  // OWNER REPORT (Dec 8 2026): "I am the only one who's got crash detection
+  // enabled right now nobody else's phones should be having the touch and hold
+  // or the physical impact detection." The legacy hardcoded TESTING_USER_IDS list
+  // (Sharuk, added Nov 14 2026) used to arm him here even with no checkmark in the
+  // settings, so his phone ran both the 5-second hold and the impact sensor.
+  // Emergency access is now ONLY: the App Owner, test_all_users, or an account
+  // actually picked in the settings list. Nothing is armed by a source-code list.
+  return false;
 };
 
 /** Instant gate on app load — avoids a beat of "disabled" before settings land. */

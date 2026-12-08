@@ -2849,17 +2849,31 @@ function DeliveryMap({
           // owner-only EmergencyController has armed it via window.__rxEmergencyArmed.
           try {
             const container = mapInst.getContainer();
+            // Attach ONCE per container. The map-init callback can run again on a
+            // style / tile-key change, and every extra set of listeners multiplied
+            // the timers behind one tap.
+            if (container.dataset.rxEmergencyHold === '1') return;
+            container.dataset.rxEmergencyHold = '1';
             let holdTimer = null;
             let progressTimer = null;
             let revealTimer = null;
             let startPoint = null;
             let holding = false;
+            // OWNER REPORT (Dec 8 2026): "every single tiny tap on the screen
+            // started the crash detection test touch like I was holding the screen
+            // for 5 seconds." A pointerup that never reached the map container
+            // (swallowed by a Leaflet handler, a marker, or an overlay) left
+            // startPoint set, so the 5 s timer fired off a tap. The hold now
+            // requires a pointer that is provably still down, and every release
+            // is caught on window capture as well as on the container.
+            let pointerIsDown = false;
             // A plain tap must NOT show the arm fill. The legend only starts
             // filling after the finger has stayed down for HOLD_REVEAL_MS, so a
             // quick click/tap produces no visual at all (owner report Nov 14 2026).
             const HOLD_REVEAL_MS = 400;
 
             const clearHold = (notify = true) => {
+              pointerIsDown = false;
               if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
               if (progressTimer) { clearInterval(progressTimer); progressTimer = null; }
               if (revealTimer) { clearTimeout(revealTimer); revealTimer = null; }
@@ -2872,24 +2886,26 @@ function DeliveryMap({
               if (!window.__rxEmergencyArmed) return;
               if (event.button != null && event.button !== 0) return;
               startPoint = { x: event.clientX, y: event.clientY, at: Date.now() };
+              pointerIsDown = true;
               holding = false; // becomes true only once the press proves it is a hold
               // The hold is 5 SECONDS MEASURED FROM THE PRESS (owner confirmed
               // Nov 14 2026) — the 400 ms reveal below only hides the first
               // sliver of the sweep so a quick tap never shows anything.
               holdTimer = setTimeout(() => {
                 const fired = startPoint;
+                const stillDown = pointerIsDown;
                 clearHold(true);
-                if (!fired) return;
+                if (!fired || !stillDown) return;
                 try { if (navigator.vibrate) navigator.vibrate([40, 60, 40]); } catch { /* ignore */ }
                 window.dispatchEvent(new CustomEvent('rx-emergency-trigger', { detail: { source: 'manual', alertType: 'accident' } }));
               }, 5000);
               revealTimer = setTimeout(() => {
                 revealTimer = null;
-                if (!startPoint) return;
+                if (!startPoint || !pointerIsDown) return;
                 holding = true;
                 window.dispatchEvent(new CustomEvent('rx-emergency-hold-start'));
                 progressTimer = setInterval(() => {
-                  if (!startPoint) return;
+                  if (!startPoint || !pointerIsDown) return;
                   const progress = Math.min(1, (Date.now() - startPoint.at) / 5000);
                   window.dispatchEvent(new CustomEvent('rx-emergency-hold-progress', { detail: { progress } }));
                 }, 80);
@@ -2904,12 +2920,20 @@ function DeliveryMap({
             };
 
             const onPointerUp = () => clearHold();
+            // Release that happens off the map (over a stop card, the sidebar, a
+            // dialog) must still end the hold.
+            const onWindowUp = () => { if (startPoint || pointerIsDown) clearHold(); };
+            const onWindowHide = () => { if (startPoint || pointerIsDown) clearHold(); };
 
             container.addEventListener('pointerdown', onPointerDown);
             container.addEventListener('pointermove', onPointerMove);
             container.addEventListener('pointerup', onPointerUp);
             container.addEventListener('pointercancel', onPointerUp);
             container.addEventListener('pointerleave', onPointerUp);
+            window.addEventListener('pointerup', onWindowUp, true);
+            window.addEventListener('pointercancel', onWindowUp, true);
+            window.addEventListener('blur', onWindowHide);
+            document.addEventListener('visibilitychange', onWindowHide);
 
             mapInst.once('unload', () => {
               clearHold(false);
@@ -2918,6 +2942,11 @@ function DeliveryMap({
               container.removeEventListener('pointerup', onPointerUp);
               container.removeEventListener('pointercancel', onPointerUp);
               container.removeEventListener('pointerleave', onPointerUp);
+              window.removeEventListener('pointerup', onWindowUp, true);
+              window.removeEventListener('pointercancel', onWindowUp, true);
+              window.removeEventListener('blur', onWindowHide);
+              document.removeEventListener('visibilitychange', onWindowHide);
+              delete container.dataset.rxEmergencyHold;
             });
           } catch (err) {
             console.warn('[DeliveryMap] emergency long-press hook unavailable:', err?.message || err);
