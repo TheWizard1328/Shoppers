@@ -1,16 +1,14 @@
 import React from "react";
 import { ScanLine } from "lucide-react";
+import BarcodeThumb from "@/components/deliveries/BarcodeThumb";
 
 /**
- * OWNER REQUEST (Dec 8 2026): "when dispatchers click on a card for a specific
- * delivery it expands the card to show all scanned receipt and RX barcodes ...
- * the TX numbers under the barcodes ... and next to the view link on the left
- * side of it the number of receipt barcode scanned and the number of TX barcodes
- * scanned. R: 2 T:3".
+ * OWNER REQUEST (Dec 8 2026): the collapsed card keeps the "R: 2  T: 3" counts
+ * beside View, and expanding the card opens a SEPARATE section at the bottom,
+ * below the notes and the View link, showing the PHYSICAL barcodes with the TX
+ * numbers under them — only the first eight digits of each number printed.
  *
- * One shared source for both recent-deliveries lists (the patient database and
- * the dashboard slide-out) so the counts and the expanded detail can never drift
- * apart. Fields come straight off the Delivery record: receipt_barcode_values,
+ * Fields come straight off the Delivery record: receipt_barcode_values,
  * barcode_values (the RX scans) and tracking_number (the TX number).
  */
 export const barcodeSets = (delivery) => {
@@ -29,6 +27,9 @@ export const barcodeSets = (delivery) => {
   };
 };
 
+/** First eight digits/characters of a scanned code, as the owner asked. */
+const shortCode = (value) => String(value || "").replace(/\s+/g, "").slice(0, 8);
+
 /** "R: 2  T: 3" — receipt scans, then RX scans, sitting left of the View link. */
 export const BarcodeCounts = ({ delivery }) => {
   const { receipts, rx } = barcodeSets(delivery);
@@ -40,21 +41,20 @@ export const BarcodeCounts = ({ delivery }) => {
     </span>);
 };
 
-/** The expanded body: receipt barcodes, RX barcodes, then the TX numbers. */
+/** One physical barcode with its first eight characters printed beneath it. */
+const BarcodeTile = ({ value, label }) =>
+  <div className="flex flex-col items-center gap-0.5">
+    <div className="rounded border px-1.5 py-1 bg-white" style={{ borderColor: "var(--border-slate-300)" }}>
+      <BarcodeThumb value={value} height={34} className="w-[104px] h-[34px]" />
+    </div>
+    <span className="text-[10px] font-mono leading-none text-label">{shortCode(value)}</span>
+    {label ? <span className="text-[9px] uppercase tracking-wide leading-none text-soft">{label}</span> : null}
+  </div>;
+
+/** The expanded body: physical receipt + RX barcodes, TX numbers beneath. */
 export default function DeliveryBarcodeDetails({ delivery }) {
   const { receipts, rx, tx } = barcodeSets(delivery);
   const empty = !receipts.length && !rx.length && !tx.length;
-
-  const Column = ({ label, values }) =>
-    <div className="min-w-0">
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-soft">{label}</div>
-      {values.length ?
-        <ul className="mt-1 space-y-0.5">
-          {values.map((v, i) =>
-            <li key={`${v}-${i}`} className="text-xs font-mono break-all text-body">{v}</li>)}
-        </ul> :
-        <div className="text-xs mt-1 text-soft">none</div>}
-    </div>;
 
   return (
     <div className="mt-2 pt-2 border-t space-y-2" style={{ borderColor: "var(--border-slate-300)" }}>
@@ -62,20 +62,22 @@ export default function DeliveryBarcodeDetails({ delivery }) {
         <ScanLine className="w-3.5 h-3.5" />
         Scanned barcodes
       </div>
+
       {empty ?
         <div className="text-xs text-soft">No barcodes scanned on this delivery</div> :
         <>
-          <div className="grid grid-cols-2 gap-3">
-            <Column label={`Receipt (${receipts.length})`} values={receipts} />
-            <Column label={`RX (${rx.length})`} values={rx} />
+          <div className="flex flex-wrap gap-2">
+            {receipts.map((v, i) => <BarcodeTile key={`r-${v}-${i}`} value={v} label="Receipt" />)}
+            {rx.map((v, i) => <BarcodeTile key={`x-${v}-${i}`} value={v} label="RX" />)}
           </div>
-          <div className="min-w-0">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-soft">TX numbers</div>
-            {tx.length ?
-              tx.map((t, i) =>
-                <div key={`${t}-${i}`} className="text-xs font-mono break-all text-body">{t}</div>) :
-              <div className="text-xs text-soft">none</div>}
-          </div>
+          {tx.length > 0 &&
+            <div className="pt-1 space-y-0.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-soft">TX numbers</div>
+              <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+                {tx.map((t, i) =>
+                  <span key={`t-${t}-${i}`} className="text-[11px] font-mono text-body">{shortCode(t)}</span>)}
+              </div>
+            </div>}
         </>}
     </div>);
 }
