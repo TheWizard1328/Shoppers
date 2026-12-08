@@ -3,7 +3,6 @@ import { format } from 'date-fns';
 import { CalendarIcon, Loader2, X } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import DateListPanel from '@/components/deliveries/DateListPanel';
-import ExportRouteButton from '@/components/deliveries/ExportRouteButton';
 import { userHasRole } from '@/components/utils/userRoles';
 
 // OWNER REQUEST (Dec 7 2026): the Route Dates panel that lives beside the Route
@@ -34,7 +33,6 @@ export default function RouteDatesDrawer({
   // (whose dashboard filter is always 'all') would have fetched every driver's
   // deliveries for 120 days.
   const isDriverOnly = !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'dispatcher') && userHasRole(currentUser, 'driver');
-  const canExportManifests = userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher');
   const storeIds = useMemo(() => (currentUser?.store_ids || []).filter(Boolean), [currentUser?.store_ids]);
   const driverScopeId = selectedDriverId && selectedDriverId !== 'all' ? selectedDriverId : currentUser?.id;
   // Anything that changes the scope re-fetches once; reopening with the same
@@ -173,17 +171,6 @@ export default function RouteDatesDrawer({
           )}
         </div>
 
-        <div className="p-3 space-y-2" style={{ borderTop: '1px solid var(--border-slate-100)' }}>
-          {canExportManifests && (
-            <ExportRouteButton
-              currentUser={currentUser}
-              driverFilter={selectedDriverId}
-              selectedDate={selectedDate}
-              driverFilteredDeliveries={rows}
-              stores={stores}
-            />
-          )}
-        </div>
       </aside>
     </>
   );
