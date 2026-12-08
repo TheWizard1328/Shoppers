@@ -847,6 +847,32 @@ export default function DeliveryForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser, stores]);
 
+  // OWNER SPEC (Dec 7 2026): when a DRIVER's current next stop is a store pickup, the
+  // driver is standing at that store, so the pickup's store outranks the GPS radius
+  // match: the patient search leads with that store's patients and the Add New Patient
+  // form opens on it. Only the current user's own next stop counts, so an admin adding
+  // a stop for someone else is never silently moved to that driver's pickup store.
+  // Pickup identity mirrors clientRouteEngine's isPickupRecord: no patient_id and not
+  // an inter-store leg.
+  const nextPickupStoreId = useMemo(() => {
+    if (!currentUser || !Array.isArray(allDeliveries)) return null;
+    const next = allDeliveries.find((d) => d && d.isNextDelivery
+      && d.driver_id === currentUser.id
+      && !['completed', 'failed', 'cancelled'].includes(String(d.status || '')));
+    if (!next || !next.store_id) return null;
+    const isPickup = !String(next.patient_id || '').trim() && !isInterStoreRecord(next);
+    return isPickup ? next.store_id : null;
+  }, [allDeliveries, currentUser]);
+
+  // The one store every search and the new-patient form use: the pickup store when the
+  // driver's next stop is a pickup, otherwise the store matched by the 150 m radius.
+  const defaultStoreId = nextPickupStoreId || nearestStoreId;
+
+  useEffect(() => {
+    if (!defaultStoreId) return;
+    console.log(`[DeliveryForm] default store: ${defaultStoreId} (${nextPickupStoreId ? 'current next stop is a pickup' : 'within 150 m of the store'})`);
+  }, [defaultStoreId, nextPickupStoreId]);
+
   const localPatientMatches = useMemo(() => {
     if (!patientSearch || !patients || formData.patient_id) return [];
     const searchLower = patientSearch.toLowerCase().trim();
@@ -884,7 +910,7 @@ export default function DeliveryForm({
       // OWNER SPEC (Dec 7 2026): the store the driver is nearest to is always in
       // scope, so standing at a store that is not on their profile still searches
       // that store's patients first instead of coming back empty.
-      if (nearestStoreId) driverStoreIds.add(nearestStoreId);
+      if (defaultStoreId) driverStoreIds.add(defaultStoreId);
       if (driverStoreIds.size > 0) {
         availablePatients = availablePatients.filter((p) => p && p.store_id && driverStoreIds.has(p.store_id));
       }
@@ -915,9 +941,9 @@ export default function DeliveryForm({
         console.log(`[DeliveryForm] patient search "${searchLower}" had no store-scoped match - fell back to all patients (${results.length})`);
       }
     }
-    results = sortFilteredPatients(results, { currentUser, userHasRole, stores, stagedPatientIds, calculateDistance, nearestStoreId });
+    results = sortFilteredPatients(results, { currentUser, userHasRole, stores, stagedPatientIds, calculateDistance, nearestStoreId: defaultStoreId });
     return results.slice(0, 50).map(patient => ({ ...patient, _isAlreadyStaged: stagedPatientIds.has(patient.id), _alreadyPending: stagedPendingIds.has(patient.id) }));
-  }, [patientSearch, patients, stores, currentUser, formData.patient_id, stagedDeliveries, allDeliveries, nearestStoreId]);
+  }, [patientSearch, patients, stores, currentUser, formData.patient_id, stagedDeliveries, allDeliveries, defaultStoreId]);
 
   // ── CROSS-STORE PEEK ────────────────────────────────────────────────────────
   // The user's own store ids (dispatcher store list, driver's assigned stores for
@@ -1022,7 +1048,7 @@ export default function DeliveryForm({
         const ownIds = [...new Set([
           ...(ownStoreIds || []),
           ...(formData.store_id ? [formData.store_id] : []),
-          ...(nearestStoreId ? [nearestStoreId] : []),
+          ...(defaultStoreId ? [defaultStoreId] : []),
           ...((currentUser?.store_ids) || []),
           ...(currentUser?.store_id ? [currentUser.store_id] : []),
         ].filter(Boolean))];
@@ -1073,10 +1099,10 @@ export default function DeliveryForm({
         : serverPatientHits;
     // OWNER SPEC (Dec 7 2026): patients from the store the user is nearest to are
     // listed FIRST; every other row keeps the order it already had behind them.
-    if (!nearestStoreId || !base || base.length < 2) return base;
-    const near = base.filter((p) => p && p.store_id === nearestStoreId);
+    if (!defaultStoreId || !base || base.length < 2) return base;
+    const near = base.filter((p) => p && p.store_id === defaultStoreId);
     if (near.length === 0 || near.length === base.length) return base;
-    return [...near, ...base.filter((p) => !p || p.store_id !== nearestStoreId)];
+    return [...near, ...base.filter((p) => !p || p.store_id !== defaultStoreId)];
   })();
 
   const hasAnyDaySelected = useMemo(() => {
@@ -1599,7 +1625,7 @@ export default function DeliveryForm({
       if (highlightedPatientIndex >= 0 && filteredPatients.length > 0) { const selectedPat = filteredPatients[highlightedPatientIndex]; if (selectedPat) { handlePatientSelect(selectedPat, false); setPatientSearch(''); setHighlightedPatientIndex(-1); } }
       else if (filteredPatients.length === 0 && onCreatePatient && (userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'driver'))) {
         if (addPatientButtonRef.current) { addPatientButtonRef.current.click(); }
-        else { setIsPatientFormOpen(true); onCreatePatient((newPatient) => { setIsPatientFormOpen(false); handlePatientSelect(newPatient); setPatientSearch(''); }, nearestStoreId ? { store_id: nearestStoreId, status: 'active', _isNew: true } : null); }
+        else { setIsPatientFormOpen(true); onCreatePatient((newPatient) => { setIsPatientFormOpen(false); handlePatientSelect(newPatient); setPatientSearch(''); }, defaultStoreId ? { store_id: defaultStoreId, status: 'active', _isNew: true } : null); }
       } else if (!hasFormData) { if (buttonState === 'done') handleBatchSave(); else if (buttonState === 'updateStaged' && isFormValid) handleUpdateStaged(); else if (buttonState === 'add' && isFormValid) handleAddToStaging(); }
     }
   }, [patientSearch, filteredPatients, highlightedPatientIndex, handlePatientSelect, hasFormData, buttonState, isFormValid, handleBatchSave, handleUpdateStaged, handleAddToStaging, onCreatePatient, currentUser]);
@@ -2518,7 +2544,7 @@ export default function DeliveryForm({
       canOfferOtherStores={canOfferOtherStores} onUnlockOtherStores={() => setOtherStoresUnlocked(true)}
       otherStoreMatches={otherStoreMatches}
       onCreatePatient={onCreatePatient} setIsPatientFormOpen={setIsPatientFormOpen}
-      newPatientDefaultStoreId={nearestStoreId}
+      newPatientDefaultStoreId={defaultStoreId}
       videoRef={videoRef} canvasRef={canvasRef} handleCameraCapture={handleCameraCapture}
       startCamera={startCamera} stopCamera={stopCamera} setShowCameraOverlay={setShowCameraOverlay} setIsScanning={setIsScanning}
       showMatchPopup={showMatchPopup} scanMatches={scanMatches} extractedData={extractedData} handleSelectMatchedPatient={handleSelectMatchedPatient}
