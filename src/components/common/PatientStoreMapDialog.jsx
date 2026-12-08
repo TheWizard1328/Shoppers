@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { CachedTileLayer } from '@/components/utils/hereTileCache';
 import HereTileUsageTracker from '@/components/dashboard/HereTileUsageTracker';
 import { getHereApiKey, getOrFetchHereApiKey } from '@/components/utils/hereApiKeyStore';
+import '@/components/utils/leafletPatch';
 
 /**
  * Patient / store / driver map dialog (owner spec Nov 6 2026).

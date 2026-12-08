@@ -33,6 +33,7 @@ import { clearUserCache } from '@/components/utils/auth';
 import { purgeStaleServiceWorkerAndCaches } from '@/components/utils/ChunkErrorBoundary';
 import { isAppDarkTheme } from '@/lib/utils';
 import { useWinterModeEnabled } from '@/components/utils/travelModeDisplay';
+import '@/components/utils/leafletPatch';
 
 // Fix default Leaflet icon paths
 delete L.Icon.Default.prototype._getIconUrl;

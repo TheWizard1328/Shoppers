@@ -5,6 +5,7 @@ import 'leaflet/dist/leaflet.css';
 import { CachedTileLayer } from '../utils/hereTileCache';
 import HereTileUsageTracker from '@/components/dashboard/HereTileUsageTracker';
 import { getHereApiKey, getOrFetchHereApiKey } from '../utils/hereApiKeyStore';
+import '@/components/utils/leafletPatch';
 
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({

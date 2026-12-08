@@ -8,6 +8,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import DeliveryMap from '../dashboard/DeliveryMap';
 import { getStoreColor } from '../utils/colorGenerator';
+import '@/components/utils/leafletPatch';
 
 export default function RouteMapView({ 
   isOpen, 

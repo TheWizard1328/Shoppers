@@ -292,16 +292,29 @@ export const AuthProvider = ({ children }) => {
       });
       
       try {
-        const publicSettings = await _withTimeout(
+        // BOOT SPEED (owner request Dec 8 2026: "help the initial app load be a little
+        // bit quicker to get into the app"). These two calls were a strict waterfall:
+        // public settings had to come back before auth.me was even started, so every
+        // cold start paid two full round trips in sequence before any route could
+        // render. They are independent (one reads the app, the other the session), so
+        // they now run together and the boot waits for both. checkUserAuth handles its
+        // own errors, so awaiting it below is safe.
+        const publicSettingsPromise = _withTimeout(
           appClient.get(`/prod/public-settings/by-id/${appParams.appId}`),
           12000, 'public-settings'
         );
+        const authPromise = appParams.token
+          ? checkUserAuth()
+          : Promise.resolve(null);
+
+        const publicSettings = await publicSettingsPromise;
         setAppPublicSettings(publicSettings);
         publicSettingsRef.current = publicSettings;
-        
-        // If we got the app public settings successfully, check if user is authenticated
+
+        // If we got the app public settings successfully, wait for the auth check that
+        // has been running alongside it.
         if (appParams.token) {
-          await checkUserAuth();
+          await authPromise;
         } else {
           setIsLoadingAuth(false);
           setIsAuthenticated(false);

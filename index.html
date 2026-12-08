@@ -146,9 +146,42 @@
       } catch(e) {}
     })();
     </script>
-  </head>
+    <style>
+    /* OWNER REPORT (Dec 8 2026): "help the initial app load be a little bit quicker".
+       Nothing painted until the entry bundle (1.8 MB raw, 510 KB gzipped) had downloaded
+       and parsed, because #root was empty and the spinner lives inside React. This splash
+       is plain HTML + CSS in the document itself, so the first frame shows the brand
+       instead of a white screen. createRoot() clears it on the first React commit; the
+       boot code also removes the node explicitly as a belt-and-braces. */
+    #rx-boot-splash {
+      position: fixed; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 18px;
+      background: #ffffff; color: #0f172a;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      z-index: 999999;
+    }
+    html.dark #rx-boot-splash { background: #0b1220; color: #e2e8f0; }
+    #rx-boot-splash .rx-boot-mark { font-size: 20px; font-weight: 600; letter-spacing: .02em; }
+    #rx-boot-splash .rx-boot-bar {
+      width: 108px; height: 3px; border-radius: 999px; overflow: hidden;
+      background: rgba(148, 163, 184, .35);
+    }
+    html.dark #rx-boot-splash .rx-boot-bar { background: rgba(148, 163, 184, .25); }
+    #rx-boot-splash .rx-boot-bar span {
+      display: block; width: 40%; height: 100%; border-radius: 999px;
+      background: #059669; animation: rx-boot-slide 1.1s ease-in-out infinite;
+    }
+    @keyframes rx-boot-slide {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(280%); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #rx-boot-splash .rx-boot-bar span { animation: none; width: 100%; }
+    }
+  </style>
+</head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div id="rx-boot-splash" aria-hidden="true"><div class="rx-boot-mark">RxDeliver</div><div class="rx-boot-bar"><span></span></div></div></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

@@ -4,6 +4,7 @@ import { haversineMeters } from '@/components/utils/geoUtils';
 import { isAppDarkTheme } from '@/lib/utils';
 import { MapContainer, Pane, Polyline } from "react-leaflet";
 import "leaflet-rotate";
+import '@/components/utils/leafletPatch';
 
 // OWNER-APPROVED FIX (Dec 7 2026, Robert: "go for it"): the re-fly guard below
 // used to be an ABSOLUTE test (0.08 zoom / 12 px), but the same GPS wobble moves

@@ -8,7 +8,11 @@
  */
 import React, { useState, useEffect } from 'react';
 import { PatientSessionManager } from './PatientSessionManager';
-import PatientPortal from '@/pages/PatientPortal';
+// BOOT SPEED (Dec 8 2026): this file is statically reachable from Layout -> pages.config,
+// so importing the patient portal here dragged react-leaflet and the whole map library
+// into the ENTRY bundle that every user downloads before anything paints. The portal is
+// an overlay that only mounts when it is actually shown, so it loads on demand now.
+const PatientPortal = React.lazy(() => import('@/pages/PatientPortal'));
 import {
   PATIENT_VIEW_OVERLAY_FLAG as OVERLAY_FLAG,
   PATIENT_VIEW_EXIT_EVENT,
@@ -67,7 +71,9 @@ export default function PatientViewOverlay() {
           portal must fill the REMAINING box (h-full), not the raw viewport (h-screen).
           PatientPortal skips its own inset paddings in embedded mode to avoid doubling. */}
       <div className="h-full">
-        <PatientPortal embedded />
+        <React.Suspense fallback={null}>
+          <PatientPortal embedded />
+        </React.Suspense>
       </div>
     </div>
   );

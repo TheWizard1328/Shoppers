@@ -19,6 +19,7 @@ import { getActiveHereApiKey } from '@/functions/getActiveHereApiKey';
 import { getDeliveryCoords } from '@/components/utils/clientRouteEngine';
 import { CachedTileLayer } from '../utils/hereTileCache';
 import HereTileUsageTracker from '@/components/dashboard/HereTileUsageTracker';
+import '@/components/utils/leafletPatch';
 
 // Tiles: the app shell blocks the public OSM tile hosts, so use the same HERE
 // basemap every other map uses (owner report Oct 30 2026: blank map).

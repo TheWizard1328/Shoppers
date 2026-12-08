@@ -29,6 +29,7 @@ import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import { isAppDarkTheme } from '@/lib/utils';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
+import '@/components/utils/leafletPatch';
 
 // Fix default marker icon
 delete L.Icon.Default.prototype._getIconUrl;

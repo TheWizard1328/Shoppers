@@ -119,51 +119,67 @@ window.addEventListener('unhandledrejection', (event) => {
   }
 });
 
-import L from 'leaflet';
-
-// ─── Leaflet SVG path safety patch ──────────────────────────────────────────
-// Leaflet's Path._clipPoints calls this._map.getPixelWorldBounds() which can
-// return undefined during react-leaflet's initial addLayer->onAdd cycle before
-// the map has completed its first render. Patched synchronously so the prototype
-// override is in place before ANY component mounts or adds a layer.
-(function patchLeafletSvgPaths() {
-  if (!L?.Path?.prototype) return;
-
-  const origClipPoints = L.Path.prototype._clipPoints;
-  L.Path.prototype._clipPoints = function () {
-    try {
-      if (!this._map) return;
-      const bounds = this._map.getPixelWorldBounds && this._map.getPixelWorldBounds();
-      if (!bounds || bounds.min == null) {
-        this._parts = this._rings ? this._rings.slice() : [];
-        return;
-      }
-      return origClipPoints.call(this);
-    } catch (e) {
-      this._parts = this._rings ? this._rings.slice() : [];
-    }
-  };
-
-  const origOnRemove = L.Path.prototype.onRemove;
-  L.Path.prototype.onRemove = function (map) {
-    try {
-      if (this._renderer && this._renderer._removePath) {
-        return origOnRemove.call(this, map);
-      }
-    } catch (e) {
-      // Renderer not yet initialized — ignore, layer will be GC'd
-    }
-  };
-}());
-// ────────────────────────────────────────────────────────────────────────────
+// Leaflet's SVG path patch now lives in @/components/utils/leafletPatch, imported by the
+// map modules, so the map library is no longer part of the entry bundle (Dec 8 2026).
 
 
 
-ReactDOM.createRoot(document.getElementById('root')).render(
-  // <React.StrictMode>
-  <App />
-  // </React.StrictMode>,
-)
+// ─── EARLY OWNER HOP (Dec 8 2026, boot-speed work) ──────────────────────────
+// The owner's APK boots live and only then hops to preview, which cost him TWO full
+// app boots: the whole live dashboard mounted (map, IDB, data layer) before the hop
+// fired from useLayoutInit. The hop only needs a token and an email, and the last
+// good user is already in localStorage, so it can be decided HERE, before React
+// mounts anything. If it starts, the live dashboard is never built at all and the
+// inline splash covers the mint. If it cannot decide (not native, not the live host,
+// no cached user, not an owner) it returns immediately and the app renders normally;
+// a failed mint falls through to the existing path in useLayoutInit, which retries.
+async function tryEarlyOwnerHop() {
+  try {
+    if (!window.Capacitor?.isNativePlatform?.()) return false;
+    if (window.location.hostname !== 'rxdeliver.wizardworxx.com') return false;
+    const raw = localStorage.getItem('rxdeliver_auth_snapshot_v1');
+    if (!raw) return false;
+    const cachedUser = JSON.parse(raw)?.user;
+    if (!cachedUser?.email) return false;
+    const { hopOwnerToPreviewIfNeeded, isOwnerEmail } = await import('@/components/utils/ownerPreviewHop');
+    if (!isOwnerEmail(cachedUser)) return false;
+    return await hopOwnerToPreviewIfNeeded(cachedUser);
+  } catch (_) {
+    return false;
+  }
+}
+
+const bootReact = () => {
+  ReactDOM.createRoot(document.getElementById('root')).render(
+    // <React.StrictMode>
+    <App />
+    // </React.StrictMode>,
+  );
+};
+
+// Cap the wait so a hung mint can never hold the app on the splash: after 5 s the app
+// renders and the hop (if it is still running) replaces the page when it lands.
+(async () => {
+  const hopStarted = await Promise.race([
+    tryEarlyOwnerHop(),
+    new Promise((resolve) => setTimeout(() => resolve(false), 5000)),
+  ]);
+  if (!hopStarted) bootReact();
+})();
+
+// The inline boot splash (index.html) is cleared by createRoot on its first commit.
+// Remove it here too once React has actually put something in #root, so a slow first
+// commit never leaves the splash on top of the app, and drop it unconditionally after
+// 15 s so a hard failure can still show the app's own error screen instead of a
+// spinner that never ends.
+requestAnimationFrame(() => {
+  const rootEl = document.getElementById('root');
+  const splash = document.getElementById('rx-boot-splash');
+  if (splash && rootEl && rootEl.contains(splash) && rootEl.children.length > 1) splash.remove();
+});
+setTimeout(() => {
+  document.getElementById('rx-boot-splash')?.remove();
+}, 15000);
 
 // Editor-preview guard (owner report, Oct 29 2026): never register the app's
 // service worker on a Base44 preview/sandbox host. The preview rebuilds on every
