@@ -75,7 +75,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // resets it to 0.
 // APK build 412 reset this to 0 (owner rule Oct 21 2026); this is the first web
 // push since that reset, so it counts up from zero to 1.
-export const WEB_VERSION = 0;
+export const WEB_VERSION = 1;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
