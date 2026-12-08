@@ -10,10 +10,13 @@ import { edmontonWallString } from "@/components/utils/albertaTime";
 /**
  * Square Balances page.
  *
- * Access: admins and the App Owner see every card. Drivers see only the cards
- * assigned to the stores on their route for the current date (fallback: their
- * assigned stores). Dispatchers never reach this page from the sidebar — their
- * badge is read-only — but a direct URL shows the card(s) for their store(s).
+ * Access: admins and the App Owner see every card. Drivers see the cards for the
+ * stores on their route for the current date (fallback: their assigned stores)
+ * PLUS every other store card that still carries an uncollected COD in their own
+ * name (owner request Dec 7 2026) — money they still have to answer for must be
+ * visible even when that store is not on today's route. Dispatchers never reach
+ * this page from the sidebar — their badge is read-only — but a direct URL shows
+ * the card(s) for their store(s).
  */
 export default function SquareBalances() {
   const { currentUser } = useUser();
@@ -46,6 +49,34 @@ export default function SquareBalances() {
       if (!storeIds.length) {
         storeIds = (currentUser?.store_ids || []).map(String).filter(Boolean);
       }
+      // OWNER REQUEST (Dec 7 2026): "i need all card to be shown for a driver if
+      // their name appears on any uncollected COD's on other store cards." A COD
+      // is UNCOLLECTED while no Debit/Credit tender and no card stamp proves the
+      // money reached a card, and while it is not refunded — exactly the rows the
+      // Uncollected sections list (pending, in transit, failed, and cash still
+      // awaiting its deposit). Any store holding one in this driver's name gets
+      // its card added, whether or not the store is on today's route.
+      if (userHasRole(currentUser, "driver")) {
+        const floor = edmontonWallString(new Date(Date.now() - 120 * 86400000)).slice(0, 10);
+        const mine = await base44.entities.Delivery.filter({
+          driver_id: currentUser.id,
+          delivery_date: { $gte: floor }
+        }).catch(() => []);
+        for (const d of mine || []) {
+          const cents = Math.round(Number(d?.cod_total_amount_required || 0) * 100);
+          if (!(cents > 0) || !d?.store_id) continue;
+          const st = String(d?.status || "").toLowerCase();
+          if (st === "cancelled" || st === "returned") continue;
+          if (d?.cod_refunded_at) continue;
+          const pays = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
+          const onCard =
+            !!d?.cod_card_spend_at ||
+            pays.some((pp) => ["debit", "credit"].includes(String(pp?.type || "").toLowerCase()) && Number(pp?.amount) > 0);
+          if (onCard) continue;
+          storeIds.push(String(d.store_id));
+        }
+      }
+      storeIds = [...new Set(storeIds.map(String).filter(Boolean))];
       const storeToLoc = await buildStoreToLocMap().catch(() => new Map());
       const locIds = [...new Set(
         storeIds.map((sid) => storeToLoc.get(String(sid))).filter(Boolean)
