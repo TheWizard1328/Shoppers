@@ -815,7 +815,7 @@ export default function DeliveryForm({
       let best = null; let bestM = Infinity;
       (stores || []).forEach((st) => {
         if (!st || st.latitude == null || st.longitude == null) return;
-        const km = calculateDistanceKmSafe(latN, lngN, Number(st.latitude), Number(st.longitude));
+        const km = calculateDistance(latN, lngN, Number(st.latitude), Number(st.longitude));
         if (km == null) return;
         const metres = km * 1000;
         if (metres < bestM) { bestM = metres; best = st; }
