@@ -782,6 +782,48 @@ export default function DeliveryForm({
     return sortStores(expandedStores);
   }, [freshStores, stores, isPickupMode, formData.patient_id, formData.driver_id, formData.delivery_date, formData.store_id, formData.ampm_deliveries, patients, currentUser, selectedPatient, delivery, allDeliveries, stagedDeliveries]);
 
+  // OWNER SPEC (Dec 7 2026): the moment Add to Route opens for anyone who is not a
+  // dispatcher, locate the user ONCE and work out which store they are standing at or
+  // nearest to. That store leads every search in this form (its patients are listed
+  // first) and it is the store the Add New Patient form opens on, so a driver at a
+  // counter never has to pick the store by hand. Dispatchers are exempt: they work
+  // across stores by design and already search their own store list.
+  const [nearestStoreId, setNearestStoreId] = useState(null);
+  const nearestStoreResolvedRef = useRef(false);
+  useEffect(() => {
+    if (!currentUser || nearestStoreResolvedRef.current) return;
+    if (userHasRole(currentUser, 'dispatcher')) { nearestStoreResolvedRef.current = true; return; }
+    if (!stores || stores.length === 0) return; // wait for the store list before asking for a fix
+    nearestStoreResolvedRef.current = true;
+    let cancelled = false;
+    const settle = (lat, lng) => {
+      if (cancelled) return;
+      const latN = Number(lat); const lngN = Number(lng);
+      if (!Number.isFinite(latN) || !Number.isFinite(lngN)) return;
+      let best = null; let bestKm = Infinity;
+      (stores || []).forEach((st) => {
+        if (!st || st.latitude == null || st.longitude == null) return;
+        const km = calculateDistanceKmSafe(latN, lngN, Number(st.latitude), Number(st.longitude));
+        if (km != null && km < bestKm) { bestKm = km; best = st; }
+      });
+      if (!best) return;
+      setNearestStoreId(best.id);
+      console.log(`[DeliveryForm] nearest store: ${best.abbreviation || best.name || best.id} at ${bestKm.toFixed(2)} km`);
+    };
+    const fallback = () => {
+      if (cancelled) return;
+      setNearestStoreId((prev) => prev || formData.store_id || currentUser?.store_id || (currentUser?.store_ids || [])[0] || null);
+    };
+    if (typeof navigator === 'undefined' || !navigator.geolocation) { fallback(); return () => { cancelled = true; }; }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => settle(pos?.coords?.latitude, pos?.coords?.longitude),
+      fallback,
+      { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
+    );
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser, stores]);
+
   const localPatientMatches = useMemo(() => {
     if (!patientSearch || !patients || formData.patient_id) return [];
     const searchLower = patientSearch.toLowerCase().trim();
@@ -816,6 +858,10 @@ export default function DeliveryForm({
             .forEach(d => { if (d.store_id) driverStoreIds.add(d.store_id); });
         }
       }
+      // OWNER SPEC (Dec 7 2026): the store the driver is nearest to is always in
+      // scope, so standing at a store that is not on their profile still searches
+      // that store's patients first instead of coming back empty.
+      if (nearestStoreId) driverStoreIds.add(nearestStoreId);
       if (driverStoreIds.size > 0) {
         availablePatients = availablePatients.filter((p) => p && p.store_id && driverStoreIds.has(p.store_id));
       }
@@ -848,7 +894,7 @@ export default function DeliveryForm({
     }
     results = sortFilteredPatients(results, { currentUser, userHasRole, stores, stagedPatientIds, calculateDistance });
     return results.slice(0, 50).map(patient => ({ ...patient, _isAlreadyStaged: stagedPatientIds.has(patient.id), _alreadyPending: stagedPendingIds.has(patient.id) }));
-  }, [patientSearch, patients, stores, currentUser, formData.patient_id, stagedDeliveries, allDeliveries]);
+  }, [patientSearch, patients, stores, currentUser, formData.patient_id, stagedDeliveries, allDeliveries, nearestStoreId]);
 
   // ── CROSS-STORE PEEK ────────────────────────────────────────────────────────
   // The user's own store ids (dispatcher store list, driver's assigned stores for
@@ -953,6 +999,7 @@ export default function DeliveryForm({
         const ownIds = [...new Set([
           ...(ownStoreIds || []),
           ...(formData.store_id ? [formData.store_id] : []),
+          ...(nearestStoreId ? [nearestStoreId] : []),
           ...((currentUser?.store_ids) || []),
           ...(currentUser?.store_id ? [currentUser.store_id] : []),
         ].filter(Boolean))];
@@ -995,11 +1042,19 @@ export default function DeliveryForm({
   }, [patientSearch, formData.patient_id, formData.store_id, localPatientMatches.length, otherStoreMatches.length, otherStoresUnlocked, otherCompanyStores, stagedDeliveries, ownStoreIds, currentUser?.store_ids, currentUser?.store_id, currentUser?.city_id, stores]);
 
   // Local matches always win; server hits only fill a genuinely empty list.
-  const filteredPatients = localPatientMatches.length > 0
-    ? localPatientMatches
-    : otherStoreMatches.length > 0
-      ? otherStoreMatches
-      : serverPatientHits;
+  const filteredPatients = (() => {
+    const base = localPatientMatches.length > 0
+      ? localPatientMatches
+      : otherStoreMatches.length > 0
+        ? otherStoreMatches
+        : serverPatientHits;
+    // OWNER SPEC (Dec 7 2026): patients from the store the user is nearest to are
+    // listed FIRST; every other row keeps the order it already had behind them.
+    if (!nearestStoreId || !base || base.length < 2) return base;
+    const near = base.filter((p) => p && p.store_id === nearestStoreId);
+    if (near.length === 0 || near.length === base.length) return base;
+    return [...near, ...base.filter((p) => !p || p.store_id !== nearestStoreId)];
+  })();
 
   const hasAnyDaySelected = useMemo(() => {
     return formData.recurring_weekly_mon || formData.recurring_weekly_tue || formData.recurring_weekly_wed || formData.recurring_weekly_thu || formData.recurring_weekly_fri || formData.recurring_weekly_sat || formData.recurring_weekly_sun;
@@ -1521,7 +1576,7 @@ export default function DeliveryForm({
       if (highlightedPatientIndex >= 0 && filteredPatients.length > 0) { const selectedPat = filteredPatients[highlightedPatientIndex]; if (selectedPat) { handlePatientSelect(selectedPat, false); setPatientSearch(''); setHighlightedPatientIndex(-1); } }
       else if (filteredPatients.length === 0 && onCreatePatient && (userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'driver'))) {
         if (addPatientButtonRef.current) { addPatientButtonRef.current.click(); }
-        else { setIsPatientFormOpen(true); onCreatePatient((newPatient) => { setIsPatientFormOpen(false); handlePatientSelect(newPatient); setPatientSearch(''); }); }
+        else { setIsPatientFormOpen(true); onCreatePatient((newPatient) => { setIsPatientFormOpen(false); handlePatientSelect(newPatient); setPatientSearch(''); }, nearestStoreId ? { store_id: nearestStoreId, status: 'active', _isNew: true } : null); }
       } else if (!hasFormData) { if (buttonState === 'done') handleBatchSave(); else if (buttonState === 'updateStaged' && isFormValid) handleUpdateStaged(); else if (buttonState === 'add' && isFormValid) handleAddToStaging(); }
     }
   }, [patientSearch, filteredPatients, highlightedPatientIndex, handlePatientSelect, hasFormData, buttonState, isFormValid, handleBatchSave, handleUpdateStaged, handleAddToStaging, onCreatePatient, currentUser]);
@@ -2440,6 +2495,7 @@ export default function DeliveryForm({
       canOfferOtherStores={canOfferOtherStores} onUnlockOtherStores={() => setOtherStoresUnlocked(true)}
       otherStoreMatches={otherStoreMatches}
       onCreatePatient={onCreatePatient} setIsPatientFormOpen={setIsPatientFormOpen}
+      newPatientDefaultStoreId={nearestStoreId}
       videoRef={videoRef} canvasRef={canvasRef} handleCameraCapture={handleCameraCapture}
       startCamera={startCamera} stopCamera={stopCamera} setShowCameraOverlay={setShowCameraOverlay} setIsScanning={setIsScanning}
       showMatchPopup={showMatchPopup} scanMatches={scanMatches} extractedData={extractedData} handleSelectMatchedPatient={handleSelectMatchedPatient}

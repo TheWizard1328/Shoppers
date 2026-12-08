@@ -34,6 +34,7 @@ export default function DeliveryPatientSearch({
   isScanning,
   formData,
   stores,
+  newPatientDefaultStoreId = null,
   currentUser,
   patientSearchInputRef,
   addPatientButtonRef,
@@ -229,10 +230,12 @@ export default function DeliveryPatientSearch({
               setPatientSearch('');
               setHighlightedPatientIndex(-1);
               setIsPatientFormOpen(true);
+              // OWNER SPEC (Dec 7 2026): the store selector opens on the store the
+              // user is nearest to, so the driver never has to pick it by hand.
               onCreatePatient((newPatient) => {
                 setIsPatientFormOpen(false);
                 onPatientSelect(newPatient, false);
-              }, null);
+              }, newPatientDefaultStoreId ? { store_id: newPatientDefaultStoreId, status: 'active', _isNew: true } : null);
             }}>
             
                   <Plus className="w-4 h-4" /> Add New Patient
