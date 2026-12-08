@@ -42,23 +42,25 @@ export const BarcodeCounts = ({ delivery }) => {
 };
 
 /** One physical barcode with its first eight characters printed beneath it. */
-const BarcodeTile = ({ value, label }) =>
+// OWNER REQUEST (Dec 8 2026): drop the "Receipt" / "RX" words under each code —
+// the number alone sits under its barcode, and the section heading already says
+// which kind of scan it is.
+const BarcodeTile = ({ value }) =>
   <div className="flex flex-col items-center gap-0.5 min-w-0 w-full">
     <div className="rounded border px-1.5 py-1 bg-white w-full flex justify-center" style={{ borderColor: "var(--border-slate-300)" }}>
       <BarcodeThumb value={value} height={34} className="w-full h-[34px]" />
     </div>
     <span className="text-[10px] font-mono leading-none text-label">{shortCode(value)}</span>
-    {label ? <span className="text-[9px] uppercase tracking-wide leading-none text-soft">{label}</span> : null}
   </div>;
 
 /** A titled group of barcodes, two per row. */
-const BarcodeGroup = ({ title, values, label }) => {
+const BarcodeGroup = ({ title, values }) => {
   if (!values.length) return null;
   return (
     <div className="space-y-1.5">
       <div className="text-[10px] font-semibold uppercase tracking-wide text-soft">{title} ({values.length})</div>
       <div className="grid grid-cols-2 gap-2">
-        {values.map((v, i) => <BarcodeTile key={`${title}-${v}-${i}`} value={v} label={label} />)}
+        {values.map((v, i) => <BarcodeTile key={`${title}-${v}-${i}`} value={v} />)}
       </div>
     </div>);
 };
@@ -91,7 +93,7 @@ export default function DeliveryBarcodeDetails({ delivery }) {
         <ScanLine className="w-3.5 h-3.5" />
         Scanned barcodes
       </div>
-      <BarcodeGroup title="Receipts" values={receipts} label="Receipt" />
-      <BarcodeGroup title="RX barcodes" values={rx} label="RX" />
+      <BarcodeGroup title="Receipts" values={receipts} />
+      <BarcodeGroup title="RX barcodes" values={rx} />
     </div>);
 }
