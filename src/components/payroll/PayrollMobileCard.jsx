@@ -387,6 +387,29 @@ export default function PayrollMobileCard({
           </div>
           }
 
+          {/* OWNER REQUEST (Dec 8 2026): "I need to also see the Underpaid &
+              OverPaid on the mobile devices payroll page too." Same rule as the
+              desktop card: only once money is actually in Paid, and only when the
+              gap is a real cent or more, so a blank Paid box never pops a red line. */}
+          {(() => {
+            const paidNow = Number.parseFloat(paidDraft || '0') || 0;
+            if (!paidNow) return null;
+            const variance = Math.round((paidNow - periodNet) * 100) / 100;
+            if (!Number.isFinite(variance) || Math.abs(variance) < 0.005) return null;
+            const over = variance > 0;
+            return (
+              <div
+                data-paid-variance="true"
+                className="grid gap-1 text-label font-semibold"
+                style={{ gridTemplateColumns: '1fr 22px 88px 22px 88px', color: over ? '#b45309' : '#b91c1c' }}>
+                <div className="text-left">{over ? 'Overpaid:' : 'Underpaid:'}</div>
+                <div className="text-right pr-0.5">{over ? '+$' : '-$'}</div>
+                <div className="text-right">{formatPayrollAmount(Math.abs(variance))}</div>
+                <div></div>
+                <div></div>
+              </div>);
+          })()}
+
           {/* Add to Paid dialog (owner Nov 29 2026) */}
           <AddToPaidDialog
             open={showAddPaid}
