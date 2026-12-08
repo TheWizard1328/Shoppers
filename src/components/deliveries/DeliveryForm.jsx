@@ -792,31 +792,54 @@ export default function DeliveryForm({
   const nearestStoreResolvedRef = useRef(false);
   useEffect(() => {
     if (!currentUser || nearestStoreResolvedRef.current) return;
-    if (userHasRole(currentUser, 'dispatcher')) { nearestStoreResolvedRef.current = true; return; }
+    // OWNER CORRECTION (Dec 7 2026): the App Owner's own account carries the
+    // dispatcher role, so skipping every dispatcher skipped HIM — no lookup ran, no
+    // log line appeared, no store was picked and the Add New Patient store stayed
+    // blank. Only a PURE dispatcher (no admin, no driver) is exempt now.
+    if (userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'driver')) {
+      nearestStoreResolvedRef.current = true;
+      return;
+    }
     if (!stores || stores.length === 0) return; // wait for the store list before asking for a fix
     nearestStoreResolvedRef.current = true;
     let cancelled = false;
-    const settle = (lat, lng) => {
+    // OWNER RULE (Dec 7 2026): this is a RADIUS match, not a nearest-store match. A
+    // store only counts when the driver is within STORE_MATCH_RADIUS_M of that store's
+    // own coordinates. Standing nowhere near any store opts NO store in, and the
+    // search then keeps its normal store order instead of leading with a far-away one.
+    const STORE_MATCH_RADIUS_M = 150;
+    const settle = (lat, lng, accuracy) => {
       if (cancelled) return;
       const latN = Number(lat); const lngN = Number(lng);
       if (!Number.isFinite(latN) || !Number.isFinite(lngN)) return;
-      let best = null; let bestKm = Infinity;
+      let best = null; let bestM = Infinity;
       (stores || []).forEach((st) => {
         if (!st || st.latitude == null || st.longitude == null) return;
         const km = calculateDistanceKmSafe(latN, lngN, Number(st.latitude), Number(st.longitude));
-        if (km != null && km < bestKm) { bestKm = km; best = st; }
+        if (km == null) return;
+        const metres = km * 1000;
+        if (metres < bestM) { bestM = metres; best = st; }
       });
       if (!best) return;
+      const label = best.abbreviation || best.name || best.id;
+      if (bestM > STORE_MATCH_RADIUS_M) {
+        setNearestStoreId(null);
+        console.log(`[DeliveryForm] no store within ${STORE_MATCH_RADIUS_M} m (closest ${label} at ${bestM.toFixed(0)} m, fix accuracy ${Math.round(Number(accuracy) || 0)} m) — no store opted in`);
+        return;
+      }
       setNearestStoreId(best.id);
-      console.log(`[DeliveryForm] nearest store: ${best.abbreviation || best.name || best.id} at ${bestKm.toFixed(2)} km`);
+      console.log(`[DeliveryForm] inside ${label} radius: ${bestM.toFixed(0)} m (fix accuracy ${Math.round(Number(accuracy) || 0)} m)`);
     };
+    // OWNER RULE (Dec 7 2026): if the fix is unavailable, no store is opted in either.
+    // Guessing a store is what put far-away patients at the top in the first place.
     const fallback = () => {
       if (cancelled) return;
-      setNearestStoreId((prev) => prev || formData.store_id || currentUser?.store_id || (currentUser?.store_ids || [])[0] || null);
+      setNearestStoreId(null);
+      console.log('[DeliveryForm] no location fix — no store opted in');
     };
     if (typeof navigator === 'undefined' || !navigator.geolocation) { fallback(); return () => { cancelled = true; }; }
     navigator.geolocation.getCurrentPosition(
-      (pos) => settle(pos?.coords?.latitude, pos?.coords?.longitude),
+      (pos) => settle(pos?.coords?.latitude, pos?.coords?.longitude, pos?.coords?.accuracy),
       fallback,
       { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 }
     );
@@ -892,7 +915,7 @@ export default function DeliveryForm({
         console.log(`[DeliveryForm] patient search "${searchLower}" had no store-scoped match - fell back to all patients (${results.length})`);
       }
     }
-    results = sortFilteredPatients(results, { currentUser, userHasRole, stores, stagedPatientIds, calculateDistance });
+    results = sortFilteredPatients(results, { currentUser, userHasRole, stores, stagedPatientIds, calculateDistance, nearestStoreId });
     return results.slice(0, 50).map(patient => ({ ...patient, _isAlreadyStaged: stagedPatientIds.has(patient.id), _alreadyPending: stagedPendingIds.has(patient.id) }));
   }, [patientSearch, patients, stores, currentUser, formData.patient_id, stagedDeliveries, allDeliveries, nearestStoreId]);
 
