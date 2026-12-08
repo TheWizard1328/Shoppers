@@ -232,10 +232,13 @@ async function computeSummary(b44, userId) {
       const grossC = Math.round(Number(d?.cod_refunded_amount || 0) * 100);
       if (grossC > 0) {
         const agg = aggForCredit(locId);
-        const feeC = estimateCardFeeCents(grossC, 'credit');
-        const loanC = Math.round(grossC * loanRate);
-        const folderC = folderCentsFor(grossC, folderRate);
-        const settledC = Math.max(0, grossC - feeC - loanC - folderC);
+        // OWNER SPEC (Dec 7 2026): a refund takes no fee, no loan slice and no
+        // folder slice — the entire refunded amount settles back to the card.
+        // Mirrors useSquareBalancesSummary (Londonderry 43.82 was crediting 34.28).
+        const feeC = 0;
+        const loanC = 0;
+        const folderC = 0;
+        const settledC = grossC;
         agg.gross += grossC; agg.fees += feeC; agg.loan += loanC; agg.folder += folderC;
         agg.credits += settledC; agg.count += 1;
         const refundOcc = String(d?.cod_refunded_at || '');
