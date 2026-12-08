@@ -155,33 +155,28 @@
        boot code also removes the node explicitly as a belt-and-braces. */
     #rx-boot-splash {
       position: fixed; inset: 0; display: flex; flex-direction: column;
-      align-items: center; justify-content: center; gap: 18px;
-      background: #ffffff; color: #0f172a;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      align-items: center; justify-content: center;
+      background: #f8fafc; color: #475569;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       z-index: 999999;
     }
-    html.dark #rx-boot-splash { background: #0b1220; color: #e2e8f0; }
-    #rx-boot-splash .rx-boot-mark { font-size: 20px; font-weight: 600; letter-spacing: .02em; }
-    #rx-boot-splash .rx-boot-bar {
-      width: 108px; height: 3px; border-radius: 999px; overflow: hidden;
-      background: rgba(148, 163, 184, .35);
+    /* Pixel-matched to AppLoadingScreen (OWNER REPORT Dec 8 2026: "that black loading
+       screen right in the middle of the two white loading screens is just interrupting
+       the actual path"): same slate-50 page, same 48px emerald spinner, same caption,
+       so the hand-off from this HTML splash to the React loader is invisible. */
+    html.dark #rx-boot-splash { background: #1e293b; color: #94a3b8; }
+    #rx-boot-splash .rx-boot-spin {
+      width: 48px; height: 48px; margin-bottom: 16px; box-sizing: border-box;
+      border: 4px solid #10b981; border-top-color: transparent; border-radius: 50%;
+      animation: rx-boot-rot 1s linear infinite;
     }
-    html.dark #rx-boot-splash .rx-boot-bar { background: rgba(148, 163, 184, .25); }
-    #rx-boot-splash .rx-boot-bar span {
-      display: block; width: 40%; height: 100%; border-radius: 999px;
-      background: #059669; animation: rx-boot-slide 1.1s ease-in-out infinite;
-    }
-    @keyframes rx-boot-slide {
-      0% { transform: translateX(-100%); }
-      100% { transform: translateX(280%); }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      #rx-boot-splash .rx-boot-bar span { animation: none; width: 100%; }
-    }
+    #rx-boot-splash .rx-boot-mark { font-size: 18px; line-height: 28px; font-weight: 500; }
+    @keyframes rx-boot-rot { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { #rx-boot-splash .rx-boot-spin { animation: none; } }
   </style>
 </head>
   <body>
-    <div id="root"><div id="rx-boot-splash" aria-hidden="true"><div class="rx-boot-mark">RxDeliver</div><div class="rx-boot-bar"><span></span></div></div></div>
+    <div id="root"><div id="rx-boot-splash" aria-hidden="true"><div class="rx-boot-spin"></div><div class="rx-boot-mark">Loading RxDeliver....</div></div></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

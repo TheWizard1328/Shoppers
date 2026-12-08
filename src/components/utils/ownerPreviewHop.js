@@ -47,32 +47,39 @@ let inFlight = false;
  *      as short as it can be.
  */
 function showPreviewHandoff() {
+  // OWNER REPORT (Dec 8 2026, video): "that black loading screen right in the middle of
+  // the two white loading screens ... is just interrupting the actual path of what's
+  // happening." The first version of this painted its own full-screen DARK panel, so a
+  // boot read as white -> black -> white. The handoff must not be a screen of its own:
+  // it re-labels the loading screen that is ALREADY on display (same white page, same
+  // spinner, same layout) and flips its badge to Preview, so the owner sees one
+  // continuous loader whose badge changes from Live to Preview as the swap starts.
   try {
+    // 1. The inline HTML splash from index.html, if it is still up.
     const splash = document.getElementById('rx-boot-splash');
     if (splash) {
       const mark = splash.querySelector('.rx-boot-mark');
-      if (mark) mark.textContent = 'Switching to preview';
-      const bar = splash.querySelector('.rx-boot-bar');
-      if (bar) bar.style.background = 'rgba(5, 150, 105, .35)';
-      return;
+      if (mark) mark.textContent = 'Loading RxDeliver....';
     }
-    if (document.getElementById('rx-preview-handoff')) return;
-    const el = document.createElement('div');
-    el.id = 'rx-preview-handoff';
-    el.style.cssText = [
-      'position:fixed', 'inset:0', 'z-index:2147483647',
-      'display:flex', 'flex-direction:column', 'align-items:center', 'justify-content:center',
-      'gap:14px', 'background:#0b1220', 'color:#e2e8f0', 'text-align:center', 'padding:24px',
-      'font:600 16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif'
-    ].join(';');
-    el.innerHTML =
-      '<div style="width:26px;height:26px;border-radius:50%;border:3px solid rgba(148,163,184,.35);border-top-color:#059669;animation:rx-handoff-spin 800ms linear infinite"></div>' +
-      '<div>Switching to preview</div>' +
-      '<div style="font-weight:400;opacity:.7;font-size:13px">Loading the preview build, a few seconds.</div>' +
-      '<style>@keyframes rx-handoff-spin{to{transform:rotate(360deg)}}</style>';
-    document.body.appendChild(el);
-    void el.offsetHeight;
-  } catch (_) { /* a missing overlay must never block the hop */ }
+    // 2. The React loading screen: flip its Live badge to Preview in place. It is
+    //    matched by its exact structure (uppercase pill beside "Loading RxDeliver").
+    const pills = document.querySelectorAll('p.uppercase');
+    pills.forEach((el) => {
+      const txt = (el.textContent || '').trim().toLowerCase();
+      if (txt !== 'live') return;
+      el.className = el.className
+        .replace(/bg-emerald-100/g, 'bg-amber-100')
+        .replace(/text-emerald-700/g, 'text-amber-700')
+        .replace(/dark:bg-emerald-900\/40/g, 'dark:bg-amber-900/40')
+        .replace(/dark:text-emerald-300/g, 'dark:text-amber-300');
+      const dot = el.querySelector('span');
+      if (dot) dot.className = dot.className.replace('bg-emerald-500', 'bg-amber-500');
+      // keep the dot span, swap only the text node after it
+      Array.from(el.childNodes).forEach((n) => {
+        if (n.nodeType === 3 && /live/i.test(n.textContent)) n.textContent = 'Preview';
+      });
+    });
+  } catch (_) { /* a missing relabel must never block the hop */ }
 }
 
 /**
@@ -81,15 +88,19 @@ function showPreviewHandoff() {
  * an opaque response, which is fine, we only want the connection and document warmed.
  */
 async function warmPreviewDocument(url) {
+  // Returns true only when the preview host actually answered within the limit.
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6000);
+    const timer = setTimeout(() => controller.abort(), 4000);
     try {
       await fetch(url, { credentials: 'include', mode: 'no-cors', signal: controller.signal });
+      return true;
     } finally {
       clearTimeout(timer);
     }
-  } catch (_) { /* best effort: a cold navigation still works, it is just slower */ }
+  } catch (_) {
+    return false;
+  }
 }
 
 /** Give the browser one painted frame so the handoff text is on screen before we leave. */
@@ -151,7 +162,19 @@ export async function hopOwnerToPreviewIfNeeded(user) {
     // the handoff must be painted before the navigation kills this page's JS.
     showPreviewHandoff();
     await nextPaint();
-    await warmPreviewDocument(hopUrl);
+    // Probe the preview BEFORE leaving. location.replace() kills this page's JS the
+    // instant it runs, so if the preview host is slow or down the owner is left on a
+    // frozen frame that nothing can recover (the pull-to-restart handlers die with
+    // the page). warmPreviewDocument now reports whether the host answered in time;
+    // if it did not, stay alive on live and let the next launch retry instead of
+    // navigating into a hang.
+    const reachable = await warmPreviewDocument(hopUrl);
+    if (!reachable) {
+      console.warn('[OwnerHop] preview host did not answer in time - staying on live, retry next launch');
+      inFlight = false;
+      try { sessionStorage.removeItem(REDIRECT_FLAG); } catch (_) { /* ignore */ }
+      return false;
+    }
     window.location.replace(hopUrl);
     return true;
   } catch (err) {

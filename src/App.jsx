@@ -79,9 +79,15 @@ const LayoutWrapper = ({ children, currentPageName }) => Layout ?
   : <>{children}</>;
 
 // Loading fallback for lazy-loaded pages
+// Same look as AppLoadingScreen on purpose (owner report Dec 8 2026): boot used to
+// flash three different loaders in a row (HTML splash, small grey spinner, big green
+// one), which read as the app restarting itself. One continuous loader instead.
 const PageLoader = () => (
-  <div className="fixed inset-0 flex items-center justify-center">
-    <div className="w-8 h-8 border-4 border-slate-200 border-t-slate-800 rounded-full animate-spin"></div>
+  <div className="fixed inset-0 flex items-center justify-center bg-slate-50 dark:bg-slate-800">
+    <div className="text-center px-6">
+      <div className="animate-spin w-12 h-12 border-4 border-emerald-500 border-t-transparent rounded-full mx-auto mb-4"></div>
+      <p className="text-slate-600 dark:text-slate-400 text-lg font-medium">Loading RxDeliver....</p>
+    </div>
   </div>
 );
 
