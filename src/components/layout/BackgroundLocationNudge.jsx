@@ -53,7 +53,9 @@ export default function BackgroundLocationNudge({ isOnDuty }) {
 
         // Show nudge ONLY if background location is NOT granted
         // (prompt = user hasn't decided, denied = explicitly denied, unknown = can't tell)
-        if (bgLoc !== 'granted') {
+        // Only a real prompt or denial warrants this nudge. 'unknown' means the
+        // native check could not answer (build 413 regression) and must stay quiet.
+        if (bgLoc === 'prompt' || bgLoc === 'denied') {
           setShouldShow(true);
         } else {
           setShouldShow(false);

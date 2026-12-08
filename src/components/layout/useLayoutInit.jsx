@@ -114,7 +114,22 @@ export function useLayoutInit({
         // owner, not native, already on preview, mint failed) boot continues as before.
         try {
           const hopping = await hopOwnerToPreviewIfNeeded(fetchedUser);
-          if (hopping) return;
+          if (hopping) {
+            // OWNER FIX (Dec 8 2026, "it took five tries of closing and reopening"):
+            // returning here leaves isLoadingLayout true forever, so when the
+            // navigation to preview does not actually happen the owner stares at
+            // the loading screen with nothing retrying. The page is replaced on a
+            // successful hop, which kills this timer; if we are still here after
+            // the grace period, boot live instead of stranding him.
+            setTimeout(() => {
+              try {
+                if (window.location.hostname === 'preview--rx-deliver-2408a9d6.base44.app') return;
+                setIsLoadingLayout(false);
+                setDataLoaded(true);
+              } catch (_) { /* ignore */ }
+            }, 5000);
+            return;
+          }
         } catch (_) { /* never block boot on the hop */ }
         // OWNER FIX (Oct 8 2026): Android WebView localStorage eviction wiped the
         // device identifier → drivers were re-prompted to select a device from

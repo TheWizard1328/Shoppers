@@ -118,17 +118,15 @@ export const getNativeLocationAuthorization = async () => {
     }
   }
 
-  // Fallback: Web Permissions API (only used if the native plugin check is unavailable)
-  try {
-    const result = await navigator.permissions.query({ name: 'geolocation' });
-    const status = result.state; // 'granted' | 'denied' | 'prompt'
-    const granted = status === 'granted';
-    return { granted, backgroundGranted: null, status, permissions: result };
-  } catch (e) {
-    console.warn('[capacitorRuntime] navigator.permissions.query failed:', e?.message);
-    // Fallback — assume granted if we can't check (start() will error if not)
-    return { granted: true, backgroundGranted: null, status: 'unknown' };
-  }
+  // OWNER FIX (Dec 8 2026): do NOT fall back to navigator.permissions here.
+  // APK build 413 ships the CapGo plugin but the bridge answers "plugin is not
+  // implemented on android", so this branch used to run, and the WebView's
+  // per-origin permission reads 'prompt' on a host it was never granted for
+  // (the live address). That raised the location dialog and the always-on GPS
+  // nudge on phones that already allow location, with an Allow button that
+  // could do nothing. Report that the native side could not answer and let the
+  // caller use the last state it actually observed.
+  return { granted: false, backgroundGranted: null, status: 'unknown', nativeUnavailable: true };
 };
 
 // Opens the app's Android Settings page so the user can manually

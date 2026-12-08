@@ -49,7 +49,9 @@ export default function LocationPermissionModal() {
     // Defer the popup unless this session has not shown it yet.
     let dismissed = false;
     try { dismissed = sessionStorage.getItem(SESSION_DISMISS_KEY) === '1'; } catch { /* ignore */ }
-    if (!dismissed) setOpen(true);
+    // Only a real prompt or denial may open this dialog. 'unknown' means the
+    // native permission could not be read, which must never look like a prompt.
+    if (!dismissed && (res.state === 'prompt' || res.state === 'denied')) setOpen(true);
     return res;
   }, []);
 

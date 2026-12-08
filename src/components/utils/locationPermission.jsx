@@ -83,10 +83,20 @@ export const getLocationPermission = async (opts = {}) => {
   if (isCapacitorNativeApp()) {
     try {
       const auth = await getNativeLocationAuthorization();
-      const state = auth?.granted ? 'granted' : (auth?.status === 'denied' ? 'denied' : 'prompt');
+      let state = auth?.granted ? 'granted' : (auth?.status === 'denied' ? 'denied' : 'prompt');
+      let backgroundGranted = auth?.backgroundGranted ?? null;
+      if (auth?.nativeUnavailable) {
+        // The native plugin could not answer (build 413 regression). Never
+        // invent 'prompt' from the WebView's per-origin answer: reuse the last
+        // state we actually observed, and treat a cold cache as 'unknown' so
+        // neither the location dialog nor the always-on nudge can fire.
+        const last = cached?.state;
+        state = last === 'granted' ? 'granted' : (last === 'denied' ? 'denied' : 'unknown');
+        backgroundGranted = cached?.backgroundGranted ?? null;
+      }
       const result = {
         state,
-        backgroundGranted: auth?.backgroundGranted ?? null,
+        backgroundGranted,
         platform: getCapacitorPlatform(),
         source: 'native',
       };

@@ -1364,9 +1364,12 @@ class LocationTracker {
         console.warn('📍 [LocationTracker] startTracking refused — location permission is denied on this device.');
         return;
       }
-      if (!isLocationGranted(perm.state)) {
+      // 'unknown' means the native plugin could not report the permission (build
+      // 413). Refusing here killed tracking on phones that already allow
+      // location, so only a real prompt or denial blocks the start.
+      if (!isLocationGranted(perm.state) && perm.state !== 'unknown') {
         const asked = await requestLocationPermission();
-        if (!isLocationGranted(asked.state)) {
+        if (!isLocationGranted(asked.state) && asked.state !== 'unknown') {
           console.warn(`📍 [LocationTracker] startTracking refused — location permission ${asked.state}.`);
           return;
         }
