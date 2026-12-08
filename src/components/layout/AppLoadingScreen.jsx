@@ -1,7 +1,7 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
 import { WEB_VERSION, BAKED_APK_DIGIT, formatVersionDigits } from '@/version';
-import { isOwnerEmail } from '@/components/utils/ownerPreviewHop';
+
 
 // OWNER REQUEST (Nov 28 2026): the loading screen shows the build it is running,
 // right under "Loading RxDeliver....", so a stale bundle is visible before the app
@@ -9,6 +9,10 @@ import { isOwnerEmail } from '@/components/utils/ownerPreviewHop';
 const LOADING_BUILD_LABEL = formatVersionDigits(BAKED_APK_DIGIT, WEB_VERSION);
 
 const PREVIEW_HOST = 'preview--rx-deliver-2408a9d6.base44.app';
+// Kept local on purpose: importing ownerPreviewHop here would pull the Base44 SDK
+// into the boot-critical loading screen, and a module cycle there can leave the
+// spinner up forever. This screen must stay dependency-free.
+const OWNER_EMAILS = new Set(['tauberr1328@gmail.com', 'the.wizard@live.ca']);
 
 // OWNER REQUEST (Dec 8 2026): the loading screen must say which path is loading,
 // Live or Preview, so the live-first boot is visible while it happens (the shell
@@ -36,7 +40,7 @@ function resolveEnvBadge() {
     const isPreview = host === PREVIEW_HOST;
     // Drivers never need this label; the owner always does, and anyone who is on
     // the preview host by mistake (the old saved-preference trap) should see it.
-    if (!isPreview && !isOwnerEmail({ email: readCachedEmail() })) return null;
+    if (!isPreview && !OWNER_EMAILS.has(readCachedEmail())) return null;
     return { isPreview, label: isPreview ? 'Preview' : 'Live' };
   } catch { return null; }
 }
