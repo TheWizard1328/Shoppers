@@ -1166,69 +1166,31 @@ public class MainActivity extends BridgeActivity {
         // preview_session cookie lands here, which is what this boot reads.
         String PREVIEW_URL = "https://preview--rx-deliver-2408a9d6.base44.app/";
         String LIVE_URL = "https://rxdeliver.wizardworxx.com";
-        String serverUrl;
-        if ("preview".equals(env)) {
-            // OWNER RULE (Nov 30 2026, latest): in the APK the owner must NEVER
-            // see the live path — not on a cold start, not after a failed launch.
-            // The old logic booted LIVE whenever the preview_session cookie was
-            // missing or the host did not answer, which is exactly why a restart
-            // came back on live. Now the owner always boots the preview host, and
-            // when the cookie is missing or the host is not answering yet, a
-            // ticket is minted NATIVELY (same owner-only previewEmbedUrl function
-            // the WebView uses) and loaded directly, so the preview app comes up
-            // without a live detour. LIVE_URL is never used in this branch.
-            // OWNER DIAGNOSIS (Dec 6 2026): "the issue is if the app is unused for
-            // more than 12 hours it can't mint a new ticket". The preview_session
-            // cookie lasts exactly 12h (verified: iat 1796586385, exp 1796629585),
-            // and this boot used to TRUST that cookie: it probed the host first and
-            // only minted when the probe said the host was not up. A cookie that
-            // has just crossed the 12h line still looks present to CookieManager on
-            // some devices, the probe then spent 20s finding out, and the boot fell
-            // through to the bare host — the 401 page. Opening the app inside the
-            // 12h window always worked because the cookie was still good.
-            //
-            // So: never trust the cookie. Mint a fresh app-scoped ticket on EVERY
-            // cold start (one owner-only function call, ~200ms, no probe, no blank
-            // screen) and load it straight away. The mint answers even without a
-            // bearer token (verified Dec 3 and again Dec 6 from the sandbox: POST
-            // with no Authorization returns a valid ticket), so an expired app
-            // session cannot block it either. Only if the mint fails — offline, or
-            // the function is down — fall back to the stored cookie and then to the
-            // host itself; the auth watch below keeps reminting as the safety net.
-            String previewCookies = null;
-            try {
-                previewCookies = android.webkit.CookieManager.getInstance().getCookie(PREVIEW_URL);
-            } catch (Throwable ignored) {}
-            double sessionAgeH = previewSessionAgeHours(previewCookies);
-            boolean haveSession = sessionAgeH >= 0;
-            // OWNER RULE (Dec 6 2026): a session older than the set age is STALE.
-            // Drop it before anything else, so the WebView can never present a dead
-            // cookie to the proxy (that is what answers with the 401 page instantly).
-            boolean sessionStale = haveSession && sessionAgeH > 10.0;
-            if (sessionStale) {
-                clearPreviewSessionCookie();
-                haveSession = false;
-                android.util.Log.i("RxDeliver", "Dropped stale preview_session (age " + sessionAgeH + "h)");
-            }
-            String freshHop = mintPreviewHopOffThread(prefs);
-            boolean mintOk = freshHop != null;
-            if (mintOk) {
-                serverUrl = freshHop;
-                android.util.Log.i("RxDeliver", "Booting PREVIEW with a freshly minted ticket");
-            } else if (haveSession) {
-                serverUrl = PREVIEW_URL;
-                android.util.Log.i("RxDeliver", "Mint unavailable — booting PREVIEW host on the stored session");
-            } else {
-                serverUrl = PREVIEW_URL;
-                android.util.Log.i("RxDeliver", "Mint unavailable and no usable session — booting PREVIEW host anyway (never live)");
-            }
-            String bootDetail = (sessionStale ? "stale-cookie-dropped;" : "") + (haveSession ? "session-kept;" : "no-session;") + (mintOk ? "mint-ok" : "mint-failed");
-            savePreviewDiag(prefs, "boot", mintOk, sessionAgeH, bootDetail);
-            postBootDiag("boot", mintOk, sessionAgeH, bootDetail + ";host=" + serverUrl);
-            try { prefs.edit().putString("rxdeliver_preview_blocked", "false").apply(); } catch (Throwable ignored) {}
-        } else {
-            serverUrl = LIVE_URL;
-        }
+        // ── LIVE-FIRST BOOT (owner rule, Dec 8 2026) ─────────────────────────
+        // OWNER DECISION (Robert, Dec 8 2026): "the APK must load the live path
+        // first and foremost; once the user has fully signed in that's when we
+        // detect whether it's me the app owner, at which point the authentication
+        // changes and the app restarts on my preview URL."
+        //
+        // The native shell NEVER picks preview any more. It always opens the
+        // published address, which needs no ticket, so no device can be stranded
+        // on Base44's 55-byte "Unauthorized: Invalid or missing preview
+        // authentication" page. That page is served by the proxy and runs no app
+        // JavaScript, so nothing in the bundle could ever recover from it; it is
+        // exactly what a non-owner APK holding a saved preview setting kept
+        // hitting after a publish.
+        //
+        // The owner's preview is now a deliberate second hop: once the signed-in
+        // user is known to be the App Owner, ownerPreviewHop.js mints an
+        // app-scoped ticket through the owner-only previewEmbedUrl function and
+        // replaces the location with the preview host. A failed mint leaves the
+        // owner on live and retries next launch instead of showing a blank 401.
+        // The stored rxdeliver_env preference is no longer a boot input; it is
+        // kept only so diagnostics and the PWA can still read the intent.
+        String serverUrl = LIVE_URL;
+        android.util.Log.i("RxDeliver", "Booting LIVE (live-first boot); stored env=" + env);
+        savePreviewDiag(prefs, "boot", true, -1, "live-first;stored-env=" + env);
+        postBootDiag("boot", true, -1, "live-first;stored-env=" + env + ";host=" + serverUrl);
 
         // ── PREVIEW AUTH SELF-HEAL ───────────────────────────────────
         // OWNER REPORT (Dec 3 2026): "my tablets APK is again giving that invalid

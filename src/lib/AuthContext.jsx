@@ -455,6 +455,16 @@ export const AuthProvider = ({ children }) => {
         // different account, e.g. AppOwner vs a driver) can redirect to
         // the correct domain again instead of being skipped as a "loop".
         sessionStorage.removeItem('rxdeliver_env_redirect_done');
+        // OWNER RULE (Dec 8 2026, live-first boot): a signed-out APK must not stay
+        // on the preview host. Otherwise the next person to sign in there (a
+        // driver on the owner's phone) inherits an address that needs an owner
+        // ticket and gets Base44's "Unauthorized: Invalid or missing preview
+        // authentication" page. Hand the shell back to the published address.
+        try {
+          if (window.location.hostname === 'preview--rx-deliver-2408a9d6.base44.app') {
+            window.location.replace('https://rxdeliver.wizardworxx.com/');
+          }
+        } catch (_) { /* ignore */ }
       } catch (e) {
         console.warn('[Auth] Failed to clear token from localStorage:', e);
       }
