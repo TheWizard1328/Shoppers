@@ -663,9 +663,15 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
       <>
         <div className="fixed inset-0 z-40" onClick={() => !cashPickBusy && setCashPick(null)} />
         <div
-          className={`fixed z-50 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-2 space-y-1 ${cashPick.cashRows && cashPick.cashRows.length ? 'w-60' : 'w-48'}`}
+          // OWNER REQUEST (Dec 7 2026): "i need the buttons on this Failed Set
+          // Tender panel to be the same sizes as the Set Tender panel for
+          // completed deliveries." The failed panel sized itself to w-48 when it
+          // had no cash rows to combine, so its Debit / Credit / Refunded cells
+          // came out narrower than the completed panel's. One width for the popup
+          // now, so every tender button is the same size whatever the state.
+          className="fixed z-50 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-2 space-y-1 w-60"
           style={{
-            left: Math.max(8, Math.min(cashPick.x, window.innerWidth - (cashPick.cashRows && cashPick.cashRows.length ? 250 : 200))),
+            left: Math.max(8, Math.min(cashPick.x, window.innerWidth - 250)),
             top: cashPick.anchorBottom ? undefined : cashPick.y,
             bottom: cashPick.anchorBottom ? Math.max(8, window.innerHeight - cashPick.y + 6) : undefined
           }}>
