@@ -46,6 +46,29 @@ export const compressImage = (file, maxWidth = 1600, quality = 0.85) => new Prom
  *
  * @param {object} options - { file, mode, appUser, activePickupStoreIds, nearestStoreId }
  */
+// OWNER REPORT (Dec 7 2026): a slow vision model surfaced to the driver as
+// "Request failed with status code 400", which reads like a bad photo. The server now
+// retries internally and answers 503 when the model never came back, so retry that
+// once here and always prefer the server's own wording for the toast.
+const invokeScanFunction = async (payload) => {
+  const call = () => base44.functions.invoke('scanPrescriptionLabel', payload);
+  try {
+    return await call();
+  } catch (e) {
+    const status = e?.response?.status;
+    const serverMessage = e?.response?.data?.error;
+    if (status === 503 || e?.response?.data?.retryable) {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      try {
+        return await call();
+      } catch (retryError) {
+        throw new Error(retryError?.response?.data?.error || retryError?.message || 'Scan failed');
+      }
+    }
+    throw new Error(serverMessage || e?.message || 'Scan failed');
+  }
+};
+
 export const scanPrescriptionLabel = async ({ file, mode = 'fileUrl', appUser, activePickupStoreIds, nearestStoreId }) => {
   const compressedFile = await compressImage(file);
 
@@ -59,11 +82,11 @@ export const scanPrescriptionLabel = async ({ file, mode = 'fileUrl', appUser, a
       reader.readAsDataURL(compressedFile);
     });
 
-    const response = await base44.functions.invoke('scanPrescriptionLabel', { base64Image });
+    const response = await invokeScanFunction({ base64Image });
     extractedData = response?.data?.extractedData || response?.extractedData;
   } else {
     const uploadResult = await base44.integrations.Core.UploadFile({ file: compressedFile });
-    const response = await base44.functions.invoke('scanPrescriptionLabel', { fileUrl: uploadResult.file_url });
+    const response = await invokeScanFunction({ fileUrl: uploadResult.file_url });
     extractedData = response?.data?.extractedData || response?.extractedData;
   }
 

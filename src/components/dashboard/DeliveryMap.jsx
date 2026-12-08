@@ -2526,6 +2526,8 @@ function DeliveryMap({
   // override used by the double-tap (onImmersiveMapTap -> forceShowUI).
   const onMarkerClickWithImmersive = useCallback((m, t) => {
     window.dispatchEvent(new CustomEvent('rxMarkerTapped'));
+    // OWNER (Dec 7 2026): tapping a map marker collapses any expanded stop card.
+    try { window.dispatchEvent(new CustomEvent('collapseAllStopCards', {})); } catch (_) {}
     onMarkerClick?.(m, t);
   }, [onMarkerClick]);
 
@@ -2536,6 +2538,8 @@ function DeliveryMap({
   // dispatchers, so on a fanned cluster the panel never opened at all.
   const handleMarkerClickForFanning = useCallback((marker, markerType, opts = {}) => {
     window.dispatchEvent(new CustomEvent('rxMarkerTapped'));
+    // Same rule for a fanned-out cluster petal: the expanded card collapses.
+    try { window.dispatchEvent(new CustomEvent('collapseAllStopCards', {})); } catch (_) {}
     const locationKey = getLocationKey(marker.latitude, marker.longitude, currentZoom);
     const now = Date.now();
     const SECOND_INTERACTION_MS = isMobile ? 600 : 2000;

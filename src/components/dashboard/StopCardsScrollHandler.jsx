@@ -57,6 +57,11 @@ export const createStopCardsScrollHandler = ({
     }
 
     container._scrollTimeout = setTimeout(() => {
+      // OWNER (Dec 7 2026): swiping the card carousel collapses any expanded stop
+      // card, so the carousel always comes to rest on compact cards. This only runs
+      // for a real user swipe (the guards above reject programmatic scrolls), and it
+      // goes through the authoritative collapse event that Dashboard listens to.
+      try { window.dispatchEvent(new CustomEvent('collapseAllStopCards', {})); } catch (_) {}
       const containerRect = container.getBoundingClientRect();
       const containerCenter = containerRect.left + containerRect.width / 2;
 

@@ -41,26 +41,42 @@ Deno.serve(async (req) => {
     console.log('[scanPrescriptionLabel] Running vision LLM extraction...');
     let extractionResult = null;
 
-    try {
-      const textResponse = await base44.integrations.Core.InvokeLLM({
-        prompt: `Extract from this prescription label. Return ONLY JSON, nothing else:
+    // OWNER REPORT (Dec 7 2026, 4:57 PM): three scans in 14 seconds each died as
+    // "Request failed with status code 400" while the vision model was only SLOW —
+    // the function log shows every call timing out about 13 s in and a fourth attempt
+    // returning the patient in 1.5 s. A slow model is not an unreadable label, so the
+    // call is retried here instead of making the driver tap scan again, and a model
+    // that never answers now returns 503 (retryable) instead of 400.
+    let llmError = null;
+    for (let attempt = 1; attempt <= 2 && !extractionResult; attempt++) {
+      try {
+        const textResponse = await base44.integrations.Core.InvokeLLM({
+          prompt: `Extract from this prescription label. Return ONLY JSON, nothing else:
 {"patient_name":"","street_address":"","city":"","state":"","zip_code":"","phone_number":""}`,
-        file_urls: [uploadedFileUrl]
-      });
+          file_urls: [uploadedFileUrl]
+        });
 
-      if (typeof textResponse === 'string' && textResponse.trim()) {
-        const cleaned = textResponse.trim().replace(/```json\s*/gi, '').replace(/```\s*/g, '');
-        const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
-        if (jsonMatch) extractionResult = JSON.parse(jsonMatch[0]);
-      } else if (textResponse && typeof textResponse === 'object') {
-        extractionResult = textResponse;
+        if (typeof textResponse === 'string' && textResponse.trim()) {
+          const cleaned = textResponse.trim().replace(/```json\s*/gi, '').replace(/```\s*/g, '');
+          const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+          if (jsonMatch) extractionResult = JSON.parse(jsonMatch[0]);
+        } else if (textResponse && typeof textResponse === 'object') {
+          extractionResult = textResponse;
+        }
+        if (extractionResult && !extractionResult.patient_name) extractionResult = null;
+      } catch (e) {
+        llmError = e;
+        console.warn(`[scanPrescriptionLabel] LLM attempt ${attempt} failed:`, e?.message);
       }
-    } catch (llmError) {
-      console.error('[scanPrescriptionLabel] LLM failed:', llmError.message);
+      if (!extractionResult && attempt < 2) await new Promise((r) => setTimeout(r, 400));
+    }
+
+    if (llmError && !extractionResult) {
       return Response.json({
-        error: 'Failed to extract data from image. Please ensure the label is clear and readable.',
-        details: llmError.message
-      }, { status: 400 });
+        error: 'The label reader timed out. Tap scan again.',
+        details: llmError.message,
+        retryable: true
+      }, { status: 503 });
     }
 
     if (!extractionResult || !extractionResult.patient_name) {
