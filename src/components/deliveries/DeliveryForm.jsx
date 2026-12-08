@@ -847,22 +847,26 @@ export default function DeliveryForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser, stores]);
 
-  // OWNER SPEC (Dec 7 2026): when a DRIVER's current next stop is a store pickup, the
-  // driver is standing at that store, so the pickup's store outranks the GPS radius
-  // match: the patient search leads with that store's patients and the Add New Patient
-  // form opens on it. Only the current user's own next stop counts, so an admin adding
-  // a stop for someone else is never silently moved to that driver's pickup store.
+  // OWNER SPEC (Dec 7 2026, corrected 8:40 PM): the wording is the SELECTED DRIVER's
+  // next stop, not the logged-in user's. The stop being added belongs to that driver's
+  // route, so if THEIR next stop is a store pickup, that pickup's store outranks the
+  // GPS radius match: the search leads with that store's patients and the Add New
+  // Patient form opens on it. For a driver the selected driver is themselves.
   // Pickup identity mirrors clientRouteEngine's isPickupRecord: no patient_id and not
   // an inter-store leg.
+  const targetDriverId = formData?.driver_id
+    || initialDriverId
+    || (userHasRole(currentUser, 'driver') ? currentUser?.id : null)
+    || null;
   const nextPickupStoreId = useMemo(() => {
-    if (!currentUser || !Array.isArray(allDeliveries)) return null;
+    if (!targetDriverId || !Array.isArray(allDeliveries)) return null;
     const next = allDeliveries.find((d) => d && d.isNextDelivery
-      && d.driver_id === currentUser.id
+      && d.driver_id === targetDriverId
       && !['completed', 'failed', 'cancelled'].includes(String(d.status || '')));
     if (!next || !next.store_id) return null;
     const isPickup = !String(next.patient_id || '').trim() && !isInterStoreRecord(next);
     return isPickup ? next.store_id : null;
-  }, [allDeliveries, currentUser]);
+  }, [allDeliveries, targetDriverId]);
 
   // The one store every search and the new-patient form use: the pickup store when the
   // driver's next stop is a pickup, otherwise the store matched by the 150 m radius.
@@ -870,8 +874,8 @@ export default function DeliveryForm({
 
   useEffect(() => {
     if (!defaultStoreId) return;
-    console.log(`[DeliveryForm] default store: ${defaultStoreId} (${nextPickupStoreId ? 'current next stop is a pickup' : 'within 150 m of the store'})`);
-  }, [defaultStoreId, nextPickupStoreId]);
+    console.log(`[DeliveryForm] default store: ${defaultStoreId} (${nextPickupStoreId ? `selected driver ${targetDriverId} next stop is a pickup` : 'within 150 m of the store'})`);
+  }, [defaultStoreId, nextPickupStoreId, targetDriverId]);
 
   const localPatientMatches = useMemo(() => {
     if (!patientSearch || !patients || formData.patient_id) return [];
