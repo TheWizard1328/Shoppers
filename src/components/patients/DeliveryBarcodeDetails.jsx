@@ -1,5 +1,5 @@
-import React from "react";
-import { ScanLine } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { ScanLine, X } from "lucide-react";
 import BarcodeThumb from "@/components/deliveries/BarcodeThumb";
 
 /**
@@ -45,22 +45,26 @@ export const BarcodeCounts = ({ delivery }) => {
 // OWNER REQUEST (Dec 8 2026): drop the "Receipt" / "RX" words under each code —
 // the number alone sits under its barcode, and the section heading already says
 // which kind of scan it is.
-const BarcodeTile = ({ value }) =>
-  <div className="flex flex-col items-center gap-0.5 min-w-0 w-full">
+const BarcodeTile = ({ value, onOpen }) =>
+  <button
+    type="button"
+    onClick={(e) => { e.stopPropagation(); onOpen?.(value); }}
+    title="Tap to enlarge this barcode"
+    className="flex flex-col items-center gap-0.5 min-w-0 w-full cursor-zoom-in">
     <div className="rounded border px-1.5 py-1 bg-white w-full flex justify-center" style={{ borderColor: "var(--border-slate-300)" }}>
       <BarcodeThumb value={value} height={34} className="w-full h-[34px]" />
     </div>
     <span className="text-[10px] font-mono leading-none text-label">{shortCode(value)}</span>
-  </div>;
+  </button>;
 
 /** A titled group of barcodes, two per row. */
-const BarcodeGroup = ({ title, values }) => {
+const BarcodeGroup = ({ title, values, onOpen }) => {
   if (!values.length) return null;
   return (
     <div className="space-y-1.5">
       <div className="text-[10px] font-semibold uppercase tracking-wide text-soft">{title} ({values.length})</div>
       <div className="grid grid-cols-2 gap-2">
-        {values.map((v, i) => <BarcodeTile key={`${title}-${v}-${i}`} value={v} />)}
+        {values.map((v, i) => <BarcodeTile key={`${title}-${v}-${i}`} value={v} onOpen={onOpen} />)}
       </div>
     </div>);
 };
@@ -77,6 +81,16 @@ const BarcodeGroup = ({ title, values }) => {
  */
 export default function DeliveryBarcodeDetails({ delivery }) {
   const { receipts, rx } = barcodeSets(delivery);
+  // OWNER REQUEST (Dec 8 2026): "each barcode is clickable to enlarge it into the
+  // center of the screen. On a mobile phone have it the screen width, on wider
+  // screen devices make sure it's got a maximum width so it doesn't be too big."
+  const [enlarged, setEnlarged] = useState(null);
+  useEffect(() => {
+    if (!enlarged) return;
+    const onKey = (e) => { if (e.key === "Escape") setEnlarged(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [enlarged]);
   if (!receipts.length && !rx.length) {
     return (
       <div className="w-full mt-2 pt-2 border-t" style={{ borderColor: "var(--border-slate-300)" }}>
@@ -93,7 +107,29 @@ export default function DeliveryBarcodeDetails({ delivery }) {
         <ScanLine className="w-3.5 h-3.5" />
         Scanned barcodes
       </div>
-      <BarcodeGroup title="Receipts" values={receipts} />
-      <BarcodeGroup title="RX barcodes" values={rx} />
+      <BarcodeGroup title="Receipts" values={receipts} onOpen={setEnlarged} />
+      <BarcodeGroup title="RX barcodes" values={rx} onOpen={setEnlarged} />
+      {enlarged ?
+        <div
+          className="fixed inset-0 z-[10060] flex items-center justify-center p-4"
+          style={{ background: "rgba(15,23,42,0.72)" }}
+          onClick={(e) => { e.stopPropagation(); setEnlarged(null); }}>
+          <div
+            className="relative w-full max-w-md rounded-xl bg-white shadow-2xl p-4"
+            onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => setEnlarged(null)}
+              aria-label="Close barcode"
+              className="absolute right-2 top-2 h-8 w-8 flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100">
+              <X className="w-4 h-4" />
+            </button>
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 pt-1 pb-2">Scanned barcode</div>
+            <div className="flex justify-center overflow-hidden">
+              <BarcodeThumb value={enlarged} height={110} barWidth={3} className="w-full h-[110px]" />
+            </div>
+            <div className="mt-2 text-center text-xs font-mono text-slate-700 break-all">{shortCode(enlarged)}</div>
+          </div>
+        </div> : null}
     </div>);
 }
