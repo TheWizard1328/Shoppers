@@ -43,9 +43,9 @@ export const BarcodeCounts = ({ delivery }) => {
 
 /** One physical barcode with its first eight characters printed beneath it. */
 const BarcodeTile = ({ value, label }) =>
-  <div className="flex flex-col items-center gap-0.5">
-    <div className="rounded border px-1.5 py-1 bg-white" style={{ borderColor: "var(--border-slate-300)" }}>
-      <BarcodeThumb value={value} height={34} className="w-[104px] h-[34px]" />
+  <div className="flex flex-col items-center gap-0.5 min-w-0 w-full">
+    <div className="rounded border px-1.5 py-1 bg-white w-full flex justify-center" style={{ borderColor: "var(--border-slate-300)" }}>
+      <BarcodeThumb value={value} height={34} className="w-full h-[34px]" />
     </div>
     <span className="text-[10px] font-mono leading-none text-label">{shortCode(value)}</span>
     {label ? <span className="text-[9px] uppercase tracking-wide leading-none text-soft">{label}</span> : null}
@@ -53,8 +53,8 @@ const BarcodeTile = ({ value, label }) =>
 
 /** The expanded body: physical receipt + RX barcodes, TX numbers beneath. */
 export default function DeliveryBarcodeDetails({ delivery }) {
-  const { receipts, rx, tx } = barcodeSets(delivery);
-  const empty = !receipts.length && !rx.length && !tx.length;
+  const { receipts, rx } = barcodeSets(delivery);
+  const empty = !receipts.length && !rx.length;
 
   return (
     <div className="mt-2 pt-2 border-t space-y-2" style={{ borderColor: "var(--border-slate-300)" }}>
@@ -66,18 +66,15 @@ export default function DeliveryBarcodeDetails({ delivery }) {
       {empty ?
         <div className="text-xs text-soft">No barcodes scanned on this delivery</div> :
         <>
-          <div className="flex flex-wrap gap-2">
+          {/* OWNER REQUEST (Dec 8 2026): the barcodes sit at the bottom of the
+              expanded section in a two-per-row grid that wraps into as many rows
+              as it needs — never pinned to the right where they covered the rest
+              of the card. The separate TX numbers block is gone; each barcode
+              still prints the first eight digits of its own code underneath. */}
+          <div className="grid grid-cols-2 gap-2">
             {receipts.map((v, i) => <BarcodeTile key={`r-${v}-${i}`} value={v} label="Receipt" />)}
             {rx.map((v, i) => <BarcodeTile key={`x-${v}-${i}`} value={v} label="RX" />)}
           </div>
-          {tx.length > 0 &&
-            <div className="pt-1 space-y-0.5">
-              <div className="text-[10px] font-semibold uppercase tracking-wide text-soft">TX numbers</div>
-              <div className="flex flex-wrap gap-x-3 gap-y-0.5">
-                {tx.map((t, i) =>
-                  <span key={`t-${t}-${i}`} className="text-[11px] font-mono text-body">{shortCode(t)}</span>)}
-              </div>
-            </div>}
         </>}
     </div>);
 }
