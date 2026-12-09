@@ -44,7 +44,18 @@ const HEAD_FILL = [241, 245, 249];
 const TOTAL_FILL = [248, 250, 252];
 const CARD_LINE = [226, 232, 240];
 
-const cells = (label, c) => [label, num(c.completed), num(c.failed), num(c.returned), `${num(c.pickups)}/${num(c.deliveries)}`, num(c.total)];
+// Owner rule Dec 9 2026: a zero prints as an empty cell, so the pack reads as
+// activity rather than a wall of noughts. The P/D pair stays paired while either
+// side has a count.
+const blankZero = (value) => Number(value || 0) === 0 ? '' : num(value);
+const cells = (label, c) => [
+  label,
+  blankZero(c.completed),
+  blankZero(c.failed),
+  blankZero(c.returned),
+  Number(c.pickups || 0) === 0 && Number(c.deliveries || 0) === 0 ? '' : `${num(c.pickups)}/${num(c.deliveries)}`,
+  blankZero(c.total)
+];
 
 /**
  * Statistics PDF for the Admin Metrics Share button (owner Dec 9 2026). Same look as
