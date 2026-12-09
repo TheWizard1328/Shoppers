@@ -85,6 +85,23 @@ export function isStandalonePwa() {
   }
 }
 
+/**
+ * FCM token this device already registered for the app's own notifications.
+ * OWNER REPORT (Dec 8 2026): inside the APK the patient banner said "turn on
+ * notifications" and the tap did nothing, because the APK's notifications were
+ * already on and this client only looked at its own key. Read every place the
+ * token can live, newest first.
+ */
+function getSharedFcmToken() {
+  try {
+    const own = localStorage.getItem(PATIENT_FCM_TOKEN_KEY);
+    if (own) return own;
+    const native = localStorage.getItem('rxdeliver_native_fcm_token');
+    if (native) return native;
+    return String(window.__rxdeliverFcmToken || '');
+  } catch { return ''; }
+}
+
 export function pushSupported() {
   if (isNativeAndroid()) return true;
   return typeof window !== 'undefined'
@@ -153,8 +170,9 @@ export async function getPatientPushState() {
       const { PushNotifications } = await getNativePushPlugin();
       const status = await PushNotifications.checkPermissions();
       if (status?.receive === 'denied') return 'blocked';
-      const token = localStorage.getItem(PATIENT_FCM_TOKEN_KEY);
-      if (status?.receive === 'granted' && token) return 'on';
+      // The APK already has notifications on: permission granted plus a token this
+      // device registered (from either surface) is the truth. Do not ask again.
+      if (status?.receive === 'granted' && getSharedFcmToken()) return 'on';
       return 'off';
     } catch {
       return 'off';
@@ -187,16 +205,28 @@ export async function enablePatientPush(patient) {
       if (perm?.receive !== 'granted') perm = await PushNotifications.requestPermissions();
       if (perm?.receive !== 'granted') return { ok: false, reason: 'permission' };
 
-      const token = await new Promise((resolve) => {
-        let settled = false;
-        const done = (value) => { if (!settled) { settled = true; resolve(value); } };
-        try {
-          PushNotifications.addListener('registration', (t) => done(t?.value || '')).catch(() => {});
-          PushNotifications.addListener('registrationError', () => done('')).catch(() => {});
-          PushNotifications.register().catch(() => done(''));
-        } catch { done(''); }
-        setTimeout(() => done(''), 15000);
-      });
+      // Reuse the token the app already registered. Asking for a brand new one and
+      // waiting on a 'registration' event is what made this tap do nothing: the
+      // event had already fired for the staff push flow, so the wait just timed out.
+      let token = getSharedFcmToken();
+      if (!token) {
+        token = await new Promise((resolve) => {
+          let settled = false;
+          const done = (value) => { if (!settled) { settled = true; resolve(value); } };
+          try {
+            PushNotifications.addListener('registration', (t) => done(t?.value || '')).catch(() => {});
+            PushNotifications.addListener('registrationError', () => done('')).catch(() => {});
+            PushNotifications.register().catch(() => done(''));
+          } catch { done(''); }
+          // The staff listener may capture the token while this waits — pick it up
+          // instead of sitting out the whole timeout.
+          const poll = setInterval(() => {
+            const shared = getSharedFcmToken();
+            if (shared) { clearInterval(poll); done(shared); }
+          }, 500);
+          setTimeout(() => { clearInterval(poll); done(getSharedFcmToken()); }, 8000);
+        });
+      }
       if (!token) return { ok: false, reason: 'no_token' };
 
       const res = await base44.functions.invoke('patientPush', {
@@ -208,7 +238,10 @@ export async function enablePatientPush(patient) {
       });
       const ok = res?.data?.ok === true || res?.ok === true;
       if (ok) {
-        try { localStorage.setItem(PATIENT_FCM_TOKEN_KEY, token); } catch { /* private mode */ }
+        try {
+          localStorage.setItem(PATIENT_FCM_TOKEN_KEY, token);
+          localStorage.setItem('rxdeliver_native_fcm_token', token);
+        } catch { /* private mode */ }
       }
       return { ok, reason: ok ? null : (res?.data?.error || 'register_failed') };
     } catch (error) {
@@ -267,7 +300,22 @@ export async function enablePatientPush(patient) {
  *  permission is already granted it re-subscribes when needed and re-registers
  *  with the server, so the toggle stays green across restarts.
  */
+// Both the header toggle and the banner repair on mount. Share one in-flight call
+// per patient for 30s so the portal does not fire the same registration twice.
+let _ensureCache = { key: '', at: 0, promise: null };
+
 export async function ensurePatientPushRegistered(patient) {
+  const key = String(patient?.id || '');
+  if (!key) return { ok: false, reason: 'no_patient' };
+  if (_ensureCache.key === key && _ensureCache.promise && Date.now() - _ensureCache.at < 30000) {
+    return _ensureCache.promise;
+  }
+  const promise = _ensurePatientPushRegistered(patient);
+  _ensureCache = { key, at: Date.now(), promise };
+  return promise;
+}
+
+async function _ensurePatientPushRegistered(patient) {
   if (!patient?.id) return { ok: false, reason: 'no_patient' };
 
   if (isNativeAndroid()) {
@@ -275,7 +323,7 @@ export async function ensurePatientPushRegistered(patient) {
       const { PushNotifications } = await getNativePushPlugin();
       const perm = await PushNotifications.checkPermissions();
       if (perm?.receive !== 'granted') return { ok: false, reason: 'permission' };
-      const cached = localStorage.getItem(PATIENT_FCM_TOKEN_KEY);
+      const cached = getSharedFcmToken();
       if (!cached) return { ok: false, reason: 'no_token' };
       const res = await base44.functions.invoke('patientPush', {
         action: 'register',

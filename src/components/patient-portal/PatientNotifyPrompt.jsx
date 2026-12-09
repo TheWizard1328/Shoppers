@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Bell, Loader2, X, Share } from 'lucide-react';
-import { getPatientPushState, enablePatientPush, isIosDevice, isStandalonePwa } from './patientPushClient';
+import { getPatientPushState, enablePatientPush, ensurePatientPushRegistered, isIosDevice, isStandalonePwa } from './patientPushClient';
 
 /**
  * Slim banner asking the patient to turn on notifications (owner build
@@ -12,6 +12,7 @@ export default function PatientNotifyPrompt({ patient }) {
   const [state, setState] = useState(null);
   const [busy, setBusy] = useState(false);
   const [dismissed, setDismissed] = useState(true);
+  const [failure, setFailure] = useState('');
 
   const dismissKey = patient?.id ? `rxdeliver_patient_push_dismissed_${patient.id}` : null;
 
@@ -21,7 +22,16 @@ export default function PatientNotifyPrompt({ patient }) {
     const wasDismissed = localStorage.getItem(dismissKey) === '1';
     setDismissed(wasDismissed);
     if (wasDismissed) return undefined;
+    // OWNER REPORT (Dec 8 2026): inside the APK this banner appeared even though
+    // the app's notifications were already on, and its button did nothing. Detect
+    // first and repair silently — never ask for something already granted.
     getPatientPushState().then((s) => { if (!cancelled) setState(s); });
+    // A token on the device is not the same as this patient being registered for
+    // their own alerts, so always confirm the registration. Only a successful
+    // registration hides the banner.
+    ensurePatientPushRegistered(patient)
+      .then((r) => { if (!cancelled && r?.ok) setState('on'); })
+      .catch(() => {});
     return () => { cancelled = true; };
   }, [dismissKey]);
 
@@ -31,11 +41,18 @@ export default function PatientNotifyPrompt({ patient }) {
 
   const handleEnable = async () => {
     setBusy(true);
+    setFailure('');
     const res = await enablePatientPush(patient);
     setBusy(false);
-    if (res.ok) setState('on');
-    else if (res.reason === 'permission') setState('blocked');
-    else if (res.reason === 'needs_install') setState('needs-install');
+    if (res.ok) { setState('on'); return; }
+    if (res.reason === 'permission') { setState('blocked'); return; }
+    if (res.reason === 'needs_install') { setState('needs-install'); return; }
+    // A silent failure is what made this button look dead. Say what happened.
+    setFailure(
+      res.reason === 'no_token'
+        ? 'This device could not get a notification token. Close and reopen the app, then try again.'
+        : `Could not turn on notifications${res.reason ? ` (${res.reason})` : ''}. Tap to try again.`
+    );
   };
 
   const handleDismiss = () => {
@@ -58,6 +75,9 @@ export default function PatientNotifyPrompt({ patient }) {
               ? 'Notifications are blocked for this site. Allow them in your browser settings to get delivery and message alerts.'
               : 'Turn on notifications to hear about your delivery and get pharmacy replies right away.'}
           </p>
+        )}
+        {failure && (
+          <p className="mt-1 text-[11px] leading-snug text-red-700 dark:text-red-300">{failure}</p>
         )}
         {!iosNeedsInstall && state !== 'blocked' && (
           <button

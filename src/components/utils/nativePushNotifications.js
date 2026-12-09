@@ -38,6 +38,23 @@ function navigateInApp(targetUrl) {
  */
 
 let _nativePushInitialized = false;
+// OWNER REPORT (Dec 8 2026): the patient portal banner's "Turn on notifications"
+// did nothing inside the APK. The patient side only ever trusted its OWN stored
+// token, while the app's staff push flow had already registered FCM and thrown the
+// token away (it kept a 30-char prefix for diagnostics). So the banner read "off",
+// the tap waited 15s for a fresh 'registration' event that never came, and then
+// failed silently. The token is now kept in full, in memory and localStorage, so
+// every surface can see that this device already receives notifications.
+let _lastFcmToken = null;
+const FCM_TOKEN_STORE = 'rxdeliver_native_fcm_token';
+
+/** Full FCM token this device already registered, or ''. */
+export function getKnownFcmToken() {
+  try {
+    if (_lastFcmToken) return _lastFcmToken;
+    return localStorage.getItem(FCM_TOKEN_STORE) || '';
+  } catch { return _lastFcmToken || ''; }
+}
 let _registrationListenerAdded = false;
 let _lastRegistrationResult = null;
 let _registrationTimeout = null;
@@ -115,6 +132,8 @@ export async function initNativePushNotifications(userId) {
       PushNotifications.addListener('registration', async (token) => {
         console.log('[NativePush] FCM token received:', token.value?.substring(0, 20) + '...');
         _lastRegistrationResult = { ok: true, reason: 'token_received', token: token.value?.substring(0, 30), ts: Date.now() };
+        _lastFcmToken = token.value || null;
+        try { if (token.value) localStorage.setItem(FCM_TOKEN_STORE, token.value); } catch { /* private mode */ }
 
         if (_registrationTimeout) { clearTimeout(_registrationTimeout); _registrationTimeout = null; }
 
