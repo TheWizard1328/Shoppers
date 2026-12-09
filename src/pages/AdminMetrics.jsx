@@ -951,13 +951,15 @@ export default function AdminMetrics() {
     }));
 
     const rows = [];
-    const pushRow = (store, storeIndex, bucketLabel, groupLabel, detail, firstInGroup) => {
+    // keepEmpty holds a store's slot on a day it delivered nothing, so the bars stay
+    // in their own day group instead of two days' bars sliding together.
+    const pushRow = (store, storeIndex, bucketLabel, groupLabel, detail, firstInGroup, keepEmpty = false) => {
       storeTotals[storeIndex].completed += detail.completed;
       storeTotals[storeIndex].failed += detail.failed;
       storeTotals[storeIndex].returned += detail.returned;
       storeTotals[storeIndex].value += detail.value;
       const magnitude = valueMode ? detail.value : detail.completed + detail.failed + detail.returned;
-      if (!magnitude) return false;
+      if (!magnitude && !keepEmpty) return false;
       rows.push({
         key: `${bucketLabel}-${store.id}`,
         label: bucketLabel,
@@ -985,7 +987,9 @@ export default function AdminMetrics() {
             detail.failed = entry?.failed || 0;
             detail.returned = entry?.returned || 0;
           }
-          if (pushRow(store, storeIndex, String(day), `Day ${day}`, detail, firstInGroup)) firstInGroup = false;
+          // Owner request Dec 9 2026: every ticked store keeps its slot on every day,
+          // deliveries or not, so a quiet store never lets the next day's bars close up.
+          if (pushRow(store, storeIndex, String(day), `Day ${day}`, detail, firstInGroup, true)) firstInGroup = false;
         });
       }
     } else {
