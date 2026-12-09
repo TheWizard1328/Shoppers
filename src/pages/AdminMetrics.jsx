@@ -1086,7 +1086,28 @@ export default function AdminMetrics() {
       })
     }));
 
-    return { totalData: periodDrivers, monthChartData, monthSeries, matrixRows, drivers: monthDrivers };
+    // All or none ticked keeps the earlier one-bar-per-driver-per-month look, so the
+    // single stacked bar and the per-driver rows only appear for a real subset.
+    const flatRows = [];
+    MONTH_NAMES.forEach((label, index) => {
+      const active = monthDrivers.
+      map((driver) => ({ driver, cell: monthTotals[index].get(driver.driverId) })).
+      filter((entry) => entry.cell && entry.cell.completed + entry.cell.failed > 0);
+      active.forEach((entry, position) => {
+        flatRows.push({
+          key: `${label}-${entry.driver.driverId}`,
+          month: label,
+          monthIndex: index,
+          firstInMonth: position === 0,
+          driverName: entry.driver.name,
+          color: entry.driver.color,
+          completed: entry.cell.completed,
+          failed: entry.cell.failed
+        });
+      });
+    });
+
+    return { totalData: periodDrivers, monthChartData, monthSeries, matrixRows, flatRows, drivers: monthDrivers };
   }, [driverDisplayName, rawMetricsData, selectedDriverId, selectedMonth, selectedStoreIds, storeFilterActive]);
 
   // Driver totals graph reads the status figures in deliveries mode and the older
@@ -1841,6 +1862,9 @@ export default function AdminMetrics() {
               </CardTitle>
             </CardHeader>
             <CardContent className="px-1 py-3">
+              {storeFilterActive ?
+              <>
+
               <div className="h-[300px]">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
@@ -1930,6 +1954,64 @@ export default function AdminMetrics() {
                   Failed
                 </span>
               </div>
+            
+              </> :
+              <>
+
+              <div className="h-[300px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={driverStatusChart.flatRows} barCategoryGap="18%">
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis
+                        dataKey="key"
+                        interval={0}
+                        height={30}
+                        tick={(props) => {
+                          const row = driverStatusChart.flatRows[props.index];
+                          if (!row || !row.firstInMonth) return <g />;
+                          return (
+                            <text x={props.x} y={props.y + 14} textAnchor="middle" fill="var(--text-slate-600)" fontSize={11} fontWeight="600">
+                              {row.month}
+                            </text>);
+
+                        }} />
+                    <YAxis tick={{ fill: 'var(--text-slate-600)', fontSize: 12 }} />
+                    <Tooltip
+                        cursor={{ fill: 'rgba(148,163,184,0.12)' }}
+                        content={({ active, payload }) => {
+                          if (!active || !payload || !payload.length) return null;
+                          const row = payload[0].payload;
+                          return (
+                            <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs shadow-sm">
+                              <div className="font-semibold text-slate-900">{row.month} - {row.driverName}</div>
+                              <div className="text-emerald-600">Completed: {Number(row.completed || 0).toLocaleString()}</div>
+                              <div className="text-red-500">Failed: {Number(row.failed || 0).toLocaleString()}</div>
+                            </div>);
+
+                        }} />
+                    <Bar dataKey="completed" stackId="status" name="Completed" radius={[2, 2, 0, 0]}>
+                      {driverStatusChart.flatRows.map((row) =>
+                      <Cell key={`c-${row.key}`} fill={row.color} />
+                      )}
+                    </Bar>
+                    <Bar dataKey="failed" stackId="status" name="Failed" fill="#ef4444" radius={[2, 2, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pt-1">
+                {driverStatusChart.drivers.map((driver) =>
+                <span key={driver.driverId} className="flex items-center gap-1 text-[11px] text-slate-600">
+                    <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: driver.color }} />
+                    {driver.name}
+                  </span>
+                )}
+                <span className="flex items-center gap-1 text-[11px] text-slate-600">
+                  <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: '#ef4444' }} />
+                  Failed
+                </span>
+              </div>
+            
+              </>}
             </CardContent>
           </Card>
 
