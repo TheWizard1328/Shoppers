@@ -924,13 +924,14 @@ export default function AdminMetrics() {
   // month (completed / failed / returns). Nothing ticked, a single driver picked or
   // a store drill-down keep the original store-by-store graph.
   const multiStoreMonthView = storeFilterActive && selectedDriverId === 'all' && !selectedStoreMonth;
-  const multiStoreMonthChart = useMemo(() => {
-    if (!multiStoreMonthView) return { rows: [], legend: [], storeTotals: [], valueMode: null };
+  // Owner request Dec 9 2026: with a store subset live the card shows months, and
+  // once a single month is picked it switches to that month day by day, still one
+  // bar per ticked store. Both granularities feed the same chart and number rows.
+  const storeBreakdownChart = useMemo(() => {
+    if (!multiStoreMonthView) return { rows: [], legend: [], storeTotals: [], valueMode: null, isDaily: false };
     const tickedStores = cityStores.filter((store) => selectedStoreIds.includes(store.id));
-    const rowsByMonth = rawDisplayMetricsData.storeDataByMonth || {};
-    const feeRowsByMonth = rawDisplayMetricsData.monthlyStoreFees || {};
-    const kmRowsByMonth = rawDisplayMetricsData.monthlyStoreExtraKm || {};
     const valueMode = metricsViewMode === 'fees' ? 'fees' : metricsViewMode === 'extra_km' ? 'extra_km' : null;
+    const isDaily = Boolean(selectedMonth);
 
     const legend = tickedStores.map((store) => ({ label: store.abbreviation, color: store.color || '#64748b' }));
     if (!valueMode) {
@@ -947,57 +948,73 @@ export default function AdminMetrics() {
       value: 0
     }));
 
-    // One row per bar (month x store). A row only exists when that store actually
-    // has something in that month, so the numbers printed underneath always sit
-    // under a real bar.
     const rows = [];
-    MONTH_NAMES.forEach((label, index) => {
-      const month = index + 1;
-      const monthRows = rowsByMonth[month] || [];
-      let firstInMonth = true;
-      tickedStores.forEach((store, storeIndex) => {
-        const row = monthRows.find((entry) => entry.storeId === store.id || entry.abbreviation === store.abbreviation);
-        const detail = {
-          abbr: store.abbreviation,
-          color: store.color || '#64748b',
-          completed: 0,
-          failed: 0,
-          returned: 0,
-          value: 0
-        };
-        if (valueMode === 'fees') {
-          const feeRow = (feeRowsByMonth[month] || []).find((entry) => entry.abbreviation === store.abbreviation || entry.storeAbbr === store.abbreviation);
-          detail.value = row?.fees ?? feeRow?.fees ?? feeRow?.total_fees ?? 0;
-        } else if (valueMode === 'extra_km') {
-          const kmRow = (kmRowsByMonth[month] || []).find((entry) => entry.abbreviation === store.abbreviation || entry.storeAbbr === store.abbreviation);
-          detail.value = row?.extra_km ?? row?.extraKm ?? kmRow?.extra_km ?? kmRow?.extraKm ?? 0;
-        } else {
-          detail.completed = (row?.completed || 0) + (row?.afterHours || 0);
-          detail.failed = row?.failed || 0;
-          detail.returned = row?.returned || 0;
-        }
-
-        storeTotals[storeIndex].completed += detail.completed;
-        storeTotals[storeIndex].failed += detail.failed;
-        storeTotals[storeIndex].returned += detail.returned;
-        storeTotals[storeIndex].value += detail.value;
-
-        const magnitude = valueMode ? detail.value : detail.completed + detail.failed + detail.returned;
-        if (!magnitude) return;
-
-        rows.push({
-          key: `${label}-${store.id}`,
-          month: label,
-          monthIndex: index,
-          firstInMonth,
-          ...detail
-        });
-        firstInMonth = false;
+    const pushRow = (store, storeIndex, bucketLabel, groupLabel, detail, firstInGroup) => {
+      storeTotals[storeIndex].completed += detail.completed;
+      storeTotals[storeIndex].failed += detail.failed;
+      storeTotals[storeIndex].returned += detail.returned;
+      storeTotals[storeIndex].value += detail.value;
+      const magnitude = valueMode ? detail.value : detail.completed + detail.failed + detail.returned;
+      if (!magnitude) return false;
+      rows.push({
+        key: `${bucketLabel}-${store.id}`,
+        label: bucketLabel,
+        groupLabel,
+        firstInGroup,
+        abbr: store.abbreviation,
+        color: store.color || '#64748b',
+        ...detail
       });
-    });
+      return true;
+    };
 
-    return { rows, legend, storeTotals, valueMode };
-  }, [cityStores, metricsViewMode, multiStoreMonthView, rawDisplayMetricsData, selectedStoreIds]);
+    if (isDaily) {
+      const perStore = rawDisplayMetricsData.dailyStoreData?.[selectedMonth] || {};
+      const daysInMonth = new Date(Number(selectedYear), selectedMonth, 0).getDate();
+      for (let day = 1; day <= daysInMonth; day++) {
+        let firstInGroup = true;
+        tickedStores.forEach((store, storeIndex) => {
+          const entry = (perStore[store.id] || []).find((d) => d.day === day);
+          const detail = { completed: 0, failed: 0, returned: 0, value: 0 };
+          if (valueMode === 'fees') detail.value = entry?.fees || 0;
+          else if (valueMode === 'extra_km') detail.value = entry?.extra_km || 0;
+          else {
+            detail.completed = (entry?.completed || 0) + (entry?.afterHours || 0);
+            detail.failed = entry?.failed || 0;
+            detail.returned = entry?.returned || 0;
+          }
+          if (pushRow(store, storeIndex, String(day), `Day ${day}`, detail, firstInGroup)) firstInGroup = false;
+        });
+      }
+    } else {
+      const rowsByMonth = rawDisplayMetricsData.storeDataByMonth || {};
+      const feeRowsByMonth = rawDisplayMetricsData.monthlyStoreFees || {};
+      const kmRowsByMonth = rawDisplayMetricsData.monthlyStoreExtraKm || {};
+      MONTH_NAMES.forEach((label, index) => {
+        const month = index + 1;
+        const monthRows = rowsByMonth[month] || [];
+        let firstInGroup = true;
+        tickedStores.forEach((store, storeIndex) => {
+          const row = monthRows.find((entry) => entry.storeId === store.id || entry.abbreviation === store.abbreviation);
+          const detail = { completed: 0, failed: 0, returned: 0, value: 0 };
+          if (valueMode === 'fees') {
+            const feeRow = (feeRowsByMonth[month] || []).find((entry) => entry.abbreviation === store.abbreviation || entry.storeAbbr === store.abbreviation);
+            detail.value = row?.fees ?? feeRow?.fees ?? feeRow?.total_fees ?? 0;
+          } else if (valueMode === 'extra_km') {
+            const kmRow = (kmRowsByMonth[month] || []).find((entry) => entry.abbreviation === store.abbreviation || entry.storeAbbr === store.abbreviation);
+            detail.value = row?.extra_km ?? row?.extraKm ?? kmRow?.extra_km ?? kmRow?.extraKm ?? 0;
+          } else {
+            detail.completed = (row?.completed || 0) + (row?.afterHours || 0);
+            detail.failed = row?.failed || 0;
+            detail.returned = row?.returned || 0;
+          }
+          if (pushRow(store, storeIndex, label, label, detail, firstInGroup)) firstInGroup = false;
+        });
+      });
+    }
+
+    return { rows, legend, storeTotals, valueMode, isDaily };
+  }, [cityStores, metricsViewMode, multiStoreMonthView, rawDisplayMetricsData, selectedMonth, selectedStoreIds, selectedYear]);
 
   // ── Driver breakdowns (owner request Dec 8 2026): one total graph and one
   // month-by-month graph, both honouring the store ticks and the driver picker.
@@ -1043,14 +1060,17 @@ export default function AdminMetrics() {
     const monthDrivers = named.filter(matchesDriver).slice(0, 10);
 
     // Totals graph: the year, or just the picked month.
+    // A store subset keeps the year (owner Dec 9 2026: graphs must not change when
+    // a single month is picked); the month only narrows the unfiltered view.
+    const periodMonth = selectedMonth && !storeFilterActive ? selectedMonth : null;
     const periodDrivers = monthDrivers.
     map((driver) => {
-      const cell = selectedMonth ? monthTotals[selectedMonth - 1].get(driver.driverId) : null;
+      const cell = periodMonth ? monthTotals[periodMonth - 1].get(driver.driverId) : null;
       return {
         name: driver.name,
         driverId: driver.driverId,
-        completed: selectedMonth ? cell?.completed || 0 : driver.completed,
-        failed: selectedMonth ? cell?.failed || 0 : driver.failed
+        completed: periodMonth ? cell?.completed || 0 : driver.completed,
+        failed: periodMonth ? cell?.failed || 0 : driver.failed
       };
     }).
     filter((driver) => driver.completed + driver.failed > 0);
@@ -1530,7 +1550,7 @@ export default function AdminMetrics() {
               {selectedStoreMonth ?
                 `${selectedStoreMonth.storeName || selectedStoreMonth.storeAbbr} - ${MONTH_NAMES[selectedStoreMonth.month - 1]} ${selectedYear} (Day-by-Day)` :
                 multiStoreMonthView ?
-                `Store ${metricsViewMode === 'fees' ? 'App Fees' : metricsViewMode === 'extra_km' ? 'Extra KM' : 'Breakdown'} by Month (${selectedYear}) - ${storeSelectionNames}` :
+                `Store ${metricsViewMode === 'fees' ? 'App Fees' : metricsViewMode === 'extra_km' ? 'Extra KM' : 'Breakdown'} by ${storeBreakdownChart.isDaily ? `Day (${MONTH_NAMES[selectedMonth - 1]} ${selectedYear})` : `Month (${selectedYear})`} - ${storeSelectionNames}` :
                 `Store ${metricsViewMode === 'fees' ? 'App Fees' : 'Breakdown'} (${selectedMonth ? MONTH_NAMES[selectedMonth - 1] : 'All'} ${selectedYear})`
                 }
                 {isAppOwner(currentUser) && selectedMonth && !selectedStoreMonth && metricsViewMode === 'deliveries' &&
@@ -1541,7 +1561,7 @@ export default function AdminMetrics() {
                 </CardTitle>
 
             {/* View Mode Toggle Buttons - show only when a month is selected (not a specific store) */}
-            {selectedMonth && !selectedStoreMonth &&
+            {selectedMonth && !selectedStoreMonth && !storeFilterActive &&
               <div className="flex items-center gap-2">
                 <Button
                   onClick={() => setShowDayByDay(true)}
@@ -1561,7 +1581,7 @@ export default function AdminMetrics() {
               }
           </CardHeader>
           <CardContent className="px-1 py-3">
-            {showDayByDay && selectedMonth && !selectedStoreMonth ?
+            {showDayByDay && selectedMonth && !selectedStoreMonth && !storeFilterActive ?
               // Day-by-Day Grid View - Use dailyDeliveryData billable/non-billable values
               <DayByDayStoreMetricsGrid
                 metricsData={{
@@ -1574,14 +1594,14 @@ export default function AdminMetrics() {
                 selectedCityId={selectedCityId} /> :
 
 
-              // Month-to-month view for a multi-store selection: one stacked bar per
-              // ticked store per month, completed / failed / returns
+              // Ticked-store view: months, or the picked month day by day. One
+              // stacked bar per store, completed / failed / returns.
               multiStoreMonthView ?
               <div>
                 <div className="h-[300px]">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart
-                      data={multiStoreMonthChart.rows}
+                      data={storeBreakdownChart.rows}
                       margin={{ top: 6, right: 8, bottom: 0, left: 0 }}
                       barCategoryGap="18%">
                       <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
@@ -1590,11 +1610,11 @@ export default function AdminMetrics() {
                         interval={0}
                         height={24}
                         tick={(props) => {
-                          const row = multiStoreMonthChart.rows[props.index];
-                          if (!row || !row.firstInMonth) return null;
+                          const row = storeBreakdownChart.rows[props.index];
+                          if (!row || !row.firstInGroup) return null;
                           return (
                             <text x={props.x} y={props.y + 14} textAnchor="middle" fill="var(--text-slate-600)" fontSize={11} fontWeight={600}>
-                              {row.month}
+                              {row.label}
                             </text>);
 
                         }} />
@@ -1608,9 +1628,9 @@ export default function AdminMetrics() {
                             <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs shadow-sm">
                               <div className="mb-1 flex items-center gap-1.5 font-semibold text-slate-900">
                                 <span className="inline-block h-2 w-2 rounded-sm" style={{ backgroundColor: row.color }} />
-                                {row.month} {selectedYear} - {row.abbr}
+                                {row.groupLabel} - {row.abbr}
                               </div>
-                              {multiStoreMonthChart.valueMode ?
+                              {storeBreakdownChart.valueMode ?
                               <div className="text-slate-700">
                                   {metricsViewMode === 'fees' ? `$${Number(row.value || 0).toFixed(2)}` : Number(row.value || 0).toFixed(2)}
                                 </div> :
@@ -1624,16 +1644,16 @@ export default function AdminMetrics() {
                             </div>);
 
                         }} />
-                      {multiStoreMonthChart.valueMode ?
+                      {storeBreakdownChart.valueMode ?
                       <Bar dataKey="value" name={metricsViewMode === 'fees' ? 'App Fees' : 'Extra KM'} radius={[2, 2, 0, 0]}>
-                          {multiStoreMonthChart.rows.map((row) =>
+                          {storeBreakdownChart.rows.map((row) =>
                         <Cell key={row.key} fill={row.color} />
                         )}
                         </Bar> :
 
                       <>
                           <Bar dataKey="completed" stackId="status" name="Completed">
-                            {multiStoreMonthChart.rows.map((row) =>
+                            {storeBreakdownChart.rows.map((row) =>
                           <Cell key={row.key} fill={row.color} />
                           )}
                           </Bar>
@@ -1648,7 +1668,7 @@ export default function AdminMetrics() {
                 {/* Owner request Dec 9 2026: the counts live in three rows under the
                     graph, one column per bar, so every bar is readable without
                     crowding numbers into thin segments. */}
-                {!multiStoreMonthChart.valueMode &&
+                {!storeBreakdownChart.valueMode &&
                 <div className="flex">
                     <div className="w-16 shrink-0 pr-1.5 text-right text-[9px] font-semibold leading-4">
                       <div className="text-emerald-600">Completed:</div>
@@ -1658,7 +1678,7 @@ export default function AdminMetrics() {
                     <div className="flex-1 pr-2">
                       {['completed', 'failed', 'returned'].map((metric) =>
                     <div key={metric} className="flex">
-                          {multiStoreMonthChart.rows.map((row) =>
+                          {storeBreakdownChart.rows.map((row) =>
                       <div
                         key={row.key}
                         className={`flex-1 text-center text-[9px] leading-4 tabular-nums ${metric === 'completed' ? 'text-slate-700' : metric === 'failed' ? 'text-red-500' : 'text-orange-500'}`}>
@@ -1673,7 +1693,7 @@ export default function AdminMetrics() {
                 }
 
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pt-1">
-                  {multiStoreMonthChart.legend.map((item) =>
+                  {storeBreakdownChart.legend.map((item) =>
                   <span key={item.label} className="flex items-center gap-1 text-[11px] text-slate-600">
                       <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: item.color }} />
                       {item.label}
@@ -1681,7 +1701,7 @@ export default function AdminMetrics() {
                   )}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 px-2 text-[11px] text-slate-600">
-                  {(multiStoreMonthChart.storeTotals || []).map((store) =>
+                  {(storeBreakdownChart.storeTotals || []).map((store) =>
                   <span key={store.abbr} className="flex items-center gap-1">
                       <span className="inline-block h-2 w-2 rounded-sm" style={{ backgroundColor: store.color }} />
                       <span className="font-semibold text-slate-700">{store.abbr}</span>
@@ -1808,7 +1828,7 @@ export default function AdminMetrics() {
                 {metricsViewMode === 'fees' ? 'Driver App Fees' : metricsViewMode === 'extra_km' ? 'Driver Extra KM' : 'Driver Breakdown'}
                 {selectedStoreMonth ?
                 ` - ${selectedStoreMonth.storeName || selectedStoreMonth.storeAbbr}` :
-                selectedMonth ?
+                selectedMonth && !storeFilterActive ?
                 ` (${MONTH_NAMES[selectedMonth - 1]} ${selectedYear})` :
                 ` (All ${selectedYear})`
                 }
