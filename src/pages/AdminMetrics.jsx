@@ -1057,12 +1057,20 @@ export default function AdminMetrics() {
     }));
 
     const matchesDriver = (driver) => selectedDriverId === 'all' || driver.driverId === selectedDriverId;
-    const monthDrivers = named.filter(matchesDriver).slice(0, 10);
+    const eligibleDrivers = named.filter(matchesDriver).slice(0, 10);
 
-    // Totals graph: the year, or just the picked month.
-    // A store subset keeps the year (owner Dec 9 2026: graphs must not change when
-    // a single month is picked); the month only narrows the unfiltered view.
-    const periodMonth = selectedMonth && !storeFilterActive ? selectedMonth : null;
+    // Totals graph: the year, or just the picked month (owner Dec 9 2026: under a
+    // store subset the driver graphs follow the picked month too).
+    const periodMonth = selectedMonth || null;
+
+    // With a month picked, only drivers who actually delivered that month for the
+    // ticked stores stay in the charts.
+    const monthDrivers = periodMonth ?
+    eligibleDrivers.filter((driver) => {
+      const cell = monthTotals[periodMonth - 1].get(driver.driverId);
+      return (cell?.completed || 0) + (cell?.failed || 0) > 0;
+    }) :
+    eligibleDrivers;
     const periodDrivers = monthDrivers.
     map((driver) => {
       const cell = periodMonth ? monthTotals[periodMonth - 1].get(driver.driverId) : null;
@@ -1828,7 +1836,7 @@ export default function AdminMetrics() {
                 {metricsViewMode === 'fees' ? 'Driver App Fees' : metricsViewMode === 'extra_km' ? 'Driver Extra KM' : 'Driver Breakdown'}
                 {selectedStoreMonth ?
                 ` - ${selectedStoreMonth.storeName || selectedStoreMonth.storeAbbr}` :
-                selectedMonth && !storeFilterActive ?
+                selectedMonth ?
                 ` (${MONTH_NAMES[selectedMonth - 1]} ${selectedYear})` :
                 ` (All ${selectedYear})`
                 }
