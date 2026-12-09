@@ -27,6 +27,23 @@ const dayRows = (rawMetrics, month, store) => (rawMetrics?.dailyStoreData?.[mont
 slice().
 sort((a, b) => (a.day || 0) - (b.day || 0));
 
+// Owner rule Dec 9 2026: every day of a reported month gets a row, including days
+// with no deliveries, so a month reads continuously instead of jumping 2, 3, 7.
+// A month the store did not work at all still gets no card. The month in progress
+// stops at today, since the rest of it has not happened yet.
+const daysInMonth = (year, month) => new Date(year, month, 0).getDate();
+const fullDayRows = (rawMetrics, year, month, store) => {
+  const byDay = new Map(dayRows(rawMetrics, month, store).map((entry) => [Number(entry.day), entry]));
+  const today = new Date();
+  const inProgress = today.getFullYear() === year && today.getMonth() + 1 === month;
+  const lastDay = inProgress ? Math.min(today.getDate(), daysInMonth(year, month)) : daysInMonth(year, month);
+  const rows = [];
+  for (let day = 1; day <= lastDay; day += 1) {
+    rows.push({ day, ...counts(byDay.get(day) || null) });
+  }
+  return rows;
+};
+
 const addTotals = (list) => list.reduce((acc, item) => ({
   completed: acc.completed + item.completed,
   failed: acc.failed + item.failed,
@@ -203,10 +220,10 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
   const dayCards = [];
   stores.forEach((store) => {
     monthList.forEach((m) => {
-      const days = dayRows(rawMetrics, m, store).map((entry) => ({ entry, c: counts(entry) })).filter((item) => item.c.total > 0);
-      if (!days.length) return;
-      const rows = days.map((item) => cells(String(item.entry.day), item.c));
-      rows.push(cells('Total', addTotals(days.map((item) => item.c))));
+      const days = fullDayRows(rawMetrics, year, m, store);
+      if (!days.some((day) => day.total > 0)) return;
+      const rows = days.map((day) => cells(String(day.day), day));
+      rows.push(cells('Total', addTotals(days)));
       dayCards.push({ title: `${store.abbreviation} - ${MONTHS[m - 1]} ${year} (daily)`, rows: withTotal(rows) });
     });
   });
@@ -230,7 +247,7 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
     }
   }
 
-  const note = 'Completed counts finished patient and inter-store deliveries with returns taken out. Returns are patient deliveries marked (RTN). Failed counts failed deliveries. After Hrs (P/D) is after-hours pickups / after-hours patient deliveries, counted outside the completed figure. Total is Completed + Failed + Returns + After Hrs.';
+  const note = 'Completed counts finished patient and inter-store deliveries with returns taken out. Returns are patient deliveries marked (RTN). Failed counts failed deliveries. After Hrs (P/D) is after-hours pickups / after-hours patient deliveries, counted outside the completed figure. Total is Completed + Failed + Returns + After Hrs. A blank cell is zero.';
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.setTextColor(...MUTED);
