@@ -1787,6 +1787,9 @@ export default function AdminMetrics() {
 
         {/* Row 3: Driver totals + driver month-by-month */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {storeFilterActive ?
+          <>
+
           {/* Driver totals for the period */}
           <Card className="min-h-0 overflow-hidden bg-surface border-surface">
             <CardHeader className="px-4 py-2 flex flex-row items-center justify-between gap-2">
@@ -2014,6 +2017,134 @@ export default function AdminMetrics() {
               </>}
             </CardContent>
           </Card>
+          </> :
+          <>
+
+          {/* Monthly Deliveries Chart - Shows daily breakdown when month selected */}
+          <Card className="min-h-0 overflow-hidden bg-surface border-surface">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-body">
+                <BarChart3 className="w-5 h-5" />
+                {selectedMonth ?
+                  `Daily ${metricsViewMode === 'fees' ? 'App Fees' : metricsViewMode === 'extra_km' ? 'Extra KM' : 'Deliveries'} - ${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}${selectedDriverId !== 'all' ? ` - ${driverDisplayName(displayMetricsData.driverData?.find((d) => d.driverId === selectedDriverId))}` : ''}` :
+                  `Monthly ${metricsViewMode === 'fees' ? 'App Fees' : metricsViewMode === 'extra_km' ? 'Extra KM' : 'Deliveries'} (${selectedYear})${selectedDriverId !== 'all' ? ` - ${driverDisplayName(displayMetricsData.driverData?.find((d) => d.driverId === selectedDriverId))}` : ''}`
+                  }
+              </CardTitle>
+              <Button
+                  variant="outline"
+                  size="sm"
+                  className="mt-2 self-start gap-1.5"
+                  onClick={exportUnknownDriverRows}
+                  disabled={isExportingUnknown}>
+                  
+                <Download className="w-3.5 h-3.5" />
+                {isExportingUnknown ? 'Exporting…' : 'Export Unknown Driver (CSV)'}
+              </Button>
+            </CardHeader>
+            <CardContent>
+              <div className="h-[300px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={bottomTimeChartData}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border-slate-200)" />
+                    <XAxis
+                        dataKey={selectedMonth ? "day" : "month"}
+                        tick={selectedMonth ? (props) => {
+                          const { x, y, payload } = props;
+                          const dayData = bottomTimeChartData.find((d) => d.day === payload.value);
+                          const total = metricsViewMode === 'fees' ? dayData?.fees || 0 : metricsViewMode === 'extra_km' ? dayData?.extraKm || 0 : (dayData?.billable || 0) + (dayData?.nonBillable || 0);
+                          return (
+                            <g transform={`translate(${x},${y})`}>
+                            <text x={0} y={0} dy={12} textAnchor="middle" fill="var(--text-slate-600)" fontSize={10}>
+                              {payload.value}
+                            </text>
+                            <text x={0} y={0} dy={24} textAnchor="middle" fill={metricsViewMode === 'fees' ? '#f59e0b' : metricsViewMode === 'extra_km' ? '#8b5cf6' : '#10b981'} fontSize={9} fontWeight="600">
+                              {total > 0 ? metricsViewMode === 'fees' ? `$${Number(total).toFixed(0)}` : metricsViewMode === 'extra_km' ? Number(total).toFixed(2) : total : ''}
+                            </text>
+                          </g>);
+
+                        } : { fill: 'var(--text-slate-600)', fontSize: 12 }}
+                        interval={selectedMonth ? 0 : 0}
+                        height={selectedMonth ? 40 : 30} />
+
+                    <YAxis tick={{ fill: 'var(--text-slate-600)', fontSize: 12 }} />
+                    <Tooltip
+                        contentStyle={{
+                          background: 'white',
+                          border: '1px solid #e2e8f0',
+                          borderRadius: '8px'
+                        }}
+                        labelFormatter={(label) => selectedMonth ? `Day ${label}` : label} />
+
+                    <Legend />
+                    {metricsViewMode === 'fees' ?
+                      <Bar dataKey="fees" fill="#f59e0b" name="App Fees" radius={[4, 4, 0, 0]} /> : metricsViewMode === 'extra_km' ?
+                      <Bar dataKey="extraKm" fill="#8b5cf6" name="Extra KM" radius={[4, 4, 0, 0]} /> : metricsViewMode === 'deliveries' && showEnvelopeAdjustedTotals ?
+                      <Bar dataKey="adjustedDeliveries" fill="#10b981" name="Adjusted Deliveries" radius={[4, 4, 0, 0]} /> :
+                      <>
+                        <Bar dataKey="billable" fill={COLORS.billable} name="Billable" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="nonBillable" fill={COLORS.nonBillable} name="Non-Billable" radius={[4, 4, 0, 0]} />
+                      </>
+                      }
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Driver Performance Chart - Breakdown by Driver */}
+          <Card className="min-h-0 overflow-hidden bg-surface border-surface">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-body">
+                <Users className="w-5 h-5" />
+                {metricsViewMode === 'fees' ? 'Driver App Fees' : metricsViewMode === 'extra_km' ? 'Driver Extra KM' : 'Driver Breakdown'} 
+                {selectedStoreMonth ?
+                  ` - ${selectedStoreMonth.storeName || selectedStoreMonth.storeAbbr}` :
+                  selectedMonth ?
+                  ` (${MONTH_NAMES[selectedMonth - 1]} ${selectedYear})` :
+                  ` (All ${selectedYear})`
+                  }
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="h-[300px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                      data={bottomDriverChartData}
+                      barCategoryGap="15%">
+
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border-slate-200)" />
+                    <XAxis
+                        dataKey="name"
+                        tick={{ fill: 'var(--text-slate-600)', fontSize: 11 }}
+                        interval={0}
+                        angle={-45}
+                        textAnchor="end"
+                        height={80} />
+
+                    <YAxis tick={{ fill: 'var(--text-slate-600)', fontSize: 12 }} />
+                    <Tooltip
+                        contentStyle={{
+                          background: 'white',
+                          border: '1px solid #e2e8f0',
+                          borderRadius: '8px'
+                        }} />
+
+                    <Legend wrapperStyle={{ fontSize: '11px' }} />
+                    {metricsViewMode === 'fees' ?
+                      <Bar dataKey="fees" fill="#f59e0b" name="App Fees" radius={[2, 2, 0, 0]} /> : metricsViewMode === 'extra_km' ?
+                      <Bar dataKey="extraKm" fill="#8b5cf6" name="Extra KM" radius={[2, 2, 0, 0]} /> :
+                      <>
+                        <Bar dataKey="billable" fill={COLORS.billable} name="Billable" radius={[2, 2, 0, 0]} />
+                        <Bar dataKey="nonBillable" fill={COLORS.nonBillable} name="Non-Billable" radius={[2, 2, 0, 0]} />
+                      </>
+                      }
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </CardContent>
+          </Card>
+          </>}
+        
 
         </div>
 
