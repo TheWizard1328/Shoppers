@@ -259,7 +259,7 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
     }
   }
 
-  const note = 'Completed: Counts successfully delivered patient and inter-store deliveries. Returns: Are patient deliveries returned to the store after an unsuccessfull delivery. Failed: Counts failed patient deliveries. AH(P/D): Are the After-Hours Pickups / After-Hours patient deliveries, counted outside the completed figure for drivers being called back more then an hour after they have already left the store or on a non regular delivery day. Total: The Completed + Failed + Returns + AH. A blank cell is zero. Shaded rows are Saturdays and Sundays. Blue rows are Stat Holidays.';
+  const note = 'Completed: Counts successfully delivered patient and inter-store deliveries. Failed: Counts failed patient deliveries. Returns: Are patient deliveries returned to the store after an unsuccessfull delivery. AH(P/D): Are the After-Hours Pickups / After-Hours patient deliveries, counted outside the completed figure for drivers being called back more then an hour after they have already left the store or on a non regular delivery day. Total: The Completed + Failed + Returns + AH. A blank cell is zero. Shaded rows are Saturdays and Sundays. Blue rows are Stat Holidays.';
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.setTextColor(...MUTED);
