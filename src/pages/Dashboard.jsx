@@ -3131,7 +3131,31 @@ function Dashboard() {
     // polylines for it, and re-inserts it into the UI via freshDeliveries.
     await deleteDeliveryLocal(deliveryId);
     if (selectedCardId === deliveryId) setSelectedCardId(null);
-    if (_isActive) triggerPostDeleteOperations(_did, _dd, _wasNext, deliveryId);
+    if (_isActive) {
+      triggerPostDeleteOperations(_did, _dd, _wasNext, deliveryId);
+    } else if (_did && _dd) {
+      // OWNER RULE (Robert Dec 8 2026): deleting a PENDING stop never ran the
+      // post-delete duty check, because triggerPostDeleteOperations only fires for
+      // active stops. A driver whose last remaining work was pending therefore
+      // stayed on duty (or on break) with an empty route. A pending delete needs no
+      // optimization, but it does need the duty check.
+      // The AppUser is resolved inside the helper from the server, so this does not
+      // depend on the (possibly stale) appUsers captured by this callback.
+      try {
+        const { checkAndToggleOffDutyAfterDelete } = await import('../components/utils/postDeleteDutyCheck');
+        const remainingAfterDelete = (deliveriesRef.current || []).filter(
+          (d) => d && d.driver_id === _did && d.delivery_date === _dd && d.id !== deliveryId
+        );
+        await checkAndToggleOffDutyAfterDelete({
+          driverId: _did,
+          deliveryDate: _dd,
+          remainingDeliveries: remainingAfterDelete,
+          base44,
+        });
+      } catch (dutyErr) {
+        console.warn('⚠️ [DELETE] Pending-stop duty check failed:', dutyErr?.message || dutyErr);
+      }
+    }
      }, [deliveriesWithStopOrder, selectedCardId, triggerPostDeleteOperations]);
 
   const recalculateStopOrders = async (driverId, deliveryDate) => recalculateAndUpdateStopOrders(driverId, deliveryDate);

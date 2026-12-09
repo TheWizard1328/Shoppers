@@ -411,6 +411,62 @@ export default function DashboardBulkEditControls({
         }
       }
 
+      // STEP 8c (owner rule, Robert Dec 8 2026): moving a stop, or a whole group of
+      // stops, to another date or another driver takes them OFF the source route.
+      // When that was the source driver's last work he must be flipped off duty —
+      // on duty by closing the activity segment, on break by a status-only flip
+      // (the break already ended the segment). This panel never ran that check, so
+      // a bulk move left the old driver on duty or on break with an empty route.
+      // Runs after the writes above, so the device store already reflects the move
+      // and the compound-index read of the source route excludes the moved stops.
+      const sourceMovePairs = [];
+      {
+        const _seenSource = new Set();
+        for (const { delivery, payload } of perDeliveryPayloads) {
+          if (!delivery || !payload) continue;
+          const _driverMoved =
+            payload.driver_id !== undefined &&
+            (payload.driver_id ?? null) !== (delivery.driver_id ?? null);
+          const _dateMoved =
+            payload.delivery_date !== undefined &&
+            payload.delivery_date !== delivery.delivery_date;
+          if (!_driverMoved && !_dateMoved) continue;
+          const _srcDrv = delivery.driver_id;
+          const _srcDate = delivery.delivery_date;
+          if (!_srcDrv || !_srcDate) continue;
+          const _key = `${_srcDrv}|${_srcDate}`;
+          if (_seenSource.has(_key)) continue;
+          _seenSource.add(_key);
+          sourceMovePairs.push({ driverId: _srcDrv, deliveryDate: _srcDate });
+        }
+      }
+      if (sourceMovePairs.length > 0) {
+        try {
+          const { checkAndToggleOffDutyAfterDelete } = await import('@/components/utils/postDeleteDutyCheck');
+          const { offlineDB } = await import('@/components/utils/offlineDatabase');
+          for (const pair of sourceMovePairs) {
+            try {
+              const routeRows = await offlineDB.getByCompoundIndex(
+                offlineDB.STORES.DELIVERIES, 'date_driver', [pair.deliveryDate, pair.driverId]
+              ).catch(() => null);
+              const remainingForSource = (routeRows || []).filter(
+                (d) => d && d.driver_id === pair.driverId && d.delivery_date === pair.deliveryDate
+              );
+              await checkAndToggleOffDutyAfterDelete({
+                driverId: pair.driverId,
+                deliveryDate: pair.deliveryDate,
+                remainingDeliveries: remainingForSource,
+                base44,
+              });
+            } catch (dutyErr) {
+              console.warn(`⚠️ [BulkEdit] Post-move duty check failed for ${pair.driverId} @ ${pair.deliveryDate}:`, dutyErr?.message || dutyErr);
+            }
+          }
+        } catch (dutyImportErr) {
+          console.warn('⚠️ [BulkEdit] Post-move duty check unavailable:', dutyImportErr?.message || dutyImportErr);
+        }
+      }
+
       // STEP 9 (owner report Nov 12 2026): guarantee exactly one next stop on
       // every route this batch touched. Runs AFTER batch silent mode exits so
       // the guard's own local write, server write and deliveriesUpdated event

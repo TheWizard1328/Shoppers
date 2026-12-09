@@ -7,6 +7,15 @@
  *   2. Uses the actual_delivery_time of the last completed stop as the anchor time
  *      so the segment end_time reflects when the driver actually finished, not "now".
  *
+ * ON BREAK IS NOT A REASON TO SKIP (owner rule, Robert Dec 8 2026): "if they are on
+ * break and any of these happen then all we need to do is set them to off duty
+ * because everything else has already been done for their last duty segment." A
+ * driver on break has NO open activity segment (the break closed it), so the
+ * backend's close step finds nothing to close and only the status, the next-stop
+ * flag and location sharing change — exactly what the owner described. The old
+ * `currentStatus !== 'on_duty'` gate skipped break entirely, so a driver whose
+ * route was deleted or moved while on break stayed on break indefinitely.
+ *
  * SINGLE SOURCE OF TRUTH: All DriverDailyActivity segment recording goes through
  * the setDriverStatus backend function. This module does NOT directly manipulate
  * DriverDailyActivity entities.
@@ -54,11 +63,24 @@ export async function checkAndToggleOffDutyAfterDelete({
     console.log('⏱️ [PostDelete] Last completed stop time:', lastStopTime);
   }
 
-  // Check if the driver is currently on_duty before calling setDriverStatus
-  const driverAppUser = appUsers.find((au) => au?.user_id === driverId);
+  // Resolve the driver's AppUser. Callers that already hold the live appUsers array
+  // pass it in; when they do not (or it is stale and missing this driver) ask the
+  // server rather than guessing — an unresolvable driver must not be silently left
+  // on duty, which is what the old `appUsers = []` default did.
+  let driverAppUser = (appUsers || []).find((au) => au?.user_id === driverId) || null;
+  if (!driverAppUser) {
+    try {
+      const found = await base44.entities.AppUser.filter({ user_id: driverId });
+      driverAppUser = (found || [])[0] || null;
+    } catch (err) {
+      console.warn('⚠️ [PostDelete] Could not resolve driver AppUser:', err?.message || err);
+    }
+  }
   const currentStatus = driverAppUser?.driver_status;
 
-  if (currentStatus !== 'on_duty') {
+  // ON DUTY or ON BREAK both get flipped off duty. Only an already off-duty driver
+  // is left alone (nothing to close, nothing to clear). See the break rule above.
+  if (currentStatus !== 'on_duty' && currentStatus !== 'on_break') {
     console.log(`ℹ️ [PostDelete] Driver already ${currentStatus || 'off_duty'} — skipping setDriverStatus`);
     return { toggledOffDuty: false, lastStopTime };
   }
@@ -74,9 +96,23 @@ export async function checkAndToggleOffDutyAfterDelete({
       targetUserId: driverId,
       selectedDate: deliveryDate,
       source: 'route_deleted',
-      reason: 'no stops left after the route was deleted',
+      reason: currentStatus === 'on_break'
+        // Break already ended the duty segment, so this is a status-only flip.
+        ? 'no stops left after the route was deleted while on break'
+        : 'no stops left after the route was deleted',
     });
     console.log('✅ [PostDelete] setDriverStatus off_duty succeeded for driver:', driverId);
+
+    // Keep the 60-second accidental-tap guard in step with an AUTOMATIC flip.
+    // Without a fresh stamp the guard compares the driver's next tap against the
+    // older break/on-duty stamp and reads it as a mis-tap, so a driver put off duty
+    // this way could not tap back on duty inside the guard window. Only devices that
+    // already stamp this driver are written, so a dispatcher's device never claims
+    // the driver's own stamp.
+    try {
+      const { readStatusSince, writeStatusSince } = await import('./statusSince');
+      if (readStatusSince(driverId)) writeStatusSince(driverId, 'off_duty');
+    } catch (_) { /* the guard simply keeps its previous stamp */ }
 
     // Optimistic local UI update
     if (driverAppUser?.id) {
