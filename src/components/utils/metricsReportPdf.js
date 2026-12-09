@@ -1,5 +1,4 @@
 import { jsPDF } from 'jspdf';
-import html2canvas from 'html2canvas';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -10,11 +9,13 @@ const storeMonthRow = (rawMetrics, month, store) => {
   return rows.find((row) => row.storeId === store.id || row.abbreviation === store.abbreviation) || null;
 };
 
+// Normalised counts for one month or day row. Completed is net of returns and
+// After Hrs is split into pickups (P) and patient deliveries (D).
 const counts = (row) => {
   const returned = Number(row?.returned || 0);
   const afterHours = Number(row?.afterHours || 0);
-  const pickups = row?.afterHoursPickups != null ? Number(row.afterHoursPickups) : afterHours;
   const deliveries = Number(row?.afterHoursDeliveries || 0);
+  const pickups = row?.afterHoursPickups != null ? Number(row.afterHoursPickups) : Math.max(0, afterHours - deliveries);
   const completed = Math.max(0, Number(row?.completed || 0) - returned);
   const failed = Number(row?.failed || 0);
   return { completed, failed, returned, afterHours, pickups, deliveries, total: completed + failed + returned + afterHours };
@@ -36,114 +37,194 @@ const addTotals = (list) => list.reduce((acc, item) => ({
   total: acc.total + item.total
 }), { completed: 0, failed: 0, returned: 0, afterHours: 0, pickups: 0, deliveries: 0, total: 0 });
 
-const cellRow = (label, c, bold = false) => `<tr${bold ? ' class="tot"' : ''}><td>${label}</td><td>${num(c.completed)}</td><td>${num(c.failed)}</td><td>${num(c.returned)}</td><td>${num(c.pickups)}/${num(c.deliveries)}</td><td>${num(c.total)}</td></tr>`;
+const INK = [15, 23, 42];
+const MUTED = [100, 116, 139];
+const GRID = [203, 213, 225];
+const HEAD_FILL = [241, 245, 249];
+const TOTAL_FILL = [248, 250, 252];
+const CARD_LINE = [226, 232, 240];
 
-const tableHead = '<thead><tr><th>Completed</th><th>Failed</th><th>Returns</th><th>After Hrs (P/D)</th><th>Total</th></tr></thead>';
-
-const STYLE = `
-<style>
-.rpt { width: 900px; background:#fff; font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; color:#0f172a; }
-.rpt h1 { font-size:22px; margin:0 0 3px; font-weight:700; }
-.rpt .sub { color:#64748b; font-size:11px; line-height:1.45; margin-bottom:4px; }
-.rpt h2 { font-size:13px; margin:14px 0 6px; padding-bottom:3px; border-bottom:2px solid #0f172a; }
-.rpt h3 { font-size:11px; margin:0 0 4px; font-weight:600; }
-.rpt table { width:100%; border-collapse:collapse; font-size:10px; }
-.rpt th, .rpt td { border:1px solid #cbd5e1; padding:3px 6px; text-align:right; }
-.rpt th { background:#f1f5f9; font-weight:600; }
-.rpt td:first-child, .rpt th:first-child { text-align:left; }
-.rpt tr.tot td { font-weight:700; background:#f8fafc; }
-.rpt .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-.rpt .card { border:1px solid #e2e8f0; border-radius:6px; padding:7px 8px; }
-.rpt .day table { font-size:9px; }
-.rpt .day th, .rpt .day td { padding:2px 5px; }
-</style>`;
-
-const buildBlocks = ({ year, stores, rawMetrics, month, cityName }) => {
-  const monthList = month ? [month] : Array.from({ length: 12 }, (_, index) => index + 1);
-  const blocks = [];
-
-  const scopeNames = stores.map((store) => `${store.name} (${store.abbreviation})`).join(', ');
-  blocks.push(`<div class="rpt">${STYLE}
-    <h1>Delivery statistics ${year}</h1>
-    <div class="sub">${cityName ? cityName + ' - ' : ''}${scopeNames}${month ? ` - ${MONTHS[month - 1]}` : ' - full year'}</div>
-    <div class="sub">Completed excludes returns. After Hrs (P/D) is after-hours pickups / after-hours patient deliveries, counted outside completed.</div>
-  </div>`);
-
-  const totalRows = stores.map((store) => {
-    const c = addTotals(monthList.map((m) => monthCounts(rawMetrics, m, store)));
-    return cellRow(`${store.name} (${store.abbreviation})`, c);
-  });
-  if (stores.length > 1) {
-    totalRows.push(cellRow('Both stores', addTotals(stores.map((store) => addTotals(monthList.map((m) => monthCounts(rawMetrics, m, store))))), true));
-  }
-  blocks.push(`<div class="rpt">${STYLE}<h2>${month ? `${MONTHS[month - 1]} ${year} totals` : `${year} totals`}</h2>
-    <table><thead><tr><th>Store</th>${tableHead.replace('<thead><tr>', '').replace('</tr></thead>', '')}</tr></thead><tbody>${totalRows.join('')}</tbody></table>
-  </div>`);
-
-  if (monthList.length > 1) {
-    stores.forEach((store) => {
-      const rows = monthList.map((m) => cellRow(MONTHS[m - 1], monthCounts(rawMetrics, m, store)));
-      rows.push(cellRow('Total', addTotals(monthList.map((m) => monthCounts(rawMetrics, m, store))), true));
-      blocks.push(`<div class="rpt">${STYLE}<h2>Month by month - ${store.name} (${store.abbreviation})</h2>
-        <table><thead><tr><th>Month</th>${tableHead.replace('<thead><tr>', '').replace('</tr></thead>', '')}</tr></thead><tbody>${rows.join('')}</tbody></table>
-      </div>`);
-    });
-  }
-
-  const dayCards = [];
-  stores.forEach((store) => {
-    monthList.forEach((m) => {
-      const days = dayRows(rawMetrics, m, store).map((row) => ({ row, c: counts(row) })).
-      filter((entry) => entry.c.total > 0);
-      if (!days.length) return;
-      const rows = days.map((entry) => cellRow(`Day ${entry.row.day}`, entry.c));
-      rows.push(cellRow('Total', addTotals(days.map((entry) => entry.c)), true));
-      dayCards.push(`<div class="card day"><h3>${store.abbreviation} - ${MONTHS[m - 1]} ${year}</h3>
-        <table><thead><tr><th>Day</th>${tableHead.replace('<thead><tr>', '').replace('</tr></thead>', '')}</tr></thead><tbody>${rows.join('')}</tbody></table>
-      </div>`);
-    });
-  });
-  for (let i = 0; i < dayCards.length; i += 2) {
-    blocks.push(`<div class="rpt">${STYLE}${i === 0 ? '<h2>Daily breakdown</h2>' : ''}<div class="grid">${dayCards.slice(i, i + 2).join('')}</div></div>`);
-  }
-
-  return blocks;
-};
+const cells = (label, c) => [label, num(c.completed), num(c.failed), num(c.returned), `${num(c.pickups)}/${num(c.deliveries)}`, num(c.total)];
 
 /**
- * Statistics PDF for Admin Metrics share (owner Dec 9 2026). Renders the same
- * styled report as the printed pack (totals, month by month, daily breakdown, with
- * a Total column and After Hrs (P/D)) and paginates it into a jsPDF document.
+ * Statistics PDF for the Admin Metrics Share button (owner Dec 9 2026). Same look as
+ * the printed Sherwood Park pack: dark title rule, grey header cells, bordered cards
+ * two to a row. Drawn straight into jsPDF as vector text (sharp, selectable, small),
+ * not screenshotted. Every table carries a Total column and After Hrs (P/D).
+ * Synchronous, but kept async-compatible for the caller.
  */
 export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, month = null, cityName = '' }) => {
   const doc = new jsPDF({ unit: 'pt', format: 'letter' });
-  const pageWidth = doc.internal.pageSize.getWidth();
-  const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 30;
-  const contentWidth = pageWidth - margin * 2;
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const margin = 32;
+  const usable = pageW - margin * 2;
+  const gap = 10;
+  const cardW = (usable - gap) / 2;
   let y = margin;
 
-  const host = document.createElement('div');
-  host.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px;background:#ffffff;z-index:-1;';
-  document.body.appendChild(host);
+  const setInk = () => doc.setTextColor(...INK);
 
-  try {
-    const blocks = buildBlocks({ year, stores, rawMetrics, month, cityName });
-    for (const html of blocks) {
-      host.innerHTML = html;
-      const canvas = await html2canvas(host, { backgroundColor: '#ffffff', scale: 1.6, logging: false });
-      if (!canvas.width) continue;
-      const height = canvas.height * (contentWidth / canvas.width);
-      if (y + height > pageHeight - margin && y > margin) {
-        doc.addPage();
-        y = margin;
+  const newPage = () => {
+    doc.addPage();
+    y = margin;
+  };
+
+  const heading = (text, size = 13) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(size);
+    setInk();
+    doc.text(text, margin, y);
+    y += 4;
+    doc.setDrawColor(...INK);
+    doc.setLineWidth(1.6);
+    doc.line(margin, y, margin + usable, y);
+    y += 10;
+  };
+
+  /**
+   * Draws a table at (x, top) in width w. First column left aligned, the rest right
+   * aligned, last row bold when `totalRow`. Returns the bottom y. When `dryRun` it
+   * only measures.
+   */
+  const table = ({ x, top, w, head, rows, fontSize, rowH, firstColW, dryRun = false }) => {
+    const rest = (w - firstColW) / (head.length - 1);
+    const colX = (index) => index === 0 ? x : x + firstColW + rest * (index - 1);
+    const colW = (index) => index === 0 ? firstColW : rest;
+    let cy = top;
+    const drawRow = (values, kind) => {
+      if (!dryRun) {
+        if (kind === 'head') {
+          doc.setFillColor(...HEAD_FILL);
+          doc.rect(x, cy, w, rowH, 'F');
+        } else if (kind === 'total') {
+          doc.setFillColor(...TOTAL_FILL);
+          doc.rect(x, cy, w, rowH, 'F');
+        }
+        doc.setDrawColor(...GRID);
+        doc.setLineWidth(0.5);
+        doc.rect(x, cy, w, rowH);
+        doc.setFont('helvetica', kind === 'body' ? 'normal' : 'bold');
+        doc.setFontSize(fontSize);
+        setInk();
+        values.forEach((value, index) => {
+          if (index > 0) doc.line(colX(index), cy, colX(index), cy + rowH);
+          const ty = cy + rowH / 2 + fontSize * 0.35;
+          if (index === 0) doc.text(String(value), colX(index) + 4, ty);else
+          doc.text(String(value), colX(index) + colW(index) - 4, ty, { align: 'right' });
+        });
       }
-      doc.addImage(canvas.toDataURL('image/jpeg', 0.82), 'JPEG', margin, y, contentWidth, height);
-      y += height + 10;
+      cy += rowH;
+    };
+    drawRow(head, 'head');
+    rows.forEach((values, index) => drawRow(values, index === rows.length - 1 && rows.totalRow ? 'total' : 'body'));
+    return cy;
+  };
+
+  const longHead = ['Month', 'Completed', 'Failed', 'Returns', 'After Hrs (P/D)', 'Total'];
+  const shortHead = (first) => [first, 'Comp', 'Fail', 'Ret', 'AH (P/D)', 'Total'];
+
+  const withTotal = (rows) => {
+    rows.totalRow = true;
+    return rows;
+  };
+
+  // Cards: bordered box, bold title, table inside. Returns the card height so a
+  // pair can share a baseline.
+  const cardHeight = (rowCount, rowH) => 6 + 12 + rowH * (rowCount + 1) + 6;
+  const drawCard = ({ x, top, w, title, head, rows, fontSize, rowH, firstColW, height }) => {
+    doc.setDrawColor(...CARD_LINE);
+    doc.setLineWidth(0.8);
+    doc.roundedRect(x, top, w, height, 4, 4);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    setInk();
+    doc.text(title, x + 8, top + 15);
+    table({ x: x + 8, top: top + 20, w: w - 16, head, rows, fontSize, rowH, firstColW });
+  };
+
+  const monthList = month ? [month] : Array.from({ length: 12 }, (_, index) => index + 1);
+  const scopeNames = stores.map((store) => `${store.name} (${store.abbreviation})`).join(' and ');
+  const today = new Date().toLocaleDateString('en-CA', { day: 'numeric', month: 'long', year: 'numeric' });
+
+  // Page 1: title, totals, month by month
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(21);
+  setInk();
+  doc.text(`${cityName ? cityName + ' ' : ''}${year} delivery statistics`, margin, y + 14);
+  y += 24;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(...MUTED);
+  doc.text(`${scopeNames}${month ? ' - ' + MONTHS[month - 1] : ''} - generated ${today} - completed excludes returns`, margin, y + 4);
+  y += 20;
+
+  heading(month ? `${MONTHS[month - 1]} ${year} totals` : `${year} totals`);
+  const storeTotals = stores.map((store) => ({ store, c: addTotals(monthList.map((m) => monthCounts(rawMetrics, m, store))) }));
+  const totalRows = storeTotals.map(({ store, c }) => cells(`${store.name} (${store.abbreviation})`, c));
+  if (stores.length > 1) totalRows.push(cells('All stores', addTotals(storeTotals.map((entry) => entry.c))));
+  if (stores.length > 1) totalRows.totalRow = true;
+  y = table({
+    x: margin, top: y, w: usable, head: ['Store', 'Completed', 'Failed', 'Returns', 'After Hrs (P/D)', 'Total'],
+    rows: totalRows, fontSize: 9.5, rowH: 18, firstColW: usable - 5 * 78
+  }) + 14;
+
+  if (monthList.length > 1) {
+    heading('Month by month');
+    const rowH = 16;
+    const cardsHeight = cardHeight(monthList.length + 1, rowH);
+    for (let i = 0; i < stores.length; i += 2) {
+      if (y + cardsHeight > pageH - margin) newPage();
+      stores.slice(i, i + 2).forEach((store, offset) => {
+        const rows = monthList.map((m) => cells(MONTHS[m - 1], monthCounts(rawMetrics, m, store)));
+        rows.push(cells('Total', addTotals(monthList.map((m) => monthCounts(rawMetrics, m, store)))));
+        drawCard({
+          x: margin + offset * (cardW + gap), top: y, w: cardW, title: `${store.name} (${store.abbreviation}) - monthly ${year}`,
+          head: longHead, rows: withTotal(rows), fontSize: 8.5, rowH, firstColW: 58, height: cardsHeight
+        });
+      });
+      y += cardsHeight + gap;
     }
-  } finally {
-    document.body.removeChild(host);
   }
+
+  // Daily cards: two to a row, rows share the tallest card's height
+  const dayCards = [];
+  stores.forEach((store) => {
+    monthList.forEach((m) => {
+      const days = dayRows(rawMetrics, m, store).map((entry) => ({ entry, c: counts(entry) })).filter((item) => item.c.total > 0);
+      if (!days.length) return;
+      const rows = days.map((item) => cells(String(item.entry.day), item.c));
+      rows.push(cells('Total', addTotals(days.map((item) => item.c))));
+      dayCards.push({ title: `${store.abbreviation} - ${MONTHS[m - 1]} ${year} (daily)`, rows: withTotal(rows) });
+    });
+  });
+
+  if (dayCards.length) {
+    const dayRowH = 8.6;
+    const dayFont = 5.9;
+    newPage();
+    heading('Daily breakdown');
+    for (let i = 0; i < dayCards.length; i += 2) {
+      const pair = dayCards.slice(i, i + 2);
+      const tallest = Math.max(...pair.map((card) => cardHeight(card.rows.length, dayRowH)));
+      if (y + tallest > pageH - margin - 20) newPage();
+      pair.forEach((card, offset) => {
+        drawCard({
+          x: margin + offset * (cardW + gap), top: y, w: cardW, title: card.title,
+          head: shortHead('Day'), rows: card.rows, fontSize: dayFont, rowH: dayRowH, firstColW: 36, height: tallest
+        });
+      });
+      y += tallest + gap;
+    }
+  }
+
+  const note = 'Completed counts finished patient and inter-store deliveries with returns taken out. Returns are patient deliveries marked (RTN). Failed counts failed deliveries. After Hrs (P/D) is after-hours pickups / after-hours patient deliveries, counted outside the completed figure. Total is Completed + Failed + Returns + After Hrs.';
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(...MUTED);
+  const lines = doc.splitTextToSize(note, usable);
+  if (y + lines.length * 9 > pageH - margin) newPage();
+  doc.text(lines, margin, y + 8);
 
   return doc;
 };
