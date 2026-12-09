@@ -977,9 +977,9 @@ export default function AdminMetrics() {
         tickedStores.forEach((store, storeIndex) => {
           const entry = (perStore[store.id] || []).find((d) => d.day === day);
           const detail = { completed: 0, failed: 0, returned: 0, value: 0 };
-          if (valueMode === 'fees') detail.value = entry?.fees || 0;
-          else if (valueMode === 'extra_km') detail.value = entry?.extra_km || 0;
-          else {
+          if (valueMode === 'fees') detail.value = entry?.fees || 0;else
+          if (valueMode === 'extra_km') detail.value = entry?.extra_km || 0;else
+          {
             detail.completed = (entry?.completed || 0) + (entry?.afterHours || 0);
             detail.failed = entry?.failed || 0;
             detail.returned = entry?.returned || 0;
@@ -1213,16 +1213,16 @@ export default function AdminMetrics() {
   // fee / extra-km rows in the other two modes.
   const driverTotalChartData = metricsViewMode === 'deliveries' ? driverStatusChart.totalData : bottomDriverChartData;
   const driverTotalSeries =
-    metricsViewMode === 'deliveries' ?
-    [
-      { key: 'completed', label: 'Completed', color: '#10b981' },
-      { key: 'failed', label: 'Failed', color: '#ef4444' },
-      { key: 'returned', label: 'Returns', color: '#f97316' },
-      { key: 'afterHours', label: 'After Hours', color: '#0ea5e9' }
-    ] :
-    metricsViewMode === 'fees' ?
-    [{ key: 'fees', label: 'App Fees', color: '#f59e0b' }] :
-    [{ key: 'extraKm', label: 'Extra KM', color: '#8b5cf6' }];
+  metricsViewMode === 'deliveries' ?
+  [
+  { key: 'completed', label: 'Completed', color: '#10b981' },
+  { key: 'failed', label: 'Failed', color: '#ef4444' },
+  { key: 'returned', label: 'Returns', color: '#f97316' },
+  { key: 'afterHours', label: 'After Hours', color: '#0ea5e9' }] :
+
+  metricsViewMode === 'fees' ?
+  [{ key: 'fees', label: 'App Fees', color: '#f59e0b' }] :
+  [{ key: 'extraKm', label: 'Extra KM', color: '#8b5cf6' }];
 
   // ── Share: build the statistics PDF for whatever the page is showing ──────
   // Owner request Dec 9 2026: the share button now produces the same report as the
@@ -1273,7 +1273,7 @@ export default function AdminMetrics() {
           Admin Metrics
         </h1>
         {/* Named here (not in the hidden control bar) so a shared screenshot
-           always says which stores it covers. */}
+          always says which stores it covers. */}
         {storeFilterActive &&
       <p className="text-xs font-medium mt-0.5 hidden" style={{ color: '#b45309' }}>
             Stores: {storeSelectionNames} ({storeSelectionCount} of {cityStores.length || storeSelectionCount})
@@ -1615,8 +1615,8 @@ export default function AdminMetrics() {
         </div>
 
         {/* Row 2: Store Breakdown or Day-by-Day Breakdown. With two or more stores
-             ticked this same card flips to a month-by-month view instead of gaining a
-             second chart (owner correction Dec 8 2026). */}
+                ticked this same card flips to a month-by-month view instead of gaining a
+                second chart (owner correction Dec 8 2026). */}
         <Card className="min-h-0 overflow-hidden bg-surface border-surface">
           <CardHeader className="px-4 py-2 space-y-1.5 flex flex-row items-center justify-between">
             <CardTitle className="flex items-center gap-2">
@@ -1740,8 +1740,8 @@ export default function AdminMetrics() {
                 </div>
 
                 {/* Owner request Dec 9 2026: the counts live in three rows under the
-                    graph, one column per bar, so every bar is readable without
-                    crowding numbers into thin segments. */}
+                     graph, one column per bar, so every bar is readable without
+                     crowding numbers into thin segments. */}
                 {!storeBreakdownChart.valueMode &&
                 <div className="flex">
                     <div className="w-16 shrink-0 pr-1.5 text-right text-[9px] font-semibold leading-4">
@@ -1890,10 +1890,10 @@ export default function AdminMetrics() {
 
 
         {/* Row 3: Driver totals (quarter width) + driver month-by-month (three
-             quarters) for a store subset; the original live pair keeps an even split. */}
+                quarters) for a store subset; the original live pair keeps an even split. */}
         <div className="grid grid-cols-1 lg:grid-cols-10 gap-6">
         {storeFilterActive ?
-          <>
+            <>
 
           {/* Driver totals for the period */}
           <Card className="min-h-0 overflow-hidden bg-surface border-surface lg:col-span-3">
@@ -1902,19 +1902,19 @@ export default function AdminMetrics() {
                 <Users className="w-5 h-5" />
                 {metricsViewMode === 'fees' ? 'Driver App Fees' : metricsViewMode === 'extra_km' ? 'Driver Extra KM' : 'Driver Breakdown'}
                 {selectedStoreMonth ?
-                ` - ${selectedStoreMonth.storeName || selectedStoreMonth.storeAbbr}` :
-                selectedMonth ?
-                ` (${MONTH_NAMES[selectedMonth - 1]} ${selectedYear})` :
-                ` (All ${selectedYear})`
-                }
+                    ` - ${selectedStoreMonth.storeName || selectedStoreMonth.storeAbbr}` :
+                    selectedMonth ?
+                    ` (${MONTH_NAMES[selectedMonth - 1]} ${selectedYear})` :
+                    ` (All ${selectedYear})`
+                    }
                 {storeFilterActive && !selectedStoreMonth ? ` - ${storeSelectionNames}` : ''}
               </CardTitle>
               <Button
-                  variant="outline"
-                  size="sm"
-                  className="gap-1.5 whitespace-nowrap"
-                  onClick={exportUnknownDriverRows}
-                  disabled={isExportingUnknown}>
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5 whitespace-nowrap hidden"
+                    onClick={exportUnknownDriverRows}
+                    disabled={isExportingUnknown}>
                 <Download className="w-3.5 h-3.5" />
                 {isExportingUnknown ? 'Exporting…' : 'Unknown Driver (CSV)'}
               </Button>
@@ -1925,40 +1925,40 @@ export default function AdminMetrics() {
                   <BarChart data={driverTotalChartData} barCategoryGap="15%">
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border-slate-200)" />
                     <XAxis
-                        dataKey="name"
-                        tick={{ fill: 'var(--text-slate-600)', fontSize: 11 }}
-                        interval={0}
-                        angle={-45}
-                        textAnchor="end"
-                        height={80} />
+                          dataKey="name"
+                          tick={{ fill: 'var(--text-slate-600)', fontSize: 11 }}
+                          interval={0}
+                          angle={-45}
+                          textAnchor="end"
+                          height={80} />
                     <YAxis tick={{ fill: 'var(--text-slate-600)', fontSize: 12 }} />
                     <Tooltip
-                        contentStyle={{
-                          background: 'white',
-                          border: '1px solid #e2e8f0',
-                          borderRadius: '8px'
-                        }}
-                        formatter={(value, name) => [
-                        metricsViewMode === 'fees' ? `$${Number(value || 0).toFixed(2)}` :
-                        metricsViewMode === 'extra_km' ? Number(value || 0).toFixed(2) :
-                        Number(value || 0).toLocaleString(), name]
-                        } />
+                          contentStyle={{
+                            background: 'white',
+                            border: '1px solid #e2e8f0',
+                            borderRadius: '8px'
+                          }}
+                          formatter={(value, name) => [
+                          metricsViewMode === 'fees' ? `$${Number(value || 0).toFixed(2)}` :
+                          metricsViewMode === 'extra_km' ? Number(value || 0).toFixed(2) :
+                          Number(value || 0).toLocaleString(), name]
+                          } />
                     <Legend wrapperStyle={{ fontSize: '11px' }} />
                     {driverTotalSeries.map((entry) =>
-                    <Bar
-                      key={entry.key}
-                      dataKey={entry.key}
-                      stackId="driverTotal"
-                      fill={entry.color}
-                      name={entry.label}
-                      radius={[2, 2, 0, 0]} />
+                        <Bar
+                          key={entry.key}
+                          dataKey={entry.key}
+                          stackId="driverTotal"
+                          fill={entry.color}
+                          name={entry.label}
+                          radius={[2, 2, 0, 0]} />
 
-                    )}
+                        )}
                   </BarChart>
                 </ResponsiveContainer>
               </div>
               {metricsViewMode === 'deliveries' &&
-              <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 px-2 text-[10px] leading-4">
+                  <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 px-2 text-[10px] leading-4">
                   <span className="flex items-center justify-between gap-1">
                     <span className="text-emerald-600">Completed</span>
                     <span className="font-semibold tabular-nums text-slate-700">{(driverStatusChart.scopeTotals?.completed || 0).toLocaleString()}</span>
@@ -1976,7 +1976,7 @@ export default function AdminMetrics() {
                     <span className="font-semibold tabular-nums text-slate-700">{(driverStatusChart.scopeTotals?.afterHours || 0).toLocaleString()}</span>
                   </span>
                 </div>
-              }
+                  }
             </CardContent>
           </Card>
 
@@ -1991,45 +1991,45 @@ export default function AdminMetrics() {
             </CardHeader>
             <CardContent className="px-1 py-3">
               {storeFilterActive ?
-              <>
+                  <>
               {driverStatusChart.dailyRows.length > 0 ?
-              <div>
+                    <div>
                 <div className="h-[300px]">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart
-                      data={driverStatusChart.dailyRows}
-                      margin={{ top: 6, right: 8, bottom: 0, left: 0 }}
-                      barCategoryGap="18%">
+                            data={driverStatusChart.dailyRows}
+                            margin={{ top: 6, right: 8, bottom: 0, left: 0 }}
+                            barCategoryGap="18%">
                       <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                       <XAxis dataKey="day" interval={0} height={22} tick={{ fill: 'var(--text-slate-600)', fontSize: 10 }} />
                       <YAxis width={44} tick={{ fill: 'var(--text-slate-600)', fontSize: 11 }} />
                       <Tooltip
-                        cursor={{ fill: 'rgba(148,163,184,0.12)' }}
-                        content={({ active, payload }) => {
-                          if (!active || !payload || !payload.length) return null;
-                          const row = payload[0].payload;
-                          const entries = driverStatusChart.dailySeries.
-                          map((series) => ({ series, value: row[series.key] || 0 })).
-                          filter((entry) => entry.value > 0);
-                          if (!entries.length) return null;
-                          return (
-                            <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs shadow-sm">
+                              cursor={{ fill: 'rgba(148,163,184,0.12)' }}
+                              content={({ active, payload }) => {
+                                if (!active || !payload || !payload.length) return null;
+                                const row = payload[0].payload;
+                                const entries = driverStatusChart.dailySeries.
+                                map((series) => ({ series, value: row[series.key] || 0 })).
+                                filter((entry) => entry.value > 0);
+                                if (!entries.length) return null;
+                                return (
+                                  <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs shadow-sm">
                               <div className="mb-1 font-semibold text-slate-900">
                                 {MONTH_NAMES[selectedMonth - 1]} {row.day}, {selectedYear}
                               </div>
                               {entries.map((entry) =>
-                              <div key={entry.series.key} className="flex items-center gap-1.5 py-0.5">
+                                    <div key={entry.series.key} className="flex items-center gap-1.5 py-0.5">
                                   <span className="inline-block h-2 w-2 rounded-sm" style={{ backgroundColor: entry.series.color }} />
                                   <span className="text-slate-700">{entry.series.label}</span>
                                   <span className="ml-auto pl-2 tabular-nums text-slate-900">{entry.value.toLocaleString()}</span>
                                 </div>
-                              )}
+                                    )}
                             </div>);
 
-                        }} />
+                              }} />
                       {driverStatusChart.dailySeries.map((entry) =>
-                      <Bar key={entry.key} dataKey={entry.key} stackId={entry.stackId} fill={entry.color} name={entry.label} />
-                      )}
+                            <Bar key={entry.key} dataKey={entry.key} stackId={entry.stackId} fill={entry.color} name={entry.label} />
+                            )}
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -2040,43 +2040,43 @@ export default function AdminMetrics() {
                   <div className="flex-1 pr-2">
                     <div className="flex">
                       {driverStatusChart.dailyRows.map((row) =>
-                      <div key={row.day} className="flex-1 text-center text-[9px] leading-4 tabular-nums text-slate-700">
+                            <div key={row.day} className="flex-1 text-center text-[9px] leading-4 tabular-nums text-slate-700">
                           {row.total || ''}
                         </div>
-                      )}
+                            )}
                     </div>
                   </div>
                 </div>
               </div> :
-              <>
+                    <>
 
               <div className="h-[300px]">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
-                    data={driverStatusChart.monthChartData}
-                    margin={{ top: 6, right: 8, bottom: 0, left: 0 }}
-                    barCategoryGap="20%">
+                            data={driverStatusChart.monthChartData}
+                            margin={{ top: 6, right: 8, bottom: 0, left: 0 }}
+                            barCategoryGap="20%">
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                     <XAxis dataKey="month" interval={0} height={22} tick={{ fill: 'var(--text-slate-600)', fontSize: 11 }} />
                     <YAxis width={44} tick={{ fill: 'var(--text-slate-600)', fontSize: 11 }} />
                     <Tooltip
-                      cursor={{ fill: 'rgba(148,163,184,0.12)' }}
-                      content={({ active, payload }) => {
-                        if (!active || !payload || !payload.length) return null;
-                        const row = payload[0].payload;
-                        const entries = driverStatusChart.drivers.
-                        map((driver) => ({
-                          driver,
-                          completed: row[`${driver.driverId}_completed`] || 0,
-                          failed: row[`${driver.driverId}_failed`] || 0
-                        })).
-                        filter((entry) => entry.completed + entry.failed > 0);
-                        if (!entries.length) return null;
-                        return (
-                          <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs shadow-sm">
+                              cursor={{ fill: 'rgba(148,163,184,0.12)' }}
+                              content={({ active, payload }) => {
+                                if (!active || !payload || !payload.length) return null;
+                                const row = payload[0].payload;
+                                const entries = driverStatusChart.drivers.
+                                map((driver) => ({
+                                  driver,
+                                  completed: row[`${driver.driverId}_completed`] || 0,
+                                  failed: row[`${driver.driverId}_failed`] || 0
+                                })).
+                                filter((entry) => entry.completed + entry.failed > 0);
+                                if (!entries.length) return null;
+                                return (
+                                  <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs shadow-sm">
                             <div className="mb-1 font-semibold text-slate-900">{row.month} {selectedYear}</div>
                             {entries.map((entry) =>
-                            <div key={entry.driver.driverId} className="flex items-center gap-1.5 py-0.5">
+                                    <div key={entry.driver.driverId} className="flex items-center gap-1.5 py-0.5">
                                 <span className="inline-block h-2 w-2 rounded-sm" style={{ backgroundColor: entry.driver.color }} />
                                 <span className="text-slate-700">{entry.driver.name}</span>
                                 <span className="ml-auto pl-2 tabular-nums text-slate-900">
@@ -2084,25 +2084,25 @@ export default function AdminMetrics() {
                                 </span>
                                 <span className="pl-1 tabular-nums text-red-500">{entry.failed ? `(${entry.failed} f)` : ''}</span>
                               </div>
-                            )}
+                                    )}
                           </div>);
 
-                      }} />
+                              }} />
                     {driverStatusChart.monthSeries.map((entry) =>
-                    <Bar
-                      key={entry.key}
-                      dataKey={entry.key}
-                      stackId={entry.stackId}
-                      fill={entry.color}
-                      name={entry.label} />
+                            <Bar
+                              key={entry.key}
+                              dataKey={entry.key}
+                              stackId={entry.stackId}
+                              fill={entry.color}
+                              name={entry.label} />
 
-                    )}
+                            )}
                   </BarChart>
                 </ResponsiveContainer>
               </div>
 
               {/* Owner request Dec 9 2026: no driver names or figures here, just the
-                  total under each month bar, with the colour bullets left in the legend. */}
+                           total under each month bar, with the colour bullets left in the legend. */}
               <div className="flex">
                 <div className="w-11 shrink-0 pr-1 text-right text-[9px] font-semibold leading-4 text-slate-600">
                   Total:
@@ -2110,64 +2110,64 @@ export default function AdminMetrics() {
                 <div className="flex-1 pr-2">
                   <div className="flex">
                     {driverStatusChart.monthTotalsRow.map((total, index) =>
-                    <div key={index} className="flex-1 text-center text-[9px] leading-4 tabular-nums text-slate-700">
+                            <div key={index} className="flex-1 text-center text-[9px] leading-4 tabular-nums text-slate-700">
                         {total || ''}
                       </div>
-                    )}
+                            )}
                   </div>
                 </div>
               </div>
 
               </>
-              }
+                    }
 
               <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-2 pt-1">
                 {driverStatusChart.drivers.map((driver) =>
-                <span key={driver.driverId} className="flex items-center gap-1 text-[11px] text-slate-600">
+                      <span key={driver.driverId} className="flex items-center gap-1 text-[11px] text-slate-600">
                     <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: driver.color }} />
                     {driver.name}
                   </span>
-                )}
+                      )}
               </div>
             
               </> :
-              <>
+                  <>
 
               <div className="h-[300px]">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={driverStatusChart.flatRows} barCategoryGap="18%">
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                     <XAxis
-                        dataKey="key"
-                        interval={0}
-                        height={30}
-                        tick={(props) => {
-                          const row = driverStatusChart.flatRows[props.index];
-                          if (!row || !row.firstInMonth) return <g />;
-                          return (
-                            <text x={props.x} y={props.y + 14} textAnchor="middle" fill="var(--text-slate-600)" fontSize={11} fontWeight="600">
+                            dataKey="key"
+                            interval={0}
+                            height={30}
+                            tick={(props) => {
+                              const row = driverStatusChart.flatRows[props.index];
+                              if (!row || !row.firstInMonth) return <g />;
+                              return (
+                                <text x={props.x} y={props.y + 14} textAnchor="middle" fill="var(--text-slate-600)" fontSize={11} fontWeight="600">
                               {row.month}
                             </text>);
 
-                        }} />
+                            }} />
                     <YAxis tick={{ fill: 'var(--text-slate-600)', fontSize: 12 }} />
                     <Tooltip
-                        cursor={{ fill: 'rgba(148,163,184,0.12)' }}
-                        content={({ active, payload }) => {
-                          if (!active || !payload || !payload.length) return null;
-                          const row = payload[0].payload;
-                          return (
-                            <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs shadow-sm">
+                            cursor={{ fill: 'rgba(148,163,184,0.12)' }}
+                            content={({ active, payload }) => {
+                              if (!active || !payload || !payload.length) return null;
+                              const row = payload[0].payload;
+                              return (
+                                <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs shadow-sm">
                               <div className="font-semibold text-slate-900">{row.month} - {row.driverName}</div>
                               <div className="text-emerald-600">Completed: {Number(row.completed || 0).toLocaleString()}</div>
                               <div className="text-red-500">Failed: {Number(row.failed || 0).toLocaleString()}</div>
                             </div>);
 
-                        }} />
+                            }} />
                     <Bar dataKey="completed" stackId="status" name="Completed" radius={[2, 2, 0, 0]}>
                       {driverStatusChart.flatRows.map((row) =>
-                      <Cell key={`c-${row.key}`} fill={row.color} />
-                      )}
+                            <Cell key={`c-${row.key}`} fill={row.color} />
+                            )}
                     </Bar>
                     <Bar dataKey="failed" stackId="status" name="Failed" fill="#ef4444" radius={[2, 2, 0, 0]} />
                   </BarChart>
@@ -2175,11 +2175,11 @@ export default function AdminMetrics() {
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pt-1">
                 {driverStatusChart.drivers.map((driver) =>
-                <span key={driver.driverId} className="flex items-center gap-1 text-[11px] text-slate-600">
+                      <span key={driver.driverId} className="flex items-center gap-1 text-[11px] text-slate-600">
                     <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: driver.color }} />
                     {driver.name}
                   </span>
-                )}
+                      )}
                 <span className="flex items-center gap-1 text-[11px] text-slate-600">
                   <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: '#ef4444' }} />
                   Failed
@@ -2190,7 +2190,7 @@ export default function AdminMetrics() {
             </CardContent>
           </Card>
           </> :
-          <>
+            <>
 
           {/* Monthly Deliveries Chart - Shows daily breakdown when month selected */}
           <Card className="min-h-0 overflow-hidden bg-surface border-surface lg:col-span-5">
@@ -2198,16 +2198,16 @@ export default function AdminMetrics() {
               <CardTitle className="flex items-center gap-2 text-body">
                 <BarChart3 className="w-5 h-5" />
                 {selectedMonth ?
-                  `Daily ${metricsViewMode === 'fees' ? 'App Fees' : metricsViewMode === 'extra_km' ? 'Extra KM' : 'Deliveries'} - ${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}${selectedDriverId !== 'all' ? ` - ${driverDisplayName(displayMetricsData.driverData?.find((d) => d.driverId === selectedDriverId))}` : ''}` :
-                  `Monthly ${metricsViewMode === 'fees' ? 'App Fees' : metricsViewMode === 'extra_km' ? 'Extra KM' : 'Deliveries'} (${selectedYear})${selectedDriverId !== 'all' ? ` - ${driverDisplayName(displayMetricsData.driverData?.find((d) => d.driverId === selectedDriverId))}` : ''}`
-                  }
+                    `Daily ${metricsViewMode === 'fees' ? 'App Fees' : metricsViewMode === 'extra_km' ? 'Extra KM' : 'Deliveries'} - ${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}${selectedDriverId !== 'all' ? ` - ${driverDisplayName(displayMetricsData.driverData?.find((d) => d.driverId === selectedDriverId))}` : ''}` :
+                    `Monthly ${metricsViewMode === 'fees' ? 'App Fees' : metricsViewMode === 'extra_km' ? 'Extra KM' : 'Deliveries'} (${selectedYear})${selectedDriverId !== 'all' ? ` - ${driverDisplayName(displayMetricsData.driverData?.find((d) => d.driverId === selectedDriverId))}` : ''}`
+                    }
               </CardTitle>
               <Button
-                  variant="outline"
-                  size="sm"
-                  className="mt-2 self-start gap-1.5"
-                  onClick={exportUnknownDriverRows}
-                  disabled={isExportingUnknown}>
+                    variant="outline"
+                    size="sm"
+                    className="mt-2 self-start gap-1.5"
+                    onClick={exportUnknownDriverRows}
+                    disabled={isExportingUnknown}>
                   
                 <Download className="w-3.5 h-3.5" />
                 {isExportingUnknown ? 'Exporting…' : 'Export Unknown Driver (CSV)'}
@@ -2219,13 +2219,13 @@ export default function AdminMetrics() {
                   <BarChart data={bottomTimeChartData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border-slate-200)" />
                     <XAxis
-                        dataKey={selectedMonth ? "day" : "month"}
-                        tick={selectedMonth ? (props) => {
-                          const { x, y, payload } = props;
-                          const dayData = bottomTimeChartData.find((d) => d.day === payload.value);
-                          const total = metricsViewMode === 'fees' ? dayData?.fees || 0 : metricsViewMode === 'extra_km' ? dayData?.extraKm || 0 : (dayData?.billable || 0) + (dayData?.nonBillable || 0);
-                          return (
-                            <g transform={`translate(${x},${y})`}>
+                          dataKey={selectedMonth ? "day" : "month"}
+                          tick={selectedMonth ? (props) => {
+                            const { x, y, payload } = props;
+                            const dayData = bottomTimeChartData.find((d) => d.day === payload.value);
+                            const total = metricsViewMode === 'fees' ? dayData?.fees || 0 : metricsViewMode === 'extra_km' ? dayData?.extraKm || 0 : (dayData?.billable || 0) + (dayData?.nonBillable || 0);
+                            return (
+                              <g transform={`translate(${x},${y})`}>
                             <text x={0} y={0} dy={12} textAnchor="middle" fill="var(--text-slate-600)" fontSize={10}>
                               {payload.value}
                             </text>
@@ -2234,29 +2234,29 @@ export default function AdminMetrics() {
                             </text>
                           </g>);
 
-                        } : { fill: 'var(--text-slate-600)', fontSize: 12 }}
-                        interval={selectedMonth ? 0 : 0}
-                        height={selectedMonth ? 40 : 30} />
+                          } : { fill: 'var(--text-slate-600)', fontSize: 12 }}
+                          interval={selectedMonth ? 0 : 0}
+                          height={selectedMonth ? 40 : 30} />
 
                     <YAxis tick={{ fill: 'var(--text-slate-600)', fontSize: 12 }} />
                     <Tooltip
-                        contentStyle={{
-                          background: 'white',
-                          border: '1px solid #e2e8f0',
-                          borderRadius: '8px'
-                        }}
-                        labelFormatter={(label) => selectedMonth ? `Day ${label}` : label} />
+                          contentStyle={{
+                            background: 'white',
+                            border: '1px solid #e2e8f0',
+                            borderRadius: '8px'
+                          }}
+                          labelFormatter={(label) => selectedMonth ? `Day ${label}` : label} />
 
                     <Legend />
                     {metricsViewMode === 'fees' ?
-                      <Bar dataKey="fees" fill="#f59e0b" name="App Fees" radius={[4, 4, 0, 0]} /> : metricsViewMode === 'extra_km' ?
-                      <Bar dataKey="extraKm" fill="#8b5cf6" name="Extra KM" radius={[4, 4, 0, 0]} /> : metricsViewMode === 'deliveries' && showEnvelopeAdjustedTotals ?
-                      <Bar dataKey="adjustedDeliveries" fill="#10b981" name="Adjusted Deliveries" radius={[4, 4, 0, 0]} /> :
-                      <>
+                        <Bar dataKey="fees" fill="#f59e0b" name="App Fees" radius={[4, 4, 0, 0]} /> : metricsViewMode === 'extra_km' ?
+                        <Bar dataKey="extraKm" fill="#8b5cf6" name="Extra KM" radius={[4, 4, 0, 0]} /> : metricsViewMode === 'deliveries' && showEnvelopeAdjustedTotals ?
+                        <Bar dataKey="adjustedDeliveries" fill="#10b981" name="Adjusted Deliveries" radius={[4, 4, 0, 0]} /> :
+                        <>
                         <Bar dataKey="billable" fill={COLORS.billable} name="Billable" radius={[4, 4, 0, 0]} />
                         <Bar dataKey="nonBillable" fill={COLORS.nonBillable} name="Non-Billable" radius={[4, 4, 0, 0]} />
                       </>
-                      }
+                        }
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -2270,46 +2270,46 @@ export default function AdminMetrics() {
                 <Users className="w-5 h-5" />
                 {metricsViewMode === 'fees' ? 'Driver App Fees' : metricsViewMode === 'extra_km' ? 'Driver Extra KM' : 'Driver Breakdown'} 
                 {selectedStoreMonth ?
-                  ` - ${selectedStoreMonth.storeName || selectedStoreMonth.storeAbbr}` :
-                  selectedMonth ?
-                  ` (${MONTH_NAMES[selectedMonth - 1]} ${selectedYear})` :
-                  ` (All ${selectedYear})`
-                  }
+                    ` - ${selectedStoreMonth.storeName || selectedStoreMonth.storeAbbr}` :
+                    selectedMonth ?
+                    ` (${MONTH_NAMES[selectedMonth - 1]} ${selectedYear})` :
+                    ` (All ${selectedYear})`
+                    }
               </CardTitle>
             </CardHeader>
             <CardContent>
               <div className="h-[300px]">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
-                      data={bottomDriverChartData}
-                      barCategoryGap="15%">
+                        data={bottomDriverChartData}
+                        barCategoryGap="15%">
 
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border-slate-200)" />
                     <XAxis
-                        dataKey="name"
-                        tick={{ fill: 'var(--text-slate-600)', fontSize: 11 }}
-                        interval={0}
-                        angle={-45}
-                        textAnchor="end"
-                        height={80} />
+                          dataKey="name"
+                          tick={{ fill: 'var(--text-slate-600)', fontSize: 11 }}
+                          interval={0}
+                          angle={-45}
+                          textAnchor="end"
+                          height={80} />
 
                     <YAxis tick={{ fill: 'var(--text-slate-600)', fontSize: 12 }} />
                     <Tooltip
-                        contentStyle={{
-                          background: 'white',
-                          border: '1px solid #e2e8f0',
-                          borderRadius: '8px'
-                        }} />
+                          contentStyle={{
+                            background: 'white',
+                            border: '1px solid #e2e8f0',
+                            borderRadius: '8px'
+                          }} />
 
                     <Legend wrapperStyle={{ fontSize: '11px' }} />
                     {metricsViewMode === 'fees' ?
-                      <Bar dataKey="fees" fill="#f59e0b" name="App Fees" radius={[2, 2, 0, 0]} /> : metricsViewMode === 'extra_km' ?
-                      <Bar dataKey="extraKm" fill="#8b5cf6" name="Extra KM" radius={[2, 2, 0, 0]} /> :
-                      <>
+                        <Bar dataKey="fees" fill="#f59e0b" name="App Fees" radius={[2, 2, 0, 0]} /> : metricsViewMode === 'extra_km' ?
+                        <Bar dataKey="extraKm" fill="#8b5cf6" name="Extra KM" radius={[2, 2, 0, 0]} /> :
+                        <>
                         <Bar dataKey="billable" fill={COLORS.billable} name="Billable" radius={[2, 2, 0, 0]} />
                         <Bar dataKey="nonBillable" fill={COLORS.nonBillable} name="Non-Billable" radius={[2, 2, 0, 0]} />
                       </>
-                      }
+                        }
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -2325,7 +2325,7 @@ export default function AdminMetrics() {
       </div>
 
       {/* Screenshot Share Modal — native share sheet with the captured image,
-           plus download fallback. Mirrors the Driver Payroll share flow. */}
+            plus download fallback. Mirrors the Driver Payroll share flow. */}
       <ScreenshotShareModal
         isOpen={showScreenshotModal}
         onClose={() => setShowScreenshotModal(false)}
