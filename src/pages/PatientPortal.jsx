@@ -748,7 +748,24 @@ export default function PatientPortal({ embedded = false } = {}) {
   const [updating, setUpdating] = useState(false);
   // Bumped by the header refresh spinner so the map re-frames after the reload.
   const [mapRefitSignal, setMapRefitSignal] = useState(0);
+  // ── LIVE BADGE = "UPDATES ARE ACTUALLY LANDING" (owner report Dec 9 2026) ──
+  // The chip used to be a one-way LATCH: it went green the first time any
+  // realtime push arrived and never went back off, and it counted PUSHES only.
+  // So a portal kept current by the poll (the stop-card "View as Patient" overlay
+  // inside the app, where the shell owns the socket) showed nothing at all even
+  // though the driver's dot was moving, and a portal whose socket had died still
+  // claimed Live forever. The owner's definition: "it's supposed to be green as
+  // long as the patient is receiving updates from the driver's location."
+  // Any push OR any poll that brings a live driver position stamps lastLiveAt;
+  // the chip is green only while that stamp is fresh.
+  const LIVE_FRESH_MS = 25000;
+  const lastLiveAtRef = useRef(0);
+  const wsPushCountRef = useRef(0);
   const [liveConnected, setLiveConnected] = useState(false);
+  const stampLive = useCallback(() => {
+    lastLiveAtRef.current = Date.now();
+    setLiveConnected(true);
+  }, []);
   // Stops REMAINING today on the driver's route — ONE number for both surfaces
   // (the red badge on the patient's home marker AND the card's "stops left"
   // line), owner fix Nov 3 2026. Previously the badge counted non-terminal
@@ -1053,6 +1070,9 @@ export default function PatientPortal({ embedded = false } = {}) {
           if (driver?.driver_status) setDriverStatus(driver.driver_status);
           if (driver?.current_latitude && driver?.current_longitude) {
             setDriverLocation({ lat: driver.current_latitude, lng: driver.current_longitude, name: driver.user_name, cycling: driver.preferred_travel_mode === 'cycling' });
+            // A live driver position just came back over HTTP: this portal IS
+            // receiving updates, whether or not a push reached it.
+            stampLive();
           }
         } catch (_) {}
       }
@@ -1070,11 +1090,33 @@ export default function PatientPortal({ embedded = false } = {}) {
     } finally {
       setLoading(false);
     }
-  }, [patient?.id]);
+  }, [patient?.id, stampLive]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // ── LIVE FRESHNESS TICKER + DIAGNOSTIC (owner report Dec 9 2026) ─────────
+  // Keeps the header chip honest: green only while an update landed inside
+  // LIVE_FRESH_MS, dark the moment the updates stop. The one warn tells us, in
+  // the app's own log, whether pushes reach this portal context at all — the
+  // stop-card View as Patient overlay shares the shell's socket, so a
+  // poll-only portal is the signature to look for.
+  useEffect(() => {
+    if (!patient?.id) return undefined;
+    const tick = () => {
+      const fresh = Date.now() - lastLiveAtRef.current < LIVE_FRESH_MS;
+      setLiveConnected((prev) => (prev === fresh ? prev : fresh));
+    };
+    const timer = setInterval(tick, 3000);
+    const diag = setTimeout(() => {
+      console.warn(`[PortalLive] embedded=${embedded ? 1 : 0} patient=${patient.id} wsPushes=${wsPushCountRef.current} pollStamps=${lastLiveAtRef.current ? 1 : 0} live=${Date.now() - lastLiveAtRef.current < LIVE_FRESH_MS ? 1 : 0}`);
+    }, 20000);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(diag);
+    };
+  }, [patient?.id, embedded]);
 
   // OWNER REPORT (Nov 25 2026): a patient waited 30-60s to see a delivery added to
   // the route, and longer to see a removed pending stop go away. The portal is a
@@ -1174,7 +1216,8 @@ export default function PatientPortal({ embedded = false } = {}) {
         const updated = event?.data;
         if (!updated?.id) return;
 
-        setLiveConnected(true);
+        wsPushCountRef.current += 1;
+        stampLive();
 
         // --- Update route deliveries ref for badge recalculation ---
         const route = todayDeliveryRouteRef.current;
@@ -1243,7 +1286,8 @@ export default function PatientPortal({ embedded = false } = {}) {
         const updated = event?.data;
         if (!updated?.id) return;
 
-        setLiveConnected(true);
+        wsPushCountRef.current += 1;
+        stampLive();
 
         const today = todayDeliveryRef.current;
         const isActive = today && LIVE_DRIVER_STATUSES.includes(today.status);
