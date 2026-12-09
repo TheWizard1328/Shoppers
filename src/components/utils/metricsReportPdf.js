@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import html2canvas from 'html2canvas';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -9,217 +10,140 @@ const storeMonthRow = (rawMetrics, month, store) => {
   return rows.find((row) => row.storeId === store.id || row.abbreviation === store.abbreviation) || null;
 };
 
-const storeMonthCounts = (rawMetrics, month, store) => {
-  const row = storeMonthRow(rawMetrics, month, store);
+const counts = (row) => {
   const returned = Number(row?.returned || 0);
+  const afterHours = Number(row?.afterHours || 0);
+  const pickups = row?.afterHoursPickups != null ? Number(row.afterHoursPickups) : afterHours;
+  const deliveries = Number(row?.afterHoursDeliveries || 0);
   const completed = Math.max(0, Number(row?.completed || 0) - returned);
-  return { completed, failed: Number(row?.failed || 0), returned, afterHours: Number(row?.afterHours || 0) };
+  const failed = Number(row?.failed || 0);
+  return { completed, failed, returned, afterHours, pickups, deliveries, total: completed + failed + returned + afterHours };
 };
 
-const storeDayRows = (rawMetrics, month, store) => {
-  const rows = rawMetrics?.dailyStoreData?.[month]?.[store.id] || [];
-  return rows.slice().sort((a, b) => (a.day || 0) - (b.day || 0));
+const monthCounts = (rawMetrics, month, store) => counts(storeMonthRow(rawMetrics, month, store));
+
+const dayRows = (rawMetrics, month, store) => (rawMetrics?.dailyStoreData?.[month]?.[store.id] || []).
+slice().
+sort((a, b) => (a.day || 0) - (b.day || 0));
+
+const addTotals = (list) => list.reduce((acc, item) => ({
+  completed: acc.completed + item.completed,
+  failed: acc.failed + item.failed,
+  returned: acc.returned + item.returned,
+  afterHours: acc.afterHours + item.afterHours,
+  pickups: acc.pickups + item.pickups,
+  deliveries: acc.deliveries + item.deliveries,
+  total: acc.total + item.total
+}), { completed: 0, failed: 0, returned: 0, afterHours: 0, pickups: 0, deliveries: 0, total: 0 });
+
+const cellRow = (label, c, bold = false) => `<tr${bold ? ' class="tot"' : ''}><td>${label}</td><td>${num(c.completed)}</td><td>${num(c.failed)}</td><td>${num(c.returned)}</td><td>${num(c.pickups)}/${num(c.deliveries)}</td><td>${num(c.total)}</td></tr>`;
+
+const tableHead = '<thead><tr><th>Completed</th><th>Failed</th><th>Returns</th><th>After Hrs (P/D)</th><th>Total</th></tr></thead>';
+
+const STYLE = `
+<style>
+.rpt { width: 900px; background:#fff; font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; color:#0f172a; }
+.rpt h1 { font-size:22px; margin:0 0 3px; font-weight:700; }
+.rpt .sub { color:#64748b; font-size:11px; line-height:1.45; margin-bottom:4px; }
+.rpt h2 { font-size:13px; margin:14px 0 6px; padding-bottom:3px; border-bottom:2px solid #0f172a; }
+.rpt h3 { font-size:11px; margin:0 0 4px; font-weight:600; }
+.rpt table { width:100%; border-collapse:collapse; font-size:10px; }
+.rpt th, .rpt td { border:1px solid #cbd5e1; padding:3px 6px; text-align:right; }
+.rpt th { background:#f1f5f9; font-weight:600; }
+.rpt td:first-child, .rpt th:first-child { text-align:left; }
+.rpt tr.tot td { font-weight:700; background:#f8fafc; }
+.rpt .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.rpt .card { border:1px solid #e2e8f0; border-radius:6px; padding:7px 8px; }
+.rpt .day table { font-size:9px; }
+.rpt .day th, .rpt .day td { padding:2px 5px; }
+</style>`;
+
+const buildBlocks = ({ year, stores, rawMetrics, month, cityName }) => {
+  const monthList = month ? [month] : Array.from({ length: 12 }, (_, index) => index + 1);
+  const blocks = [];
+
+  const scopeNames = stores.map((store) => `${store.name} (${store.abbreviation})`).join(', ');
+  blocks.push(`<div class="rpt">${STYLE}
+    <h1>Delivery statistics ${year}</h1>
+    <div class="sub">${cityName ? cityName + ' - ' : ''}${scopeNames}${month ? ` - ${MONTHS[month - 1]}` : ' - full year'}</div>
+    <div class="sub">Completed excludes returns. After Hrs (P/D) is after-hours pickups / after-hours patient deliveries, counted outside completed.</div>
+  </div>`);
+
+  const totalRows = stores.map((store) => {
+    const c = addTotals(monthList.map((m) => monthCounts(rawMetrics, m, store)));
+    return cellRow(`${store.name} (${store.abbreviation})`, c);
+  });
+  if (stores.length > 1) {
+    totalRows.push(cellRow('Both stores', addTotals(stores.map((store) => addTotals(monthList.map((m) => monthCounts(rawMetrics, m, store))))), true));
+  }
+  blocks.push(`<div class="rpt">${STYLE}<h2>${month ? `${MONTHS[month - 1]} ${year} totals` : `${year} totals`}</h2>
+    <table><thead><tr><th>Store</th>${tableHead.replace('<thead><tr>', '').replace('</tr></thead>', '')}</tr></thead><tbody>${totalRows.join('')}</tbody></table>
+  </div>`);
+
+  if (monthList.length > 1) {
+    stores.forEach((store) => {
+      const rows = monthList.map((m) => cellRow(MONTHS[m - 1], monthCounts(rawMetrics, m, store)));
+      rows.push(cellRow('Total', addTotals(monthList.map((m) => monthCounts(rawMetrics, m, store))), true));
+      blocks.push(`<div class="rpt">${STYLE}<h2>Month by month - ${store.name} (${store.abbreviation})</h2>
+        <table><thead><tr><th>Month</th>${tableHead.replace('<thead><tr>', '').replace('</tr></thead>', '')}</tr></thead><tbody>${rows.join('')}</tbody></table>
+      </div>`);
+    });
+  }
+
+  const dayCards = [];
+  stores.forEach((store) => {
+    monthList.forEach((m) => {
+      const days = dayRows(rawMetrics, m, store).map((row) => ({ row, c: counts(row) })).
+      filter((entry) => entry.c.total > 0);
+      if (!days.length) return;
+      const rows = days.map((entry) => cellRow(`Day ${entry.row.day}`, entry.c));
+      rows.push(cellRow('Total', addTotals(days.map((entry) => entry.c)), true));
+      dayCards.push(`<div class="card day"><h3>${store.abbreviation} - ${MONTHS[m - 1]} ${year}</h3>
+        <table><thead><tr><th>Day</th>${tableHead.replace('<thead><tr>', '').replace('</tr></thead>', '')}</tr></thead><tbody>${rows.join('')}</tbody></table>
+      </div>`);
+    });
+  });
+  for (let i = 0; i < dayCards.length; i += 2) {
+    blocks.push(`<div class="rpt">${STYLE}${i === 0 ? '<h2>Daily breakdown</h2>' : ''}<div class="grid">${dayCards.slice(i, i + 2).join('')}</div></div>`);
+  }
+
+  return blocks;
 };
 
 /**
- * Statistics PDF for Admin Metrics share (owner request Dec 9 2026).
- * Mirrors the printed Sherwood Park report: totals, month by month per store and a
- * daily breakdown per store per month, scoped to whatever the page is showing.
+ * Statistics PDF for Admin Metrics share (owner Dec 9 2026). Renders the same
+ * styled report as the printed pack (totals, month by month, daily breakdown, with
+ * a Total column and After Hrs (P/D)) and paginates it into a jsPDF document.
  */
-export const buildMetricsReportPdf = ({ year, stores = [], rawMetrics, month = null, cityName = '' }) => {
+export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, month = null, cityName = '' }) => {
   const doc = new jsPDF({ unit: 'pt', format: 'letter' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const margin = 36;
-  const usable = pageWidth - margin * 2;
+  const margin = 30;
+  const contentWidth = pageWidth - margin * 2;
   let y = margin;
 
-  const ensureSpace = (needed) => {
-    if (y + needed > pageHeight - margin) {
-      doc.addPage();
-      y = margin;
-    }
-  };
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px;background:#ffffff;z-index:-1;';
+  document.body.appendChild(host);
 
-  const heading = (text) => {
-    ensureSpace(30);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
-    doc.text(text, margin, y);
-    y += 4;
-    doc.setDrawColor(15, 23, 42);
-    doc.setLineWidth(1.2);
-    doc.line(margin, y, margin + usable, y);
-    y += 12;
-  };
-
-  // columns: [{ label, width, align }]
-  const table = (columns, rows, options = {}) => {
-    const rowHeight = options.rowHeight || 15;
-    const fontSize = options.fontSize || 8;
-    ensureSpace(rowHeight * Math.min(rows.length + 1, 6));
-    const drawHeader = () => {
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(fontSize);
-      doc.setFillColor(241, 245, 249);
-      doc.rect(margin, y - rowHeight + 4, usable, rowHeight, 'F');
-      let x = margin;
-      columns.forEach((col) => {
-        const text = col.label;
-        if (col.align === 'left') doc.text(text, x + 4, y);
-        else doc.text(text, x + col.width - 4, y, { align: 'right' });
-        x += col.width;
-      });
-      doc.setDrawColor(203, 213, 225);
-      doc.setLineWidth(0.6);
-      doc.rect(margin, y - rowHeight + 4, usable, rowHeight);
-      y += rowHeight;
-    };
-    drawHeader();
-    rows.forEach((row) => {
-      if (y + rowHeight > pageHeight - margin) {
+  try {
+    const blocks = buildBlocks({ year, stores, rawMetrics, month, cityName });
+    for (const html of blocks) {
+      host.innerHTML = html;
+      const canvas = await html2canvas(host, { backgroundColor: '#ffffff', scale: 1.6, logging: false });
+      if (!canvas.width) continue;
+      const height = canvas.height * (contentWidth / canvas.width);
+      if (y + height > pageHeight - margin && y > margin) {
         doc.addPage();
         y = margin;
-        drawHeader();
       }
-      doc.setFont('helvetica', row.bold ? 'bold' : 'normal');
-      doc.setFontSize(fontSize);
-      if (row.bold) {
-        doc.setFillColor(248, 250, 252);
-        doc.rect(margin, y - rowHeight + 4, usable, rowHeight, 'F');
-      }
-      let x = margin;
-      row.cells.forEach((cell, index) => {
-        const col = columns[index];
-        if (col.align === 'left') doc.text(String(cell), x + 4, y);
-        else doc.text(String(cell), x + col.width - 4, y, { align: 'right' });
-        x += col.width;
-      });
-      doc.setDrawColor(226, 232, 240);
-      doc.setLineWidth(0.5);
-      doc.rect(margin, y - rowHeight + 4, usable, rowHeight);
-      y += rowHeight;
-    });
-    y += 10;
-  };
-
-  const labelWidth = usable - 4 * 70;
-  const statusColumns = [
-    { label: 'Store', width: labelWidth, align: 'left' },
-    { label: 'Completed', width: 70, align: 'right' },
-    { label: 'Failed', width: 70, align: 'right' },
-    { label: 'Returns', width: 70, align: 'right' },
-    { label: 'After Hrs', width: 70, align: 'right' }
-  ];
-
-  const scopeLabel = stores.length === 1 ? stores[0].name : `${stores.length} stores`;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(18);
-  doc.text(`Delivery statistics ${year}`, margin, y + 4);
-  y += 20;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
-  doc.setTextColor(100, 116, 139);
-  doc.text(
-    `${cityName ? cityName + ' - ' : ''}${stores.map((store) => `${store.name} (${store.abbreviation})`).join(', ') || scopeLabel}${month ? ` - ${MONTHS[month - 1]}` : ' - full year'}`,
-    margin,
-    y
-  );
-  doc.text('Completed excludes returns. After Hours Pickups sit outside the completed figure.', margin, y + 11);
-  doc.setTextColor(15, 23, 42);
-  y += 28;
-
-  heading(month ? `${MONTHS[month - 1]} ${year} totals` : `${year} totals`);
-  const totalRows = stores.map((store) => {
-    const months = month ? [month] : Array.from({ length: 12 }, (_, index) => index + 1);
-    const sum = months.reduce((acc, m) => {
-      const counts = storeMonthCounts(rawMetrics, m, store);
-      acc.completed += counts.completed;
-      acc.failed += counts.failed;
-      acc.returned += counts.returned;
-      acc.afterHours += counts.afterHours;
-      return acc;
-    }, { completed: 0, failed: 0, returned: 0, afterHours: 0 });
-    return { cells: [`${store.name} (${store.abbreviation})`, num(sum.completed), num(sum.failed), num(sum.returned), num(sum.afterHours)] };
-  });
-  if (stores.length > 1) {
-    const grand = totalRows.reduce((acc, row) => {
-      ['completed', 'failed', 'returned', 'afterHours'].forEach((key, index) => {
-        acc[index] += Number(String(row.cells[index + 1]).replace(/,/g, '')) || 0;
-      });
-      return acc;
-    }, [0, 0, 0, 0]);
-    totalRows.push({ bold: true, cells: ['Both stores', num(grand[0]), num(grand[1]), num(grand[2]), num(grand[3])] });
+      doc.addImage(canvas.toDataURL('image/jpeg', 0.82), 'JPEG', margin, y, contentWidth, height);
+      y += height + 10;
+    }
+  } finally {
+    document.body.removeChild(host);
   }
-  table(statusColumns, totalRows);
-
-  const monthList = month ? [month] : Array.from({ length: 12 }, (_, index) => index + 1);
-  if (monthList.length > 1) {
-    heading('Month by month');
-    stores.forEach((store) => {
-      ensureSpace(24);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(9);
-      doc.text(`${store.name} (${store.abbreviation})`, margin, y);
-      y += 6;
-      const rows = monthList.map((m) => {
-        const counts = storeMonthCounts(rawMetrics, m, store);
-        return { cells: [MONTHS[m - 1], num(counts.completed), num(counts.failed), num(counts.returned), num(counts.afterHours)] };
-      });
-      const sum = monthList.reduce((acc, m) => {
-        const counts = storeMonthCounts(rawMetrics, m, store);
-        acc.completed += counts.completed;
-        acc.failed += counts.failed;
-        acc.returned += counts.returned;
-        acc.afterHours += counts.afterHours;
-        return acc;
-      }, { completed: 0, failed: 0, returned: 0, afterHours: 0 });
-      rows.push({ bold: true, cells: ['Total', num(sum.completed), num(sum.failed), num(sum.returned), num(sum.afterHours)] });
-      table(statusColumns, rows);
-    });
-  }
-
-  heading('Daily breakdown');
-  const dayColumns = [
-    { label: 'Day', width: labelWidth, align: 'left' },
-    { label: 'Completed', width: 70, align: 'right' },
-    { label: 'Failed', width: 70, align: 'right' },
-    { label: 'Returns', width: 70, align: 'right' },
-    { label: 'After Hrs', width: 70, align: 'right' }
-  ];
-  stores.forEach((store) => {
-    monthList.forEach((m) => {
-      const days = storeDayRows(rawMetrics, m, store).filter((row) => (row.completed || 0) + (row.failed || 0) + (row.returned || 0) + (row.afterHours || 0) > 0);
-      if (!days.length) return;
-      ensureSpace(40);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(9);
-      doc.text(`${store.abbreviation} - ${MONTHS[m - 1]} ${year}`, margin, y);
-      y += 6;
-      const rows = days.map((row) => {
-        const returned = Number(row.returned || 0);
-        return {
-          cells: [
-            `Day ${row.day}`,
-            num(Math.max(0, Number(row.completed || 0) - returned)),
-            num(row.failed),
-            num(returned),
-            num(row.afterHours)
-          ]
-        };
-      });
-      const totals = days.reduce((acc, row) => {
-        const returned = Number(row.returned || 0);
-        acc.completed += Math.max(0, Number(row.completed || 0) - returned);
-        acc.failed += Number(row.failed || 0);
-        acc.returned += returned;
-        acc.afterHours += Number(row.afterHours || 0);
-        return acc;
-      }, { completed: 0, failed: 0, returned: 0, afterHours: 0 });
-      rows.push({ bold: true, cells: ['Total', num(totals.completed), num(totals.failed), num(totals.returned), num(totals.afterHours)] });
-      table(dayColumns, rows, { rowHeight: 13, fontSize: 7.5 });
-    });
-  });
 
   return doc;
 };

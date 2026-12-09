@@ -1239,7 +1239,7 @@ export default function AdminMetrics() {
         toast.error('No stores to report on');
         return;
       }
-      const doc = buildMetricsReportPdf({
+      const doc = await buildMetricsReportPdf({
         year: parseInt(selectedYear, 10),
         stores: reportStores,
         rawMetrics: rawMetricsData,

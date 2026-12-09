@@ -3,7 +3,7 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 
 const isNotFoundError = (error) => error?.status === 404 || error?.response?.status === 404 || String(error?.message || '').toLowerCase().includes('not found');
 
-const CACHE_VERSION = '6';
+const CACHE_VERSION = '7';
 const SUMMARY_VERSION = '7';
 const LIVE_SYNC_WINDOW_DAYS = 7;
 const statsCache = new Map();
@@ -113,9 +113,18 @@ const isFailedStatus = (delivery) => delivery?.status === 'failed';
 const isCancelledStatus = (delivery) => delivery?.status === 'cancelled';
 const isAfterHoursPickupDelivery = (delivery) => delivery?.after_hours_pickup === true;
 const isPatientOrTransferDelivery = (delivery) => !!delivery?.patient_id;
+// Returns (owner rule Dec 9 2026): a real patient delivery whose patient name or
+// notes carry the return marker. Notes are matched case-insensitively for "(RTN)"
+// and for the word "return".
 const isReturnDelivery = (delivery) => {
-  const notes = String(delivery?.delivery_notes || '');
-  return notes.includes('(RTN)');
+  if (!delivery?.patient_id) return false;
+  const notes = String(delivery?.delivery_notes || '').toLowerCase();
+  // "(RTN)" or the "[Returned]" tag. A bare "return" is NOT enough: COD notes read
+  // "Collected as cash and returned to store" on ordinary deliveries (12 such rows
+  // in 2026 for Sherwood Park alone), which would inflate returns.
+  if (notes.includes('(rtn)') || notes.includes('[returned]')) return true;
+  const name = String(delivery?.patient_name || delivery?._patient_name || '').toLowerCase();
+  return name.includes('(rtn)');
 };
 // ISD/ISP inter-store deliveries: always counted as deliveries, never as pickups
 const isInterStoreDelivery = (delivery) => {
@@ -284,7 +293,7 @@ const mergeMetrics = (baseMetrics, incomingMetrics) => {
         return;
       }
       const mergedItem = { ...existing, ...item };
-      ['completed', 'failed', 'afterHours', 'returned', 'cancelled', 'fees', 'billable', 'nonBillable', 'extra_km', 'total', 'totalCompleted', 'totalFailed'].forEach((field) => {
+      ['completed', 'failed', 'afterHours', 'afterHoursPickups', 'afterHoursDeliveries', 'returned', 'cancelled', 'fees', 'billable', 'nonBillable', 'extra_km', 'total', 'totalCompleted', 'totalFailed'].forEach((field) => {
         if (existing[field] != null || item[field] != null) {
           mergedItem[field] = (existing[field] || 0) + (item[field] || 0);
         }
@@ -1820,26 +1829,34 @@ function processAdminMetrics(deliveries, stores, appUsers, patients, year, appFe
       if (!metrics.storeDataByMonth[monthIndex + 1]) metrics.storeDataByMonth[monthIndex + 1] = [];
       let monthlyStoreEntry = metrics.storeDataByMonth[monthIndex + 1].find(s => s.storeId === delivery.store_id);
       if (!monthlyStoreEntry) {
-        monthlyStoreEntry = { abbreviation: store.abbreviation, name: store.name, storeId: delivery.store_id, completed: 0, failed: 0, afterHours: 0, returned: 0, extra_km: 0, color: store.color, sortOrder: store.sort_order };
+        monthlyStoreEntry = { abbreviation: store.abbreviation, name: store.name, storeId: delivery.store_id, completed: 0, failed: 0, afterHours: 0, afterHoursPickups: 0, afterHoursDeliveries: 0, returned: 0, extra_km: 0, color: store.color, sortOrder: store.sort_order };
         metrics.storeDataByMonth[monthIndex + 1].push(monthlyStoreEntry);
       }
       if (isCountableCompletedDelivery(delivery)) monthlyStoreEntry.completed++;
       if (isCountableReturnDelivery(delivery)) monthlyStoreEntry.returned++;
       if (isCountableFailedDelivery(delivery)) monthlyStoreEntry.failed++;
-      if (isCountableAfterHoursPickup(delivery)) monthlyStoreEntry.afterHours++;
+      if (isCountableAfterHoursPickup(delivery)) {
+        monthlyStoreEntry.afterHours++;
+        if (delivery.patient_id) monthlyStoreEntry.afterHoursDeliveries++;
+        else monthlyStoreEntry.afterHoursPickups++;
+      }
       if ((delivery.patient_id || isInterStoreDelivery(delivery)) && (isCountableCompletedDelivery(delivery) || isCountableFailedDelivery(delivery))) monthlyStoreEntry.extra_km += calculateExtraKm(delivery);
 
       if (!metrics.dailyStoreData[monthIndex + 1]) metrics.dailyStoreData[monthIndex + 1] = {};
       if (!metrics.dailyStoreData[monthIndex + 1][delivery.store_id]) metrics.dailyStoreData[monthIndex + 1][delivery.store_id] = [];
       let dailyStoreEntry = metrics.dailyStoreData[monthIndex + 1][delivery.store_id].find(d => d.day === dayOfMonth);
       if (!dailyStoreEntry) {
-        dailyStoreEntry = { day: dayOfMonth, completed: 0, failed: 0, afterHours: 0, returned: 0, extra_km: 0, fees: 0 };
+        dailyStoreEntry = { day: dayOfMonth, completed: 0, failed: 0, afterHours: 0, afterHoursPickups: 0, afterHoursDeliveries: 0, returned: 0, extra_km: 0, fees: 0 };
         metrics.dailyStoreData[monthIndex + 1][delivery.store_id].push(dailyStoreEntry);
       }
       if (isCountableCompletedDelivery(delivery)) dailyStoreEntry.completed++;
       if (isCountableReturnDelivery(delivery)) dailyStoreEntry.returned++;
       if (isCountableFailedDelivery(delivery)) dailyStoreEntry.failed++;
-      if (isCountableAfterHoursPickup(delivery)) dailyStoreEntry.afterHours++;
+      if (isCountableAfterHoursPickup(delivery)) {
+        dailyStoreEntry.afterHours++;
+        if (delivery.patient_id) dailyStoreEntry.afterHoursDeliveries++;
+        else dailyStoreEntry.afterHoursPickups++;
+      }
       if ((delivery.patient_id || isInterStoreDelivery(delivery)) && (isCountableCompletedDelivery(delivery) || isCountableFailedDelivery(delivery))) dailyStoreEntry.extra_km += calculateExtraKm(delivery);
       // Add per-delivery fee to daily store entry — respects app_fee_history effective_date
       if (appFeeRate > 0 && wasPayingOnDeliveryDate && isAppFeePayableDelivery(delivery)) dailyStoreEntry.fees += appFeeRate;
