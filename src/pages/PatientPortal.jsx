@@ -13,6 +13,7 @@ import MapCrosshair from '@/components/dashboard/MapCrosshair';
 import PatientMessaging, { loadPatientUnreadCount, loadUnreadIncomingMessages } from '@/components/patient-portal/PatientMessaging';
 import PatientMessageBalloon from '@/components/patient-portal/PatientMessageBalloon';
 import PatientNotifyPrompt from '@/components/patient-portal/PatientNotifyPrompt';
+import PatientInAppNotifyPrompt from '@/components/patient-portal/PatientInAppNotifyPrompt';
 import { resolveLinkedPatientIds } from '@/components/utils/patientLinkedRecords';
 import PatientNotificationToggle from '@/components/patient-portal/PatientNotificationToggle';
 import { getInAppNotifications, INAPP_PREF_EVENT } from '@/components/patient-portal/patientInAppNotifPref';
@@ -1984,6 +1985,7 @@ export default function PatientPortal({ embedded = false } = {}) {
         </div>
 
         <PatientNotifyPrompt patient={patient} />
+        <PatientInAppNotifyPrompt patient={patient} />
 
         {/* Map */}
         <div

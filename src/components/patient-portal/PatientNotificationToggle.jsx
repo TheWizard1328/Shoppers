@@ -30,8 +30,12 @@ const BALLOON_MS_ERROR = 9000;
  * states will change the dot and give a brief 5 second pop down balloon stating
  * what's happening."
  *
- * So one tap cycles:  red (both off)  →  orange (phone alerts on, in-app off)
- *                     →  green (both on)  →  red (both off again).
+ * So one tap cycles:  red (both off)  →  green (both on)  →  red (both off again).
+ *
+ * OWNER REQUEST (Dec 8 2026): "the first tap will turn on both notification options
+ * if any of the two are off". The old red → orange → green ladder made a patient
+ * who wanted alerts tap twice, and the orange middle state (phone alerts on, in-app
+ * off) is now only reachable when the preferences could not be saved.
  *
  * Device push state still comes straight from patientPushClient:
  *   on / off / blocked / needs-install / unsupported.
@@ -160,7 +164,10 @@ export default function PatientNotificationToggle({ patient }) {
     }
 
     if (!pushOn) {
-      // RED → ORANGE: ask the phone for permission and subscribe this device.
+      // OWNER REQUEST (Dec 8 2026): "the first tap will turn on both notification
+      // options if any of the two are off". So this used to stop at the orange
+      // middle state with in-app deliberately off; now it settles on green and
+      // orange only ever appears if the second half could not be saved.
       setBusy(true);
       let res = { ok: false, reason: 'error' };
       try {
@@ -171,10 +178,9 @@ export default function PatientNotificationToggle({ patient }) {
       setBusy(false);
       if (res.ok) {
         setState('on');
-        // In-app starts OFF so the patient sees the middle (orange) state.
-        setInAppNotifications(false);
-        setInApp(false);
-        announce('amber');
+        setInAppNotifications(true);
+        setInApp(true);
+        announce('green');
         return;
       }
       if (res.reason === 'permission') setState('blocked');
@@ -191,7 +197,7 @@ export default function PatientNotificationToggle({ patient }) {
     }
 
     if (!inApp) {
-      // ORANGE → GREEN: in-app pop-ups back on.
+      // Phone alerts on, preferences off → one tap turns the preferences on.
       setInAppNotifications(true);
       setInApp(true);
       announce('green');

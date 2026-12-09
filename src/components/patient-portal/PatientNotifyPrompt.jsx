@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Bell, Loader2, X, Share } from 'lucide-react';
 import { getPatientPushState, enablePatientPush, ensurePatientPushRegistered, isIosDevice, isStandalonePwa } from './patientPushClient';
+import { setInAppNotifications } from './patientInAppNotifPref';
 
 /**
  * Slim banner asking the patient to turn on notifications (owner build
@@ -44,7 +45,14 @@ export default function PatientNotifyPrompt({ patient }) {
     setFailure('');
     const res = await enablePatientPush(patient);
     setBusy(false);
-    if (res.ok) { setState('on'); return; }
+    if (res.ok) {
+      // OWNER REQUEST (Dec 8 2026): "not only does that one turn on app
+      // notifications but also the patient's preferences for notifications".
+      // One answer here settles both halves.
+      setInAppNotifications(true);
+      setState('on');
+      return;
+    }
     if (res.reason === 'permission') { setState('blocked'); return; }
     if (res.reason === 'needs_install') { setState('needs-install'); return; }
     // A silent failure is what made this button look dead. Say what happened.
