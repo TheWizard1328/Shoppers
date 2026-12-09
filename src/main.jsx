@@ -192,7 +192,16 @@ setTimeout(() => {
 // properties of null (reading 'useEffect')" (hooks read a null dispatcher).
 // Registering is production-only; on preview/dev we unregister whatever an
 // earlier build left behind and drop its app-shell cache so the host heals.
-const swDisabled = isEditorPreview || import.meta.env.DEV;
+// OWNER REPORT (Dec 9 2026): the preview host is exactly where Base44 serves its
+// "Unauthorized: Invalid or missing preview authentication" white page, and
+// swDisabled was true there, so no web code could ever heal it (only the native
+// shell could, and only in the APK — the PWA was stranded until a full restart).
+// Keep the worker off in dev and inside the builder editor's preview iframe, but
+// allow it for a TOP-LEVEL preview load (the owner's APK and a preview PWA): that
+// is the surface whose navigation needs the self-healing guard in map-tile-sw.js.
+const _swTopLevel = (() => { try { return window.top === window.self; } catch (_) { return false; } })();
+const _swPreviewTopLevel = _swTopLevel && String(window.location.hostname || '').toLowerCase().startsWith('preview--');
+const swDisabled = (isEditorPreview && !_swPreviewTopLevel) || import.meta.env.DEV;
 
 if ('serviceWorker' in navigator && swDisabled) {
   window.addEventListener('load', async () => {

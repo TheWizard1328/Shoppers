@@ -15,8 +15,28 @@
  *                         navigating to `data.url` if provided (deep link)
  */
 
-const SW_VERSION = 'v18';
+const SW_VERSION = 'v19';
 const CACHE_PREFIX = 'here-tiles';
+
+// ─── Base44 auth-page self-healing (owner report Dec 9 2026) ─────────────────
+// Base44's preview host answers a document request with a plain white page whose
+// body reads "Unauthorized: Invalid or missing preview authentication" whenever
+// the preview ticket/cookie is stale, and its proxy answers "Preview is starting
+// up" while the container wakes. Neither page runs our bundle, so no app code can
+// recover from it — only the native shell (4s poll, APK only) or this service
+// worker can. The owner saw it on his phone AND tablet, in the APK AND the PWA,
+// and only a full close and restart cleared it. This worker now intercepts the
+// navigation itself: it never caches such a page as the app shell, retries once
+// (the proxy is usually just waking), and then gets the device to a working app
+// instead of leaving a white screen on screen.
+const PREVIEW_HOST = 'preview--rx-deliver-2408a9d6.base44.app';
+const LIVE_HOST = 'rxdeliver.wizardworxx.com';
+const AUTH_PAGE_MARKERS = [
+  'invalid or missing preview authentication',
+  'preview authentication',
+  'preview is starting',
+  'starting up',
+];
 const DEFAULT_CACHE = `${CACHE_PREFIX}-default-${SW_VERSION}`;
 const TILE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const STALE_CITY_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -190,21 +210,96 @@ async function precacheShell() {
   } catch (_) {}
 }
 
+/** Does this response look like Base44's auth/wake page rather than our app? */
+async function looksLikeAuthPage(res) {
+  if (!res) return false;
+  if (res.status === 401 || res.status === 403) return true;
+  const type = String(res.headers.get('content-type') || '').toLowerCase();
+  if (!type.includes('html')) return false;
+  try {
+    const text = (await res.clone().text()).slice(0, 4000).toLowerCase();
+    return AUTH_PAGE_MARKERS.some((m) => text.includes(m));
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
+ * The page shown instead of a white screen when the host will not authenticate.
+ * It retries a few times (a waking preview container usually answers within a
+ * couple of seconds) and then stops and waits for a tap, so it can never loop
+ * forever — the try count survives reloads in sessionStorage.
+ */
+function authRetryPage(reason, target) {
+  const body = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<body style="margin:0;font:16px/1.5 system-ui;background:#0b1220;color:#e5e7eb;display:flex;min-height:100vh;align-items:center;justify-content:center;text-align:center">' +
+    '<div style="padding:24px;max-width:420px">' +
+    '<h1 style="font-size:20px;margin:0 0 8px">RxDeliver</h1>' +
+    '<p id="m" style="margin:0 0 16px;opacity:.85">' + reason + '</p>' +
+    '<button id="go" style="padding:10px 16px;border:0;border-radius:10px;background:#2563eb;color:#fff;font:inherit">Continue</button>' +
+    '</div>' +
+    '<script>(function(){' +
+    'var target=' + JSON.stringify(target) + ';' +
+    'var key="rxsw_auth_tries";var n=0;try{n=parseInt(sessionStorage.getItem(key)||"0",10)||0;}catch(e){}' +
+    'function go(){try{sessionStorage.removeItem(key);}catch(e){}try{location.replace(target);}catch(e){location.reload();}}' +
+    'document.getElementById("go").onclick=go;' +
+    'if(n<5){try{sessionStorage.setItem(key,String(n+1));}catch(e){}setTimeout(go,2500);}' +
+    'else{document.getElementById("m").textContent="Still signing in. Tap Continue to try again.";try{sessionStorage.removeItem(key);}catch(e){}}' +
+    '})();</script>' +
+    '</body>';
+  return new Response(body, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+}
+
 async function handleShellRequest(event, request) {
   const url = request.url;
   // Navigations: try the network, fall back to the cached shell when offline.
   if (request.mode === 'navigate') {
     try {
-      const fresh = await fetch(request);
-      try {
-        const cache = await caches.open(SHELL_CACHE);
-        await cache.put('/index.html', fresh.clone());
-      } catch (_) {}
+      let fresh = await fetch(request);
+      // A stale preview ticket / waking preview container must never become the
+      // app shell, and must never be left on screen as a white page.
+      if (await looksLikeAuthPage(fresh)) {
+        const host = (() => { try { return new URL(url).hostname; } catch (_) { return ''; } })();
+        console.warn(`[TileSW ${SW_VERSION}] auth page on ${host} (status ${fresh.status}) — retrying`);
+        await new Promise((r) => setTimeout(r, 1200));
+        try {
+          fresh = await fetch(new Request(request, { cache: 'reload' }));
+        } catch (_) { /* keep the first response */ }
+        if (await looksLikeAuthPage(fresh)) {
+          // Still dead. Never cache it, and get the device to a working app.
+          try {
+            const cache = await caches.open(SHELL_CACHE);
+            await cache.delete('/index.html');
+          } catch (_) {}
+          if (host === PREVIEW_HOST) {
+            let target = `https://${LIVE_HOST}/`;
+            try {
+              const u = new URL(url);
+              target = `https://${LIVE_HOST}${u.pathname === '/' ? '/' : u.pathname}${u.search || ''}`;
+            } catch (_) {}
+            console.warn(`[TileSW ${SW_VERSION}] preview auth still failing — handing this navigation to live`);
+            return Response.redirect(target, 302);
+          }
+          console.warn(`[TileSW ${SW_VERSION}] auth still failing on ${host} — showing the retry page`);
+          let fallback = url;
+          try { fallback = new URL('/login', url).toString(); } catch (_) {}
+          return authRetryPage('Signing you back in…', fallback);
+        }
+      }
+      if (fresh && fresh.ok) {
+        try {
+          const cache = await caches.open(SHELL_CACHE);
+          await cache.put('/index.html', fresh.clone());
+        } catch (_) {}
+      }
       return fresh;
     } catch (_) {
       const cache = await caches.open(SHELL_CACHE);
       const cached = (await cache.match('/index.html')) || (await cache.match('/'));
-      if (cached) return cached;
+      // A cached shell is only useful if it is OUR app — a stale auth page must
+      // never be served offline (that is a permanent white screen).
+      if (cached && !(await looksLikeAuthPage(cached))) return cached;
+      if (cached) { try { await cache.delete('/index.html'); } catch (_) {} }
       return new Response(
         '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">' +
         '<body style="margin:0;font:16px/1.5 system-ui;background:#0b1220;color:#e5e7eb;display:flex;min-height:100vh;align-items:center;justify-content:center;text-align:center">' +
