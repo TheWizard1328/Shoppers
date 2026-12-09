@@ -635,7 +635,27 @@ export const buildServerOptimizeRequest = async ({
   const _isFutureRoute = isToday
     ? edmontonNowMinutesLocal() < 9 * 60
     : String(deliveryDate) > edmontonTodayStr();
-  const _hasCyclingMarkers = active.some((d) => d.is_cycling_marker);
+  // MARKER IDENTITY (Dec 4 2026): the flag alone is not safe — a lighter local
+  // record can drop it — so the marker's own note counts too, exactly like both
+  // engines' _isMarkerStop.
+  const _isCyclingMarkerRow = (d) => !!d && (d.is_cycling_marker === true
+    || /cycling\s+route\s+(start|end)/i.test(String(d.delivery_notes || '')));
+  const _hasCyclingMarkers = active.some(_isCyclingMarkerRow);
+  // OWNER REPORT (Dec 9 2026): "it's supposed to be running two route sequencing
+  // and two polyline generations whenever there is an active cycling loop... it
+  // is sequencing the route into passes first from the driver's current location
+  // through to the cycling route start marker then all of the cycling stops with
+  // the cycling route end marker as the destination for the first pass, then the
+  // second pass runs from the cycling end marker through to the driver's home."
+  // The locked next stop was excluded from the payload on every cycling route, so
+  // when the driver is parked ON the loop's only cycling stop (the Londonderry
+  // pickup), the bicycle pass had no waypoint to sequence at all: the server ran
+  // ONE driving pass and let the driving stops sit between the pickup and the end
+  // marker. A locked CYCLING stop is the bicycle pass's own first waypoint, so it
+  // ships like any other cycling stop; only a locked DRIVING stop stays out.
+  const _pinIsCyclingStop = !!explicitNext
+    && !_isCyclingMarkerRow(explicitNext)
+    && String(explicitNext.transport_mode || '').toLowerCase() === 'cycling';
   if (_isFutureRoute && !routeInProgress && !preserveExistingOrder && !_hasCyclingMarkers) {
     return { supported: false, reason: 'future_route_client_fastpath' };
   }
@@ -644,7 +664,11 @@ export const buildServerOptimizeRequest = async ({
       ? completed.reduce((max, d) => Math.max(max, Number(d?.stop_order) || 0), 0)
       : Math.max(
           completed.reduce((max, d) => Math.max(max, Number(d?.stop_order) || 0), 0),
-          explicitNext ? (Number(explicitNext?.stop_order) || 0) : 0
+          // A cycling pin now SHIPS as the bicycle pass's first waypoint, so the
+          // server numbers it like any other stop (startOrder + 1) and its own
+          // slot must not be reserved twice — that would shift the whole route
+          // by one. Only a pin that stays out of the payload keeps its slot.
+          (explicitNext && !_pinIsCyclingStop) ? (Number(explicitNext?.stop_order) || 0) : 0
         );
 
   const stops = [];
@@ -659,7 +683,9 @@ export const buildServerOptimizeRequest = async ({
     // deviation markers). entry.ts pins it first for sequencing. CYCLING
     // routes keep the old exclusion (entry's mixed-mode branch has no pin
     // step — the locked stop would get resequenced by the bicycle/car legs).
-    if (explicitNext && d?.id === explicitNext.id && d?.is_cycling_marker !== true && active.some((x) => x?.is_cycling_marker)) continue;
+    if (explicitNext && d?.id === explicitNext.id && d?.is_cycling_marker !== true
+      && String(d?.transport_mode || '').toLowerCase() !== 'cycling'
+      && _hasCyclingMarkers) continue;
     const coords = getDeliveryCoords(d, patientMap, storeMap);
     if (!coords) continue; // unmappable stops stay untouched server-side
     const patient = d.patient_id ? patientMap.get(d.patient_id) : null;
