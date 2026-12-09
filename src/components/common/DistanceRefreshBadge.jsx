@@ -151,14 +151,22 @@ export default function DistanceRefreshBadge({
         const driving = res?.data?.distance_km ?? res?.distance_km;
         if (Number.isFinite(Number(driving)) && Number(driving) > 0) km = Number(driving);
       } catch (e) {
-        // Google unavailable (key/quota/offline) — fall back exactly like the
-        // patient form's store-change path does.
+        // Google unavailable (key/quota/offline).
       }
+      // NO CROW-FLIES FALLBACK (owner report Dec 9 2026): this used to save the
+      // straight-line distance when Google was unreachable, which replaced a real
+      // road distance with the crow-flies number AND burned the driver's single
+      // refresh on it. A refresh must only ever write a real road distance; if the
+      // service is unreachable nothing changes and the driver is told.
       if (km === null) {
-        const straight = haversineKm(storeLat, storeLng, patientLat, patientLng);
-        if (Number.isFinite(Number(straight)) && Number(straight) > 0) km = Number(straight);
+        _attempt('blocked-no-road-distance');
+        const msg = 'Could not reach the distance service — nothing changed, try again';
+        setProblem(msg);
+        toast.error(msg);
+        onError?.(msg);
+        setBusy(false);
+        return;
       }
-      if (km === null) throw new Error('Could not measure the distance');
 
       const rounded = Math.round(km * 100) / 100;
 

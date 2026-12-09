@@ -325,6 +325,24 @@ export const updatePatientLocal = async (patientId, updates, options = {}) => {
       }
     } catch (_) { /* audit must never break a patient write */ }
 
+    // ── DISTANCE WRITE AUDIT (owner report Dec 9 2026) ─────────────────────
+    // A stop's road distance kept reverting to its old crow-flies number and
+    // nothing recorded who wrote it. Every distance_from_store change now leaves
+    // one RemoteLogEntry line with old -> new plus the caller stack.
+    try {
+      if (updates && Object.prototype.hasOwnProperty.call(updates, 'distance_from_store')) {
+        const oldKm = Number(existingPatient?.distance_from_store);
+        const newKm = Number(updates.distance_from_store);
+        if (!Number.isFinite(oldKm) || !Number.isFinite(newKm) || oldKm !== newKm) {
+          const caller = (new Error().stack || '')
+            .split('\n').slice(2, 6).map((l) => l.trim().replace(/^at /, '')).join(' <- ').slice(0, 400);
+          import('./remoteLogger').then(({ remoteLogger }) => remoteLogger.warn(
+            `[PATIENT_DISTANCE_WRITE] ${patientId} ${existingPatient?.full_name || ''} old=${Number.isFinite(oldKm) ? oldKm : 'none'} new=${Number.isFinite(newKm) ? newKm : 'none'} source=${String(options?.source || 'unknown')} caller=${caller}`
+          )).catch(() => {});
+        }
+      }
+    } catch (_) { /* audit must never break a patient write */ }
+
     // ── GPS CHANGE LOG (owner spec Nov 9 2026) ──────────────────────────
     // One PatientGPSLog row per coordinate move, whoever wrote it.
     if (String(options?.source || '') === 'user' && Object.prototype.hasOwnProperty.call(updates || {}, 'latitude')) {
@@ -374,9 +392,17 @@ export const updatePatientLocal = async (patientId, updates, options = {}) => {
       notBefore: connectionMonitor.canAttemptNetwork() ? Date.now() + 30000 : 0
     });
 
+    // UPLOAD ONLY THE PATCH (owner report Dec 9 2026): this used to push the
+    // WHOLE merged local record, so any device holding a stale patient copy
+    // (old crow-flies distance, old notes, old flags) silently reverted whatever
+    // another device had just written. That is how a stop's road distance kept
+    // falling back to its crow-flies number with no distance computation involved
+    // — a delivery completion re-uploads the patient from the driver's cache.
+    // Same rule deliveries got in w270: never push fields this write did not touch.
     if (connectionMonitor.canAttemptNetwork()) {
       import('@/api/base44Client').then(({ base44 }) => {
-        base44.entities.Patient.update(patientId, updatedPatient)
+        const patch = { ...(updates || {}), updated_date: updatedPatient.updated_date };
+        base44.entities.Patient.update(patientId, patch)
           .then(() => offlineDB.removePendingMutation(pendingMutationId))
           .catch((error) => {
             console.warn('⚠️ [Sync] Patient upload failed; durable mutation retained:', error.message);

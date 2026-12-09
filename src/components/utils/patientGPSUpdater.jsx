@@ -23,6 +23,10 @@ import { haversineKm as geoHaversineKm } from '@/components/utils/geoUtils';
 const haversineKm = (lat1, lon1, lat2, lon2) => +(geoHaversineKm(lat1, lon1, lat2, lon2)).toFixed(2);
 
 // Get driving distance via the dedicated getPatientDistanceFromStore backend function (HERE Router API)
+// Returns { km, source } so the caller can tell a REAL road distance from the
+// straight-line fallback (owner report Dec 9 2026): the fallback used to be
+// indistinguishable, so a HERE hiccup during an Update GPS tap silently replaced
+// a saved road distance with the crow-flies number.
 const getHereRoutingDistanceKm = async (storeLat, storeLon, patientLat, patientLon) => {
   try {
     const response = await base44.functions.invoke('getPatientDistanceFromStore', {
@@ -35,12 +39,12 @@ const getHereRoutingDistanceKm = async (storeLat, storeLon, patientLat, patientL
     const distKm = Number(data?.distance_km);
     if (Number.isFinite(distKm) && distKm > 0) {
       console.log(`[patientGPSUpdater] HERE distance: ${distKm} km (source: ${data?.source})`);
-      return distKm;
+      return { km: distKm, source: String(data?.source || 'here') };
     }
   } catch (err) {
     console.warn('[patientGPSUpdater] getPatientDistanceFromStore failed, falling back to haversine:', err?.message);
   }
-  return haversineKm(storeLat, storeLon, patientLat, patientLon);
+  return { km: haversineKm(storeLat, storeLon, patientLat, patientLon), source: 'crow' };
 };
 
 // Get a fresh device location via the locationTracker — it has a cached
@@ -188,7 +192,24 @@ export const updatePatientGPS = async ({
     }
 
     // 3) Compute driving distance from store via HERE API (falls back to haversine if unavailable)
-    const distanceKm = await getHereRoutingDistanceKm(store.latitude, store.longitude, nextLatitude, nextLongitude);
+    const distanceResult = await getHereRoutingDistanceKm(store.latitude, store.longitude, nextLatitude, nextLongitude);
+    let distanceKm = distanceResult.km;
+
+    // NEVER DOWNGRADE A ROAD DISTANCE TO CROW FLIES (owner report Dec 9 2026):
+    // when HERE failed and the pin did not actually move, keep the distance the
+    // record already holds — the old value is a real road measurement and the
+    // fallback would silently replace it with the straight line.
+    const coordsMoved = (storedLat === null || storedLon === null)
+      ? true
+      : geoHaversineKm(storedLat, storedLon, nextLatitude, nextLongitude) > 0.01;
+    const keepStoredDistance = distanceResult.source === 'crow' && !coordsMoved &&
+      Number.isFinite(Number(existingPatient?.distance_from_store)) && Number(existingPatient?.distance_from_store) > 0;
+    if (keepStoredDistance) {
+      distanceKm = Number(existingPatient.distance_from_store);
+      console.warn(`[patientGPSUpdater] HERE distance unavailable and the pin did not move — keeping the saved distance ${distanceKm} km for patient ${patientId} (crow-flies ${distanceResult.km} km discarded)`);
+    } else if (distanceResult.source === 'crow') {
+      console.warn(`[patientGPSUpdater] HERE distance unavailable — writing crow-flies ${distanceResult.km} km for patient ${patientId} (pin moved, saved value was stale)`);
+    }
 
     // 4) Update ONLY the selected patient through the durable local-first queue.
     stampGpsIntent(preferCrosshair && mapCrosshairCoords ? 'crosshair' : 'gps_update');
