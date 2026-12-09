@@ -72,6 +72,7 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
   const usable = pageW - margin * 2;
   const gap = 10;
   const cardW = (usable - gap) / 2;
+  const dayCardW = (usable - gap * 2) / 3;
   let y = margin;
 
   const setInk = () => doc.setTextColor(...INK);
@@ -121,8 +122,8 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
         values.forEach((value, index) => {
           if (index > 0) doc.line(colX(index), cy, colX(index), cy + rowH);
           const ty = cy + rowH / 2 + fontSize * 0.35;
-          if (index === 0) doc.text(String(value), colX(index) + 4, ty);else
-          doc.text(String(value), colX(index) + colW(index) - 4, ty, { align: 'right' });
+          // Owner rule Dec 9 2026: headers and values are centred in every table.
+          doc.text(String(value), colX(index) + colW(index) / 2, ty, { align: 'center' });
         });
       }
       cy += rowH;
@@ -132,7 +133,7 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
     return cy;
   };
 
-  const longHead = ['Month', 'Completed', 'Failed', 'Returns', 'After Hrs (P/D)', 'Total'];
+  const longHead = ['Month', 'Completed', 'Failed', 'Returns', 'AH (P/D)', 'Total'];
   const shortHead = (first) => [first, 'Comp', 'Fail', 'Ret', 'AH (P/D)', 'Total'];
 
   const withTotal = (rows) => {
@@ -215,14 +216,14 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
     const dayFont = 5.9;
     newPage();
     heading('Daily breakdown');
-    for (let i = 0; i < dayCards.length; i += 2) {
-      const pair = dayCards.slice(i, i + 2);
-      const tallest = Math.max(...pair.map((card) => cardHeight(card.rows.length, dayRowH)));
+    for (let i = 0; i < dayCards.length; i += 3) {
+      const trio = dayCards.slice(i, i + 3);
+      const tallest = Math.max(...trio.map((card) => cardHeight(card.rows.length, dayRowH)));
       if (y + tallest > pageH - margin - 20) newPage();
-      pair.forEach((card, offset) => {
+      trio.forEach((card, offset) => {
         drawCard({
-          x: margin + offset * (cardW + gap), top: y, w: cardW, title: card.title,
-          head: shortHead('Day'), rows: card.rows, fontSize: dayFont, rowH: dayRowH, firstColW: 36, height: tallest
+          x: margin + offset * (dayCardW + gap), top: y, w: dayCardW, title: card.title,
+          head: shortHead('Day'), rows: card.rows, fontSize: dayFont, rowH: dayRowH, firstColW: 26, height: tallest
         });
       });
       y += tallest + gap;
