@@ -2,6 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getInterStoreLocationSync, isInterStoreDelivery } from '@/components/utils/interStoreDisplayName';
 import { toast } from 'sonner';
 import { getCurrentDriverLocation, getNearbyModeStops } from '@/components/dashboard/modeButtonHelpers';
+import { getWinterModeSettings, isWinterModeEnabledSync } from '@/components/utils/winterModeSettings';
+
+// OWNER RULE (Dec 9 2026): "for the cycling route when winter mode is on let's change the
+// default radius from its current down to less than 1 km for the stops that get Auto
+// checked on the cycling route stop selector dialog." A bike loop in ice and snow is a much
+// shorter walk than a summer ride, so the auto-checked set shrinks from 3 km to 0.75 km.
+// Only the PRE-SELECTION shrinks: the dialog still lists every stop inside the 50 km mode
+// window, so the driver can tick anything farther out by hand.
+const AUTO_CHECK_RADIUS_KM = 3;
+const WINTER_AUTO_CHECK_RADIUS_KM = 0.75;
 import { updatePreferredTravelMode } from '@/components/dashboard/travelModeHelpers';
 import { useAppData } from '@/components/utils/AppDataContext';
 import { base44 } from '@/api/base44Client';
@@ -72,6 +82,10 @@ export default function useModeRouteDialog({
     radiusKm: 50,
   }), [deliveriesWithStopOrder, patients, stores, currentModeLocation, cyclingStartLocation]);
 
+  // Keep the winter-mode cache warm so the auto-check radius above is read from
+  // real settings, not the defaults, on a cold boot (sync read by design).
+  useEffect(() => { getWinterModeSettings().catch(() => {}); }, []);
+
   const toggleModeStop = useCallback((stopId) => {
     setSelectedModeStopIds((prev) =>
       prev.includes(stopId) ? prev.filter((id) => id !== stopId) : [...prev, stopId]
@@ -109,12 +123,16 @@ export default function useModeRouteDialog({
       const alreadyCycling = (deliveriesRef.current || [])
         .filter((d) => d && !d.is_cycling_marker && d.transport_mode === 'cycling')
         .map((d) => d.id);
-      // Auto-check stops 3km or less from the cycling start marker (crow-flies —
-      // the same distanceKm shown in the dialog rows), unioned with stops already
-      // in cycling mode from a prior pass.
+      // Auto-check stops inside the mode radius from the cycling start marker
+      // (crow-flies — the same distanceKm shown in the dialog rows), unioned with
+      // stops already in cycling mode from a prior pass. Winter mode tightens the
+      // radius to under 1 km (owner rule Dec 9 2026).
+      const winterOn = isWinterModeEnabledSync();
+      const autoCheckRadiusKm = winterOn ? WINTER_AUTO_CHECK_RADIUS_KM : AUTO_CHECK_RADIUS_KM;
       const nearStopIds = (nearbyModeStopsRef.current || [])
-        .filter((s) => s.distanceKm != null && s.distanceKm <= 3)
+        .filter((s) => s.distanceKm != null && s.distanceKm <= autoCheckRadiusKm)
         .map((s) => s.id);
+      console.log(`[CyclingMode] auto-check radius ${autoCheckRadiusKm} km (winter mode ${winterOn ? 'on' : 'off'}) — ${nearStopIds.length} stop(s) pre-selected`);
       const preSelected = Array.from(new Set([...alreadyCycling, ...nearStopIds]));
       setSelectedModeStopIds(preSelected);
       setModeDialogOpen(true);
