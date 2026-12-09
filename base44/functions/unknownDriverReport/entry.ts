@@ -57,6 +57,7 @@ export default async function (req) {
           String(d.actual_delivery_time || '').replace('T', ' ').slice(0, 16),
           storeLabel.get(d.store_id) || '',
           driverId,
+          String(d.driver_name || ''),
           (Number(d.cod_total_amount_required) || 0).toFixed(2),
           collected.toFixed(2),
           d.cod_payment_type || '',

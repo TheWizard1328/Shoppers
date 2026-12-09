@@ -1707,7 +1707,10 @@ function processAdminMetrics(deliveries, stores, appUsers, patients, year, appFe
 
       if (delivery.driver_id) {
         const driverAppUser = appUserMap.get(delivery.driver_id);
-        const driverName = driverAppUser?.user_name || driverAppUser?.full_name || 'Unknown Driver';
+        // A driver whose AppUser record no longer exists (e.g. Jas, 469 payable rows
+        // May-June 2026) must still be named from the delivery itself instead of
+        // landing in a phantom "Unknown Driver" bucket (owner report Dec 9 2026).
+        const driverName = driverAppUser?.user_name || driverAppUser?.full_name || delivery.driver_name || 'Unknown Driver';
         let annualDriverEntry = metrics.driverData.find(d => d.driverId === delivery.driver_id);
         if (!annualDriverEntry) {
           annualDriverEntry = { name: driverName, driverId: delivery.driver_id, billable: 0, nonBillable: 0 };
