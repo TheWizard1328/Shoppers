@@ -139,6 +139,29 @@ export function scopeMetricsToStores(raw, selectedStoreIds) {
     dailyDeliveryData[m] = Array.from(days.values()).sort((a, b) => a.day - b.day);
   }
 
+  // Real driver names. driverStoreByMonth rows carry the STORE's name in `name`
+  // (the backend fills it from the store record), so the name must come from the
+  // driver-keyed structures or the driver dropdown lists stores.
+  const driverNames = new Map();
+  const rememberName = (driverId, name) => {
+    if (!driverId || !name || driverNames.has(driverId)) return;
+    driverNames.set(driverId, name);
+  };
+  (raw.driverData || []).forEach((driver) => rememberName(driver?.driverId, driver?.name));
+  Object.values(raw.driverDataByMonth || {}).forEach((rows) => {
+    (rows || []).forEach((driver) => rememberName(driver?.driverId, driver?.name));
+  });
+  Object.values(raw.driverDataByStore || {}).forEach((rows) => {
+    (rows || []).forEach((driver) => rememberName(driver?.driverId, driver?.name));
+  });
+  Object.values(raw.dailyDriverData || {}).forEach((byDriver) => {
+    Object.entries(byDriver || {}).forEach(([driverId, entries]) => {
+      const named = (entries || []).find((entry) => entry?.name);
+      rememberName(driverId, named?.name);
+    });
+  });
+  const driverName = (driverId) => driverNames.get(driverId) || driverId;
+
   // Per-driver figures rebuilt from driverStoreByMonth (the only structure that is
   // both per store and per driver, and the one the summary merge preserves).
   const driverTotals = new Map();
@@ -149,11 +172,11 @@ export function scopeMetricsToStores(raw, selectedStoreIds) {
       Object.values(storeMap || {}).forEach((row) => {
         const billable = (row.completed || 0) + (row.afterHours || 0);
         const nonBillable = row.failed || 0;
-        const year = driverTotals.get(driverId) || { driverId, name: row.name, billable: 0, nonBillable: 0 };
+        const year = driverTotals.get(driverId) || { driverId, name: driverName(driverId), billable: 0, nonBillable: 0 };
         year.billable += billable;
         year.nonBillable += nonBillable;
         driverTotals.set(driverId, year);
-        const month = perDriver[driverId] || { driverId, name: row.name, billable: 0, nonBillable: 0 };
+        const month = perDriver[driverId] || { driverId, name: driverName(driverId), billable: 0, nonBillable: 0 };
         month.billable += billable;
         month.nonBillable += nonBillable;
         perDriver[driverId] = month;

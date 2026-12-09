@@ -11,7 +11,7 @@ import html2canvas from 'html2canvas';
 import ScreenshotShareModal from '../components/common/ScreenshotShareModal';
 import { base44 } from '@/api/base44Client';
 import { getAdminMetricsAndPayrollData } from '@/functions/getAdminMetricsAndPayrollData';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+import { BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { getEffectiveUser } from '@/components/utils/auth';
 import { offlineDB } from '@/components/utils/offlineDatabase';
 import { isAppOwner, userHasRole } from '../components/utils/userRoles';
@@ -612,6 +612,9 @@ export default function AdminMetrics() {
   const formatCurrencyLocal = formatCurrency;
 
   const displayMetricsData = metricsData || EMPTY_METRICS_DATA;
+  // Untouched payload: the store bar chart keeps every store visible while a store
+  // filter is on, fading the ones that are not ticked (owner request Dec 8 2026).
+  const rawDisplayMetricsData = rawMetricsData || EMPTY_METRICS_DATA;
   const showNoDataMessage = !!selectedCityId && !isLoading && !error && !metricsData;
 
   const bottomStoreChartData = useMemo(() => {
@@ -645,7 +648,27 @@ export default function AdminMetrics() {
       });
     }
 
-    return (filteredData?.storeData || displayMetricsData.storeData || []).
+    // With a store filter on, every store keeps its bar so the whole city stays
+    // readable; the ticked ones stay solid and the rest fade back.
+    const fadeUnselected = storeFilterActive && selectedDriverId === 'all';
+    let chartStoreRows;
+    if (fadeUnselected) {
+      if (selectedMonth) {
+        const monthStoreRows = rawDisplayMetricsData.storeDataByMonth?.[selectedMonth] || rawDisplayMetricsData.storeData || [];
+        const monthFeeRows = rawDisplayMetricsData.monthlyStoreData?.[selectedMonth] || rawDisplayMetricsData.monthlyStoreFees?.[selectedMonth] || [];
+        chartStoreRows = monthStoreRows.map((store) => {
+          const feeData = monthFeeRows.find((row) => row.abbreviation === store.abbreviation || row.storeAbbr === store.abbreviation);
+          return { ...store, fees: feeData?.fees ?? feeData?.total_fees ?? 0 };
+        });
+      } else {
+        chartStoreRows = rawDisplayMetricsData.storeData || [];
+      }
+    } else {
+      chartStoreRows = filteredData?.storeData || displayMetricsData.storeData || [];
+    }
+    const envelopeSource = fadeUnselected ? rawDisplayMetricsData.envelopeMetrics : metricsData.envelopeMetrics;
+
+    return chartStoreRows.
     slice().
     filter((item) => {
       const totalDeliveries = (item.completed || 0) + (item.failed || 0) + (item.afterHours || 0) + (item.returned || 0);
@@ -655,11 +678,11 @@ export default function AdminMetrics() {
     sort((a, b) => (a.sortOrder ?? Infinity) - (b.sortOrder ?? Infinity)).
     map((item) => {
       let envelopeValue = 0;
-      if (showEnvelopeAdjustedTotals && metricsData.envelopeMetrics?.byStoreAndMonth?.[item.storeId]) {
+      if (showEnvelopeAdjustedTotals && envelopeSource?.byStoreAndMonth?.[item.storeId]) {
         if (selectedMonth) {
-          envelopeValue = metricsData.envelopeMetrics.byStoreAndMonth[item.storeId][selectedMonth]?.totalEnvelopeValue || 0;
+          envelopeValue = envelopeSource.byStoreAndMonth[item.storeId][selectedMonth]?.totalEnvelopeValue || 0;
         } else {
-          const storeMonthData = metricsData.envelopeMetrics.byStoreAndMonth[item.storeId];
+          const storeMonthData = envelopeSource.byStoreAndMonth[item.storeId];
           for (const month in storeMonthData) {
             envelopeValue += storeMonthData[month]?.totalEnvelopeValue || 0;
           }
@@ -679,10 +702,19 @@ export default function AdminMetrics() {
         envelopeCount: envelopeValue,
         fees: item.fees || 0,
         extraKm,
-        totalDeliveries: totalCompleted + totalFailed + totalReturned
+        totalDeliveries: totalCompleted + totalFailed + totalReturned,
+        dimmed: fadeUnselected ? !isStoreSelected(item.storeId) : false
       };
     });
-  }, [displayMetricsData.storeData, filteredData, metricsData, selectedMonth, selectedStoreMonth, selectedYear, showEnvelopeAdjustedTotals]);
+  }, [displayMetricsData.storeData, filteredData, metricsData, rawDisplayMetricsData, selectedMonth, selectedStoreMonth, selectedYear, showEnvelopeAdjustedTotals, storeFilterActive, selectedDriverId, isStoreSelected]);
+
+  // One fade cell per bar so an unticked store reads back at 25% instead of vanishing.
+  const storeBarFadeCells = bottomStoreChartData.map((row, index) =>
+  <Cell
+    key={row.storeId || row.abbreviation || row.day || index}
+    fillOpacity={row.dimmed ? 0.25 : 1} />
+
+  );
 
   const bottomTimeChartData = useMemo(() => {
     if (!metricsData) return [];
@@ -832,6 +864,12 @@ export default function AdminMetrics() {
   }, [needsCitySelection]);
 
   // Drivers who have deliveries in the selected month (or any month of the year)
+  const driverDisplayName = useCallback((driver) => {
+    if (!driver) return '';
+    const appUser = appUsers.find((user) => user.user_id === driver.driverId || user.id === driver.driverId);
+    return appUser?.user_name || appUser?.full_name || driver.name || 'Unknown Driver';
+  }, [appUsers]);
+
   const driversWithDeliveries = useMemo(() => {
     if (!metricsData?.driverData) return [];
     const all = metricsData.driverData;
@@ -944,7 +982,7 @@ export default function AdminMetrics() {
             <SelectContent>
               <SelectItem value="all">All Drivers</SelectItem>
               {driversWithDeliveries.map((d) =>
-            <SelectItem key={d.driverId} value={d.driverId}>{d.name}</SelectItem>
+            <SelectItem key={d.driverId} value={d.driverId}>{driverDisplayName(d)}</SelectItem>
             )}
             </SelectContent>
           </Select>
@@ -1319,13 +1357,16 @@ export default function AdminMetrics() {
                       } : (props) => {
                         const { x, y, payload } = props;
                         const storeData = bottomStoreChartData.find((s) => s.abbreviation === payload.value);
+                        // An unticked store keeps its bar but its label fades with it.
+                        const labelFill = storeData?.dimmed ? '#cbd5e1' : 'var(--text-slate-600)';
+                        const labelOpacity = storeData?.dimmed ? 0.7 : 1;
                         if (metricsViewMode !== 'deliveries') {
                           const displayValue = metricsViewMode === 'fees' ?
                             `$${(storeData?.fees || 0).toFixed(0)}` :
                             Number(storeData?.extraKm || 0).toFixed(2);
                           return (
-                            <g transform={`translate(${x},${y})`}>
-                              <text x={0} y={0} dy={12} textAnchor="middle" fill="var(--text-slate-600)" fontSize={11}>{payload.value}</text>
+                            <g transform={`translate(${x},${y})`} opacity={labelOpacity}>
+                              <text x={0} y={0} dy={12} textAnchor="middle" fill={labelFill} fontSize={11}>{payload.value}</text>
                               <text x={0} y={0} dy={26} textAnchor="middle" fill={metricsViewMode === 'fees' ? '#f59e0b' : '#8b5cf6'} fontSize={10} fontWeight="600">{displayValue}</text>
                             </g>
                           );
@@ -1334,8 +1375,8 @@ export default function AdminMetrics() {
                         const f = storeData?.totalFailed || 0;
                         const r = storeData?.totalReturned || 0;
                         return (
-                          <g transform={`translate(${x},${y})`}>
-                            <text x={0} y={0} dy={12} textAnchor="middle" fill="var(--text-slate-600)" fontSize={11}>{payload.value}</text>
+                          <g transform={`translate(${x},${y})`} opacity={labelOpacity}>
+                            <text x={0} y={0} dy={12} textAnchor="middle" fill={labelFill} fontSize={11}>{payload.value}</text>
                             <text x={0} y={0} dy={25} textAnchor="middle" fontSize={9} fontWeight="700">
                               <tspan fill="#10b981">{c}</tspan>
                               <tspan fill="var(--text-slate-400)">/</tspan>
@@ -1362,21 +1403,21 @@ export default function AdminMetrics() {
                         if (selectedStoreMonth) {
                           return `Day ${label}`;
                         }
-                        const store = displayMetricsData.storeData?.find((s) => s.abbreviation === label);
+                        const store = rawDisplayMetricsData.storeData?.find((s) => s.abbreviation === label);
                         return store?.name || label;
                       }} />
 
                   <Legend />
                   {metricsViewMode === 'fees' ?
-                    <Bar dataKey="fees" fill="#f59e0b" name="App Fees" radius={[4, 4, 0, 0]} /> : metricsViewMode === 'extra_km' ?
-                    <Bar dataKey="extraKm" fill="#8b5cf6" name="Extra KM" radius={[4, 4, 0, 0]} /> :
+                    <Bar dataKey="fees" fill="#f59e0b" name="App Fees" radius={[4, 4, 0, 0]}>{storeBarFadeCells}</Bar> : metricsViewMode === 'extra_km' ?
+                    <Bar dataKey="extraKm" fill="#8b5cf6" name="Extra KM" radius={[4, 4, 0, 0]}>{storeBarFadeCells}</Bar> :
                     <>
-                      <Bar dataKey="totalCompleted" stackId="completed" fill="#10b981" name="Completed" radius={showEnvelopeAdjustedTotals ? [0, 0, 0, 0] : [4, 4, 0, 0]} />
+                      <Bar dataKey="totalCompleted" stackId="completed" fill="#10b981" name="Completed" radius={showEnvelopeAdjustedTotals ? [0, 0, 0, 0] : [4, 4, 0, 0]}>{storeBarFadeCells}</Bar>
                       {showEnvelopeAdjustedTotals &&
-                      <Bar dataKey="envelopeCount" stackId="completed" fill="#3b82f6" name="Envelope" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="envelopeCount" stackId="completed" fill="#3b82f6" name="Envelope" radius={[4, 4, 0, 0]}>{storeBarFadeCells}</Bar>
                       }
-                      <Bar dataKey="totalFailed" stackId="failReturn" fill="#ef4444" name="Failed" radius={[0, 0, 0, 0]} />
-                      <Bar dataKey="totalReturned" stackId="failReturn" fill="#f97316" name="Returned" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="totalFailed" stackId="failReturn" fill="#ef4444" name="Failed" radius={[0, 0, 0, 0]}>{storeBarFadeCells}</Bar>
+                      <Bar dataKey="totalReturned" stackId="failReturn" fill="#f97316" name="Returned" radius={[4, 4, 0, 0]}>{storeBarFadeCells}</Bar>
                     </>
                     }
                 </BarChart>
@@ -1394,8 +1435,8 @@ export default function AdminMetrics() {
               <CardTitle className="flex items-center gap-2 text-body">
                 <BarChart3 className="w-5 h-5" />
                 {selectedMonth ?
-                  `Daily ${metricsViewMode === 'fees' ? 'App Fees' : metricsViewMode === 'extra_km' ? 'Extra KM' : 'Deliveries'} - ${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}${selectedDriverId !== 'all' ? ` - ${displayMetricsData.driverData?.find((d) => d.driverId === selectedDriverId)?.name}` : ''}` :
-                  `Monthly ${metricsViewMode === 'fees' ? 'App Fees' : metricsViewMode === 'extra_km' ? 'Extra KM' : 'Deliveries'} (${selectedYear})${selectedDriverId !== 'all' ? ` - ${displayMetricsData.driverData?.find((d) => d.driverId === selectedDriverId)?.name}` : ''}`
+                  `Daily ${metricsViewMode === 'fees' ? 'App Fees' : metricsViewMode === 'extra_km' ? 'Extra KM' : 'Deliveries'} - ${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}${selectedDriverId !== 'all' ? ` - ${driverDisplayName(displayMetricsData.driverData?.find((d) => d.driverId === selectedDriverId))}` : ''}` :
+                  `Monthly ${metricsViewMode === 'fees' ? 'App Fees' : metricsViewMode === 'extra_km' ? 'Extra KM' : 'Deliveries'} (${selectedYear})${selectedDriverId !== 'all' ? ` - ${driverDisplayName(displayMetricsData.driverData?.find((d) => d.driverId === selectedDriverId))}` : ''}`
                   }
               </CardTitle>
               <Button
