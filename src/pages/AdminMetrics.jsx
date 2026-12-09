@@ -1107,7 +1107,17 @@ export default function AdminMetrics() {
       });
     });
 
-    return { totalData: periodDrivers, monthChartData, monthSeries, matrixRows, flatRows, drivers: monthDrivers };
+    // One total per month for the strip under the graph (owner request Dec 9 2026).
+    const monthTotalsRow = MONTH_NAMES.map((label, index) => {
+      let total = 0;
+      monthDrivers.forEach((driver) => {
+        const cell = monthTotals[index].get(driver.driverId);
+        total += (cell?.completed || 0) + (cell?.failed || 0);
+      });
+      return total;
+    });
+
+    return { totalData: periodDrivers, monthChartData, monthSeries, monthTotalsRow, matrixRows, flatRows, drivers: monthDrivers };
   }, [driverDisplayName, rawMetricsData, selectedDriverId, selectedMonth, selectedStoreIds, storeFilterActive]);
 
   // Driver totals graph reads the status figures in deliveries mode and the older
@@ -1919,31 +1929,22 @@ export default function AdminMetrics() {
                 </ResponsiveContainer>
               </div>
 
-              {/* Owner request Dec 9 2026: a driver per row, their total under each
-                  month bar, blank where that driver had no deliveries. */}
-              {driverStatusChart.matrixRows.length > 0 &&
+              {/* Owner request Dec 9 2026: no driver names or figures here, just the
+                  total under each month bar, with the colour bullets left in the legend. */}
               <div className="flex">
-                  <div className="w-24 shrink-0 pr-1.5">
-                    {driverStatusChart.matrixRows.map((row) =>
-                  <div key={row.driverId} className="flex h-4 items-center justify-end gap-1 text-[9px] leading-4 text-slate-600">
-                        <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-sm" style={{ backgroundColor: row.color }} />
-                        <span className="truncate" title={row.name}>{row.name}</span>
-                      </div>
-                  )}
-                  </div>
-                  <div className="flex-1 pr-2">
-                    {driverStatusChart.matrixRows.map((row) =>
-                  <div key={row.driverId} className="flex h-4">
-                        {row.values.map((value, index) =>
+                <div className="w-24 shrink-0 pr-1.5 text-right text-[9px] font-semibold leading-4 text-slate-600">
+                  Total:
+                </div>
+                <div className="flex-1 pr-2">
+                  <div className="flex">
+                    {driverStatusChart.monthTotalsRow.map((total, index) =>
                     <div key={index} className="flex-1 text-center text-[9px] leading-4 tabular-nums text-slate-700">
-                            {value || ''}
-                          </div>
-                    )}
+                        {total || ''}
                       </div>
-                  )}
+                    )}
                   </div>
                 </div>
-              }
+              </div>
 
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pt-1">
                 {driverStatusChart.drivers.map((driver) =>
