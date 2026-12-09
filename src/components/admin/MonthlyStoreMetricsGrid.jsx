@@ -13,7 +13,17 @@ const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Se
  * 1. Total deliveries per store per month
  * 2. Total payable app fees per store per month
  */
-function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onStoreMonthClick, selectedMonth, selectedStoreMonth, onResetView, onViewModeChange, metricsViewMode, showEnvelopeAdjustedTotals, onEnvelopeToggleChange, selectedDriverId }) {
+function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onStoreMonthClick, selectedMonth, selectedStoreMonth, onResetView, onViewModeChange, metricsViewMode, showEnvelopeAdjustedTotals, onEnvelopeToggleChange, selectedDriverId, selectedStoreIds, isStoreSelected, onToggleStore }) {
+  // Owner request Dec 8 2026: a checkbox beside each store abbreviation in the
+  // header row narrows the whole Admin Metrics page to the ticked stores. The
+  // column list itself comes from the already-scoped data, so unticking a store
+  // removes its column and every figure behind it.
+  const canToggleStores = typeof onToggleStore === 'function';
+  const storeChecked = (store) => {
+    if (!canToggleStores) return true;
+    if (typeof isStoreSelected === 'function') return isStoreSelected(store?.storeId || store?.id);
+    return selectedStoreIds === null || selectedStoreIds === undefined ? true : (selectedStoreIds || []).includes(store?.storeId || store?.id);
+  };
 
   const rawMonthlyStoreData = metricsData?.monthlyStoreData || {};
   const monthlyStoreFees = metricsData.monthlyStoreFees || {};
@@ -259,7 +269,7 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
   return (
     <Card className="bg-card text-card-foreground rounded-xl border shadow flex min-h-0 flex-col max-h-[500px] lg:max-h-[500px] overflow-hidden">
       <CardHeader className="px-4 py-2 flex flex-col space-y-1.5 shrink-0">
-        <p className="text-slate-500 dark:text-slate-400 text-xs">💡 Click a month row name to filter all charts, or click a store value to see day-by-day breakdown</p>
+        <p className="text-slate-500 dark:text-slate-400 text-xs">💡 Click a month row name to filter all charts, click a store value for day-by-day breakdown, or tick a store abbreviation to show only those stores</p>
         <p className="text-slate-500 dark:text-slate-400 text-xs">Green highlights show the top store value for that month, and yellow highlights show values above that store’s average for the month.</p>
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <CardTitle className="flex items-center gap-2 text-base">
@@ -333,11 +343,22 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
                 {stores.map((store) =>
                 <th
                   key={store.abbreviation}
-                  className="text-center px-1 py-0.5 font-bold min-w-[38px]"
+                  className="text-center px-1 py-0.5 font-bold min-w-[46px]"
                   style={{ color: getStoreColor(store) }}
-                  title={store.name}>
+                  title={canToggleStores ? `${store.name} — tick to show only this store` : store.name}>
 
-                    {store.abbreviation}
+                    <label className="flex flex-col items-center gap-0.5 cursor-pointer select-none">
+                      {canToggleStores &&
+                      <input
+                        type="checkbox"
+                        className="h-3 w-3 cursor-pointer accent-emerald-600"
+                        checked={storeChecked(store)}
+                        onChange={() => onToggleStore(store.storeId || store.id)}
+                        aria-label={`Show only ${store.abbreviation}`} />
+
+                      }
+                      <span>{store.abbreviation}</span>
+                    </label>
                   </th>
                 )}
                 <th className="text-center px-1 py-0.5 font-bold text-slate-900 dark:text-slate-100 border-l-2 border-purple-300 min-w-[45px]">Tot</th>

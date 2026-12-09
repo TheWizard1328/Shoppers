@@ -16,8 +16,12 @@ import { getEffectiveUser } from '@/components/utils/auth';
 import { offlineDB } from '@/components/utils/offlineDatabase';
 import { isAppOwner, userHasRole } from '../components/utils/userRoles';
 import { Switch } from '@/components/ui/switch';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import MonthlyStoreMetricsGrid from '../components/admin/MonthlyStoreMetricsGrid';
+import { scopeMetricsToStores } from '../components/utils/scopeMetricsToStores';
+import { useAppData } from '../components/utils/AppDataContext';
 import DayByDayStoreMetricsGrid from '../components/admin/DayByDayStoreMetricsGrid';
 
 const MONTH_NAMES = [
@@ -69,7 +73,18 @@ export default function AdminMetrics() {
   const [selectedCityId, setSelectedCityId] = useState(null); // Will be set to user's city
   const [cities, setCities] = useState([]);
   const [appUsers, setAppUsers] = useState([]);
-  const [metricsData, setMetricsData] = useState(null);
+  const [rawMetricsData, setRawMetricsData] = useState(null);
+  // ── Multi-store selection (owner request Dec 8 2026) ──────────────────────
+  // null means every store in the city; a list narrows every card, chart, grid,
+  // share capture and export on this page to those stores. It resets when the city
+  // changes because store ids are city-specific.
+  const [selectedStoreIds, setSelectedStoreIds] = useState(null); // null = all stores, [] = none, array = those stores
+  // Everything downstream reads the scoped payload, so a subset behaves exactly
+  // like the whole city. Fetching, caching and sync keep using rawMetricsData.
+  const metricsData = useMemo(
+    () => scopeMetricsToStores(rawMetricsData, selectedStoreIds),
+    [rawMetricsData, selectedStoreIds]
+  );
   const citySelectTriggerRef = useRef(null);
   const metricsContentRef = useRef(null);
   const metricsScrollRef = useRef(null);
@@ -158,7 +173,7 @@ export default function AdminMetrics() {
     const cached = await offlineDB.getById(offlineDB.STORES.ADMIN_METRICS_CACHE, cacheId);
     if (!cached?.metricsData) return false;
 
-    setMetricsData((prev) => prev || cached.metricsData);
+    setRawMetricsData((prev) => prev || cached.metricsData);
     setLiveSyncStatus(cached.liveSyncStatus || null);
     setLoadedFromOffline(true);
     setIsLoading(false);
@@ -232,7 +247,7 @@ export default function AdminMetrics() {
         console.warn(`[AdminMetrics] engine=${syncStatus?.engineVersion || '?'} year=${targetYear} months=[${_coverage.join(',')}] rebuilt=[${(syncStatus?.damagedMonths || []).join(',')}] force=${forceRefresh}`);
       }
       if (!data?.error && latestSelectionRef.current.year === year && latestSelectionRef.current.cityId === cityId) {
-        setMetricsData(data);
+        setRawMetricsData(data);
         setLiveSyncStatus(syncStatus);
         setLoadedFromOffline(false);
         await saveOfflineMetrics(year, cityId, data, syncStatus);
@@ -354,11 +369,58 @@ export default function AdminMetrics() {
   const handleCityChange = (newCityId) => {
     if (!newCityId || newCityId === 'all' || newCityId === selectedCityId) return;
     setSelectedCityId(newCityId);
-    setMetricsData(null);
+    setRawMetricsData(null);
     setLoadedFromOffline(false);
+    setSelectedStoreIds(null); // store ids are city-specific, so a new city starts at all stores
     servedOfflineForSelectionRef.current = '';
     backgroundSyncStartedRef.current = false;
   };
+
+  // ── Multi-store selection helpers ─────────────────────────────────────────
+  const { stores: contextStores } = useAppData();
+
+  // Every store in the selected city, in the same order the grid and the Stores
+  // page use. The picker lists all of them, including stores with no data yet.
+  const cityStores = useMemo(() => {
+    return (contextStores || [])
+      .filter((store) => store?.abbreviation)
+      .filter((store) => !selectedCityId || store?.city_id === selectedCityId)
+      .sort((a, b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity));
+  }, [contextStores, selectedCityId]);
+
+  const isStoreSelected = useCallback((storeId) => {
+    if (!storeId) return true;
+    if (selectedStoreIds === null) return true;
+    return selectedStoreIds.includes(storeId);
+  }, [selectedStoreIds]);
+
+  const toggleStoreSelection = useCallback((storeId) => {
+    if (!storeId) return;
+    setSelectedStoreIds((prev) => {
+      // Starting from "all stores", the first uncheck narrows to every store except
+      // this one, so the header checkbox behaves like a normal column toggle.
+      const base = prev === null ? cityStores.map((store) => store.id) : prev;
+      const next = base.includes(storeId)
+        ? base.filter((id) => id !== storeId)
+        : [...base, storeId];
+      // A selection covering every store is just "all" again.
+      if (cityStores.length && next.length === cityStores.length) return null;
+      return next;
+    });
+  }, [cityStores]);
+
+  const storeSelectionCount = selectedStoreIds === null ? cityStores.length : selectedStoreIds.length;
+  const storeFilterLabel = selectedStoreIds === null
+    ? 'All Stores'
+    : selectedStoreIds.length === 0
+      ? 'No Stores'
+      : `${selectedStoreIds.length} of ${cityStores.length || selectedStoreIds.length} Stores`;
+  // Named inside the captured area so a shared screenshot says which stores it covers.
+  const storeSelectionNames = useMemo(() => {
+    if (selectedStoreIds === null) return '';
+    const byId = new Map(cityStores.map((store) => [store.id, store.abbreviation]));
+    return selectedStoreIds.map((id) => byId.get(id)).filter(Boolean).join(', ');
+  }, [cityStores, selectedStoreIds]);
 
   const handleManualRefresh = async () => {
     setIsManualRefreshing(true);
@@ -849,6 +911,13 @@ export default function AdminMetrics() {
         <h1 className="text-2xl md:text-3xl font-bold text-body">
           Admin Metrics
         </h1>
+        {/* Named here (not in the hidden control bar) so a shared screenshot
+            always says which stores it covers. */}
+        {selectedStoreIds !== null &&
+        <p className="text-xs font-medium mt-0.5" style={{ color: '#b45309' }}>
+            Stores: {storeSelectionNames || 'none selected'} ({storeSelectionCount} of {cityStores.length || storeSelectionCount})
+          </p>
+        }
       </div>
       <div id="admin-metrics-controls" className="flex items-center gap-1.5 md:gap-2 flex-nowrap overflow-x-auto overflow-y-hidden pb-1">
         <Select value={selectedCityId || ''} onValueChange={handleCityChange}>
@@ -887,6 +956,64 @@ export default function AdminMetrics() {
             </SelectContent>
           </Select>
         }
+
+        {/* Multi-store picker: same selection the grid's header checkboxes drive */}
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button
+              variant="outline"
+              size="sm"
+              className={`h-9 gap-1.5 px-2 text-xs whitespace-nowrap shrink-0 ${selectedStoreIds !== null ? 'border-amber-500 text-amber-600' : ''}`}
+              title="Show only these stores">
+
+              <Store className="w-3.5 h-3.5" />
+              {storeFilterLabel}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-64 p-2 bg-surface border-surface">
+            <div className="flex items-center justify-between gap-2 px-1 pb-1.5">
+              <span className="text-xs font-semibold text-label">Stores</span>
+              <div className="flex items-center gap-1">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-1.5 text-xs"
+                  onClick={() => setSelectedStoreIds(null)}>
+
+                  All
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-1.5 text-xs"
+                  onClick={() => setSelectedStoreIds([])}>
+
+                  None
+                </Button>
+              </div>
+            </div>
+            <div className="max-h-64 overflow-y-auto space-y-0.5">
+              {cityStores.map((store) =>
+              <label
+                key={store.id}
+                className="flex items-center gap-2 rounded px-1 py-1 text-xs cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
+
+                  <Checkbox
+                  checked={isStoreSelected(store.id)}
+                  onCheckedChange={() => toggleStoreSelection(store.id)} />
+
+                  <span className="font-semibold shrink-0" style={{ color: store.color || undefined }}>
+                    {store.abbreviation}
+                  </span>
+                  <span className="truncate text-soft">{store.name}</span>
+                </label>
+              )}
+              {!cityStores.length &&
+              <p className="px-1 py-2 text-xs text-soft">No stores loaded for this city yet.</p>
+              }
+            </div>
+          </PopoverContent>
+        </Popover>
 
         <div className="ml-0 md:ml-auto flex items-center gap-1.5 md:gap-2 shrink-0">
           <Button
@@ -1109,7 +1236,15 @@ export default function AdminMetrics() {
                   setSelectedDriverId('all'); // Reset driver filter when month changes
                 }
               }}
+              selectedStoreIds={selectedStoreIds}
+              isStoreSelected={isStoreSelected}
+              onToggleStore={toggleStoreSelection}
               onStoreMonthClick={(month, storeId, storeAbbr, storeName) => {
+                // Drilling into a store the filter hides would contradict the rest
+                // of the page, so add it back to the selection first.
+                setSelectedStoreIds((prev) =>
+                Array.isArray(prev) && storeId && !prev.includes(storeId) ? [...prev, storeId] : prev
+                );
                 setSelectedStoreMonth({ month, storeId, storeAbbr, storeName });
                 setSelectedMonth(month); // Also set month filter
               }}
