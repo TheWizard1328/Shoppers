@@ -205,7 +205,11 @@ export default function CyclingMarkerStopCard({ delivery, stopOrder, onEdit, onD
   // the driver needs to explicitly activate it (jump-queue), same as regular stop cards.
   const isActionable = isNextDelivery;
   const accentColor = type === 'end' ? END_COLOR : START_COLOR;
-  const stopNum = delivery?.stop_order ?? stopOrder ?? '?';
+  // OWNER REPORT (Dec 9 2026): the Cycling Route End card read #18 while the
+  // regular card right after it also read #18. Every other card shows the
+  // gap-free display number; this one alone printed the raw stop_order. It now
+  // uses the same display number, with the raw order only as a fallback.
+  const stopNum = delivery?.display_stop_order ?? delivery?.stop_order ?? stopOrder ?? '?';
   const cyclingLabel = type === 'end' ? 'Cycling End' : 'Cycling Start';
   const markerName = locationName || cyclingLabel;
 

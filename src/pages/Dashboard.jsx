@@ -668,9 +668,12 @@ function Dashboard() {
       let dc = 1;
       ordered.forEach((d) => {
         if (!d) return;
-        // Pending regular stops get no badge; everything else (including cycling markers) gets one
-        const showNumber = d.status !== 'pending' || d.is_cycling_marker;
-        result.push({ ...d, display_stop_order: showNumber ? dc++ : null });
+        // Every stop takes its position in the card order, pending included, so the
+        // displayed number is always the stop_order the optimizer stamped (owner
+        // report Dec 9 2026: pending stops used to skip a number and then fall back
+        // to their raw stop_order, which is how a marker card and the card after it
+        // both read #18). A pending card still renders no separate badge styling.
+        result.push({ ...d, display_stop_order: dc++ });
       });
     });
 

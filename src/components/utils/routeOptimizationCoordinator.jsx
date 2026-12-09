@@ -625,6 +625,71 @@ async function _performRouteOptimizationInner({
         console.warn(`[RouteOptimization] ${source} — full repolyline skipped:`, _relineErr?.message || _relineErr);
       }
 
+      // ── Step 1a: Anchor the generated sequence to the last finished stop ────
+      // OWNER DIRECTION (Dec 9 2026): "the route optimizer confirms the stop order
+      // matches the order it generated — if the last finished stop was 17, every
+      // stop it just sequenced begins at 18." The engine numbers active stops in
+      // its own space, so after a delete or a start its block could collide with a
+      // finished stop's number (Cycling Route End read 18 while the stop after it
+      // also read 18) or leave holes. Whatever the engine produced, the sequence
+      // is re-stamped contiguously from the highest finished number + 1, in the
+      // exact order the engine generated, before anything is written.
+      if (optimizeData?.writeBatch?.length > 0) {
+        try {
+          const _TERMINAL = ['completed', 'failed', 'cancelled'];
+          const _batchStatus = new Map(optimizeData.writeBatch.map((w) => [String(w.id), String(w.data?.status || '').toLowerCase()]));
+          const _isTerminal = (d, id) => {
+            const patched = _batchStatus.get(String(id));
+            return _TERMINAL.includes(patched || String(d?.status || '').toLowerCase());
+          };
+          // Highest number already held by a FINISHED stop (batch rows included).
+          let _lastFinished = 0;
+          const _seen = new Set();
+          for (const d of (resolvedDeliveries || [])) {
+            if (!d?.id) continue;
+            _seen.add(String(d.id));
+            if (!_isTerminal(d, d.id)) continue;
+            const o = Number(d.stop_order);
+            if (Number.isFinite(o) && o > _lastFinished) _lastFinished = o;
+          }
+          for (const w of optimizeData.writeBatch) {
+            if (!w?.id || _seen.has(String(w.id))) continue;
+            if (!_isTerminal(null, w.id)) continue;
+            const o = Number(w.data?.stop_order);
+            if (Number.isFinite(o) && o > _lastFinished) _lastFinished = o;
+          }
+          // The stops this run sequenced, in the engine's own order.
+          const _sequenced = optimizeData.writeBatch
+            .map((w, i) => ({ w, i }))
+            .filter(({ w }) => w?.id && !_isTerminal(null, w.id))
+            .sort((a, b) => {
+              const ao = Number(a.w?.data?.stop_order);
+              const bo = Number(b.w?.data?.stop_order);
+              const af = Number.isFinite(ao) && ao > 0;
+              const bf = Number.isFinite(bo) && bo > 0;
+              if (af && bf && ao !== bo) return ao - bo;
+              if (af && !bf) return -1;
+              if (!af && bf) return 1;
+              return a.i - b.i;
+            })
+            .map(({ w }) => w);
+          let _next = Math.floor(_lastFinished) + 1;
+          let _moved = 0;
+          for (const w of _sequenced) {
+            const target = _next++;
+            if (Number(w.data?.stop_order) !== target) {
+              w.data = { ...(w.data || {}), stop_order: target };
+              _moved++;
+            }
+          }
+          if (_moved > 0) {
+            console.warn(`[RouteOptimization] ${source} — anchored ${_sequenced.length} sequenced stop(s) to ${Math.floor(_lastFinished) + 1}..${_next - 1} (last finished stop ${_lastFinished}), ${_moved} renumbered`);
+          }
+        } catch (_anchorErr) {
+          console.warn(`[RouteOptimization] ${source} — stop-order anchor skipped:`, _anchorErr?.message || _anchorErr);
+        }
+      }
+
       // ── Step 1b: Recalculate tracking numbers into writeBatch (Accept All only) ─
       // Runs AFTER the engine assigns stop_order but BEFORE the bulk DB write,
       // so TR#s and stop_order are written atomically in a single bulkUpdateDeliveries
@@ -925,7 +990,11 @@ async function _performRouteOptimizationInner({
       const repair = Promise.all([optimizationServerCommit, optimizationLocalSave]).then(async ([committed]) => {
         if (!committed) return null;
         const { recalculateAndUpdateStopOrders } = await import('./stopOrderManager');
-        return recalculateAndUpdateStopOrders(driverId, deliveryDate);
+        // OWNER DIRECTION (Dec 9 2026): once the sequence is generated the whole
+        // route is renumbered 1..N in the order the cards show, so the optimizer
+        // leaves no holes and no duplicated numbers behind. Pass the list we just
+        // built so the pass never depends on an IDB read coming back populated.
+        return recalculateAndUpdateStopOrders(driverId, deliveryDate, false, false, freshDeliveries);
       }).catch((e) => {
         console.warn(`[RouteOptimization] ${source} — post-optimization repair failed:`, e?.message || e);
         return null;

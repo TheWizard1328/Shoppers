@@ -56,19 +56,30 @@ const etaToMinutes = (etaStr) => {
  * @param {boolean} skipPolylineIfNoOrderChange - legacy, unused
  * @returns {Promise<{sortedDeliveries: Array, orderChanged: boolean}>}
  */
-export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, skipPolylineRegeneration = false, skipPolylineIfNoOrderChange = false) => {
-  // ── STEP 1: Read all route deliveries from IDB ──────────────────────────────
-  const driverDeliveries = await (async () => {
+export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, skipPolylineRegeneration = false, skipPolylineIfNoOrderChange = false, providedDeliveries = null) => {
+  // ── STEP 1: Read all route deliveries (caller's live list first, then IDB) ───
+  // OWNER REPORT (Dec 9 2026): the route kept holes (17, 20) and a duplicated
+  // number (Cycling Route End and the stop after it both read 18). This pass is
+  // the only thing that compacts the numbering, and it used to read the route
+  // from IDB with a compound index — when that read came back empty (purged or
+  // never written on that device) it returned early and silently, so nothing
+  // ever renumbered. Callers now hand in the list they already hold.
+  const _provided = Array.isArray(providedDeliveries)
+    ? providedDeliveries.filter(d => d?.id && d?.driver_id === driverId && d?.delivery_date === deliveryDate)
+    : [];
+  let driverDeliveries = _provided;
+  if (!driverDeliveries.length) {
     try {
       const all = await offlineDB.getByCompoundIndex(offlineDB.STORES.DELIVERIES, 'date_driver', [deliveryDate, driverId]);
-      return (all || []).filter(d => d?.driver_id === driverId && d?.delivery_date === deliveryDate);
+      driverDeliveries = (all || []).filter(d => d?.driver_id === driverId && d?.delivery_date === deliveryDate);
     } catch (err) {
       console.warn('[StopOrderManager] Offline DB read failed:', err?.message || err);
-      return [];
+      driverDeliveries = [];
     }
-  })();
+  }
 
   if (!driverDeliveries.length) {
+    console.warn(`[StopOrderManager] no route rows to renumber | driver=${driverId} | date=${deliveryDate}`);
     return { sortedDeliveries: [], orderChanged: false };
   }
 
@@ -107,18 +118,14 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
   // Sort finished by actual_delivery_time (cycling markers treated equally)
   const sortedFinished = [...finishedDeliveries].sort((a, b) => getCompletionTime(a) - getCompletionTime(b));
 
-  // Sort incomplete: isNextDelivery first, then existing stop_order (route sequence), pending last
-  const nextDeliveryId = incompleteDeliveries.find(
-    d => d?.isNextDelivery && d?.status !== 'pending'
-  )?.id || null;
-
+  // Sort incomplete: existing stop_order (route sequence), pending last.
+  // OWNER DIRECTION (Dec 9 2026): "the entire route numbered for the stop order
+  // numbers in the current order it's in." The cards order incomplete stops by
+  // stop_order only, so this pass must use the SAME key — it used to float the
+  // isNextDelivery stop to the front, which renumbered the route into an order
+  // the cards were not showing (the flag marks where the driver is, it does not
+  // define the sequence; the optimizer does).
   const sortedIncomplete = [...incompleteDeliveries].sort((a, b) => {
-    // "next delivery" always first among incomplete
-    const aNext = nextDeliveryId && a?.id === nextDeliveryId;
-    const bNext = nextDeliveryId && b?.id === nextDeliveryId;
-    if (aNext && !bNext) return -1;
-    if (!aNext && bNext) return 1;
-
     // Pending last (but cycling markers are never pending in practice)
     const aPending = a?.status === 'pending' && !a?.is_cycling_marker;
     const bPending = b?.status === 'pending' && !b?.is_cycling_marker;
@@ -185,7 +192,9 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
     return { sortedDeliveries: ordered, orderChanged: false };
   }
 
-  console.log(`[StopOrderManager] Single-pass resequencing: ${changedRecords.length} stop(s) changed | driver=${driverId} | date=${deliveryDate}`);
+  // console.warn, not console.log: the remote logger only captures warn/error,
+  // so a console.log here left zero trace of whether this pass ever ran.
+  console.warn(`[StopOrderManager] renumbered ${changedRecords.length}/${ordered.length} stop(s) to 1..${ordered.length} | driver=${driverId} | date=${deliveryDate} | ${changedRecords.slice(0, 8).map(r => `${String(r.id).slice(-6)}->${r.stop_order}`).join(' ')}`);
 
   // ── STEP 4: Write ALL changed records to IDB in ONE bulkSave ─────────────────
   await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, changedRecords);
