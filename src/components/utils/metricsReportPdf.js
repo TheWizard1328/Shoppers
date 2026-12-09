@@ -32,6 +32,11 @@ sort((a, b) => (a.day || 0) - (b.day || 0));
 // A month the store did not work at all still gets no card. The month in progress
 // stops at today, since the rest of it has not happened yet.
 const daysInMonth = (year, month) => new Date(year, month, 0).getDate();
+// Owner request Dec 9 2026: Saturdays and Sundays are shaded in the daily cards.
+const isWeekend = (year, month, day) => {
+  const weekday = new Date(year, month - 1, day).getDay();
+  return weekday === 0 || weekday === 6;
+};
 const fullDayRows = (rawMetrics, year, month, store) => {
   const byDay = new Map(dayRows(rawMetrics, month, store).map((entry) => [Number(entry.day), entry]));
   const today = new Date();
@@ -39,7 +44,7 @@ const fullDayRows = (rawMetrics, year, month, store) => {
   const lastDay = inProgress ? Math.min(today.getDate(), daysInMonth(year, month)) : daysInMonth(year, month);
   const rows = [];
   for (let day = 1; day <= lastDay; day += 1) {
-    rows.push({ day, ...counts(byDay.get(day) || null) });
+    rows.push({ day, weekend: isWeekend(year, month, day), ...counts(byDay.get(day) || null) });
   }
   return rows;
 };
@@ -60,6 +65,7 @@ const GRID = [203, 213, 225];
 const HEAD_FILL = [241, 245, 249];
 const TOTAL_FILL = [248, 250, 252];
 const CARD_LINE = [226, 232, 240];
+const WEEKEND_FILL = [226, 232, 240];
 
 // Owner rule Dec 9 2026: a zero prints as an empty cell, so the pack reads as
 // activity rather than a wall of noughts. The P/D pair stays paired while either
@@ -116,13 +122,17 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
    * aligned, last row bold when `totalRow`. Returns the bottom y. When `dryRun` it
    * only measures.
    */
-  const table = ({ x, top, w, head, rows, fontSize, rowH, firstColW, dryRun = false }) => {
+  const table = ({ x, top, w, head, rows, fontSize, rowH, firstColW, shadeRows = [], dryRun = false }) => {
     const rest = (w - firstColW) / (head.length - 1);
     const colX = (index) => index === 0 ? x : x + firstColW + rest * (index - 1);
     const colW = (index) => index === 0 ? firstColW : rest;
     let cy = top;
-    const drawRow = (values, kind) => {
+    const drawRow = (values, kind, shade = false) => {
       if (!dryRun) {
+        if (kind === 'body' && shade) {
+          doc.setFillColor(...WEEKEND_FILL);
+          doc.rect(x, cy, w, rowH, 'F');
+        }
         if (kind === 'head') {
           doc.setFillColor(...HEAD_FILL);
           doc.rect(x, cy, w, rowH, 'F');
@@ -146,7 +156,7 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
       cy += rowH;
     };
     drawRow(head, 'head');
-    rows.forEach((values, index) => drawRow(values, index === rows.length - 1 && rows.totalRow ? 'total' : 'body'));
+    rows.forEach((values, index) => drawRow(values, index === rows.length - 1 && rows.totalRow ? 'total' : 'body', shadeRows[index]));
     return cy;
   };
 
@@ -161,7 +171,7 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
   // Cards: bordered box, bold title, table inside. Returns the card height so a
   // pair can share a baseline.
   const cardHeight = (rowCount, rowH) => 6 + 12 + rowH * (rowCount + 1) + 6;
-  const drawCard = ({ x, top, w, title, head, rows, fontSize, rowH, firstColW, height }) => {
+  const drawCard = ({ x, top, w, title, head, rows, fontSize, rowH, firstColW, height, shadeRows }) => {
     doc.setDrawColor(...CARD_LINE);
     doc.setLineWidth(0.8);
     doc.roundedRect(x, top, w, height, 4, 4);
@@ -169,7 +179,7 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
     doc.setFontSize(10);
     setInk();
     doc.text(title, x + 8, top + 15);
-    table({ x: x + 8, top: top + 20, w: w - 16, head, rows, fontSize, rowH, firstColW });
+    table({ x: x + 8, top: top + 20, w: w - 16, head, rows, fontSize, rowH, firstColW, shadeRows });
   };
 
   const monthList = month ? [month] : Array.from({ length: 12 }, (_, index) => index + 1);
@@ -223,8 +233,10 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
       const days = fullDayRows(rawMetrics, year, m, store);
       if (!days.some((day) => day.total > 0)) return;
       const rows = days.map((day) => cells(String(day.day), day));
+      const shadeRows = days.map((day) => Boolean(day.weekend));
       rows.push(cells('Total', addTotals(days)));
-      dayCards.push({ title: `${store.abbreviation} - ${MONTHS[m - 1]} ${year} (daily)`, rows: withTotal(rows) });
+      shadeRows.push(false);
+      dayCards.push({ title: `${store.abbreviation} - ${MONTHS[m - 1]} ${year} (daily)`, rows: withTotal(rows), shadeRows });
     });
   });
 
@@ -240,14 +252,14 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
       trio.forEach((card, offset) => {
         drawCard({
           x: margin + offset * (dayCardW + gap), top: y, w: dayCardW, title: card.title,
-          head: shortHead('Day'), rows: card.rows, fontSize: dayFont, rowH: dayRowH, firstColW: 26, height: tallest
+          head: shortHead('Day'), rows: card.rows, fontSize: dayFont, rowH: dayRowH, firstColW: 26, height: tallest, shadeRows: card.shadeRows
         });
       });
       y += tallest + gap;
     }
   }
 
-  const note = 'Completed counts finished patient and inter-store deliveries with returns taken out. Returns are patient deliveries marked (RTN). Failed counts failed deliveries. After Hrs (P/D) is after-hours pickups / after-hours patient deliveries, counted outside the completed figure. Total is Completed + Failed + Returns + After Hrs. A blank cell is zero.';
+  const note = 'Completed counts finished patient and inter-store deliveries with returns taken out. Returns are patient deliveries marked (RTN). Failed counts failed deliveries. After Hrs (P/D) is after-hours pickups / after-hours patient deliveries, counted outside the completed figure. Total is Completed + Failed + Returns + After Hrs. A blank cell is zero. Shaded rows are Saturdays and Sundays.';
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.setTextColor(...MUTED);

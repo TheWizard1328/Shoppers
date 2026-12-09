@@ -12,7 +12,7 @@ import ScreenshotShareModal from '../components/common/ScreenshotShareModal';
 import { buildMetricsReportPdf } from '../components/utils/metricsReportPdf';
 import { base44 } from '@/api/base44Client';
 import { getAdminMetricsAndPayrollData } from '@/functions/getAdminMetricsAndPayrollData';
-import { BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+import { BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Customized } from 'recharts';
 import { getEffectiveUser } from '@/components/utils/auth';
 import { offlineDB } from '@/components/utils/offlineDatabase';
 import { isAppOwner, userHasRole } from '../components/utils/userRoles';
@@ -24,6 +24,7 @@ import MonthlyStoreMetricsGrid from '../components/admin/MonthlyStoreMetricsGrid
 import { scopeMetricsToStores } from '../components/utils/scopeMetricsToStores';
 import { useAppData } from '../components/utils/AppDataContext';
 import DayByDayStoreMetricsGrid from '../components/admin/DayByDayStoreMetricsGrid';
+import WeekendBands, { isWeekendDay } from '../components/admin/WeekendBands';
 
 // Counts printed inside a stacked bar segment (owner request Dec 8 2026). A
 // segment too short or too narrow to hold the number stays blank, so a chart with
@@ -1678,6 +1679,15 @@ export default function AdminMetrics() {
                       data={storeBreakdownChart.rows}
                       margin={{ top: 6, right: 8, bottom: 0, left: 0 }}
                       barCategoryGap="18%">
+                      {/* Owner request Dec 9 2026: weekends shaded on the day view too. */}
+                      <Customized
+                        component={(props) =>
+                        <WeekendBands
+                          {...props}
+                          rows={storeBreakdownChart.rows}
+                          xValue={(row) => row.key}
+                          isWeekend={(row) => storeBreakdownChart.isDaily && isWeekendDay(selectedYear, selectedMonth, row.label)} />
+                        } />
                       <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                       <XAxis
                         dataKey="key"
@@ -1773,6 +1783,12 @@ export default function AdminMetrics() {
                       {item.label}
                     </span>
                   )}
+                  {storeBreakdownChart.isDaily &&
+                  <span className="flex items-center gap-1 text-[11px] text-slate-600">
+                      <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: 'rgba(100,116,139,0.16)' }} />
+                      Weekend
+                    </span>
+                  }
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 px-2 text-[11px] text-slate-600">
                   {(storeBreakdownChart.storeTotals || []).map((store) =>
@@ -1987,6 +2003,9 @@ export default function AdminMetrics() {
                 <BarChart3 className="w-5 h-5" />
                 {driverStatusChart.dailyRows.length > 0 ? `Driver Daily Breakdown (${MONTH_NAMES[selectedMonth - 1]} ${selectedYear})` : `Driver Monthly Breakdown (${selectedYear})`}
                 {storeFilterActive ? ` - ${storeSelectionNames}` : ''}
+                {driverStatusChart.dailyRows.length > 0 &&
+                <span className="ml-2 text-[11px] font-normal text-slate-500 whitespace-nowrap">shaded = weekend</span>
+                }
               </CardTitle>
             </CardHeader>
             <CardContent className="px-1 py-3">
@@ -2000,6 +2019,15 @@ export default function AdminMetrics() {
                             data={driverStatusChart.dailyRows}
                             margin={{ top: 6, right: 8, bottom: 0, left: 0 }}
                             barCategoryGap="18%">
+                      {/* Owner request Dec 9 2026: weekends shaded so a quiet Saturday reads at a glance. */}
+                      <Customized
+                              component={(props) =>
+                              <WeekendBands
+                                {...props}
+                                rows={driverStatusChart.dailyRows}
+                                xValue={(row) => row.day}
+                                isWeekend={(row) => isWeekendDay(selectedYear, selectedMonth, row.day)} />
+                              } />
                       <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                       <XAxis dataKey="day" interval={0} height={22} tick={{ fill: 'var(--text-slate-600)', fontSize: 10 }} />
                       <YAxis width={44} tick={{ fill: 'var(--text-slate-600)', fontSize: 11 }} />
