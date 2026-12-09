@@ -13,11 +13,11 @@ const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Se
  * 1. Total deliveries per store per month
  * 2. Total payable app fees per store per month
  */
-function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onStoreMonthClick, selectedMonth, selectedStoreMonth, onResetView, onViewModeChange, metricsViewMode, showEnvelopeAdjustedTotals, onEnvelopeToggleChange, selectedDriverId, selectedStoreIds, isStoreSelected, onToggleStore, storeColumns }) {
+function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onStoreMonthClick, selectedMonth, selectedStoreMonth, onResetView, onViewModeChange, metricsViewMode, showEnvelopeAdjustedTotals, onEnvelopeToggleChange, selectedDriverId, selectedStoreIds, isStoreSelected, onToggleStore, fullMetricsData }) {
   // Owner request Dec 8 2026: a checkbox beside each store abbreviation in the
-  // header row narrows the whole Admin Metrics page to the ticked stores. The
-  // column list itself comes from the already-scoped data, so unticking a store
-  // removes its column and every figure behind it.
+  // header row narrows the whole Admin Metrics page to the ticked stores. Every
+  // column keeps its place and its real figures either way; the unticked ones just
+  // fade back, so the grid never reflows when a store is picked.
   const canToggleStores = typeof onToggleStore === 'function';
   // Boxes start clear: a tick means "show only the ticked stores", and no ticks at
   // all means every store, which is why an unfiltered grid shows them all clear.
@@ -30,6 +30,20 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
   const rawMonthlyStoreData = metricsData?.monthlyStoreData || {};
   const monthlyStoreFees = metricsData.monthlyStoreFees || {};
   const monthlyStoreExtraKm = metricsData?.monthlyStoreExtraKm || {};
+
+  // Untouched payload behind the filter. Ticked stores read from the scoped data,
+  // unticked ones read their real figures from here and render faded, so nothing
+  // disappears and the columns keep their width.
+  const storeFilterActive = (selectedStoreIds || []).length > 0;
+  const fullMonthlyStoreData = fullMetricsData?.monthlyStoreData || rawMonthlyStoreData;
+  const fullStoreFees = fullMetricsData?.monthlyStoreFees || monthlyStoreFees;
+  const fullStoreExtraKm = fullMetricsData?.monthlyStoreExtraKm || monthlyStoreExtraKm;
+  const fullEnvelopeMetrics = fullMetricsData?.envelopeMetrics || metricsData?.envelopeMetrics;
+
+  const isDimmedStore = (store) => {
+    if (!storeFilterActive || !canToggleStores) return false;
+    return !storeChecked(store);
+  };
 
   // When a driver is selected, rebuild monthlyStoreData from driverStoreByMonth (exact per-store-per-month-per-driver counts)
   const monthlyStoreData = useMemo(() => {
@@ -45,29 +59,23 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
     return result;
   }, [rawMonthlyStoreData, metricsData, selectedDriverId]);
 
+  // Payload bundles read by the value and total helpers. Declared here because the
+  // yearly totals run above the per-cell lookups (a later declaration threw TDZ).
+  const scopedSource = { monthlyStoreData, fees: monthlyStoreFees, extraKm: monthlyStoreExtraKm, envelope: metricsData?.envelopeMetrics };
+  const fullSource = { monthlyStoreData: fullMonthlyStoreData, fees: fullStoreFees, extraKm: fullStoreExtraKm, envelope: fullEnvelopeMetrics };
+
   // Default metricsViewMode if not provided
   const viewMode = metricsViewMode || 'deliveries';
   const isExtraKmMode = viewMode === 'extra_km';
 
   const stores = useMemo(() => {
-    // While a store filter is on, every store in the city keeps its column so the
-    // header boxes stay reachable; unticked columns read blank because the data
-    // behind them is already scoped to the ticked stores.
-    if (Array.isArray(storeColumns) && storeColumns.length) {
-      return storeColumns.
-      map((store) => ({
-        storeId: store.id,
-        abbreviation: store.abbreviation,
-        name: store.name,
-        color: store.color,
-        sortOrder: store.sort_order
-      })).
-      sort((a, b) => (a.sortOrder ?? Infinity) - (b.sortOrder ?? Infinity));
-    }
-
+    // While a filter is on the column list comes from the untouched payload, which
+    // is exactly the list the unfiltered grid shows, so ticking a store never adds,
+    // drops or re-measures a column.
+    const columnSource = storeFilterActive ? fullMonthlyStoreData : monthlyStoreData;
     const storeMap = new Map();
     for (let month = 1; month <= 12; month++) {
-      const monthData = monthlyStoreData[month] || [];
+      const monthData = columnSource[month] || [];
       monthData.forEach((store) => {
         if (store.abbreviation && !storeMap.has(store.abbreviation)) {
           storeMap.set(store.abbreviation, store);
@@ -75,7 +83,7 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
       });
     }
     return Array.from(storeMap.values()).sort((a, b) => (a.sortOrder ?? Infinity) - (b.sortOrder ?? Infinity));
-  }, [monthlyStoreData, storeColumns]);
+  }, [monthlyStoreData, fullMonthlyStoreData, storeFilterActive]);
 
   // Helper to get store ID by abbreviation and month
   const getStoreId = (storeAbbr, month) => {
@@ -113,8 +121,8 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
     return currentDay > 20 ? currentMonth : currentMonth - 1;
   };
 
-  // Calculate totals and averages per store (yearly)
-  const calculateStoreTotals = () => {
+  // Calculate totals and averages per store (yearly) for a given payload
+  const calculateStoreTotals = (source) => {
     const totals = {};
     const completedTotals = {};
     const counts = {};
@@ -128,22 +136,22 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
 
     // Sum up all months
     for (let month = 1; month <= 12; month++) {
-      const monthData = monthlyStoreData[month] || [];
+      const monthData = source?.monthlyStoreData?.[month] || [];
       monthData.forEach((storeData) => {
         if (totals[storeData.abbreviation] !== undefined) {
           let value;
           if (metricsViewMode === 'deliveries') {
             const totalDeliveries = (storeData.completed || 0) + (storeData.failed || 0) + (storeData.afterHours || 0) + (storeData.returned || 0);
-            const envelopeInfo = metricsData.envelopeMetrics?.byStoreAndMonth?.[storeData.storeId]?.[month];
+            const envelopeInfo = source?.envelope?.byStoreAndMonth?.[storeData.storeId]?.[month];
             const envelopeAdjustment = showEnvelopeAdjustedTotals && envelopeInfo?.totalEnvelopeValue > 0 ?
             envelopeInfo.totalEnvelopeValue - envelopeInfo.envelopeDeliveriesCount :
             0;
             value = totalDeliveries + envelopeAdjustment;
           } else if (metricsViewMode === 'fees') {
-            const fallback = (monthlyStoreFees[month] || []).find((s) => s.abbreviation === storeData.abbreviation || s.storeAbbr === storeData.abbreviation);
+            const fallback = (source?.fees?.[month] || []).find((s) => s.abbreviation === storeData.abbreviation || s.storeAbbr === storeData.abbreviation);
             value = storeData.fees ?? fallback?.fees ?? fallback?.total_fees ?? 0;
           } else {
-            const fallback = (monthlyStoreExtraKm[month] || []).find((s) => s.abbreviation === storeData.abbreviation || s.storeAbbr === storeData.abbreviation);
+            const fallback = (source?.extraKm?.[month] || []).find((s) => s.abbreviation === storeData.abbreviation || s.storeAbbr === storeData.abbreviation);
             value = storeData.extra_km ?? fallback?.extra_km ?? fallback?.extraKm ?? fallback?.total_extra_km ?? 0;
           }
           totals[storeData.abbreviation] += value;
@@ -159,13 +167,19 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
   };
 
   const { totals, completedTotals, counts, grandTotal, completedGrandTotal } = useMemo(() => {
-    const totalsResult = calculateStoreTotals();
+    const totalsResult = calculateStoreTotals(scopedSource);
     return {
       ...totalsResult,
       grandTotal: Object.values(totalsResult.totals).reduce((sum, val) => sum + val, 0),
       completedGrandTotal: Object.values(totalsResult.completedTotals).reduce((sum, val) => sum + val, 0)
     };
   }, [stores, monthlyStoreData, monthlyStoreFees, monthlyStoreExtraKm, metricsViewMode, metricsData.envelopeMetrics, showEnvelopeAdjustedTotals, selectedYear]);
+
+  // Same yearly figures for the faded columns, taken from the untouched payload.
+  const { totals: fullTotals, completedTotals: fullCompletedTotals } = useMemo(
+    () => calculateStoreTotals(fullSource),
+    [stores, fullMonthlyStoreData, fullStoreFees, fullStoreExtraKm, metricsViewMode, fullEnvelopeMetrics, showEnvelopeAdjustedTotals, selectedYear]
+  );
 
   // Calculate monthly totals (row totals)
   const getMonthTotal = (month) => {
@@ -190,9 +204,9 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
     }, 0);
   };
 
-  // Get value for a specific store and month
-  const getValue = (storeAbbr, month) => {
-    const monthData = monthlyStoreData[month] || [];
+  // Get value for a specific store and month, from whichever payload is asked for
+  const getValueFromSource = (source, storeAbbr, month) => {
+    const monthData = source?.monthlyStoreData?.[month] || [];
     const storeData = monthData.find((s) => s.abbreviation === storeAbbr);
     if (!storeData) return null;
 
@@ -201,7 +215,7 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
       const totalDeliveries = (storeData.completed || 0) + (storeData.afterHours || 0) + (storeData.failed || 0) + (storeData.returned || 0);
 
       if (showEnvelopeAdjustedTotals) {
-        const envelopeInfo = metricsData.envelopeMetrics?.byStoreAndMonth?.[storeData.storeId]?.[month];
+        const envelopeInfo = source?.envelope?.byStoreAndMonth?.[storeData.storeId]?.[month];
         const envelopeAdjustment = envelopeInfo?.totalEnvelopeValue > 0 ?
         envelopeInfo.totalEnvelopeValue - envelopeInfo.envelopeDeliveriesCount :
         0;
@@ -210,14 +224,17 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
         value = totalDeliveries;
       }
     } else if (metricsViewMode === 'fees') {
-      const fallback = (monthlyStoreFees[month] || []).find((s) => s.abbreviation === storeData.abbreviation || s.storeAbbr === storeData.abbreviation);
+      const fallback = (source?.fees?.[month] || []).find((s) => s.abbreviation === storeData.abbreviation || s.storeAbbr === storeData.abbreviation);
       value = storeData.fees ?? fallback?.fees ?? fallback?.total_fees ?? 0;
     } else {
-      const fallback = (monthlyStoreExtraKm[month] || []).find((s) => s.abbreviation === storeData.abbreviation || s.storeAbbr === storeData.abbreviation);
+      const fallback = (source?.extraKm?.[month] || []).find((s) => s.abbreviation === storeData.abbreviation || s.storeAbbr === storeData.abbreviation);
       value = storeData.extra_km ?? fallback?.extra_km ?? fallback?.extraKm ?? fallback?.total_extra_km ?? 0;
     }
     return value;
   };
+
+  const getValue = (storeAbbr, month) => getValueFromSource(scopedSource, storeAbbr, month);
+  const getFullValue = (storeAbbr, month) => getValueFromSource(fullSource, storeAbbr, month);
 
   const getStoreCompletedMonthsAverage = (store) => {
     const completedMonthsCount = getCompletedMonthsCount();
@@ -248,7 +265,7 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
   };
 
   // Format value based on view mode
-  const formatValue = (value, storeId = null, month = null, baseValue = null) => {
+  const formatValue = (value, storeId = null, month = null, baseValue = null, envelopeMetrics = null) => {
     if (value === null || value === undefined) return '';
     if (metricsViewMode === 'fees') {
       return `$${value.toFixed(2)}`;
@@ -260,7 +277,7 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
     // When toggle is OFF: show "deliveries(envelope)" like "74(34)"
     // When toggle is ON: show combined adjusted total like "94"
     if (!showEnvelopeAdjustedTotals && metricsViewMode === 'deliveries' && storeId && month && month !== 'yearTotal') {
-      const envelopeInfo = metricsData.envelopeMetrics?.byStoreAndMonth?.[storeId]?.[month];
+      const envelopeInfo = (envelopeMetrics || metricsData.envelopeMetrics)?.byStoreAndMonth?.[storeId]?.[month];
       if (envelopeInfo && envelopeInfo.totalEnvelopeValue > 0) {
         // Show base deliveries with envelope count in brackets
         return `${value.toLocaleString()}(${envelopeInfo.totalEnvelopeValue})`;
@@ -400,24 +417,30 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
                       {monthName}
                     </td>
                     {stores.map((store) => {
+                      const isDimmed = isDimmedStore(store);
                       const storeId = getStoreId(store.abbreviation, month);
-                      const value = getValue(store.abbreviation, month);
+                      // Ticked stores read the filtered figure; the rest keep their own
+                      // real figure, faded, so nothing vanishes and columns keep width.
+                      const scopedValue = getValue(store.abbreviation, month);
+                      const value = isDimmed ? getFullValue(store.abbreviation, month) : scopedValue;
                       const isStoreMonthSelected = selectedStoreMonth?.month === month && selectedStoreMonth?.storeId === storeId;
 
                       // Leave blank if value is 0, null, or undefined
                       const shouldShowBlank = value === null || value === undefined || value === 0;
                       const storeAverage = averagesByStore[store.abbreviation] || 0;
-                      const isTopStoreForMonth = !shouldShowBlank && value === maxValue;
-                      const isAboveAverageForMonth = !shouldShowBlank && storeAverage > 0 && value > storeAverage && !isTopStoreForMonth;
+                      // Highlights only belong to the stores actually being compared.
+                      const isTopStoreForMonth = !isDimmed && !shouldShowBlank && scopedValue === maxValue;
+                      const isAboveAverageForMonth = !isDimmed && !shouldShowBlank && storeAverage > 0 && scopedValue > storeAverage && !isTopStoreForMonth;
 
                       return (
                         <td
                           key={store.abbreviation}
-                          className={`text-center px-1 py-0.5 tabular-nums cursor-pointer hover:bg-blue-100 ${isStoreMonthSelected ? 'bg-blue-200' : ''} ${isFeePayingStoreMonth(store.abbreviation, month) || isExtraKmMode && hasExtraKmForStoreMonth(store.abbreviation, month) ? 'font-extrabold' : ''}`}
+                          className={`text-center px-1 py-0.5 tabular-nums cursor-pointer hover:bg-blue-100 ${isStoreMonthSelected ? 'bg-blue-200' : ''} ${!isDimmed && (isFeePayingStoreMonth(store.abbreviation, month) || isExtraKmMode && hasExtraKmForStoreMonth(store.abbreviation, month)) ? 'font-extrabold' : ''}`}
                           style={{
                             color: value !== null && value !== undefined && value > 0 ? getStoreColor(store) : '#94a3b8',
                             backgroundColor: isTopStoreForMonth ? '#86efac' : isAboveAverageForMonth ? '#fde047' : undefined,
-                            boxShadow: isTopStoreForMonth || isAboveAverageForMonth ? 'inset 0 0 0 1px rgba(15,23,42,0.12)' : undefined
+                            boxShadow: isTopStoreForMonth || isAboveAverageForMonth ? 'inset 0 0 0 1px rgba(15,23,42,0.12)' : undefined,
+                            opacity: isDimmed ? 0.4 : 1
                           }}
                           onClick={() => {
                             if (value !== null && value !== undefined && value > 0) {
@@ -429,7 +452,7 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
                             }
                           }}>
 
-                          {shouldShowBlank ? '' : formatValue(value, storeId, month)}
+                          {shouldShowBlank ? '' : formatValue(value, storeId, month, null, isDimmed ? fullEnvelopeMetrics : null)}
                         </td>);
 
                     })}
@@ -442,15 +465,18 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
               {/* Totals Row */}
               <tr className="border-t-2 border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 font-semibold">
                 <td className="px-1.5 py-0.5 text-slate-700 dark:text-slate-300 sticky left-0 bg-slate-100 dark:bg-slate-800 z-10">Tot</td>
-                {stores.map((store) =>
-                <td
-                  key={store.abbreviation}
-                  className={`text-center px-1 py-0.5 tabular-nums ${Object.keys(monthlyStoreData).some((month) => isFeePayingStoreMonth(store.abbreviation, Number(month)) || isExtraKmMode && hasExtraKmForStoreMonth(store.abbreviation, Number(month))) ? 'font-extrabold' : ''}`}
-                  style={{ color: getStoreColor(store) }}>
+                {stores.map((store) => {
+                  const isDimmed = isDimmedStore(store);
+                  const storeTotal = isDimmed ? fullTotals[store.abbreviation] || 0 : totals[store.abbreviation] || 0;
+                  return (
+                    <td
+                      key={store.abbreviation}
+                      className={`text-center px-1 py-0.5 tabular-nums ${!isDimmed && Object.keys(monthlyStoreData).some((month) => isFeePayingStoreMonth(store.abbreviation, Number(month)) || isExtraKmMode && hasExtraKmForStoreMonth(store.abbreviation, Number(month))) ? 'font-extrabold' : ''}`}
+                      style={{ color: getStoreColor(store), opacity: isDimmed ? 0.4 : 1 }}>
 
-                    {formatValue(totals[store.abbreviation])}
-                  </td>
-                )}
+                      {formatValue(storeTotal)}
+                    </td>);
+                })}
                 <td className="text-center px-1 py-0.5 font-bold text-slate-900 dark:text-slate-100 border-l-2 border-purple-300 tabular-nums">
                   {formatValue(grandTotal)}
                 </td>
@@ -459,11 +485,16 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
               <tr className="bg-slate-50 dark:bg-slate-800">
                 <td className="px-1.5 py-0.5 text-slate-600 dark:text-slate-400 sticky left-0 bg-slate-50 dark:bg-slate-800 z-10">AVG</td>
                 {stores.map((store) => {
-                  const avg = calculateCompletedMonthsAverage(store);
+                  const isDimmed = isDimmedStore(store);
+                  const completedMonths = getCompletedMonthsCount();
+                  const avg = isDimmed
+                    ? (completedMonths > 0 ? (fullCompletedTotals[store.abbreviation] || 0) / completedMonths : 0)
+                    : calculateCompletedMonthsAverage(store);
                   return (
                     <td
                       key={store.abbreviation}
-                      className="text-center px-1 py-0.5 tabular-nums text-slate-600 dark:text-slate-400">
+                      className="text-center px-1 py-0.5 tabular-nums text-slate-600 dark:text-slate-400"
+                      style={{ opacity: isDimmed ? 0.4 : 1 }}>
 
                       {avg > 0 ? formatValue(Math.round(avg)) : ''}
                     </td>);

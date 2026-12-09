@@ -1263,7 +1263,7 @@ export default function AdminMetrics() {
               selectedStoreIds={selectedStoreIds}
               isStoreSelected={isStoreSelected}
               onToggleStore={toggleStoreSelection}
-              storeColumns={storeFilterActive ? cityStores : null}
+              fullMetricsData={rawDisplayMetricsData}
               onStoreMonthClick={(month, storeId, storeAbbr, storeName) => {
                 // Drilling into a store the filter hides would contradict the rest
                 // of the page, so add it back to the selection first.
