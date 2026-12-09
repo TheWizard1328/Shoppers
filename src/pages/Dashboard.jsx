@@ -3142,16 +3142,25 @@ function Dashboard() {
       // The AppUser is resolved inside the helper from the server, so this does not
       // depend on the (possibly stale) appUsers captured by this callback.
       try {
-        const { checkAndToggleOffDutyAfterDelete } = await import('../components/utils/postDeleteDutyCheck');
         const remainingAfterDelete = (deliveriesRef.current || []).filter(
           (d) => d && d.driver_id === _did && d.delivery_date === _dd && d.id !== deliveryId
         );
-        await checkAndToggleOffDutyAfterDelete({
-          driverId: _did,
-          deliveryDate: _dd,
-          remainingDeliveries: remainingAfterDelete,
-          base44,
-        });
+        // Cheap local test first: a pending delete usually leaves work behind, and
+        // the helper resolves the AppUser from the server when appUsers is absent.
+        // Only pay that read when the route actually looks empty.
+        const stillHasWork = remainingAfterDelete.some(
+          (d) => !['completed', 'failed', 'cancelled'].includes(String(d?.status || ''))
+        );
+        if (!stillHasWork) {
+          const { checkAndToggleOffDutyAfterDelete } = await import('../components/utils/postDeleteDutyCheck');
+          await checkAndToggleOffDutyAfterDelete({
+            driverId: _did,
+            deliveryDate: _dd,
+            remainingDeliveries: remainingAfterDelete,
+            appUsers: appUsersRef.current || [],
+            base44,
+          });
+        }
       } catch (dutyErr) {
         console.warn('⚠️ [DELETE] Pending-stop duty check failed:', dutyErr?.message || dutyErr);
       }
