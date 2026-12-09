@@ -1031,17 +1031,20 @@ export default function AdminMetrics() {
       Object.entries(perDriver).forEach(([driverId, perStore]) => {
         let completed = 0;
         let failed = 0;
+        let afterHours = 0;
         Object.entries(perStore || {}).forEach(([storeId, cell]) => {
           if (storeSet && !storeSet.has(storeId)) return;
           completed += cell?.completed || 0;
           failed += cell?.failed || 0;
+          afterHours += cell?.afterHours || 0;
         });
-        if (!completed && !failed) return;
-        const running = totals.get(driverId) || { driverId, completed: 0, failed: 0 };
+        if (!completed && !failed && !afterHours) return;
+        const running = totals.get(driverId) || { driverId, completed: 0, failed: 0, afterHours: 0 };
         running.completed += completed;
         running.failed += failed;
+        running.afterHours += afterHours;
         totals.set(driverId, running);
-        monthTotals[m - 1].set(driverId, { completed, failed });
+        monthTotals[m - 1].set(driverId, { completed, failed, afterHours });
       });
     }
 
@@ -1078,10 +1081,11 @@ export default function AdminMetrics() {
         name: driver.name,
         driverId: driver.driverId,
         completed: periodMonth ? cell?.completed || 0 : driver.completed,
-        failed: periodMonth ? cell?.failed || 0 : driver.failed
+        failed: periodMonth ? cell?.failed || 0 : driver.failed,
+        afterHours: periodMonth ? cell?.afterHours || 0 : driver.afterHours || 0
       };
     }).
-    filter((driver) => driver.completed + driver.failed > 0);
+    filter((driver) => driver.completed + driver.failed + driver.afterHours > 0);
 
     // Month graph: ONE bar per month with each driver stacked inside it, so a
     // driver who did not deliver that month simply has no segment (owner Dec 9
@@ -1145,15 +1149,53 @@ export default function AdminMetrics() {
       return total;
     });
 
-    return { totalData: periodDrivers, monthChartData, monthSeries, monthTotalsRow, matrixRows, flatRows, drivers: monthDrivers };
-  }, [driverDisplayName, rawMetricsData, selectedDriverId, selectedMonth, selectedStoreIds, storeFilterActive]);
+    // Daily per-store per-driver rows for the picked month (owner request Dec 9
+    // 2026): one bar per ticked store per day, each bar stacked by driver.
+    const dailyRows = [];
+    const dailySeries = [];
+    let dailyDays = 0;
+    if (storeFilterActive && selectedMonth) {
+      const tickedStores = cityStores.filter((store) => selectedStoreIds.includes(store.id));
+      const byDay = rawMetricsData?.driverStoreDaily?.[selectedMonth] || {};
+      // Nothing to draw (old payload or an empty month) leaves the monthly chart in
+      // place instead of an empty day grid.
+      const hasDaily = Object.keys(byDay).length > 0;
+      if (!hasDaily) return { totalData: periodDrivers, monthChartData, monthSeries, monthTotalsRow, matrixRows, flatRows, dailyRows, dailySeries, dailyDays, drivers: monthDrivers };
+      dailyDays = new Date(Number(selectedYear), selectedMonth, 0).getDate();
+      const dayMap = new Map();
+      for (let day = 1; day <= dailyDays; day++) dayMap.set(day, { day: String(day) });
+      tickedStores.forEach((store) => {
+        monthDrivers.forEach((driver) => {
+          dailySeries.push({ key: `${store.id}|${driver.driverId}`, stackId: store.id, color: driver.color, label: driver.name });
+          const cells = byDay[driver.driverId]?.[store.id] || [];
+          cells.forEach((entry) => {
+            const point = dayMap.get(entry.day);
+            if (!point) return;
+            point[`${store.id}|${driver.driverId}`] = (entry.completed || 0) + (entry.afterHours || 0);
+            point[`${store.id}|failed`] = (point[`${store.id}|failed`] || 0) + (entry.failed || 0);
+          });
+        });
+        dailySeries.push({ key: `${store.id}|failed`, stackId: store.id, color: '#ef4444', label: `${store.abbreviation} failed` });
+      });
+      dailyRows.push(...dayMap.values());
+      dailyRows.forEach((row) => {
+        let total = 0;
+        Object.entries(row).forEach(([key, value]) => {
+          if (key !== 'day') total += Number(value) || 0;
+        });
+        row.total = total;
+      });
+    }
+
+    return { totalData: periodDrivers, monthChartData, monthSeries, monthTotalsRow, matrixRows, flatRows, dailyRows, dailySeries, dailyDays, drivers: monthDrivers };
+  }, [cityStores, driverDisplayName, rawMetricsData, selectedDriverId, selectedMonth, selectedStoreIds, selectedYear, storeFilterActive]);
 
   // Driver totals graph reads the status figures in deliveries mode and the older
   // fee / extra-km rows in the other two modes.
   const driverTotalChartData = metricsViewMode === 'deliveries' ? driverStatusChart.totalData : bottomDriverChartData;
   const driverTotalSeries =
     metricsViewMode === 'deliveries' ?
-    [{ key: 'completed', label: 'Completed', color: '#10b981' }, { key: 'failed', label: 'Failed', color: '#ef4444' }] :
+    [{ key: 'completed', label: 'Completed', color: '#10b981' }, { key: 'failed', label: 'Failed', color: '#ef4444' }, { key: 'afterHours', label: 'After Hours', color: '#0ea5e9' }] :
     metricsViewMode === 'fees' ?
     [{ key: 'fees', label: 'App Fees', color: '#f59e0b' }] :
     [{ key: 'extraKm', label: 'Extra KM', color: '#8b5cf6' }];
@@ -1898,12 +1940,69 @@ export default function AdminMetrics() {
             <CardHeader className="px-4 py-2">
               <CardTitle className="flex items-center gap-2">
                 <BarChart3 className="w-5 h-5" />
-                Driver Monthly Breakdown ({selectedYear})
+                {driverStatusChart.dailyRows.length > 0 ? `Driver Daily Breakdown (${MONTH_NAMES[selectedMonth - 1]} ${selectedYear})` : `Driver Monthly Breakdown (${selectedYear})`}
                 {storeFilterActive ? ` - ${storeSelectionNames}` : ''}
               </CardTitle>
             </CardHeader>
             <CardContent className="px-1 py-3">
               {storeFilterActive ?
+              <>
+              {driverStatusChart.dailyRows.length > 0 ?
+              <div>
+                <div className="h-[300px]">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={driverStatusChart.dailyRows}
+                      margin={{ top: 6, right: 8, bottom: 0, left: 0 }}
+                      barCategoryGap="18%">
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                      <XAxis dataKey="day" interval={0} height={22} tick={{ fill: 'var(--text-slate-600)', fontSize: 10 }} />
+                      <YAxis width={44} tick={{ fill: 'var(--text-slate-600)', fontSize: 11 }} />
+                      <Tooltip
+                        cursor={{ fill: 'rgba(148,163,184,0.12)' }}
+                        content={({ active, payload }) => {
+                          if (!active || !payload || !payload.length) return null;
+                          const row = payload[0].payload;
+                          const entries = driverStatusChart.dailySeries.
+                          map((series) => ({ series, value: row[series.key] || 0 })).
+                          filter((entry) => entry.value > 0);
+                          if (!entries.length) return null;
+                          return (
+                            <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs shadow-sm">
+                              <div className="mb-1 font-semibold text-slate-900">
+                                {MONTH_NAMES[selectedMonth - 1]} {row.day}, {selectedYear}
+                              </div>
+                              {entries.map((entry) =>
+                              <div key={entry.series.key} className="flex items-center gap-1.5 py-0.5">
+                                  <span className="inline-block h-2 w-2 rounded-sm" style={{ backgroundColor: entry.series.color }} />
+                                  <span className="text-slate-700">{entry.series.label}</span>
+                                  <span className="ml-auto pl-2 tabular-nums text-slate-900">{entry.value.toLocaleString()}</span>
+                                </div>
+                              )}
+                            </div>);
+
+                        }} />
+                      {driverStatusChart.dailySeries.map((entry) =>
+                      <Bar key={entry.key} dataKey={entry.key} stackId={entry.stackId} fill={entry.color} name={entry.label} />
+                      )}
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="flex">
+                  <div className="w-11 shrink-0 pr-1 text-right text-[9px] font-semibold leading-4 text-slate-600">
+                    Total:
+                  </div>
+                  <div className="flex-1 pr-2">
+                    <div className="flex">
+                      {driverStatusChart.dailyRows.map((row) =>
+                      <div key={row.day} className="flex-1 text-center text-[9px] leading-4 tabular-nums text-slate-700">
+                          {row.total || ''}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div> :
               <>
 
               <div className="h-[300px]">
@@ -1973,6 +2072,9 @@ export default function AdminMetrics() {
                   </div>
                 </div>
               </div>
+
+              </>
+              }
 
               <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-2 pt-1">
                 {driverStatusChart.drivers.map((driver) =>

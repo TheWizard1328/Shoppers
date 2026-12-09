@@ -254,6 +254,7 @@ const mergeMetrics = (baseMetrics, incomingMetrics) => {
     driverDataByMonth: {},
     driverDataByStore: {},
     driverStoreByMonth: {},
+    driverStoreDaily: {},
     dailyDriverData: {},
     storeData: [],
     driverData: [],
@@ -337,6 +338,19 @@ const mergeMetrics = (baseMetrics, incomingMetrics) => {
       });
     });
     merged.driverStoreByMonth[month] = mergedDriverStore;
+
+    const baseDriverStoreDay = baseMetrics.driverStoreDaily?.[month] || {};
+    const incomingDriverStoreDay = incomingMetrics.driverStoreDaily?.[month] || {};
+    const mergedDriverStoreDay = {};
+    [...new Set([...Object.keys(baseDriverStoreDay), ...Object.keys(incomingDriverStoreDay)])].forEach((driverId) => {
+      const baseStores = baseDriverStoreDay[driverId] || {};
+      const incomingStores = incomingDriverStoreDay[driverId] || {};
+      mergedDriverStoreDay[driverId] = {};
+      [...new Set([...Object.keys(baseStores), ...Object.keys(incomingStores)])].forEach((storeId) => {
+        mergedDriverStoreDay[driverId][storeId] = mergeArrayByKey(baseStores[storeId], incomingStores[storeId], 'day');
+      });
+    });
+    merged.driverStoreDaily[month] = mergedDriverStoreDay;
   }
 
   merged.storeData = mergeArrayByKey(baseMetrics.storeData, incomingMetrics.storeData, 'storeId');
@@ -1588,6 +1602,9 @@ function processAdminMetrics(deliveries, stores, appUsers, patients, year, appFe
     driverDataByMonth: {},
     driverDataByStore: {},
     driverStoreByMonth: {}, // { [month]: { [driverId]: { [storeId]: { completed, failed, afterHours } } } }
+    // driverStoreDaily: { [month]: { [driverId]: { [storeId]: [{ day, completed, failed, afterHours }] } } }
+    // Needed for the per-store per-day driver chart (owner request Dec 9 2026).
+    driverStoreDaily: {},
     dailyDriverData: {},
     storeData: [],
     driverData: [],
@@ -1769,6 +1786,22 @@ function processAdminMetrics(deliveries, stores, appUsers, patients, year, appFe
           if (isCountableCompletedDelivery(delivery) || isCountableReturnDelivery(delivery)) dsEntry.completed++;
           if (isCountableFailedDelivery(delivery)) dsEntry.failed++;
           if (isCountableAfterHoursPickup(delivery)) dsEntry.afterHours++;
+
+          // driverStoreDaily: the same counts split by day, so the Admin Metrics
+          // driver chart can draw one bar per store per day with a segment per
+          // driver (owner request Dec 9 2026).
+          if (!metrics.driverStoreDaily[m]) metrics.driverStoreDaily[m] = {};
+          if (!metrics.driverStoreDaily[m][delivery.driver_id]) metrics.driverStoreDaily[m][delivery.driver_id] = {};
+          if (!metrics.driverStoreDaily[m][delivery.driver_id][delivery.store_id]) metrics.driverStoreDaily[m][delivery.driver_id][delivery.store_id] = [];
+          const dsdList = metrics.driverStoreDaily[m][delivery.driver_id][delivery.store_id];
+          let dsdEntry = dsdList.find(e => e.day === dayOfMonth);
+          if (!dsdEntry) {
+            dsdEntry = { day: dayOfMonth, completed: 0, failed: 0, afterHours: 0 };
+            dsdList.push(dsdEntry);
+          }
+          if (isCountableCompletedDelivery(delivery) || isCountableReturnDelivery(delivery)) dsdEntry.completed++;
+          if (isCountableFailedDelivery(delivery)) dsdEntry.failed++;
+          if (isCountableAfterHoursPickup(delivery)) dsdEntry.afterHours++;
         }
       }
     }
