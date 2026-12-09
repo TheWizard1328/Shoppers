@@ -24,6 +24,30 @@ import { scopeMetricsToStores } from '../components/utils/scopeMetricsToStores';
 import { useAppData } from '../components/utils/AppDataContext';
 import DayByDayStoreMetricsGrid from '../components/admin/DayByDayStoreMetricsGrid';
 
+// Counts printed inside a stacked bar segment (owner request Dec 8 2026). A
+// segment too short or too narrow to hold the number stays blank, so a chart with
+// several stores ticked still reads cleanly.
+const renderSegmentCount = ({ x, y, width, height, value }) => {
+  const count = Number(value || 0);
+  if (!count || height < 10 || width < 9) return null;
+  const fontSize = width >= 13 ? 9 : 7.5;
+  return (
+    <text
+      x={x + width / 2}
+      y={y + height / 2}
+      fill="#ffffff"
+      stroke="rgba(15,23,42,0.45)"
+      strokeWidth={2.5}
+      paintOrder="stroke"
+      fontSize={fontSize}
+      fontWeight={700}
+      textAnchor="middle"
+      dominantBaseline="central">
+      {count}
+    </text>);
+
+};
+
 const MONTH_NAMES = [
 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -926,28 +950,55 @@ export default function AdminMetrics() {
       legend.push({ label: 'Returns', color: '#f97316' });
     }
 
+    const storeTotals = tickedStores.map((store) => ({
+      abbr: store.abbreviation,
+      color: store.color || '#64748b',
+      completed: 0,
+      failed: 0,
+      returned: 0,
+      value: 0
+    }));
+
     const data = MONTH_NAMES.map((label, index) => {
       const month = index + 1;
       const rows = rowsByMonth[month] || [];
-      const point = { month: label };
-      tickedStores.forEach((store) => {
+      const point = { month: label, _stores: [] };
+      tickedStores.forEach((store, storeIndex) => {
         const row = rows.find((entry) => entry.storeId === store.id || entry.abbreviation === store.abbreviation);
+        const detail = {
+          abbr: store.abbreviation,
+          color: store.color || '#64748b',
+          completed: 0,
+          failed: 0,
+          returned: 0,
+          value: 0
+        };
         if (valueMode === 'fees') {
           const feeRow = (feeRowsByMonth[month] || []).find((entry) => entry.abbreviation === store.abbreviation || entry.storeAbbr === store.abbreviation);
-          point[store.id] = row?.fees ?? feeRow?.fees ?? feeRow?.total_fees ?? 0;
+          detail.value = row?.fees ?? feeRow?.fees ?? feeRow?.total_fees ?? 0;
+          point[store.id] = detail.value;
         } else if (valueMode === 'extra_km') {
           const kmRow = (kmRowsByMonth[month] || []).find((entry) => entry.abbreviation === store.abbreviation || entry.storeAbbr === store.abbreviation);
-          point[store.id] = row?.extra_km ?? row?.extraKm ?? kmRow?.extra_km ?? kmRow?.extraKm ?? 0;
+          detail.value = row?.extra_km ?? row?.extraKm ?? kmRow?.extra_km ?? kmRow?.extraKm ?? 0;
+          point[store.id] = detail.value;
         } else {
-          point[`${store.id}_completed`] = (row?.completed || 0) + (row?.afterHours || 0);
-          point[`${store.id}_failed`] = row?.failed || 0;
-          point[`${store.id}_returned`] = row?.returned || 0;
+          detail.completed = (row?.completed || 0) + (row?.afterHours || 0);
+          detail.failed = row?.failed || 0;
+          detail.returned = row?.returned || 0;
+          point[`${store.id}_completed`] = detail.completed;
+          point[`${store.id}_failed`] = detail.failed;
+          point[`${store.id}_returned`] = detail.returned;
         }
+        point._stores.push(detail);
+        storeTotals[storeIndex].completed += detail.completed;
+        storeTotals[storeIndex].failed += detail.failed;
+        storeTotals[storeIndex].returned += detail.returned;
+        storeTotals[storeIndex].value += detail.value;
       });
       return point;
     });
 
-    return { data, series, legend };
+    return { data, series, legend, storeTotals };
   }, [cityStores, metricsViewMode, multiStoreMonthView, rawDisplayMetricsData, selectedStoreIds]);
 
   // ── Driver breakdowns (owner request Dec 8 2026): one total graph and one
@@ -980,39 +1031,59 @@ export default function AdminMetrics() {
     }
 
     const palette = ['#2563eb', '#db2777', '#16a34a', '#d97706', '#7c3aed', '#0891b2', '#be123c', '#4d7c0f', '#9333ea', '#0f766e'];
-    const sourceTotals = selectedMonth ? monthTotals[selectedMonth - 1] : totals;
-    let drivers = Array.from(sourceTotals.values()).
-    sort((a, b) => b.completed + b.failed - (a.completed + a.failed));
-    if (selectedDriverId !== 'all') drivers = drivers.filter((driver) => driver.driverId === selectedDriverId);
-    drivers = drivers.slice(0, 10).map((driver, index) => ({
+    // Colour and name every driver who delivered for the ticked stores in the year,
+    // so both graphs share the same identity for a driver.
+    const yearDrivers = Array.from(totals.values()).
+    sort((a, b) => b.completed + b.failed - (a.completed + a.failed)).
+    map((driver, index) => ({
       ...driver,
       name: driverDisplayName((rawMetricsData?.driverData || []).find((row) => row.driverId === driver.driverId) || { driverId: driver.driverId }),
       color: palette[index % palette.length]
-    }));
+    })).
+    filter((driver) => selectedDriverId === 'all' || driver.driverId === selectedDriverId);
 
-    const totalData = drivers.map((driver) => ({
-      name: driver.name,
-      driverId: driver.driverId,
-      completed: driver.completed,
-      failed: driver.failed
-    }));
+    const periodMap = selectedMonth ? monthTotals[selectedMonth - 1] : null;
+    const periodValue = (driver) => {
+      if (!periodMap) return { completed: driver.completed, failed: driver.failed };
+      const cell = periodMap.get(driver.driverId);
+      return { completed: cell?.completed || 0, failed: cell?.failed || 0 };
+    };
 
-    const monthSeries = [];
-    const monthData = MONTH_NAMES.map((label, index) => {
-      const point = { month: label };
-      drivers.forEach((driver) => {
-        const cell = monthTotals[index].get(driver.driverId);
-        point[`${driver.driverId}_completed`] = cell?.completed || 0;
-        point[`${driver.driverId}_failed`] = cell?.failed || 0;
+    // Totals graph: only drivers who actually delivered in the period on show.
+    const totalData = yearDrivers.
+    map((driver) => {
+      const value = periodValue(driver);
+      return { name: driver.name, driverId: driver.driverId, completed: value.completed, failed: value.failed };
+    }).
+    filter((row) => row.completed + row.failed > 0).
+    slice(0, 10);
+
+    // Month graph: one bar per driver per month, and only for the months that
+    // driver actually delivered in, so no empty slots squeeze the bars (owner
+    // request Dec 8 2026). Months stay in order, driver order inside a month
+    // follows the year total.
+    const monthDrivers = yearDrivers.slice(0, 12);
+    const monthRows = [];
+    MONTH_NAMES.forEach((label, index) => {
+      const active = monthDrivers.
+      map((driver) => ({ driver, cell: monthTotals[index].get(driver.driverId) })).
+      filter((entry) => entry.cell && entry.cell.completed + entry.cell.failed > 0);
+      active.forEach((entry, position) => {
+        monthRows.push({
+          key: `${label}-${entry.driver.driverId}`,
+          month: label,
+          monthIndex: index,
+          firstInMonth: position === 0,
+          driverId: entry.driver.driverId,
+          driverName: entry.driver.name,
+          color: entry.driver.color,
+          completed: entry.cell.completed,
+          failed: entry.cell.failed
+        });
       });
-      return point;
-    });
-    drivers.forEach((driver) => {
-      monthSeries.push({ key: `${driver.driverId}_completed`, label: driver.name, color: driver.color, stackId: driver.driverId });
-      monthSeries.push({ key: `${driver.driverId}_failed`, label: `${driver.name} failed`, color: '#ef4444', stackId: driver.driverId });
     });
 
-    return { totalData, monthData, monthSeries, drivers };
+    return { totalData, monthRows, drivers: monthDrivers };
   }, [driverDisplayName, rawMetricsData, selectedDriverId, selectedMonth, selectedStoreIds, storeFilterActive]);
 
   // Driver totals graph reads the status figures in deliveries mode and the older
@@ -1480,17 +1551,39 @@ export default function AdminMetrics() {
                       <XAxis dataKey="month" tick={{ fill: 'var(--text-slate-600)', fontSize: 11 }} interval={0} />
                       <YAxis tick={{ fill: 'var(--text-slate-600)', fontSize: 12 }} />
                       <Tooltip
-                          contentStyle={{
-                            background: 'var(--bg-white)',
-                            border: '1px solid var(--border-slate-200)',
-                            borderRadius: '8px',
-                            color: 'var(--text-slate-900)'
-                          }}
-                          formatter={(value, name) => [
-                          metricsViewMode === 'fees' ? `$${Number(value || 0).toFixed(2)}` :
-                          metricsViewMode === 'extra_km' ? Number(value || 0).toFixed(2) :
-                          Number(value || 0).toLocaleString(), name]
-                          } />
+                          cursor={{ fill: 'rgba(148,163,184,0.12)' }}
+                          content={({ active, payload, label }) => {
+                            if (!active || !payload || !payload.length) return null;
+                            const point = payload[0].payload;
+                            const stores = point._stores || [];
+                            const fmt = (value) =>
+                            metricsViewMode === 'fees' ? `$${Number(value || 0).toFixed(2)}` :
+                            metricsViewMode === 'extra_km' ? Number(value || 0).toFixed(2) :
+                            Number(value || 0).toLocaleString();
+                            return (
+                              <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs shadow-sm">
+                                <div className="mb-1 font-semibold text-slate-900">{label} {selectedYear}</div>
+                                {stores.map((store) =>
+                                <div key={store.abbr} className="flex items-center gap-1.5 py-0.5">
+                                    <span className="inline-block h-2 w-2 rounded-sm" style={{ backgroundColor: store.color }} />
+                                    <span className="font-medium text-slate-700">{store.abbr}</span>
+                                    {metricsViewMode === 'deliveries' ?
+                                  <span className="text-slate-600">
+                                        <span className="text-emerald-600">{fmt(store.completed)}</span>
+                                        {' done · '}
+                                        <span className="text-red-500">{fmt(store.failed)}</span>
+                                        {' failed · '}
+                                        <span className="text-orange-500">{fmt(store.returned)}</span>
+                                        {' ret'}
+                                      </span> :
+
+                                  <span className="text-slate-600">{fmt(store.value)}</span>
+                                  }
+                                  </div>
+                                )}
+                              </div>);
+
+                          }} />
                       {multiStoreMonthChart.series.map((entry) =>
                       <Bar
                         key={entry.key}
@@ -1498,7 +1591,8 @@ export default function AdminMetrics() {
                         stackId={entry.stackId}
                         fill={entry.color}
                         name={entry.label}
-                        radius={[0, 0, 0, 0]} />
+                        radius={[0, 0, 0, 0]}
+                        label={metricsViewMode === 'deliveries' ? renderSegmentCount : undefined} />
 
                       )}
                     </BarChart>
@@ -1509,6 +1603,25 @@ export default function AdminMetrics() {
                   <span key={item.label} className="flex items-center gap-1 text-[11px] text-slate-600">
                       <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: item.color }} />
                       {item.label}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 px-2 text-[11px] text-slate-600">
+                  {(multiStoreMonthChart.storeTotals || []).map((store) =>
+                  <span key={store.abbr} className="flex items-center gap-1">
+                      <span className="inline-block h-2 w-2 rounded-sm" style={{ backgroundColor: store.color }} />
+                      <span className="font-semibold text-slate-700">{store.abbr}</span>
+                      {metricsViewMode === 'deliveries' ?
+                    <span>
+                          <span className="text-emerald-600">{store.completed.toLocaleString()}</span> done ·{' '}
+                          <span className="text-red-500">{store.failed.toLocaleString()}</span> failed ·{' '}
+                          <span className="text-orange-500">{store.returned.toLocaleString()}</span> ret
+                        </span> :
+
+                    <span className="text-slate-700">
+                          {metricsViewMode === 'fees' ? `$${store.value.toFixed(2)}` : store.value.toFixed(2)}
+                        </span>
+                    }
                     </span>
                   )}
                 </div>
@@ -1687,28 +1800,41 @@ export default function AdminMetrics() {
             <CardContent className="px-1 py-3">
               <div className="h-[300px]">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={driverStatusChart.monthData} barCategoryGap="12%">
+                  <BarChart data={driverStatusChart.monthRows} barCategoryGap="18%">
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="month" tick={{ fill: 'var(--text-slate-600)', fontSize: 11 }} interval={0} />
+                    <XAxis
+                        dataKey="key"
+                        interval={0}
+                        height={30}
+                        tick={(props) => {
+                          const row = driverStatusChart.monthRows[props.index];
+                          if (!row || !row.firstInMonth) return <g />;
+                          return (
+                            <text x={props.x} y={props.y + 14} textAnchor="middle" fill="var(--text-slate-600)" fontSize={11} fontWeight="600">
+                              {row.month}
+                            </text>);
+
+                        }} />
                     <YAxis tick={{ fill: 'var(--text-slate-600)', fontSize: 12 }} />
                     <Tooltip
-                        contentStyle={{
-                          background: 'var(--bg-white)',
-                          border: '1px solid var(--border-slate-200)',
-                          borderRadius: '8px',
-                          color: 'var(--text-slate-900)'
-                        }}
-                        formatter={(value, name) => [Number(value || 0).toLocaleString(), name]} />
-                    {driverStatusChart.monthSeries.map((entry) =>
-                    <Bar
-                      key={entry.key}
-                      dataKey={entry.key}
-                      stackId={entry.stackId}
-                      fill={entry.color}
-                      name={entry.label}
-                      radius={[0, 0, 0, 0]} />
+                        cursor={{ fill: 'rgba(148,163,184,0.12)' }}
+                        content={({ active, payload }) => {
+                          if (!active || !payload || !payload.length) return null;
+                          const row = payload[0].payload;
+                          return (
+                            <div className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs shadow-sm">
+                              <div className="font-semibold text-slate-900">{row.month} - {row.driverName}</div>
+                              <div className="text-emerald-600">Completed: {Number(row.completed || 0).toLocaleString()}</div>
+                              <div className="text-red-500">Failed: {Number(row.failed || 0).toLocaleString()}</div>
+                            </div>);
 
-                    )}
+                        }} />
+                    <Bar dataKey="completed" stackId="status" name="Completed" radius={[2, 2, 0, 0]}>
+                      {driverStatusChart.monthRows.map((row) =>
+                      <Cell key={`c-${row.key}`} fill={row.color} />
+                      )}
+                    </Bar>
+                    <Bar dataKey="failed" stackId="status" name="Failed" fill="#ef4444" radius={[2, 2, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
