@@ -1023,7 +1023,11 @@ export const runServerSideOptimization = async (buildArgs) => {
     // END marker, say so in the logs instead of letting it be discovered on the road.
     try {
       const _ordIds = (result.orderedDeliveryIds || []).map(String);
-      const _byId = new Map((_rqStops || []).map((st) => [String(st.id), st]));
+      // _rqStops lives in the earlier parity-log scope; read the payload again here
+      // (referencing it from this block threw a ReferenceError that the catch ate,
+      // so the watchdog stayed silent on the very run it was written for).
+      const _rqStopsLocal = Array.isArray(request?.stops) ? request.stops : [];
+      const _byId = new Map(_rqStopsLocal.map((st) => [String(st.id), st]));
       const _endIdx = _ordIds.findIndex((id) => {
         const st = _byId.get(id);
         return st && st.isCyclingMarker === true && /end/i.test(String(st.deliveryNotes || ''));
