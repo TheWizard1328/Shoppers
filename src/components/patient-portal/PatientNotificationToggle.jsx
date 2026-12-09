@@ -12,6 +12,7 @@ import {
   getPushDiagnostics } from
 './patientPushClient';
 import { getInAppNotifications, setInAppNotifications } from './patientInAppNotifPref';
+import { turnOnAllPatientNotifications, notifyPushStateChanged, PUSH_STATE_EVENT } from './patientNotificationActions';
 
 const APP_BUILD_LABEL = formatVersionDigits(BAKED_APK_DIGIT, WEB_VERSION);
 const BALLOON_MS = 5000;
@@ -79,6 +80,13 @@ export default function PatientNotificationToggle({ patient }) {
     const onVisible = () => {if (document.visibilityState === 'visible') refresh();};
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [refresh]);
+
+  // The banner flipping either half (or another tab) keeps the dot honest.
+  useEffect(() => {
+    const onChange = () => refresh();
+    window.addEventListener(PUSH_STATE_EVENT, onChange);
+    return () => window.removeEventListener(PUSH_STATE_EVENT, onChange);
   }, [refresh]);
 
   // Another tab (or this one) flipping the in-app half keeps the dot honest.
@@ -163,22 +171,16 @@ export default function PatientNotificationToggle({ patient }) {
       return;
     }
 
-    if (!pushOn) {
-      // OWNER REQUEST (Dec 8 2026): "the first tap will turn on both notification
-      // options if any of the two are off". So this used to stop at the orange
-      // middle state with in-app deliberately off; now it settles on green and
-      // orange only ever appears if the second half could not be saved.
+    // OWNER REQUEST (Dec 8 2026): "the first tap will turn on both notification
+    // options if any of the two are off". The bell and the banner both go through
+    // patientNotificationActions, so one tap settles the whole setup and the two
+    // surfaces can never disagree about what is on.
+    if (!bothOn) {
       setBusy(true);
-      let res = { ok: false, reason: 'error' };
-      try {
-        res = await enablePatientPush(patient);
-      } catch (err) {
-        res = { ok: false, reason: err?.message || 'error' };
-      }
+      const res = await turnOnAllPatientNotifications(patient);
       setBusy(false);
       if (res.ok) {
         setState('on');
-        setInAppNotifications(true);
         setInApp(true);
         announce('green');
         return;
@@ -191,16 +193,7 @@ export default function PatientNotificationToggle({ patient }) {
         title: 'Could not turn alerts on',
         message: `${NOTICE[res.reason] || `Could not turn notifications on (${res.reason || 'unknown'}).`} · ${getPushDiagnostics()}`,
         ms: BALLOON_MS_ERROR });
-
       refresh();
-      return;
-    }
-
-    if (!inApp) {
-      // Phone alerts on, preferences off → one tap turns the preferences on.
-      setInAppNotifications(true);
-      setInApp(true);
-      announce('green');
       return;
     }
 
@@ -211,6 +204,7 @@ export default function PatientNotificationToggle({ patient }) {
     await disablePatientPush(patient);
     setBusy(false);
     refresh();
+    notifyPushStateChanged();
     announce('red');
   };
 
