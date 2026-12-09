@@ -226,7 +226,7 @@ export default function DeliveryStatusAndTiming({
           <DistanceRefreshBadge
             patient={mapPatient}
             store={badgeStore || badgeStoreForPickup}
-            delivery={delivery ? { id: delivery.id, delivery_date: formData?.delivery_date || delivery.delivery_date, paid_km_override: formData?.paid_km_override } : null}
+            delivery={delivery ? { id: delivery.id, delivery_date: formData?.delivery_date || delivery.delivery_date, paid_km_override: formData?.paid_km_override, status: formData?.status || delivery.status, driver_id: formData?.driver_id || delivery.driver_id } : null}
             currentUser={currentUser}
             disabled={isSaving}
             onDistanceUpdated={onDistanceUpdated}
