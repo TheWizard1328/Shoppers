@@ -894,12 +894,12 @@ export default function AdminMetrics() {
     });
   }, [metricsData, selectedMonth, appUsers]);
 
-  // ── Month-by-month Store Breakdown (owner correction Dec 8 2026): with two or
-  // more stores ticked the Store Breakdown graph itself flips from store-by-store
-  // to month-to-month, drawing one stacked bar per selected store per month
-  // (completed / failed / returns). One store ticked, none ticked, a single driver
-  // picked or a store drill-down all keep the original store-by-store graph.
-  const multiStoreMonthView = storeFilterActive && selectedStoreIds.length > 1 && selectedDriverId === 'all' && !selectedStoreMonth;
+  // ── Month-by-month Store Breakdown (owner correction Dec 8 2026): as soon as ONE
+  // or more stores are ticked the Store Breakdown graph itself flips from
+  // store-by-store to month-to-month, drawing one stacked bar per ticked store per
+  // month (completed / failed / returns). Nothing ticked, a single driver picked or
+  // a store drill-down keep the original store-by-store graph.
+  const multiStoreMonthView = storeFilterActive && selectedDriverId === 'all' && !selectedStoreMonth;
   const multiStoreMonthChart = useMemo(() => {
     if (!multiStoreMonthView) return { data: [], series: [], legend: [] };
     const tickedStores = cityStores.filter((store) => selectedStoreIds.includes(store.id));
