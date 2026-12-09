@@ -114,6 +114,12 @@ dependencies {
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
+    // androidx.webkit is an `implementation` dependency of capacitor-android, so it
+    // is NOT on this module's compile classpath. MainActivity registers Capacitor's
+    // plugin bridge for the preview origins through WebViewCompat (Dec 8 2026), and
+    // without this line that import fails the build the way FirebaseMessagingService
+    // did before (build 407). Same version variable Capacitor uses.
+    implementation "androidx.webkit:webkit:$androidxWebkitVersion"
     // FIREBASE MESSAGING (Nov 29 2026): RxEmergencyPushService extends
     // FirebaseMessagingService so an emergency push still raises the alarm when the
     // WebView is minimised or swiped away. The @capacitor/push-notifications plugin

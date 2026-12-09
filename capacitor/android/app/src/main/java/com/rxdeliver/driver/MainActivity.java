@@ -41,6 +41,13 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.CapConfig;
 import com.getcapacitor.WebViewListener;
+import com.getcapacitor.JSExport;
+import com.getcapacitor.PluginHandle;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import java.io.File;
@@ -1134,6 +1141,57 @@ public class MainActivity extends BridgeActivity {
         return out[0];
     }
 
+        /**
+     * Adds Capacitor's document-start bridge script for the preview hosts so a page
+     * reached by the owner's live-to-preview hop receives the native plugin table.
+     * Safe to fail: on any error the owner simply stays as before (plugins absent on
+     * preview), and nothing about the live origin is touched.
+     */
+    private void injectBridgeForPreviewOrigins() {
+        try {
+            if (this.bridge == null) return;
+            WebView wv = this.bridge.getWebView();
+            if (wv == null) return;
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                android.util.Log.w("RxDeliver", "DOCUMENT_START_SCRIPT unsupported; preview pages will have no plugin bridge");
+                return;
+            }
+
+            // Same ids as assets/capacitor.plugins.json.
+            String[] ids = {
+                "BluetoothLe", "App", "LocalNotifications", "Preferences",
+                "PushNotifications", "BackgroundGeolocation"
+            };
+            ArrayList<PluginHandle> handles = new ArrayList<>();
+            for (String id : ids) {
+                PluginHandle h = this.bridge.getPlugin(id);
+                if (h != null) handles.add(h);
+            }
+            if (handles.isEmpty()) {
+                android.util.Log.w("RxDeliver", "No plugin handles found; preview bridge not injected");
+                return;
+            }
+
+            String script =
+                JSExport.getGlobalJS(this, this.bridge.getConfig().isLoggingEnabled(), this.bridge.isDevMode())
+                + "\n\n" + "window.WEBVIEW_SERVER_URL = '" + this.bridge.getLocalUrl() + "';"
+                + "\n\n" + JSExport.getBridgeJS(this)
+                + "\n\n" + JSExport.getPluginJS(handles)
+                + "\n\n" + JSExport.getCordovaJS(this)
+                + "\n\n" + JSExport.getCordovaPluginsFileJS(this)
+                + "\n\n" + JSExport.getCordovaPluginJS(this);
+
+            Set<String> origins = new HashSet<>();
+            origins.add("https://preview--rx-deliver-2408a9d6.base44.app");
+            origins.add("https://preview-sandbox--68570f3cd01bfa2d2408a9d6.base44.app");
+
+            WebViewCompat.addDocumentStartJavaScript(wv, script, origins);
+            android.util.Log.i("RxDeliver", "Plugin bridge registered for preview origins (" + handles.size() + " plugins)");
+        } catch (Throwable t) {
+            android.util.Log.w("RxDeliver", "Preview bridge injection failed: " + t.getMessage());
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         // Event-type notification channels (custom sounds via Android settings)
@@ -1218,6 +1276,27 @@ public class MainActivity extends BridgeActivity {
         }
 
         super.onCreate(savedInstanceState);
+
+        // ── PLUGIN BRIDGE FOR THE OWNER'S PREVIEW HOST (Dec 8 2026) ─────────────
+        // OWNER REPORT: after build 413 the APK's native plugins stopped working on
+        // the owner's phone and tablet ("PushNotifications plugin is not implemented
+        // on android", the white location-required dialog, "BackgroundGeolocation
+        // plugin is not implemented"). The plugins ARE compiled in and registered.
+        //
+        // ROOT CAUSE: Capacitor hands the page its native plugin table
+        // (Capacitor.PluginHeaders) through WebViewCompat.addDocumentStartJavaScript,
+        // and it registers that script for exactly ONE origin: the configured
+        // server.url. Until build 413 the shell booted the owner straight onto the
+        // preview host, so preview WAS that origin. Build 413 made every boot live
+        // first, and the owner reaches preview only by a location.replace() hop, so
+        // the preview page gets Capacitor's core JS from the web bundle but never the
+        // plugin table, and every plugin call answers "not implemented on android"
+        // while Capacitor.getPlatform() still says android.
+        //
+        // FIX: register the SAME script for the preview origins as well. Built from
+        // Capacitor's own public JSExport pieces so it is byte-for-byte what the live
+        // origin receives. Only origins already in allowNavigation are added.
+        injectBridgeForPreviewOrigins();
 
         // If the activity was (re)launched by the proximity auto-foreground
         // trigger, show over the lock screen and wake the display.
