@@ -1273,7 +1273,7 @@ export default function AdminMetrics() {
           Admin Metrics
         </h1>
         {/* Named here (not in the hidden control bar) so a shared screenshot
-          always says which stores it covers. */}
+         always says which stores it covers. */}
         {storeFilterActive &&
       <p className="text-xs font-medium mt-0.5 hidden" style={{ color: '#b45309' }}>
             Stores: {storeSelectionNames} ({storeSelectionCount} of {cityStores.length || storeSelectionCount})
@@ -1615,8 +1615,8 @@ export default function AdminMetrics() {
         </div>
 
         {/* Row 2: Store Breakdown or Day-by-Day Breakdown. With two or more stores
-                ticked this same card flips to a month-by-month view instead of gaining a
-                second chart (owner correction Dec 8 2026). */}
+                   ticked this same card flips to a month-by-month view instead of gaining a
+                   second chart (owner correction Dec 8 2026). */}
         <Card className="min-h-0 overflow-hidden bg-surface border-surface">
           <CardHeader className="px-4 py-2 space-y-1.5 flex flex-row items-center justify-between">
             <CardTitle className="flex items-center gap-2">
@@ -1740,8 +1740,8 @@ export default function AdminMetrics() {
                 </div>
 
                 {/* Owner request Dec 9 2026: the counts live in three rows under the
-                     graph, one column per bar, so every bar is readable without
-                     crowding numbers into thin segments. */}
+                      graph, one column per bar, so every bar is readable without
+                      crowding numbers into thin segments. */}
                 {!storeBreakdownChart.valueMode &&
                 <div className="flex">
                     <div className="w-16 shrink-0 pr-1.5 text-right text-[9px] font-semibold leading-4">
@@ -1890,7 +1890,7 @@ export default function AdminMetrics() {
 
 
         {/* Row 3: Driver totals (quarter width) + driver month-by-month (three
-                quarters) for a store subset; the original live pair keeps an even split. */}
+                   quarters) for a store subset; the original live pair keeps an even split. */}
         <div className="grid grid-cols-1 lg:grid-cols-10 gap-6">
         {storeFilterActive ?
             <>
@@ -1909,15 +1909,15 @@ export default function AdminMetrics() {
                     }
                 {storeFilterActive && !selectedStoreMonth ? ` - ${storeSelectionNames}` : ''}
               </CardTitle>
-              <Button
-                    variant="outline"
-                    size="sm"
-                    className="gap-1.5 whitespace-nowrap hidden"
-                    onClick={exportUnknownDriverRows}
-                    disabled={isExportingUnknown}>
-                <Download className="w-3.5 h-3.5" />
-                {isExportingUnknown ? 'Exporting…' : 'Unknown Driver (CSV)'}
-              </Button>
+              
+
+
+
+
+
+
+
+                  
             </CardHeader>
             <CardContent className="px-1 py-3">
               <div className="h-[300px]">
@@ -2102,7 +2102,7 @@ export default function AdminMetrics() {
               </div>
 
               {/* Owner request Dec 9 2026: no driver names or figures here, just the
-                           total under each month bar, with the colour bullets left in the legend. */}
+                                    total under each month bar, with the colour bullets left in the legend. */}
               <div className="flex">
                 <div className="w-11 shrink-0 pr-1 text-right text-[9px] font-semibold leading-4 text-slate-600">
                   Total:
@@ -2325,7 +2325,7 @@ export default function AdminMetrics() {
       </div>
 
       {/* Screenshot Share Modal — native share sheet with the captured image,
-            plus download fallback. Mirrors the Driver Payroll share flow. */}
+             plus download fallback. Mirrors the Driver Payroll share flow. */}
       <ScreenshotShareModal
         isOpen={showScreenshotModal}
         onClose={() => setShowScreenshotModal(false)}
