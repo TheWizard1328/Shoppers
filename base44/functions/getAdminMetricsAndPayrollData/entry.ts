@@ -1773,7 +1773,7 @@ function processAdminMetrics(deliveries, stores, appUsers, patients, year, appFe
             const s = storeMap.get(delivery.store_id);
             metrics.driverStoreByMonth[m][delivery.driver_id][delivery.store_id] = {
               storeId: delivery.store_id, abbreviation: s?.abbreviation, name: s?.name,
-              color: s?.color, sortOrder: s?.sort_order, completed: 0, failed: 0, afterHours: 0
+              color: s?.color, sortOrder: s?.sort_order, completed: 0, failed: 0, afterHours: 0, returned: 0
             };
           }
           const dsEntry = metrics.driverStoreByMonth[m][delivery.driver_id][delivery.store_id];
@@ -1784,6 +1784,7 @@ function processAdminMetrics(deliveries, stores, appUsers, patients, year, appFe
           // 565 shown vs 577 payable). Kept out of storeDataByMonth so store
           // invoicing maths is unchanged.
           if (isCountableCompletedDelivery(delivery) || isCountableReturnDelivery(delivery)) dsEntry.completed++;
+          if (isCountableReturnDelivery(delivery)) dsEntry.returned++;
           if (isCountableFailedDelivery(delivery)) dsEntry.failed++;
           if (isCountableAfterHoursPickup(delivery)) dsEntry.afterHours++;
 
@@ -1796,10 +1797,11 @@ function processAdminMetrics(deliveries, stores, appUsers, patients, year, appFe
           const dsdList = metrics.driverStoreDaily[m][delivery.driver_id][delivery.store_id];
           let dsdEntry = dsdList.find(e => e.day === dayOfMonth);
           if (!dsdEntry) {
-            dsdEntry = { day: dayOfMonth, completed: 0, failed: 0, afterHours: 0 };
+            dsdEntry = { day: dayOfMonth, completed: 0, failed: 0, afterHours: 0, returned: 0 };
             dsdList.push(dsdEntry);
           }
           if (isCountableCompletedDelivery(delivery) || isCountableReturnDelivery(delivery)) dsdEntry.completed++;
+          if (isCountableReturnDelivery(delivery)) dsdEntry.returned++;
           if (isCountableFailedDelivery(delivery)) dsdEntry.failed++;
           if (isCountableAfterHoursPickup(delivery)) dsdEntry.afterHours++;
         }

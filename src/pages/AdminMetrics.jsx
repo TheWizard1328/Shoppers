@@ -1032,19 +1032,25 @@ export default function AdminMetrics() {
         let completed = 0;
         let failed = 0;
         let afterHours = 0;
+        let returned = 0;
         Object.entries(perStore || {}).forEach(([storeId, cell]) => {
           if (storeSet && !storeSet.has(storeId)) return;
           completed += cell?.completed || 0;
           failed += cell?.failed || 0;
           afterHours += cell?.afterHours || 0;
+          returned += cell?.returned || 0;
         });
-        if (!completed && !failed && !afterHours) return;
-        const running = totals.get(driverId) || { driverId, completed: 0, failed: 0, afterHours: 0 };
+        // Owner request Dec 9 2026: returns are broken out, so take them out of the
+        // completed count the payload folds them into.
+        completed = Math.max(0, completed - returned);
+        if (!completed && !failed && !afterHours && !returned) return;
+        const running = totals.get(driverId) || { driverId, completed: 0, failed: 0, afterHours: 0, returned: 0 };
         running.completed += completed;
         running.failed += failed;
         running.afterHours += afterHours;
+        running.returned += returned;
         totals.set(driverId, running);
-        monthTotals[m - 1].set(driverId, { completed, failed, afterHours });
+        monthTotals[m - 1].set(driverId, { completed, failed, afterHours, returned });
       });
     }
 
@@ -1082,10 +1088,11 @@ export default function AdminMetrics() {
         driverId: driver.driverId,
         completed: periodMonth ? cell?.completed || 0 : driver.completed,
         failed: periodMonth ? cell?.failed || 0 : driver.failed,
-        afterHours: periodMonth ? cell?.afterHours || 0 : driver.afterHours || 0
+        afterHours: periodMonth ? cell?.afterHours || 0 : driver.afterHours || 0,
+        returned: periodMonth ? cell?.returned || 0 : driver.returned || 0
       };
     }).
-    filter((driver) => driver.completed + driver.failed + driver.afterHours > 0);
+    filter((driver) => driver.completed + driver.failed + driver.afterHours + driver.returned > 0);
 
     // Month graph: ONE bar per month with each driver stacked inside it, so a
     // driver who did not deliver that month simply has no segment (owner Dec 9
@@ -1144,7 +1151,7 @@ export default function AdminMetrics() {
       let total = 0;
       monthDrivers.forEach((driver) => {
         const cell = monthTotals[index].get(driver.driverId);
-        total += (cell?.completed || 0) + (cell?.failed || 0);
+        total += (cell?.completed || 0) + (cell?.failed || 0) + (cell?.returned || 0) + (cell?.afterHours || 0);
       });
       return total;
     });
@@ -1171,11 +1178,14 @@ export default function AdminMetrics() {
           cells.forEach((entry) => {
             const point = dayMap.get(entry.day);
             if (!point) return;
-            point[`${store.id}|${driver.driverId}`] = (entry.completed || 0) + (entry.afterHours || 0);
+            const returned = entry.returned || 0;
+            point[`${store.id}|${driver.driverId}`] = Math.max(0, (entry.completed || 0) - returned) + (entry.afterHours || 0);
             point[`${store.id}|failed`] = (point[`${store.id}|failed`] || 0) + (entry.failed || 0);
+            point[`${store.id}|returned`] = (point[`${store.id}|returned`] || 0) + returned;
           });
         });
         dailySeries.push({ key: `${store.id}|failed`, stackId: store.id, color: '#ef4444', label: `${store.abbreviation} failed` });
+        dailySeries.push({ key: `${store.id}|returned`, stackId: store.id, color: '#f97316', label: `${store.abbreviation} returned` });
       });
       dailyRows.push(...dayMap.values());
       dailyRows.forEach((row) => {
@@ -1187,7 +1197,15 @@ export default function AdminMetrics() {
       });
     }
 
-    return { totalData: periodDrivers, monthChartData, monthSeries, monthTotalsRow, matrixRows, flatRows, dailyRows, dailySeries, dailyDays, drivers: monthDrivers };
+    const scopeTotals = periodDrivers.reduce((acc, driver) => {
+      acc.completed += driver.completed || 0;
+      acc.failed += driver.failed || 0;
+      acc.returned += driver.returned || 0;
+      acc.afterHours += driver.afterHours || 0;
+      return acc;
+    }, { completed: 0, failed: 0, returned: 0, afterHours: 0 });
+
+    return { totalData: periodDrivers, scopeTotals, monthChartData, monthSeries, monthTotalsRow, matrixRows, flatRows, dailyRows, dailySeries, dailyDays, drivers: monthDrivers };
   }, [cityStores, driverDisplayName, rawMetricsData, selectedDriverId, selectedMonth, selectedStoreIds, selectedYear, storeFilterActive]);
 
   // Driver totals graph reads the status figures in deliveries mode and the older
@@ -1195,7 +1213,12 @@ export default function AdminMetrics() {
   const driverTotalChartData = metricsViewMode === 'deliveries' ? driverStatusChart.totalData : bottomDriverChartData;
   const driverTotalSeries =
     metricsViewMode === 'deliveries' ?
-    [{ key: 'completed', label: 'Completed', color: '#10b981' }, { key: 'failed', label: 'Failed', color: '#ef4444' }, { key: 'afterHours', label: 'After Hours', color: '#0ea5e9' }] :
+    [
+      { key: 'completed', label: 'Completed', color: '#10b981' },
+      { key: 'failed', label: 'Failed', color: '#ef4444' },
+      { key: 'returned', label: 'Returns', color: '#f97316' },
+      { key: 'afterHours', label: 'After Hours', color: '#0ea5e9' }
+    ] :
     metricsViewMode === 'fees' ?
     [{ key: 'fees', label: 'App Fees', color: '#f59e0b' }] :
     [{ key: 'extraKm', label: 'Extra KM', color: '#8b5cf6' }];
@@ -1865,13 +1888,14 @@ export default function AdminMetrics() {
         </Card>
 
 
-        {/* Row 3: Driver totals + driver month-by-month */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Row 3: Driver totals (quarter width) + driver month-by-month (three
+             quarters) for a store subset; the original live pair keeps an even split. */}
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
         {storeFilterActive ?
           <>
 
           {/* Driver totals for the period */}
-          <Card className="min-h-0 overflow-hidden bg-surface border-surface">
+          <Card className="min-h-0 overflow-hidden bg-surface border-surface lg:col-span-1">
             <CardHeader className="px-4 py-2 flex flex-row items-center justify-between gap-2">
               <CardTitle className="flex items-center gap-2">
                 <Users className="w-5 h-5" />
@@ -1932,11 +1956,31 @@ export default function AdminMetrics() {
                   </BarChart>
                 </ResponsiveContainer>
               </div>
+              {metricsViewMode === 'deliveries' &&
+              <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 px-2 text-[10px] leading-4">
+                  <span className="flex items-center justify-between gap-1">
+                    <span className="text-emerald-600">Completed</span>
+                    <span className="font-semibold tabular-nums text-slate-700">{(driverStatusChart.scopeTotals?.completed || 0).toLocaleString()}</span>
+                  </span>
+                  <span className="flex items-center justify-between gap-1">
+                    <span className="text-red-500">Failed</span>
+                    <span className="font-semibold tabular-nums text-slate-700">{(driverStatusChart.scopeTotals?.failed || 0).toLocaleString()}</span>
+                  </span>
+                  <span className="flex items-center justify-between gap-1">
+                    <span className="text-orange-500">Returns</span>
+                    <span className="font-semibold tabular-nums text-slate-700">{(driverStatusChart.scopeTotals?.returned || 0).toLocaleString()}</span>
+                  </span>
+                  <span className="flex items-center justify-between gap-1">
+                    <span className="text-sky-600">After Hours</span>
+                    <span className="font-semibold tabular-nums text-slate-700">{(driverStatusChart.scopeTotals?.afterHours || 0).toLocaleString()}</span>
+                  </span>
+                </div>
+              }
             </CardContent>
           </Card>
 
           {/* Driver month-by-month */}
-          <Card className="min-h-0 overflow-hidden bg-surface border-surface">
+          <Card className="min-h-0 overflow-hidden bg-surface border-surface lg:col-span-3">
             <CardHeader className="px-4 py-2">
               <CardTitle className="flex items-center gap-2">
                 <BarChart3 className="w-5 h-5" />
@@ -2148,7 +2192,7 @@ export default function AdminMetrics() {
           <>
 
           {/* Monthly Deliveries Chart - Shows daily breakdown when month selected */}
-          <Card className="min-h-0 overflow-hidden bg-surface border-surface">
+          <Card className="min-h-0 overflow-hidden bg-surface border-surface lg:col-span-2">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-body">
                 <BarChart3 className="w-5 h-5" />
@@ -2219,7 +2263,7 @@ export default function AdminMetrics() {
           </Card>
 
           {/* Driver Performance Chart - Breakdown by Driver */}
-          <Card className="min-h-0 overflow-hidden bg-surface border-surface">
+          <Card className="min-h-0 overflow-hidden bg-surface border-surface lg:col-span-2">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-body">
                 <Users className="w-5 h-5" />
