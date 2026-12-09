@@ -57,6 +57,7 @@ import {
   splitDegenerateLegs as sharedSplitDegenerateLegs,
   expandDegenerateSections as sharedExpandDegenerateSections,
   coLocatedStopIds,
+  floorMinutesAtNow as sharedFloorMinutesAtNow,
 } from './routeRules.js';
 
 const TIME_ZONE = 'America/Edmonton';
@@ -224,11 +225,14 @@ const decodeHereFlexiblePolyline = (encoded) => {
 // (earlier stop's window later by more than the 30-minute window sway). The old
 // unconditional re-band flipped HERE's road-optimal order over a band boundary.
 const WINDOW_BAND_GRACE_MIN = 30;
-const enforceWindowBands = (stops: any[], nowMin: number) => {
+const enforceWindowBands = (stops: any[], nowMin: number, clampPastToNow = false) => {
   if (!Array.isArray(stops) || stops.length < 2) return stops;
   const windowOf = (st: any) => {
     const m = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart);
-    return Number.isFinite(m) ? (m as number) : null;
+    // OWNER RULE (Dec 9 2026): on today's route a start that already passed is
+    // a floor already met, so it reads as NOW — a stale 15:00 stamp can no
+    // longer band its stop ahead of a 16:15 one at 4 pm.
+    return clampPastToNow ? sharedFloorMinutesAtNow(m, nowMin) : (Number.isFinite(m) ? (m as number) : null);
   };
   const bandOf = (st: any) => {
     const m = windowOf(st);
@@ -278,9 +282,11 @@ const _isPickupStopOf = (st: any) => !_isInterStoreStop(st) && (st?.isPickup ===
 // each stop in front of it whose floor is later than the pickup's start, stopping
 // as soon as the pickup fits. Pending stops stay behind THEIR OWN pickup because
 // only the pickup moves; the pinned first stop (slot 0) never moves.
-const rescueLatePickupsServer = (stops: any[], nowMin: number) => {
+const rescueLatePickupsServer = (stops: any[], nowMin: number, clampPastToNow = false) => {
   if (!Array.isArray(stops) || stops.length < 3 || !Number.isFinite(nowMin)) return stops;
-  const startOf = (st: any) => { const m = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart); return Number.isFinite(m) ? (m as number) : null; };
+  // OWNER RULE (Dec 9 2026): a start already in the past reads as NOW on today's
+  // route, so the rescue compares real floors instead of stale stamps.
+  const startOf = (st: any) => { const m = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart); return clampPastToNow ? sharedFloorMinutesAtNow(m, nowMin) : (Number.isFinite(m) ? (m as number) : null); };
   const endOf = (st: any) => { const m = parseTimeToMinutes(st?.windowEnd ?? st?.windowEndRaw); return Number.isFinite(m) ? (m as number) : null; };
   // OWNER REPORT (Dec 4 2026, client parity): an ISP/ISD has no patientId, so
   // `!patientId` made the server read an inter-store leg as a pickup too. A
@@ -1113,11 +1119,11 @@ Deno.serve(async (req) => {
         throw new Error(`sequence resolution incomplete (${resolved.length}/${pool.length})`);
       }
       // Window ladder guard: never let a 5:00 PM stop sit ahead of a 2:00 PM one.
-      const _bandedSrv = enforceWindowBands(resolved, currentMinutes);
+      const _bandedSrv = enforceWindowBands(resolved, currentMinutes, _routeIsToday);
       // IDLE-WAIT FILL (Nov 30 2026): never idle at a not-yet-open stop while
       // stops in front of it could be served — the two Hamptons stops 0.55km from
       // the store and the 12:00-13:00 Callingwood pickup.
-      return rescueLatePickupsServer(fillUnopenedWindowWaitServer(_bandedSrv, currentMinutes), currentMinutes);
+      return rescueLatePickupsServer(fillUnopenedWindowWaitServer(_bandedSrv, currentMinutes), currentMinutes, _routeIsToday);
     };
 
     // Nearest-neighbor crow-flies fallback ordering (shared by both legs).
@@ -1725,7 +1731,7 @@ Deno.serve(async (req) => {
     // no later pass can bury a pickup behind stops whose floors are later than
     // its window start. Slot 0 stays pinned.
     try {
-      orderedStops = rescueLatePickupsServer(orderedStops, currentMinutes);
+      orderedStops = rescueLatePickupsServer(orderedStops, currentMinutes, _routeIsToday);
     } catch (rescueErr: any) {
       console.warn(`[rxServerRouteOptimizer] final pickup rescue skipped: ${rescueErr?.message || rescueErr}`);
     }
@@ -1740,7 +1746,14 @@ Deno.serve(async (req) => {
     try {
       const _floorOf = (st: any) => {
         const m = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart);
-        return Number.isFinite(m) ? (m as number) : null;
+        // OWNER RULE (Dec 9 2026): "the sequencer is still thinking that a start
+        // time is absolute if it is in the past. It always puts the 15:00 start
+        // before the 16:00 starts even though none of them have end times and it
+        // is after 4 pm." On today's route every past start collapses to NOW, so
+        // a group of expired stops TIES instead of re-imposing its stale
+        // chronology, and HERE's geographic answer stands. Future dates keep
+        // their real ladder.
+        return _routeIsToday ? sharedFloorMinutesAtNow(m, currentMinutes) : (Number.isFinite(m) ? (m as number) : null);
       };
       const _inverted = orderedStops.some((a: any, i: number) => {
         const fa = _floorOf(a);

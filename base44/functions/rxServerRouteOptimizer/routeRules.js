@@ -510,6 +510,28 @@ export function enforcePickupBeforePendingDeliveries(stops, adapters) {
 // other, start only (never an end), every time the route is sequenced —
 // including mid-day retries and live re-optimizations. Everything that is not
 // an unfilled pickup keeps its position, so geography between pickups survives.
+/**
+ * OWNER RULE (Dec 9 2026): "start making it so that the sequencer uses the
+ * current time in memory for any delivery start times that are in the past."
+ * A start time that has already passed is not an ordering fact — it is a floor
+ * already met, so it reads as NOW. Without this, a stale 15:00 stamp keeps
+ * dragging its stop to the front of a 4 pm route ahead of 16:15 starts, even
+ * though every one of them is simply "deliver now" and none carries an end
+ * time to respect. Callers pass todayMinutes only on TODAY's route; future and
+ * historical routes keep their real chronology.
+ */
+export function floorMinutesAtNow(startMinutes, todayMinutes) {
+  // A blank start is NOT midnight: Number(null) and Number('') are 0, and a
+  // floor of 0 would sort a timeless stop to the front of the day. Only a real
+  // number (or numeric string) is a floor at all.
+  if (startMinutes === null || startMinutes === undefined || startMinutes === '') return null;
+  const s = Number(startMinutes);
+  const n = Number(todayMinutes);
+  if (!Number.isFinite(s)) return null;
+  if (!Number.isFinite(n)) return s;
+  return s < n ? n : s;
+}
+
 export function enforcePickupWindowOrder(stops, adapters) {
   const {
     isPickupOf = (s) => s.isPickup,

@@ -22,6 +22,7 @@ import {
   parseTimeToMinutes as sharedParseTimeToMinutes,
   coLocatedStopIds,
   seedNearestNeighborOrder as sharedSeedNearestNeighborOrder,
+  floorMinutesAtNow as sharedFloorMinutesAtNow,
 } from '../../../base44/functions/rxServerRouteOptimizer/routeRules.js';
 import { edmontonNowMinutes, edmontonNowHHmm, edmontonTodayKey, edmontonOffsetStringForWallDate } from './albertaTime';
 import { getLegTravelMinutes, SAME_ADDRESS_TRAVEL_MINUTES } from './legTravelMinutes';
@@ -359,11 +360,14 @@ const rescueLatePickups = (stops, nowMin) => {
   return order;
 };
 
-const enforceWindowBands = (stops, nowMin) => {
+const enforceWindowBands = (stops, nowMin, clampPastToNow = false) => {
   if (!Array.isArray(stops) || stops.length < 2) return stops;
   const windowOf = (st) => {
     const m = parseTimeToMinutes(st?.windowStart);
-    return Number.isFinite(m) ? m : null;
+    // OWNER RULE (Dec 9 2026, server parity): on today's route a start that has
+    // already passed reads as NOW, so an expired stamp can never band its stop
+    // ahead of a later one (or be re-banded by a stale gap).
+    return clampPastToNow ? sharedFloorMinutesAtNow(m, nowMin) : (Number.isFinite(m) ? m : null);
   };
   const bandOf = (st) => {
     const m = windowOf(st);
@@ -1588,7 +1592,7 @@ let _inheritedWindowCount = 0;
     });
     // OWNER RULE (Nov 26 2026): a start time is a floor, never an appointment —
     // fill the idle wait at a not-yet-open stop with the stops behind it.
-    const _banded = enforceWindowBands(ordered.map(i => i.stop), currentMinutes);
+    const _banded = enforceWindowBands(ordered.map(i => i.stop), currentMinutes, true);
     const _filled = fillUnopenedWindowWait(_banded, legs, currentMinutes);
     // A pickup must never be pushed past its own window close by stops whose
     // floors are later than the pickup's start (owner report Nov 30 2026).
@@ -3805,7 +3809,10 @@ async function _handleFutureRoute({ optimizableDeliveries, storeMap, patientMap,
   try {
     const _floorOf = (st) => {
       const m = parseTimeToMinutes(st?.delivery?.delivery_time_start ?? st?.delivery_time_start);
-      return Number.isFinite(m) ? m : null;
+      // OWNER RULE (Dec 9 2026, server parity): a start already in the past is a
+      // floor already met, so on today's route it reads as NOW. Otherwise a stale
+      // 15:00 stamp keeps forcing its stop ahead of 16:15 starts all afternoon.
+      return routeIsTodayPreStart ? sharedFloorMinutesAtNow(m, currentMinutes) : (Number.isFinite(m) ? m : null);
     };
     const _inverted = orderedStops.some((a, i) => {
       const fa = _floorOf(a);
