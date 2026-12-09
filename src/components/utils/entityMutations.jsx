@@ -1106,8 +1106,9 @@ export const batchCreateDeliveries = async (deliveriesData, options = {}) => {
           : null;
 
         // (1) SWEEP the current flag so the pre-add order cannot lock position 1.
+        let _sweptFlags = [];
         if (_contestForNextFlag) {
-          const _sweptFlags = (_routeRows || []).filter((d) => d && d.id && d.isNextDelivery === true);
+          _sweptFlags = (_routeRows || []).filter((d) => d && d.id && d.isNextDelivery === true);
           if (_sweptFlags.length) {
             await offlineDB.bulkSave(
               offlineDB.STORES.DELIVERIES,
@@ -1158,6 +1159,20 @@ export const batchCreateDeliveries = async (deliveriesData, options = {}) => {
                 .catch(() => null);
             }
             console.log(`[AddToRoute] in-transit add: next flag re-elected on ${_firstStop.stop_id || _firstStop.id} (order ${_firstStop.stop_order ?? '?'})`);
+          } else if (_sweptFlags.length) {
+            // Nothing to hand the flag to (the run returned nothing and the local read
+            // failed): never leave the route without a next stop — put the swept flag
+            // back where it was.
+            await offlineDB.bulkSave(
+              offlineDB.STORES.DELIVERIES,
+              _sweptFlags.map((d) => ({ ...d, isNextDelivery: true }))
+            ).catch(() => null);
+            import('./routeCommitMarker')
+              .then(({ commitDeliveryUpdatesSilently }) => commitDeliveryUpdatesSilently(
+                _sweptFlags.map((d) => ({ id: d.id, data: { isNextDelivery: true } }))
+              ))
+              .catch(() => null);
+            console.warn('[AddToRoute] in-transit add: no first stop to elect — restored the swept next flag');
           }
         }
       }
