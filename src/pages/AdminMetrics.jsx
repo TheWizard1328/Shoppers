@@ -73,17 +73,30 @@ export default function AdminMetrics() {
   const [selectedCityId, setSelectedCityId] = useState(null); // Will be set to user's city
   const [cities, setCities] = useState([]);
   const [appUsers, setAppUsers] = useState([]);
-  const [rawMetricsData, setRawMetricsData] = useState(null);
   // ── Multi-store selection (owner request Dec 8 2026) ──────────────────────
-  // null means every store in the city; a list narrows every card, chart, grid,
-  // share capture and export on this page to those stores. It resets when the city
-  // changes because store ids are city-specific.
-  const [selectedStoreIds, setSelectedStoreIds] = useState(null); // null = all stores, [] = none, array = those stores
+  const { stores: contextStores } = useAppData();
+
+  // Every store in the selected city, in the same order the grid and the Stores
+  // page use. The picker lists all of them, including stores with no data yet.
+  const cityStores = useMemo(() => {
+    return (contextStores || [])
+      .filter((store) => store?.abbreviation)
+      .filter((store) => !selectedCityId || store?.city_id === selectedCityId)
+      .sort((a, b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity));
+  }, [contextStores, selectedCityId]);
+
+  const [rawMetricsData, setRawMetricsData] = useState(null);
+  // Nothing ticked means every store, so the page opens unfiltered. Ticking one or
+  // more narrows every card, chart, grid, share capture and export to those stores;
+  // ticking them all is the same as ticking none. It resets when the city changes
+  // because store ids are city-specific.
+  const [selectedStoreIds, setSelectedStoreIds] = useState([]); // ticked stores; none ticked or all ticked = every store
   // Everything downstream reads the scoped payload, so a subset behaves exactly
   // like the whole city. Fetching, caching and sync keep using rawMetricsData.
+  const storeFilterActive = selectedStoreIds.length > 0 && (cityStores.length === 0 || selectedStoreIds.length < cityStores.length);
   const metricsData = useMemo(
-    () => scopeMetricsToStores(rawMetricsData, selectedStoreIds),
-    [rawMetricsData, selectedStoreIds]
+    () => scopeMetricsToStores(rawMetricsData, storeFilterActive ? selectedStoreIds : null),
+    [rawMetricsData, storeFilterActive, selectedStoreIds]
   );
   const citySelectTriggerRef = useRef(null);
   const metricsContentRef = useRef(null);
@@ -376,51 +389,31 @@ export default function AdminMetrics() {
     backgroundSyncStartedRef.current = false;
   };
 
-  // ── Multi-store selection helpers ─────────────────────────────────────────
-  const { stores: contextStores } = useAppData();
-
-  // Every store in the selected city, in the same order the grid and the Stores
-  // page use. The picker lists all of them, including stores with no data yet.
-  const cityStores = useMemo(() => {
-    return (contextStores || [])
-      .filter((store) => store?.abbreviation)
-      .filter((store) => !selectedCityId || store?.city_id === selectedCityId)
-      .sort((a, b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity));
-  }, [contextStores, selectedCityId]);
-
+  // A ticked box means "show only the ticked stores", so every box starts clear.
   const isStoreSelected = useCallback((storeId) => {
-    if (!storeId) return true;
-    if (selectedStoreIds === null) return true;
+    if (!storeId) return false;
     return selectedStoreIds.includes(storeId);
   }, [selectedStoreIds]);
 
   const toggleStoreSelection = useCallback((storeId) => {
     if (!storeId) return;
-    setSelectedStoreIds((prev) => {
-      // Starting from "all stores", the first uncheck narrows to every store except
-      // this one, so the header checkbox behaves like a normal column toggle.
-      const base = prev === null ? cityStores.map((store) => store.id) : prev;
-      const next = base.includes(storeId)
-        ? base.filter((id) => id !== storeId)
-        : [...base, storeId];
-      // A selection covering every store is just "all" again.
-      if (cityStores.length && next.length === cityStores.length) return null;
-      return next;
-    });
-  }, [cityStores]);
+    setSelectedStoreIds((prev) =>
+    prev.includes(storeId) ? prev.filter((id) => id !== storeId) : [...prev, storeId]
+    );
+  }, []);
 
-  const storeSelectionCount = selectedStoreIds === null ? cityStores.length : selectedStoreIds.length;
-  const storeFilterLabel = selectedStoreIds === null
-    ? 'All Stores'
-    : selectedStoreIds.length === 0
-      ? 'No Stores'
-      : `${selectedStoreIds.length} of ${cityStores.length || selectedStoreIds.length} Stores`;
+  const clearStoreSelection = useCallback(() => setSelectedStoreIds([]), []);
+
+  const storeSelectionCount = storeFilterActive ? selectedStoreIds.length : cityStores.length;
+  const storeFilterLabel = storeFilterActive
+    ? `${selectedStoreIds.length} of ${cityStores.length || selectedStoreIds.length} Stores`
+    : 'All Stores';
   // Named inside the captured area so a shared screenshot says which stores it covers.
   const storeSelectionNames = useMemo(() => {
-    if (selectedStoreIds === null) return '';
+    if (!storeFilterActive) return '';
     const byId = new Map(cityStores.map((store) => [store.id, store.abbreviation]));
     return selectedStoreIds.map((id) => byId.get(id)).filter(Boolean).join(', ');
-  }, [cityStores, selectedStoreIds]);
+  }, [cityStores, storeFilterActive, selectedStoreIds]);
 
   const handleManualRefresh = async () => {
     setIsManualRefreshing(true);
@@ -913,9 +906,9 @@ export default function AdminMetrics() {
         </h1>
         {/* Named here (not in the hidden control bar) so a shared screenshot
             always says which stores it covers. */}
-        {selectedStoreIds !== null &&
+        {storeFilterActive &&
         <p className="text-xs font-medium mt-0.5" style={{ color: '#b45309' }}>
-            Stores: {storeSelectionNames || 'none selected'} ({storeSelectionCount} of {cityStores.length || storeSelectionCount})
+            Stores: {storeSelectionNames} ({storeSelectionCount} of {cityStores.length || storeSelectionCount})
           </p>
         }
       </div>
@@ -963,7 +956,7 @@ export default function AdminMetrics() {
             <Button
               variant="outline"
               size="sm"
-              className={`h-9 gap-1.5 px-2 text-xs whitespace-nowrap shrink-0 ${selectedStoreIds !== null ? 'border-amber-500 text-amber-600' : ''}`}
+              className={`h-9 gap-1.5 px-2 text-xs whitespace-nowrap shrink-0 ${storeFilterActive ? 'border-amber-500 text-amber-600' : ''}`}
               title="Show only these stores">
 
               <Store className="w-3.5 h-3.5" />
@@ -972,25 +965,18 @@ export default function AdminMetrics() {
           </PopoverTrigger>
           <PopoverContent align="start" className="w-64 p-2 bg-surface border-surface">
             <div className="flex items-center justify-between gap-2 px-1 pb-1.5">
-              <span className="text-xs font-semibold text-label">Stores</span>
-              <div className="flex items-center gap-1">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 px-1.5 text-xs"
-                  onClick={() => setSelectedStoreIds(null)}>
+              <span className="text-xs font-semibold text-label" title="Tick stores to show only them. Nothing ticked shows every store.">
+                Stores
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 px-1.5 text-xs"
+                onClick={clearStoreSelection}
+                disabled={!selectedStoreIds.length}>
 
-                  All
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 px-1.5 text-xs"
-                  onClick={() => setSelectedStoreIds([])}>
-
-                  None
-                </Button>
-              </div>
+                Clear
+              </Button>
             </div>
             <div className="max-h-64 overflow-y-auto space-y-0.5">
               {cityStores.map((store) =>
@@ -1239,12 +1225,15 @@ export default function AdminMetrics() {
               selectedStoreIds={selectedStoreIds}
               isStoreSelected={isStoreSelected}
               onToggleStore={toggleStoreSelection}
+              storeColumns={storeFilterActive ? cityStores : null}
               onStoreMonthClick={(month, storeId, storeAbbr, storeName) => {
                 // Drilling into a store the filter hides would contradict the rest
                 // of the page, so add it back to the selection first.
-                setSelectedStoreIds((prev) =>
-                Array.isArray(prev) && storeId && !prev.includes(storeId) ? [...prev, storeId] : prev
-                );
+                if (storeFilterActive) {
+                  setSelectedStoreIds((prev) =>
+                  storeId && !prev.includes(storeId) ? [...prev, storeId] : prev
+                  );
+                }
                 setSelectedStoreMonth({ month, storeId, storeAbbr, storeName });
                 setSelectedMonth(month); // Also set month filter
               }}

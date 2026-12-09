@@ -13,16 +13,18 @@ const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Se
  * 1. Total deliveries per store per month
  * 2. Total payable app fees per store per month
  */
-function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onStoreMonthClick, selectedMonth, selectedStoreMonth, onResetView, onViewModeChange, metricsViewMode, showEnvelopeAdjustedTotals, onEnvelopeToggleChange, selectedDriverId, selectedStoreIds, isStoreSelected, onToggleStore }) {
+function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onStoreMonthClick, selectedMonth, selectedStoreMonth, onResetView, onViewModeChange, metricsViewMode, showEnvelopeAdjustedTotals, onEnvelopeToggleChange, selectedDriverId, selectedStoreIds, isStoreSelected, onToggleStore, storeColumns }) {
   // Owner request Dec 8 2026: a checkbox beside each store abbreviation in the
   // header row narrows the whole Admin Metrics page to the ticked stores. The
   // column list itself comes from the already-scoped data, so unticking a store
   // removes its column and every figure behind it.
   const canToggleStores = typeof onToggleStore === 'function';
+  // Boxes start clear: a tick means "show only the ticked stores", and no ticks at
+  // all means every store, which is why an unfiltered grid shows them all clear.
   const storeChecked = (store) => {
-    if (!canToggleStores) return true;
-    if (typeof isStoreSelected === 'function') return isStoreSelected(store?.storeId || store?.id);
-    return selectedStoreIds === null || selectedStoreIds === undefined ? true : (selectedStoreIds || []).includes(store?.storeId || store?.id);
+    if (!canToggleStores) return false;
+    if (typeof isStoreSelected === 'function') return !!isStoreSelected(store?.storeId || store?.id);
+    return (selectedStoreIds || []).includes(store?.storeId || store?.id);
   };
 
   const rawMonthlyStoreData = metricsData?.monthlyStoreData || {};
@@ -48,6 +50,21 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
   const isExtraKmMode = viewMode === 'extra_km';
 
   const stores = useMemo(() => {
+    // While a store filter is on, every store in the city keeps its column so the
+    // header boxes stay reachable; unticked columns read blank because the data
+    // behind them is already scoped to the ticked stores.
+    if (Array.isArray(storeColumns) && storeColumns.length) {
+      return storeColumns.
+      map((store) => ({
+        storeId: store.id,
+        abbreviation: store.abbreviation,
+        name: store.name,
+        color: store.color,
+        sortOrder: store.sort_order
+      })).
+      sort((a, b) => (a.sortOrder ?? Infinity) - (b.sortOrder ?? Infinity));
+    }
+
     const storeMap = new Map();
     for (let month = 1; month <= 12; month++) {
       const monthData = monthlyStoreData[month] || [];
@@ -58,7 +75,7 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
       });
     }
     return Array.from(storeMap.values()).sort((a, b) => (a.sortOrder ?? Infinity) - (b.sortOrder ?? Infinity));
-  }, [monthlyStoreData]);
+  }, [monthlyStoreData, storeColumns]);
 
   // Helper to get store ID by abbreviation and month
   const getStoreId = (storeAbbr, month) => {
@@ -343,15 +360,15 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
                 {stores.map((store) =>
                 <th
                   key={store.abbreviation}
-                  className="text-center px-1 py-0.5 font-bold min-w-[46px]"
+                  className="text-center px-1 py-0.5 font-bold min-w-[52px]"
                   style={{ color: getStoreColor(store) }}
                   title={canToggleStores ? `${store.name} — tick to show only this store` : store.name}>
 
-                    <label className="flex flex-col items-center gap-0.5 cursor-pointer select-none">
+                    <label className="flex flex-row items-center justify-center gap-1 cursor-pointer select-none">
                       {canToggleStores &&
                       <input
                         type="checkbox"
-                        className="h-3 w-3 cursor-pointer accent-emerald-600"
+                        className="h-3 w-3 shrink-0 cursor-pointer accent-emerald-600"
                         checked={storeChecked(store)}
                         onChange={() => onToggleStore(store.storeId || store.id)}
                         aria-label={`Show only ${store.abbreviation}`} />
