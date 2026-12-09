@@ -125,6 +125,30 @@ const distTo = (a, b) => (hasCoords(a) && hasCoords(b)
   ? haversineMeters(Number(a.latitude), Number(a.longitude), Number(b.latitude), Number(b.longitude))
   : Infinity);
 
+// OWNER REPORT (Dec 9 2026): "if I click the no ... and that 5 minute timer goes
+// off after I've started moving, 5 minutes later if I've come to a stop at a
+// light it still triggers that message again saying that I haven't moved even
+// though I did — the movement detection [should] deactivate that timer if
+// significant movement has been detected."
+//
+// A parked window measures one continuous stop. Movement inside it — driving
+// away, or a gap in ticks while the phone slept so the very next fix is far
+// from where the window opened — ends that stop, so the window must be thrown
+// away and the still clock restarted at the new spot. Without this, a driver
+// who declined the break, drove for a while and then stopped at a light inside
+// the old radius was told "you have not moved for 10 min" with a timer that had
+// been running since the previous park.
+//
+// Pure so the rule is testable on its own: returns the reason to reset, or null
+// to keep the window.
+export function parkWindowResetReason({ window: win, fix, speed, slowLimit, radius }) {
+  if (!win) return null;
+  if (!hasCoords(win.anchor) || !hasCoords(fix)) return null;
+  if (distTo(win.anchor, fix) > (Number(radius) || PARK_RADIUS_M)) return 'moved';
+  if (Number(speed) > Number(slowLimit)) return 'moving';
+  return null;
+}
+
 const isCyclingStop = (d) => !!(d?.is_cycling_marker ||
   /cycling route (start|end)/i.test(String(d?.delivery_notes || '')));
 
@@ -494,8 +518,17 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
         });
       }
     } else {
-      log('declined', p.kind, '— re-ask in 30 min if still parked');
+      // OWNER REPORT (Dec 9 2026): declining left the OLD parked window armed, so
+      // the next stop (a light, 5 minutes later) inherited its running clock and
+      // re-asked "you have not moved". A decline restarts the clock: the window
+      // is dropped, the spot becomes the new still anchor, and a fresh window
+      // has to fill up again before he is asked once more.
+      log('declined', p.kind, '— parked clock restarts, re-ask in a fresh window');
       s.reaskAt = nowMs() + REASK_MS;
+      s.window = null;
+      s.stillAnchor = s.lastFix ? { ...s.lastFix } : s.stillAnchor;
+      s.movingSince = 0;
+      s.movingTicks = 0;
       persist();
     }
   }, [applyStatus, persist, push, readStatus, stampStopTime]);
@@ -582,13 +615,13 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
         return;
       }
 
-      // pending question: timeout or cancel on movement
+      // pending question: cancel on movement, otherwise wait for the answer
       if (s.pending) {
-        if (t >= s.pending.deadline) {
-          log('answer window expired — applying');
-          await finishPending('timeout');
-          return;
-        }
+        // MOVEMENT FIRST (owner report Dec 9 2026): the timeout used to be
+        // checked before this, so a phone that slept through the answer window
+        // while the driver drove applied the break at the old mark on the first
+        // tick after waking. If he has moved, the question is stale — drop it
+        // instead of answering it for him.
         const movedFrom = s.pending.anchor;
         if (movedFrom && distTo(movedFrom, s.lastFix) > PARK_RADIUS_M) {
           log('movement detected inside the answer window — cancelling pending toggle');
@@ -596,6 +629,11 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
           s.window = null;
           setPrompt(null);
           persist();
+          return;
+        }
+        if (t >= s.pending.deadline) {
+          log('answer window expired — applying');
+          await finishPending('timeout');
           return;
         }
         return; // waiting on the answer
@@ -698,6 +736,25 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
       const slowLimit = atHome ? HOME_SLOW_KMH : SLOW_KMH;
 
       // parked-window bookkeeping
+      // MOVEMENT KILLS THE WINDOW (owner report Dec 9 2026): checked BEFORE the
+      // window can trigger, so a drive between two stops can never be measured
+      // as one long park and re-ask "you have not moved".
+      const resetReason = parkWindowResetReason({
+        window: s.window,
+        fix: s.lastFix,
+        speed,
+        slowLimit,
+        radius: s.window?.radius || PARK_RADIUS_M,
+      });
+      if (resetReason) {
+        log(resetReason === 'moving'
+          ? 'moving inside the park window — still clock restarts'
+          : 'moved away from the park anchor — window reset');
+        s.window = null;
+        persist();
+        return;
+      }
+
       if (!s.window) {
         if (speed <= slowLimit) {
           s.window = {
@@ -708,13 +765,6 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
           log('window opened, speed', speed.toFixed(1), 'km/h', atHome ? '(home)' : '');
           persist();
         }
-        return;
-      }
-
-      if (distTo(s.window.anchor, s.lastFix) > (s.window.radius || PARK_RADIUS_M)) {
-        log('moved away from the park anchor — window reset');
-        s.window = null;
-        persist();
         return;
       }
 
