@@ -9,6 +9,7 @@ import { BarChart3, DollarSign, Store, Package, RefreshCw, TrendingUp, Users, Tr
 import { toast } from 'sonner';
 import html2canvas from 'html2canvas';
 import ScreenshotShareModal from '../components/common/ScreenshotShareModal';
+import { buildMetricsReportPdf } from '../components/utils/metricsReportPdf';
 import { base44 } from '@/api/base44Client';
 import { getAdminMetricsAndPayrollData } from '@/functions/getAdminMetricsAndPayrollData';
 import { BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
@@ -1223,47 +1224,47 @@ export default function AdminMetrics() {
     [{ key: 'fees', label: 'App Fees', color: '#f59e0b' }] :
     [{ key: 'extraKm', label: 'Extra KM', color: '#8b5cf6' }];
 
-  // ── Share: capture the metrics page as an image and open the share sheet ──
-  // (the button previously had no handler — restored using the same capture
-  // pattern as Driver Payroll: force light theme, hide the filter controls,
-  // unclip the scroll area so the full page renders, then html2canvas it.)
+  // ── Share: build the statistics PDF for whatever the page is showing ──────
+  // Owner request Dec 9 2026: the share button now produces the same report as the
+  // printed Sherwood Park pack (totals, month by month, daily breakdown) scoped to
+  // the selected stores, year and month, instead of a screenshot of the page.
   const handleShareMetrics = useCallback(async () => {
-    if (!metricsContentRef.current || isCapturingScreenshot) return;
+    if (isCapturingScreenshot) return;
     setIsCapturingScreenshot(true);
-    const htmlElement = document.documentElement;
-    const originalThemeClass = htmlElement.className;
-    const controlsElement = document.getElementById('admin-metrics-controls');
-    const scrollEl = metricsScrollRef.current;
     try {
-      htmlElement.classList.remove('dark-theme', 'auto-theme');
-      htmlElement.classList.add('light-theme');
-      if (controlsElement) controlsElement.style.display = 'none';
-      if (scrollEl) {scrollEl.style.overflow = 'visible';scrollEl.style.maxHeight = 'none';}
-
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      const canvas = await html2canvas(metricsContentRef.current, {
-        backgroundColor: '#f8fafc',
-        scale: 2,
-        useCORS: true,
-        logging: false,
-        imageTimeout: 0,
-        allowTaint: true
+      const reportStores = storeFilterActive ?
+      cityStores.filter((store) => selectedStoreIds.includes(store.id)) :
+      cityStores;
+      if (!reportStores.length) {
+        toast.error('No stores to report on');
+        return;
+      }
+      const doc = buildMetricsReportPdf({
+        year: parseInt(selectedYear, 10),
+        stores: reportStores,
+        rawMetrics: rawMetricsData,
+        month: selectedMonth || null,
+        cityName: cities.find((city) => city.id === selectedCityId)?.name || ''
       });
-
-      const dataUrl = canvas.toDataURL('image/png');
-      toast.success('Screenshot captured!');
-      setScreenshotDataUrl(dataUrl);
-      setShowScreenshotModal(true);
+      const suffix = `${selectedYear}${selectedMonth ? '-' + MONTH_NAMES[selectedMonth - 1] : ''}${storeFilterActive ? '-' + reportStores.map((store) => store.abbreviation).join('-') : ''}`;
+      const fileName = `rxdeliver-stats-${suffix}.pdf`;
+      const blob = doc.output('blob');
+      const file = new File([blob], fileName, { type: 'application/pdf' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: `RxDeliver statistics ${selectedYear}` });
+      } else {
+        doc.save(fileName);
+        toast.success('Statistics PDF downloaded');
+      }
     } catch (error) {
-      console.error('Metrics screenshot error:', error);
-      toast.error('Failed to capture screenshot');
+      if (error?.name !== 'AbortError') {
+        console.error('Metrics PDF error:', error);
+        toast.error('Failed to build the statistics PDF');
+      }
     } finally {
-      htmlElement.className = originalThemeClass;
-      if (controlsElement) controlsElement.style.display = '';
-      if (scrollEl) {scrollEl.style.overflow = '';scrollEl.style.maxHeight = '';}
       setIsCapturingScreenshot(false);
     }
-  }, [isCapturingScreenshot]);
+  }, [cities, cityStores, isCapturingScreenshot, rawMetricsData, selectedCityId, selectedMonth, selectedStoreIds, selectedYear, storeFilterActive]);
 
   const renderHeaderSection = () =>
   <div className="shrink-0 space-y-3">
@@ -1890,12 +1891,12 @@ export default function AdminMetrics() {
 
         {/* Row 3: Driver totals (quarter width) + driver month-by-month (three
              quarters) for a store subset; the original live pair keeps an even split. */}
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-10 gap-6">
         {storeFilterActive ?
           <>
 
           {/* Driver totals for the period */}
-          <Card className="min-h-0 overflow-hidden bg-surface border-surface lg:col-span-1">
+          <Card className="min-h-0 overflow-hidden bg-surface border-surface lg:col-span-3">
             <CardHeader className="px-4 py-2 flex flex-row items-center justify-between gap-2">
               <CardTitle className="flex items-center gap-2">
                 <Users className="w-5 h-5" />
@@ -1980,7 +1981,7 @@ export default function AdminMetrics() {
           </Card>
 
           {/* Driver month-by-month */}
-          <Card className="min-h-0 overflow-hidden bg-surface border-surface lg:col-span-3">
+          <Card className="min-h-0 overflow-hidden bg-surface border-surface lg:col-span-7">
             <CardHeader className="px-4 py-2">
               <CardTitle className="flex items-center gap-2">
                 <BarChart3 className="w-5 h-5" />
@@ -2192,7 +2193,7 @@ export default function AdminMetrics() {
           <>
 
           {/* Monthly Deliveries Chart - Shows daily breakdown when month selected */}
-          <Card className="min-h-0 overflow-hidden bg-surface border-surface lg:col-span-2">
+          <Card className="min-h-0 overflow-hidden bg-surface border-surface lg:col-span-5">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-body">
                 <BarChart3 className="w-5 h-5" />
@@ -2263,7 +2264,7 @@ export default function AdminMetrics() {
           </Card>
 
           {/* Driver Performance Chart - Breakdown by Driver */}
-          <Card className="min-h-0 overflow-hidden bg-surface border-surface lg:col-span-2">
+          <Card className="min-h-0 overflow-hidden bg-surface border-surface lg:col-span-5">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-body">
                 <Users className="w-5 h-5" />
