@@ -28,6 +28,9 @@ export async function deleteDeliveryWithPolylineRefresh({ deliveryId, deliveries
     );
 
     if (remainingActiveStops.length > 0) {
+      let _optimizeResult = null;
+      // Declared outside the try so the deviation transfer below can see it.
+      let _wasNext = false;
       try {
         // Deleting an active stop changes the route — run full optimization then regenerate polylines.
         // Oct 9 2026: if the deleted stop WAS isNextDelivery, the engine would
@@ -36,9 +39,9 @@ export async function deleteDeliveryWithPolylineRefresh({ deliveryId, deliveries
         // next delivery. clearNextDeliveryLock makes the engine re-elect the
         // first active stop of the re-optimized route as next.
         const _INACTIVE = ['pending', 'Staged', 'completed', 'failed', 'cancelled'];
-        const _wasNext = !_INACTIVE.includes(String(deletedDelivery?.status || '')) && !!deletedDelivery?.isNextDelivery;
+        _wasNext = !_INACTIVE.includes(String(deletedDelivery?.status || '')) && !!deletedDelivery?.isNextDelivery;
         const { performRouteOptimization } = await import('@/components/utils/routeOptimizationCoordinator');
-        await performRouteOptimization({
+        _optimizeResult = await performRouteOptimization({
           driverId: deletedDelivery.driver_id,
           deliveryDate: deletedDelivery.delivery_date,
           bypassDriverStatus: true,
@@ -47,6 +50,25 @@ export async function deleteDeliveryWithPolylineRefresh({ deliveryId, deliveries
         });
       } catch (error) {
         console.warn("[deleteDeliveryWithPolylineRefresh] Route optimization failed:", error?.message || error);
+      }
+
+      // OWNER REPORT (Dec 9 2026): a deleted next stop takes its deviation
+      // points with it unless they are handed to the stop the re-optimized
+      // route now flags as next. Captured above, transferred here.
+      if (_wasNext && deletedDelivery) {
+        try {
+          const { transferDeviationsAfterDelete } = await import('@/components/utils/deviationTransferOnDelete');
+          await transferDeviationsAfterDelete({
+            deletedStop: deletedDelivery,
+            driverId: deletedDelivery.driver_id,
+            deliveryDate: deletedDelivery.delivery_date,
+            freshDeliveries: _optimizeResult?.freshDeliveries || null,
+            deliveries: remainingActiveStops,
+            source: 'delete_delivery',
+          });
+        } catch (transferErr) {
+          console.warn('[deleteDeliveryWithPolylineRefresh] Deviation transfer failed (non-blocking):', transferErr?.message || transferErr);
+        }
       }
     } else {
       console.log('[deleteDeliveryWithPolylineRefresh] No active stops remaining after delete — skipping optimization & polyline regen');

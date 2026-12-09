@@ -3012,7 +3012,7 @@ function Dashboard() {
     setPatientFormMode(null);
   }, [patientFormCallback]);
 
-  const triggerPostDeleteOperations = async (driverId, deliveryDate, wasNextDelivery, deletedDeliveryId = null) => {
+  const triggerPostDeleteOperations = async (driverId, deliveryDate, wasNextDelivery, deletedDeliveryId = null, deletedStop = null) => {
     try {
       setIsEntityUpdating(true); pauseOfflineSync(); await new Promise((r) => setTimeout(r, 100));
 
@@ -3088,6 +3088,31 @@ function Dashboard() {
       } else {
         invalidate('Delivery'); await refreshData();
       }
+
+      // OWNER REPORT (Dec 9 2026): deleting the stop that held the isNextDelivery
+      // flag lost the deviation points the driver recorded while driving toward
+      // it — the engine can only transfer points it can still see, and this stop
+      // is gone before it runs. The re-optimized route's new next stop now takes
+      // them, and its current leg is redrawn through them.
+      if (wasNextDelivery && deletedStop) {
+        try {
+          const { transferDeviationsAfterDelete } = await import('@/components/utils/deviationTransferOnDelete');
+          await transferDeviationsAfterDelete({
+            deletedStop,
+            driverId,
+            deliveryDate,
+            freshDeliveries: result?.freshDeliveries || null,
+            deliveries: driverDeliveries,
+            currentLocation,
+            patients: patientsRef.current || null,
+            stores: storesRef.current || null,
+            appUsers,
+            source: 'dashboard_delete',
+          });
+        } catch (transferErr) {
+          console.warn('⚠️ [DELETE] Deviation transfer failed (non-blocking):', transferErr?.message || transferErr);
+        }
+      }
       window.dispatchEvent(new CustomEvent('deliveriesUpdated', { detail: { driverId, deliveryDate, triggeredBy: 'deleteDelivery', alreadyOptimized: true } }));
 
       // After post-delete ops, check if the driver has zero active/pending stops remaining.
@@ -3132,7 +3157,7 @@ function Dashboard() {
     await deleteDeliveryLocal(deliveryId);
     if (selectedCardId === deliveryId) setSelectedCardId(null);
     if (_isActive) {
-      triggerPostDeleteOperations(_did, _dd, _wasNext, deliveryId);
+      triggerPostDeleteOperations(_did, _dd, _wasNext, deliveryId, targetDelivery);
     } else if (_did && _dd) {
       // OWNER RULE (Robert Dec 8 2026): deleting a PENDING stop never ran the
       // post-delete duty check, because triggerPostDeleteOperations only fires for

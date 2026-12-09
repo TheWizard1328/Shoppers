@@ -552,7 +552,7 @@ export default function DashboardBulkEditControls({
         const _optDate = allToDelete[0]?.delivery_date;
         if (_optDriverId && _optDate) {
           const { performRouteOptimization } = await import('@/components/utils/routeOptimizationCoordinator');
-          await performRouteOptimization({
+          const _bulkOptResult = await performRouteOptimization({
             driverId: _optDriverId,
             deliveryDate: _optDate,
             source: 'bulk_delete',
@@ -562,6 +562,25 @@ export default function DashboardBulkEditControls({
             forceRegenerate: true,
             includePendingPolylines: true
           });
+          // OWNER REPORT (Dec 9 2026): when the batch takes out the stop that
+          // held the isNextDelivery flag, its deviation points must ride onto
+          // whichever stop the re-optimized route flags as next — the engine
+          // can only move points it can still see, and these records are gone.
+          const _deletedNextStop = allToDelete.find(
+            (d) => d && d.isNextDelivery === true
+              && !['completed', 'failed', 'cancelled'].includes(String(d.status || ''))
+          ) || null;
+          if (_deletedNextStop) {
+            const { transferDeviationsAfterDelete } = await import('@/components/utils/deviationTransferOnDelete');
+            await transferDeviationsAfterDelete({
+              deletedStop: _deletedNextStop,
+              driverId: _optDriverId,
+              deliveryDate: _optDate,
+              freshDeliveries: _bulkOptResult?.freshDeliveries || null,
+              deliveries: allDeliveries.filter((d) => d && !allDeletedIds.includes(d.id)),
+              source: 'bulk_delete',
+            });
+          }
         }
       } catch (_optErr) {
         console.warn('⚠️ [BulkDelete] Re-optimization failed:', _optErr?.message || _optErr);
