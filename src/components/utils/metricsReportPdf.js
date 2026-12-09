@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { statHolidayName } from './albertaStatHolidays';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -44,7 +45,7 @@ const fullDayRows = (rawMetrics, year, month, store) => {
   const lastDay = inProgress ? Math.min(today.getDate(), daysInMonth(year, month)) : daysInMonth(year, month);
   const rows = [];
   for (let day = 1; day <= lastDay; day += 1) {
-    rows.push({ day, weekend: isWeekend(year, month, day), ...counts(byDay.get(day) || null) });
+    rows.push({ day, weekend: isWeekend(year, month, day), holiday: statHolidayName(year, month, day), ...counts(byDay.get(day) || null) });
   }
   return rows;
 };
@@ -66,6 +67,9 @@ const HEAD_FILL = [241, 245, 249];
 const TOTAL_FILL = [248, 250, 252];
 const CARD_LINE = [226, 232, 240];
 const WEEKEND_FILL = [226, 232, 240];
+// Owner request Dec 9 2026: stat holidays get a blue row so they read apart from
+// the grey weekends.
+const HOLIDAY_FILL = [219, 234, 254];
 
 // Owner rule Dec 9 2026: a zero prints as an empty cell, so the pack reads as
 // activity rather than a wall of noughts. The P/D pair stays paired while either
@@ -130,7 +134,7 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
     const drawRow = (values, kind, shade = false) => {
       if (!dryRun) {
         if (kind === 'body' && shade) {
-          doc.setFillColor(...WEEKEND_FILL);
+          doc.setFillColor(...shade);
           doc.rect(x, cy, w, rowH, 'F');
         }
         if (kind === 'head') {
@@ -233,9 +237,10 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
       const days = fullDayRows(rawMetrics, year, m, store);
       if (!days.some((day) => day.total > 0)) return;
       const rows = days.map((day) => cells(String(day.day), day));
-      const shadeRows = days.map((day) => Boolean(day.weekend));
+      // Holiday blue wins over weekend grey when the two ever coincide.
+      const shadeRows = days.map((day) => (day.holiday ? HOLIDAY_FILL : day.weekend ? WEEKEND_FILL : null));
       rows.push(cells('Total', addTotals(days)));
-      shadeRows.push(false);
+      shadeRows.push(null);
       dayCards.push({ title: `${store.abbreviation} - ${MONTHS[m - 1]} ${year} (daily)`, rows: withTotal(rows), shadeRows });
     });
   });
@@ -259,13 +264,23 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
     }
   }
 
-  const note = 'Completed: Counts successfully delivered patient and inter-store deliveries. Failed: Counts failed patient deliveries. Returns: Are patient deliveries returned to the store after an unsuccessfull delivery. AH(P/D): Are the After-Hours Pickups / After-Hours patient deliveries, counted outside the completed figure for drivers being called back more then an hour after they have already left the store or on a non regular delivery day. Total: The Completed + Failed + Returns + AH. A blank cell is zero. Shaded rows are Saturdays and Sundays. Blue rows are Stat Holidays.';
+  // OWNER REQUEST (Dec 9 2026): break the note onto its own lines at Completed,
+  // Failed, Returns, AH (P/D) and Total, leaving the housekeeping sentences on one
+  // last line. The owner's wording is kept exactly as he wrote it.
+  const noteParts = [
+    'Completed: Counts successfully delivered patient and inter-store deliveries.',
+    'Failed: Counts failed patient deliveries.',
+    'Returns: Are patient deliveries returned to the store after an unsuccessfull delivery.',
+    'AH(P/D): Are the After-Hours Pickups / After-Hours patient deliveries, counted outside the completed figure for drivers being called back more then an hour after they have already left the store or on a non regular delivery day.',
+    'Total: The Completed + Failed + Returns + AH.',
+    'A blank cell is zero. Shaded rows are Saturdays and Sundays. Blue rows are Stat Holidays.',
+  ];
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.setTextColor(...MUTED);
-  const lines = doc.splitTextToSize(note, usable);
-  if (y + lines.length * 9 > pageH - margin) newPage();
-  doc.text(lines, margin, y + 8);
+  const noteLines = noteParts.flatMap((part) => doc.splitTextToSize(part, usable));
+  if (y + noteLines.length * 9 > pageH - margin) newPage();
+  doc.text(noteLines, margin, y + 8);
 
   return doc;
 };

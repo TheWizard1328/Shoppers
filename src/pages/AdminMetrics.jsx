@@ -25,6 +25,7 @@ import { scopeMetricsToStores } from '../components/utils/scopeMetricsToStores';
 import { useAppData } from '../components/utils/AppDataContext';
 import DayByDayStoreMetricsGrid from '../components/admin/DayByDayStoreMetricsGrid';
 import WeekendBands, { isWeekendDay } from '../components/admin/WeekendBands';
+import { isStatHoliday } from '../components/utils/albertaStatHolidays';
 
 // Counts printed inside a stacked bar segment (owner request Dec 8 2026). A
 // segment too short or too narrow to hold the number stays blank, so a chart with
@@ -1690,7 +1691,8 @@ export default function AdminMetrics() {
                           {...props}
                           rows={storeBreakdownChart.rows}
                           xValue={(row) => row.key}
-                          isWeekend={(row) => storeBreakdownChart.isDaily && isWeekendDay(selectedYear, selectedMonth, row.label)} />
+                          isWeekend={(row) => storeBreakdownChart.isDaily && isWeekendDay(selectedYear, selectedMonth, row.label)}
+                          isHoliday={(row) => storeBreakdownChart.isDaily && isStatHoliday(selectedYear, selectedMonth, row.label)} />
                         } />
                       <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                       <XAxis
@@ -1791,6 +1793,12 @@ export default function AdminMetrics() {
                   <span className="flex items-center gap-1 text-[11px] text-slate-600">
                       <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: 'rgba(100,116,139,0.16)' }} />
                       Weekend
+                    </span>
+                  }
+                  {storeBreakdownChart.isDaily &&
+                  <span className="flex items-center gap-1 text-[11px] text-slate-600">
+                      <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: 'rgba(37,99,235,0.20)' }} />
+                      Stat holiday
                     </span>
                   }
                 </div>
@@ -2008,7 +2016,7 @@ export default function AdminMetrics() {
                 {driverStatusChart.dailyRows.length > 0 ? `Driver Daily Breakdown (${MONTH_NAMES[selectedMonth - 1]} ${selectedYear})` : `Driver Monthly Breakdown (${selectedYear})`}
                 {storeFilterActive ? ` - ${storeSelectionNames}` : ''}
                 {driverStatusChart.dailyRows.length > 0 &&
-                <span className="ml-2 text-[11px] font-normal text-slate-500 whitespace-nowrap">shaded = weekend</span>
+                <span className="ml-2 text-[11px] font-normal text-slate-500 whitespace-nowrap">grey = weekend, blue = stat holiday</span>
                 }
               </CardTitle>
             </CardHeader>
@@ -2030,7 +2038,8 @@ export default function AdminMetrics() {
                                 {...props}
                                 rows={driverStatusChart.dailyRows}
                                 xValue={(row) => row.day}
-                                isWeekend={(row) => isWeekendDay(selectedYear, selectedMonth, row.day)} />
+                                isWeekend={(row) => isWeekendDay(selectedYear, selectedMonth, row.day)}
+                                isHoliday={(row) => isStatHoliday(selectedYear, selectedMonth, row.day)} />
                               } />
                       <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                       <XAxis dataKey="day" interval={0} height={22} tick={{ fill: 'var(--text-slate-600)', fontSize: 10 }} />
