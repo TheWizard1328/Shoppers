@@ -1886,7 +1886,7 @@ export default function AdminMetrics() {
                     barCategoryGap="20%">
                     <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                     <XAxis dataKey="month" interval={0} height={22} tick={{ fill: 'var(--text-slate-600)', fontSize: 11 }} />
-                    <YAxis width={96} tick={{ fill: 'var(--text-slate-600)', fontSize: 11 }} />
+                    <YAxis width={44} tick={{ fill: 'var(--text-slate-600)', fontSize: 11 }} />
                     <Tooltip
                       cursor={{ fill: 'rgba(148,163,184,0.12)' }}
                       content={({ active, payload }) => {
@@ -1932,7 +1932,7 @@ export default function AdminMetrics() {
               {/* Owner request Dec 9 2026: no driver names or figures here, just the
                   total under each month bar, with the colour bullets left in the legend. */}
               <div className="flex">
-                <div className="w-24 shrink-0 pr-1.5 text-right text-[9px] font-semibold leading-4 text-slate-600">
+                <div className="w-11 shrink-0 pr-1 text-right text-[9px] font-semibold leading-4 text-slate-600">
                   Total:
                 </div>
                 <div className="flex-1 pr-2">
@@ -1946,17 +1946,13 @@ export default function AdminMetrics() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pt-1">
+              <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-2 pt-1">
                 {driverStatusChart.drivers.map((driver) =>
                 <span key={driver.driverId} className="flex items-center gap-1 text-[11px] text-slate-600">
-                    <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: driver.color }} />
+                    <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: driver.color }} />
                     {driver.name}
                   </span>
                 )}
-                <span className="flex items-center gap-1 text-[11px] text-slate-600">
-                  <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: '#ef4444' }} />
-                  Failed
-                </span>
               </div>
             
               </> :
