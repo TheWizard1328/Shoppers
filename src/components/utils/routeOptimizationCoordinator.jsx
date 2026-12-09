@@ -647,6 +647,9 @@ async function _performRouteOptimizationInner({
           const _seen = new Set();
           for (const d of (resolvedDeliveries || [])) {
             if (!d?.id) continue;
+            // Callers sometimes hand in the whole app list — only this route counts.
+            if (driverId && d.driver_id && String(d.driver_id) !== String(driverId)) continue;
+            if (deliveryDate && d.delivery_date && String(d.delivery_date) !== String(deliveryDate)) continue;
             _seen.add(String(d.id));
             if (!_isTerminal(d, d.id)) continue;
             const o = Number(d.stop_order);
