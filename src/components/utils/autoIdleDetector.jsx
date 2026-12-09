@@ -82,9 +82,17 @@ const EVENING_QUIET_HOUR = 18;
 // OWNER SPEC (Dec 2 2026): the morning ask must not start before the drivers
 // actually begin — 8 AM on weekdays, 9 AM on weekends — and only when the
 // driver has stops on his route for the day.
+//
+// OWNER SPEC (Dec 9 2026): that clock floor is too early when the route starts
+// later. Robert's first stop was scheduled for 10:00 and he was asked to go on
+// duty at 8:10, so the ask is now tied to the FIRST STOP: it opens an hour
+// before that stop's start time and closes an hour after it. The 8 AM / 9 AM
+// floor stays only as the fallback for a route with no scheduled times at all.
 const MORNING_WEEKDAY_FROM_HOUR = 8;
 const MORNING_WEEKEND_FROM_HOUR = 9;
 const MORNING_TO_HOUR = 12;
+const MORNING_LEAD_MINUTES = 60;
+const MORNING_GRACE_MINUTES = 60;
 
 // Same native path the GPS arrival trigger and the impact detector use:
 // window.AndroidNative.bringToFront (MainActivity.java) relaunches the activity
@@ -275,13 +283,25 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
       ]);
     } catch (e) {
       log('readTodayStops failed', e?.message);
-      return { active: [], lastFinished: null, finishedList: [] };
+      return { active: [], lastFinished: null, finishedList: [], firstStartMinutes: null };
     }
     const mine = (rows || []).filter((d) => d && d.driver_id === driverId);
     const active = mine.filter((d) => d && !TERMINAL.has(d.status));
     const finished = mine.filter((d) => d && TERMINAL.has(d.status) && d.actual_delivery_time);
     finished.sort((a, b) => String(a.actual_delivery_time).localeCompare(String(b.actual_delivery_time)));
-    return { active, lastFinished: finished[finished.length - 1] || null, finishedList: finished };
+    // The first stop's scheduled start, for the go-on-duty window. A stop with a
+    // blank window still carries an ETA, which is the next best thing to know when
+    // the route really begins.
+    const startMinutesOf = (d) => {
+      const raw = String(d?.delivery_time_start || d?.time_window_start || d?.delivery_time_eta || '').trim();
+      const m = /^(\d{1,2}):(\d{2})/.exec(raw);
+      if (!m) return null;
+      const mins = Number(m[1]) * 60 + Number(m[2]);
+      return Number.isFinite(mins) ? mins : null;
+    };
+    const starts = mine.map(startMinutesOf).filter((v) => v != null);
+    const firstStartMinutes = starts.length ? Math.min(...starts) : null;
+    return { active, lastFinished: finished[finished.length - 1] || null, finishedList: finished, firstStartMinutes };
   }, []);
 
   // ── writes ────────────────────────────────────────────────────────────────
@@ -542,7 +562,7 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
       // driver sitting at home after his last stop must not be asked if he is
       // back on duty, and any question already on screen is dropped rather than
       // auto-applying an on-duty flip overnight.
-      const { active, lastFinished, finishedList } = await readTodayStops(currentUser.id);
+      const { active, lastFinished, finishedList, firstStartMinutes } = await readTodayStops(currentUser.id);
       const edmontonMinutes = edmontonNowMinutes();
       const edmontonHour = Math.floor(edmontonMinutes / 60);
       const edmontonDow = new Date(`${edmontonTodayKey()}T00:00:00`).getDay();
@@ -608,7 +628,13 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
         // consecutive displaced fixes at speed over at least 90 seconds.
         // Morning window: sustained movement at the start of the day asks the
         // driver to go on duty even when this detector never set him off duty.
-        const morningAsk = edmontonHour >= morningFromHour && edmontonHour < MORNING_TO_HOUR && !noStopsLeft;
+        // OWNER SPEC (Dec 9 2026): open an hour before the first stop, close an hour
+        // after it. No scheduled start anywhere on the route falls back to the
+        // weekday / weekend clock floor.
+        const inMorningWindow = firstStartMinutes != null
+          ? edmontonMinutes >= firstStartMinutes - MORNING_LEAD_MINUTES && edmontonMinutes <= firstStartMinutes + MORNING_GRACE_MINUTES
+          : edmontonHour >= morningFromHour && edmontonHour < MORNING_TO_HOUR;
+        const morningAsk = inMorningWindow && !noStopsLeft;
         if ((s.applied && s.applied.anchor) || morningAsk) {
           const fix = s.lastFix;
           if (!s.stillAnchor) s.stillAnchor = { ...fix };
