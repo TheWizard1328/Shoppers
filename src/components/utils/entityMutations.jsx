@@ -1142,8 +1142,11 @@ export const batchCreateDeliveries = async (deliveriesData, options = {}) => {
           const _incomplete = (_fresh.length ? _fresh : (_routeRows || []))
             .filter((d) => d && d.id && !['completed', 'failed', 'cancelled'].includes(String(d.status || '').toLowerCase()))
             .sort((a, b) => (Number(a.stop_order) || 99999) - (Number(b.stop_order) || 99999));
-          const _isInterStoreStop = (d) => /^(ISP|ISD)-/i.test(String(d?.delivery_id || ''));
-          const _firstStop = _incomplete.find((d) => !_isInterStoreStop(d)) || _incomplete[0] || null;
+          // OWNER RULE (Dec 9 2026): with no flag set, the first stop the optimizer
+          // produced owns the next slot — interstore or not. The interstore exemption
+          // only protects a flag that already exists, and that one is never swept here
+          // unless the owner is adding a stop as in transit.
+          const _firstStop = _incomplete[0] || null;
           if (_firstStop) {
             const _losers = _incomplete.filter((d) => d.isNextDelivery === true && d.id !== _firstStop.id);
             await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, [

@@ -3044,24 +3044,21 @@ let _inheritedWindowCount = 0;
   //
   // CRITICAL: InterStore stops (ISP/ISD) must NOT steal isNextDelivery from a regular
   // delivery stop. When an ISP/ISD is injected mid-route, preserve whatever the driver
-  // was already heading to. Only fall back to activeStops[0] when the route hasn't started
-  // at all AND there are no regular (non-ISP/ISD) active stops ahead.
+  // was already heading to.
+  // OWNER RULE (Dec 9 2026): that protection is about a flag that ALREADY EXISTS — it is
+  // honoured untouched above. When NOTHING is flagged, the optimizer decides: whatever
+  // stop it sequenced first takes the flag, interstore or not, because an interstore's
+  // own start time is what puts it there in the first place.
   const routeInProgress = completedDeliveries.length > 0;
-  // If no explicit next stop, pick the first non-ISP/ISD active stop as the default next.
-  // This prevents a newly-created ISP/ISD from being auto-assigned isNextDelivery=true
-  // when it gets sorted to position 0 by the HERE optimizer.
-  const firstNonInterStoreActive = activeStops.find(s => {
-    const isISP_ISD = isInterStoreDelivery(s.delivery_id);
-    return !isISP_ISD;
-  }) || null;
+  const firstActiveInOrder = activeStops[0] || null;
   // OWNER REPORT (Oct 30 2026): "many times today I've had to set a stop as the
   // next delivery again ... my isNextDelivery flag is gone." A mid-route run with
   // NO flag present used to resolve nextStopId to null, so the writeBatch stamped
   // isNextDelivery:false on EVERY stop — leaving the route with no next stop at
   // all, and each later run reinforced it. Rule 3 is now a REAL fallback: if the
   // route is in progress and nothing holds the flag, promote the first accepted
-  // active stop (non-pending preferred, inter-store last) so the route always has
-  // exactly one next stop. An existing explicit flag still wins untouched.
+  // active stop in the optimized order (interstore stops are candidates too) so the
+  // route always has exactly one next stop. An existing flag still wins untouched.
   const _statusOf = (s) => String(s?.status || s?.delivery?.status || '').toLowerCase();
   // BREAK HOLDS THE ROUTE (owner rule Nov 27 2026): while the driver is on break
   // or off duty the next flag is cleared ON PURPOSE, so this run must NOT promote
@@ -3070,8 +3067,10 @@ let _inheritedWindowCount = 0;
   // break and wrecked the sequence.
   const _midRouteFallback = () => {
     if (suppressNextFlagPromotion) return null;
-    const nonInterStore = activeStops.filter((s) => !isInterStoreDelivery(s.delivery_id));
-    const pool = nonInterStore.length > 0 ? nonInterStore : activeStops;
+    // OWNER RULE (Dec 9 2026): no flag present means the first stop the optimizer
+    // produced owns the next slot — interstore included. Only an EXISTING flag is
+    // protected from an interstore stop; the no-flag election is not.
+    const pool = activeStops;
     const accepted = pool.find((s) => _statusOf(s) !== 'pending');
     return accepted?.id || pool[0]?.id || null;
   };
@@ -3089,10 +3088,15 @@ let _inheritedWindowCount = 0;
   const nextStopId = (explicitNextDelivery && !clearNextDeliveryLock ? explicitNextDelivery.id : null)
     || (!clearNextDeliveryLock ? (_flaggedActiveStop?.id || null) : null)
     || (clearNextDeliveryLock
-      ? (firstNonInterStoreActive?.id || activeStops[0]?.id || null)
+      ? (firstActiveInOrder?.id || null)
       : (!routeInProgress
-        ? (firstNonInterStoreActive?.id || activeStops[0]?.id || null)
-        : _midRouteFallback));
+        ? (firstActiveInOrder?.id || null)
+        // MUST be invoked: this used to assign the FUNCTION itself, so a no-flag
+        // mid-route run resolved nextStopId to an arrow function, stamped
+        // isNextDelivery:false on EVERY stop and reported a function as the next id.
+        // That is the "my next flag is gone" churn the Oct 30 2026 fallback was
+        // written to fix — it never actually ran.
+        : _midRouteFallback()));
   const finalizedById = new Map(activeStops.map(s => [s.id, s]));
   // TDZ FIX (owner report Oct 30 2026): this guard was a const arrow declared
   // AFTER the write-batch loop that calls it, so every polyline pass threw

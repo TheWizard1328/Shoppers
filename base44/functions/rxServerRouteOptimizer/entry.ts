@@ -1948,18 +1948,21 @@ Deno.serve(async (req) => {
       : originalOrderIds.length !== optimizedOrderIds.length ||
         originalOrderIds.some((id, index) => id !== optimizedOrderIds[index]);
 
-    const firstNonInterStoreActive = orderedStops.find((s) => !s.isInterStore) || null;
+    // OWNER RULE (Dec 9 2026, CLIENT PARITY): an interstore stop is only kept out of
+    // the next slot while a flag ALREADY EXISTS (that flag is honoured untouched). With
+    // nothing flagged the optimizer decides, so whatever it sequenced first takes the
+    // flag — interstore or not.
+    const firstActiveInOrder = orderedStops[0] || null;
     // OWNER REPORT (Oct 30 2026, CLIENT PARITY): "many times today I've had to set
     // a stop as the next delivery again ... my isNextDelivery flag is gone." A
     // mid-route run with NO flag present resolved nextStopId to null, and the
     // writeBatch then stamped isNextDelivery:false on EVERY stop — the route ended
     // up with no next stop at all, and every later run reinforced it. Rule 3 is now
     // the same real fallback the client engine uses: promote the first ACCEPTED
-    // active stop (non-pending preferred, inter-store last) so a route always keeps
-    // exactly one next stop. An existing explicit flag still wins untouched.
+    // active stop in the optimized order (interstore stops are candidates too) so a
+    // route always keeps exactly one next stop. An existing flag still wins untouched.
     const _midRouteFallback = (() => {
-      const nonInterStore = orderedStops.filter((st) => !st.isInterStore);
-      const pool = nonInterStore.length > 0 ? nonInterStore : orderedStops;
+      const pool = orderedStops;
       const accepted = pool.find((st) => String(st.status || '').toLowerCase() !== 'pending');
       return accepted?.id || pool[0]?.id || null;
     })();
@@ -1971,8 +1974,8 @@ Deno.serve(async (req) => {
     const nextStopId = (explicitNextDeliveryId && !clearNextDeliveryLock ? explicitNextDeliveryId : null)
       || (!clearNextDeliveryLock && _existingNext ? _existingNext.id : null)
       || (clearNextDeliveryLock
-        ? (firstNonInterStoreActive?.id || orderedStops[0]?.id || null)
-        : (!routeInProgress ? (firstNonInterStoreActive?.id || orderedStops[0]?.id || null) : _midRouteFallback));
+        ? (firstActiveInOrder?.id || null)
+        : (!routeInProgress ? (firstActiveInOrder?.id || null) : _midRouteFallback));
 
     // SHARED RULE (Nov 24 2026): co-located ids come from routeRules.coLocatedStopIds
     // so the server and the client generator can never disagree about which stop
