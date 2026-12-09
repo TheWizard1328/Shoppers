@@ -1070,13 +1070,96 @@ export const batchCreateDeliveries = async (deliveriesData, options = {}) => {
       );
       if (firstRouteDelivery) {
         const { performRouteOptimization } = await import('@/components/utils/routeOptimizationCoordinator');
-        await performRouteOptimization({
-          driverId: firstRouteDelivery.driver_id,
-          deliveryDate: firstRouteDelivery.delivery_date,
+        const optDriverId = firstRouteDelivery.driver_id;
+        const optDeliveryDate = firstRouteDelivery.delivery_date;
+
+        // OWNER SPEC (Dec 9 2026): a stop added DIRECTLY as in transit must not walk
+        // off with the next-delivery flag. Sequence, in this order:
+        //   (1) clear the route's current isNextDelivery flag,
+        //   (2) re-optimize from the driver's current / last known location,
+        //   (3) give the flag to the FIRST stop in the resulting list.
+        // Before this, the create run reached the engine with NO flag present and the
+        // no-flag fallback promoted the brand-new in-transit stop — it is the only
+        // non-pending stop on a route whose remaining work is still pending — so it
+        // jumped the whole queue, and every later run then honoured that flag as "the
+        // stop the driver is heading to".
+        const _inTransitCreated = backendDeliveries.some((d) => String(d?.status || '').toLowerCase() === 'in_transit');
+        // A driver on break / off duty deliberately holds an EMPTY next flag
+        // (owner rule Nov 27 2026) — never promote one for him.
+        let _dutyHolds = false;
+        if (_inTransitCreated) {
+          try {
+            const _appUserRows = await offlineDB.getAll(offlineDB.STORES.APP_USERS).catch(() => []);
+            const _rec = (_appUserRows || []).find((au) =>
+              String(au?.user_id || '') === String(optDriverId) || String(au?.id || '') === String(optDriverId));
+            const _status = String(_rec?.driver_status || '').toLowerCase();
+            _dutyHolds = _status === 'on_break' || _status === 'off_duty';
+          } catch (_) { _dutyHolds = false; }
+        }
+        const _contestForNextFlag = _inTransitCreated && !_dutyHolds;
+
+        const _routeRows = _contestForNextFlag
+          ? await offlineDB
+            .getDeliveriesByDateRange?.(optDeliveryDate, optDeliveryDate)
+            .then((rows) => (rows || []).filter((d) => d && d.driver_id === optDriverId && d.delivery_date === optDeliveryDate))
+            .catch(() => null)
+          : null;
+
+        // (1) SWEEP the current flag so the pre-add order cannot lock position 1.
+        if (_contestForNextFlag) {
+          const _sweptFlags = (_routeRows || []).filter((d) => d && d.id && d.isNextDelivery === true);
+          if (_sweptFlags.length) {
+            await offlineDB.bulkSave(
+              offlineDB.STORES.DELIVERIES,
+              _sweptFlags.map((d) => ({ ...d, isNextDelivery: false, next_flag_owner: null }))
+            ).catch(() => null);
+            import('./routeCommitMarker')
+              .then(({ commitDeliveryUpdatesSilently }) => commitDeliveryUpdatesSilently(
+                _sweptFlags.map((d) => ({ id: d.id, data: { isNextDelivery: false, next_flag_owner: null } }))
+              ))
+              .catch(() => null);
+            console.log(`[AddToRoute] in-transit add: swept the next flag off ${_sweptFlags.length} stop(s) before re-optimizing`);
+          }
+        }
+
+        // (2) RE-OPTIMIZE. Contest mode hands the election back to the engine, which
+        // gives position 1 to the first stop in the list rather than to the stop that
+        // happens to be the only non-pending one.
+        const _optResult = await performRouteOptimization({
+          driverId: optDriverId,
+          deliveryDate: optDeliveryDate,
           preserveExistingOrder: true,
           bypassDriverStatus: true,
+          clearNextDeliveryLock: _contestForNextFlag,
           source: 'entity_mutation_bulk_create',
         }).catch(() => null);
+
+        // (3) FIRST stop in the finished order owns the flag. Belt and braces on top of
+        // the engine's own election, and it repairs a run that returned nothing.
+        if (_contestForNextFlag) {
+          const _fresh = Array.isArray(_optResult?.freshDeliveries) ? _optResult.freshDeliveries : [];
+          const _incomplete = (_fresh.length ? _fresh : (_routeRows || []))
+            .filter((d) => d && d.id && !['completed', 'failed', 'cancelled'].includes(String(d.status || '').toLowerCase()))
+            .sort((a, b) => (Number(a.stop_order) || 99999) - (Number(b.stop_order) || 99999));
+          const _isInterStoreStop = (d) => /^(ISP|ISD)-/i.test(String(d?.delivery_id || ''));
+          const _firstStop = _incomplete.find((d) => !_isInterStoreStop(d)) || _incomplete[0] || null;
+          if (_firstStop) {
+            const _losers = _incomplete.filter((d) => d.isNextDelivery === true && d.id !== _firstStop.id);
+            await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, [
+              { ..._firstStop, isNextDelivery: true },
+              ..._losers.map((d) => ({ ...d, isNextDelivery: false, next_flag_owner: null })),
+            ]).catch(() => null);
+            if (_firstStop.isNextDelivery !== true || _losers.length) {
+              import('./routeCommitMarker')
+                .then(({ commitDeliveryUpdatesSilently }) => commitDeliveryUpdatesSilently([
+                  { id: _firstStop.id, data: { isNextDelivery: true } },
+                  ..._losers.map((d) => ({ id: d.id, data: { isNextDelivery: false, next_flag_owner: null } })),
+                ]))
+                .catch(() => null);
+            }
+            console.log(`[AddToRoute] in-transit add: next flag re-elected on ${_firstStop.stop_id || _firstStop.id} (order ${_firstStop.stop_order ?? '?'})`);
+          }
+        }
       }
 
       // STEP 4: CRITICAL - Invalidate dataManager cache
