@@ -226,17 +226,27 @@ export default function StoreCard({ store, onEdit, onDelete, onSave, currentUser
               
               <div className="flex items-start justify-between gap-4">
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm text-label">{store.address}</p>
-                  {store.phone &&
-                  <p className="text-sm mt-1 text-soft">
+                  {/* OWNER REQUEST (Robert Dec 8 2026): address, phone and GPS share ONE
+                      row instead of three stacked lines, which took two lines of height
+                      off every card. Same 12px size for all three so a typical address
+                      and phone still fit beside the GPS in the 368px of a 400px card;
+                      a long address wraps the GPS onto a second line rather than cutting
+                      the address short, and phone/GPS never split across lines. */}
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0 leading-tight">
+                    {store.address &&
+                    <span className="text-xs text-label">{store.address}</span>
+                    }
+                    {store.phone &&
+                    <span className="text-xs text-soft whitespace-nowrap">
                       {formatPhoneNumber(store.phone)}
-                    </p>
-                  }
-                  {store.latitude && store.longitude && !isDispatcherOtherStore &&
-                  <p className="text-xs mt-2 mb-2 text-soft">
+                    </span>
+                    }
+                    {store.latitude && store.longitude && !isDispatcherOtherStore &&
+                    <span className="text-xs text-soft whitespace-nowrap">
                       GPS: {store.latitude.toFixed(4)}, {store.longitude.toFixed(4)}
-                    </p>
-                  }
+                    </span>
+                    }
+                  </div>
                 </div>
                 
                 {/* Call and navigate buttons - always visible for limited view (drivers/dispatchers), mobile-only for admins */}
@@ -597,7 +607,7 @@ export default function StoreCard({ store, onEdit, onDelete, onSave, currentUser
           </div>
 
           {/* Bottom Actions - Store ID, Dispatcher ID and Delete button - Admin only */}
-          {!isLimitedView && <div className="space-y-0" style={{ borderTop: '1px solid var(--border-slate-100)' }}>
+          {!isLimitedView && <div className="space-y-0 leading-none" style={{ borderTop: '1px solid var(--border-slate-100)' }}>
             {/* Store ID with Copy */}
             <div className="flex items-center">
               <span className="text-xs font-mono w-28 flex-shrink-0 text-soft">Store ID:</span>
@@ -607,7 +617,7 @@ export default function StoreCard({ store, onEdit, onDelete, onSave, currentUser
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-6 w-6 flex-shrink-0 ml-auto"
+                className="h-6 w-6 min-h-0 min-w-0 flex-shrink-0 ml-auto"
                 onClick={(e) => {
                   e.stopPropagation();
                   handleCopyId();
@@ -632,7 +642,7 @@ export default function StoreCard({ store, onEdit, onDelete, onSave, currentUser
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-6 w-6 flex-shrink-0"
+                className="h-6 w-6 min-h-0 min-w-0 flex-shrink-0"
                 onClick={(e) => {
                   e.stopPropagation();
                   handleCopyDispatcherId();
