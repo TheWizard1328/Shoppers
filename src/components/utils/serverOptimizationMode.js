@@ -848,6 +848,18 @@ export const buildServerOptimizeRequest = async ({
         preserveExistingOrder,
         forceRegenerate,
         explicitNextDeliveryId: explicitNext?.id || null,
+        // OWNER REPORT (Dec 9 2026): "why is the route optimizer ignoring the 2 pass
+        // on the route optimizer for cycling loops... 7 or 8 other non cycling stops
+        // are sequenced between Londonderry and the Cycling end marker." The locked
+        // next stop is deliberately NOT shipped as a waypoint on cycling routes (see
+        // the exclusion at the top of the stop loop), so when that pinned stop was
+        // itself the only cycling stop left on the loop, the server's payload held no
+        // cycling stop at all: hasPendingCyclingLoop() said "no loop left to ride",
+        // the two-leg split was skipped, and the end marker was sequenced like any
+        // other waypoint — by its own 16:30 window, i.e. AFTER the 16:15 driving
+        // stops. Its transport mode travels with the id so the server keeps the split;
+        // the pinned stop is never resequenced, so this cannot move it.
+        explicitNextTransportMode: explicitNext?.transport_mode || null,
         clearNextDeliveryLock,
         routeInProgress,
         // ADDRESS-EDIT PROTECTION (owner report Nov 19 2026): the server used
@@ -979,6 +991,29 @@ export const runServerSideOptimization = async (buildArgs) => {
   // ENGINE PARITY PROBE — the order the server actually returned.
   try {
     console.warn(`[SeqParity] server order=${(result.orderedDeliveryIds || []).join(',')} fallbackOrdering=${result.usedFallbackOrdering === true ? 'YES' : 'no'}`);
+    // LOOP STRUCTURE WATCHDOG (owner report Dec 9 2026): the whole class of bug he
+    // keeps hitting is "driving stops sequenced inside the bike loop". If the order
+    // that comes back puts a non-cycling stop between the last cycling stop and the
+    // END marker, say so in the logs instead of letting it be discovered on the road.
+    try {
+      const _ordIds = (result.orderedDeliveryIds || []).map(String);
+      const _byId = new Map((_rqStops || []).map((st) => [String(st.id), st]));
+      const _endIdx = _ordIds.findIndex((id) => {
+        const st = _byId.get(id);
+        return st && st.isCyclingMarker === true && /end/i.test(String(st.deliveryNotes || ''));
+      });
+      if (_endIdx > 0) {
+        const _intruders = _ordIds.slice(0, _endIdx).filter((id) => {
+          const st = _byId.get(id);
+          if (!st) return false;
+          if (st.isCyclingMarker === true) return false;
+          return String(st.transportMode || '').toLowerCase() !== 'cycling';
+        });
+        if (_intruders.length > 0) {
+          console.warn(`[SeqParity] LOOP SPLIT: ${_intruders.length} non-cycling stop(s) sequenced before the cycling end marker (${_intruders.map((id) => String(id).slice(-4)).join(',')}) — pinnedNextMode=${request?.options?.explicitNextTransportMode || 'unset'}`);
+        }
+      }
+    } catch (_) {}
   } catch (_) {}
   return {
     supported: true,

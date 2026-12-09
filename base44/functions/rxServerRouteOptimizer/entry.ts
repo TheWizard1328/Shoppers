@@ -949,7 +949,24 @@ Deno.serve(async (req) => {
     // ride is not a cycling shape — it is the point where driving resumes. The
     // route then sequences and draws as ONE driving run, which is also why this
     // used to cost a second (bicycle) Directions call for a single marker.
-    const _cyclingLoopPending = hasPendingCyclingLoop(routeStops.filter((s) => !_isMarkerStop(s)));
+    // OWNER REPORT (Dec 9 2026): "I am at Londonderry. Cycling Start marker is
+    // finished, Londonderry pickup is accepted, with no other cycling markers other
+    // then Londonderry and the Cycling End marker, yet 7 or 8 other non cycling stops
+    // are sequenced between londonderry and the Cycling End marker."
+    // The client keeps the LOCKED next stop out of the waypoint payload on cycling
+    // routes (serverOptimizationMode: "CYCLING routes keep the old exclusion"), so when
+    // that pinned stop was itself the only cycling stop left on the loop this pool held
+    // no cycling stop at all: hasPendingCyclingLoop() returned false, the route read as
+    // "an end marker with nothing left to ride", ONE driving pool ran, and the end
+    // marker was sequenced by its own window (16:30) — behind the 16:15 driving stops,
+    // inside the loop. The pinned stop is stitched first by the caller and never
+    // resequenced here, so its transport mode alone is enough to keep the split alive.
+    const _lockedNextMode = String(options?.explicitNextTransportMode || '').toLowerCase();
+    const _lockedNextIsCycling = !!options?.explicitNextDeliveryId
+      && options?.clearNextDeliveryLock !== true
+      && _lockedNextMode === 'cycling';
+    const _cyclingLoopPending = hasPendingCyclingLoop(routeStops.filter((s) => !_isMarkerStop(s)))
+      || _lockedNextIsCycling;
     const mixedMode = !!_endMarker && _cyclingLoopPending;
 
     const {
