@@ -79,10 +79,10 @@ export default function AdminMetrics() {
   // Every store in the selected city, in the same order the grid and the Stores
   // page use. The picker lists all of them, including stores with no data yet.
   const cityStores = useMemo(() => {
-    return (contextStores || [])
-      .filter((store) => store?.abbreviation)
-      .filter((store) => !selectedCityId || store?.city_id === selectedCityId)
-      .sort((a, b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity));
+    return (contextStores || []).
+    filter((store) => store?.abbreviation).
+    filter((store) => !selectedCityId || store?.city_id === selectedCityId).
+    sort((a, b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity));
   }, [contextStores, selectedCityId]);
 
   const [rawMetricsData, setRawMetricsData] = useState(null);
@@ -157,9 +157,9 @@ export default function AdminMetrics() {
         }
 
         const [citiesData, appUsersData] = await Promise.all([
-          base44.entities.City.list(),
-          base44.entities.AppUser.list('sort_order', 200, null, 'id,user_id,user_name,app_roles,status,driver_status,driver_id,driver_name,store_ids,city_id,city_ids,sort_order,role,full_name,created_date,updated_date'),
-        ]);
+        base44.entities.City.list(),
+        base44.entities.AppUser.list('sort_order', 200, null, 'id,user_id,user_name,app_roles,status,driver_status,driver_id,driver_name,store_ids,city_id,city_ids,sort_order,role,full_name,created_date,updated_date')]
+        );
         const sortedCities = citiesData.sort((a, b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity));
         setCities(sortedCities);
         setAppUsers(appUsersData);
@@ -405,9 +405,9 @@ export default function AdminMetrics() {
   const clearStoreSelection = useCallback(() => setSelectedStoreIds([]), []);
 
   const storeSelectionCount = storeFilterActive ? selectedStoreIds.length : cityStores.length;
-  const storeFilterLabel = storeFilterActive
-    ? `${selectedStoreIds.length} of ${cityStores.length || selectedStoreIds.length} Stores`
-    : 'All Stores';
+  const storeFilterLabel = storeFilterActive ?
+  `${selectedStoreIds.length} of ${cityStores.length || selectedStoreIds.length} Stores` :
+  'All Stores';
   // Named inside the captured area so a shared screenshot says which stores it covers.
   const storeSelectionNames = useMemo(() => {
     if (!storeFilterActive) return '';
@@ -465,7 +465,7 @@ export default function AdminMetrics() {
       // If driver filter is active, approximate by filtering dailyDriverData for this store
       if (selectedDriverId !== 'all') {
         const driverEntries = filterDailyByDriver(
-          (metricsData.dailyDriverData?.[selectedStoreMonth.month]?.[selectedStoreMonth.storeId] || [])
+          metricsData.dailyDriverData?.[selectedStoreMonth.month]?.[selectedStoreMonth.storeId] || []
         );
         const byDay = driverEntries.reduce((acc, e) => {
           if (!acc[e.day]) acc[e.day] = { day: e.day, completed: 0, failed: 0, afterHours: 0, fees: 0, extraKm: 0 };
@@ -571,7 +571,7 @@ export default function AdminMetrics() {
       let offset = 0;
       for (let page = 0; page < 25; page++) {
         const response = await base44.functions.invoke('unknownDriverReport', {
-          year: parseInt(selectedYear, 10), offset, limit: 300,
+          year: parseInt(selectedYear, 10), offset, limit: 300
         });
         const data = response?.data || response;
         const rows = Array.isArray(data?.rows) ? data.rows : [];
@@ -629,8 +629,8 @@ export default function AdminMetrics() {
         const day = index + 1;
         const existing = dataByDay.get(day);
         const totalReturned = existing?.returned || 0;
-          const totalCompleted = (existing?.completed || 0) + (existing?.afterHours || 0);
-          const totalFailed = existing?.failed || 0;
+        const totalCompleted = (existing?.completed || 0) + (existing?.afterHours || 0);
+        const totalFailed = existing?.failed || 0;
         const fees = existing?.fees || 0;
         const extraKm = existing?.extra_km || existing?.extraKm || 0;
         const afterHours = existing?.afterHours || 0;
@@ -690,8 +690,8 @@ export default function AdminMetrics() {
       }
 
       const totalReturned = item.returned || 0;
-        const totalCompleted = (item.completed || 0) + (item.afterHours || 0);
-        const totalFailed = item.failed || 0;
+      const totalCompleted = (item.completed || 0) + (item.afterHours || 0);
+      const totalFailed = item.failed || 0;
       const extraKm = item.extra_km || item.extraKm || 0;
 
       return {
@@ -873,25 +873,25 @@ export default function AdminMetrics() {
   const driversWithDeliveries = useMemo(() => {
     if (!metricsData?.driverData) return [];
     const all = metricsData.driverData;
-    if (!selectedMonth) return all
-      .filter((d) => (d.billable || 0) + (d.nonBillable || 0) > 0)
-      .sort((a, b) => {
-        const auA = appUsers.find((u) => u.user_id === a.driverId || u.id === a.driverId);
-        const auB = appUsers.find((u) => u.user_id === b.driverId || u.id === b.driverId);
-        return (auA?.sort_order ?? 999) - (auB?.sort_order ?? 999);
-      });
+    if (!selectedMonth) return all.
+    filter((d) => (d.billable || 0) + (d.nonBillable || 0) > 0).
+    sort((a, b) => {
+      const auA = appUsers.find((u) => u.user_id === a.driverId || u.id === a.driverId);
+      const auB = appUsers.find((u) => u.user_id === b.driverId || u.id === b.driverId);
+      return (auA?.sort_order ?? 999) - (auB?.sort_order ?? 999);
+    });
     const monthDriverData = metricsData.dailyDriverData?.[selectedMonth];
     if (!monthDriverData) return [];
     const driverIdsInMonth = new Set(
       Object.values(monthDriverData).flat().filter((d) => (d.billable || 0) + (d.nonBillable || 0) > 0).map((d) => d.driverId)
     );
-    return all
-      .filter((d) => driverIdsInMonth.has(d.driverId))
-      .sort((a, b) => {
-        const auA = appUsers.find((u) => u.user_id === a.driverId || u.id === a.driverId);
-        const auB = appUsers.find((u) => u.user_id === b.driverId || u.id === b.driverId);
-        return (auA?.sort_order ?? 999) - (auB?.sort_order ?? 999);
-      });
+    return all.
+    filter((d) => driverIdsInMonth.has(d.driverId)).
+    sort((a, b) => {
+      const auA = appUsers.find((u) => u.user_id === a.driverId || u.id === a.driverId);
+      const auB = appUsers.find((u) => u.user_id === b.driverId || u.id === b.driverId);
+      return (auA?.sort_order ?? 999) - (auB?.sort_order ?? 999);
+    });
   }, [metricsData, selectedMonth, appUsers]);
 
   // ── Share: capture the metrics page as an image and open the share sheet ──
@@ -909,7 +909,7 @@ export default function AdminMetrics() {
       htmlElement.classList.remove('dark-theme', 'auto-theme');
       htmlElement.classList.add('light-theme');
       if (controlsElement) controlsElement.style.display = 'none';
-      if (scrollEl) { scrollEl.style.overflow = 'visible'; scrollEl.style.maxHeight = 'none'; }
+      if (scrollEl) {scrollEl.style.overflow = 'visible';scrollEl.style.maxHeight = 'none';}
 
       await new Promise((resolve) => setTimeout(resolve, 100));
       const canvas = await html2canvas(metricsContentRef.current, {
@@ -931,7 +931,7 @@ export default function AdminMetrics() {
     } finally {
       htmlElement.className = originalThemeClass;
       if (controlsElement) controlsElement.style.display = '';
-      if (scrollEl) { scrollEl.style.overflow = ''; scrollEl.style.maxHeight = ''; }
+      if (scrollEl) {scrollEl.style.overflow = '';scrollEl.style.maxHeight = '';}
       setIsCapturingScreenshot(false);
     }
   }, [isCapturingScreenshot]);
@@ -943,12 +943,12 @@ export default function AdminMetrics() {
           Admin Metrics
         </h1>
         {/* Named here (not in the hidden control bar) so a shared screenshot
-            always says which stores it covers. */}
+           always says which stores it covers. */}
         {storeFilterActive &&
-        <p className="text-xs font-medium mt-0.5" style={{ color: '#b45309' }}>
+      <p className="text-xs font-medium mt-0.5 hidden" style={{ color: '#b45309' }}>
             Stores: {storeSelectionNames} ({storeSelectionCount} of {cityStores.length || storeSelectionCount})
           </p>
-        }
+      }
       </div>
       <div id="admin-metrics-controls" className="flex items-center gap-1.5 md:gap-2 flex-nowrap overflow-x-auto overflow-y-hidden pb-1">
         <Select value={selectedCityId || ''} onValueChange={handleCityChange}>
@@ -975,27 +975,27 @@ export default function AdminMetrics() {
 
         {/* Driver filter - only shows drivers with deliveries in the selected period */}
         {driversWithDeliveries.length > 0 &&
-        <Select value={selectedDriverId} onValueChange={(v) => setSelectedDriverId(v)}>
+      <Select value={selectedDriverId} onValueChange={(v) => setSelectedDriverId(v)}>
             <SelectTrigger className="w-[5.5rem] sm:w-[7rem] md:w-[140px]">
               <SelectValue placeholder="All Drivers" />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All Drivers</SelectItem>
               {driversWithDeliveries.map((d) =>
-            <SelectItem key={d.driverId} value={d.driverId}>{driverDisplayName(d)}</SelectItem>
-            )}
+          <SelectItem key={d.driverId} value={d.driverId}>{driverDisplayName(d)}</SelectItem>
+          )}
             </SelectContent>
           </Select>
-        }
+      }
 
         {/* Multi-store picker: same selection the grid's header checkboxes drive */}
         <Popover>
           <PopoverTrigger asChild>
             <Button
-              variant="outline"
-              size="sm"
-              className={`h-9 gap-1.5 px-2 text-xs whitespace-nowrap shrink-0 ${storeFilterActive ? 'border-amber-500 text-amber-600' : ''}`}
-              title="Show only these stores">
+            variant="outline"
+            size="sm"
+            className={`h-9 gap-1.5 px-2 text-xs whitespace-nowrap shrink-0 ${storeFilterActive ? 'border-amber-500 text-amber-600' : ''}`}
+            title="Show only these stores">
 
               <Store className="w-3.5 h-3.5" />
               {storeFilterLabel}
@@ -1007,41 +1007,41 @@ export default function AdminMetrics() {
                 Stores
               </span>
               <Button
-                size="sm"
-                variant="ghost"
-                className="h-6 px-1.5 text-xs"
-                onClick={clearStoreSelection}
-                disabled={!selectedStoreIds.length}>
+              size="sm"
+              variant="ghost"
+              className="h-6 px-1.5 text-xs"
+              onClick={clearStoreSelection}
+              disabled={!selectedStoreIds.length}>
 
                 Clear
               </Button>
             </div>
             <div className="max-h-64 overflow-y-auto space-y-0.5">
               {cityStores.map((store) =>
-              <label
-                key={store.id}
-                className="flex items-center gap-2 rounded px-1 py-1 text-xs cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
+            <label
+              key={store.id}
+              className="flex items-center gap-2 rounded px-1 py-1 text-xs cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
 
                   <Checkbox
-                  checked={isStoreSelected(store.id)}
-                  onCheckedChange={() => toggleStoreSelection(store.id)} />
+                checked={isStoreSelected(store.id)}
+                onCheckedChange={() => toggleStoreSelection(store.id)} />
 
                   <span className="font-semibold shrink-0" style={{ color: store.color || undefined }}>
                     {store.abbreviation}
                   </span>
                   <span className="truncate text-soft">{store.name}</span>
                 </label>
-              )}
+            )}
               {!cityStores.length &&
-              <p className="px-1 py-2 text-xs text-soft">No stores loaded for this city yet.</p>
-              }
+            <p className="px-1 py-2 text-xs text-soft">No stores loaded for this city yet.</p>
+            }
             </div>
           </PopoverContent>
         </Popover>
 
         <div className="ml-0 md:ml-auto flex items-center gap-1.5 md:gap-2 shrink-0">
           <Button
- aria-label="Refresh metrics"          variant="outline"
+          aria-label="Refresh metrics" variant="outline"
           size="icon"
           onClick={handleManualRefresh}
           disabled={!selectedCityId || isFetching || isManualRefreshing}
@@ -1293,11 +1293,11 @@ export default function AdminMetrics() {
                 `${selectedStoreMonth.storeName || selectedStoreMonth.storeAbbr} - ${MONTH_NAMES[selectedStoreMonth.month - 1]} ${selectedYear} (Day-by-Day)` :
                 `Store ${metricsViewMode === 'fees' ? 'App Fees' : 'Breakdown'} (${selectedMonth ? MONTH_NAMES[selectedMonth - 1] : 'All'} ${selectedYear})`
                 }
-                {isAppOwner(currentUser) && selectedMonth && !selectedStoreMonth && metricsViewMode === 'deliveries' && (
-                  <span className="ml-2 text-[11px] font-normal text-amber-600 dark:text-amber-400 whitespace-nowrap" title="Reminder: the + next to each daily total marks each After Hours pickup.">
+                {isAppOwner(currentUser) && selectedMonth && !selectedStoreMonth && metricsViewMode === 'deliveries' &&
+                <span className="ml-2 text-[11px] font-normal text-amber-600 dark:text-amber-400 whitespace-nowrap" title="Reminder: the + next to each daily total marks each After Hours pickup.">
                     + = After Hours pickup
                   </span>
-                )}
+                }
                 </CardTitle>
 
             {/* View Mode Toggle Buttons - show only when a month is selected (not a specific store) */}
@@ -1348,12 +1348,12 @@ export default function AdminMetrics() {
                         return (
                           <g transform={`translate(${x},${y})`}>
                             <text x={0} y={0} dy={12} textAnchor="middle" fill="var(--text-slate-600)" fontSize={11}
-                              fontWeight={hasAH ? 'bold' : 'normal'}
-                              textDecoration={hasAH ? 'underline' : 'none'}>
+                            fontWeight={hasAH ? 'bold' : 'normal'}
+                            textDecoration={hasAH ? 'underline' : 'none'}>
                               {payload.value}
                             </text>
-                          </g>
-                        );
+                          </g>);
+
                       } : (props) => {
                         const { x, y, payload } = props;
                         const storeData = bottomStoreChartData.find((s) => s.abbreviation === payload.value);
@@ -1362,14 +1362,14 @@ export default function AdminMetrics() {
                         const labelOpacity = storeData?.dimmed ? 0.7 : 1;
                         if (metricsViewMode !== 'deliveries') {
                           const displayValue = metricsViewMode === 'fees' ?
-                            `$${(storeData?.fees || 0).toFixed(0)}` :
-                            Number(storeData?.extraKm || 0).toFixed(2);
+                          `$${(storeData?.fees || 0).toFixed(0)}` :
+                          Number(storeData?.extraKm || 0).toFixed(2);
                           return (
                             <g transform={`translate(${x},${y})`} opacity={labelOpacity}>
                               <text x={0} y={0} dy={12} textAnchor="middle" fill={labelFill} fontSize={11}>{payload.value}</text>
                               <text x={0} y={0} dy={26} textAnchor="middle" fill={metricsViewMode === 'fees' ? '#f59e0b' : '#8b5cf6'} fontSize={10} fontWeight="600">{displayValue}</text>
-                            </g>
-                          );
+                            </g>);
+
                         }
                         const c = storeData?.totalCompleted || 0;
                         const f = storeData?.totalFailed || 0;
@@ -1384,8 +1384,8 @@ export default function AdminMetrics() {
                               <tspan fill="var(--text-slate-400)">/</tspan>
                               <tspan fill="#f97316">{r}</tspan>
                             </text>
-                          </g>
-                        );
+                          </g>);
+
                       }}
                       interval={0}
                       height={50} />
@@ -1440,12 +1440,12 @@ export default function AdminMetrics() {
                   }
               </CardTitle>
               <Button
-                variant="outline"
-                size="sm"
-                className="mt-2 self-start gap-1.5"
-                onClick={exportUnknownDriverRows}
-                disabled={isExportingUnknown}
-              >
+                  variant="outline"
+                  size="sm"
+                  className="mt-2 self-start gap-1.5"
+                  onClick={exportUnknownDriverRows}
+                  disabled={isExportingUnknown}>
+                  
                 <Download className="w-3.5 h-3.5" />
                 {isExportingUnknown ? 'Exporting…' : 'Export Unknown Driver (CSV)'}
               </Button>
@@ -1559,7 +1559,7 @@ export default function AdminMetrics() {
       </div>
 
       {/* Screenshot Share Modal — native share sheet with the captured image,
-          plus download fallback. Mirrors the Driver Payroll share flow. */}
+           plus download fallback. Mirrors the Driver Payroll share flow. */}
       <ScreenshotShareModal
         isOpen={showScreenshotModal}
         onClose={() => setShowScreenshotModal(false)}
