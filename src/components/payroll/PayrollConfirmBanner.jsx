@@ -118,8 +118,9 @@ function PayrollConfirmBanner({ currentUser, fluid = false }) {
     if (!target || busy) return;
     setBusy(true);
     try {
-      // Owner spec Nov 1 2026: freeze the paid km overrides before the payroll
-      // write, so a later patient-km edit cannot move a confirmed payroll.
+      // Owner spec Dec 9 2026: freeze the paid km overrides for EVERY delivery
+      // with a patient before the payroll write, so a later patient-km edit
+      // cannot move a confirmed payroll.
       await freezePayrollKmOverrides({
         driverId: target.driver_id,
         periodStart: dayOnly(target.pay_period_start),

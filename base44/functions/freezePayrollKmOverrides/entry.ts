@@ -10,15 +10,22 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
 // that are >10km for the Patient Km with the Patient Km ... so any finalized
 // payrolls do not get altered if a patient's Km is altered on a future date."
 //
-// One driver, one pay cycle per call. Payroll math already prefers
-// delivery.paid_km_override when > 0 and falls back to the patient's
-// distance_from_store otherwise — so once the override is stamped, a later edit
-// to the patient's distance can no longer move a finalized payroll.
+// OWNER SPEC (Dec 9 2026), which replaces the >10 km rule: "have these all get
+// updated per driver once they confirm their payroll instead. This way once the
+// payroll is being confirmed none of the extra kilometers for the patients can
+// affect the payroll for that driver." The 10 km cut-off was the hole: a patient
+// frozen at 9.38 km got no override, and when that patient was later converted
+// from crow-flies to a 13.58 km road distance the extra-km pay appeared on a
+// payroll that had already been paid out.
 //
-// Rule: for every delivery in the window whose PATIENT km exceeds the 10 km
-// free limit, set paid_km_override = that patient km (2dp). Deliveries at or
-// under 10 km pay no extra km, so they are left untouched (no override churn on
-// thousands of rows). InterStore rows carry no patient_id and are skipped.
+// Rule now: for EVERY delivery in the window that has a patient, stamp
+// paid_km_override = that patient km (2dp), whatever the distance. A delivery
+// under the free limit still pays no extra km, so the stamp is inert there, but
+// it locks the number so a later patient edit cannot create extra km either.
+//
+// An EXISTING positive override is never rewritten: it is already frozen (or a
+// deliberate admin choice), and the freeze pins what is in effect. InterStore
+// rows carry no patient_id and are skipped.
 //
 // Writes are USER-SCOPED (not asServiceRole) on purpose: each update must fire
 // its own WebSocket broadcast so other devices converge without a manual
@@ -97,16 +104,21 @@ Deno.serve(async (req) => {
     // ── 3. Decide the freezes ───────────────────────────────────────────────
     const updates = [];
     let unchanged = 0;
-    let underLimit = 0;
+    let keptExisting = 0;
+    let underLimitStamped = 0;
     let noPatientKm = 0;
     for (const d of candidates) {
       const patientKm = patientKmById.get(String(d.patient_id));
       if (!Number.isFinite(patientKm) || patientKm <= 0) { noPatientKm += 1; continue; }
-      if (patientKm <= FREE_KM_LIMIT) { underLimit += 1; continue; }
       const target = round2(patientKm);
       const current = Number(d.paid_km_override);
-      if (Number.isFinite(current) && current > 0 && Math.abs(current - target) < 0.005) { unchanged += 1; continue; }
+      // Already frozen (or a deliberate admin override): leave the value alone.
+      if (Number.isFinite(current) && current > 0) {
+        if (Math.abs(current - target) < 0.005) unchanged += 1; else keptExisting += 1;
+        continue;
+      }
       updates.push({ id: String(d.id), paid_km_override: target });
+      if (patientKm <= FREE_KM_LIMIT) underLimitStamped += 1;
     }
 
     if (dryRun || !updates.length) {
@@ -121,7 +133,9 @@ Deno.serve(async (req) => {
         updated: 0,
         would_update: updates.length,
         unchanged,
-        skipped_under_limit: underLimit,
+        kept_existing_override: keptExisting,
+        stamped_under_limit: underLimitStamped,
+        skipped_under_limit: 0,
         skipped_no_patient_km: noPatientKm,
         sample: updates.slice(0, 10)
       });
@@ -142,7 +156,7 @@ Deno.serve(async (req) => {
     }
 
     if (failed.length) console.warn(`[freezePayrollKmOverrides] ${failed.length}/${updates.length} writes failed for driver ${driverId}`);
-    console.log(`[freezePayrollKmOverrides] driver=${driverId} ${periodStart}..${periodEnd} frozen=${updated} unchanged=${unchanged} under10=${underLimit} noKm=${noPatientKm}`);
+    console.log(`[freezePayrollKmOverrides] driver=${driverId} ${periodStart}..${periodEnd} frozen=${updated} unchanged=${unchanged} keptOverride=${keptExisting} under10Stamped=${underLimitStamped} noKm=${noPatientKm}`);
 
     return Response.json({
       success: failed.length === 0,
@@ -153,7 +167,9 @@ Deno.serve(async (req) => {
       candidates: candidates.length,
       updated,
       unchanged,
-      skipped_under_limit: underLimit,
+      kept_existing_override: keptExisting,
+      stamped_under_limit: underLimitStamped,
+      skipped_under_limit: 0,
       skipped_no_patient_km: noPatientKm,
       failed_count: failed.length,
       sample_failures: failed.slice(0, 5)

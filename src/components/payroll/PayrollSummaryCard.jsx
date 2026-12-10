@@ -866,10 +866,11 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   const handleDriverFinalize = async (driverData) => {
     setIsFinalizing(true);
     try {
-      // OWNER SPEC (Nov 1 2026): freeze every Paid Km Override above the 10 km
-      // limit at the PATIENT km for this driver + pay cycle BEFORE the payroll
-      // record is written, so a later patient-km edit cannot alter a confirmed
-      // payroll. One driver, one cycle per call; failures never block payroll.
+      // OWNER SPEC (Dec 9 2026): freeze EVERY patient-backed delivery's Paid Km
+      // Override at the PATIENT km for this driver + pay cycle BEFORE the payroll
+      // record is written, so no patient km edit (a crow-flies to road conversion
+      // included) can alter a confirmed payroll. One driver, one cycle per call;
+      // failures never block payroll.
       await freezePayrollKmOverrides({
         driverId: driverData.driver.id,
         periodStart: periodStartStr,
@@ -965,10 +966,11 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
       const finalizedById = new Map();
       for (const dd of dwdList) {
         const rec = getDriverPayrollRecord(dd.driver.id);
-        // OWNER SPEC (Nov 1 2026): Finalize All freezes the Paid Km Overrides
-        // for one driver + pay cycle at a time, and ONLY for drivers that are
-        // not already confirmed (an already driver-finalized / admin-finalized
-        // cycle keeps the overrides it was confirmed with).
+        // OWNER SPEC (Dec 9 2026): Finalize All freezes every patient-backed
+        // delivery's Paid Km Override, one driver + pay cycle at a time, and ONLY
+        // for drivers that are not already confirmed (an already
+        // driver-finalized / admin-finalized cycle keeps the overrides it was
+        // confirmed with).
         const alreadyConfirmed = !!rec && ['driver_finalized', 'admin_finalized'].includes(String(rec.status || ''));
         if (!alreadyConfirmed) {
           await freezePayrollKmOverrides({
