@@ -17,10 +17,18 @@ const webPushCount = existsSync('.build-push-count')
   ? Number(readFileSync('.build-push-count', 'utf8').trim()) || 0
   : 0;
 
+// Fingerprint of the WEB sources (scripts/generate-version.mjs). The update
+// check compares this against the live deployment's, so a backend-only push
+// can no longer claim a new web bundle exists.
+const webBundleHash = existsSync('.build-bundle-hash')
+  ? readFileSync('.build-bundle-hash', 'utf8').trim()
+  : '';
+
 export default defineConfig({
   define: {
     __WEB_BUILD_ID__: JSON.stringify(webBuildId),
     __WEB_PUSH_COUNT__: JSON.stringify(webPushCount),
+    __WEB_BUNDLE_HASH__: JSON.stringify(webBundleHash),
   },
   logLevel: 'error', // Suppress warnings, only show errors
   server: {

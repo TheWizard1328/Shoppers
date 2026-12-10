@@ -1,3 +1,4 @@
+/* global __WEB_BUNDLE_HASH__ */
 // Redeployed on 2026-05-21 - Via Superagent The Boss
 import { getEnvironmentLabel } from '@/components/utils/envUtils';
 import React, { useState, useEffect, Fragment, useMemo, useCallback, useRef } from "react";
@@ -31,6 +32,7 @@ import { userHasRole, getPrimaryRole, formatRoles, isAppOwner } from './componen
 import EmergencyController from './components/emergency/EmergencyController';
 import { BUILD_NUMBER, PUSH_COUNT, buildsAhead, entriesSince } from './changeLog';
 import { getChangeLogStateSync, loadChangeLogState, detectPublishAndCollect } from './components/utils/changeLogState';
+import { getPublishedBundleHashSync } from './components/utils/publishedBuildInfo';
 import { usePublishedBuildNumber, usePublishedPushCount, usePublishedVersionDigits } from './components/utils/publishedBuildInfo';
 import { getAudienceOverridesSync, loadAudienceOverrides, saveAudienceOverrides, applyAudienceOverrides, entryAudienceKey } from './components/utils/changeLogAudience';
 import BuildUpdateDialog from './components/common/BuildUpdateDialog';
@@ -496,6 +498,15 @@ export default function Layout({ children, currentPageName }) {
 
   const buildsAheadCount = (() => {
     if (!isOwnerDevice) return 0;
+    // OWNER REPORT (Dec 10 2026): "Preview v2.51.058 (+8), Live v2.51.058 ...
+    // they both cannot be right if I am 8 steps ahead of the live path." They
+    // were both right: eight backend-only pushes moved the commit count, not a
+    // single web file. When the live fingerprint matches this bundle's, the web
+    // is identical, so nothing is ahead of the live path and the badge must read
+    // zero instead of implying a pending web publish.
+    const _liveBundleHash = getPublishedBundleHashSync();
+    const _builtBundleHash = typeof __WEB_BUNDLE_HASH__ !== 'undefined' ? String(__WEB_BUNDLE_HASH__ || '') : '';
+    if (_builtBundleHash && _liveBundleHash && _builtBundleHash === _liveBundleHash) return 0;
     const liveWeb = Number(publishedVersionInfo?.webVersion) || 0;
     const liveApk = Number(_liveApkDigit) || 0;
     const bundleApk = BAKED_APK_DIGIT > 0

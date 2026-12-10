@@ -90,7 +90,7 @@ export async function fetchPublishedBuild({ force = false } = {}) {
     const data = res?.data || res;
     const buildNumber = Number(data?.buildNumber);
     if (!Number.isFinite(buildNumber) || buildNumber <= 0) return cached ? Number(cached.buildNumber) : null;
-    writeCache({ buildNumber, webVersion: Number(data?.webVersion) || 0, apkDigit: Number(data?.apkDigit) || 0, buildId: data?.buildId || null, pushCount: Number(data?.pushCount) || undefined });
+    writeCache({ buildNumber, webVersion: Number(data?.webVersion) || 0, apkDigit: Number(data?.apkDigit) || 0, buildId: data?.buildId || null, pushCount: Number(data?.pushCount) || undefined, bundleHash: data?.bundleHash || undefined });
     return buildNumber;
   } catch (err) {
     console.warn('[publishedBuild] live build lookup failed:', err?.message || err);
@@ -105,6 +105,17 @@ export const getPublishedApkDigitSync = () => {
   const w = Number(cached?.webVersion);
   if (!Number.isFinite(d) || d <= 0) return null;
   return { apkDigit: d, webVersion: Number.isFinite(w) ? w : 0 };
+};
+
+/**
+ * The LIVE deployment's web-bundle fingerprint (Dec 10 2026). Compared with this
+ * bundle's own to tell a real web change from a backend-only push.
+ */
+export const getPublishedBundleHashSync = () => {
+  try {
+    const h = readCache()?.bundleHash;
+    return h ? String(h) : null;
+  } catch { return null; }
 };
 
 export const getPublishedPushSync = () => {
@@ -137,6 +148,7 @@ export async function fetchPublishedPushCount({ force = false } = {}) {
       webVersion: Number(data?.webVersion) || 0, apkDigit: Number(data?.apkDigit) || 0,
       buildId: data?.buildId || null,
       pushCount,
+      bundleHash: data?.bundleHash || undefined,
     });
     return pushCount;
   } catch (err) {
@@ -189,6 +201,7 @@ export async function fetchPublishedVersionDigits({ force = false } = {}) {
       apkDigit,
       buildId: data?.buildId || null,
       pushCount: Number(data?.pushCount) || Number(cached?.pushCount) || undefined,
+      bundleHash: data?.bundleHash || undefined,
     });
     const _fresh = { apkDigit, webVersion: Number.isFinite(webVersion) ? webVersion : 0 };
     writeMirror(_fresh);

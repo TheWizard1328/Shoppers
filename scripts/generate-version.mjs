@@ -13,7 +13,9 @@
  * (src/version.js) — so every published build with a version bump is
  * guaranteed to report a different id to every device.
  */
-import { writeFileSync, readFileSync, existsSync } from 'fs';
+import { writeFileSync, readFileSync, existsSync, readdirSync } from 'fs';
+import { createHash } from 'crypto';
+import { join } from 'path';
 import { execSync } from 'child_process';
 
 const readNumber = (file, key, fallback = 0) => {
@@ -52,6 +54,44 @@ try {
   pushCount = 0;
 }
 
+// ── BUNDLE HASH — what the WEB bundle actually contains ─────────────────────
+// OWNER REPORT (Dec 10 2026): "the app keeps giving me notifications for updates
+// available, but every restart it is still on v2.51.058", with the sidebar
+// reading Preview v2.51.058 (+8) and Live v2.51.058. Both numbers were right:
+// eight BACKEND-ONLY pushes (functions and entities) moved pushCount, so every
+// device was told a new web bundle existed, while WEB_VERSION correctly stayed
+// at 58 because no web file changed. The prompt could never clear, because
+// reloading fetched a bundle whose version string is identical.
+//
+// The honest signal is a fingerprint of the web sources. Backend pushes do not
+// touch these, so they can no longer announce a web update, and a genuine web
+// change always does. src/version.js is included on purpose: bumping
+// WEB_VERSION is itself a web change.
+const walkFiles = (dir, out = []) => {
+  let entries = [];
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    const full = join(dir, e.name);
+    if (e.isDirectory()) walkFiles(full, out);
+    else out.push(full);
+  }
+  return out;
+};
+
+const hashWebSources = () => {
+  const h = createHash('sha256');
+  const inputs = [];
+  for (const f of ['index.html', 'vite.config.js']) if (existsSync(f)) inputs.push(f);
+  inputs.push(...walkFiles('src'));
+  inputs.push(...walkFiles('public').filter((f) => !/version\.json$/.test(f)));
+  for (const f of inputs.sort()) {
+    try { h.update(f); h.update(readFileSync(f)); } catch { /* skip unreadable */ }
+  }
+  return h.digest('hex').slice(0, 16);
+};
+
+const BUNDLE_HASH = hashWebSources();
+
 const buildId = `b${BUILD_NUMBER}.w${WEB_VERSION}${sha ? `-${sha}` : ''}`;
 
 writeFileSync('public/version.json', JSON.stringify({
@@ -60,11 +100,13 @@ writeFileSync('public/version.json', JSON.stringify({
   webVersion: WEB_VERSION,
   apkDigit: Number((/BAKED_APK_DIGIT = (\d+)/.exec(readFileSync('src/version.js', 'utf8')) || [0, 0])[1]) || 0,
   pushCount,
+  bundleHash: BUNDLE_HASH,
   sha,
   generatedAt: new Date().toISOString(),
 }, null, 2));
 
 writeFileSync('.build-id', buildId);
 writeFileSync('.build-push-count', String(pushCount));
+writeFileSync('.build-bundle-hash', BUNDLE_HASH);
 
-console.log(`[generate-version] buildId=${buildId} pushCount=${pushCount}`);
+console.log(`[generate-version] buildId=${buildId} pushCount=${pushCount} bundleHash=${BUNDLE_HASH}`);

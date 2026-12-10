@@ -61,6 +61,9 @@ Deno.serve(async (req) => {
           // field, so every client received no digit and showed nothing.
           apkDigit: Number(data?.apkDigit) || 0,
           pushCount: Number(data?.pushCount) || 0,
+          // Web-bundle fingerprint (Dec 10 2026). Lets a device tell a real web
+          // change from a backend-only push without trusting the commit count.
+          bundleHash: data?.bundleHash || null,
           buildId: data?.buildId || null,
           generatedAt: data?.generatedAt || null,
           host,

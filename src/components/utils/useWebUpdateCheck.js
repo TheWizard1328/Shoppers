@@ -11,7 +11,7 @@
  *
  * Cache-busting query param ensures the CDN doesn't serve a stale copy.
  */
-/* global __WEB_BUILD_ID__, __WEB_PUSH_COUNT__ */
+/* global __WEB_BUILD_ID__, __WEB_PUSH_COUNT__, __WEB_BUNDLE_HASH__ */
 import { useState, useEffect, useRef } from 'react';
 import { BUILD_NUMBER } from '@/changeLog';
 import { WEB_VERSION } from '@/version';
@@ -154,6 +154,11 @@ const isPlatformServedHost = () => {
 const BUILT_BUILD_ID = typeof __WEB_BUILD_ID__ !== 'undefined' ? __WEB_BUILD_ID__ : 'dev';
 // The push this bundle was built from (git commit count at build time).
 const BUILT_PUSH_COUNT = typeof __WEB_PUSH_COUNT__ !== 'undefined' ? Number(__WEB_PUSH_COUNT__) || 0 : 0;
+// Fingerprint of the WEB sources this bundle was built from (see
+// scripts/generate-version.mjs). When both sides carry it, it is the ONLY
+// honest signal: it moves for a real web change and stays put for a
+// backend-only push, which is exactly the distinction the push count lost.
+const BUILT_BUNDLE_HASH = typeof __WEB_BUNDLE_HASH__ !== 'undefined' ? String(__WEB_BUNDLE_HASH__ || '') : '';
 
 /**
  * Is the server build newer than the build this device is running?
@@ -235,6 +240,13 @@ const serverIsNewer = (server) => {
   // carry it (the bundle bakes it, /version.json publishes it from the same
   // build), so it alone decides whenever it is present. A digit comparison is
   // kept only as a last resort for a deploy that predates pushCount.
+  // OWNER REPORT (Dec 10 2026): repeated "update available" that a restart never
+  // cleared, because eight backend-only pushes moved the push count while the
+  // web bundle stayed identical. The bundle fingerprint settles it: same web
+  // content means there is nothing for the user to fetch.
+  const serverHash = String(server?.bundleHash || '');
+  if (BUILT_BUNDLE_HASH && serverHash) return serverHash !== BUILT_BUNDLE_HASH;
+
   const serverPushes = Number(server.pushCount);
   if (BUILT_PUSH_COUNT > 0 && Number.isFinite(serverPushes) && serverPushes > 0) {
     return serverPushes > BUILT_PUSH_COUNT;
@@ -357,7 +369,37 @@ export function useWebUpdateCheck() {
         // into this bundle. A real new push is two or more ahead — that
         // announces the update, and it cannot flap because the number only
         // moves when a commit lands.
+        // OWNER REPORT (Dec 10 2026): "the app keeps giving me notifications for
+        // updates available, but every time it restarts it is still on
+        // v2.51.058". Eight backend-only pushes moved the repo commit count, so
+        // the rule below announced a web update that did not exist, once per
+        // push, and a reload could never clear it because the web bundle and its
+        // version string were identical.
+        //
+        // Two honest signals come first:
+        //   1. the LIVE deployment's web-bundle fingerprint, once it carries one;
+        //   2. failing that, the WEB digit. Owner rule: every web push bumps
+        //      WEB_VERSION in the same commit, so an EQUAL digit means no web
+        //      change exists to fetch. Only a lower digit (an APK build reset it
+        //      to 0) or a genuinely higher one is a real update.
         try {
+          try {
+            const live = await base44.functions.invoke('getPublishedBuildInfo', {});
+            const l = live?.data || live;
+            if (cancelled || !mountedRef.current) return;
+            const liveHash = String(l?.bundleHash || '');
+            if (BUILT_BUNDLE_HASH && liveHash) {
+              setHasUpdate(liveHash !== BUILT_BUNDLE_HASH);
+              return;
+            }
+            const liveWeb = Number(l?.webVersion);
+            if (Number.isFinite(liveWeb) && liveWeb > 0 && WEB_VERSION > 0 && liveWeb === WEB_VERSION) {
+              // Same web digit and no fingerprint: nothing web-side to fetch.
+              setHasUpdate(false);
+              return;
+            }
+          } catch { /* fall through to the repo count */ }
+
           const r = await base44.functions.invoke('getRepoPushCount', {});
           const d = r?.data || r;
           if (cancelled || !mountedRef.current) return;
@@ -375,7 +417,7 @@ export function useWebUpdateCheck() {
         if (cancelled || !mountedRef.current) return;
         if (!data?.buildNumber) return;
         setCurrentBuildId(data.buildId || null);
-        const server = { buildId: data.buildId, buildNumber: data.buildNumber, webVersion: data.webVersion, pushCount: data.pushCount ?? null };
+        const server = { buildId: data.buildId, buildNumber: data.buildNumber, webVersion: data.webVersion, pushCount: data.pushCount ?? null, bundleHash: data.bundleHash ?? null };
         if (serverIsNewer(server)) {
           if (isUpdateSuppressed(data.buildId)) {
             setHasUpdate(false);
