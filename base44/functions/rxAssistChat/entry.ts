@@ -337,8 +337,8 @@ async function buildContext(base44: any, body: any, platformUser: any, appUser: 
   }
 
   // ── Driver's remaining route (compact) — helps "what's next" questions ──
-  // Any role can see their OWN payroll: the owner and dispatchers also drive,
-  // and gating this on role === 'driver' left them with an empty block.
+  // Keyed on the caller's own driver id, so an owner or dispatcher who also
+  // drives still gets their own route instead of nothing.
   if (driverKey) {
     const todays = await base44.entities.Delivery.filter({
       driver_id: driverKey, delivery_date: edmontonTodayStr()
@@ -483,10 +483,12 @@ async function buildContext(base44: any, body: any, platformUser: any, appUser: 
     }
   }
 
-  // ── Payroll: the requesting driver's own recent cycles ──────────────────
+  // ── Payroll: the caller's own recent cycles ─────────────────────────────
   // Answers "why is my pay short", "have I been paid", "what did I earn".
-  // Scope: the driver's OWN rows only, matched on either id form the app uses.
-  if (role === 'driver' && driverKey) {
+  // Every role sees only their OWN rows, matched on either id form the app
+  // uses. Gating this on role === 'driver' left the owner and dispatchers,
+  // who also drive, with an empty payroll block.
+  if (driverKey) {
     let payrollRows: any[] = [];
     for (const ownId of [...new Set([driverKey, ...driverIdSet])]) {
       payrollRows = await base44.entities.Payroll.filter({ driver_id: ownId }).catch(() => []);
