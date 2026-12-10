@@ -1686,29 +1686,7 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {/* Imported but not saved yet → Save takes the Edit button's place */}
-                          {!(isCleaningMode && focusedItem?.id === item.id) && needsImportSave && (
-                            <button
-                              title="Save imported polyline to delivery"
-                              onClick={e => { e.stopPropagation(); handleSaveCrumbToDelivery(item); }}
-                              disabled={isSavingCrumb}
-                              className="p-1 rounded bg-green-50 hover:bg-green-100 dark:bg-green-900/30 dark:hover:bg-green-900/40 text-green-700 dark:text-green-400 ring-1 ring-green-300 dark:ring-green-700 disabled:opacity-50 transition-colors"
-                            >
-                              {isSavingCrumb ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                            </button>
-                          )}
-                          {/* Save — EDIT MODE ONLY, and not while the brush is armed */}
-                          {isCleaningMode && focusedItem?.id === item.id && !isBrushPickMode && (
-                            <button
-                              title="Save crumb polyline to delivery"
-                              onClick={e => { e.stopPropagation(); handleSaveCrumbToDelivery(item); }}
-                              disabled={isSavingCrumb}
-                              className="p-1 rounded hover:bg-green-100 dark:hover:bg-green-900/40 text-green-700 dark:text-green-400 disabled:opacity-50 transition-colors"
-                            >
-                              {isSavingCrumb ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                            </button>
-                          )}
-                          {/* OWNER SPEC (Nov 28 2026): Save sits BEFORE Undo when both show */}
+                          {/* Undo — edit mode, only when there is something to undo */}
                           {isCleaningMode && focusedItem?.id === item.id && undoStack.length > 0 && (
                             <button
                               title={`Undo last removal (${undoStack.length} steps)`}
@@ -1733,6 +1711,34 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
                             <span className="text-xs text-orange-700 dark:text-orange-300 font-medium ml-1">
                               {cleanedPoints.length} pts
                             </span>
+                          )}
+                          {/* OWNER REQUEST (Dec 9 2026): Save now sits in the same slot as the
+                              Import / Confirm Import buttons, at the right end of the action row,
+                              instead of beside Edit. The rightmost slot always holds the primary
+                              action for the card's current state. */}
+                          {/* Imported but not saved yet → Save, in the right-hand slot */}
+                          {!(isCleaningMode && focusedItem?.id === item.id) && needsImportSave && (
+                            <button
+                              title="Save imported polyline to delivery"
+                              onClick={e => { e.stopPropagation(); handleSaveCrumbToDelivery(item); }}
+                              disabled={isSavingCrumb}
+                              className="p-1 rounded bg-green-50 hover:bg-green-100 dark:bg-green-900/30 dark:hover:bg-green-900/40 text-green-700 dark:text-green-400 ring-1 ring-green-300 dark:ring-green-700 disabled:opacity-50 transition-colors"
+                            >
+                              {isSavingCrumb ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                            </button>
+                          )}
+                          {/* Save — EDIT MODE ONLY, and not while the brush is armed.
+                              Dec 9 2026: moved to the right-hand slot so it lands where the
+                              Import / Confirm Import buttons sit. */}
+                          {isCleaningMode && focusedItem?.id === item.id && !isBrushPickMode && (
+                            <button
+                              title="Save crumb polyline to delivery"
+                              onClick={e => { e.stopPropagation(); handleSaveCrumbToDelivery(item); }}
+                              disabled={isSavingCrumb}
+                              className="p-1 rounded hover:bg-green-100 dark:hover:bg-green-900/40 text-green-700 dark:text-green-400 disabled:opacity-50 transition-colors"
+                            >
+                              {isSavingCrumb ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                            </button>
                           )}
                           {/* Import — only when NOT in cleaning mode */}
                           {!(isCleaningMode && focusedItem?.id === item.id) && !needsImportSave && (
@@ -1919,25 +1925,15 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
         {/* Breadcrumb editing buttons — only when this group is focused and has a crumb */}
         {isFocused && crumb && (
           <div className="flex items-center gap-1 mt-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-700" onClick={e => e.stopPropagation()}>
-            {/* OWNER SPEC (Nov 28 2026): same state-driven row as the selected card.
-                Selected → Edit + Import. Edit mode → Save, Bulk delete (brush), point count. */}
+            {/* Same state-driven row as the selected card.
+                Selected → Edit + Import. Edit mode → Undo, Bulk delete (brush), point
+                count, then Save in the right-hand slot (Dec 9 2026). */}
             {!isEditingCrumb && !(crumb.imported_from_delivery && crumb.saved_to_route === false) && (
               <button title="Edit crumb points manually" onClick={e => { e.stopPropagation(); handleToggleCleaningMode(crumb); setFocusedGroup(group); }} className="p-1 rounded hover:bg-orange-100 dark:hover:bg-orange-900/40 text-orange-600 dark:text-orange-400 transition-colors">
                 <Pencil className="w-3.5 h-3.5" />
               </button>
             )}
-            {/* Imported but not saved yet → Save replaces Edit (owner spec Nov 28 2026) */}
-            {!isEditingCrumb && crumb.imported_from_delivery && crumb.saved_to_route === false && (
-              <button title="Save imported polyline to delivery" onClick={e => { e.stopPropagation(); handleSaveCrumbToDelivery(crumb); }} disabled={isSavingCrumb} className="p-1 rounded bg-green-50 hover:bg-green-100 dark:bg-green-900/30 dark:hover:bg-green-900/40 text-green-700 dark:text-green-400 ring-1 ring-green-300 dark:ring-green-700 disabled:opacity-50 transition-colors">
-                {isSavingCrumb ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-              </button>
-            )}
-            {isEditingCrumb && (
-              <button title="Save crumb polyline to delivery" onClick={e => { e.stopPropagation(); handleSaveCrumbToDelivery(crumb); }} disabled={isSavingCrumb} className="p-1 rounded hover:bg-green-100 dark:hover:bg-green-900/40 text-green-700 dark:text-green-400 disabled:opacity-50 transition-colors">
-                {isSavingCrumb ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-              </button>
-            )}
-            {/* OWNER SPEC (Nov 28 2026): Save sits BEFORE Undo when both show */}
+            {/* Undo — edit mode, only when there is something to undo */}
             {isEditingCrumb && undoStack.length > 0 && (
               <button title={`Undo (${undoStack.length} steps)`} onClick={e => { e.stopPropagation(); handleUndo(); }} className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-400 transition-colors">
                 <Undo2 className="w-3.5 h-3.5" />
@@ -1954,6 +1950,20 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
             )}
             {isEditingCrumb && (
               <span className="text-xs text-orange-700 dark:text-orange-300 font-medium ml-1">{cleanedPoints.length} pts</span>
+            )}
+            {/* OWNER REQUEST (Dec 9 2026): Save moved into the Import / Confirm Import
+                slot at the right end of the action row — same treatment as the
+                breadcrumb card above. */}
+            {/* Imported but not saved yet → Save, in the right-hand slot */}
+            {!isEditingCrumb && crumb.imported_from_delivery && crumb.saved_to_route === false && (
+              <button title="Save imported polyline to delivery" onClick={e => { e.stopPropagation(); handleSaveCrumbToDelivery(crumb); }} disabled={isSavingCrumb} className="p-1 rounded bg-green-50 hover:bg-green-100 dark:bg-green-900/30 dark:hover:bg-green-900/40 text-green-700 dark:text-green-400 ring-1 ring-green-300 dark:ring-green-700 disabled:opacity-50 transition-colors">
+                {isSavingCrumb ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              </button>
+            )}
+            {isEditingCrumb && (
+              <button title="Save crumb polyline to delivery" onClick={e => { e.stopPropagation(); handleSaveCrumbToDelivery(crumb); }} disabled={isSavingCrumb} className="p-1 rounded hover:bg-green-100 dark:hover:bg-green-900/40 text-green-700 dark:text-green-400 disabled:opacity-50 transition-colors">
+                {isSavingCrumb ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              </button>
             )}
             {!isEditingCrumb && !(crumb.imported_from_delivery && crumb.saved_to_route === false) && (
               pendingImportItem?.id === crumb.id ? (
