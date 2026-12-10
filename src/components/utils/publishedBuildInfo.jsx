@@ -18,6 +18,28 @@ import { base44 } from '@/api/base44Client';
 const CACHE_KEY = 'rxdeliver_live_build_info';
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
+// MAX AGE FOR A DISPLAYED LIVE NUMBER (owner report Dec 10 2026): four of the
+// owner's five surfaces read "Live: v2.51.058" while the published site was
+// already v2.52.000, and only the Desktop PWA was right. Every one of them was
+// rendering the last live record this device had managed to cache, and the
+// mirror had no age limit at all, so a value fetched before the publish could
+// be presented as the live version indefinitely. OWNER RULE, already stated for
+// the counter and now applied here: a WRONG number is worse than none. A live
+// figure older than this is not shown at all until it is confirmed again.
+const CACHE_MAX_AGE_MS = 15 * 60 * 1000;
+
+const cacheAgeMs = () => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+    const at = Number(parsed?.cachedAt);
+    if (!Number.isFinite(at) || at <= 0) return Infinity;
+    return Date.now() - at;
+  } catch { return Infinity; }
+};
+
+/** True when the cached live record is recent enough to be presented as current. */
+const cacheIsFresh = () => cacheAgeMs() <= CACHE_MAX_AGE_MS;
+
 // LONG-LIVED MIRROR (owner report Nov 6 2026): "The-Desktop(Editor),
 // The-Desktop(PWA) and The-Phone are only showing v2.23.002 (+4)" while the
 // laptop and tablet showed both rows. Same bundle everywhere, so the difference
@@ -113,6 +135,7 @@ export const getPublishedApkDigitSync = () => {
  */
 export const getPublishedBundleHashSync = () => {
   try {
+    if (!cacheIsFresh()) return null;
     const h = readCache()?.bundleHash;
     return h ? String(h) : null;
   } catch { return null; }
@@ -122,7 +145,10 @@ export const getPublishedPushSync = () => {
   const cached = readCache();
   const p = Number(cached?.pushCount);
   if (Number.isFinite(p) && p > 0) { writePushMirror(p); return p; }
-  return readPushMirror();
+  // The no-TTL push mirror is only a first-paint guess. Once it cannot be tied
+  // to a recent lookup it must not anchor the badge (Dec 10 2026): a stale
+  // baseline read (+10) on four devices against a publish they had not seen.
+  return cacheIsFresh() ? readPushMirror() : null;
 };
 
 /**
@@ -180,7 +206,9 @@ export async function fetchPublishedVersionDigits({ force = false } = {}) {
   };
   if (!force && cached && Date.now() - Number(cached.cachedAt || 0) < CACHE_TTL_MS) {
     const digest = readDigits();
-    if (digest) { writeMirror(digest); return digest; }
+    // A cache HIT must not be copied into the no-TTL mirror: that is how a
+    // pre-publish value outlived the publish on four devices (Dec 10 2026).
+    if (digest) return digest;
   }
   try {
     const res = await base44.functions.invoke('getPublishedBuildInfo', {});
@@ -225,7 +253,10 @@ export async function fetchPublishedVersionDigits({ force = false } = {}) {
         }
       } catch { /* keep waiting */ }
     }
-    return readDigits() || readMirror();
+    // Only a recently confirmed value may stand in for the live number.
+    // readMirror() is deliberately not used here: it has no timestamp, so it
+    // cannot prove it describes the current publish.
+    return cacheIsFresh() ? readDigits() : null;
   }
 }
 
@@ -236,19 +267,25 @@ export function usePublishedVersionDigits(enabled = true) {
     const web = Number(c?.webVersion);
     const hasApk = Number.isFinite(apkDigit) && apkDigit > 0;
     if (hasApk || (Number.isFinite(web) && web > 0)) {
-      return { apkDigit: hasApk ? apkDigit : 0, webVersion: Number.isFinite(web) ? web : 0 };
+      // A stale record is NOT painted as the live version (Dec 10 2026): it is
+      // held back until the mount fetch confirms it.
+      return cacheIsFresh() ? { apkDigit: hasApk ? apkDigit : 0, webVersion: Number.isFinite(web) ? web : 0 } : null;
     }
     return readMirror();
   });
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    const load = async () => {
-      const value = await fetchPublishedVersionDigits().catch(() => null);
-      if (!cancelled && value) setDigits(value);
+    const load = async (force) => {
+      const value = await fetchPublishedVersionDigits({ force }).catch(() => null);
+      // null means "nothing confirmed recently" — clear the row rather than
+      // leave an older number on screen.
+      if (!cancelled) setDigits(value || null);
     };
-    load();
-    const timer = setInterval(load, 10 * 60 * 1000);
+    // Mount is a truth claim about the LIVE site, so it always re-confirms
+    // instead of trusting the 5 minute cache.
+    load(true);
+    const timer = setInterval(() => load(false), 10 * 60 * 1000);
     return () => { cancelled = true; clearInterval(timer); };
   }, [enabled]);
   return digits;

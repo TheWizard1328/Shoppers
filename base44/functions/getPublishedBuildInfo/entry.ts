@@ -43,7 +43,10 @@ Deno.serve(async (req) => {
     for (const host of (requestedHost ? [requestedHost] : LIVE_HOSTS)) {
       try {
         const res = await fetch(`${host}/version.json?cb=${Date.now()}`, {
-          headers: { 'Cache-Control': 'no-cache' },
+          // A browser User-Agent is required: Cloudflare answers a non-browser
+          // UA with 1010 on this zone (learned the hard way on rxAssistChat), and
+          // a 502 here makes every client fall back to a cached live number.
+          headers: { 'Cache-Control': 'no-cache', 'User-Agent': 'Mozilla/5.0 (compatible; RxDeliver/1.0)' },
         });
         if (!res.ok) { lastError = `${host} -> ${res.status}`; continue; }
         const data = await res.json();
