@@ -460,19 +460,55 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       // clears ALL of them except the promote target, then promotes the
       // optimizer's winner. Also absorbs any in-flight flag writes (e.g. the
       // Failed flow's) that land after this flow's own commit.
-      const flagWinner = (finalDeliveries || []).find((d) => d?.id && d?.isNextDelivery === true && !String(d.id).startsWith('temp_'));
-      const _winnerRawId = (finalDeliveries || []).find((d) => d?.isNextDelivery === true)?.id || null;
-      const promoteId = _winnerRawId === tempId
-        ? (realReturn?.id || tempId)
-        : (flagWinner?.id || realReturn?.id || null);
-      console.log(`[CREATE RETURN] flag reconciliation: promoting ${promoteId} via clearAndSetNextDelivery`);
-      base44.functions.invoke('clearAndSetNextDelivery', {
-        driverId,
-        deliveryDate: routeDate,
-        promoteId,
-      }).catch((e) => {
-        console.warn('⚠️ [CREATE RETURN] clearAndSetNextDelivery reconciliation failed:', e?.message || e);
+      // OWNER BUG (Dec 10 2026): "I created a return and it optimized the route
+      // perfectly and set the return as the next delivery since it is the
+      // closest stop, but it did not adjust the next delivery flag — the stop
+      // that was next is still marked next but is actually the second stop."
+      // CAUSE: the winner was chosen by scanning finalDeliveries in ARRAY order
+      // for any surviving truthy flag. A stale server row still flagged true
+      // (the sweep's own commit had not landed when the coordinator read) is
+      // usually earlier in that array than the freshly created return, so the
+      // OLD stop was promoted even though the optimizer had just sequenced the
+      // return in front of it. Order of the ROUTE decides, not order of the
+      // array: per the owner's rule, the FIRST INCOMPLETE stop in the finished
+      // order owns the flag. The authoritative clearAndSetNextDelivery call
+      // below still does the actual server write.
+      const _orderedForFlag = [...(finalDeliveries || [])]
+        .filter((d) => d && d.id)
+        .sort((a, b) => (Number(a?.stop_order) || 99999) - (Number(b?.stop_order) || 99999));
+      const _electedRow = _orderedForFlag.find((d) => !TERMINAL_STATUSES.has(String(d.status || '').toLowerCase())) || null;
+      const _electedRawId = _electedRow?.id || null;
+      const promoteId = _electedRawId === tempId
+        ? (realReturn?.id || null)
+        : _electedRawId;
+      // Reflect the election on the rows STEP 4b is about to apply, so the card
+      // shows the stop the optimizer actually put first instead of the old flag.
+      finalDeliveries = _orderedForFlag.map((d) => {
+        const shouldBeNext = !!_electedRow && d.id === _electedRow.id;
+        return d.isNextDelivery === shouldBeNext ? d : { ...d, isNextDelivery: shouldBeNext };
       });
+      if (_electedRow) {
+        console.log(`[CREATE RETURN] flag election by route order: promoting ${promoteId} (${_electedRow.stop_id || _electedRow.id}, order ${_electedRow.stop_order ?? '?'})`);
+        try {
+          const { offlineDB } = await import('@/components/utils/offlineDatabase');
+          await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, finalDeliveries
+            .filter((d) => d?.id && !String(d.id).startsWith('temp_'))
+            .map((d) => ({ ...d, isNextDelivery: d.id === _electedRow.id })));
+        } catch (_flagIdbErr) {
+          console.warn('[CREATE RETURN] local flag write skipped:', _flagIdbErr?.message || _flagIdbErr);
+        }
+        if (promoteId) {
+          base44.functions.invoke('clearAndSetNextDelivery', {
+            driverId,
+            deliveryDate: routeDate,
+            promoteId,
+          }).catch((e) => {
+            console.warn('⚠️ [CREATE RETURN] clearAndSetNextDelivery reconciliation failed:', e?.message || e);
+          });
+        }
+      } else {
+        console.warn('[CREATE RETURN] no incomplete stop to elect — leaving flags cleared');
+      }
 
       // Server writes for the re-sequenced stops (return excluded — created above
       // with its final stop_order/polyline already attached)
