@@ -91,6 +91,17 @@ Deno.serve(async (req) => {
         continue;
       }
 
+      const TERMINAL = ['completed', 'failed', 'cancelled'];
+      const isTerminal = (r: any) => TERMINAL.includes(String(r?.status || '').toLowerCase());
+      // Number(null) is 0 and Number('') is 0, which would sort an UNNUMBERED stop
+      // to the FRONT of the route. Missing means unknown, never zero.
+      const rawOrder = (r: any): number | null => {
+        const v = r?.stop_order;
+        if (v === null || v === undefined || v === '') return null;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
+      };
+
       const byDriver = new Map<string, any[]>();
       for (const r of rows) {
         if (!r?.id) continue;
@@ -99,54 +110,70 @@ Deno.serve(async (req) => {
         byDriver.get(key)!.push(r);
       }
 
+      // A date that still has any unfinished stop is a LIVE route. Renumbering it
+      // would reorder a driver's day mid-shift, so on a live date the only thing
+      // this may do is give an UNNUMBERED stop a number at the end.
+      const liveDate = (rows || []).some((r: any) => r?.id && !isTerminal(r));
+
       const updates: any[] = [];
       const groups: any[] = [];
 
       for (const [driverId, list] of byDriver) {
-        // Rule 4: leave -1 pinned rows alone.
-        const numbered = list.filter((r) => Number(r.stop_order) !== -1);
+        const driverName = (list.find((r: any) => r?.driver_name) || {}).driver_name || undefined;
+        // Leave -1 pinned rows alone (cycling master trail markers).
+        const numbered = list.filter((r) => rawOrder(r) !== -1);
         const pinnedSkipped = list.length - numbered.length;
 
-        // Rule 1: actual time first, then current order, then creation, then id.
+        if (liveDate) {
+          const unnumbered = numbered.filter((r) => rawOrder(r) === null)
+            .sort((a, b) => String(a.created_date || '').localeCompare(String(b.created_date || '')) || String(a.id).localeCompare(String(b.id)));
+          let highest = 0;
+          for (const r of numbered) {
+            const o = rawOrder(r);
+            if (o !== null && o > highest) highest = o;
+          }
+          let filled = 0;
+          for (const r of unnumbered) {
+            highest += 1;
+            updates.push({ id: r.id, stop_order: highest });
+            filled += 1;
+          }
+          if (filled > 0) {
+            groups.push({ driver_id: driverId, driver_name: driverName, rows: list.length, mode: 'live_fill_missing', filled, pinned_skipped: pinnedSkipped });
+          }
+          continue;
+        }
+
+        // Finished day: enforce 1..N by the order the work actually happened.
         const order = numbered.slice().sort((a, b) => {
           const at = String(a.actual_delivery_time || '');
           const bt = String(b.actual_delivery_time || '');
-          const aTimed = at.length >= 10;
-          const bTimed = bt.length >= 10;
-          if (aTimed && bTimed && at !== bt) return at < bt ? -1 : 1;
-          if (aTimed && !bTimed) return -1;
-          if (!aTimed && bTimed) return 1;
-          const ao = Number.isFinite(Number(a.stop_order)) ? Number(a.stop_order) : 9999;
-          const bo = Number.isFinite(Number(b.stop_order)) ? Number(b.stop_order) : 9999;
-          if (ao !== bo) return ao - bo;
-          const ac = String(a.created_date || '');
-          const bc = String(b.created_date || '');
+          const at2 = at.length >= 10 ? at : '';
+          const bt2 = bt.length >= 10 ? bt : '';
+          if (at2 && bt2 && at2 !== bt2) return at2 < bt2 ? -1 : 1;
+          if (at2 && !bt2) return -1;
+          if (!at2 && bt2) return 1;
+          const ao = rawOrder(a); const bo = rawOrder(b);
+          if (ao !== null && bo !== null && ao !== bo) return ao - bo;
+          if (ao !== null && bo === null) return -1;
+          if (ao === null && bo !== null) return 1;
+          const ac = String(a.created_date || ''); const bc = String(b.created_date || '');
           if (ac !== bc) return ac < bc ? -1 : 1;
           return String(a.id) < String(b.id) ? -1 : 1;
         });
 
-        const before = numbered.map((r) => Number(r.stop_order));
-        const duplicates = before.length - new Set(before).size;
+        const before = numbered.map((r) => rawOrder(r)).filter((n) => n !== null) as number[];
+        const dupCount = before.length - new Set(before).size;
         let changed = 0;
-
-        // Rule 2 + 3: number 1..N, collect only the rows that actually move.
         order.forEach((r, idx) => {
           const target = idx + 1;
-          if (Number(r.stop_order) !== target) {
+          if (rawOrder(r) !== target) {
             changed++;
             updates.push({ id: r.id, stop_order: target });
           }
         });
-
-        if (changed > 0 || duplicates > 0) {
-          groups.push({
-            driver_id: driverId,
-            driver_name: list.find((r) => r.driver_name)?.driver_name || undefined,
-            rows: list.length,
-            duplicates,
-            changed,
-            pinned_skipped: pinnedSkipped,
-          });
+        if (changed > 0 || dupCount > 0) {
+          groups.push({ driver_id: driverId, driver_name: driverName, rows: list.length, mode: 'renumber', duplicates: dupCount, changed, pinned_skipped: pinnedSkipped });
         }
       }
 
@@ -160,6 +187,7 @@ Deno.serve(async (req) => {
       report.push({
         date,
         rows: rows.length,
+        live_date: liveDate,
         would_change: updates.length,
         applied: dryRun ? 0 : updates.length,
         groups,
