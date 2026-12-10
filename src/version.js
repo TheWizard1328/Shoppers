@@ -75,7 +75,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // resets it to 0.
 // APK build 412 reset this to 0 (owner rule Oct 21 2026); this is the first web
 // push since that reset, so it counts up from zero to 1.
-export const WEB_VERSION = 59;
+export const WEB_VERSION = 0;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
@@ -83,7 +83,7 @@ export const WEB_VERSION = 59;
 // published bundle is the APK version that existed when it went live. The live
 // site therefore keeps reading v2.[BAKED_APK_DIGIT].[its WEB digit] even after a
 // new APK run bumps the live success count, until the next web publish.
-export const BAKED_APK_DIGIT = 51;
+export const BAKED_APK_DIGIT = 52;
 
 
 /** Successful build-apk.yml run count → APK release count under this scheme. */
