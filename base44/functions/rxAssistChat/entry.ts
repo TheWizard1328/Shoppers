@@ -107,16 +107,24 @@ async function agentFetch(path: string, init: any, apiKey: string): Promise<any>
   // Key travels as header first; on auth failure retry once as query param
   // (the agent API accepts either).
   const urlWithKey = `${RXASSIST_BASE}${path}${path.includes('?') ? '&' : '?'}api_key=${encodeURIComponent(apiKey)}`;
+  // A browser-like User-Agent is REQUIRED. The agent host sits behind Cloudflare,
+  // which answers a bare Deno fetch UA with `error code: 1010` before the API ever
+  // sees the key — verified Dec 10 2026. Same request with a UA succeeds.
+  const baseHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'Accept': 'application/json',
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  };
   let res = await fetch(`${RXASSIST_BASE}${path}`, {
     ...init,
-    headers: { 'Content-Type': 'application/json', 'api_key': apiKey, ...(init?.headers || {}) },
+    headers: { ...baseHeaders, 'api_key': apiKey, ...(init?.headers || {}) },
     signal: AbortSignal.timeout(AGENT_TIMEOUT_MS),
   }).catch((err: any) => { throw new Error(`agent_fetch_failed: ${err?.message || err}`); });
 
   if (res.status === 401 || res.status === 403) {
     res = await fetch(urlWithKey, {
       ...init,
-      headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+      headers: { ...baseHeaders, ...(init?.headers || {}) },
       signal: AbortSignal.timeout(AGENT_TIMEOUT_MS),
     }).catch((err: any) => { throw new Error(`agent_fetch_failed: ${err?.message || err}`); });
   }
