@@ -215,7 +215,12 @@ function DeliveryMarkers({
         const locKey = `${cycLat.toFixed(4)},${cycLng.toFixed(4)}`;
         const pairsAtLoc = cyclingPairsAtLocation.get(locKey) || 1;
         const allPairsHere = cyclingPairsByLocation.get(locKey) || [];
-        const cycIcon = isStart ? createCyclingStartIcon(isMobile, pairsAtLoc, currentZoom) : createCyclingEndIcon(isMobile, pairsAtLoc, currentZoom);
+        // The pin head carries this marker's own stop number (owner request Dec 10
+        // 2026), gated to the same zoom band the regular markers use.
+        const cycNumber = delivery.number ?? delivery.display_stop_order ?? delivery.stop_order ?? null;
+        const cycIcon = isStart
+          ? createCyclingStartIcon(isMobile, pairsAtLoc, currentZoom, cycNumber)
+          : createCyclingEndIcon(isMobile, pairsAtLoc, currentZoom, cycNumber);
         const fmtTime = (d) => d?.arrival_time
           ? new Date(d.arrival_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
           : d?.actual_delivery_time
@@ -277,7 +282,13 @@ function DeliveryMarkers({
         <Marker
           key={`cycling-split-${delivery.id}`}
           position={[cycLat, cycLng]}
-          icon={createCyclingSplitIcon(isMobile, pairsAtLocSplit, currentZoom)}
+          icon={createCyclingSplitIcon(
+            isMobile,
+            pairsAtLocSplit,
+            currentZoom,
+            allPairsAtSplit[0]?.start?.number ?? delivery.number ?? null,
+            allPairsAtSplit[0]?.end?.number ?? null
+          )}
           zIndexOffset={1000}
           eventHandlers={{
             click: () => onMarkerClick?.(delivery),

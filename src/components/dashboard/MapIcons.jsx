@@ -576,7 +576,7 @@ const cyclingScaleForZoom = (zoomLevel) => (
   bucketZoom(zoomLevel) < ZOOM_LEVELS.HIDE_NUMBERS ? 0.85 : 1
 );
 
-const createCyclingPinIcon = (color, isMobile = false, angleDeg = 0, zoomLevel = null) => {
+const createCyclingPinIcon = (color, isMobile = false, angleDeg = 0, zoomLevel = null, number = null) => {
   const isMob = isMobile || isMobileDevice();
   let circleSize = 24 * 0.80 * 0.80;
   if (isMob) circleSize *= 1.25;
@@ -590,6 +590,18 @@ const createCyclingPinIcon = (color, isMobile = false, angleDeg = 0, zoomLevel =
   const rotateStyle = angleDeg !== 0
     ? `transform: rotate(${angleDeg}deg); transform-origin: ${cx}px ${totalH}px;`
     : '';
+  // OWNER REQUEST (Dec 10 2026): the cycling start/end pin heads carry the stop
+  // number inside the coloured circle, at exactly the same zoom band as the
+  // regular markers show theirs (bucketZoom >= HIDE_NUMBERS). Below that the
+  // numbers are gone everywhere, so the pins stay plain circles.
+  const numText = number != null && Number(number) > 0 ? String(Math.round(Number(number))) : '';
+  const showNumber = !!numText && bucketZoom(zoomLevel ?? 0) >= ZOOM_LEVELS.HIDE_NUMBERS;
+  const numFontSize = circleSize * (numText.length > 1 ? 0.46 : 0.56);
+  // The whole pin is tilted for start/end; counter-rotate the digits so they
+  // stay upright instead of leaning with the pin.
+  const numRotateStyle = angleDeg !== 0
+    ? `transform: rotate(${-angleDeg}deg); transform-origin: ${cx}px ${cy}px;`
+    : '';
 
   return L.divIcon({
     html: `
@@ -601,6 +613,10 @@ const createCyclingPinIcon = (color, isMobile = false, angleDeg = 0, zoomLevel =
           <circle cx="${cx}" cy="${cy}" r="${cy - borderWidth}"
                   fill="${color}" stroke="#FFFFFF" stroke-width="${borderWidth}"
                   style="filter:drop-shadow(0 2px 4px rgba(0,0,0,0.35));" />
+          ${showNumber ? `<text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="central"
+                  font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif"
+                  font-size="${numFontSize}" font-weight="700" fill="#FFFFFF"
+                  style="${numRotateStyle} filter:drop-shadow(0 1px 1px rgba(0,0,0,0.55));">${numText}</text>` : ''}
         </svg>
       </div>
     `,
@@ -611,7 +627,7 @@ const createCyclingPinIcon = (color, isMobile = false, angleDeg = 0, zoomLevel =
 };
 
 // Split half-green (left) / half-red (right) icon for when start and end share the same coords
-const createCyclingSplitIconInternal = (isMobile = false, zoomLevel = null) => {
+const createCyclingSplitIconInternal = (isMobile = false, zoomLevel = null, startNumber = null, endNumber = null) => {
   const isMob = isMobile || isMobileDevice();
   let circleSize = 24 * 0.80 * 0.80;
   if (isMob) circleSize *= 1.25;
@@ -622,6 +638,14 @@ const createCyclingSplitIconInternal = (isMobile = false, zoomLevel = null) => {
   const cy = circleSize / 2;
   const r = cy - 1;
   const borderWidth = 1;
+  // Same zoom band as every other marker's number. The head is split in two, so
+  // each number sits in its own half: green/left = start, red/right = end.
+  const _num = (v) => (v != null && Number(v) > 0 ? String(Math.round(Number(v))) : '');
+  const _showNums = bucketZoom(zoomLevel ?? 0) >= ZOOM_LEVELS.HIDE_NUMBERS;
+  const startText = _num(startNumber);
+  const endText = _num(endNumber);
+  const splitFont = r * (Math.max(startText.length, endText.length) > 1 ? 0.60 : 0.74);
+  const halfOffset = r * 0.42;
 
   return L.divIcon({
     html: `
@@ -634,6 +658,14 @@ const createCyclingSplitIconInternal = (isMobile = false, zoomLevel = null) => {
           <path d="M ${cx} ${cy - r} A ${r} ${r} 0 0 1 ${cx} ${cy + r} L ${cx} ${cy} Z" fill="#dc2626" />
           <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#FFFFFF" stroke-width="${borderWidth}"
                   style="filter:drop-shadow(0 2px 4px rgba(0,0,0,0.35));" />
+          ${_showNums && startText ? `<text x="${cx - halfOffset}" y="${cy}" text-anchor="middle" dominant-baseline="central"
+                  font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif"
+                  font-size="${splitFont}" font-weight="700" fill="#FFFFFF"
+                  style="filter:drop-shadow(0 1px 1px rgba(0,0,0,0.55));">${startText}</text>` : ''}
+          ${_showNums && endText ? `<text x="${cx + halfOffset}" y="${cy}" text-anchor="middle" dominant-baseline="central"
+                  font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif"
+                  font-size="${splitFont}" font-weight="700" fill="#FFFFFF"
+                  style="filter:drop-shadow(0 1px 1px rgba(0,0,0,0.55));">${endText}</text>` : ''}
         </svg>
       </div>
     `,
@@ -644,9 +676,9 @@ const createCyclingSplitIconInternal = (isMobile = false, zoomLevel = null) => {
 };
 
 // Green start: tilted 30° counter-clockwise; Red end: tilted 30° clockwise
-export const createCyclingStartIcon = (isMobile = false, _pairsAtLoc = 1, zoomLevel = null) => createCyclingPinIcon('#16a34a', isMobile, -30, zoomLevel);
-export const createCyclingEndIcon = (isMobile = false, _pairsAtLoc = 1, zoomLevel = null) => createCyclingPinIcon('#dc2626', isMobile, 30, zoomLevel);
-export const createCyclingSplitIcon = (isMobile = false, _pairsAtLoc = 1, zoomLevel = null) => createCyclingSplitIconInternal(isMobile, zoomLevel);
+export const createCyclingStartIcon = (isMobile = false, _pairsAtLoc = 1, zoomLevel = null, number = null) => createCyclingPinIcon('#16a34a', isMobile, -30, zoomLevel, number);
+export const createCyclingEndIcon = (isMobile = false, _pairsAtLoc = 1, zoomLevel = null, number = null) => createCyclingPinIcon('#dc2626', isMobile, 30, zoomLevel, number);
+export const createCyclingSplitIcon = (isMobile = false, _pairsAtLoc = 1, zoomLevel = null, startNumber = null, endNumber = null) => createCyclingSplitIconInternal(isMobile, zoomLevel, startNumber, endNumber);
 
 export const createHomeIcon = (color = '#10B981') => {
   const size = 24 * 0.75;
