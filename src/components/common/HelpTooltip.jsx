@@ -61,7 +61,7 @@ export default function HelpTooltip({
 export const HELP_CONTENT = {
   specialSymbols: {
     title: "Special Symbols",
-    content: "These badges indicate special handling requirements: 💵 COD payment needed, ❄️ Fridge item (keep cold), 📦 Oversized package, ✍️ Signature required, 🆕 First delivery to this patient, 📬 Mailbox OK, 📞 Call on arrival, 🔕 Don't ring bell, 🚪 Use back door."
+    content: "These badges indicate special handling requirements: 💵 COD payment needed, ❄️ Fridge item (keep cold), 📦 Oversized package, ✍️ Signature required, 🆕 First delivery to this patient, 📬 Mailbox OK, 📞 Call on arrival, 🔕 Don't ring bell, 🚪 Use back door, 📝 a note on this stop (delivery or patient notes)."
   },
   pendingPickups: {
     title: "Pending Pickups",

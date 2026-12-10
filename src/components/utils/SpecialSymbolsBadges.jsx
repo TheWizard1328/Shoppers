@@ -139,10 +139,20 @@ export default function SpecialSymbolsBadges({
   // symbol in the badge, alongside the ring-bell / mailbox preferences.
   const hasBackDoor = !isPickup && !isInterStore && (delivery.back_door || patient?.back_door);
   const hasDriverNotes = !!delivery.delivery_notes;
+  // OWNER REQUEST (Dec 10 2026): "for the special symbols badges everywhere in
+  // the app, currently the driver notes is the one that has a special symbols
+  // badge linked to it, let's also make it so that if there is a patient note
+  // the same badge gets shown." The sticky note therefore stands for a note on
+  // THIS stop (delivery notes) or a standing note on the patient (patient.notes),
+  // and one note symbol is drawn when either exists rather than two identical
+  // icons. Patient notes belong to the patient record, so they are patient-stop
+  // only, exactly like the other patient preferences in this badge.
+  const hasPatientNotes = !isPickup && !isInterStore && !!String(patient?.notes || '').trim();
+  const hasAnyNotes = hasDriverNotes || hasPatientNotes;
 
   // Check if anything should be shown (fridge-only doesn't count for card size since F is hidden there)
   const hasNonFridgeContent = hasCOD || isFirstDelivery || hasOversized || hasSignature ||
-    hasCallOnArrival || hasRingBell || hasDontRingBell || hasMailboxOk || hasBackDoor || hasDriverNotes;
+    hasCallOnArrival || hasRingBell || hasDontRingBell || hasMailboxOk || hasBackDoor || hasAnyNotes;
   const hasAnyContent = hasNonFridgeContent || (hasFridgeItem && size !== 'card');
 
   if (!hasAnyContent) return null;
@@ -170,7 +180,7 @@ export default function SpecialSymbolsBadges({
         {hasDontRingBell && <BellOff className={config.icon} style={{ color: '#dc2626' }} />}
         {hasMailboxOk && <Mailbox className={config.icon} style={{ color: '#2563eb' }} />}
         {hasBackDoor && <DoorClosed className={config.icon} style={{ color: '#b45309' }} />}
-        {hasDriverNotes && <StickyNote className={config.icon} style={{ color: '#7c3aed' }} />}
+        {hasAnyNotes && <StickyNote className={config.icon} style={{ color: '#7c3aed' }} />}
       </Badge>
       {showHelp &&
       <HelpTooltip
@@ -204,9 +214,11 @@ export function hasSpecialSymbols(delivery, patient, isPickup = false, isInterSt
   const hasMailboxOk = !isPickup && !isInterStore && (delivery.mailbox_ok || patient?.mailbox_ok);
   const hasBackDoor = !isPickup && !isInterStore && (delivery.back_door || patient?.back_door);
   const hasDriverNotes = !!delivery.delivery_notes;
+  // Same rule as the badge itself (Dec 10 2026): a patient note lights the note symbol too.
+  const hasPatientNotes = !isPickup && !isInterStore && !!String(patient?.notes || '').trim();
 
   return hasCOD || isFirstDelivery || hasOversized || hasSignature || hasFridgeItem ||
-  hasCallOnArrival || hasRingBell || hasDontRingBell || hasMailboxOk || hasBackDoor || hasDriverNotes;
+  hasCallOnArrival || hasRingBell || hasDontRingBell || hasMailboxOk || hasBackDoor || hasDriverNotes || hasPatientNotes;
 }
 
 /**
