@@ -1032,13 +1032,20 @@ const bulkSave = async (storeName, records) => {
   _beginWrite(storeName);
   try {
     let successCount = 0;
+    let failedCount = 0;
+    let firstError = '';
 
     const chunkSize = storeName === STORES.DELIVERIES ? DELIVERY_SAVE_CHUNK_SIZE : BULK_SAVE_CHUNK_SIZE;
-    for (let i = 0; i < deduplicatedRecords.length; i += chunkSize) {
-      const chunk = deduplicatedRecords.slice(i, i + chunkSize);
-      // Yield to the event loop between chunks so queued reads get the lock
-      // between write transactions instead of timing out behind one long write.
-      if (i > 0) await new Promise((r) => setTimeout(r, 0));
+
+    // OWNER REPORT (Dec 9 2026): "It is like the IDB only has a partial data set
+    // and never updates with the Refresh spinner or offline DB sync button or the
+    // background syncs." Every caller of bulkSave ignores its return value, so one
+    // failed chunk used to abandon every remaining chunk of the batch AND leave the
+    // caller believing the write landed — the store stayed permanently short for
+    // that date and no sync could repair it. A chunk is now retried in small
+    // sub-batches and the loop always continues, so a slow disk, a quota hiccup or
+    // one bad row costs only that row instead of the rest of the date.
+    const writeChunk = async (chunk) => {
       const chunkToWrite = (isPHI && isCryptoActive())
         ? await Promise.all(chunk.map(r => encryptRecord(r)))
         : chunk;
@@ -1073,13 +1080,41 @@ const bulkSave = async (storeName, records) => {
         throw error;
       }
 
-      // Yield one tick between chunks (only when more remain) so queued reads
-      // and pending renders get a turn instead of waiting for the whole burst.
-      if (i + BULK_SAVE_CHUNK_SIZE < deduplicatedRecords.length) {
-        await new Promise(resolve => setTimeout(resolve, 0));
+    };
+
+    for (let i = 0; i < deduplicatedRecords.length; i += chunkSize) {
+      const chunk = deduplicatedRecords.slice(i, i + chunkSize);
+      // Yield to the event loop between chunks so queued reads get the lock
+      // between write transactions instead of timing out behind one long write.
+      if (i > 0) await new Promise((r) => setTimeout(r, 0));
+      try {
+        await writeChunk(chunk);
+      } catch (error) {
+        const reason = error?.message || String(error);
+        firstError = firstError || reason;
+        let recovered = 0;
+        const retrySize = Math.min(25, chunk.length);
+        for (let j = 0; j < chunk.length; j += retrySize) {
+          const sub = chunk.slice(j, j + retrySize);
+          try {
+            await writeChunk(sub);
+            recovered += sub.length;
+          } catch (subError) {
+            failedCount += sub.length;
+            firstError = firstError || (subError?.message || String(subError));
+          }
+          await new Promise((r) => setTimeout(r, 0));
+        }
+        // warn, not log: production builds strip console.log, and a failed
+        // offline write is exactly what has to reach RemoteLogEntry.
+        console.warn(`[OfflineDB] bulkSave(${storeName}) chunk ${Math.floor(i / chunkSize) + 1} failed (${reason}) — retried in sub-batches: ${recovered}/${chunk.length} recovered, ${failedCount} failed so far`);
       }
     }
 
+    if (failedCount > 0) {
+      console.warn(`[OfflineDB] bulkSave(${storeName}) INCOMPLETE — ${failedCount} of ${deduplicatedRecords.length} record(s) did not reach the store (${firstError})`);
+      return { success: false, count: successCount, failed: failedCount, error: firstError };
+    }
     return { success: true, count: successCount };
   } catch (error) {
     return { success: false, error: error.message };

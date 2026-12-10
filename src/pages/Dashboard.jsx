@@ -3415,6 +3415,24 @@ function Dashboard() {
           await offlineDB.updateCacheSnapshot('Delivery', freshDeliveries || [], { scopeKey: `date:${selectedDateStr}`, syncType: 'startup_full' });
         }
         if (updateDeliveriesLocally) {updateDeliveriesLocally(mergeDeliveriesForDate({ deliveries, selectedDateStr, freshDeliveries }), true);}
+        // OWNER REPORT (Dec 9 2026): "every time I load Robert Dec 8 there is only 2
+        // stops loaded ... then Dec 9 and only 11 stops load ... It is like the IDB
+        // only has a partial data set and never updates with the Refresh spinner or
+        // offline DB sync button or the background syncs." The local store can sit
+        // permanently short for a date while the full route exists in memory, so every
+        // load paints the short set first and only the memory copy is ever complete.
+        // Compare the store against what is actually loaded and rewrite it when short,
+        // so the short paint cannot survive the next load.
+        try {
+          const _memSlice = (typeof window !== 'undefined' && Array.isArray(window.__appDeliveries) ? window.__appDeliveries : [])
+            .filter((d) => d && d.delivery_date === selectedDateStr);
+          if (_memSlice.length > localRows.length) {
+            const heal = await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, _memSlice);
+            console.warn(`[OfflineDB] date ${selectedDateStr} was short in the store — ${localRows.length} stored vs ${_memSlice.length} loaded; rewrite ${heal?.success ? 'OK ' + (heal.count || 0) : 'FAILED ' + (heal?.error || 'unknown')}`);
+          }
+        } catch (healError) {
+          console.warn('[OfflineDB] short-date rewrite failed:', healError?.message || healError);
+        }
         window.dispatchEvent(new CustomEvent('deliveriesUpdated', { detail: { deliveryDate: selectedDateStr, triggeredBy: 'backgroundSyncComplete' } }));
         const isTodaySelected = selectedDateStr === getEdmDate(),m = await offlineDB.getSyncMetadata('Delivery'),t = new Date(m?.last_sync_time || m?.last_sync_date || m?.last_synced_timestamp || 0).getTime();
         const active = (freshDeliveries || []).some((d) => d && !['completed', 'failed', 'cancelled'].includes(d.status));
