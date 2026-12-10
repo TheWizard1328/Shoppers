@@ -98,7 +98,7 @@ const RULES: Record<string, {
     label: 'Route stalled',
     defaultCooldown: 2700,
     audience: ['admin', 'dispatcher'],
-    evaluate: ({ drivers, stopsByDriver, hour }) => {
+    evaluate: ({ drivers, stopsByDriver, hour, thresholds }) => {
       const hits: Hit[] = [];
       if (hour < 8 || hour > 19) return hits;
       for (const d of drivers) {
@@ -112,8 +112,8 @@ const RULES: Record<string, {
         const live = minutesSince(d.location_updated_at);
         // Only call it stalled when the device is actually reporting position,
         // otherwise a closed app looks identical to a stalled route.
-        if (idle === null || idle < 40) continue;
-        if (live === null || live > 10) continue;
+        if (idle === null || idle < thresholds.stalled_minutes) continue;
+        if (live === null || live > thresholds.gps_fresh_minutes) continue;
         hits.push({
           fingerprint: `proactive_route_stalled:${d.user_id}:${next.id}`,
           severity: 'high',
@@ -162,9 +162,9 @@ const RULES: Record<string, {
     label: 'On duty, route not started',
     defaultCooldown: 3600,
     audience: ['admin', 'dispatcher'],
-    evaluate: ({ drivers, stopsByDriver, hour }) => {
+    evaluate: ({ drivers, stopsByDriver, hour, thresholds }) => {
       const hits: Hit[] = [];
-      if (hour < 9 || hour > 18) return hits;
+      if (hour < thresholds.not_started_hour || hour > 18) return hits;
       for (const d of drivers) {
         if (d.driver_status !== 'on_duty') continue;
         const stops = stopsByDriver[d.user_id] || [];
@@ -202,11 +202,26 @@ Deno.serve(async (req) => {
     const db: any = (base44 as any).asServiceRole || base44;
     const { date, hour, clock } = edmontonParts();
 
+    // Calibration only. Thresholds can be lowered from the request body so a
+    // rule can be proved to fire on live data without waiting for a real stall.
+    // Nothing here can send anything; the scan is shadow-only regardless.
+    let body: any = {};
+    try { body = await req.json(); } catch (_) { body = {}; }
+    const t = body?.thresholds || {};
+    const thresholds = {
+      stalled_minutes: Number.isFinite(Number(t.stalled_minutes)) ? Math.max(0, Number(t.stalled_minutes)) : 40,
+      gps_fresh_minutes: Number.isFinite(Number(t.gps_fresh_minutes)) ? Math.max(1, Number(t.gps_fresh_minutes)) : 10,
+      not_started_hour: Number.isFinite(Number(t.not_started_hour)) ? Number(t.not_started_hour) : 9,
+    };
+
     // ── Data ──
     const appUsers = await listRows(db.entities.AppUser, {}, '-updated_date', 400);
+    // Anyone who drives, not just people whose PRIMARY role is driver. The owner
+    // is admin + driver and runs the biggest route of the day; the primary-role
+    // test silently dropped him and every dispatcher who also drives.
     const drivers = appUsers.filter((u: any) => {
-      const r = roleOf(u);
-      return r === 'driver' && u?.user_id && u?.status !== 'inactive';
+      const roles = Array.isArray(u?.app_roles) ? u.app_roles : [];
+      return roles.includes('driver') && u?.user_id && u?.status !== 'inactive';
     });
     const deliveries = await listRows(db.entities.Delivery, { delivery_date: date }, 'stop_order', 800);
 
@@ -225,7 +240,7 @@ Deno.serve(async (req) => {
     const ruleByKey: Record<string, any> = {};
     for (const r of ruleRows) if (r?.event_name) ruleByKey[r.event_name] = r;
 
-    const ctx = { drivers, stopsByDriver, hour, clock, date };
+    const ctx = { drivers, stopsByDriver, hour, clock, date, thresholds };
     const evaluatedAt = new Date().toISOString();
     const written: any[] = [];
     const skippedCooldown: any[] = [];
