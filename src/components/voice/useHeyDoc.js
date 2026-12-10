@@ -10,6 +10,7 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { parseHeyDocCommand, resolveCallTarget } from './heyDocParser';
 import { askRxAssist, isRxAssistLikelyUnavailable } from '@/components/utils/rxAssistClient';
+import { getMapsUrl } from '@/components/utils/mapHelpers';
 
 // ── Native APK speech shim ──────────────────────────────────────────────
 // The Android WebView does NOT implement the Web Speech API. When we're
@@ -329,6 +330,27 @@ export function useHeyDoc({ currentUser, filteredDeliveries, patients, stores, a
       const isYes = /\b(?:yes|yeah|yep|yup|confirm|confirmed|correct|sure|do it|go ahead)\b/.test(normCmd);
       const isNo = /\b(?:no|nope|nah|cancel|cancelled|never mind|forget it|dont|don't)\b/.test(normCmd);
       if (isYes) {
+        if (pending.kind === 'duty') {
+          const bridge = typeof window !== 'undefined' ? window.__rxDriverStatusChange : null;
+          if (!bridge) {
+            showChip('error', 'Not available', 'Duty status cannot be changed on this device.',
+              'I cannot change duty status on this device. Use the status button on the dashboard.');
+            return;
+          }
+          showChip('info', 'Working on it', `${pending.label}…`, 'One moment.');
+          Promise.resolve(bridge(pending.status)).then((result) => {
+            if (result?.ok) {
+              showChip('on', 'Done', `You are now ${String(pending.status).replace('_', ' ')}.`,
+                `Done. You are now ${String(pending.status).replace('_', ' ')}.`);
+            } else {
+              showChip('error', 'Refused', result?.message || 'The app refused that change.',
+                'That change did not go through. The app refused it, so check the message on the status button.');
+            }
+          }).catch(() => {
+            showChip('error', 'Refused', 'The app refused that change.', 'That change did not go through.');
+          });
+          return;
+        }
         window.dispatchEvent(new CustomEvent('heydoc:stopAction', { detail: { deliveryId: pending.deliveryId, action: pending.action } }));
         showChip('info', 'Working on it', pending.progressBody, pending.progressSpeech);
         return;
@@ -362,20 +384,78 @@ export function useHeyDoc({ currentUser, filteredDeliveries, patients, stores, a
         'Call the store — dials the pickup store',
         'Call [name] — dials a person or store',
         'Optimize my route — best stop order',
-        'Complete / fail / return stop — with a yes confirm',
+        'Start / complete / fail / return stop — with a yes confirm',
+        'Retry, restart or delete this stop — with a yes confirm',
+        'Navigate — opens maps for this stop',
+        'Update my GPS — moves this stop to where you are',
+        'Go on duty / go off duty / take a break — with a yes confirm',
       ].join('\n');
       showChip('info', 'Available commands', body,
-        'You can ask for the name, address, phone number, or notes of your current stop. Say call the store, or call, then a name, to dial anyone. Say optimize my route to re-order your stops for the shortest drive. Say complete, fail, or return stop to work a stop — I will always ask for a yes first.');
+        'You can ask for the name, address, phone number, or notes of your current stop. Say call the store, or call, then a name, to dial anyone. Say optimize my route to re-order your stops. Say start, complete, fail, return, retry, restart or delete to work a stop, say navigate to open maps, say update my GPS to move the stop to where you are, or say go on duty, go off duty or take a break. Anything I change, I will always ask for a yes first.');
       return;
     }
 
-    if (command.type === 'complete_stop' || command.type === 'fail_stop' || command.type === 'return_stop') {
+    // ── Duty status (v2.52.012) ──────────────────────────────────────
+    // Routed through the real toggle bridge, so the 60-second accidental-flip
+    // ignore, the 15-minute break question and the mid-route off-duty block
+    // all still decide. A refusal is spoken as a refusal, never as done.
+    if (command.type === 'duty_on' || command.type === 'duty_off' || command.type === 'duty_break') {
+      const target = command.type === 'duty_on' ? 'on_duty' : command.type === 'duty_off' ? 'off_duty' : 'on_break';
+      const label = command.type === 'duty_on' ? 'Go on duty' : command.type === 'duty_off' ? 'Go off duty' : 'Start break';
+      pendingActionRef.current = { kind: 'duty', status: target, label };
+      pendingTimerRef.current = setTimeout(() => { pendingActionRef.current = null; }, 15000);
+      setAwaiting(true);
+      showChip('info', `${label}?`, 'Say yes to confirm, or no to cancel.',
+        `Do you want to ${command.type === 'duty_on' ? 'go on duty' : command.type === 'duty_off' ? 'go off duty' : 'start a break'}? Say yes to confirm, or no to cancel.`);
+      return;
+    }
+
+    // ── Navigate: hand off to the maps app, no data written ──────────
+    if (command.type === 'navigate') {
       if (!stop) {
         showChip('error', 'No current stop', 'You have no active stop right now.', 'You have no active stop right now.');
         return;
       }
-      const action = command.type === 'complete_stop' ? 'complete' : command.type === 'fail_stop' ? 'fail' : 'return';
-      const label = command.type === 'complete_stop' ? 'Complete' : command.type === 'fail_stop' ? 'Fail' : 'Return';
+      const patient = (patients || []).find((p) => p?.id === stop.patient_id);
+      const store = (stores || []).find((s) => s?.id === stop.store_id);
+      const address = stop.patient_id ? (patient?.address || '') : (store?.address || '');
+      const url = getMapsUrl(address);
+      if (!url) {
+        showChip('error', 'No address', 'That stop has no address to navigate to.', 'That stop has no address on file, so I cannot open directions.');
+        return;
+      }
+      showChip('call', 'Navigating', address, `Opening directions to ${stop.patient_id ? (patient?.full_name || 'the stop') : (store?.name || 'the pickup')}.`);
+      window.open(url, '_blank');
+      return;
+    }
+
+    if (command.type === 'complete_stop' || command.type === 'fail_stop' || command.type === 'return_stop'
+      || command.type === 'start_stop' || command.type === 'retry_stop' || command.type === 'restart_stop'
+      || command.type === 'delete_stop' || command.type === 'update_gps') {
+      if (!stop) {
+        showChip('error', 'No current stop', 'You have no active stop right now.', 'You have no active stop right now.');
+        return;
+      }
+      const action = {
+        complete_stop: 'complete',
+        fail_stop: 'fail',
+        return_stop: 'return',
+        start_stop: 'start',
+        retry_stop: 'retry',
+        restart_stop: 'restart',
+        delete_stop: 'delete',
+        update_gps: 'update_gps',
+      }[command.type];
+      const label = {
+        complete: 'Complete',
+        fail: 'Fail',
+        return: 'Return',
+        start: 'Start',
+        retry: 'Retry',
+        restart: 'Restart',
+        delete: 'Delete',
+        update_gps: 'Update GPS',
+      }[action];
       const patient = (patients || []).find((p) => p?.id === stop.patient_id);
       const store = (stores || []).find((s) => s?.id === stop.store_id);
       const stopName = stop.patient_id
@@ -386,12 +466,21 @@ export function useHeyDoc({ currentUser, filteredDeliveries, patients, stores, a
         deliveryId: stop.id,
         label,
         progressBody: `${label}ing ${stopName}…`,
-        progressSpeech: `${label.toLowerCase() === 'return' ? 'Returning' : label.toLowerCase() === 'fail' ? 'Marking failed' : 'Completing'} ${stopName}.`,
+        progressSpeech: `${
+          action === 'return' ? 'Returning'
+          : action === 'fail' ? 'Marking failed'
+          : action === 'start' ? 'Starting'
+          : action === 'retry' ? 'Retrying'
+          : action === 'restart' ? 'Restarting'
+          : action === 'delete' ? 'Deleting'
+          : action === 'update_gps' ? 'Updating the location for'
+          : 'Completing'
+        } ${stopName}.`,
       };
       pendingTimerRef.current = setTimeout(() => { pendingActionRef.current = null; }, 15000);
       setAwaiting(true);
       showChip('info', `${label} this stop?`, `${stopName} — say yes to confirm, or no to cancel.`,
-        `Do you want to ${label === 'Return' ? 'return' : label.toLowerCase()} the stop for ${stopName}? Say yes to confirm, or no to cancel.`);
+        `Do you want to ${action === 'return' ? 'return' : action === 'update_gps' ? 'move' : action} the stop for ${stopName}? Say yes to confirm, or no to cancel.`);
       return;
     }
 

@@ -44,6 +44,46 @@ export const parseHeyDocCommand = (rawText) => {
     return { type: 'help', text: rawText };
   }
 
+  // ── Duty status (voice phrase set, v2.52.012) ──────────────────────
+  // Checked before the stop actions because "start my break" and "I'm done for
+  // the day" both read like stop words otherwise. Duty is the driver's OWN
+  // status; the hook routes it through the real toggle so its guards decide.
+  if (/\b(?:go|going|back|put me)\s+on\s+duty\b|\bon\s+duty\b|\bstart (?:my )?shift\b|\bclock in\b/.test(text)) {
+    return { type: 'duty_on', text: rawText };
+  }
+  if (/\b(?:go|going|get|end|ending|finish(?:ing)?)\s+off\s+duty\b|\boff\s+duty\b|\bend (?:my )?shift\b|\bdone for the day\b|\bclock out\b/.test(text)) {
+    return { type: 'duty_off', text: rawText };
+  }
+  if (/\b(?:take|taking|start|starting|go|going|need)\s+(?:a\s+|my\s+)?break\b|\bon\s+break\b|\bbreak time\b/.test(text)) {
+    return { type: 'duty_break', text: rawText };
+  }
+
+  // ── Update GPS (stop coordinates from the live position) ────────────
+  if (/\b(?:update|set|fix|refresh|move)\b.*\b(?:gps|location)\b/.test(text)) {
+    return { type: 'update_gps', text: rawText };
+  }
+
+  // ── Navigate (hand off to the maps app) ────────────────────────────
+  if (/\bnavigat(?:e|ion)\b|\bdirections?\b|\btake me there\b|\bopen (?:the )?maps?\b|\bget me there\b/.test(text)) {
+    return { type: 'navigate', text: rawText };
+  }
+
+  // ── Stop lifecycle that is not complete/fail/return ─────────────────
+  // restart and retry are checked before start: neither contains a bare
+  // "start" word, but the order makes the intent obvious to a reader.
+  if (/\brestart\b|\bstart over\b|\bre-?run\b/.test(text)) {
+    return { type: 'restart_stop', text: rawText };
+  }
+  if (/\bretry\b|\btry (?:it|that|again)\b|\battempt again\b/.test(text)) {
+    return { type: 'retry_stop', text: rawText };
+  }
+  if (/\bdelete\b.*\b(?:stop|delivery|drop)\b|\bremove\b.*\b(?:stop|delivery|drop)\b|\bcancel this (?:stop|delivery)\b/.test(text)) {
+    return { type: 'delete_stop', text: rawText };
+  }
+  if (/\bstart\b.*\b(?:stop|delivery|drop|route)\b|\bbegin\b.*\b(?:stop|delivery|route)\b|\bstart driving\b|\blet'?s go\b/.test(text)) {
+    return { type: 'start_stop', text: rawText };
+  }
+
   // ── Stop actions (with voice confirmation) ──────────────
   // "complete this stop", "mark the stop failed", "return this delivery" —
   // the hook then asks "say yes to confirm" before executing anything.

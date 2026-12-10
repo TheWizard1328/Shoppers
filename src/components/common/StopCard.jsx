@@ -1038,6 +1038,15 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
   const handleReturnClickWithBle    = useCallback((e) => { dispatchBleReconnect(); return handleReturnClick(e);    }, [dispatchBleReconnect, handleReturnClick]);
   const restartWithBle              = useCallback((...args) => { dispatchBleReconnect(); return restartCurrentDelivery(...args); }, [dispatchBleReconnect, restartCurrentDelivery]);
 
+  // ── Voice access to Update GPS ──────────────────────────────────────
+  // handleUpdateGPS is declared below the early return, so the voice effect
+  // cannot name it in a dependency array (that is the TDZ crash). A ref kept
+  // fresh on every render reaches it without a hook after the guard.
+  const gpsHandlerRef = useRef(null);
+  useEffect(() => {
+    gpsHandlerRef.current = handleUpdateGPS;
+  });
+
   // ── Hey Doc voice stop actions ─────────────────────────────────────
   // The voice hook (useHeyDoc) asks "say yes to confirm"; only after the
   // driver says yes does it fire 'heydoc:stopAction' with the resolved
@@ -1056,6 +1065,20 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
         } else if (action === 'fail') {
           setPendingFailureStatus(isPickup ? 'cancelled' : 'failed');
           handleFailureConfirmWithBle('');
+        } else if (action === 'start') {
+          handleStartActionWithBle();
+        } else if (action === 'retry') {
+          handleRetryDeliveryWithBle();
+        } else if (action === 'restart') {
+          restartWithBle();
+        } else if (action === 'update_gps') {
+          gpsHandlerRef.current?.(null);
+        } else if (action === 'delete') {
+          // Voice never deletes outright. The card's own dialog is where the
+          // real consequences live: a pickup carries its pending stops with it,
+          // and a COD stop removes its Square catalog item. Show that dialog and
+          // let the driver confirm what they can see.
+          setShowDeleteConfirm(true);
         } else if (action === 'return') {
           await handleReturnClick();
           setTimeout(() => {
@@ -1071,7 +1094,9 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
     };
     window.addEventListener('heydoc:stopAction', handler);
     return () => window.removeEventListener('heydoc:stopAction', handler);
-  }, [delivery?.id, isPickup, handleCompleteActionWithBle, handleFailureConfirmWithBle, handleReturnClick, handleConfirmReturn]);
+  }, [delivery?.id, isPickup, handleCompleteActionWithBle, handleFailureConfirmWithBle, handleReturnClick, handleConfirmReturn,
+    handleStartActionWithBle, handleRetryDeliveryWithBle, restartWithBle]);
+
 
   if (!delivery) return null;
 
@@ -1152,6 +1177,7 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
       setGpsMoveBusy(false);
     }
   };
+
 
   return (
     <div
