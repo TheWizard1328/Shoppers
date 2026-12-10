@@ -11,6 +11,11 @@ const CACHE_VERSION = '8';
 const SUMMARY_VERSION = '8';
 const LIVE_SYNC_WINDOW_DAYS = 7;
 const statsCache = new Map();
+// Months already rebuilt once because their summary was written by an older
+// engine. A month with no deliveries is skipped by the backfill, so it can never
+// be rewritten; without this guard every request for that year would pay for a
+// full-year fetch trying again. One attempt per month per warm instance.
+const engineRebuildAttempted = new Set();
 const CACHE_DISABLED = false;
 const CURRENT_MONTH_CACHE_TTL_MS = 3 * 60 * 60 * 1000;
 // Durable payroll payload summary (PayrollSummary entity, Oct 4 2026).
@@ -1400,12 +1405,29 @@ Deno.serve(async (req) => {
 
       const shouldManualFullRefresh = forceRefreshCurrentYear === true && adminMetricsYear === currentYear;
       const needsInitialSummaryBuild = !summaryRecords.length;
+      // ENGINE VERSION GATE (Dec 10 2026): a summary row written by an older
+      // engine points at chunk rows that predate the current counters, and a plain
+      // read composes those chunks without ever consulting
+      // countSummaryNeedsRefresh, so bumping the version alone would keep serving
+      // the old shape indefinitely (the inter-store split silently read as zero).
+      // Any month on an older version is rebuilt on this request, exactly like a
+      // damaged month, which rewrites its chunk rows.
+      const staleVersionMonths = (summaryRecords || [])
+        .filter((record) => record && summaryNum(record?.month) && record.summary_version !== SUMMARY_VERSION)
+        .map((record) => summaryNum(record.month))
+        .filter((month) => {
+          const attemptKey = `${adminMetricsYear}_${normalizedCityId || 'all'}_${month}`;
+          if (engineRebuildAttempted.has(attemptKey)) return false;
+          engineRebuildAttempted.add(attemptKey);
+          return true;
+        });
       // Months whose payload was emptied (header stub with no chunk slices) are
       // rebuilt from their deliveries, not served as blanks.
-      const damagedMonths = damagedSummaryMonths.size > 0 ? Array.from(damagedSummaryMonths).sort((a, b) => a - b) : null;
+      const rebuildMonths = Array.from(new Set([...damagedSummaryMonths, ...staleVersionMonths])).sort((a, b) => a - b);
+      const damagedMonths = rebuildMonths.length ? rebuildMonths : null;
       const needsDamageRebuild = !!damagedMonths;
       if (needsDamageRebuild) {
-        console.warn(`[AdminMetricsSummary] rebuilding damaged month(s) ${damagedMonths.join(', ')} for ${adminMetricsYear}`);
+        console.warn(`[AdminMetricsSummary] rebuilding month(s) ${damagedMonths.join(', ')} for ${adminMetricsYear} (damaged ${damagedSummaryMonths.size}, older engine ${staleVersionMonths.length})`);
       }
       const needsCurrentMonthRefresh = adminMetricsYear === currentYear && (
         refreshCurrentMonthSummary === true || summaryRecords.length < 12
