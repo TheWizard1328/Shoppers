@@ -130,18 +130,36 @@
     // native app via custom scheme BEFORE any modules load. This runs
     // synchronously in <head>, ahead of <script type="module">, so
     // app-params.js hasn't stripped the token from the URL yet.
+    // ── APK / PREVIEW GUARD (owner report Dec 9 2026, video) ──────────────
+    // The owner's APK boots LIVE and then hops to preview with a one-time ?ott=
+    // ticket. That ticket redirects to /?access_token=<jwt>, and this block then
+    // fired the custom-scheme handoff INSIDE the APK's own WebView. A WebView
+    // cannot load rxdeliver://, so the navigation failed mid-document: the <head>
+    // had parsed (title "RxDeliver") but <body> never did. That is the blank dark
+    // screen with a 3-5 s freeze the owner sees before the loader appears, and it
+    // is why only he sees it — drivers never get an access_token in the URL. The
+    // native blank-page probe then repaired it with a cookie-authenticated reload,
+    // which is the second loader in his video.
+    // The handoff exists only for a mobile BROWSER landing after Base44's OAuth
+    // callback. Never run it inside the APK shell or on any preview/base44 host:
+    // there, app-params.js stores the token and the app boots normally.
     (function() {
       try {
         var url = new URL(window.location.href);
         var token = url.searchParams.get('access_token');
-        if (token && url.pathname === '/') {
-          var ua = navigator.userAgent;
-          if (/android/i.test(ua) && /mobile|tablet/i.test(ua)) {
-            var params = new URLSearchParams({ access_token: token });
-            var rt = url.searchParams.get('refresh_token');
-            if (rt) params.set('refresh_token', rt);
-            window.location.replace('rxdeliver://auth?' + params.toString());
-          }
+        if (!token || url.pathname !== '/') return;
+        var host = (window.location.hostname || '').toLowerCase();
+        var isPreviewOrBuilderHost = host.indexOf('preview') === 0 ||
+          host === 'base44.app' || /\.base44\.app$/.test(host);
+        var isNativeShell = !!(window.Capacitor && window.Capacitor.isNativePlatform &&
+          window.Capacitor.isNativePlatform());
+        if (isPreviewOrBuilderHost || isNativeShell) return;
+        var ua = navigator.userAgent;
+        if (/android/i.test(ua) && /mobile|tablet/i.test(ua)) {
+          var params = new URLSearchParams({ access_token: token });
+          var rt = url.searchParams.get('refresh_token');
+          if (rt) params.set('refresh_token', rt);
+          window.location.replace('rxdeliver://auth?' + params.toString());
         }
       } catch(e) {}
     })();
