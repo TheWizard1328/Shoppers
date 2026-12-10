@@ -264,7 +264,36 @@ export const runDoneOptimizationLastStep = async ({ addedPickupRoutes = [] } = {
   if (routes.length > 0) {
     try {
       const { requestDeferredOptimization } = await import('@/components/utils/optimizationDebouncer');
+      const { resetNextFlagAndReoptimize, readDriverRoute } = await import('@/components/utils/nextFlagReset');
       for (const route of routes) {
+        // OWNER RULE (Dec 10 2026): "a pickup added after a started route" gets
+        // the same three steps as an in-transit add, a retry and a return —
+        // every truthy isNextDelivery cleared, the route optimized from the
+        // driver's current location, then the first incomplete stop marked
+        // next. Without the sweep the engine pins the stop that already held
+        // the flag, so the new pickup stayed parked at the tail of a running
+        // route even when it was the closest stop.
+        let started = false;
+        try {
+          const rows = await readDriverRoute(route.driverId, route.deliveryDate);
+          started = (rows || []).some((d) => d && (
+            ['in_transit', 'en_route', 'completed'].includes(String(d.status || '').toLowerCase())
+          ));
+        } catch (_) { started = false; }
+
+        if (started) {
+          await resetNextFlagAndReoptimize({
+            driverId: route.driverId,
+            deliveryDate: route.deliveryDate,
+            source: 'pickup_added_started_route',
+          }).catch((err) => {
+            console.warn('[DoneLastStep] pickup next-flag reset failed:', err?.message || err);
+            requestDeferredOptimization(route.driverId, route.deliveryDate, true);
+          });
+          continue;
+        }
+        // Not started yet: no flag to clear and nothing to elect away from the
+        // natural first stop, so the existing deferred pass is enough.
         requestDeferredOptimization(route.driverId, route.deliveryDate, true);
       }
     } catch (err) {

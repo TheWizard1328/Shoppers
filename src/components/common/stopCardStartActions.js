@@ -27,6 +27,7 @@ import { fabControlEvents } from '../utils/fabControlEvents';
 import { parseLocalTimestamp } from '../utils/timeRoundingHelper';
 import { parseAnchorToMinutes, computeCascadeEtas } from '../utils/etaCascadeUtil';
 import { generateUniqueSID } from '../dashboard/DashboardHelpers';
+import { sweepDriverNextFlags, electFirstIncompleteNext, readDriverLocation, readDriverRoute as readDriverRouteForElect } from '@/components/utils/nextFlagReset';
 import { buildRetryDelivery, resolveRetryPickupStopId, collapseExpandedStopCardsForDriver, getCurrentLocalTimeString, getDriverRouteDeliveries, getNextActiveDelivery, getNextTrackingNumberInGroup, incrementTrackingNumber, optimizeRouteAndApplyNextDelivery, refreshDriverRoute, reorderActiveRouteLocally, setAndCenterNextDelivery, syncDriverLocationToStop, waitForRouteTransitionSettle, withPausedDriverLocationPoller } from "./stopCardActionHelpers";
 import { runWithDeliveryActionLock } from '../utils/deliveryActionLock';
 import { pauseOfflineSync, resumeOfflineSync } from '../utils/offlineSync';
@@ -347,8 +348,19 @@ export function useStopCardStartActions({
             // polylines for a future day's pending stops. Passing the route
             // list (with the brand-new retry in it) also stops the coordinator
             // from optimizing a stale server snapshot that lacks the retry.
+            // OWNER RULE (Dec 10 2026): a retried stop must never inherit the
+            // next flag and must never be pinned behind a stale flag holder.
+            // Step 1 of three: clear every truthy isNextDelivery for this driver
+            // on the retry's date, so the engine is free to elect.
+            const { swept: _sweptRetryFlags } = await sweepDriverNextFlags({
+              driverId: delivery.driver_id,
+              deliveryDate: retryDate,
+              rows: retryDateDeliveries,
+            }).catch(() => ({ swept: [] }));
+            const _sweptRetryIds = new Set((_sweptRetryFlags || []).map((f) => String(f.id)));
             const _retryRouteDeliveries = [
-              ...(retryDateDeliveries || []).filter((d) => d && d.id !== retryDeliveryId),
+              ...(retryDateDeliveries || []).filter((d) => d && d.id !== retryDeliveryId)
+                .map((d) => (_sweptRetryIds.has(String(d.id)) ? { ...d, isNextDelivery: false } : d)),
               ...(retryDeliveryId ? [{
                 ...retryDraft,
                 id: retryDeliveryId,
@@ -385,6 +397,10 @@ export function useStopCardStartActions({
               source: 'retry',
               bypassDriverStatus: true,
               preserveExistingOrder: false,
+              // OWNER RULE (Dec 10 2026) step 2: optimize from where the driver
+              // actually is now, not from the theoretical route origin.
+              currentLocation: await readDriverLocation(delivery.driver_id),
+              clearNextDeliveryLock: true,
               awaitServerWrite: true,
               forceRegenerate: false,
               // OWNER RULE (Nov 30 2026): the new retry is an ACTIVE stop — it
@@ -409,6 +425,16 @@ export function useStopCardStartActions({
             }
             if (retryCoordResult?.success && Array.isArray(retryCoordResult.freshDeliveries) && retryCoordResult.freshDeliveries.length > 0) {
               updateDeliveriesLocally(retryCoordResult.freshDeliveries, false);
+            }
+            // OWNER RULE (Dec 10 2026) step 3: the FIRST INCOMPLETE stop in the
+            // finished order owns the next flag.
+            try {
+              const _electRows = (Array.isArray(retryCoordResult?.freshDeliveries) && retryCoordResult.freshDeliveries.length)
+                ? retryCoordResult.freshDeliveries
+                : await readDriverRouteForElect(delivery.driver_id, retryDate);
+              await electFirstIncompleteNext({ driverId: delivery.driver_id, deliveryDate: retryDate, rows: _electRows });
+            } catch (_electErr) {
+              console.warn('[Retry] next-flag election failed:', _electErr?.message || _electErr);
             }
             // The KITT bar is scoped to the date on screen, so a future-day run
             // is invisible there — tell the user it happened.
