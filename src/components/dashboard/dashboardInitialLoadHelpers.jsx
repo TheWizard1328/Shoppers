@@ -16,6 +16,21 @@ export async function loadDashboardOfflineDateData({
   const mountDeliveries = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDateStr);
   const mountAppUsers = ((await offlineDB.getAll(offlineDB.STORES.APP_USERS)) || []).filter((u) => u?.user_id && u.user_id !== 'undefined');
 
+  // OWNER REQUEST (Dec 9 2026): "I need a list of all the stops for Robert for Dec 9
+  // from the server and the IDB ... I am suspecting that since the app loads from the
+  // IDB first then syncs from the server that it is the IDB that is missing data or
+  // has corrupt data." Warn level on purpose: production strips console.log, so this
+  // is the only way the raw local slice reaches RemoteLogEntry. One summary line plus
+  // one line per row that cannot be rendered from the cache.
+  try {
+    const _rows = Array.isArray(mountDeliveries) ? mountDeliveries.filter(Boolean) : [];
+    console.warn(`[IDB-DUMP] ${selectedDateStr} IDB rows=${_rows.length} ids=${_rows.map((d) => d.id).join(',')}`);
+    const _bad = _rows.filter((d) => d.__decryptFailed === true || !d.delivery_date || d.delivery_date !== selectedDateStr || (!d.stop_id && !d.patient_id && !d.is_cycling_marker));
+    if (_bad.length > 0) {
+      console.warn(`[IDB-DUMP] ${selectedDateStr} suspicious=${_bad.length} ${_bad.map((d) => `${d.id}:${d.__decryptFailed === true ? 'decrypt-failed' : (!d.delivery_date ? 'no-date' : (d.delivery_date !== selectedDateStr ? 'date=' + d.delivery_date : 'no-stopid-no-patient'))}`).join(' ')}`);
+    }
+  } catch (_) { /* diagnostics must never break the load */ }
+
   if (updateDeliveriesLocally) {
     // OWNER DIRECTIVE (Oct 22 2026): switching dates REPLACES the in-memory
     // set with just the selected date's slice — the previous date's data is

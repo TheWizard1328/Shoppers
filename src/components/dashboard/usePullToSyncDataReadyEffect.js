@@ -79,6 +79,21 @@ export function usePullToSyncDataReadyEffect({
               const { offlineDB } = await import('@/components/utils/offlineDatabase');
               const _localRows = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, _healDate).catch(() => []);
               const _localCount = Array.isArray(_localRows) ? _localRows.length : 0;
+              // OWNER REQUEST (Dec 9 2026): the server-vs-cache stop list for a date.
+              // This is the one place both sides are in hand, so the difference is
+              // printed as ids: missingFromIdb is data the cache never held,
+              // onlyInIdb is data the server no longer has.
+              try {
+                const _srvIds = freshDeliveries.map((d) => d?.id).filter(Boolean);
+                const _idbIds = (Array.isArray(_localRows) ? _localRows : []).map((d) => d?.id).filter(Boolean);
+                const _idbSet = new Set(_idbIds);
+                const _srvSet = new Set(_srvIds);
+                const _missing = _srvIds.filter((id) => !_idbSet.has(id));
+                const _extra = _idbIds.filter((id) => !_srvSet.has(id));
+                console.warn(`[IDB-DUMP] ${_healDate} compare server=${_srvIds.length} idb=${_idbIds.length} missingFromIdb=${_missing.length} onlyInIdb=${_extra.length}`);
+                if (_missing.length > 0) console.warn(`[IDB-DUMP] ${_healDate} MISSING ${_missing.join(',')}`);
+                if (_extra.length > 0) console.warn(`[IDB-DUMP] ${_healDate} EXTRA ${_extra.join(',')}`);
+              } catch (_) { /* diagnostics must never break the sync */ }
               if (freshDeliveries.length > _localCount) {
                 const heal = await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, freshDeliveries);
                 console.warn(`[OfflineDB] ${_healDate} store short — ${_localCount} stored vs ${freshDeliveries.length} from the server; rewrite ${heal?.success ? 'OK ' + (heal.count || 0) : 'FAILED ' + (heal?.error || 'unknown')}`);
