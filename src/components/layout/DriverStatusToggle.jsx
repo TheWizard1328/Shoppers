@@ -1035,6 +1035,40 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
     }
   }, [status, isUpdating, appUserId, effectiveUser, isOwnUser, currentUser, onStatusChange, setIsEntityUpdating, savedPhaseBeforeBreak, appDataContext]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ── RxAssist bridge (owner request Dec 10 2026) ──────────────────────────
+  // The assistant can ask for a duty change, but it must go through THIS
+  // handler so every guard still applies: the 60-second accidental-flip ignore,
+  // the 15-minute break-end question, and the mid-route off-duty block. The
+  // promise resolves true only when the app actually flipped the status, which
+  // is what `driverStatusChanged` proves, so the panel never claims a change the
+  // guards refused.
+  useEffect(() => {
+    const bridge = (newStatus) => new Promise((resolve) => {
+      let settled = false;
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        window.removeEventListener('driverStatusChanged', onChanged);
+        clearTimeout(timer);
+        resolve(result);
+      };
+      const onChanged = (e) => {
+        if (e?.detail?.newStatus === newStatus) finish({ ok: true, status: newStatus });
+      };
+      const timer = setTimeout(() => finish({ ok: false, reason: 'no_change' }), 5000);
+      window.addEventListener('driverStatusChanged', onChanged);
+      try {
+        Promise.resolve(handleStatusChange(newStatus)).catch(() => finish({ ok: false, reason: 'error' }));
+      } catch (_) {
+        finish({ ok: false, reason: 'error' });
+      }
+    });
+    window.__rxDriverStatusChange = bridge;
+    return () => {
+      if (window.__rxDriverStatusChange === bridge) delete window.__rxDriverStatusChange;
+    };
+  }, [handleStatusChange]);
+
   const statusConfig = {
     off_duty:  { label: 'Off', activeColor: 'bg-red-600' },
     on_duty:   { label: 'On',  activeColor: 'bg-emerald-600' },

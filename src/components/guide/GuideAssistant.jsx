@@ -972,6 +972,32 @@ export default function GuideAssistant() {
 
     const value = proposal.type === 'cod_amount' ? Number(proposal.after) : proposal.after;
     mark('pending');
+
+    // Duty status goes through the app's own toggle so its three guards decide:
+    // a flip inside 60 seconds is ignored, ending a break inside 15 minutes asks
+    // first, and going off duty mid-route is blocked. The bridge resolves true
+    // only when the status actually changed, so this never claims a refused one.
+    if (proposal.target_type === 'AppUser') {
+      const bridge = typeof window !== 'undefined' ? window.__rxDriverStatusChange : null;
+      if (!bridge) {
+        mark('failed');
+        resolveRxAssistAction(proposal, 'failed', 'No duty control on this device');
+        addBotMessage('I cannot change duty status on this device. Use the status button on the dashboard.');
+        return;
+      }
+      const result = await bridge(proposal.after);
+      if (result?.ok) {
+        mark('applied');
+        resolveRxAssistAction(proposal, 'applied', `${proposal.field}: "${proposal.before}" -> "${proposal.after}"`);
+        addBotMessage(`Done. You are now ${String(proposal.after).replace('_', ' ')}.`);
+      } else {
+        mark('failed');
+        resolveRxAssistAction(proposal, 'failed', 'Guard or timeout refused the change');
+        addBotMessage('That change did not go through. The app refused it, so check the message on the status button, or the route may be mid-run.');
+      }
+      return;
+    }
+
     try {
       if (proposal.target_type === 'Patient') {
         await base44.entities.Patient.update(proposal.target_id, { [proposal.field]: value });

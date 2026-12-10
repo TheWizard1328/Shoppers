@@ -351,6 +351,15 @@ const ACTION_SPECS: Record<string, ActionSpec> = {
   cod_amount: { entity: 'Delivery', field: 'cod_total_amount_required', label: 'COD amount', numeric: true },
 };
 
+// Actions that need the client's own handler rather than a plain field write.
+// Duty status is the first: the app owns three guards the assistant must never
+// bypass, so the panel calls the same toggle a tap does and reports what it did.
+const CLIENT_ACTIONS: Record<string, { label: string; field: string; value: string }> = {
+  duty_on: { label: 'Go on duty', field: 'driver_status', value: 'on_duty' },
+  duty_off: { label: 'Go off duty', field: 'driver_status', value: 'off_duty' },
+  duty_break: { label: 'Start break', field: 'driver_status', value: 'on_break' },
+};
+
 function parseActionBlock(reply: string): { reply: string; raw: any | null } {
   const match = reply.match(/\[ACTION\][\s\S]*?(?:\n\s*\n|$)/i);
   if (!match) return { reply, raw: null };
@@ -369,6 +378,50 @@ function parseActionBlock(reply: string): { reply: string; raw: any | null } {
 async function resolveAction(base44: any, raw: any, body: any, platformUser: any, appUser: any, role: string, question: string) {
   if (!raw || typeof raw !== 'object') return null;
   const type = String(raw.type || '').trim().toLowerCase();
+
+  // ── Duty status: the caller's OWN status only, never another driver's ──
+  const duty = CLIENT_ACTIONS[type];
+  if (duty) {
+    if (!['driver', 'admin'].includes(role) && platformUser?.role !== 'admin') return null;
+    const me = await base44.entities.AppUser.get(appUser.id).catch(() => null);
+    if (!me?.id) return null;
+    const before = me.driver_status ? String(me.driver_status) : '';
+    if (before === duty.value) return null;
+    let dutyLogId: string | null = null;
+    try {
+      const row = await base44.entities.RxAssistActionLog.create({
+        user_id: platformUser.id,
+        user_name: appUser?.user_name || platformUser?.full_name || platformUser?.email || 'User',
+        user_role: role,
+        question: scrubPhi(String(question || '')).slice(0, 300),
+        action_type: type,
+        target_type: 'AppUser',
+        target_id: me.id,
+        target_label: 'Your duty status',
+        field: duty.field,
+        value_before: before,
+        value_after: duty.value,
+        status: 'proposed',
+        source: body?.source === 'voice' ? 'voice' : 'panel',
+        proposed_at: new Date().toISOString(),
+      });
+      dutyLogId = row?.id || null;
+    } catch (err: any) {
+      console.warn('[rxAssistChat] duty log create failed:', err?.message || err);
+    }
+    return {
+      log_id: dutyLogId,
+      type,
+      label: duty.label,
+      target_type: 'AppUser',
+      target_id: me.id,
+      target_label: 'Your duty status',
+      field: duty.field,
+      before,
+      after: duty.value,
+    };
+  }
+
   const spec = ACTION_SPECS[type];
   if (!spec) return null;
 
@@ -906,8 +959,9 @@ Deno.serve(async (req) => {
       `\n\n[ACTION PROTOCOL — you may PROPOSE a change, never perform one]\n` +
       `If the user asks you to CHANGE stop data on the delivery in the context block, you may propose exactly one change by ending your reply with a block on its own line:\n` +
       `[ACTION] {"type":"<type>","value":"<new value>"}\n` +
-      `Allowed types, and nothing else: delivery_notes, patient_notes, patient_phone, patient_unit, cod_amount.\n` +
-      `Rules: the target is always the stop in the context block; never invent an id. The app shows the user a confirm card and performs the change only after they tap it, so say you have prepared it and that it needs their confirmation. Never say you have changed it, and never claim it is done. If the change they asked for is not in that list (for example a street address, a buzzer number, preferences, delivery options, or any route or stop action), do not emit a block; explain the exact taps instead.`;
+      `Allowed types, and nothing else: delivery_notes, patient_notes, patient_phone, patient_unit, cod_amount, duty_on, duty_off, duty_break.\n` +
+      `duty_on, duty_off and duty_break change the USER'S OWN duty status and take no value; use them when they ask to go on duty, go off duty or start a break. Every other type needs a \"value\".\n` +
+      `Rules: for stop-data types the target is always the stop in the context block; never invent an id. The app shows the user a confirm card and performs the change only after they tap it, so say you have prepared it and that it needs their confirmation. Never say you have changed it, and never claim it is done. If the change they asked for is not in that list (for example a street address, a buzzer number, preferences, delivery options, or any route or stop action), do not emit a block; explain the exact taps instead.`;
     const messageBody =
       `STANDALONE REQUEST — ignore the platform conversation history; treat this message as a brand-new session. Answer ONLY from the context block below, plus the prior-conversation block if one is present.\n\n[RXDELIVER CONTEXT — user-scoped, use only this]\n${contextJson}\n[/RXDELIVER CONTEXT]${priorBlock}${actionProtocol}\n\nUser question: ${question}`;
 
