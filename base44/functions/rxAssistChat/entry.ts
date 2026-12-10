@@ -115,11 +115,23 @@ async function agentFetch(path: string, init: any, apiKey: string): Promise<any>
     'Accept': 'application/json',
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
   };
+  // HEADER MATTERS (Dec 10 2026): a personal access token MUST travel as
+  // `Authorization: Bearer`. The legacy `api_key` header is rejected for tokens,
+  // so a perfectly good token fails there. Bearer is tried first, then the two
+  // legacy forms, so either credential type works.
   let res = await fetch(`${RXASSIST_BASE}${path}`, {
     ...init,
-    headers: { ...baseHeaders, 'api_key': apiKey, ...(init?.headers || {}) },
+    headers: { ...baseHeaders, 'Authorization': `Bearer ${apiKey}`, ...(init?.headers || {}) },
     signal: AbortSignal.timeout(AGENT_TIMEOUT_MS),
   }).catch((err: any) => { throw new Error(`agent_fetch_failed: ${err?.message || err}`); });
+
+  if (res.status === 401 || res.status === 403) {
+    res = await fetch(`${RXASSIST_BASE}${path}`, {
+      ...init,
+      headers: { ...baseHeaders, 'api_key': apiKey, ...(init?.headers || {}) },
+      signal: AbortSignal.timeout(AGENT_TIMEOUT_MS),
+    }).catch((err: any) => { throw new Error(`agent_fetch_failed: ${err?.message || err}`); });
+  }
 
   if (res.status === 401 || res.status === 403) {
     res = await fetch(urlWithKey, {
