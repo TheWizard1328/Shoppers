@@ -22,7 +22,15 @@ export async function loadDashboardOfflineDateData({
     // cleared, never carried (the old carry-over accumulated every visited
     // date in React memory). Unsynced local records are still preserved by
     // updateDeliveriesLocally's full-replacement guard.
-    updateDeliveriesLocally([...(mountDeliveries || [])], true);
+    //
+    // OWNER REPORT (Dec 9 2026): this same replacement is how a partial or
+    // stalled IndexedDB read wiped a loaded route down to a handful of stops.
+    // Same rule as mergeDeliveriesForDate: a smaller read merges, it never
+    // shrinks what is already in memory for that date.
+    updateDeliveriesLocally(
+      mergeDeliveriesForDate({ deliveries, selectedDateStr, freshDeliveries: mountDeliveries }),
+      true
+    );
   }
 
   const appUsersToProcess = mountAppUsers.length > 0 ? mountAppUsers : appUsers;
@@ -37,7 +45,38 @@ export async function loadDashboardOfflineDateData({
 export function mergeDeliveriesForDate({ deliveries, selectedDateStr, freshDeliveries }) {
   // OWNER DIRECTIVE (Oct 22 2026): date-scoped memory — only the selected
   // date's slice is kept; other dates are dropped, not carried.
-  return [...(freshDeliveries || [])];
+  //
+  // OWNER REPORT (Dec 9 2026): "my route keeps clearing data after it loads ...
+  // 11 items stay loaded but the rest keep clearing just after page load ...
+  // when I do a manual refresh spinner click they all come back." This used to
+  // return the IDB read verbatim, so a PARTIAL date read (an IndexedDB read
+  // blocked by a stalled write, a half-written store, a read that landed while
+  // a big bulkSave was still in flight) replaced a complete in-memory route with
+  // whatever handful of rows IDB happened to answer, and only a server refresh
+  // could put the rest back. A read that is at least as big as what we already
+  // hold for that date is still authoritative (so deletes on another device
+  // propagate); a SMALLER read is now merged into the in-memory slice instead of
+  // replacing it, so the route can never shrink from a bad local read.
+  const fresh = (freshDeliveries || []).filter(Boolean);
+  const memSlice = (deliveries || []).filter(
+    (d) => d && d.id && (!selectedDateStr || d.delivery_date === selectedDateStr)
+  );
+  if (fresh.length >= memSlice.length) return fresh;
+  const byId = new Map();
+  for (const d of memSlice) byId.set(String(d.id), d);
+  for (const d of fresh) {
+    if (!d?.id) continue;
+    if (selectedDateStr && d.delivery_date && d.delivery_date !== selectedDateStr) continue;
+    byId.set(String(d.id), { ...(byId.get(String(d.id)) || {}), ...d });
+  }
+  const merged = Array.from(byId.values());
+  if (typeof window !== 'undefined') {
+    // warn (not log) so it reaches RemoteLogEntry in production builds.
+    console.warn(
+      `[Dashboard] partial date read kept the route whole — IDB ${fresh.length} vs memory ${memSlice.length} for ${selectedDateStr} (${merged.length} kept)`
+    );
+  }
+  return merged;
 }
 
 export function hasDeliveryDataForSelection({ deliveries, selectedDateStr, selectedDriverId }) {

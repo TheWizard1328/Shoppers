@@ -3396,9 +3396,25 @@ function Dashboard() {
     const backgroundPrioritySync = async () => {
       try {
         const today = selectedDateStr === getEdmDate();
-        if ((await offlineDB.getCacheValidation('Delivery', { scopeKey: `date:${selectedDateStr}`, maxAgeMs: today ? 60 * 1000 : 10 * 60 * 1000, allowEmpty: true })).isValid) return;
+        // OWNER REPORT (Dec 9 2026): a "valid" cache snapshot can itself have
+        // been written from a partial read, and then it skips the server fetch
+        // forever — the route stays short until a manual refresh. If the local
+        // read is smaller than what is already in memory for this date, the
+        // snapshot cannot be trusted, so go to the server regardless.
+        const _memForDate = (deliveries || []).filter((d) => d && d.delivery_date === selectedDateStr).length;
+        let localRows = (await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDateStr)) || [];
+        const _looksPartial = localRows.length < _memForDate;
+        if (_looksPartial) {
+          console.warn(`[Dashboard] local date read looks partial — ${localRows.length} local vs ${_memForDate} in memory for ${selectedDateStr}, forcing a server sync`);
+        } else if ((await offlineDB.getCacheValidation('Delivery', { scopeKey: `date:${selectedDateStr}`, maxAgeMs: today ? 60 * 1000 : 10 * 60 * 1000, allowEmpty: true })).isValid) return;
         if (today) { const { performPrioritySyncBeforeRefresh } = await import('@/components/utils/offlineSync');await performPrioritySyncBeforeRefresh(selectedDateStr, globalFilters.getSelectedCityId(), smartRefreshManager); }
-        const freshDeliveries = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDateStr);await offlineDB.updateCacheSnapshot('Delivery', freshDeliveries || [], { scopeKey: `date:${selectedDateStr}`, syncType: 'startup_full' });if (updateDeliveriesLocally) {updateDeliveriesLocally(mergeDeliveriesForDate({ deliveries, selectedDateStr, freshDeliveries }), true);}
+        const freshDeliveries = today ? await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDateStr) : localRows;
+        // Never record a snapshot from an empty or shrunken read: that is how a
+        // bad local answer becomes a "valid" cache that keeps skipping the server.
+        if ((freshDeliveries || []).length >= Math.max(1, _memForDate)) {
+          await offlineDB.updateCacheSnapshot('Delivery', freshDeliveries || [], { scopeKey: `date:${selectedDateStr}`, syncType: 'startup_full' });
+        }
+        if (updateDeliveriesLocally) {updateDeliveriesLocally(mergeDeliveriesForDate({ deliveries, selectedDateStr, freshDeliveries }), true);}
         window.dispatchEvent(new CustomEvent('deliveriesUpdated', { detail: { deliveryDate: selectedDateStr, triggeredBy: 'backgroundSyncComplete' } }));
         const isTodaySelected = selectedDateStr === getEdmDate(),m = await offlineDB.getSyncMetadata('Delivery'),t = new Date(m?.last_sync_time || m?.last_sync_date || m?.last_synced_timestamp || 0).getTime();
         const active = (freshDeliveries || []).some((d) => d && !['completed', 'failed', 'cancelled'].includes(d.status));

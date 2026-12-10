@@ -251,7 +251,19 @@ export function useLayoutEventHandlers({
             console.error('[WIPE-DETECT] patientsUpdated full replacement would drop state from ' + _prevCount + ' to 0 — blocked', event.detail);
           }
           if (_prevCount > 0 && _validPatients.length < _prevCount / 2) {
-            console.warn('[WIPE-DETECT] patientsUpdated full replacement shrinking state ' + _prevCount + ' → ' + _validPatients.length + ' (fromRealtime=' + !!event.detail?.fromRealtime + ')');
+            // OWNER REPORT (Dec 9 2026): a patient mirror that is supposed to keep
+            // every store's patients resident must never halve itself from one read.
+            // A partial IndexedDB answer used to replace state outright (the warning
+            // below was the only trace), which is how stops lost their patient data
+            // after load until a refresh restored it. A shrinking replacement is now
+            // treated as a partial read and merged instead of applied.
+            console.warn('[WIPE-DETECT] patientsUpdated full replacement would shrink ' + _prevCount + ' → ' + _validPatients.length + ' — merging instead (fromRealtime=' + !!event.detail?.fromRealtime + ')');
+            setPatients((prev) => {
+              const merged = mergePatients((prev || []).filter((p) => p?.id && !idsToRemove.has(p.id)), _validPatients);
+              if (typeof window !== 'undefined') window.__appPatients = merged;
+              return merged;
+            });
+            return;
           }
           const _nextPatients = _validPatients;
           if (typeof window !== 'undefined') window.__appPatients = _nextPatients;
