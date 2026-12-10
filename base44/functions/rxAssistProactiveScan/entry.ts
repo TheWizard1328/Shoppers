@@ -1,7 +1,8 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.63';
 
 // ── RxAssist proactive scan, SHADOW MODE ─────────────────────────────────────
-// Owner decision (10 Dec 2026): proactive alerts start in shadow mode. This
+// Owner decision (10 Dec 2026): proactive alerts start in shadow mode, and the
+// working window is 9am to 9pm Edmonton (he moved it off 7am-7pm the same day). This
 // function decides what WOULD be sent and records it in RxAssistAlertLog. It
 // never sends a push, an in-app message or a WhatsApp line. Reading a week of
 // these lines is how we judge whether a rule is worth turning on.
@@ -100,7 +101,7 @@ const RULES: Record<string, {
     audience: ['admin', 'dispatcher'],
     evaluate: ({ drivers, stopsByDriver, hour, thresholds }) => {
       const hits: Hit[] = [];
-      if (hour < 8 || hour > 19) return hits;
+      if (hour < 9 || hour > 21) return hits;
       for (const d of drivers) {
         if (d.driver_status !== 'on_duty') continue;
         const stops = stopsByDriver[d.user_id] || [];
@@ -136,7 +137,7 @@ const RULES: Record<string, {
     audience: ['admin', 'dispatcher'],
     evaluate: ({ drivers, stopsByDriver, hour }) => {
       const hits: Hit[] = [];
-      if (hour < 8 || hour > 19) return hits;
+      if (hour < 9 || hour > 21) return hits;
       for (const d of drivers) {
         const status = String(d.driver_status || '');
         if (status !== 'off_duty' && status !== 'on_break') continue;
@@ -164,7 +165,7 @@ const RULES: Record<string, {
     audience: ['admin', 'dispatcher'],
     evaluate: ({ drivers, stopsByDriver, hour, thresholds }) => {
       const hits: Hit[] = [];
-      if (hour < thresholds.not_started_hour || hour > 18) return hits;
+      if (hour < thresholds.not_started_hour || hour > 21) return hits;
       for (const d of drivers) {
         if (d.driver_status !== 'on_duty') continue;
         const stops = stopsByDriver[d.user_id] || [];
