@@ -80,6 +80,61 @@ export async function sweepDriverNextFlags({ driverId, deliveryDate, rows = null
 }
 
 /**
+ * STOP-ORDER COLLISION REPAIR (owner report, Dec 10 2026)
+ * ─────────────────────────────────────────────────────────────────────────
+ * "The Collingwood pickup is still marked as stop number 10, the return is
+ * number 11, but on the screen their physical card orders are flipped."
+ * Production rows for that route: the return was created at stop_order 10 and
+ * the Callingwood pickup ALSO still read 10, with 11 vacant. The optimizer had
+ * inserted the return into the slot the pickup held, but a pickup is not part of
+ * the sequenced set, so nothing ever moved it out of the way.
+ *
+ * Two stops sharing a number have no defined order: every surface (cards, map
+ * markers, polylines, the next-flag election) tie-breaks on array position, so
+ * the cards can render in one order while their badges read another. This
+ * repairs the route in the only safe direction: the row the optimizer just
+ * placed KEEPS the number (it is the newest record at that number) and an older
+ * row that already held it moves to the next free number above. Nothing else is
+ * renumbered, so a live route never gets reshuffled by a repair.
+ *
+ * Pure: takes rows, returns rows + the patches that changed.
+ */
+export function repairStopOrderCollisions(rows = []) {
+  const list = (rows || []).filter((d) => d && d.id);
+  if (list.length < 2) return { rows: list, changed: [] };
+
+  const result = [...list];
+  const indexById = new Map(result.map((d, i) => [String(d.id), i]));
+  // Ascending number; at the same number the NEWEST record is the one the
+  // optimizer just placed, so it keeps it and the older row is the one moved.
+  const ordered = [...list].sort((a, b) => {
+    const ao = Number(a.stop_order) || 0;
+    const bo = Number(b.stop_order) || 0;
+    if (ao !== bo) return ao - bo;
+    return String(b.created_date || '').localeCompare(String(a.created_date || ''));
+  });
+
+  const used = new Set();
+  const changed = [];
+  for (const row of ordered) {
+    const n = Number(row.stop_order);
+    const claimed = Number.isFinite(n) && n > 0 ? n : 1;
+    if (!used.has(claimed)) { used.add(claimed); continue; }
+    let candidate = claimed + 1;
+    while (used.has(candidate)) candidate++;
+    used.add(candidate);
+    const idx = indexById.get(String(row.id));
+    if (idx === undefined) continue;
+    result[idx] = { ...result[idx], stop_order: candidate };
+    changed.push({ id: row.id, from: row.stop_order, to: candidate });
+  }
+  if (changed.length) {
+    console.warn(`[NextFlagReset] stop-order collision repaired on ${changed.length} row(s): ${changed.map((c) => `${c.from}->${c.to}`).join(', ')}`);
+  }
+  return { rows: result, changed };
+}
+
+/**
  * STEP 3 — the FIRST INCOMPLETE stop in the finished order owns the flag.
  * Incomplete means anything not completed/failed/cancelled (a pending stop is
  * incomplete: it is still on the route waiting to be done).

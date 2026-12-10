@@ -473,6 +473,28 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       // array: per the owner's rule, the FIRST INCOMPLETE stop in the finished
       // order owns the flag. The authoritative clearAndSetNextDelivery call
       // below still does the actual server write.
+      // Collision repair FIRST (owner report Dec 10 2026): the optimizer put the
+      // return on the number a pickup already held and nothing moved the pickup,
+      // leaving #10 twice and #11 vacant. Repaired before the order is read so
+      // the election below sees one unambiguous sequence.
+      let _orderRepair = { rows: finalDeliveries, changed: [] };
+      try {
+        const { repairStopOrderCollisions } = await import('@/components/utils/nextFlagReset');
+        _orderRepair = repairStopOrderCollisions(finalDeliveries);
+        if (_orderRepair.changed.length) {
+          finalDeliveries = _orderRepair.rows;
+          try {
+            const { offlineDB: _idbRepair } = await import('@/components/utils/offlineDatabase');
+            await _idbRepair.bulkSave(_idbRepair.STORES.DELIVERIES,
+              _orderRepair.rows.filter((d) => d?.id && !String(d.id).startsWith('temp_')));
+          } catch (_repairIdbErr) {
+            console.warn('[CREATE RETURN] collision repair local write skipped:', _repairIdbErr?.message || _repairIdbErr);
+          }
+        }
+      } catch (_repairErr) {
+        console.warn('[CREATE RETURN] stop-order collision repair skipped:', _repairErr?.message || _repairErr);
+      }
+
       const _orderedForFlag = [...(finalDeliveries || [])]
         .filter((d) => d && d.id)
         .sort((a, b) => (Number(a?.stop_order) || 99999) - (Number(b?.stop_order) || 99999));
@@ -513,6 +535,11 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       // Server writes for the re-sequenced stops (return excluded — created above
       // with its final stop_order/polyline already attached)
       const writeBatch = (coordResult?.optimizeData?.writeBatch || []).filter((w) => w && w.id !== tempId && (!realReturn?.id || w.id !== realReturn.id));
+      // Carry the collision repair to the server in the same bulk write.
+      for (const _c of (_orderRepair?.changed || [])) {
+        if (!_c?.id || _c.id === tempId || (realReturn?.id && _c.id === realReturn.id)) continue;
+        writeBatch.push({ id: _c.id, data: { stop_order: _c.to } });
+      }
       if (writeBatch.length > 0) {
         base44.functions.invoke('bulkUpdateDeliveries', { updates: writeBatch }).catch((e) => {
           console.warn('⚠️ [CREATE RETURN] bulkUpdateDeliveries failed:', e?.message || e);
