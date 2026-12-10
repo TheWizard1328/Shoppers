@@ -1,0 +1,67 @@
+{
+  "name": "RxAssistAlertLog",
+  "type": "object",
+  "properties": {
+    "rule_key": {
+      "type": "string",
+      "description": "Event name of the rule that fired, e.g. proactive_route_stalled"
+    },
+    "rule_label": {
+      "type": "string",
+      "description": "Human label of the rule"
+    },
+    "fingerprint": {
+      "type": "string",
+      "description": "Dedupe key: rule + driver + stop, so the same situation cannot log twice inside its cooldown"
+    },
+    "severity": {
+      "type": "string",
+      "enum": ["low", "medium", "high"],
+      "description": "How much attention the line deserves"
+    },
+    "title": {
+      "type": "string",
+      "description": "Short line, e.g. 'Route stalled'"
+    },
+    "body": {
+      "type": "string",
+      "description": "The message that would have been sent"
+    },
+    "audience_roles": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Roles this rule would have notified"
+    },
+    "would_send_to": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Resolved recipient names for the audit trail (shadow mode only)"
+    },
+    "driver_key": {
+      "type": "string",
+      "description": "Driver the alert is about (auth user id), for scoping"
+    },
+    "driver_name": {
+      "type": "string",
+      "description": "Driver display name"
+    },
+    "delivery_id": {
+      "type": "string",
+      "description": "Stop the alert is about, when there is one"
+    },
+    "payload": {
+      "type": "object",
+      "description": "The facts the decision was made from, so a shadow line can be judged without re-reading the data"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["shadow", "sent", "suppressed"],
+      "description": "shadow = would have fired, nothing sent; sent = delivered; suppressed = rule matched but a guard held it back"
+    },
+    "evaluated_at": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": ["rule_key", "status", "evaluated_at"]
+}
