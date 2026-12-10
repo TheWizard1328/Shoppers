@@ -1003,7 +1003,16 @@ export default function GuideAssistant() {
     // card's own handlers, because those stamp actual_delivery_time, COD
     // collection, breadcrumbs, km and payroll. A plain update would finish the
     // stop on screen and quietly skip everything payroll depends on.
-    if (proposal.type === 'stop_start' || proposal.type === 'stop_complete' || proposal.type === 'stop_fail') {
+    const STOP_METHODS = {
+      stop_start: 'start',
+      stop_complete: 'complete',
+      stop_fail: 'fail',
+      stop_retry: 'retry',
+      stop_restart: 'restart',
+      stop_return: 'return',
+      stop_delete: 'delete',
+    };
+    if (STOP_METHODS[proposal.type]) {
       const registry = typeof window !== 'undefined' ? window.__rxStopActions : null;
       const card = registry ? registry[proposal.target_id] : null;
       if (!card) {
@@ -1013,26 +1022,28 @@ export default function GuideAssistant() {
         return;
       }
 
-      // Fail needs a reason, and that is data I must not invent. Open the card's
-      // own reason dialog with the right status preselected and let them finish.
-      if (proposal.type === 'stop_fail') {
+      // Fail needs a reason, and Delete is destructive: both open the card's own
+      // dialog so the driver sees and supplies what the write actually needs.
+      if (proposal.type === 'stop_fail' || proposal.type === 'stop_delete') {
         try {
-          card.fail(proposal.after === 'cancelled' ? 'cancelled' : 'failed');
+          if (proposal.type === 'stop_fail') card.fail(proposal.after === 'cancelled' ? 'cancelled' : 'failed');
+          else card.delete();
           mark('applied');
-          resolveRxAssistAction(proposal, 'handed_off', 'Failure reason dialog opened');
-          addBotMessage(`${proposal.target_label} is open for the reason. Pick why it failed and confirm there, and it is recorded with its times and COD.`);
+          resolveRxAssistAction(proposal, 'handed_off', proposal.type === 'stop_fail' ? 'Failure reason dialog opened' : 'Delete dialog opened');
+          addBotMessage(proposal.type === 'stop_fail'
+            ? `${proposal.target_label} is open for the reason. Pick why it failed and confirm there, and it is recorded with its times and COD.`
+            : `${proposal.target_label} is open to delete. Check what goes with it (a pickup takes its pending stops, a COD stop removes its Square item), then confirm there.`);
         } catch (e) {
           mark('failed');
           resolveRxAssistAction(proposal, 'failed', String(e?.message || e));
-          addBotMessage(`I could not open the failure dialog: ${e?.message || 'unknown error'}.`);
+          addBotMessage(`I could not open that dialog: ${e?.message || 'unknown error'}.`);
         }
         return;
       }
 
       const want = proposal.after;
       try {
-        if (proposal.type === 'stop_start') card.start();
-        else card.complete();
+        await card[STOP_METHODS[proposal.type]]();
       } catch (e) {
         mark('failed');
         resolveRxAssistAction(proposal, 'failed', String(e?.message || e));
@@ -1047,7 +1058,7 @@ export default function GuideAssistant() {
         const tick = () => {
           const now = (typeof window !== 'undefined' && window.__rxStopActions?.[proposal.target_id]?.status) || '';
           if (now === want) return resolve(now);
-          if (Date.now() - startedAt > 8000) return resolve(now);
+          if (Date.now() - startedAt > 12000) return resolve(now);
           setTimeout(tick, 250);
         };
         tick();

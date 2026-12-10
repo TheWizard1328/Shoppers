@@ -995,6 +995,18 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
         setPendingFailureStatus(status === 'cancelled' ? 'cancelled' : 'failed');
         setShowFailureReasonDialog(true);
       },
+      retry: () => handleRetryDelivery(),
+      restart: () => restartCurrentDelivery(),
+      // Return needs two hops: handleReturnClick resolves the return patient and
+      // handleConfirmReturn's closure only sees it after a re-render.
+      return: async () => {
+        await handleReturnClick();
+        setTimeout(() => {
+          window.dispatchEvent(new CustomEvent('heydoc:stopAction', { detail: { deliveryId: delivery.id, action: 'return_confirm' } }));
+        }, 150);
+      },
+      // Delete is destructive and consequential, so it opens the card's dialog.
+      delete: () => setShowDeleteConfirm(true),
       status: String(delivery.status || ''),
       stopOrder: delivery.stop_order ?? null,
     };
@@ -1008,6 +1020,9 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
     delivery?.stop_order,
     handleStartAction,
     handleCompleteAction,
+    handleRetryDelivery,
+    restartCurrentDelivery,
+    handleReturnClick,
     setPendingFailureStatus,
     setShowFailureReasonDialog,
   ]);

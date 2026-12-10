@@ -369,10 +369,17 @@ const CLIENT_ACTIONS: Record<string, { label: string; field: string; value: stri
 //
 // `from` is the set of statuses the action is legal from, so the assistant can
 // never "complete" a stop that is already finished or start one that is done.
-const STOP_ACTIONS: Record<string, { label: string; from: string[]; to: string; needs_reason?: boolean }> = {
+const STOP_ACTIONS: Record<string, { label: string; from: string[]; to: string; needs_reason?: boolean; handoff?: boolean }> = {
   stop_start: { label: 'Start stop', from: ['pending', 'en_route'], to: 'in_transit' },
   stop_complete: { label: 'Complete stop', from: ['pending', 'en_route', 'in_transit'], to: 'completed' },
   stop_fail: { label: 'Fail stop', from: ['pending', 'en_route', 'in_transit'], to: 'failed', needs_reason: true },
+  // Retry and Restart bring a stop back into play; Return turns it into a
+  // return patient; Delete opens the card's own dialog because a pickup carries
+  // its pending stops and a COD stop removes its Square catalog item.
+  stop_retry: { label: 'Retry stop', from: ['failed', 'cancelled'], to: 'pending' },
+  stop_restart: { label: 'Restart stop', from: ['completed', 'failed', 'cancelled', 'en_route', 'in_transit'], to: 'in_transit' },
+  stop_return: { label: 'Return stop', from: ['pending', 'en_route', 'in_transit'], to: 'returned' },
+  stop_delete: { label: 'Delete stop', from: ['pending', 'staged', 'en_route', 'in_transit', 'completed', 'failed', 'cancelled', 'returned'], to: 'deleted', handoff: true },
 };
 
 function parseActionBlock(reply: string): { reply: string; raw: any | null } {
@@ -494,6 +501,7 @@ async function resolveAction(base44: any, raw: any, body: any, platformUser: any
       before: current,
       after: stopAct.to,
       needs_reason: !!stopAct.needs_reason,
+      handoff: !!stopAct.handoff,
     };
   }
 
@@ -1034,8 +1042,8 @@ Deno.serve(async (req) => {
       `\n\n[ACTION PROTOCOL — you may PROPOSE a change, never perform one]\n` +
       `If the user asks you to CHANGE stop data on the delivery in the context block, you may propose exactly one change by ending your reply with a block on its own line:\n` +
       `[ACTION] {"type":"<type>","value":"<new value>"}\n` +
-      `Allowed types, and nothing else: delivery_notes, patient_notes, patient_phone, patient_unit, cod_amount, duty_on, duty_off, duty_break, stop_start, stop_complete, stop_fail.\n` +
-      `duty_on, duty_off, duty_break, stop_start, stop_complete and stop_fail take no value. Stop actions apply to the stop in the context block: stop_start is starting the route to that stop, stop_complete is finishing it, stop_fail is failing or cancelling it.\n` +
+      `Allowed types, and nothing else: delivery_notes, patient_notes, patient_phone, patient_unit, cod_amount, duty_on, duty_off, duty_break, stop_start, stop_complete, stop_fail, stop_retry, stop_restart, stop_return, stop_delete.\n` +
+      `duty_on, duty_off, duty_break and every stop_ action take no value. Stop actions apply to the stop in the context block: stop_start begins the drive to it, stop_complete finishes it, stop_fail fails or cancels it, stop_retry retries a failed one, stop_restart puts a finished one back in play, stop_return turns it into a return, stop_delete removes it.\n` +
       `duty_on, duty_off and duty_break change the USER'S OWN duty status and take no value; use them when they ask to go on duty, go off duty or start a break. Every other type needs a \"value\".\n` +
       `Rules: for stop-data types the target is always the stop in the context block; never invent an id. The app shows the user a confirm card and performs the change only after they tap it, so say you have prepared it and that it needs their confirmation. Never say you have changed it, and never claim it is done. If the change they asked for is not in that list (for example a street address, a buzzer number, preferences, delivery options, deleting or retrying a stop, or re-optimizing the route), do not emit a block; explain the exact taps instead. Never say a stop is completed, started or failed until the user has tapped the confirm card.`;
     const messageBody =
