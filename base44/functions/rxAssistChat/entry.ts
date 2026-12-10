@@ -337,7 +337,9 @@ async function buildContext(base44: any, body: any, platformUser: any, appUser: 
   }
 
   // ── Driver's remaining route (compact) — helps "what's next" questions ──
-  if (role === 'driver' && driverKey) {
+  // Any role can see their OWN payroll: the owner and dispatchers also drive,
+  // and gating this on role === 'driver' left them with an empty block.
+  if (driverKey) {
     const todays = await base44.entities.Delivery.filter({
       driver_id: driverKey, delivery_date: edmontonTodayStr()
     }).catch(() => []);
