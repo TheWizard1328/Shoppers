@@ -117,7 +117,7 @@ const RULES: Record<string, {
         hits.push({
           fingerprint: `proactive_route_stalled:${d.user_id}:${next.id}`,
           severity: 'high',
-          body: `${nameOf(d)}'s next stop (stop ${next.stop_order ?? '?'}) has not been touched for ${idle} minutes while the phone is still reporting position.`,
+          body: `${nameOf(d)}'s next stop (stop ${next.stop_order ?? '?'}) has not been touched for ${idle} minute${idle === 1 ? '' : 's'} while the phone is still reporting position.`,
           driver_key: d.user_id,
           driver_name: nameOf(d),
           delivery_id: next.id,
