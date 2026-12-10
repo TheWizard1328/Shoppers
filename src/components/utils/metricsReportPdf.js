@@ -10,16 +10,26 @@ const storeMonthRow = (rawMetrics, month, store) => {
   return rows.find((row) => row.storeId === store.id || row.abbreviation === store.abbreviation) || null;
 };
 
-// Normalised counts for one month or day row. Completed is net of returns and
-// After Hrs is split into pickups (P) and patient deliveries (D).
+// Normalised counts for one month or day row. Completed is net of returns AND of
+// the completed inter-store transfers, which get their own P/D pair; After Hrs is
+// split into pickups (P) and patient deliveries (D).
+// Owner rule Dec 10 2026: the inter-store pickups (ISP) and drop-offs (ISD) are
+// sectioned out of the completed figure and shown as their own column, so Total
+// still counts every finished stop exactly once.
 const counts = (row) => {
   const returned = Number(row?.returned || 0);
   const afterHours = Number(row?.afterHours || 0);
   const deliveries = Number(row?.afterHoursDeliveries || 0);
   const pickups = row?.afterHoursPickups != null ? Number(row.afterHoursPickups) : Math.max(0, afterHours - deliveries);
-  const completed = Math.max(0, Number(row?.completed || 0) - returned);
+  const isPickups = Number(row?.interstorePickups || 0);
+  const isDropoffs = Number(row?.interstoreDropoffs || 0);
+  const interstore = isPickups + isDropoffs;
+  const completed = Math.max(0, Number(row?.completed || 0) - returned - interstore);
   const failed = Number(row?.failed || 0);
-  return { completed, failed, returned, afterHours, pickups, deliveries, total: completed + failed + returned + afterHours };
+  return {
+    completed, failed, returned, afterHours, pickups, deliveries, isPickups, isDropoffs, interstore,
+    total: completed + failed + returned + afterHours + interstore
+  };
 };
 
 const monthCounts = (rawMetrics, month, store) => counts(storeMonthRow(rawMetrics, month, store));
@@ -57,8 +67,11 @@ const addTotals = (list) => list.reduce((acc, item) => ({
   afterHours: acc.afterHours + item.afterHours,
   pickups: acc.pickups + item.pickups,
   deliveries: acc.deliveries + item.deliveries,
+  isPickups: acc.isPickups + (item.isPickups || 0),
+  isDropoffs: acc.isDropoffs + (item.isDropoffs || 0),
+  interstore: acc.interstore + (item.interstore || 0),
   total: acc.total + item.total
-}), { completed: 0, failed: 0, returned: 0, afterHours: 0, pickups: 0, deliveries: 0, total: 0 });
+}), { completed: 0, failed: 0, returned: 0, afterHours: 0, pickups: 0, deliveries: 0, isPickups: 0, isDropoffs: 0, interstore: 0, total: 0 });
 
 const INK = [15, 23, 42];
 const MUTED = [100, 116, 139];
@@ -75,12 +88,16 @@ const HOLIDAY_FILL = [219, 234, 254];
 // activity rather than a wall of noughts. The P/D pair stays paired while either
 // side has a count.
 const blankZero = (value) => Number(value || 0) === 0 ? '' : num(value);
+// A pickups/drop-offs pair prints as "P/D" and stays blank only when both sides
+// are zero, so the two halves always read together.
+const pairCell = (left, right) => Number(left || 0) === 0 && Number(right || 0) === 0 ? '' : `${num(left)}/${num(right)}`;
 const cells = (label, c) => [
   label,
   blankZero(c.completed),
   blankZero(c.failed),
   blankZero(c.returned),
-  Number(c.pickups || 0) === 0 && Number(c.deliveries || 0) === 0 ? '' : `${num(c.pickups)}/${num(c.deliveries)}`,
+  pairCell(c.pickups, c.deliveries),
+  pairCell(c.isPickups, c.isDropoffs),
   blankZero(c.total)
 ];
 
@@ -164,8 +181,10 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
     return cy;
   };
 
-  const longHead = ['Month', 'Completed', 'Failed', 'Returns', 'AH (P/D)', 'Total'];
-  const shortHead = (first) => [first, 'Comp', 'Fail', 'Ret', 'AH (P/D)', 'Total'];
+  const longHead = ['Month', 'Completed', 'Failed', 'Returns', 'AH (P/D)', 'IS (P/D)', 'Total'];
+  // The card and daily tables are narrow, so their headers drop the spaces and
+  // brackets that would collide at 7-8pt.
+  const shortHead = (first) => [first, 'Comp', 'Fail', 'Ret', 'AH(P/D)', 'IS(P/D)', 'Total'];
 
   const withTotal = (rows) => {
     rows.totalRow = true;
@@ -199,7 +218,7 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(...MUTED);
-  doc.text(`${scopeNames}${month ? ' - ' + MONTHS[month - 1] : ''} - generated ${today} - completed excludes returns`, margin, y + 4);
+  doc.text(`${scopeNames}${month ? ' - ' + MONTHS[month - 1] : ''} - generated ${today} - completed excludes returns and inter-store transfers`, margin, y + 4);
   y += 20;
 
   heading(month ? `${MONTHS[month - 1]} ${year} totals` : `${year} totals`);
@@ -208,8 +227,8 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
   if (stores.length > 1) totalRows.push(cells('All stores', addTotals(storeTotals.map((entry) => entry.c))));
   if (stores.length > 1) totalRows.totalRow = true;
   y = table({
-    x: margin, top: y, w: usable, head: ['Store', 'Completed', 'Failed', 'Returns', 'After Hrs (P/D)', 'Total'],
-    rows: totalRows, fontSize: 9.5, rowH: 18, firstColW: usable - 5 * 78
+    x: margin, top: y, w: usable, head: ['Store', 'Completed', 'Failed', 'Returns', 'After Hrs (P/D)', 'Interstore (P/D)', 'Total'],
+    rows: totalRows, fontSize: 9, rowH: 18, firstColW: usable - 6 * 68
   }) + 14;
 
   if (monthList.length > 1) {
@@ -223,7 +242,7 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
         rows.push(cells('Total', addTotals(monthList.map((m) => monthCounts(rawMetrics, m, store)))));
         drawCard({
           x: margin + offset * (cardW + gap), top: y, w: cardW, title: `${store.name} (${store.abbreviation}) - monthly ${year}`,
-          head: longHead, rows: withTotal(rows), fontSize: 8.5, rowH, firstColW: 58, height: cardsHeight
+          head: shortHead('Month'), rows: withTotal(rows), fontSize: 8.2, rowH, firstColW: 44, height: cardsHeight
         });
       });
       y += cardsHeight + gap;
@@ -247,7 +266,7 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
 
   if (dayCards.length) {
     const dayRowH = 8.6;
-    const dayFont = 5.9;
+    const dayFont = 5.7;
     newPage();
     heading('Daily breakdown');
     for (let i = 0; i < dayCards.length; i += 3) {
@@ -268,11 +287,12 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
   // Failed, Returns, AH (P/D) and Total, leaving the housekeeping sentences on one
   // last line. The owner's wording is kept exactly as he wrote it.
   const noteParts = [
-    'Completed: Counts successfully delivered patient and inter-store deliveries.',
+    'Completed: Counts successfully delivered patient deliveries, NOT the inter-store pickups or drop-offs.',
     'Failed: Counts failed patient deliveries.',
     'Returns: Are patient deliveries returned to the store after an unsuccessfull delivery.',
     'AH(P/D): Are the After-Hours Pickups / After-Hours patient deliveries, counted outside the completed figure for drivers being called back more then an hour after they have already left the store or on a non regular delivery day.',
-    'Total: The Completed + Failed + Returns + AH.',
+    'IS(P/D): Are the completed Inter-Store Pickups (ISP) / Inter-Store Drop-Offs (ISD), read from the delivery ID and counted outside the completed figure.',
+    'Total: The Completed + Failed + Returns + AH + IS.',
     'A blank cell is zero. Shaded rows are Saturdays and Sundays. Blue rows are Stat Holidays.',
   ];
   doc.setFont('helvetica', 'normal');

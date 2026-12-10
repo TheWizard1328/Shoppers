@@ -316,11 +316,17 @@ export default function DeliveryFormStaged({
           // OWNER SPEC (Oct 23 2026): inactive patients get a red border on staged/pending cards
           const stagedPatient = staged.patient_id ? (patients || []).find((p) => p && p.id === staged.patient_id) : null;
           const isInactivePatient = stagedPatient?.status === 'inactive';
+          // OWNER REQUEST (Dec 10 2026): a card whose barcodes have been scanned
+          // gets a DARK green border on the staged list, so the driver can see at a
+          // glance which stops are already scanned. The inactive-patient red and the
+          // in-form blue stay on top of it: those two are warnings/selection, not
+          // progress.
+          const hasScannedBarcodes = Array.isArray(staged.barcode_values) && staged.barcode_values.length > 0;
 
           return (
             <div
               key={staged._tempId}
-              className={`flex p-2 rounded border-2 text-xs cursor-pointer transition-colors ${editingStagedId === staged._tempId ? 'border-blue-300' : isInactivePatient ? 'border-red-500' : 'border-emerald-300'} hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-800`}
+              className={`flex p-2 rounded border-2 text-xs cursor-pointer transition-colors ${editingStagedId === staged._tempId ? 'border-blue-300' : isInactivePatient ? 'border-red-500' : hasScannedBarcodes ? 'border-emerald-700' : 'border-emerald-300'} hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-800`}
               style={{
                 backgroundColor: editingStagedId === staged._tempId ? hexToRgba(storeColor, 0.2) : fadedBgColor
               }}
@@ -446,11 +452,14 @@ export default function DeliveryFormStaged({
           // OWNER SPEC (Oct 23 2026): inactive patients get a red border on staged/pending cards
           const stagedPatient = staged.patient_id ? (patients || []).find((p) => p && p.id === staged.patient_id) : null;
           const isInactivePatient = stagedPatient?.status === 'inactive';
+          // OWNER REQUEST (Dec 10 2026): scanned barcodes put a DARK green border on
+          // a pending card too, at the same 2px weight as the staged cards.
+          const hasScannedBarcodes = Array.isArray(staged.barcode_values) && staged.barcode_values.length > 0;
 
           return (
             <div
               key={staged._tempId}
-              className={`flex p-2 rounded border text-xs cursor-pointer transition-colors ${editingStagedId === staged._tempId ? 'border-blue-300' : isInactivePatient ? 'border-red-500 border-2' : 'border-surface'} hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-800`}
+              className={`flex p-2 rounded border text-xs cursor-pointer transition-colors ${editingStagedId === staged._tempId ? 'border-blue-300' : isInactivePatient ? 'border-red-500 border-2' : hasScannedBarcodes ? 'border-emerald-700 border-2' : 'border-surface'} hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-800`}
               style={{
                 backgroundColor: editingStagedId === staged._tempId ? hexToRgba(storeColor, 0.2) : fadedBgColor
               }}

@@ -1,9 +1,10 @@
 {
-  "buildId": "b121.w43-aec66158",
+  "buildId": "b121.w8-2132af55",
   "buildNumber": 121,
-  "webVersion": 43,
-  "apkDigit": 51,
-  "pushCount": 7186,
-  "sha": "aec66158",
-  "generatedAt": "2026-12-09T23:04:33.948Z"
+  "webVersion": 8,
+  "apkDigit": 52,
+  "pushCount": 7219,
+  "bundleHash": "3d8faa24bedc6baf",
+  "sha": "2132af55",
+  "generatedAt": "2026-12-10T18:09:43.009Z"
 }

@@ -3,8 +3,12 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 
 const isNotFoundError = (error) => error?.status === 404 || error?.response?.status === 404 || String(error?.message || '').toLowerCase().includes('not found');
 
-const CACHE_VERSION = '7';
-const SUMMARY_VERSION = '7';
+const CACHE_VERSION = '8';
+// Bumped with CACHE_VERSION for the inter-store split (Dec 10 2026): the summary
+// row's version is what forces a rebuild, and the chunks are keyed by city/year/
+// month rather than by CACHE_VERSION, so without this a fresh-looking summary
+// would keep serving pre-split chunks that have no interstore counters.
+const SUMMARY_VERSION = '8';
 const LIVE_SYNC_WINDOW_DAYS = 7;
 const statsCache = new Map();
 const CACHE_DISABLED = false;
@@ -1663,6 +1667,7 @@ function processAdminMetrics(deliveries, stores, appUsers, patients, year, appFe
     metrics.storeData.push({
       abbreviation: s.abbreviation, name: s.name, storeId: s.id,
       completed: 0, failed: 0, afterHours: 0, returned: 0, cancelled: 0, fees: 0,
+      interstorePickups: 0, interstoreDropoffs: 0,
       color: s.color, sortOrder: s.sort_order
     });
   });
@@ -1685,6 +1690,18 @@ function processAdminMetrics(deliveries, stores, appUsers, patients, year, appFe
   const isCountableReturnDelivery = (d) => isStandardOrInterStoreDelivery(d) && isCompletedStatus(d) && isReturnDelivery(d);
   const isCountableFailedDelivery = (d) => isStandardOrInterStoreDelivery(d) && isFailedStatus(d);
   const isCountableAfterHoursPickup = (d) => isAfterHoursPickupDelivery(d) && (isCompletedStatus(d) || isCancelledStatus(d));
+
+  // INTER-STORE TRANSFER SPLIT (owner rule Dec 10 2026): an ISP- delivery id is the
+  // store-to-store PICKUP leg and an ISD- id is the DROP-OFF leg. Both are finished
+  // transfers that used to sit inside Completed, so each gets its own counter and
+  // the pack subtracts them from the completed figure and prints the P/D split.
+  // The delivery ID prefix is the only marker the owner wants used here ("just the
+  // isps and the isds on the delivery ID"). Returns are excluded so a returned
+  // transfer is never subtracted twice (returns already come off Completed).
+  const isInterStorePickupDelivery = (d) =>
+    String(d?.delivery_id || '').toUpperCase().startsWith('ISP-') && isCompletedStatus(d) && !isReturnDelivery(d);
+  const isInterStoreDropOffDelivery = (d) =>
+    String(d?.delivery_id || '').toUpperCase().startsWith('ISD-') && isCompletedStatus(d) && !isReturnDelivery(d);
 
   const isBillableDelivery = (d, storePaysFees) => isAdminBillableDelivery(d, storePaysFees);
 
@@ -1824,17 +1841,21 @@ function processAdminMetrics(deliveries, stores, appUsers, patients, year, appFe
         if (isCountableReturnDelivery(delivery)) annualStoreEntry.returned++;
         if (isCountableFailedDelivery(delivery)) annualStoreEntry.failed++;
         if (isCountableAfterHoursPickup(delivery)) annualStoreEntry.afterHours++;
+        if (isInterStorePickupDelivery(delivery)) annualStoreEntry.interstorePickups++;
+        if (isInterStoreDropOffDelivery(delivery)) annualStoreEntry.interstoreDropoffs++;
       }
 
       if (!metrics.storeDataByMonth[monthIndex + 1]) metrics.storeDataByMonth[monthIndex + 1] = [];
       let monthlyStoreEntry = metrics.storeDataByMonth[monthIndex + 1].find(s => s.storeId === delivery.store_id);
       if (!monthlyStoreEntry) {
-        monthlyStoreEntry = { abbreviation: store.abbreviation, name: store.name, storeId: delivery.store_id, completed: 0, failed: 0, afterHours: 0, afterHoursPickups: 0, afterHoursDeliveries: 0, returned: 0, extra_km: 0, color: store.color, sortOrder: store.sort_order };
+        monthlyStoreEntry = { abbreviation: store.abbreviation, name: store.name, storeId: delivery.store_id, completed: 0, failed: 0, afterHours: 0, afterHoursPickups: 0, afterHoursDeliveries: 0, returned: 0, interstorePickups: 0, interstoreDropoffs: 0, extra_km: 0, color: store.color, sortOrder: store.sort_order };
         metrics.storeDataByMonth[monthIndex + 1].push(monthlyStoreEntry);
       }
       if (isCountableCompletedDelivery(delivery)) monthlyStoreEntry.completed++;
       if (isCountableReturnDelivery(delivery)) monthlyStoreEntry.returned++;
       if (isCountableFailedDelivery(delivery)) monthlyStoreEntry.failed++;
+      if (isInterStorePickupDelivery(delivery)) monthlyStoreEntry.interstorePickups++;
+      if (isInterStoreDropOffDelivery(delivery)) monthlyStoreEntry.interstoreDropoffs++;
       if (isCountableAfterHoursPickup(delivery)) {
         monthlyStoreEntry.afterHours++;
         if (delivery.patient_id) monthlyStoreEntry.afterHoursDeliveries++;
@@ -1846,12 +1867,14 @@ function processAdminMetrics(deliveries, stores, appUsers, patients, year, appFe
       if (!metrics.dailyStoreData[monthIndex + 1][delivery.store_id]) metrics.dailyStoreData[monthIndex + 1][delivery.store_id] = [];
       let dailyStoreEntry = metrics.dailyStoreData[monthIndex + 1][delivery.store_id].find(d => d.day === dayOfMonth);
       if (!dailyStoreEntry) {
-        dailyStoreEntry = { day: dayOfMonth, completed: 0, failed: 0, afterHours: 0, afterHoursPickups: 0, afterHoursDeliveries: 0, returned: 0, extra_km: 0, fees: 0 };
+        dailyStoreEntry = { day: dayOfMonth, completed: 0, failed: 0, afterHours: 0, afterHoursPickups: 0, afterHoursDeliveries: 0, returned: 0, interstorePickups: 0, interstoreDropoffs: 0, extra_km: 0, fees: 0 };
         metrics.dailyStoreData[monthIndex + 1][delivery.store_id].push(dailyStoreEntry);
       }
       if (isCountableCompletedDelivery(delivery)) dailyStoreEntry.completed++;
       if (isCountableReturnDelivery(delivery)) dailyStoreEntry.returned++;
       if (isCountableFailedDelivery(delivery)) dailyStoreEntry.failed++;
+      if (isInterStorePickupDelivery(delivery)) dailyStoreEntry.interstorePickups++;
+      if (isInterStoreDropOffDelivery(delivery)) dailyStoreEntry.interstoreDropoffs++;
       if (isCountableAfterHoursPickup(delivery)) {
         dailyStoreEntry.afterHours++;
         if (delivery.patient_id) dailyStoreEntry.afterHoursDeliveries++;
