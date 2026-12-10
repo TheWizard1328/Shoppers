@@ -30,6 +30,116 @@ const STORE_WORDS = /^(store|pharmacy|shop|pickup|pickup store|drug store|drugst
  * @returns {{type:'call_name', name:string}} call a person/store by name
  * @returns {{type:'unknown'}} speech captured but no command recognized
  */
+// ── Spoken values (voice value writes, v2.52.016) ───────────────────────────
+// The driver says "five dollars", "three fifty", "twelve ninety nine" or just
+// "5.50". Digits win; otherwise the word numbers below carry the money.
+const WORD_NUM = {
+  zero: 0, oh: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7,
+  eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14,
+  fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19,
+  twenty: 20, thirty: 30, forty: 40, fourty: 40, fifty: 50, sixty: 60,
+  seventy: 70, eighty: 80, ninety: 90,
+};
+
+const wordsToNumber = (phrase) => {
+  const words = String(phrase || '').toLowerCase().replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean);
+  if (!words.length) return null;
+  let total = 0;
+  let current = 0;
+  let seen = false;
+  for (const w of words) {
+    if (w === 'and') continue;
+    if (w in WORD_NUM) { current += WORD_NUM[w]; seen = true; continue; }
+    if (w === 'hundred') { current = (current || 1) * 100; seen = true; continue; }
+    if (w === 'thousand') { total += (current || 1) * 1000; current = 0; seen = true; continue; }
+  }
+  if (!seen) return null;
+  return total + current;
+};
+
+/**
+ * Read a spoken money amount. "five dollars", "five bucks", "three fifty",
+ * "twelve ninety nine", "$5.50", "5.50", "twenty". Returns dollars or null.
+ */
+export const parseSpokenMoney = (rawText) => {
+  const text = String(rawText || '').toLowerCase();
+  const dotted = text.match(/(\d+)\s*(?:\.|dollars?\s+and)\s*(\d{1,2})?/);
+  if (dotted && /\.|dollars? and/.test(text)) {
+    const d = Number(dotted[1]);
+    const c = dotted[2] === undefined ? 0 : Number(dotted[2]);
+    if (Number.isFinite(d)) return Math.round((d + (Number.isFinite(c) ? c / 100 : 0)) * 100) / 100;
+  }
+  const plain = text.match(/\$?\s*(\d+(?:\.\d{1,2})?)/);
+  if (plain) {
+    const n = Number(plain[1]);
+    if (Number.isFinite(n)) return n;
+  }
+  // "three fifty" / "twelve ninety nine": a tens word after the first number
+  const twoPart = text.match(/\b([a-z]+)\s+([a-z]+)\s*(?:dollars?|bucks)?\b/);
+  if (twoPart) {
+    const first = WORD_NUM[twoPart[1]];
+    const second = WORD_NUM[twoPart[2]];
+    if (Number.isFinite(first) && Number.isFinite(second) && second >= 10 && second < 100) {
+      return Math.round((first + second / 100) * 100) / 100;
+    }
+  }
+  const n = wordsToNumber(text.replace(/dollars?|bucks|cents?/g, ' '));
+  return Number.isFinite(n) ? n : null;
+};
+
+/**
+ * Read a unit + buzzer pair. The owner's rule: the buzzer lives in the unit
+ * number field with the word Buzz between them, and both spoken shapes mean
+ * the same thing — "update the unit number to 101 Buzz 123" and "update the
+ * unit number to 101 with a buzzer code of 123".
+ */
+export const parseUnitAndBuzz = (rawText) => {
+  const text = String(rawText || '').toLowerCase();
+  const buzzFirst = text.match(/buzz(?:er)?\s*(?:code\s*)?(?:is|to|of)?\s*([a-z0-9]{1,8})/);
+  const unitFirst = text.match(/unit\s*(?:number\s*)?(?:is|to|of)?\s*([a-z0-9]{1,8})/);
+  const bare = text.match(/(?:^|\s)([a-z]?\d{1,5}[a-z]?)(?=\s|$)/);
+  const unit = (unitFirst ? unitFirst[1] : (bare ? bare[1] : '')) || '';
+  const buzz = buzzFirst ? buzzFirst[1] : '';
+  const cleanUnit = /^\d/.test(unit) || /^[a-z]\d/i.test(unit) ? unit.toUpperCase().replace(/^([A-Z])(\d)/, '$1$2') : '';
+  const cleanBuzz = buzz && buzz !== cleanUnit.toLowerCase() ? buzz : '';
+  return { unit: cleanUnit, buzz: cleanBuzz };
+};
+
+// Preference and delivery-option vocabularies. dont_ring_bell is tested before
+// ring_bell because "don't ring the bell" contains "ring the bell".
+const PATIENT_PREFS = [
+  { field: 'dont_ring_bell', re: /\bdon\s*t\s+ring\b|\bdo\s+not\s+ring\b|\bno\s+bell\b/ },
+  { field: 'ring_bell', re: /\bring\s+(?:the\s+)?bell\b/ },
+  { field: 'call_upon_arrival', re: /\bcall\s+(?:up)?on\s+arrival\b|\bcall\s+(?:when|on)\s+(?:i\s+)?arriv/ },
+  { field: 'mailbox_ok', re: /\bmail\s?box\b/ },
+  { field: 'back_door', re: /\bback\s+door\b/ },
+];
+
+const DELIVERY_OPTIONS = [
+  { field: 'fridge_item', re: /\bfridge\b|\bkeep\s+(?:it\s+)?cold\b|\brefrigerat/ },
+  { field: 'oversized', re: /\boversize[d]?\b|\bbig\s+(?:package|parcel)\b/ },
+  { field: 'signature_needed', re: /\bsignature\b|\bsign\s+for\b/ },
+  { field: 'first_delivery', re: /\bfirst\s+delivery\b/ },
+  { field: 'no_charge', re: /\bno\s+charge\b/ },
+];
+
+const OFF_WORDS = /\b(?:off|remove|clear|disable|disable d|untick|uncheck|no|without|cancel)\b/;
+const ON_WORDS = /\b(?:on|add|enable|tick|check|set|put|yes|mark)\b/;
+
+/**
+ * Spoken target for a value write. Only these shapes count, so a phrase like
+ * "turn on call on arrival" is not mistaken for a target called "call on
+ * arrival": "for stop 6", "on stop 6", "for Dianne", "for the store".
+ */
+const extractTarget = (text) => {
+  const m = text.match(/\bfor\s+stop\s*(?:number\s*)?(\d{1,3})\b/)
+    || text.match(/\b(?:on|at)\s+stop\s*(?:number\s*)?(\d{1,3})\b/)
+    || text.match(/\bfor\s+(?:the\s+)?([a-z][a-z ]{1,30}?)(?=\s+(?:to|is|as|with|please|now)\b|$)/);
+  if (!m) return null;
+  const v = (m[1] || '').trim();
+  return v || null;
+};
+
 export const parseHeyDocCommand = (rawText) => {
   let text = normalize(rawText);
   if (!text) return { type: 'none', text: rawText };
@@ -61,6 +171,84 @@ export const parseHeyDocCommand = (rawText) => {
   // ── Update GPS (stop coordinates from the live position) ────────────
   if (/\b(?:update|set|fix|refresh|move)\b.*\b(?:gps|location)\b/.test(text)) {
     return { type: 'update_gps', text: rawText };
+  }
+
+  // ── Support ticket (voice asks the AI to raise it) ──────────────────
+  // Owner: "the voice assistant should be able to communicate with the AI
+  // assistant with regards to creating or pushing a support ticket to the app
+  // owner." The hook forwards the whole sentence to the AI, which owns the
+  // ticket action, so nothing is filed from the parser.
+  if (/\bsupport\s+ticket\b|\b(?:create|raise|open|push|file|send)\b.*\bticket\b|\breport\s+(?:a\s+)?(?:problem|issue|bug)\b|\btell\s+(?:the\s+)?(?:owner|admin)\b/.test(text)) {
+    return { type: 'ticket', text: rawText };
+  }
+
+  // ── Value writes (VOICE owns these; the AI only reads them back) ─────
+  // OWNER SPLIT (10 Dec 2026). Checked before the stop actions and before the
+  // info queries, because "update the phone number to ..." contains both a
+  // write verb and the word "phone". No name in the sentence means the stop
+  // the driver is on; a stop number or a stop name overrides that.
+  const writeVerb = /\b(?:change|update|set|make|add|remove|clear|delete|correct|fix|put|turn|switch)\b/.test(text);
+  const writeTarget = extractTarget(text);
+
+  if (writeVerb && /\bcod\b|\bcash\s+on\s+delivery\b|\bcollected\s+(?:type|as)\b|\bcollection\s+type\b/.test(text)) {
+    if (/\b(?:type|method|tender|collect(?:ed|ion)?\s+(?:type|as))\b/.test(text)) {
+      const typeWord = text.match(/\b(cash|debit|credit|cheque|check|e[\s-]?transfer|interac)\b/);
+      if (typeWord) {
+        const raw = typeWord[1].replace(/[\s-]/g, '');
+        const value = /^check$/i.test(raw) ? 'Cheque'
+          : /^e?transfer$|^interac$/i.test(raw) ? 'E-Transfer'
+          : raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase();
+        return { type: 'set_cod_type', value, target: writeTarget, text: rawText };
+      }
+    }
+    const clearAll = /\b(?:clear|remove|delete|wipe|take\s+off|drop)\b/.test(text) && !/\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|hundred)\b/.test(text);
+    const op = clearAll ? 'clear' : /\badd\b|\bmore\b/.test(text) ? 'add' : /\bremove\b|\btake\b|\bdrop\b/.test(text) ? 'remove' : 'set';
+    const value = clearAll ? 0 : parseSpokenMoney(text);
+    if (value !== null) return { type: 'set_cod_amount', op, value, target: writeTarget, text: rawText };
+  }
+
+  if (writeVerb && /\bphone\b|\bphone\s+number\b/.test(text)) {
+    const spoken = text.match(/\b(?:to|is|as)\s+(.+)$/);
+    const digits = (spoken ? spoken[1] : text).replace(/[^0-9]/g, '');
+    // A trailing "for Dianne" is common for a phone write, so fall back to the
+    // whole sentence when the prefix has no target (digits never look like a name).
+    const phonePrefix = spoken ? text.slice(0, spoken.index) : text;
+    const phoneTarget = extractTarget(phonePrefix) || extractTarget(text);
+    if (digits.length >= 7) return { type: 'set_phone', value: digits, target: phoneTarget, text: rawText };
+    const wordy = wordsToNumber((spoken ? spoken[1] : '').replace(/[^a-z ]/g, ' '));
+    if (Number.isFinite(wordy) && String(wordy).length >= 7) {
+      return { type: 'set_phone', value: String(wordy), target: phoneTarget, text: rawText };
+    }
+  }
+
+  if (writeVerb && /\bunit\b|\bbuzz(?:er)?\b/.test(text)) {
+    const { unit, buzz } = parseUnitAndBuzz(text);
+    if (unit || buzz) return { type: 'set_unit', unit, buzz, target: writeTarget, text: rawText };
+  }
+
+  if (writeVerb && /\bnotes?\b|\bcomments?\b|\binstructions?\b/.test(text)) {
+    const spoken = text.match(/\b(?:to|says?|saying|is|that\s+says|reads?)\s+(.+)$/);
+    if (spoken && spoken[1].trim()) {
+      const value = spoken[1].trim();
+      const isDeliveryNote = /\b(?:delivery|driver)\s+notes?\b|\bdelivery\s+instructions?\b/.test(text);
+      // The target can only come from the part before the note text, or a note
+      // like "leave at the side door" would be read as a stop name.
+      const prefix = text.slice(0, spoken.index);
+      return { type: isDeliveryNote ? 'set_delivery_notes' : 'set_patient_notes', value, target: extractTarget(prefix), text: rawText };
+    }
+  }
+
+  if (writeVerb) {
+    const pref = PATIENT_PREFS.find((p) => p.re.test(text));
+    if (pref) {
+      const on = pref.field === 'dont_ring_bell' ? !OFF_WORDS.test(text) : (OFF_WORDS.test(text) ? false : true);
+      return { type: 'set_patient_pref', field: pref.field, on, target: writeTarget, text: rawText };
+    }
+    const option = DELIVERY_OPTIONS.find((o) => o.re.test(text));
+    if (option) {
+      const on = OFF_WORDS.test(text) ? false : (ON_WORDS.test(text) ? true : true);
+      return { type: 'set_delivery_option', field: option.field, on, target: writeTarget, text: rawText };
+    }
   }
 
   // ── Navigate (hand off to the maps app) ────────────────────────────

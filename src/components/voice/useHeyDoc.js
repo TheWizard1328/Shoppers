@@ -11,6 +11,7 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { parseHeyDocCommand, resolveCallTarget } from './heyDocParser';
 import { askRxAssist, isRxAssistLikelyUnavailable } from '@/components/utils/rxAssistClient';
 import { getMapsUrl } from '@/components/utils/mapHelpers';
+import { applyVoiceDataWrite, resolveVoiceTarget, describeVoiceWrite } from './voiceDataWrites';
 
 // ── Native APK speech shim ──────────────────────────────────────────────
 // The Android WebView does NOT implement the Web Speech API. When we're
@@ -351,6 +352,26 @@ export function useHeyDoc({ currentUser, filteredDeliveries, patients, stores, a
           });
           return;
         }
+        // ── Voice value write (owner split, 10 Dec 2026) ───────────────
+        // The read-back already named the stop and the exact value; a yes here
+        // writes it through the same path a hand edit takes.
+        if (pending.kind === 'write') {
+          showChip('info', 'Saving', `${pending.label}…`, 'Saving that now.');
+          applyVoiceDataWrite({
+            delivery: pending.delivery,
+            intent: pending.intent,
+            patients: patients || [],
+          }).then((res) => {
+            if (res?.ok) {
+              showChip('on', 'Saved', res.message, res.speech);
+            } else {
+              showChip('error', 'Not saved', res?.message || 'The save failed.', res?.speech || 'That did not save, so nothing changed.');
+            }
+          }).catch((e) => {
+            showChip('error', 'Not saved', String(e?.message || e), 'That did not save, so nothing changed.');
+          });
+          return;
+        }
         window.dispatchEvent(new CustomEvent('heydoc:stopAction', { detail: { deliveryId: pending.deliveryId, action: pending.action } }));
         showChip('info', 'Working on it', pending.progressBody, pending.progressSpeech);
         return;
@@ -389,6 +410,10 @@ export function useHeyDoc({ currentUser, filteredDeliveries, patients, stores, a
         'Navigate — opens maps for this stop',
         'Update my GPS — moves this stop to where you are',
         'Go on duty / go off duty / take a break — with a yes confirm',
+        'Phone, notes, unit and buzzer — "update the unit number to 101 Buzz 123"',
+        'COD — "add five dollars to the COD", "change the collected type to debit"',
+        'Preferences and options — "turn on call on arrival", "remove the fridge item"',
+        'Support ticket — "create a support ticket"',
       ].join('\n');
       showChip('info', 'Available commands', body,
         'You can ask for the name, address, phone number, or notes of your current stop. Say call the store, or call, then a name, to dial anyone. Say optimize my route to re-order your stops. Say start, complete, fail, return, retry, restart or delete to work a stop, say navigate to open maps, say update my GPS to move the stop to where you are, or say go on duty, go off duty or take a break. Anything I change, I will always ask for a yes first.');
@@ -426,6 +451,49 @@ export function useHeyDoc({ currentUser, filteredDeliveries, patients, stores, a
       }
       showChip('call', 'Navigating', address, `Opening directions to ${stop.patient_id ? (patient?.full_name || 'the stop') : (store?.name || 'the pickup')}.`);
       window.open(url, '_blank');
+      return;
+    }
+
+    // ── Voice value writes (owner split, 10 Dec 2026) ──────────────────
+    // VOICE owns these; the AI panel only reads the same fields back. Every one
+    // names the resolved stop and the exact new value, then waits for a yes.
+    if (command.type === 'set_phone' || command.type === 'set_patient_notes'
+      || command.type === 'set_delivery_notes' || command.type === 'set_unit'
+      || command.type === 'set_cod_amount' || command.type === 'set_cod_type'
+      || command.type === 'set_patient_pref' || command.type === 'set_delivery_option') {
+      const resolved = resolveVoiceTarget({
+        deliveries: filteredDeliveries || [],
+        currentStop: stop,
+        targetText: command.target,
+      });
+      if (resolved.error) {
+        if (resolved.error === 'no_current_stop') {
+          showChip('error', 'No stop', 'You are not on a stop right now.',
+            'You are not on a stop right now, so name the stop you want.');
+        } else if (resolved.error === 'stop_number_not_found') {
+          showChip('error', 'No such stop', `There is no stop ${resolved.number} on this route.`,
+            `There is no stop ${resolved.number} on this route.`);
+        } else if (resolved.error === 'ambiguous') {
+          showChip('error', 'Which one?', `${resolved.target} matches ${resolved.candidates.join(' and ')}.`,
+            `Which stop did you mean, ${resolved.candidates.join(' or ')}?`);
+        } else {
+          showChip('error', 'No such stop', `I could not find "${resolved.target}".`,
+            `I could not find a stop called ${resolved.target}.`);
+        }
+        return;
+      }
+      const readBack = describeVoiceWrite(command, resolved.label);
+      pendingActionRef.current = { kind: 'write', intent: command, delivery: resolved.delivery, label: resolved.label };
+      pendingTimerRef.current = setTimeout(() => { pendingActionRef.current = null; }, 20000);
+      setAwaiting(true);
+      showChip('info', 'Confirm', `${readBack} Say yes to confirm, or no to cancel.`, `${readBack} Say yes to confirm, or no to cancel.`);
+      return;
+    }
+
+    // ── Support ticket: the AI owns the ticket action, so hand it over ──
+    if (command.type === 'ticket') {
+      showChip('info', 'Sending to the assistant', command.text, 'Passing that to the assistant.');
+      askAiFallback(`Create a support ticket for the app owner with this report from the driver: ${command.text}`);
       return;
     }
 

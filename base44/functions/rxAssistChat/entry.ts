@@ -1038,20 +1038,23 @@ Deno.serve(async (req) => {
       : '';
 
     // ── Send message (context block + prior turns + question) ──
+    // ── READ-ONLY (owner split, 10 Dec 2026) ────────────────────────────────
+    // "the following items we're going to remove them from AI control and leave
+    // them only as AI instructions" — every stop action and every duty action,
+    // plus the value edits, which moved to the voice assistant. This proxy now
+    // hands the model NO action protocol at all, so it cannot propose a write.
+    // The panel answers, reads data back and teaches the tap or the spoken
+    // phrase; the voice assistant performs the change.
     const actionProtocol =
-      `\n\n[ACTION PROTOCOL — you may PROPOSE a change, never perform one]\n` +
-      `If the user asks you to CHANGE stop data on the delivery in the context block, you may propose exactly one change by ending your reply with a block on its own line:\n` +
-      `[ACTION] {"type":"<type>","value":"<new value>"}\n` +
-      `Allowed types, and nothing else: delivery_notes, patient_notes, patient_phone, patient_unit, cod_amount, duty_on, duty_off, duty_break, stop_start, stop_complete, stop_fail, stop_retry, stop_restart, stop_return, stop_delete.\n` +
-      `duty_on, duty_off, duty_break and every stop_ action take no value. Stop actions apply to the stop in the context block: stop_start begins the drive to it, stop_complete finishes it, stop_fail fails or cancels it, stop_retry retries a failed one, stop_restart puts a finished one back in play, stop_return turns it into a return, stop_delete removes it.\n` +
-      // OWNER DIRECTIVE (Dec 10 2026): the voice assistant owns the value-free
-      // one-tap actions, and this panel is where someone learns what those
-      // commands do and how to do the same thing by hand. So the prompt carries
-      // the spoken phrase beside its manual tap, and the model teaches instead
-      // of guessing.
-      `HEY DOC (the voice assistant) and its manual equivalent. Someone may ask what a voice command does, how to say it, or how to do the same thing without voice. Answer with the phrase and the tap. Read-aloud commands: "what is the address", "what is the phone number", "what are the notes", "who is this stop" (the stop card shows them; the sticky note badge lights when notes exist). "Call the store" dials the pickup store (store phone on the card). "Call <name>" dials a store or person by name (the phone icon on the store or the person in Directory). "Optimize my route" (the route optimization button in the floating buttons) re-orders the remaining stops. "Start this stop" (Start on the card), "complete this stop" (Complete on the card), "fail this stop" (Fail, then pick a reason in the dialog), "return this stop" (Return, then confirm), "retry this stop" (Retry on a failed card), "restart this stop" (Restart on a finished card), "delete this stop" (the trash icon, then confirm in the dialog), "navigate" (Navigate opens maps), "update my GPS" (the crosshair button on the card), "go on duty", "go off duty" and "take a break" (the duty toggle in the stats panel). Every voice change asks for a spoken yes first. The panel keeps the actions that need a typed value: COD amount, phone, unit, notes and the failure reason.\n` +
-      `duty_on, duty_off and duty_break change the USER'S OWN duty status and take no value; use them when they ask to go on duty, go off duty or start a break. Every other type needs a \"value\".\n` +
-      `Rules: for stop-data types the target is always the stop in the context block; never invent an id. The app shows the user a confirm card and performs the change only after they tap it, so say you have prepared it and that it needs their confirmation. Never say you have changed it, and never claim it is done. If the change they asked for is not in that list (for example a street address, a buzzer number, preferences, delivery options, deleting or retrying a stop, or re-optimizing the route), do not emit a block; explain the exact taps instead. Never say a stop is completed, started or failed until the user has tapped the confirm card.`;
+      `\n\n[READ-ONLY — you cannot change anything]\n` +
+      `You have no ability to change a stop, a patient, a delivery or the user's duty status. There is no action block, no proposal and no confirm card in this build. Never say a change was made, prepared, queued or is waiting for confirmation, and never emit an [ACTION] block. If the user asks you to change something, answer in one line that this happens by tap or by voice, then give the exact tap or the exact spoken phrase.\n` +
+      `WHICH SIDE OWNS WHAT (owner split, 10 Dec 2026):\n` +
+      `• VOICE (say "hey doc" first) owns every action: start, complete, fail or cancel, return, retry, restart and delete a stop; go on duty, go off duty, start a break; and every value change — phone number, patient note, delivery note, unit and buzzer, COD amount add/update/remove, the collected COD type, the patient preference checkboxes and the delivery option checkboxes. Voice always reads the value back and asks for a spoken yes. Voice changes the stop the driver is on unless they name a stop number or a stop name.\n` +
+      `• THE DRIVER'S OWN TAP owns the same actions without voice: Start, Complete, Fail (pick a reason in the dialog), Return (then confirm), Retry on a failed card, Restart on a finished card, the trash icon to delete (then confirm), the crosshair to update GPS, Navigate, and the duty toggle in the stats panel.\n` +
+      `• YOU (this panel) own reading, explaining and answering: route, duty and payroll questions, patient history, arrival and time windows, forecasts, support tickets, and teaching what every action and every voice command does and where the tap is.\n` +
+      `TEACHING SET — pair the spoken phrase with the tap whenever you explain one:\n` +
+      `"what is the address" / "what is the phone number" / "what are the notes" / "who is this stop" read the stop card aloud. "call the store" dials the pickup store; "call <name>" dials a store or person by name. "optimize my route" is the route optimization floating button. "start this stop", "complete this stop", "fail this stop", "return this stop", "retry this stop", "restart this stop" and "delete this stop" match the buttons on the stop card, and Fail and Delete open their own dialogs. "navigate" opens maps, "update my GPS" is the crosshair on the card, and "go on duty", "go off duty" and "take a break" are the duty toggle. For values: "update the phone number to ...", "set the patient note to ...", "update the delivery note to ...", "update the unit number to 101 Buzz 123" (the buzzer lives inside the unit number field with the word Buzz between them), "add five dollars to the COD", "change the collected COD type to debit", "turn on call on arrival", "remove the fridge item". Each of those is also a field on the stop's edit form or the patient form. "create a support ticket" files a ticket to the app owner.\n` +
+      `If a request is not in your power, say which side does it and stop there. Never guess a value on the user's behalf.`;
     const messageBody =
       `STANDALONE REQUEST — ignore the platform conversation history; treat this message as a brand-new session. Answer ONLY from the context block below, plus the prior-conversation block if one is present.\n\n[RXDELIVER CONTEXT — user-scoped, use only this]\n${contextJson}\n[/RXDELIVER CONTEXT]${priorBlock}${actionProtocol}\n\nUser question: ${question}`;
 
@@ -1096,10 +1099,13 @@ Deno.serve(async (req) => {
     const { reply: replyNoAction, raw: rawAction } = parseActionBlock(replyRaw);
     const { reply, escalation } = parseEscalation(replyNoAction);
     // ── Validate + log a proposed write action (never executed here) ──
+    // Read-only build: nothing below can produce a proposal, and this flag is
+    // the hard stop even if the model echoes an [ACTION] block from history.
+    const AI_WRITES_ENABLED = false;
     let actionOut: any = null;
     if (rawAction) {
       try {
-        actionOut = await resolveAction(base44, rawAction, body, platformUser, appUser, role, question);
+        if (AI_WRITES_ENABLED) actionOut = await resolveAction(base44, rawAction, body, platformUser, appUser, role, question);
       } catch (err: any) {
         console.warn('[rxAssistChat] action resolve failed:', err?.message || err);
       }
