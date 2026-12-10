@@ -65,6 +65,29 @@ export function usePullToSyncDataReadyEffect({
           driverLocationPoller.processLocationData(currentUser, freshDeliveries || [], drivers, stores, appUsersForPoller, selectedDate, true, 'Dashboard', showAllDriverMarkers || selectedDriverId === 'all');
         }
 
+        // OWNER REPORT (Dec 9 2026, every device): "it is like the IDB only has a
+        // partial data set and never updates with the Refresh spinner or offline DB
+        // sync button or the background syncs." This event is where the COMPLETE
+        // server set for a date actually arrives, so it is also the only place that
+        // can make the local store match it. Without this the store kept whatever
+        // handful of rows its last delta wrote, every load repainted that short slice
+        // first, and no refresh could ever fix it.
+        if (hasDeliveryPayload && Array.isArray(freshDeliveries) && freshDeliveries.length > 0) {
+          const _healDate = eventDeliveryDate || freshDeliveries[0]?.delivery_date;
+          if (_healDate) {
+            try {
+              const { offlineDB } = await import('@/components/utils/offlineDatabase');
+              const _localRows = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, _healDate).catch(() => []);
+              const _localCount = Array.isArray(_localRows) ? _localRows.length : 0;
+              if (freshDeliveries.length > _localCount) {
+                const heal = await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, freshDeliveries);
+                console.warn(`[OfflineDB] ${_healDate} store short — ${_localCount} stored vs ${freshDeliveries.length} from the server; rewrite ${heal?.success ? 'OK ' + (heal.count || 0) : 'FAILED ' + (heal?.error || 'unknown')}`);
+              }
+            } catch (healError) {
+              console.warn('[OfflineDB] server-set store rewrite failed:', healError?.message || healError);
+            }
+          }
+        }
         if (hasDeliveryPayload) {
           window.dispatchEvent(new CustomEvent('deliveriesUpdated', { detail: { deliveryDate: format(selectedDate, 'yyyy-MM-dd'), triggeredBy: 'pullToSyncDataReady', forceFullUpdate: true } }));
         }

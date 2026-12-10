@@ -415,20 +415,48 @@ export const loadPriorityData = async (selectedDateStr, cityId = null, filters =
       if (cityStores.length > 0) deliveryFilter.store_id = { $in: cityStores };
     }
     const dStampKey = `Delivery:priority:${selectedDateStr}:${cityId || 'all'}`;
-    const dStamp = await readSyncStamp(dStampKey);
+    const dStatus = await offlineDB.getSyncStatus(dStampKey).catch(() => null);
+    const dStamp = dStatus?.lastSyncDate || null;
+    // OWNER REPORT (Dec 9 2026, all five surfaces at once): "every time I load
+    // Robert Dec 8 there is only 2 stops ... Dec 9 only 11 ... it is like the IDB
+    // only has a partial data set and never updates". A delta stamp is only a valid
+    // base if a FULL pull for this scope actually put its rows in the store. A stamp
+    // can outlive the rows it described (store wipe, DB upgrade, data clear), and
+    // then every pass fetches just the handful of rows changed since that stamp, so
+    // the date never refills and every device shows the same short slice. Two hard
+    // requirements now: a scope with no recorded full pull does one, and a local
+    // slice smaller than the last full pull's row count does one too.
+    const lastFullCount = Number(dStatus?.recordCount) || 0;
+    const dHadFullPull = !!dStatus?.lastFullSync;
+    let localDateCount = -1;
     const fetchFilter = { ...deliveryFilter };
-    if (dStamp) fetchFilter.updated_date = { $gte: overlapIso(dStamp) };
+    if (dStamp && dHadFullPull) {
+      const _localNow = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDateStr).catch(() => []);
+      localDateCount = Array.isArray(_localNow) ? _localNow.length : 0;
+      if (localDateCount >= lastFullCount) {
+        fetchFilter.updated_date = { $gte: overlapIso(dStamp) };
+      } else {
+        console.warn(`[PrioritySync] local store short for ${selectedDateStr} — ${localDateCount} rows vs ${lastFullCount} from the last full pull; pulling the whole date instead of a delta`);
+      }
+    } else if (dStamp) {
+      console.warn(`[PrioritySync] no full pull on record for ${selectedDateStr} — pulling the whole date, not a delta`);
+    }
     // BOOT GRACE (w32): inside the first minute, if IDB already holds this date,
     // answer from IDB and skip the heavy server filter + its write entirely.
+    // Tightened: only when the local slice is as complete as the last full pull,
+    // otherwise the grace would keep a short store short forever.
     let serverDeliveries = null;
     let servedFromIdb = false;
     const bootGraceMs = Date.now() - BOOT_AT;
     if (bootGraceMs < BOOT_GRACE_MS) {
       const localRows = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDateStr).catch(() => []);
-      if (Array.isArray(localRows) && localRows.length > 0) {
+      const _graceCount = Array.isArray(localRows) ? localRows.length : 0;
+      if (_graceCount > 0 && dHadFullPull && _graceCount >= lastFullCount) {
         servedFromIdb = true;
         console.log(`[PrioritySync] boot grace (${Math.round(bootGraceMs / 1000)}s) — ${localRows.length} ${selectedDateStr} deliveries served from IDB; server delta deferred to the next pass`);
         notifySyncStatus({ status: 'syncing', entity: 'Deliveries', progress: 55, count: localRows.length });
+      } else if (_graceCount > 0) {
+        console.warn(`[PrioritySync] boot grace skipped — local store has ${_graceCount} rows for ${selectedDateStr}, last full pull had ${lastFullCount}; going to the server`);
       }
     }
     if (!servedFromIdb) {
@@ -463,7 +491,18 @@ export const loadPriorityData = async (selectedDateStr, cityId = null, filters =
     // No stamp write on the IDB-served boot path: the next pass must still pull
     // the real delta (a stamp here would make it look already synced).
     if (!servedFromIdb) {
-      await offlineDB.updateSyncStatus(dStampKey, { status: 'synced', recordCount: (deliveries || []).length });
+      // recordCount is the FULL-pull row count, kept as the completeness reference.
+      // A delta pass must not overwrite it with its own small count, or the "store
+      // is short" test above would start believing a short store is complete.
+      if (fetchFilter.updated_date) {
+        await offlineDB.updateSyncStatus(dStampKey, { status: 'synced' });
+      } else {
+        await offlineDB.updateSyncStatus(dStampKey, {
+          status: 'synced',
+          recordCount: (deliveries || []).length,
+          lastFullSync: new Date().toISOString(),
+        });
+      }
     }
     invalidateEntityCache('Delivery');
     notifySyncStatus({ status: 'syncing', entity: 'Deliveries', progress: 55, count: deliveries.length });
