@@ -41,7 +41,7 @@ export function pickupFloorStart(pickupWindowStart, padMinutes = 5) {
   return `${String(Math.floor(total / 60) % 24).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }
 
-export function buildReturnDeliveryData({ originalDelivery, originalPatient, returnPatient, store, routeDate, routeDateDeliveries, finalStoreId, finalAmpm, currentUser, generateUniqueSID, nextTrackingNumber, patients, preferredTravelMode, pickupWindowStart = null, puid: resolvedPuid = null }) {
+export function buildReturnDeliveryData({ originalDelivery, originalPatient, returnPatient, store, routeDate, routeDateDeliveries, finalStoreId, finalAmpm, currentUser, generateUniqueSID, nextTrackingNumber, patients, preferredTravelMode, pickupWindowStart = null, puid: resolvedPuid = null, nowHHMM = null }) {
   // OWNER FIX (Nov 30 2026): the CALLER resolves the pickup that exists on the
   // ROUTE DATE. This used to ignore it and take the failed delivery's puid, so a
   // return placed on another day pointed at a pickup from the failed day (the
@@ -55,6 +55,9 @@ export function buildReturnDeliveryData({ originalDelivery, originalPatient, ret
   // matches the stamp wording used everywhere else.
   const driverNotes = `For: ${failedPatientName}${returnDateTag(originalDelivery?.delivery_date)}\n(RTN)`;
 
+  // OWNER RULE (Dec 10 2026): today returns never start before now.
+  const _returnStart = clampTodayStart(pickupFloorStart(pickupWindowStart), { routeDate, nowHHMM: nowHHMM || null });
+
   return {
     delivery_id: `DID-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
     created_by_app_user_id: currentUser?.id || null,
@@ -66,10 +69,13 @@ export function buildReturnDeliveryData({ originalDelivery, originalPatient, ret
     delivery_date: routeDate,
     // OWNER RULE (Nov 30 2026): a return is a store run — its start comes from
     // its OWN pickup (+5), never from the failed delivery's window.
-    delivery_time_start: pickupFloorStart(pickupWindowStart),
+    // OWNER RULE (Dec 10 2026): ...but a return confirmed for TODAY is never
+    // stamped earlier than the current time, so clampTodayStart lifts a floor
+    // that has already passed up to now.
+    delivery_time_start: _returnStart,
     // OWNER RULE (Nov 30 2026, aligned with Retry): the return carries its own
     // ETA = the same pickup floor, so the ladder cannot invent one.
-    delivery_time_eta: pickupFloorStart(pickupWindowStart),
+    delivery_time_eta: _returnStart,
     delivery_time_end: null,
     status: 'in_transit',
     delivery_notes: driverNotes,
@@ -127,6 +133,27 @@ export const getEdmontonDate = () => {
   const p = EDM_DATE_FORMATTER.formatToParts(new Date());
   return `${p.find(x => x.type === 'year').value}-${p.find(x => x.type === 'month').value}-${p.find(x => x.type === 'day').value}`;
 };
+
+const EDM_TIME_FORMATTER = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Edmonton', hour: '2-digit', minute: '2-digit', hour12: false });
+export const getEdmontonTime = () => EDM_TIME_FORMATTER.format(new Date());
+
+// OWNER RULE (Dec 10 2026): the pickup floor (+5 on the store's window) is the
+// rule for a return placed on ANOTHER day — the Tomorrow button, or the only
+// Confirm button when the failed date is already past. It is NOT the rule for a
+// return confirmed for TODAY: "if we are confirming a return for today then the
+// delivery start time cannot be before the current time." So a today return
+// takes the later of its floor and the Edmonton clock; a floor still ahead of
+// now keeps winning, and a blank floor becomes now instead of staying blank.
+export function clampTodayStart(start, { routeDate = null, nowHHMM = null } = {}) {
+  const isToday = String(routeDate || '').slice(0, 10) === getEdmontonDate();
+  if (!isToday) return start;
+  const now = /^\d{1,2}:\d{2}$/.test(String(nowHHMM || '').trim()) ? String(nowHHMM).trim() : getEdmontonTime();
+  const raw = String(start || '').trim();
+  if (!/^\d{1,2}:\d{2}$/.test(raw)) return now;
+  const [rh, rm] = raw.split(':').map(Number);
+  const [nh, nm] = now.split(':').map(Number);
+  return (rh * 60 + rm) >= (nh * 60 + nm) ? raw : now;
+}
 
 /**
  * Find an existing incomplete return stop for the same store on the driver's route.
