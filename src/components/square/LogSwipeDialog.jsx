@@ -32,12 +32,35 @@ export default function LogSwipeDialog({ open, card, onClose, onSave, currentUse
     setDate(todayStr());
   }, [open]);
 
-  const fmtDraft = (cents) => `$${(Number(cents || 0) / 100).toFixed(2)}`;
+  // OWNER REQUEST (Dec 9 2026): "I need the Log Pending swipes to be able to
+  // accept negative values on the Square Balances page." A negative swipe is
+  // money going BACK onto the card (a reversal of a swipe that was logged in
+  // error, or a credit the store received), so it must add to the card balance
+  // instead of deducting from it.
+  const fmtDraft = (cents) => {
+    const c = Number(cents || 0);
+    return `${c < 0 ? '-' : ''}$${(Math.abs(c) / 100).toFixed(2)}`;
+  };
 
   if (!open) return null;
 
-  const draftCents = Math.round(Number(String(amount).replace(/[^0-9.]/g, '')) * 100);
-  const draftValid = draftCents > 0;
+  // The minus sign is read from anywhere in what was typed, because the phone
+  // keypad's decimal key has no minus and the sign may come from the ± toggle.
+  const amountText = String(amount).trim();
+  const amountDigits = amountText.replace(/[^0-9.]/g, '');
+  const parsedCents = Math.round(Number(amountDigits) * 100);
+  const isNegative = /-/.test(amountText);
+  const draftCents = (Number.isFinite(parsedCents) ? parsedCents : 0) * (isNegative ? -1 : 1);
+  // Any real amount is allowed, positive or negative. Zero is not a swipe.
+  const draftValid = draftCents !== 0;
+
+  const toggleSign = () => {
+    setAmount((prev) => {
+      const raw = String(prev ?? '').trim();
+      if (!raw) return '-';
+      return raw.startsWith('-') ? raw.slice(1) : `-${raw}`;
+    });
+  };
 
   const addEntry = () => {
     if (!draftValid) {
@@ -99,7 +122,25 @@ export default function LogSwipeDialog({ open, card, onClose, onSave, currentUse
         <div className="p-4 space-y-3">
           <div>
             <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Amount</label>
-            <Input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="3.09" autoFocus />
+            <div className="flex items-center gap-2">
+              <Input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="3.09" autoFocus />
+              <button
+                type="button"
+                onClick={toggleSign}
+                title={isNegative ? 'Make this a positive swipe' : 'Make this a negative swipe (money back onto the card)'}
+                aria-label="Flip the sign of the swipe amount"
+                aria-pressed={isNegative}
+                className={`shrink-0 h-9 w-9 rounded-md border text-sm font-semibold leading-none flex items-center justify-center ${isNegative
+                  ? 'border-emerald-400 bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-700'
+                  : 'border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300'}`}>
+                ±
+              </button>
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              {isNegative
+                ? 'Negative: this amount goes back onto the card'
+                : 'Use ± for a negative swipe (money back onto the card)'}
+            </div>
           </div>
           <div>
             <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">Swiped on</label>

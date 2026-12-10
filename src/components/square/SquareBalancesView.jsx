@@ -53,7 +53,12 @@ const isTrueNotTappedMark = (mark) => !!mark && mark.notTapped === true && mark.
 const SPEND_MARKS_KEY = 'square_card_spend_marks';
 // DEFAULT_FOLDER_RATE + fee-sheet math now come from useSquareBalancesSummary.
 
-const fmtMoney = (n) => `$${(Math.round((Number(n) || 0) * 100) / 100).toFixed(2)}`;
+// OWNER REQUEST (Dec 9 2026): a negative pending swipe is money back onto the
+// card, so it has to read -$5.00, not $-5.00.
+const fmtMoney = (n) => {
+  const v = Math.round((Number(n) || 0) * 100) / 100;
+  return v < 0 ? `-$${Math.abs(v).toFixed(2)}` : `$${v.toFixed(2)}`;
+};
 
 
 function daysSince(iso) {
