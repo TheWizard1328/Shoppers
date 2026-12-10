@@ -540,6 +540,46 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
         if (!_c?.id || _c.id === tempId || (realReturn?.id && _c.id === realReturn.id)) continue;
         writeBatch.push({ id: _c.id, data: { stop_order: _c.to } });
       }
+      // OWNER REPORT (Dec 10 2026): "I had to hit the refresh spinner to get the
+      // final stop order number to update — the initial UI update showed the
+      // return is stop 11 and the pickup still 10, but the return had the correct
+      // next flag. The stop order numbers did not come in on that first websocket
+      // receive." The flag had a local write of its own, but the renumbered rows
+      // only ever went to the SERVER (bulkUpdateDeliveries), and our own write's
+      // WS echo is suppressed for five minutes, so this device kept the
+      // pre-optimize numbers until a manual refresh. Every patch we send must
+      // also land locally, including rows the optimizer wrote but did not hand
+      // back in freshDeliveries.
+      try {
+        const _patchById = new Map();
+        for (const w of writeBatch) {
+          if (w?.id && w.data) _patchById.set(String(w.id), w.data);
+        }
+        if (_patchById.size) {
+          const _patched = new Set();
+          finalDeliveries = finalDeliveries.map((d) => {
+            const patch = d?.id ? _patchById.get(String(d.id)) : null;
+            if (!patch) return d;
+            _patched.add(String(d.id));
+            return { ...d, ...patch };
+          });
+          const _missing = [..._patchById.keys()].filter((id) => !_patched.has(id));
+          if (_missing.length) {
+            const _allRows = await offlineDB.getAll(offlineDB.STORES.DELIVERIES).catch(() => []);
+            const _rowById = new Map((_allRows || []).map((r) => [String(r?.id), r]));
+            for (const id of _missing) {
+              const base = _rowById.get(id);
+              if (base) finalDeliveries = [...finalDeliveries, { ...base, ..._patchById.get(id) }];
+            }
+          }
+          if (_missing.length) {
+            console.log(`[CREATE RETURN] merged ${_patchById.size} server patch(es) locally (${_missing.length} row(s) freshDeliveries never returned)`);
+          }
+        }
+      } catch (_mergePatchErr) {
+        console.warn('[CREATE RETURN] local patch merge skipped:', _mergePatchErr?.message || _mergePatchErr);
+      }
+
       if (writeBatch.length > 0) {
         base44.functions.invoke('bulkUpdateDeliveries', { updates: writeBatch }).catch((e) => {
           console.warn('⚠️ [CREATE RETURN] bulkUpdateDeliveries failed:', e?.message || e);
