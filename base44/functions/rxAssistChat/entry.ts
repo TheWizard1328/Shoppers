@@ -35,6 +35,9 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
 const RXASSIST_BASE = Deno.env.get('RXASSIST_BASE_URL') ||
   'https://app.base44.com/api/agents/6a9b985ac88c01ac82209999';
 const DAILY_CAP = parseInt(Deno.env.get('RXASSIST_DAILY_CAP') || '30', 10);
+// Exchanges kept in the per-user rolling transcript. Six is enough for pronouns
+// and follow-ups ("and the next one") without turning the prompt into a log.
+const MEMORY_TURNS = 6;
 const AGENT_TIMEOUT_MS = 27000; // client times out at 30s — stay under it
 const FINISHED_STATUSES = new Set(['completed', 'failed', 'cancelled']);
 
@@ -71,6 +74,31 @@ function scrubPhi(text: string): string {
   return String(text || '')
     .replace(/\b\d{7,}\b/g, '[redacted]')
     .replace(/\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b/g, '[redacted]');
+}
+
+// Memory scrubbing. The rolling transcript is stored in RxAssistSession, so it
+// must never hold PHI. scrubPhi kills digit runs (phones, HINs); this also strips
+// the patient name, address, unit and the record ids the context block carried.
+function scrubForMemory(text: string, contextJson: string): string {
+  let out = scrubPhi(String(text || ''));
+  try {
+    const ctx = JSON.parse(contextJson || '{}');
+    const p = ctx?.patient;
+    const sensitive: string[] = [];
+    if (p) {
+      for (const v of [p.full_name, p.address, p.phone, p.unit]) if (v) sensitive.push(String(v));
+    }
+    if (ctx?.delivery?.id) sensitive.push(String(ctx.delivery.id));
+    if (ctx?.delivery?.patient_id) sensitive.push(String(ctx.delivery.patient_id));
+    for (const v of sensitive) {
+      if (!v || v.length < 3) continue;
+      out = out.split(v).join('[redacted]');
+    }
+    // A first name alone still identifies when the full name was known.
+    const first = String(p?.full_name || '').trim().split(/\s+/)[0];
+    if (first && first.length >= 4) out = out.split(first).join('[patient]');
+  } catch (_) { /* fall back to the digit-scrubbed text */ }
+  return out.replace(/\s+/g, ' ').trim().slice(0, 320);
 }
 
 // ── RxAssist (Superagent) API client — response-shape tolerant ──────────────
@@ -171,6 +199,12 @@ function parseEscalation(reply: string): { reply: string; escalation: Escalation
 
 async function buildContext(base44: any, body: any, platformUser: any, appUser: any, role: string): Promise<string> {
   const isOwner = platformUser?.role === 'admin';
+  // CRITICAL (Dec 10 2026): Delivery / Payroll / DriverDocument store driver_id
+  // as the AUTH user id (AppUser.user_id), never the AppUser record id. Every
+  // driver lookup here used appUser.id, so those filters silently returned zero
+  // rows and drivers got no route, no active stop and no day summary at all.
+  const driverKey: string | null = appUser?.user_id || appUser?.id || null;
+  const driverIdSet = new Set<string>([appUser?.id, appUser?.user_id].filter(Boolean) as string[]);
   const ctx: any = {
     user: {
       name: appUser?.user_name || platformUser?.full_name || platformUser?.email || 'RxDeliver user',
@@ -189,13 +223,13 @@ async function buildContext(base44: any, body: any, platformUser: any, appUser: 
       const allowed =
         role === 'admin' || isOwner ||
         (role === 'dispatcher' && (appUser?.store_ids || []).includes(d.store_id)) ||
-        (role === 'driver' && d.driver_id === appUser?.id);
+        (role === 'driver' && driverIdSet.has(String(d.driver_id)));
       if (allowed) delivery = d;
     }
-  } else if (role === 'driver' && appUser?.id) {
+  } else if (role === 'driver' && driverKey) {
     // Driver without a specific delivery — resolve their current active stop for today.
     const todays = await base44.entities.Delivery.filter({
-      driver_id: appUser.id, delivery_date: edmontonTodayStr()
+      driver_id: driverKey, delivery_date: edmontonTodayStr()
     }).catch(() => []);
     const active = (todays || []).find((d: any) => d?.status === 'in_transit') || null;
     if (active) delivery = active;
@@ -210,6 +244,10 @@ async function buildContext(base44: any, body: any, platformUser: any, appUser: 
       time_window: [delivery.delivery_time_start, delivery.delivery_time_end].filter(Boolean).join('–') || undefined,
       notes: compactStr(delivery.delivery_notes, 200),
       cod_total: delivery.cod_total_amount_required || undefined,
+      // COD state for "did the money get collected / was it refunded".
+      cod_collected: delivery.cod_confirmed_collected || undefined,
+      cod_refunded: delivery.cod_refunded_amount || undefined,
+      cod_payment_count: Array.isArray(delivery.cod_payments) ? delivery.cod_payments.length : undefined,
       store_id: delivery.store_id,
       patient_id: delivery.patient_id || undefined,
     };
@@ -227,10 +265,10 @@ async function buildContext(base44: any, body: any, platformUser: any, appUser: 
       const storeIds = role === 'dispatcher' ? (appUser?.store_ids || []) : null;
       let allowed = role === 'admin' || isOwner || role === 'store_owner';
       if (!allowed && role === 'dispatcher' && storeIds) allowed = storeIds.includes(p.store_id);
-      if (!allowed && role === 'driver' && appUser?.id && p.store_id) {
+      if (!allowed && role === 'driver' && driverKey && p.store_id) {
         // Drivers may see patients of stores they have (or had) deliveries for.
         const drvDeliveries = await base44.entities.Delivery.filter({
-          driver_id: appUser.id, store_id: p.store_id
+          driver_id: driverKey, store_id: p.store_id
         }).catch(() => []);
         allowed = (drvDeliveries || []).length > 0;
       }
@@ -279,9 +317,9 @@ async function buildContext(base44: any, body: any, platformUser: any, appUser: 
   }
 
   // ── Driver's remaining route (compact) — helps "what's next" questions ──
-  if (role === 'driver' && appUser?.id) {
+  if (role === 'driver' && driverKey) {
     const todays = await base44.entities.Delivery.filter({
-      driver_id: appUser.id, delivery_date: edmontonTodayStr()
+      driver_id: driverKey, delivery_date: edmontonTodayStr()
     }).catch(() => []);
     const unfinished = (todays || [])
       .filter((d: any) => d && !FINISHED_STATUSES.has(d.status))
@@ -289,6 +327,21 @@ async function buildContext(base44: any, body: any, platformUser: any, appUser: 
       .slice(0, 30)
       .map((d: any) => ({ stop: d.stop_order, status: d.status, store_id: d.store_id, time: d.delivery_time_start || undefined }));
     if (unfinished.length) ctx.remaining_route = unfinished;
+
+    // Day totals, so "how many are left" and "how is my day going" need no
+    // guessing from the remaining-route list alone.
+    const dayCounts: any = { total: (todays || []).length, completed: 0, failed: 0, cancelled: 0, returned: 0, unfinished: 0 };
+    let estKm = 0, estMin = 0;
+    for (const d of ((todays || []).filter(Boolean))) {
+      if (d.status === 'completed') dayCounts.completed++;
+      else if (d.status === 'failed') dayCounts.failed++;
+      else if (d.status === 'cancelled') dayCounts.cancelled++;
+      else if (d.status === 'returned') dayCounts.returned++;
+      else dayCounts.unfinished++;
+      estKm += Number(d.estimated_distance_km || 0);
+      estMin += Number(d.estimated_duration_minutes || 0);
+    }
+    ctx.route_summary = { ...dayCounts, estimated_km: Math.round(estKm * 10) / 10, estimated_minutes: Math.round(estMin) };
   }
 
   // ── Driver schedule (dispatcher/admin/store_owner) — "who is my driver /
@@ -408,6 +461,66 @@ async function buildContext(base44: any, body: any, platformUser: any, appUser: 
     }
   }
 
+  // ── Payroll: the requesting driver's own recent cycles ──────────────────
+  // Answers "why is my pay short", "have I been paid", "what did I earn".
+  // Scope: the driver's OWN rows only, matched on either id form the app uses.
+  if (role === 'driver' && driverKey) {
+    let payrollRows: any[] = [];
+    for (const ownId of [...new Set([driverKey, ...driverIdSet])]) {
+      payrollRows = await base44.entities.Payroll.filter({ driver_id: ownId }).catch(() => []);
+      if (payrollRows && payrollRows.length) break;
+    }
+    const latest = (payrollRows || []).filter(Boolean)
+      .sort((a: any, b: any) => String(b.pay_period_end || '').localeCompare(String(a.pay_period_end || '')))
+      .slice(0, 3);
+    if (latest.length) {
+      ctx.payroll = latest.map((p: any) => {
+        const net = typeof p.net_pay === 'number' ? p.net_pay : null;
+        const paid = typeof p.paid_amount === 'number' ? p.paid_amount : 0;
+        return {
+          period: [p.pay_period_start, p.pay_period_end].filter(Boolean).join(' to ') || undefined,
+          status: p.status || undefined,
+          deliveries: p.total_deliveries ?? undefined,
+          gross_pay: p.gross_pay ?? undefined,
+          net_pay: net ?? undefined,
+          paid_amount: paid,
+          short_by: net === null ? undefined : Math.round((net - paid) * 100) / 100,
+          deductions: p.total_deductions ?? undefined,
+          driver_note: compactStr(p.driver_notes, 120),
+          driver_confirmed: !!p.driver_finalized_at,
+          admin_finalized: !!p.admin_finalized_at,
+        };
+      });
+    }
+  }
+
+  // ── Compliance documents: what is expired or about to expire ────────────
+  // Answers "is my licence current", "what do I owe the office".
+  if (driverKey) {
+    let docs: any[] = [];
+    for (const docId of [...new Set([driverKey, ...driverIdSet])]) {
+      docs = await base44.entities.DriverDocument.filter({ driver_id: docId }).catch(() => []);
+      if (docs && docs.length) break;
+    }
+    const nowMs = Date.now();
+    const expiring = (docs || []).filter(Boolean)
+      .map((d: any) => {
+        const exp = d.document_expiry_date ? new Date(`${d.document_expiry_date}T12:00:00Z`).getTime() : NaN;
+        if (!Number.isFinite(exp)) return null;
+        return {
+          document: d.document_type,
+          scope: d.document_scope || undefined,
+          expires: d.document_expiry_date,
+          days_left: Math.round((exp - nowMs) / 86400000),
+        };
+      })
+      .filter(Boolean)
+      .filter((d: any) => d.days_left <= 45)
+      .sort((a: any, b: any) => a.days_left - b.days_left)
+      .slice(0, 6);
+    if (expiring.length) ctx.compliance = expiring;
+  }
+
   return JSON.stringify(ctx);
 }
 
@@ -470,12 +583,22 @@ Deno.serve(async (req) => {
       return Response.json({ error: 'ai_unavailable', message: err?.message || 'conversation setup failed' }, { status: 502 });
     }
 
-    // ── Send message (context block + question) and wait for the reply ──
-    // STANDALONE prefix: the underlying conversation is shared across
-    // RxDeliver users, so each relayed message must be treated as a fresh
-    // self-contained session — never reference prior conversation history.
+    // ── Our own memory ──
+    // The platform agent conversation is shared across RxDeliver users and every
+    // relayed message is marked STANDALONE, so the platform cannot carry a thread.
+    // This rolling per-user transcript is what lets "that stop" or "and the next
+    // one" resolve. It is continuity only, never a source of facts.
+    const priorTurns = (Array.isArray(session?.recent_turns) ? session.recent_turns : [])
+      .filter((t: any) => t && (t.q || t.a))
+      .slice(-MEMORY_TURNS);
+    const priorBlock = priorTurns.length
+      ? `\n\n[PRIOR CONVERSATION — this same user's last ${priorTurns.length} exchange(s). Use ONLY for continuity: pronouns, "that stop", follow-up questions. Never treat it as a source of facts. The context block above always wins, and when they disagree, say what the current data shows.]\n` +
+        priorTurns.map((t: any, i: number) => `${i + 1}. User: ${t?.q || ''}\n   Assistant: ${t?.a || ''}`).join('\n')
+      : '';
+
+    // ── Send message (context block + prior turns + question) ──
     const messageBody =
-      `STANDALONE REQUEST — ignore all previous messages in this conversation; treat this message as a brand-new session and answer ONLY from the context block below.\n\n[RXDELIVER CONTEXT — user-scoped, use only this]\n${contextJson}\n[/RXDELIVER CONTEXT]\n\nUser question: ${question}`;
+      `STANDALONE REQUEST — ignore the platform conversation history; treat this message as a brand-new session. Answer ONLY from the context block below, plus the prior-conversation block if one is present.\n\n[RXDELIVER CONTEXT — user-scoped, use only this]\n${contextJson}\n[/RXDELIVER CONTEXT]${priorBlock}\n\nUser question: ${question}`;
 
     let replyRaw: string | null = null;
     try {
@@ -537,7 +660,11 @@ Deno.serve(async (req) => {
       }
     }
 
-    // ── Persist session (upsert) + usage increment ──
+    // ── Persist session (upsert) + usage increment + memory turn ──
+    const turnsForMemory = [
+      ...priorTurns,
+      { q: scrubForMemory(question, contextJson), a: scrubForMemory(reply, contextJson), at: new Date().toISOString() },
+    ].slice(-MEMORY_TURNS);
     const sessionFields = {
       user_id: platformUser.id,
       user_name: userLabel,
@@ -547,6 +674,8 @@ Deno.serve(async (req) => {
       message_count: countSoFar + 1,
       last_message_at: new Date().toISOString(),
       last_error: undefined,
+      recent_turns: turnsForMemory,
+      turns_updated_at: new Date().toISOString(),
     };
     if (session?.id) {
       await base44.entities.RxAssistSession.update(session.id, sessionFields).catch(() => {});

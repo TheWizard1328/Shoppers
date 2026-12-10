@@ -34,6 +34,32 @@
     "last_error": {
       "type": "string",
       "description": "Last agent API error (no PHI) — for debugging relay failures"
+    },
+    "recent_turns": {
+      "type": "array",
+      "description": "Rolling transcript of this user's last few exchanges. This is OUR memory, because the platform agent conversation is shared across all users and each relayed message is marked standalone. PHI-scrubbed: patient names, addresses, phones and ids are replaced before storing.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "The user's question, scrubbed and truncated"
+          },
+          "a": {
+            "type": "string",
+            "description": "The assistant's reply, scrubbed and truncated"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    "turns_updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When recent_turns was last written"
     }
   },
   "required": [
