@@ -12,6 +12,7 @@ export const QUICK_ACTIONS = [
   { id: 'upload_docs', label: 'Upload Documents', icon: '📄' },
   { id: 'manage_schedule', label: 'Manage Schedule', icon: '📅' },
   { id: 'patient_info', label: 'Patient Info', icon: '🏥' },
+  { id: 'voice_commands', label: 'Voice Commands', icon: '🎙️' },
   { id: 'getting_started', label: 'Getting Started', icon: '✨' },
 ];
 
@@ -287,6 +288,21 @@ export const FLOWS = {
     ],
   },
 
+  voice_commands: {
+    title: 'Voice Commands and the Manual Tap',
+    steps: [
+      {
+        id: 'intro',
+        bot: "Hey Doc is the voice assistant, separate from me. It runs on the device, acts only on the stop you are currently on, and asks for a spoken yes before it changes anything. I am where you learn what each command does and the tap that does the same thing.",
+        actions: [{ label: 'Show me the list', type: 'next' }],
+      },
+      {
+        id: 'list',
+        bot: "Say, then tap:\n\n\"What is the address\" / \"phone number\" / \"notes\" / \"who is this stop\" — all on the stop card; the sticky note badge lights when notes exist.\n\n\"Call the store\" — the store phone on the card. \"Call Anna\" — the phone icon on the store, or the person in Directory.\n\n\"Optimize my route\" — the route optimization button in the floating buttons.\n\n\"Start this stop\" — Start. \"Complete this stop\" — Complete. \"Fail this stop\" — Fail, then pick a reason. \"Return this stop\" — Return, then confirm. \"Retry this stop\" — Retry on a failed card. \"Restart this stop\" — Restart on a finished card. \"Delete this stop\" — the trash icon, then confirm.\n\n\"Navigate\" — the Navigate button. \"Update my GPS\" — the crosshair button on the card.\n\n\"Go on duty\", \"go off duty\", \"take a break\" — the duty toggle in the stats panel.\n\nAnything needing a value typed stays with me: COD amount, phone, unit or buzzer, notes, and the failure reason.",
+        actions: [{ label: 'Got it', type: 'end' }],
+      },
+    ],
+  },
   getting_started: {
     title: 'Getting Started with RxDeliver',
     steps: [
@@ -474,6 +490,15 @@ export const PAGE_TIPS = {
 // ── Help index for natural language matching ─────────────────────────
 
 export const HELP_TOPICS = [
+  {
+    // OWNER DIRECTIVE (Dec 10 2026): the voice assistant owns the value-free
+    // one-tap actions, and this panel is where someone learns what each spoken
+    // command does and how to do the same thing by hand. Listed first so the
+    // specific voice phrases win over the generic topics below.
+    keywords: ['hey doc', 'voice command', 'voice commands', 'voice assistant', 'spoken command', 'spoken commands', 'what can i say', 'hands free', 'hands-free', 'microphone', 'voice_commands'],
+    response: "Hey Doc is the voice assistant, and it is separate from me. It runs on the device, it only acts on the stop you are currently on, and every change it makes asks for a spoken yes first.\n\nWhat you can say, and the tap that does the same thing:\n\nRead out loud: \"what is the address\", \"what is the phone number\", \"what are the notes\", \"who is this stop\". By hand, that is all on the stop card, and the sticky note badge lights up when notes exist.\n\n\"Call the store\" dials the pickup store; by hand, the store phone on the card. \"Call Anna\" dials a store or person by name; by hand, the phone icon on the store or the person in Directory.\n\n\"Optimize my route\" re-orders your remaining stops; by hand, the route optimization button in the floating buttons.\n\n\"Start this stop\", \"complete this stop\", \"fail this stop\", \"return this stop\", \"retry this stop\", \"restart this stop\" and \"delete this stop\" match the buttons on the stop card. Fail asks you to pick a reason, delete asks you to confirm in the dialog, and return asks you to confirm the return.\n\n\"Navigate\" opens maps for the stop; by hand, the Navigate button. \"Update my GPS\" moves the stop to where you are; by hand, the crosshair button on the card.\n\n\"Go on duty\", \"go off duty\" and \"take a break\" flip your status; by hand, the duty toggle in the stats panel.\n\nThe things that need a value typed stay here with me: COD amount, phone number, unit or buzzer, notes, and the reason a stop failed. Say \"what can I say\" to Hey Doc any time for its own list.",
+    action: { type: 'flow', target: 'voice_commands' },
+  },
   {
     keywords: ['create', 'new', 'delivery', 'add delivery', 'make delivery'],
     response: "I can guide you through creating a new delivery! It's done from the Dashboard — just tap the green 'New Delivery' button. Want me to walk you through it step by step?",
