@@ -121,6 +121,23 @@ const paidCoversNet = (paid, net) => {
   return p > 0 && p + 0.005 >= n;
 };
 
+/** OWNER REQUEST (Dec 9 2026): the green check beside the + is only offered
+ *  while the driver is genuinely short by a real cent, so a fully paid or
+ *  overpaid card never shows it. */
+const paidIsShort = (paid, net) => {
+  const p = Number(paid) || 0;
+  const n = Number(net) || 0;
+  return n > 0 && p + 0.005 < n;
+};
+
+/** OWNER REQUEST (Dec 9 2026): once Paid equals what is owed to the cent, the
+ *  + and the green check both disappear. */
+const paidMatchesNet = (paid, net) => {
+  const p = Number(paid) || 0;
+  const n = Number(net) || 0;
+  return Math.abs(p - n) < 0.005;
+};
+
 const parsePaidAmount = (value, fallback = 0) => {
   if (value === '' || value == null) return fallback;
   const parsed = parseFloat(value);
@@ -182,7 +199,7 @@ function ColumnDivider({ targetSelector, anchorSelector, children }) {
             childRef.current = node;
             if (node) syncRef.current();
           }}
-          style={{ position: 'absolute', left: '5px', top: '0px', transform: 'translateY(-50%)' }}>{children}</div> :
+          style={{ position: 'absolute', left: '50%', top: '0px', transform: 'translate(-50%, -50%)' }}>{children}</div> :
         null}
     </div>);
 
@@ -2404,7 +2421,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
 
                 <div className="rounded-lg border px-4 py-3 bg-surface border-surface">
                   <div className="text-xs h-full flex items-start justify-end" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                    <div className="ml-auto flex gap-4">
+                    <div className="ml-auto flex gap-6">
                       <div className="flex flex-col">
                         <div className="font-bold text-center mb-1 pb-1 border-b" style={{ borderColor: 'var(--border-slate-300)' }}>Period</div>
                         <table className="border-collapse">
@@ -2548,18 +2565,44 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
 
                       <ColumnDivider targetSelector='[data-period-net-row="true"]' anchorSelector='[data-period-paid-row="true"]'>
                         {canEditPaid ?
-                          <button
-                            type="button"
-                            disabled={paidCoversNet(parsePaidAmount(getPaidDraftValue(driverKey, paidFallbackForCard), paidFallbackForCard), paidFallbackForCard)}
-                            onClick={() => setAddPaidTarget({ driverKey, driverName: data.driver?.full_name || data.driver?.user_name || 'this driver', fallback: paidFallbackForCard })}
-                            title={paidCoversNet(parsePaidAmount(getPaidDraftValue(driverKey, paidFallbackForCard), paidFallbackForCard), paidFallbackForCard)
-                              ? 'Paid in full — nothing left to add'
-                              : 'Add an amount to what has already been paid'}
-                            aria-label="Add to paid amount"
-                            className="h-5 w-5 shrink-0 rounded border bg-surface flex items-center justify-center text-[13px] font-bold leading-none cursor-pointer hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-                            style={{ borderColor: 'var(--border-slate-300)' }}>
-                            +
-                          </button> :
+                          (() => {
+                            // OWNER REQUEST (Dec 9 2026): a green check sits next to the
+                            // + on every card, desktop and mobile. It is offered only
+                            // while the driver is short, and one click makes Paid equal
+                            // exactly what is owed. Both buttons disappear once Paid
+                            // matches the Net to the cent.
+                            const paidNow = parsePaidAmount(getPaidDraftValue(driverKey, paidFallbackForCard), paidFallbackForCard);
+                            const owedNow = paidFallbackForCard;
+                            if (paidMatchesNet(paidNow, owedNow)) return null;
+                            const coversNow = paidCoversNet(paidNow, owedNow);
+                            return (
+                              <div className="flex items-center gap-[2px]">
+                                <button
+                                  type="button"
+                                  disabled={coversNow}
+                                  onClick={() => setAddPaidTarget({ driverKey, driverName: data.driver?.full_name || data.driver?.user_name || 'this driver', fallback: paidFallbackForCard })}
+                                  title={coversNow
+                                    ? 'Paid in full — nothing left to add'
+                                    : 'Add an amount to what has already been paid'}
+                                  aria-label="Add to paid amount"
+                                  className="h-5 w-5 shrink-0 rounded border bg-surface flex items-center justify-center text-[13px] font-bold leading-none cursor-pointer hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+                                  style={{ borderColor: 'var(--border-slate-300)' }}>
+                                  +
+                                </button>
+                                {paidIsShort(paidNow, owedNow) ?
+                                  <button
+                                    type="button"
+                                    data-pay-exact-owed="true"
+                                    onClick={() => persistPaidAmount(driverKey, Math.round(owedNow * 100) / 100)}
+                                    title={`Set Paid to the ${formatPayrollAmount(owedNow)} that is owed`}
+                                    aria-label="Set paid to the amount owed"
+                                    className="h-5 w-5 shrink-0 rounded border flex items-center justify-center cursor-pointer hover:brightness-95"
+                                    style={{ borderColor: '#16a34a', background: 'rgba(16, 185, 129, 0.14)', color: '#15803d' }}>
+                                    <Check className="h-3.5 w-3.5" strokeWidth={3} />
+                                  </button> :
+                                  null}
+                              </div>);
+                          })() :
                           null}
                       </ColumnDivider>
 

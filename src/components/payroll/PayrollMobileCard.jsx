@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Check } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { useUser } from '../utils/UserContext';
 import { getPeriodNetAmount, sumDeductionAmounts } from './payrollSummaryCalculations';
@@ -24,6 +24,22 @@ const paidCoversNet = (paid, net) => {
   const p = Number(paid) || 0;
   const n = Number(net) || 0;
   return p > 0 && p + 0.005 >= n;
+};
+
+/** OWNER REQUEST (Dec 9 2026): the green check beside the + shows only while
+ *  the driver is short by a real cent. */
+const paidIsShort = (paid, net) => {
+  const p = Number(paid) || 0;
+  const n = Number(net) || 0;
+  return n > 0 && p + 0.005 < n;
+};
+
+/** OWNER REQUEST (Dec 9 2026): once Paid equals what is owed to the cent, the
+ *  + and the green check both disappear. */
+const paidMatchesNet = (paid, net) => {
+  const p = Number(paid) || 0;
+  const n = Number(net) || 0;
+  return Math.abs(p - n) < 0.005;
 };
 
 /**
@@ -138,6 +154,20 @@ export default function PayrollMobileCard({
     deductions: payrollRecord?.deductions || data?.deductionsArray || [],
     appFeeAmount: periodAppFee
   });
+
+  // OWNER REQUEST (Dec 9 2026): the green check pays exactly what is still owed.
+  // Same write path as the Paid box and Add to Paid, so the WebSocket
+  // transmission and the Still Owed note stay identical.
+  const payExactOwed = async () => {
+    const target = Math.round((Number(periodNet) || 0) * 100) / 100;
+    setPaidDraft(target.toFixed(2));
+    if (payrollRecordId && onPaidAmountSave) {
+      await onPaidAmountSave(data.driver.id, target);
+      setPayrollRecord((prev) => prev ? { ...prev, paid_amount: target } : prev);
+      const owedLocal = applyStillOwedToNotes(driverNotes, periodNet, target);
+      if (owedLocal.changed) setDriverNotes(owedLocal.notes);
+    }
+  };
 
 
 
@@ -370,7 +400,7 @@ export default function PayrollMobileCard({
               )}
             </div>
             <div className="flex items-center justify-center">
-              {(isAdmin || currentUser?.id === data.driver.id) ?
+              {(isAdmin || currentUser?.id === data.driver.id) && !paidMatchesNet(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
                 <button
                   type="button"
                   disabled={paidCoversNet(Number.parseFloat(paidDraft || '0') || 0, periodNet)}
@@ -385,7 +415,20 @@ export default function PayrollMobileCard({
                 </button> :
                 null}
             </div>
-            <div></div>
+            <div className="flex items-center justify-center">
+              {(isAdmin || currentUser?.id === data.driver.id) && paidIsShort(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
+                <button
+                  type="button"
+                  data-pay-exact-owed="true"
+                  onClick={payExactOwed}
+                  title="Set Paid to what is owed"
+                  aria-label="Set paid to the amount owed"
+                  className="h-[18px] w-[18px] shrink-0 rounded border flex items-center justify-center"
+                  style={{ borderColor: '#16a34a', background: 'rgba(16, 185, 129, 0.14)', color: '#15803d' }}>
+                  <Check className="h-3 w-3" strokeWidth={3} />
+                </button> :
+                null}
+            </div>
           </div>
           }
 
