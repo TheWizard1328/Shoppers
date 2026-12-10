@@ -1,5 +1,5 @@
 import { createPageUrl } from '@/utils';
-import { Building, Building2, BarChart3, Truck, Users2, FileText, CreditCard, MapPinned, ReceiptText, CalendarDays, ShieldAlert } from 'lucide-react';
+import { Building, Building2, BarChart3, Truck, Users2, FileText, CreditCard, MapPinned, ReceiptText, CalendarDays, ShieldAlert, Route } from 'lucide-react';
 import { isAppOwner } from '@/components/utils/userRoles';
 
 export default function getAdminNavigationItems({
@@ -59,11 +59,16 @@ export default function getAdminNavigationItems({
         icon: BarChart3
       },
       {
-        title: 'Store Invoices',
-        pageName: 'StoreInvoices',
-        url: createPageUrl('StoreInvoices'),
-        icon: ReceiptText
+        // OWNER REQUEST (Dec 9 2026): the polyline Route Viewer moved out of
+        // Admin Utilities > Data > Routes and became its own Admin section link,
+        // directly below Admin Metrics.
+        title: 'Polyline Route Viewer',
+        pageName: 'PolylineRouteViewer',
+        url: createPageUrl('PolylineRouteViewer'),
+        icon: Route
       }
+      // Store Invoices moved OUT of the Admin section on the same request: it now
+      // sits in the main sidebar list between Documents and User Settings.
     );
   }
 

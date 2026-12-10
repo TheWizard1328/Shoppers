@@ -30,7 +30,7 @@ const SquareBalanceRequestDialog = React.lazy(() => import('../square/SquareBala
 import { edmontonWallString } from '../utils/albertaTime';
 import { useBookedOffBadge } from './useBookedOffBadge';
 
-import { MoreVertical, LayoutDashboard, Users, Package, Building, Truck, DollarSign, BarChart3, Smartphone, CalendarDays, Thermometer, Settings, FolderLock, Activity, Wallet, CreditCard, FileText } from 'lucide-react';
+import { MoreVertical, LayoutDashboard, Users, Package, Building, Truck, DollarSign, BarChart3, Smartphone, CalendarDays, Thermometer, Settings, FolderLock, Activity, Wallet, CreditCard, FileText, ReceiptText } from 'lucide-react';
 import { isMobileDevice as isMobileDeviceForTheme } from '../utils/deviceUtils';
 import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import SettingsMenu from './SettingsMenu';
@@ -952,6 +952,28 @@ export default function AppSidebar({
               {pendingDocRequestCount}
             </Badge>
               }
+        </Link>
+            }
+
+      {/* Store Invoices — OWNER REQUEST (Dec 9 2026): moved out of the Admin
+          section and placed here, below Documents and above User Settings. */}
+      {(userHasRole(currentUser, 'admin') || isAppOwner(currentUser)) &&
+            <Link
+              to={createPageUrl('StoreInvoices')}
+              onClick={() => setSidebarOpen(false)}
+              className={`px-4 rounded-xl flex items-center gap-2 transition-all duration-200 py-0.5 ${
+              currentPageName === 'StoreInvoices' ?
+              'shadow-sm' :
+              'hover:opacity-80'}`
+              }
+              style={currentPageName === 'StoreInvoices' ? {
+                background: 'var(--bg-slate-100)',
+                color: 'var(--text-slate-900)'
+              } : {
+                color: 'var(--text-slate-600)'
+              }}>
+          <ReceiptText className="w-5 h-5" />
+          <span className="font-semibold">Store Invoices</span>
         </Link>
             }
 

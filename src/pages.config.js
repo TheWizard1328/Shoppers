@@ -24,6 +24,7 @@ const DriverSettings = lazy(() => import('./pages/DriverSettings'));
 const Home = lazy(() => import('./pages/Home'));
 const PatientActivityReview = lazy(() => import('./pages/PatientActivityReview'));
 const Patients = lazy(() => import('./pages/Patients'));
+const PolylineRouteViewer = lazy(() => import('./pages/PolylineRouteViewer'));
 const Settings = lazy(() => import('./pages/Settings'));
 const SquareLocationConfigs = lazy(() => import('./pages/SquareLocationConfigs'));
 const SquareManagement = lazy(() => import('./pages/SquareManagement'));
@@ -49,6 +50,7 @@ export const PAGES = {
     "Messages": Messages,
     "PatientActivityReview": PatientActivityReview,
     "Patients": Patients,
+    "PolylineRouteViewer": PolylineRouteViewer,
     "Settings": Settings,
     "SquareLocationConfigs": SquareLocationConfigs,
     "SquareManagement": SquareManagement,

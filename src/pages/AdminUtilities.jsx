@@ -29,7 +29,6 @@ import AdminUtilitiesExtraTabs from '../components/admin/AdminUtilitiesExtraTabs
 import { loadUserSettings, saveSetting } from '../components/utils/userSettingsManager';
 import DeliveryForm from '../components/deliveries/DeliveryForm';import PatientForm from '../components/patients/PatientForm';
 import MessageRulesManager from '../components/admin/MessageRulesManager';
-import PolylineViewer from '../components/admin/PolylineViewer';
 import GoogleAPILogViewer from '../components/admin/GoogleAPILogViewer';
 import SmartRefreshIndicator from '../components/layout/SmartRefreshIndicator';
 import StoreMetricsPanel from '../components/admin/StoreMetricsPanel';
@@ -46,12 +45,6 @@ import InkbirdRawDiagnostic from '../components/admin/InkbirdRawDiagnostic';
 import InkbirdBleLog from '../components/devices/InkbirdBleLog';
 import { useDevice } from '../components/utils/DeviceContext';
 
-// Wrapper — keeps PolylineViewer mounted while the Routes tab is active.
-// PolylineViewer already updates its own state on breadcrumbSavedToDelivery,
-// so we must NOT remount it (via key change) on save — that resets all state.
-const PolylineViewerWrapper = ({ users, activeUtilityTab }) => {
-  return <PolylineViewer key={activeUtilityTab === 'polylines' ? 'active' : 'inactive'} users={users} />;
-};
 
 const ConfirmationDialog = ({ open, onOpenChange, title, description, onConfirm, confirmText = "Delete", variant = "destructive" }) => (
   <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="sm:max-w-md"><DialogHeader><DialogTitle className="flex items-center gap-2"><AlertCircle className="w-5 h-5 text-red-600 dark:text-red-400" />{title}</DialogTitle><DialogDescription className="text-base pt-2">{description}</DialogDescription></DialogHeader><DialogFooter className="gap-2 sm:gap-0"><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button variant={variant} onClick={() => { onConfirm(); onOpenChange(false); }}>{confirmText}</Button></DialogFooter></DialogContent></Dialog>
@@ -319,7 +312,7 @@ export default function AdminUtilities() {
   const [hasAccess, setHasAccess] = useState(true);
   const [initialLoading, setInitialLoading] = useState(true);
 
-  const [activeDataTab, setActiveDataTab] = useState('polylines');
+  const [activeDataTab, setActiveDataTab] = useState('companies');
   const [activeUtilityTab, setActiveUtilityTab] = useState('data');
   const adminScrollContainerRef = useRef(null);
   const [dataViewMode, setDataViewMode] = useState({ deliveries: 'offline' }); // default deliveries to offline DB
@@ -1751,7 +1744,6 @@ export default function AdminUtilities() {
             <div className="space-y-6">
                 <Tabs value={activeDataTab} onValueChange={setActiveDataTab} className="w-full flex flex-col">
                    <div className="overflow-x-auto overflow-y-hidden scrollbar-thin scrollbar-thumb-slate-300 scrollbar-track-transparent"><TabsList className="items-center justify-center rounded-lg bg-muted p-1 text-muted-foreground grid min-w-full w-max gap-1 md:gap-0 h-auto md:h-14" style={{ gridTemplateColumns: 'repeat(8,minmax(max-content,1fr))' }}>
-                       <TabsTrigger value="polylines" className="text-xs md:text-sm px-3 py-2 justify-center text-center">Routes</TabsTrigger>
                        {!TEMP_MONITORING_DISABLED && (<TabsTrigger value="temp-logs" className="text-xs md:text-sm px-3 py-2 justify-center text-center">🌡️ Temp Logs</TabsTrigger>)}
                        <TabsTrigger value="companies" className="text-xs md:text-sm px-3 py-2 justify-center text-center">Companies</TabsTrigger>
                        <TabsTrigger value="cities" className="text-xs md:text-sm px-3 py-2 justify-center text-center">Cities</TabsTrigger>
@@ -1913,7 +1905,6 @@ export default function AdminUtilities() {
                     
                     </SimpleDataViewTab>
                   </TabsContent>
-                  <TabsContent value="polylines" className="mt-4 flex flex-col overflow-hidden data-[state=inactive]:hidden" style={{ height: 'calc(100vh - 220px)' }}><PolylineViewerWrapper users={mergedUsers} activeUtilityTab={activeUtilityTab} /></TabsContent>
                   {!TEMP_MONITORING_DISABLED && (<TabsContent value="temp-logs" className="mt-4 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 220px)' }}><TempLogTab drivers={driversForDropdown} currentUser={currentUser} /></TabsContent>)}
                   <TabsContent value="companies" className="mt-6"><CompanyDataTab /></TabsContent>
                   <TabsContent value="alerts" className="mt-4 overflow-y-auto space-y-4" style={{ maxHeight: 'calc(100vh - 220px)' }}>
