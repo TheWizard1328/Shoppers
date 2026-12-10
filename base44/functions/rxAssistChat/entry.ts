@@ -101,6 +101,123 @@ function scrubForMemory(text: string, contextJson: string): string {
   return out.replace(/\s+/g, ' ').trim().slice(0, 320);
 }
 
+// ── Route forecasting ───────────────────────────────────────────────────────
+// Answers "when will I finish", "what time will I reach stop 12", "will I make
+// the window at stop 9" for a driver or an admin. It is an ESTIMATE built from
+// the leg estimates the optimiser already stored plus the pace the driver is
+// actually running today. Never a promise, and the note says so, because the
+// model must present it as a projection with its assumption named.
+const FORECAST_TERMINAL = new Set(['completed', 'failed', 'cancelled', 'returned']);
+const FORECAST_SERVICE_MINUTES = 4; // door time allowance at an average stop
+const FORECAST_AVG_KMH = 25;        // urban fallback when a leg has no estimate
+
+function edmNowMinutes(): number {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Edmonton', hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(new Date());
+  const h = Number(parts.find((x) => x.type === 'hour')?.value || 0);
+  const m = Number(parts.find((x) => x.type === 'minute')?.value || 0);
+  return (h % 24) * 60 + m;
+}
+
+function hhmmFromMinutes(mins: number): string {
+  const m = ((Math.round(mins) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+
+// Reads the clock out of 'YYYY-MM-DDTHH:MM:SS' or a bare 'HH:mm'.
+function clockToMinutes(v: any): number | null {
+  const m = String(v || '').match(/(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const mi = Number(m[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(mi)) return null;
+  return (h % 24) * 60 + mi;
+}
+
+function buildRouteForecast(stops: any[], nowMin: number, referencedPatientId?: string | null) {
+  const list = (stops || []).filter((d) => d?.id);
+  const active = list
+    .filter((d) => !FORECAST_TERMINAL.has(String(d.status || '').toLowerCase()))
+    .sort((a, b) => (Number(a.stop_order ?? 9999) - Number(b.stop_order ?? 9999)));
+
+  const finished = list
+    .filter((d) => String(d.status || '').toLowerCase() === 'completed')
+    .map((d) => clockToMinutes(d.actual_delivery_time))
+    .filter((v) => v !== null) as number[];
+  finished.sort((a, b) => a - b);
+
+  // Observed pace: median gap between today's completions. Three completions
+  // (two gaps) before it is worth trusting over the stored estimates.
+  let observedPace: number | null = null;
+  if (finished.length >= 3) {
+    const gaps: number[] = [];
+    for (let i = 1; i < finished.length; i++) gaps.push(finished[i] - finished[i - 1]);
+    const sane = gaps.filter((g) => g > 0 && g < 240).sort((a, b) => a - b);
+    if (sane.length) observedPace = sane[Math.floor(sane.length / 2)];
+  }
+
+  const lastFinished = finished.length ? finished[finished.length - 1] : null;
+  let cursor = Math.max(nowMin, lastFinished ?? 0);
+  let guessedLegs = 0;
+  const rows: any[] = [];
+  let referencedStop: any = null;
+
+  for (const d of active) {
+    const leg = Number(d.estimated_duration_minutes);
+    const km = Number(d.estimated_distance_km);
+    const extra = Number(d.extra_time) || 0;
+    let step: number;
+    if (observedPace !== null) step = observedPace;
+    else if (Number.isFinite(leg) && leg > 0) step = leg + FORECAST_SERVICE_MINUTES;
+    else if (Number.isFinite(km) && km > 0) step = (km / FORECAST_AVG_KMH) * 60 + FORECAST_SERVICE_MINUTES;
+    else { step = 12 + FORECAST_SERVICE_MINUTES; guessedLegs++; }
+    cursor += step + extra;
+
+    const row: any = {
+      stop: d.stop_order,
+      status: d.status,
+      projected_arrival: hhmmFromMinutes(cursor),
+      window: [d.delivery_time_start, d.delivery_time_end].filter(Boolean).join('-') || undefined,
+      leg_minutes: Number.isFinite(leg) && leg > 0 ? Math.round(leg) : undefined,
+      leg_km: Number.isFinite(km) && km > 0 ? Math.round(km * 10) / 10 : undefined,
+    };
+    if (referencedPatientId && String(d.patient_id || '') === String(referencedPatientId)) {
+      referencedStop = { stop: d.stop_order, projected_arrival: row.projected_arrival, window: row.window };
+    }
+    rows.push(row);
+  }
+
+  const windowRisks = rows
+    .map((r) => {
+      const end = clockToMinutes(String(r.window || '').split('-').pop());
+      const proj = clockToMinutes(r.projected_arrival);
+      if (end === null || proj === null || proj <= end) return null;
+      return { stop: r.stop, window_end: String(r.window).split('-').pop(), projected_arrival: r.projected_arrival, minutes_late: proj - end };
+    })
+    .filter(Boolean);
+
+  const confidence = observedPace !== null && guessedLegs === 0 ? 'high'
+    : (observedPace !== null || guessedLegs <= 2) ? 'medium' : 'low';
+
+  return {
+    as_of: hhmmFromMinutes(nowMin),
+    completed_today: finished.length,
+    observed_minutes_per_stop: observedPace !== null ? Math.round(observedPace) : undefined,
+    projected_finish: rows.length
+      ? rows[rows.length - 1].projected_arrival
+      : (lastFinished !== null ? hhmmFromMinutes(lastFinished) : undefined),
+    remaining_stops: rows.slice(0, 25),
+    window_risks: windowRisks.slice(0, 8),
+    referenced_patient_stop: referencedStop || undefined,
+    confidence,
+    basis: observedPace !== null
+      ? `the pace actually being run today (median ${Math.round(observedPace)} min per stop)`
+      : 'the stored leg estimates plus a 4 minute allowance per stop',
+    note: 'Estimate only. Traffic, waiting at the door and any route change move it. Present it as a projection and name the assumption. Never state it as a guaranteed arrival time.',
+  };
+}
+
 // ── RxAssist (Superagent) API client — response-shape tolerant ──────────────
 
 async function agentFetch(path: string, init: any, apiKey: string): Promise<any> {
@@ -364,6 +481,13 @@ async function buildContext(base44: any, body: any, platformUser: any, appUser: 
       estMin += Number(d.estimated_duration_minutes || 0);
     }
     ctx.route_summary = { ...dayCounts, estimated_km: Math.round(estKm * 10) / 10, estimated_minutes: Math.round(estMin) };
+
+    // Route forecast for the caller's own day: projected arrivals, projected
+    // finish and any window that looks like it will be missed.
+    const ownForecast = buildRouteForecast(todays || [], edmNowMinutes(), body?.patientId || null);
+    if (ownForecast.remaining_stops.length > 0 || ownForecast.completed_today > 0) {
+      ctx.forecast = ownForecast;
+    }
   }
 
   // ── Driver schedule (dispatcher/admin/store_owner) — "who is my driver /
@@ -480,6 +604,43 @@ async function buildContext(base44: any, body: any, platformUser: any, appUser: 
 
     if (driverList.length) {
       ctx.driver_schedule = { date: schedDate, day: dayName, drivers: driverList };
+    }
+
+    // Fleet forecast — "will Riyaz finish by 5", "who is running late today".
+    // Same engine as the driver's own forecast, one line per driver. A driver
+    // still only ever sees their own row.
+    try {
+      const fleetNowMin = edmNowMinutes();
+      const rowsByDriver = new Map<string, any[]>();
+      for (const d of ((stops || []).filter(Boolean))) {
+        if (!d?.driver_id) continue;
+        if (myStoreIds && !myStoreIds.includes(d.store_id)) continue;
+        const k = String(d.driver_id);
+        if (!rowsByDriver.has(k)) rowsByDriver.set(k, []);
+        rowsByDriver.get(k)!.push(d);
+      }
+      const fleet: any[] = [];
+      for (const [dk, drows] of rowsByDriver) {
+        if (role === 'driver' && !driverIdSet.has(dk)) continue;
+        const f = buildRouteForecast(drows, fleetNowMin, null);
+        if (!f.remaining_stops.length) continue;
+        fleet.push({
+          driver: (drows.find((x: any) => x?.driver_name) || {}).driver_name || nameById.get(dk) || dk,
+          remaining: f.remaining_stops.length,
+          completed: f.completed_today,
+          projected_finish: f.projected_finish,
+          window_risks: f.window_risks.length,
+          confidence: f.confidence,
+        });
+      }
+      if (fleet.length) {
+        ctx.fleet_forecast = {
+          as_of: hhmmFromMinutes(fleetNowMin),
+          drivers: fleet.sort((a, b) => String(a.driver).localeCompare(String(b.driver))).slice(0, 25),
+        };
+      }
+    } catch (err: any) {
+      console.warn('[rxAssistChat] fleet forecast skipped:', err?.message || err);
     }
   }
 
