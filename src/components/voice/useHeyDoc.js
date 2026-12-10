@@ -9,6 +9,7 @@
  */
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { parseHeyDocCommand, resolveCallTarget } from './heyDocParser';
+import { askRxAssist, isRxAssistLikelyUnavailable } from '@/components/utils/rxAssistClient';
 
 // ── Native APK speech shim ──────────────────────────────────────────────
 // The Android WebView does NOT implement the Web Speech API. When we're
@@ -144,6 +145,21 @@ const speak = (text) => {
   }
 };
 
+// RxAssist answers in paragraphs. Reading one aloud takes forever on a phone
+// mount, so the voice gets the first couple of sentences and the chip keeps the
+// full text.
+const shortenForSpeech = (text) => {
+  const clean = String(text || '')
+    .replace(/\*\*/g, '')
+    .replace(/^[•\-*]\s*/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const sentences = clean.match(/[^.!?]+[.!?]+/g);
+  let out = sentences ? sentences.slice(0, 2).join(' ') : clean;
+  if (out.length > 240) out = `${out.slice(0, 240).replace(/\s\S*$/, '')}…`;
+  return out || 'Sorry, I did not get an answer.';
+};
+
 // Short confirmation beep (Web Audio) — quick feedback the wake word
 // was heard, without our own TTS being captured back as a command.
 let audioCtx = null;
@@ -254,6 +270,51 @@ export function useHeyDoc({ currentUser, filteredDeliveries, patients, stores, a
     awaitingRef.current = false;
     setAwaitingCommand(false);
   }, []);
+
+  // ── RxAssist fallback (owner request Dec 10 2026) ──────────────────────
+  // Hey Doc's own commands are a fixed script. Anything it does not recognise is
+  // handed to RxAssist with the stop on screen and the answer is spoken back.
+  // Read-only from here: if RxAssist proposes a write action the voice says it
+  // is ready and points at the assistant panel, because nothing writes without
+  // a human tap.
+  const askAiFallback = useCallback(async (text) => {
+    const trimmed = String(text || '').trim();
+    if (!trimmed) {
+      showChip('error', 'Nothing heard', 'I did not catch any speech.', "I didn't catch that.");
+      return;
+    }
+    if (isRxAssistLikelyUnavailable()) {
+      showChip(
+        'error',
+        'Not understood',
+        `"${trimmed}" — try "what's the address" or "call the store".`,
+        "Sorry, I didn't understand that, and the assistant is offline right now. Say what can I say for a list of commands."
+      );
+      return;
+    }
+    const stop = findCurrentStop(filteredDeliveries);
+    showChip('info', 'Checking', `"${trimmed}"`, 'Let me check.');
+    try {
+      const dashCtx = typeof window !== 'undefined' ? window.__currentDashboardContext : null;
+      const res = await askRxAssist({
+        question: trimmed,
+        page: 'Driver dashboard',
+        date: dashCtx?.deliveryDate || undefined,
+        deliveryId: stop?.id || undefined,
+        patientId: stop?.patient_id || undefined,
+        storeId: stop?.store_id || undefined,
+      });
+      if (res?.reply) {
+        const tail = res.action ? ' I have prepared that change, confirm it in the assistant panel.' : '';
+        showChip('info', 'RxAssist', `${res.reply}${tail}`, `${shortenForSpeech(res.reply)}${tail}`);
+        return;
+      }
+      const msg = res?.message || 'RxAssist could not answer that right now.';
+      showChip('error', 'No answer', msg, msg);
+    } catch (_) {
+      showChip('error', 'No answer', 'RxAssist is unavailable right now.', 'The assistant is unavailable right now.');
+    }
+  }, [filteredDeliveries, showChip]);
 
   const handleCommand = useCallback((rawText) => {
     // ── Voice confirmation gate ─────────────────────────────────────
@@ -433,13 +494,9 @@ export function useHeyDoc({ currentUser, filteredDeliveries, patients, stores, a
       return;
     }
 
-    showChip(
-      'error',
-      'Not understood',
-      `"${rawText}" — try "what's the address" or "call the store".`,
-      "Sorry, I didn't understand that. Say what can I say for a list of commands."
-    );
-  }, [filteredDeliveries, patients, stores, appUsers, currentUser, showChip, setAwaiting]);
+    // Not one of the scripted commands — hand the transcript to RxAssist.
+    askAiFallback(rawText);
+  }, [filteredDeliveries, patients, stores, appUsers, currentUser, showChip, setAwaiting, askAiFallback]);
 
   const runCommandDebounced = useCallback((sessionFinalGetter, resetter, marker) => {
     if (cmdDebounceRef.current) clearTimeout(cmdDebounceRef.current);

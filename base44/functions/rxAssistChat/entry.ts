@@ -332,6 +332,126 @@ function parseEscalation(reply: string): { reply: string; escalation: Escalation
   return { reply: reply.replace(block, '').trim(), escalation };
 }
 
+// ── [ACTION] block parsing (write actions, v1) ──────────────────────────────
+// The model NEVER writes. It proposes one action; this proxy validates it
+// against a whitelist and the caller's scope, logs the proposal with the value
+// before the change, and returns it. The client renders a confirm card and, on
+// the user's tap, performs the write through the same path a human edit uses.
+// Nothing here can touch a record the caller could not already edit by hand,
+// and the target is always the delivery the app put in context, never an id the
+// model invented.
+
+interface ActionSpec { entity: 'Delivery' | 'Patient'; field: string; label: string; maxLen?: number; numeric?: boolean }
+
+const ACTION_SPECS: Record<string, ActionSpec> = {
+  delivery_notes: { entity: 'Delivery', field: 'delivery_notes', label: 'Delivery note', maxLen: 500 },
+  patient_notes: { entity: 'Patient', field: 'notes', label: 'Patient note', maxLen: 1000 },
+  patient_phone: { entity: 'Patient', field: 'phone', label: 'Patient phone', maxLen: 32 },
+  patient_unit: { entity: 'Patient', field: 'unit_number', label: 'Unit number', maxLen: 20 },
+  cod_amount: { entity: 'Delivery', field: 'cod_total_amount_required', label: 'COD amount', numeric: true },
+};
+
+function parseActionBlock(reply: string): { reply: string; raw: any | null } {
+  const match = reply.match(/\[ACTION\][\s\S]*?(?:\n\s*\n|$)/i);
+  if (!match) return { reply, raw: null };
+  const block = match[0];
+  const jsonText = block.replace(/^\[ACTION\]/i, '').trim();
+  let raw: any = null;
+  try {
+    raw = JSON.parse(jsonText);
+  } catch (_) {
+    const brace = jsonText.match(/\{[\s\S]*\}/);
+    if (brace) { try { raw = JSON.parse(brace[0]); } catch (_) { raw = null; } }
+  }
+  return { reply: reply.replace(block, '').trim(), raw };
+}
+
+async function resolveAction(base44: any, raw: any, body: any, platformUser: any, appUser: any, role: string, question: string) {
+  if (!raw || typeof raw !== 'object') return null;
+  const type = String(raw.type || '').trim().toLowerCase();
+  const spec = ACTION_SPECS[type];
+  if (!spec) return null;
+
+  const deliveryId = body?.deliveryId;
+  if (!deliveryId) return null;
+  const delivery = await base44.entities.Delivery.get(deliveryId).catch(() => null);
+  if (!delivery?.id) return null;
+
+  const isOwner = platformUser?.role === 'admin';
+  const driverIdSet = new Set<string>([appUser?.id, appUser?.user_id].filter(Boolean) as string[]);
+  const allowed =
+    role === 'admin' || isOwner || role === 'store_owner' ||
+    (role === 'dispatcher' && (appUser?.store_ids || []).includes(delivery.store_id)) ||
+    (role === 'driver' && driverIdSet.has(String(delivery.driver_id)));
+  if (!allowed) return null;
+
+  let targetType: 'Delivery' | 'Patient' = spec.entity;
+  let targetId = delivery.id;
+  let before = '';
+  let patientName = '';
+  if (spec.entity === 'Patient') {
+    if (!delivery.patient_id) return null;
+    const patient = await base44.entities.Patient.get(delivery.patient_id).catch(() => null);
+    if (!patient?.id) return null;
+    targetType = 'Patient';
+    targetId = patient.id;
+    patientName = String(patient.full_name || '').trim();
+    before = patient[spec.field] == null ? '' : String(patient[spec.field]);
+  } else {
+    before = delivery[spec.field] == null ? '' : String(delivery[spec.field]);
+  }
+
+  let after = raw.value;
+  if (spec.numeric) {
+    const n = Number(after);
+    if (!Number.isFinite(n) || n < 0 || n > 100000) return null;
+    after = String(Math.round(n * 100) / 100);
+  } else {
+    after = String(after == null ? '' : after).trim().slice(0, spec.maxLen || 200);
+    if (!after) return null;
+  }
+  if (after === before) return null;
+
+  const label = delivery.patient_id
+    ? `Stop ${delivery.stop_order || '?'}${patientName ? ` — ${patientName}` : ''}`
+    : `Store pickup ${delivery.stop_order || ''}`.trim();
+
+  let logId: string | null = null;
+  try {
+    const row = await base44.entities.RxAssistActionLog.create({
+      user_id: platformUser.id,
+      user_name: appUser?.user_name || platformUser?.full_name || platformUser?.email || 'User',
+      user_role: role,
+      question: scrubPhi(String(question || '')).slice(0, 300),
+      action_type: type,
+      target_type: targetType,
+      target_id: targetId,
+      target_label: label,
+      field: spec.field,
+      value_before: before.slice(0, 400),
+      value_after: after.slice(0, 400),
+      status: 'proposed',
+      source: body?.source === 'voice' ? 'voice' : 'panel',
+      proposed_at: new Date().toISOString(),
+    });
+    logId = row?.id || null;
+  } catch (err: any) {
+    console.warn('[rxAssistChat] action log create failed:', err?.message || err);
+  }
+
+  return {
+    log_id: logId,
+    type,
+    label: spec.label,
+    target_type: targetType,
+    target_id: targetId,
+    target_label: label,
+    field: spec.field,
+    before,
+    after,
+  };
+}
+
 // ── Context builder (user-scoped) ────────────────────────────────────────────
 
 async function buildContext(base44: any, body: any, platformUser: any, appUser: any, role: string): Promise<string> {
@@ -782,8 +902,14 @@ Deno.serve(async (req) => {
       : '';
 
     // ── Send message (context block + prior turns + question) ──
+    const actionProtocol =
+      `\n\n[ACTION PROTOCOL — you may PROPOSE a change, never perform one]\n` +
+      `If the user asks you to CHANGE stop data on the delivery in the context block, you may propose exactly one change by ending your reply with a block on its own line:\n` +
+      `[ACTION] {"type":"<type>","value":"<new value>"}\n` +
+      `Allowed types, and nothing else: delivery_notes, patient_notes, patient_phone, patient_unit, cod_amount.\n` +
+      `Rules: the target is always the stop in the context block; never invent an id. The app shows the user a confirm card and performs the change only after they tap it, so say you have prepared it and that it needs their confirmation. Never say you have changed it, and never claim it is done. If the change they asked for is not in that list (for example a street address, a buzzer number, preferences, delivery options, or any route or stop action), do not emit a block; explain the exact taps instead.`;
     const messageBody =
-      `STANDALONE REQUEST — ignore the platform conversation history; treat this message as a brand-new session. Answer ONLY from the context block below, plus the prior-conversation block if one is present.\n\n[RXDELIVER CONTEXT — user-scoped, use only this]\n${contextJson}\n[/RXDELIVER CONTEXT]${priorBlock}\n\nUser question: ${question}`;
+      `STANDALONE REQUEST — ignore the platform conversation history; treat this message as a brand-new session. Answer ONLY from the context block below, plus the prior-conversation block if one is present.\n\n[RXDELIVER CONTEXT — user-scoped, use only this]\n${contextJson}\n[/RXDELIVER CONTEXT]${priorBlock}${actionProtocol}\n\nUser question: ${question}`;
 
     let replyRaw: string | null = null;
     try {
@@ -823,7 +949,17 @@ Deno.serve(async (req) => {
     }
 
     // ── Parse + route escalation ──
-    const { reply, escalation } = parseEscalation(replyRaw);
+    const { reply: replyNoAction, raw: rawAction } = parseActionBlock(replyRaw);
+    const { reply, escalation } = parseEscalation(replyNoAction);
+    // ── Validate + log a proposed write action (never executed here) ──
+    let actionOut: any = null;
+    if (rawAction) {
+      try {
+        actionOut = await resolveAction(base44, rawAction, body, platformUser, appUser, role, question);
+      } catch (err: any) {
+        console.warn('[rxAssistChat] action resolve failed:', err?.message || err);
+      }
+    }
     let escalationOut: any = null;
     if (escalation) {
       try {
@@ -871,6 +1007,7 @@ Deno.serve(async (req) => {
     return Response.json({
       reply,
       escalation: escalationOut,
+      action: actionOut,
       usage: { count: countSoFar + 1, cap: DAILY_CAP },
     });
   } catch (error) {

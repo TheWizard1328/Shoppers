@@ -1,0 +1,77 @@
+{
+  "name": "RxAssistActionLog",
+  "type": "object",
+  "properties": {
+    "user_id": {
+      "type": "string",
+      "description": "RxDeliver auth user id of the person who asked for the change"
+    },
+    "user_name": {
+      "type": "string",
+      "description": "Display name of the person who asked"
+    },
+    "user_role": {
+      "type": "string",
+      "description": "Role at the time of the request (admin, dispatcher, driver, store_owner)"
+    },
+    "question": {
+      "type": "string",
+      "description": "The question or instruction that produced the proposal (PHI scrubbed)"
+    },
+    "action_type": {
+      "type": "string",
+      "description": "Whitelisted action key, e.g. patient_phone, delivery_notes"
+    },
+    "target_type": {
+      "type": "string",
+      "description": "Entity the write lands on: Delivery or Patient"
+    },
+    "target_id": {
+      "type": "string",
+      "description": "Record id the write lands on"
+    },
+    "target_label": {
+      "type": "string",
+      "description": "Human label for the confirm card, e.g. 'Stop 7 - Jane D'"
+    },
+    "field": {
+      "type": "string",
+      "description": "Exact entity field being written"
+    },
+    "value_before": {
+      "type": "string",
+      "description": "Value before the change, as text"
+    },
+    "value_after": {
+      "type": "string",
+      "description": "Proposed value, as text"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["proposed", "applied", "cancelled", "failed"],
+      "description": "Lifecycle of the proposal"
+    },
+    "source": {
+      "type": "string",
+      "description": "Where the proposal came from: panel or voice"
+    },
+    "proposed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "resolved_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When it was applied, cancelled or failed"
+    },
+    "result": {
+      "type": "string",
+      "description": "Outcome detail or the failure reason (no PHI)"
+    }
+  },
+  "required": [
+    "user_id",
+    "action_type",
+    "status"
+  ]
+}

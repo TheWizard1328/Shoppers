@@ -57,6 +57,9 @@ export async function askRxAssist({ question, page, patientId, patientName, deli
       return {
         reply: data.reply,
         escalation: data.escalation || null,
+        // A validated write-action proposal. The proxy never executes it; the
+        // panel shows a confirm card and the write happens on the user's tap.
+        action: data.action || null,
         usage: data.usage || null,
       };
     }
@@ -122,4 +125,23 @@ export async function notifyOwnerOfEscalation(escalation, currentUser) {
         )
     );
   } catch { /* fire-and-forget — never block the chat */ }
+}
+
+/**
+ * Close out a proposed write action. Called after the user confirms, cancels, or
+ * the write itself fails, so the audit row always reaches a terminal status.
+ * Never throws: a logging failure must not turn a successful edit into an error.
+ */
+export async function resolveRxAssistAction(action, status, result = '') {
+  if (!action?.log_id) return false;
+  try {
+    await base44.entities.RxAssistActionLog.update(action.log_id, {
+      status,
+      result: String(result || '').slice(0, 500),
+      resolved_at: new Date().toISOString(),
+    });
+    return true;
+  } catch (_) {
+    return false;
+  }
 }

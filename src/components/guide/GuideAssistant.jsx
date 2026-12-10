@@ -23,7 +23,9 @@ import {
   buildPatientResponse,
 } from './patientQueryHandler';
 import { getLocalDeliveryPredictions } from '@/components/deliveries/getLocalDeliveryPredictions';
-import { askRxAssist, notifyOwnerOfEscalation, isRxAssistLikelyUnavailable } from '@/components/utils/rxAssistClient';
+import { askRxAssist, notifyOwnerOfEscalation, isRxAssistLikelyUnavailable, resolveRxAssistAction } from '@/components/utils/rxAssistClient';
+import { base44 } from '@/api/base44Client';
+import { updateDeliveryLocal } from '@/components/utils/offlineMutations';
 
 const STORAGE_KEY = 'rxdeliver_guide_seen';
 const CONVERSATION_KEY = 'rxdeliver_guide_conversation';
@@ -592,12 +594,16 @@ export default function GuideAssistant() {
   }, [messages, showQuickActions]);
 
   // ── Add a bot message ────────────────────────────────────────────
-  const addBotMessage = useCallback((text, actions = []) => {
+  const addBotMessage = useCallback((text, actions = [], actionProposal = null) => {
     setMessages(prev => [...prev, {
       id: `bot-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       role: 'bot',
       text,
       actions,
+      // A validated write-action proposal from RxAssist. It is inert until the
+      // user taps Apply: the model never writes, this panel does, through the
+      // same update path a hand edit uses.
+      actionProposal,
       timestamp: Date.now(),
     }]);
   }, []);
@@ -922,7 +928,11 @@ export default function GuideAssistant() {
         replyText += `\n\n📮 I've flagged this to Robert for you (${res.escalation.category.replace('_', ' ')}, ${res.escalation.priority} priority).`;
         notifyOwnerOfEscalation(res.escalation, currentUser);
       }
-      addBotMessage(replyText);
+      if (res.action) {
+        addBotMessage(replyText, [], res.action);
+      } else {
+        addBotMessage(replyText);
+      }
       setShowQuickActions(true);
       return true;
     }
@@ -940,6 +950,43 @@ export default function GuideAssistant() {
     setShowQuickActions(true);
     return false;
   }, [pageContext, currentPageName, addBotMessage, setShowQuickActions, currentUser]);
+
+  // ── Write-action confirm ────────────────────────────────────────────────
+  // RxAssist can only PROPOSE a stop-data change. This is where it happens, and
+  // only on a tap. Delivery fields go through updateDeliveryLocal so the write
+  // takes the same path, offline queue and broadcast as a hand edit; patient
+  // fields are a plain entity update. Every outcome closes the audit row.
+  const handleActionProposal = useCallback(async (msg, decision) => {
+    const proposal = msg?.actionProposal;
+    if (!proposal || proposal.resolved) return;
+    const mark = (state) => setMessages(prev => prev.map(m => (
+      m.id === msg.id ? { ...m, actionProposal: { ...m.actionProposal, resolved: state } } : m
+    )));
+
+    if (decision !== 'apply') {
+      mark('cancelled');
+      resolveRxAssistAction(proposal, 'cancelled', 'User cancelled');
+      addBotMessage('Cancelled. Nothing was changed.');
+      return;
+    }
+
+    const value = proposal.type === 'cod_amount' ? Number(proposal.after) : proposal.after;
+    mark('pending');
+    try {
+      if (proposal.target_type === 'Patient') {
+        await base44.entities.Patient.update(proposal.target_id, { [proposal.field]: value });
+      } else {
+        await updateDeliveryLocal(proposal.target_id, { [proposal.field]: value });
+      }
+      mark('applied');
+      resolveRxAssistAction(proposal, 'applied', `${proposal.field}: "${proposal.before}" -> "${proposal.after}"`);
+      addBotMessage(`Done. ${proposal.label} on ${proposal.target_label} is now ${proposal.after || '(blank)'}.`);
+    } catch (e) {
+      mark('failed');
+      resolveRxAssistAction(proposal, 'failed', String(e?.message || e));
+      addBotMessage(`I could not make that change: ${e?.message || 'the save failed'}. Nothing was changed.`);
+    }
+  }, [addBotMessage]);
 
   const handleSend = useCallback(() => {
     const text = inputValue.trim();
@@ -1275,7 +1322,7 @@ export default function GuideAssistant() {
                 style={{ backgroundColor: 'var(--bg-slate-50)' }}
               >
                 {messages.map((msg) => (
-                  <MessageBubble key={msg.id} message={msg} onAction={handleAction} />
+                  <MessageBubble key={msg.id} message={msg} onAction={handleAction} onActionProposal={handleActionProposal} />
                 ))}
 
                 {/* RxAssist typing indicator while the AI reply is pending */}
@@ -1380,7 +1427,7 @@ export default function GuideAssistant() {
 
 // ── Message Bubble Component ─────────────────────────────────────────
 
-function MessageBubble({ message, onAction }) {
+function MessageBubble({ message, onAction, onActionProposal }) {
   const isBot = message.role === 'bot';
 
   // Render **bold** markdown inline
@@ -1416,6 +1463,50 @@ function MessageBubble({ message, onAction }) {
         >
           {renderText(message.text)}
         </div>
+
+        {/* Proposed write action — inert until the user taps Apply */}
+        {isBot && message.actionProposal && (
+          <div
+            className="mt-2 rounded-xl p-3"
+            style={{ backgroundColor: 'var(--bg-white)', border: '1px solid var(--border-slate-200)' }}
+          >
+            {message.actionProposal.resolved ? (
+              <div className="text-xs" style={{ color: 'var(--text-slate-900)', opacity: 0.75 }}>
+                {message.actionProposal.resolved === 'applied' && `Applied — ${message.actionProposal.label} is now ${message.actionProposal.after || '(blank)'}.`}
+                {message.actionProposal.resolved === 'cancelled' && 'Cancelled — nothing was changed.'}
+                {message.actionProposal.resolved === 'failed' && 'Could not apply — nothing was changed.'}
+                {message.actionProposal.resolved === 'pending' && 'Applying…'}
+              </div>
+            ) : (
+              <>
+                <div className="text-xs font-semibold" style={{ color: 'var(--text-slate-900)' }}>
+                  {message.actionProposal.label} on {message.actionProposal.target_label}
+                </div>
+                <div className="text-xs mt-1" style={{ color: 'var(--text-slate-900)', opacity: 0.8 }}>
+                  {message.actionProposal.before
+                    ? `"${message.actionProposal.before}" becomes "${message.actionProposal.after}"`
+                    : `Set to "${message.actionProposal.after}"`}
+                </div>
+                <div className="flex gap-2 mt-2">
+                  <button
+                    onClick={() => onActionProposal?.(message, 'apply')}
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white"
+                    style={{ backgroundColor: 'var(--primary-color)' }}
+                  >
+                    Apply
+                  </button>
+                  <button
+                    onClick={() => onActionProposal?.(message, 'cancel')}
+                    className="px-3 py-1.5 rounded-lg text-xs font-medium"
+                    style={{ backgroundColor: 'var(--bg-white)', color: 'var(--text-slate-900)', border: '1px solid var(--border-slate-200)' }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
 
         {/* Action buttons */}
         {isBot && message.actions && message.actions.length > 0 && (
