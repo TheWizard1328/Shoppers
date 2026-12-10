@@ -1711,7 +1711,20 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
                               instead of beside Edit, and the point count always trails it to the
                               right. The rightmost slot holds the primary action for the card's
                               current state. */}
-                          {/* Imported but not saved yet → Save, in the right-hand slot */}
+                          {/* OWNER REQUEST (Dec 10 2026): an imported polyline that is
+                              still unsaved keeps its Edit pencil, sitting immediately left
+                              of Save on the right, so the imported points can be cleaned
+                              before they are written back to the route. */}
+                          {needsImportSave && (
+                            <button
+                              title="Edit crumb points manually"
+                              onClick={e => { e.stopPropagation(); handleToggleCleaningMode(item); }}
+                              className="p-1 rounded hover:bg-orange-100 dark:hover:bg-orange-900/40 text-orange-600 dark:text-orange-400 transition-colors"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+            {/* Imported but not saved yet → Save, in the right-hand slot */}
                           {!(isCleaningMode && focusedItem?.id === item.id) && needsImportSave && (
                             <button
                               title="Save imported polyline to delivery"
@@ -1953,6 +1966,13 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
             {/* OWNER REQUEST (Dec 9 2026): Save moved into the Import / Confirm Import
                 slot at the right end of the action row — same treatment as the
                 breadcrumb card above. */}
+            {/* OWNER REQUEST (Dec 10 2026): keep Edit beside Save while an imported
+                polyline is still unsaved — same as the breadcrumb card above. */}
+            {crumb.imported_from_delivery && crumb.saved_to_route === false && (
+              <button title="Edit crumb points manually" onClick={e => { e.stopPropagation(); handleToggleCleaningMode(crumb); setFocusedGroup(group); }} className="p-1 rounded hover:bg-orange-100 dark:hover:bg-orange-900/40 text-orange-600 dark:text-orange-400 transition-colors">
+                <Pencil className="w-3.5 h-3.5" />
+              </button>
+            )}
             {/* Imported but not saved yet → Save, in the right-hand slot */}
             {!isEditingCrumb && crumb.imported_from_delivery && crumb.saved_to_route === false && (
               <button title="Save imported polyline to delivery" onClick={e => { e.stopPropagation(); handleSaveCrumbToDelivery(crumb); }} disabled={isSavingCrumb} className="p-1 rounded bg-green-50 hover:bg-green-100 dark:bg-green-900/30 dark:hover:bg-green-900/40 text-green-700 dark:text-green-400 ring-1 ring-green-300 dark:ring-green-700 disabled:opacity-50 transition-colors">
