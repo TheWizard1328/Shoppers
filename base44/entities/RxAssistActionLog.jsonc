@@ -48,8 +48,8 @@
     },
     "status": {
       "type": "string",
-      "enum": ["proposed", "applied", "cancelled", "failed"],
-      "description": "Lifecycle of the proposal"
+      "enum": ["proposed", "applied", "cancelled", "failed", "handed_off"],
+      "description": "Lifecycle of the proposal. handed_off means the app took over: the assistant opened the card's own dialog (for example the failure reason) and the user finishes there."
     },
     "source": {
       "type": "string",

@@ -998,6 +998,72 @@ export default function GuideAssistant() {
       return;
     }
 
+    // ── Stop actions (v2.52.011) ─────────────────────────────────────────
+    // Start, Complete and Fail are NOT status writes. They run through this
+    // card's own handlers, because those stamp actual_delivery_time, COD
+    // collection, breadcrumbs, km and payroll. A plain update would finish the
+    // stop on screen and quietly skip everything payroll depends on.
+    if (proposal.type === 'stop_start' || proposal.type === 'stop_complete' || proposal.type === 'stop_fail') {
+      const registry = typeof window !== 'undefined' ? window.__rxStopActions : null;
+      const card = registry ? registry[proposal.target_id] : null;
+      if (!card) {
+        mark('failed');
+        resolveRxAssistAction(proposal, 'failed', 'Stop card not mounted');
+        addBotMessage(`I can only do that from the stop card itself, and ${proposal.target_label} is not on screen. Open the route and ask me again.`);
+        return;
+      }
+
+      // Fail needs a reason, and that is data I must not invent. Open the card's
+      // own reason dialog with the right status preselected and let them finish.
+      if (proposal.type === 'stop_fail') {
+        try {
+          card.fail(proposal.after === 'cancelled' ? 'cancelled' : 'failed');
+          mark('applied');
+          resolveRxAssistAction(proposal, 'handed_off', 'Failure reason dialog opened');
+          addBotMessage(`${proposal.target_label} is open for the reason. Pick why it failed and confirm there, and it is recorded with its times and COD.`);
+        } catch (e) {
+          mark('failed');
+          resolveRxAssistAction(proposal, 'failed', String(e?.message || e));
+          addBotMessage(`I could not open the failure dialog: ${e?.message || 'unknown error'}.`);
+        }
+        return;
+      }
+
+      const want = proposal.after;
+      try {
+        if (proposal.type === 'stop_start') card.start();
+        else card.complete();
+      } catch (e) {
+        mark('failed');
+        resolveRxAssistAction(proposal, 'failed', String(e?.message || e));
+        addBotMessage(`That did not go through: ${e?.message || 'the card refused it'}. Nothing was changed.`);
+        return;
+      }
+
+      // The handler sets state and returns, so confirm the status really moved
+      // instead of assuming it did.
+      const seen = await new Promise((resolve) => {
+        const startedAt = Date.now();
+        const tick = () => {
+          const now = (typeof window !== 'undefined' && window.__rxStopActions?.[proposal.target_id]?.status) || '';
+          if (now === want) return resolve(now);
+          if (Date.now() - startedAt > 8000) return resolve(now);
+          setTimeout(tick, 250);
+        };
+        tick();
+      });
+      if (seen === want) {
+        mark('applied');
+        resolveRxAssistAction(proposal, 'applied', `status: "${proposal.before}" -> "${proposal.after}"`);
+        addBotMessage(`Done. ${proposal.target_label} is now ${String(want).replace('_', ' ')}.`);
+      } else {
+        mark('failed');
+        resolveRxAssistAction(proposal, 'failed', `Status stayed "${seen || 'unknown'}"`);
+        addBotMessage(`The card did not change status. It may still be working, or another action is running. Check ${proposal.target_label} before asking again.`);
+      }
+      return;
+    }
+
     try {
       if (proposal.target_type === 'Patient') {
         await base44.entities.Patient.update(proposal.target_id, { [proposal.field]: value });

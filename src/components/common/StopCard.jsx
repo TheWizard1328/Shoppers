@@ -974,6 +974,44 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
     setInterStoreMatch
   });
 
+  // ── RxAssist bridge (v2.52.011) ─────────────────────────────────────────
+  // The assistant can propose Start, Complete and Fail, but the write has to be
+  // this card's own handler: they stamp actual_delivery_time, COD collection,
+  // breadcrumbs, km and payroll, and a plain status write skips all of it.
+  // So each mounted card registers its handlers under its delivery id and the
+  // panel calls the same function its buttons call. Fail needs the reason dialog
+  // (the reason is required data the model must not invent), so that entry opens
+  // the dialog with the right status preselected rather than failing the stop.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !delivery?.id) return;
+    const registry = (window.__rxStopActions = window.__rxStopActions || {});
+    // Deliberately the raw handlers, not the BLE wrappers: those wrappers are
+    // declared further down this component, and naming them in a dependency
+    // array up here is a temporal-dead-zone ReferenceError at render.
+    const entry = {
+      start: () => handleStartAction(null),
+      complete: () => handleCompleteAction(null),
+      fail: (status) => {
+        setPendingFailureStatus(status === 'cancelled' ? 'cancelled' : 'failed');
+        setShowFailureReasonDialog(true);
+      },
+      status: String(delivery.status || ''),
+      stopOrder: delivery.stop_order ?? null,
+    };
+    registry[delivery.id] = entry;
+    return () => {
+      if (registry[delivery.id] === entry) delete registry[delivery.id];
+    };
+  }, [
+    delivery?.id,
+    delivery?.status,
+    delivery?.stop_order,
+    handleStartAction,
+    handleCompleteAction,
+    setPendingFailureStatus,
+    setShowFailureReasonDialog,
+  ]);
+
   // ── BLE reconnect: fired to LiveTempBadge via window event on any fridge-item tap ──
   // LiveTempBadge is the sole owner of the BluetoothDevice ref and GATT server.
   // We fire a custom event from within the user-gesture call stack so Chrome's

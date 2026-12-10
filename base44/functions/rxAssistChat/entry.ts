@@ -360,6 +360,21 @@ const CLIENT_ACTIONS: Record<string, { label: string; field: string; value: stri
   duty_break: { label: 'Start break', field: 'driver_status', value: 'on_break' },
 };
 
+// ── Stop actions (v2.52.011) ────────────────────────────────────────────────
+// Complete, Fail and Start are NOT field writes. Each one runs through the stop
+// card's own handler on the client, because those handlers stamp the things a
+// plain status write silently skips: actual_delivery_time, COD collection, the
+// breadcrumb slice, km and payroll. This proxy only validates the proposal and
+// logs it; the panel calls the card's handler after the user taps.
+//
+// `from` is the set of statuses the action is legal from, so the assistant can
+// never "complete" a stop that is already finished or start one that is done.
+const STOP_ACTIONS: Record<string, { label: string; from: string[]; to: string; needs_reason?: boolean }> = {
+  stop_start: { label: 'Start stop', from: ['pending', 'en_route'], to: 'in_transit' },
+  stop_complete: { label: 'Complete stop', from: ['pending', 'en_route', 'in_transit'], to: 'completed' },
+  stop_fail: { label: 'Fail stop', from: ['pending', 'en_route', 'in_transit'], to: 'failed', needs_reason: true },
+};
+
 function parseActionBlock(reply: string): { reply: string; raw: any | null } {
   const match = reply.match(/\[ACTION\][\s\S]*?(?:\n\s*\n|$)/i);
   if (!match) return { reply, raw: null };
@@ -419,6 +434,66 @@ async function resolveAction(base44: any, raw: any, body: any, platformUser: any
       field: duty.field,
       before,
       after: duty.value,
+    };
+  }
+
+  // ── Stop actions: propose only, the card's handler does the write ──
+  const stopAct = STOP_ACTIONS[type];
+  if (stopAct) {
+    const stopId = body?.deliveryId;
+    if (!stopId) return null;
+    const stop = await base44.entities.Delivery.get(stopId).catch(() => null);
+    if (!stop?.id) return null;
+
+    const isOwnerStop = platformUser?.role === 'admin';
+    const driverIds = new Set<string>([appUser?.id, appUser?.user_id].filter(Boolean) as string[]);
+    const allowedStop =
+      role === 'admin' || isOwnerStop || role === 'store_owner' ||
+      (role === 'dispatcher' && (appUser?.store_ids || []).includes(stop.store_id)) ||
+      (role === 'driver' && driverIds.has(String(stop.driver_id)));
+    if (!allowedStop) return null;
+
+    const current = String(stop.status || '');
+    if (!stopAct.from.includes(current)) return null;
+
+    const stopLabel = stop.patient_id
+      ? `Stop ${stop.stop_order || '?'}`
+      : `Store pickup ${stop.stop_order || ''}`.trim();
+
+    let stopLogId: string | null = null;
+    try {
+      const row = await base44.entities.RxAssistActionLog.create({
+        user_id: platformUser.id,
+        user_name: appUser?.user_name || platformUser?.full_name || platformUser?.email || 'User',
+        user_role: role,
+        question: scrubPhi(String(question || '')).slice(0, 300),
+        action_type: type,
+        target_type: 'Delivery',
+        target_id: stop.id,
+        target_label: stopLabel,
+        field: 'status',
+        value_before: current,
+        value_after: stopAct.to,
+        status: 'proposed',
+        source: body?.source === 'voice' ? 'voice' : 'panel',
+        proposed_at: new Date().toISOString(),
+      });
+      stopLogId = row?.id || null;
+    } catch (err: any) {
+      console.warn('[rxAssistChat] stop action log create failed:', err?.message || err);
+    }
+
+    return {
+      log_id: stopLogId,
+      type,
+      label: stopAct.label,
+      target_type: 'Delivery',
+      target_id: stop.id,
+      target_label: stopLabel,
+      field: 'status',
+      before: current,
+      after: stopAct.to,
+      needs_reason: !!stopAct.needs_reason,
     };
   }
 
@@ -959,9 +1034,10 @@ Deno.serve(async (req) => {
       `\n\n[ACTION PROTOCOL — you may PROPOSE a change, never perform one]\n` +
       `If the user asks you to CHANGE stop data on the delivery in the context block, you may propose exactly one change by ending your reply with a block on its own line:\n` +
       `[ACTION] {"type":"<type>","value":"<new value>"}\n` +
-      `Allowed types, and nothing else: delivery_notes, patient_notes, patient_phone, patient_unit, cod_amount, duty_on, duty_off, duty_break.\n` +
+      `Allowed types, and nothing else: delivery_notes, patient_notes, patient_phone, patient_unit, cod_amount, duty_on, duty_off, duty_break, stop_start, stop_complete, stop_fail.\n` +
+      `duty_on, duty_off, duty_break, stop_start, stop_complete and stop_fail take no value. Stop actions apply to the stop in the context block: stop_start is starting the route to that stop, stop_complete is finishing it, stop_fail is failing or cancelling it.\n` +
       `duty_on, duty_off and duty_break change the USER'S OWN duty status and take no value; use them when they ask to go on duty, go off duty or start a break. Every other type needs a \"value\".\n` +
-      `Rules: for stop-data types the target is always the stop in the context block; never invent an id. The app shows the user a confirm card and performs the change only after they tap it, so say you have prepared it and that it needs their confirmation. Never say you have changed it, and never claim it is done. If the change they asked for is not in that list (for example a street address, a buzzer number, preferences, delivery options, or any route or stop action), do not emit a block; explain the exact taps instead.`;
+      `Rules: for stop-data types the target is always the stop in the context block; never invent an id. The app shows the user a confirm card and performs the change only after they tap it, so say you have prepared it and that it needs their confirmation. Never say you have changed it, and never claim it is done. If the change they asked for is not in that list (for example a street address, a buzzer number, preferences, delivery options, deleting or retrying a stop, or re-optimizing the route), do not emit a block; explain the exact taps instead. Never say a stop is completed, started or failed until the user has tapped the confirm card.`;
     const messageBody =
       `STANDALONE REQUEST — ignore the platform conversation history; treat this message as a brand-new session. Answer ONLY from the context block below, plus the prior-conversation block if one is present.\n\n[RXDELIVER CONTEXT — user-scoped, use only this]\n${contextJson}\n[/RXDELIVER CONTEXT]${priorBlock}${actionProtocol}\n\nUser question: ${question}`;
 
