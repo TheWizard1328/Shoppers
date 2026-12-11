@@ -3,12 +3,12 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 
 const isNotFoundError = (error) => error?.status === 404 || error?.response?.status === 404 || String(error?.message || '').toLowerCase().includes('not found');
 
-const CACHE_VERSION = '8';
+const CACHE_VERSION = '9';
 // Bumped with CACHE_VERSION for the inter-store split (Dec 10 2026): the summary
 // row's version is what forces a rebuild, and the chunks are keyed by city/year/
 // month rather than by CACHE_VERSION, so without this a fresh-looking summary
 // would keep serving pre-split chunks that have no interstore counters.
-const SUMMARY_VERSION = '8';
+const SUMMARY_VERSION = '9';
 const LIVE_SYNC_WINDOW_DAYS = 7;
 const statsCache = new Map();
 // Months already rebuilt once because their summary was written by an older
@@ -302,7 +302,14 @@ const mergeMetrics = (baseMetrics, incomingMetrics) => {
         return;
       }
       const mergedItem = { ...existing, ...item };
-      ['completed', 'failed', 'afterHours', 'afterHoursPickups', 'afterHoursDeliveries', 'returned', 'cancelled', 'fees', 'billable', 'nonBillable', 'extra_km', 'total', 'totalCompleted', 'totalFailed'].forEach((field) => {
+      // OWNER REPORT (Dec 10 2026, Sherwood Park Mall and Lakeland Ridge showing 0
+      // ISP/ISD for November): the inter-store split was counted correctly per
+      // month, but this merge is what composes the annual storeData and every
+      // month served from stored chunks, and it only summed the fields listed
+      // here. interstorePickups/interstoreDropoffs were absent, so the spread
+      // below let the incoming chunk's value (usually 0) overwrite the base and
+      // the counters vanished. Any new counter MUST be added to this list.
+      ['completed', 'failed', 'afterHours', 'afterHoursPickups', 'afterHoursDeliveries', 'returned', 'cancelled', 'fees', 'billable', 'nonBillable', 'extra_km', 'interstorePickups', 'interstoreDropoffs', 'total', 'totalCompleted', 'totalFailed'].forEach((field) => {
         if (existing[field] != null || item[field] != null) {
           mergedItem[field] = (existing[field] || 0) + (item[field] || 0);
         }
