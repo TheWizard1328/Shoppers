@@ -32,6 +32,7 @@ import {
   deleteDelivery as deleteDeliveryLocal
 } from '../utils/entityMutations';
 import { checkPayrollLock } from '../utils/payrollLockManager';
+import { readAppUserFix, matchStoreWithinRadius, STORE_MATCH_RADIUS_M } from '../utils/defaultStoreResolver';
 import { buildPatientUpdatePayload } from '../utils/patientUpdateHelper';
 import { triggerPatientLastDeliverySync } from '../utils/directDeliverySideEffects';
 import useDeliveryProjectionManager from './useDeliveryProjectionManager';
@@ -809,7 +810,7 @@ export default function DeliveryForm({
     // store only counts when the driver is within STORE_MATCH_RADIUS_M of that store's
     // own coordinates. Standing nowhere near any store opts NO store in, and the
     // search then keeps its normal store order instead of leading with a far-away one.
-    const STORE_MATCH_RADIUS_M = 150;
+    // Radius shared with the Add New Patient form (defaultStoreResolver).
     // OWNER REPORT (Dec 8 2026): parked at Beverly (0.2 m from the store, well inside the
     // 150 m radius) the Add New Patient form still opened with the store blank. The only
     // fix this form ever asked for was one navigator.geolocation call with a 6 s timeout;
@@ -817,7 +818,13 @@ export default function DeliveryForm({
     // Add New Patient, and then no store is opted in at all. The live GPS tracker is
     // already running and holds the position it is using for breadcrumbs, so read that
     // first and keep the one-shot request as the fallback.
-    const STORE_FIX_MAX_AGE_MS = 5 * 60 * 1000;
+    // OWNER REPORT (Dec 11 2026): standing at Hamptons the Add New Patient store
+    // still opened blank. A driver who is NOT MOVING gets no fresh tracker fixes
+    // (Chrome throttles watchPosition), so the 5 minute cut-off threw away a fix
+    // that was still exactly right, fell through to the 6 s one-shot, and the store
+    // resolved after the driver had already tapped Add New Patient. A stationary
+    // fix stays usable; the 150 m radius is what decides, not the stopwatch.
+    const STORE_FIX_MAX_AGE_MS = 30 * 60 * 1000;
     const trackerFix = () => {
       try {
         const cached = locationTracker?.getCachedPosition?.();
@@ -874,12 +881,21 @@ export default function DeliveryForm({
       settle(cached.lat, cached.lng, cached.accuracy, 'tracker');
       return () => { cancelled = true; };
     }
-    // 2. No usable tracker fix yet: ask the platform once.
+    // 2. The AppUser record holds the last position the tracker uploaded
+    //    (current_latitude / current_longitude, stamped location_updated_at). It is
+    //    already on the device, so the store is known on the first frame instead of
+    //    after a 6 s round trip the driver can out-run.
+    const appUser = readAppUserFix(currentUser);
+    if (appUser) {
+      settle(appUser.lat, appUser.lng, 0, appUser.source);
+      return () => { cancelled = true; };
+    }
+    // 3. No usable tracker fix yet: ask the platform once.
     if (typeof navigator === 'undefined' || !navigator.geolocation) { fallback('geolocation unavailable'); return () => { cancelled = true; }; }
     navigator.geolocation.getCurrentPosition(
       (pos) => settle(pos?.coords?.latitude, pos?.coords?.longitude, pos?.coords?.accuracy, 'geolocation'),
       (err) => {
-        // 3. The one-shot failed (timeout / denied / unavailable). Re-check the tracker
+        // 4. The one-shot failed (timeout / denied / unavailable). Re-check the tracker
         //    before giving up: it may have landed a fix while the request was running.
         const late = trackerFix();
         if (late) { settle(late.lat, late.lng, late.accuracy, 'tracker-late'); return; }

@@ -1,5 +1,6 @@
 import useMobileChromeHeights from '@/components/utils/useMobileChromeHeights';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { readAppUserFix, matchStoreWithinRadius } from "@/components/utils/defaultStoreResolver";
 import ReactDOM from "react-dom";
 import { useDevice } from '@/components/utils/DeviceContext';
 import { haversineKm as geoHaversineKm, haversineMeters as geoHaversineMeters } from '@/components/utils/geoUtils';
@@ -1096,6 +1097,28 @@ export default function PatientForm({
 
     return sortedStores;
   }, [currentUser, sortedStores, isAdmin, isDriver, isDispatcher, dispatcherStoreIds]);
+
+  // OWNER REPORT (Dec 11 2026): "the store filter on the Add New Patient form is
+  // still not auto populating based on the same store filter rules as the Add to
+  // Route form. I had to manually select the store even though I am at Hamptons".
+  // Add to Route does pass the store it resolved, but that resolution can land AFTER
+  // the driver has typed an address and tapped Add New Patient (the live tracker had
+  // no fresh fix, so it fell back to a 6 s geolocation call), and this dialog had
+  // already mounted with an empty store and never looked again. A brand-new patient
+  // with no store now resolves it here from the same evidence and the same 150 m
+  // rule: the last position the tracker uploaded onto the AppUser. It never overrides
+  // a store that is already set, never runs for an existing patient, and opts nothing
+  // in when there is no recent fix (a store is never guessed).
+  useEffect(() => {
+    if (!isNewPatientRecord || formData.store_id) return;
+    const fix = readAppUserFix(currentUser);
+    if (!fix) return;
+    const pool = availableStores && availableStores.length ? availableStores : stores;
+    const hit = matchStoreWithinRadius({ stores: pool, lat: fix.lat, lng: fix.lng });
+    if (!hit) return;
+    console.log(`[PatientForm] store defaulted to ${hit.label} (${hit.metres.toFixed(0)} m from ${fix.source})`);
+    setFormData((prev) => (prev.store_id ? prev : { ...prev, store_id: hit.storeId }));
+  }, [isNewPatientRecord, formData.store_id, currentUser, stores, availableStores]);
 
   // Store object for the two address action badges (needs latitude/longitude
   // to measure the driving distance and to pin the store on the map).
