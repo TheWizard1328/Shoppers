@@ -78,11 +78,14 @@ const walkFiles = (dir, out = []) => {
   return out;
 };
 
-const hashWebSources = () => {
+const hashWebSources = ({ includeVersionFile = true } = {}) => {
   const h = createHash('sha256');
   const inputs = [];
   for (const f of ['index.html', 'vite.config.js']) if (existsSync(f)) inputs.push(f);
-  inputs.push(...walkFiles('src'));
+  // src/version.js is skipped for the SOURCE hash: it only holds the counter, and
+  // including it would make every auto-bump look like a fresh source change on the
+  // next build of the same commit.
+  inputs.push(...walkFiles('src').filter((f) => includeVersionFile || !f.endsWith('version.js')));
   inputs.push(...walkFiles('public').filter((f) => !/version\.json$/.test(f)));
   for (const f of inputs.sort()) {
     try { h.update(f); h.update(readFileSync(f)); } catch { /* skip unreadable */ }
@@ -91,16 +94,49 @@ const hashWebSources = () => {
 };
 
 const BUNDLE_HASH = hashWebSources();
+// Fingerprint of the web sources WITHOUT the counter file, used only to decide
+// whether this build needs a version bump.
+const WEB_SOURCE_HASH = hashWebSources({ includeVersionFile: false });
 
-const buildId = `b${BUILD_NUMBER}.w${WEB_VERSION}${sha ? `-${sha}` : ''}`;
+// ── WEB VERSION GUARD (owner report Dec 11 2026) ─────────────────────────────
+// "the version numbers for the Web versions are again not incrementing after each
+// update." WEB_VERSION is hand-maintained, and nine web pushes went out with the
+// digit claimed in the commit message but the constant left alone, so every one of
+// them published as w3. The guard makes that impossible: if the web sources have
+// changed since the build recorded in public/version.json and the constant was not
+// bumped, the counter increments itself and is written back into src/version.js so
+// the sidebar, the commit and the published bundle always agree. A rebuild of the
+// same commit keeps the same number because the source hash is unchanged.
+let webVersion = WEB_VERSION;
+let previousVersion = null;
+try { previousVersion = JSON.parse(readFileSync('public/version.json', 'utf8')); } catch { previousVersion = null; }
+if (
+  previousVersion &&
+  previousVersion.webSourceHash &&
+  previousVersion.webSourceHash !== WEB_SOURCE_HASH &&
+  webVersion <= Number(previousVersion.webVersion || 0)
+) {
+  const previousWebVersion = Number(previousVersion.webVersion || 0);
+  webVersion = previousWebVersion + 1;
+  try {
+    const versionPath = 'src/version.js';
+    const versionSource = readFileSync(versionPath, 'utf8');
+    const nextSource = versionSource.replace(/export const WEB_VERSION = \d+;/, `export const WEB_VERSION = ${webVersion};`);
+    if (nextSource !== versionSource) writeFileSync(versionPath, nextSource);
+  } catch { /* the published number still moves even if the file cannot be rewritten */ }
+  console.log(`[generate-version] WEB_VERSION auto-bumped ${previousWebVersion} -> ${webVersion} (web sources changed with no manual bump)`);
+}
+
+const buildId = `b${BUILD_NUMBER}.w${webVersion}${sha ? `-${sha}` : ''}`;
 
 writeFileSync('public/version.json', JSON.stringify({
   buildId,
   buildNumber: BUILD_NUMBER,
-  webVersion: WEB_VERSION,
+  webVersion,
   apkDigit: Number((/BAKED_APK_DIGIT = (\d+)/.exec(readFileSync('src/version.js', 'utf8')) || [0, 0])[1]) || 0,
   pushCount,
   bundleHash: BUNDLE_HASH,
+  webSourceHash: WEB_SOURCE_HASH,
   sha,
   generatedAt: new Date().toISOString(),
 }, null, 2));
