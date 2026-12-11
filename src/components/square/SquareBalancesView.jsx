@@ -2156,8 +2156,22 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // A REFUNDED row stays for the week that follows the refund, even when the
         // delivery itself was another day (owner report Nov 24 2026).
         const refundDay = earlyRefundAt ? edmontonBusinessDayKey(parseAnyTimestamp(earlyRefundAt)) : null;
-        if (!spentToday && doneDay !== today && !(markedNotTapped && inKeepWindow) && !(refundDay && refundDay >= weekAgoEdm)) continue;
-        const collectionMoment = spentToday ? spendAt : doneAt;
+        // OWNER RULE (Dec 11 2026): "it is the square transactions that decide if
+        // a cash collected has finally been settled to the square and made final
+        // as a reconciled collection." A COD whose own tender still says Cash but
+        // whose money really came through Square on a card belongs on this list —
+        // Bonnie Doon, Oritesr Uwawah 9.68 and Dennal Koleric 36.76: both stamped
+        // Cash, both paid by ONE MASTERCARD contactless swipe at 8:37 PM, and the
+        // 36.70 sweep from it was already banked. A card-brand ledger row for the
+        // delivery on this business day is that proof.
+        const swipedEntry = swipedTodayByDelivery.get(String(d.id)) || null;
+        const settledOnSquare = !!(swipedEntry && String(swipedEntry.card_brand || ''));
+        const settledToday = settledOnSquare &&
+          edmontonBusinessDayKey(parseAnyTimestamp(swipedEntry.occurred_at)) === today;
+        const ledgerSettledC = settledOnSquare ? Math.round(Number(swipedEntry.settled_cents) || 0) : 0;
+        if (!spentToday && doneDay !== today && !settledToday && !(markedNotTapped && inKeepWindow) && !(refundDay && refundDay >= weekAgoEdm)) continue;
+        const collectionMoment = spentToday ? spendAt :
+          settledOnSquare && swipedEntry?.occurred_at ? swipedEntry.occurred_at : doneAt;
         const required = centsOf(d?.cod_total_amount_required);
         const payments = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
         const paidSum = payments.reduce((s, pm) => s + centsOf(pm?.amount), 0);
@@ -2189,7 +2203,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // lists with their CLICKABLE 'Cash' badge (CardCodList) until the
         // tender is corrected to Debit/Credit, which moves the row here with
         // real fee math.
-        let swipedEntry = swipedTodayByDelivery.get(String(d.id)) || null;
+        // swipedEntry / settledOnSquare were resolved above, before the day gate.
         // OWNER RULE (Dec 5 2026): the ledger may only prove this COD was
         // collected on a card while the delivery's own tender still says card.
         // Correcting Debit/Credit to Cash, E-Trans or Cheque stamps the delivery
@@ -2200,8 +2214,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // Square row annotates the money on that row and never adds or removes a
         // delivery from the list. Every marker/timestamp guard that used to sit
         // here is gone, so the page cannot disagree with the delivery again.
-        if (!isCard && !refundedAt) continue;
-        const effLabel = refundedAt ? 'Refunded' : label;
+        if (!isCard && !refundedAt && !settledOnSquare) continue;
+        const effLabel = refundedAt ? 'Refunded' : (settledOnSquare && !isCard ? 'Debit' : label);
 
         const gross = refundedAt ? Number(d?.cod_refunded_amount || 0) : (required > 0 ? required : paidSum) / 100;
         const mark = manualSpendMarksRef.current?.[String(d.id)];
@@ -2241,7 +2255,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           // a state a refunded row can be in. It keeps the Card Spend pill (and
           // the Not Tapped / Driver Tapped mark when one is set) and stays
           // tappable.
-          hasCardSpend: isCard || !!refundedAt,
+          hasCardSpend: isCard || !!refundedAt || settledOnSquare,
           manualCardSpend: !!(mark?.touchedAt || mark?.at),
           // OWNER RULE (Nov 3 2026): the Card Spend pill on a COLLECTED row is
           // a toggle again (tap => Not Tapped) and a Not Tapped mark NEVER
@@ -2266,7 +2280,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           storedCardP: (() => payments.find((pm) =>
           ['debit', 'credit'].includes(String(pm?.type || '').toLowerCase()) &&
           Number.isFinite(pm?.fee_c) && Number.isFinite(pm?.folder_c) && Number.isFinite(pm?.loan_c)) || null)(),
-          netAmount: isCard ?
+          netAmount: ledgerSettledC > 0 ?
+          ledgerSettledC / 100 :
+          isCard ?
           payments.some((pm) => ['debit', 'credit'].includes(String(pm?.type || '').toLowerCase()) && Number.isFinite(pm?.settled_c)) ?
           Math.max(0, payments.filter((pm) => ['debit', 'credit'].includes(String(pm?.type || '').toLowerCase()) && Number.isFinite(pm?.settled_c)).reduce((sum2, pm) => sum2 + Math.round(Number(pm.settled_c)), 0)) / 100 :
           computeNetCollected(gross, { cardType: effLabel, loanRate: loanRateByLoc.get(locId), folderRate: folderRateNow }) :
@@ -2275,7 +2291,14 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           // "HH:MM | S:fee F:folder L:loan | net Type" for card payments —
           // the settled story of the collection in one line. Cash / Cheque
           // rows have no card fees, so no breakdown.
-          feeParts: isCard ? function () {
+          feeParts: isCard || settledOnSquare ? function () {
+            if (ledgerSettledC > 0) {
+              return {
+                fee: Math.round(Number(swipedEntry.fee_cents) || 0) / 100,
+                folder: Math.round(Number(swipedEntry.folder_cents) || 0) / 100,
+                loan: Math.round(Number(swipedEntry.loan_cents) || 0) / 100
+              };
+            }
             const sp = payments.find((pm) =>
             ['debit', 'credit'].includes(String(pm?.type || '').toLowerCase()) &&
             Number.isFinite(pm?.fee_c) && Number.isFinite(pm?.folder_c) && Number.isFinite(pm?.loan_c));
