@@ -18,6 +18,17 @@
  *   - Winter-mode duration padding + provider resolution: both live inside
  *     generateRoutePolylines / the key stores — no duplication here.
  *
+ * SPLICE MODE (owner directive Dec 11 2026) — the default whenever the exit
+ * breadcrumb is available: the leg already stored for the stop is kept verbatim
+ * up to the vertex where the driver left it, one fresh two-point segment is
+ * pulled from that vertex to the stop, and the two are joined with
+ * mergeGooglePolylines into a single encoded polyline. The driven geometry is
+ * never re-routed (no U-turns, no there-and-back spurs through vias), the join
+ * sits on an exact vertex instead of a raw GPS fix, and the forward request has
+ * no waypoints so Google returns alternatives and the saved 'shortest'
+ * preference applies. The via-chain path below still runs when no exit
+ * breadcrumb is available (trail unavailable, driver long off-route).
+ *
  * What it deliberately does NOT touch: stop_order, status, isNextDelivery, and
  * every OTHER stop's polyline/ETA. Those remain as the last full optimization
  * left them (still valid — the route sequence didn't change, the driver just
@@ -32,7 +43,7 @@ import { edmontonNowMinutes } from './albertaTime';
 import { base44 } from '@/api/base44Client';
 import { resolvePolylineOrigin } from './polylineOriginRules';
 import { haversineKm } from './geoUtils';
-import { generateRoutePolylines, decodeGooglePolyline } from './routePolylineGenerator';
+import { generateRoutePolylines, decodeGooglePolyline, encodeGooglePolyline, mergeGooglePolylines } from './routePolylineGenerator';
 import { getDeliveryCoords, getLatestFinishedDelivery } from './clientRouteEngine';
 import { polylineEndPoint } from '../../../base44/functions/rxServerRouteOptimizer/routeRules.js';
 import { getOrFetchRoutingKey } from './routingKeyStore';
@@ -59,6 +70,23 @@ const DEVIATION_DEDUPE_KM = 0.1;       // skip points within 100m of an existing
 
 const gpsPointLat = (gps) => Number(gps.latitude);
 const gpsPointLon = (gps) => Number(gps.longitude);
+
+// Index of the decoded vertex closest to a coordinate. Used by the splice to
+// land the join on an EXACT point of the stored leg instead of on a raw GPS fix
+// that can sit a lane over. Returns -1 when nothing is finite.
+const nearestVertexIndex = (pts, lat, lng) => {
+  if (!Array.isArray(pts) || !pts.length) return -1;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return -1;
+  let bestIdx = -1;
+  let bestKm = Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    if (!p || !Number.isFinite(Number(p[0])) || !Number.isFinite(Number(p[1]))) continue;
+    const d = haversineKm(lat, lng, Number(p[0]), Number(p[1]));
+    if (d < bestKm) { bestKm = d; bestIdx = i; }
+  }
+  return bestIdx;
+};
 
 function buildUpdatedDeviationWaypoints(existingWaypoints, gps, exitPoint = null) {
   const existing = (Array.isArray(existingWaypoints) ? existingWaypoints : [])
@@ -272,10 +300,55 @@ async function _regenCurrentLegPolylineInner({
     polylineApiKey = polyConfig?.apiKey || null;
   } catch (_) {}
 
+  // ── SPLICE MODE (owner directive Dec 11 2026) ───────────────────────────────
+  // Instead of asking the provider to route a chain of vias (which forces it to
+  // visit every recorded fix in order and is what produced the U-turns and the
+  // there-and-back spurs), keep the leg that is ALREADY drawn from the last
+  // finished stop up to the point where the driver left it, pull ONE fresh
+  // segment from that point to the stop, and join the two into a single
+  // polyline. Consequences, all of them the owner's intent:
+  //   - the driven geometry is never re-routed, so it cannot sprout a backward
+  //     hop, and the join sits on an exact vertex of the existing line instead
+  //     of on a raw GPS fix that may be a lane over;
+  //   - the forward request is a plain two-point leg with NO waypoints, so
+  //     Google returns alternatives and the saved 'shortest' preference finally
+  //     applies to the stretch that is still ahead;
+  //   - one cheap provider call per regen instead of a whole chain.
+  // The join point is the exit breadcrumb (findDeviationExitPoint: the last
+  // point still on this leg), never the live position — the live fix is exactly
+  // what carries the accuracy error that bends the line backwards. When no exit
+  // breadcrumb is available this session the normal chain path runs unchanged.
+  const _prevEncoded = typeof nextStop.encoded_polyline === 'string' ? nextStop.encoded_polyline : '';
+  let splice = null;
+  if (_prevEncoded.length > 20 && deviationExitPoint) {
+    const prevPts = decodeGooglePolyline(_prevEncoded) || [];
+    if (prevPts.length >= 3) {
+      const idx = nearestVertexIndex(prevPts, Number(deviationExitPoint.lat), Number(deviationExitPoint.lng));
+      const joinPt = idx >= 0 ? prevPts[idx] : null;
+      const joinToStopKm = joinPt
+        ? haversineKm(Number(joinPt[0]), Number(joinPt[1]), Number(stopCoords.lat), Number(stopCoords.lng))
+        : 0;
+      // Need at least one driven vertex behind the join and a meaningful stretch
+      // still ahead; below 150 m the generator's own origin-at-stop guard would
+      // reject the leg anyway.
+      if (idx >= 1 && joinToStopKm > 0.15) {
+        splice = {
+          prevPts,
+          idx,
+          join: { lat: Number(joinPt[0]), lon: Number(joinPt[1]) },
+          joinToStopKm,
+        };
+      }
+    }
+  }
+
   // ── Regenerate the single leg: origin (→ GPS via) → next stop ───────────────
+  // In splice mode the request is only the forward stretch (join vertex → stop)
+  // with the stop's vias stripped and no live-GPS via, so nothing can pull the
+  // line back through a recorded point.
   const segMap = await generateRoutePolylines({
-    stops: [{ delivery: nextStop, lat: stopCoords.lat, lng: stopCoords.lng }],
-    originPoint: origin,
+    stops: [{ delivery: splice ? { ...nextStop, deviation_waypoints: null } : nextStop, lat: stopCoords.lat, lng: stopCoords.lng }],
+    originPoint: splice ? splice.join : origin,
     hereApiKey,
     polylineProvider,
     polylineApiKey,
@@ -283,7 +356,7 @@ async function _regenCurrentLegPolylineInner({
     userName: driverAppUser?.user_name || null,
     source: 'route_deviation_current_leg',
     fallbackTravelMode: 'driving',
-    viaPointAfterOrigin: via,
+    viaPointAfterOrigin: splice ? null : via,
     originCompletedAt,
     logPurpose: DEVIATION_REGEN_LOG_PURPOSE,
   });
@@ -292,6 +365,41 @@ async function _regenCurrentLegPolylineInner({
   if (!seg?.encodedPolyline) {
     console.warn('[currentLegRegenerator] no polyline returned for the current leg — skipping write');
     return { success: false, reason: 'no_polyline_returned' };
+  }
+
+  // ── JOIN (splice mode): driven portion + fresh forward segment ─────────────
+  // The join vertex is shared by both halves, so the forward half's first point
+  // is dropped when it lands on top of it. Distance is measured over the joined
+  // geometry, which is what the map actually draws; duration stays the
+  // provider's for the forward half only, because that is the time still ahead
+  // and it is what the ETA below must use.
+  let finalEncoded = seg.encodedPolyline;
+  let finalDistanceKm = seg.estimatedDistanceKm;
+  let drivenKm = null;
+  if (splice) {
+    const newPts = decodeGooglePolyline(seg.encodedPolyline) || [];
+    if (newPts.length >= 2) {
+      // mergeGooglePolylines is the app's own junction merge (decode both,
+      // concatenate, drop the duplicated junction coordinate, re-encode at
+      // 1e5) — the same helper repolylineActiveRoute uses for via chains.
+      const driven = splice.prevPts.slice(0, splice.idx + 1);
+      let dKm = 0;
+      for (let i = 1; i < driven.length; i++) {
+        dKm += haversineKm(Number(driven[i - 1][0]), Number(driven[i - 1][1]), Number(driven[i][0]), Number(driven[i][1]));
+      }
+      const joined = mergeGooglePolylines(encodeGooglePolyline(driven), seg.encodedPolyline);
+      const joinedPts = decodeGooglePolyline(joined) || [];
+      let km = 0;
+      for (let i = 1; i < joinedPts.length; i++) {
+        km += haversineKm(Number(joinedPts[i - 1][0]), Number(joinedPts[i - 1][1]), Number(joinedPts[i][0]), Number(joinedPts[i][1]));
+      }
+      finalEncoded = joined;
+      finalDistanceKm = Number(km.toFixed(3));
+      drivenKm = Number(dKm.toFixed(3));
+    } else {
+      console.warn('[currentLegRegenerator] splice returned an unusable forward segment — keeping existing leg');
+      return { success: false, reason: 'splice_segment_unusable' };
+    }
   }
 
   // ── DEGENERATE-OUTPUT GUARD (owner report Oct 20 2026) ──────────────────────
@@ -303,7 +411,7 @@ async function _regenCurrentLegPolylineInner({
   // validate the decoded shape (starts near the origin, ends near the stop,
   // meaningful length) and keep the EXISTING polyline on any failure.
   try {
-    const decoded = decodeGooglePolyline(seg.encodedPolyline) || [];
+    const decoded = decodeGooglePolyline(finalEncoded) || [];
     const firstOk = decoded.length >= 2
       && haversineKm(origin.lat, origin.lon, decoded[0][0], decoded[0][1]) <= 2;
     const lastOk = decoded.length >= 2
@@ -320,8 +428,11 @@ async function _regenCurrentLegPolylineInner({
     return { success: false, reason: 'polyline_validation_error' };
   }
 
-  // ── ETA: now + GPS→stop travel, clamped up to the stop's window start ───────
+  // ── ETA: now + the time still ahead, clamped up to the stop's window start ──
   // Mirrors the engine's stage-1 ETA (currentMinutes + travel, window floor).
+  // In splice mode seg covers only the forward stretch (join vertex → stop), so
+  // this is now the time actually left rather than the whole chain's duration
+  // including the road already driven.
   let etaMinutes = edmontonNowMinutesLocal();
   if (Number.isFinite(seg.estimatedDurationMinutes) && seg.estimatedDurationMinutes > 0) {
     etaMinutes += Math.ceil(seg.estimatedDurationMinutes);
@@ -336,7 +447,7 @@ async function _regenCurrentLegPolylineInner({
   const safeTransportMode = ['driving', 'cycling', 'pedestrian'].includes(existingMode) ? existingMode : 'driving';
 
   const updateData = {
-    encoded_polyline: seg.encodedPolyline,
+    encoded_polyline: finalEncoded,
     // OWNER RULE (Oct 13 2026): stamp the stop_order this leg was generated
     // under (atomic with the polyline) so the generator's skip can detect
     // manual reorders that changed stop_order without regenerating legs.
@@ -346,9 +457,9 @@ async function _regenCurrentLegPolylineInner({
     // admin regenerate) keep the leg snapped to the driven path (Sep 17 2026).
     deviation_waypoints: buildUpdatedDeviationWaypoints(nextStop.deviation_waypoints, gps, deviationExitPoint),
     delivery_time_eta: newEta,
-    ...(Number.isFinite(seg.estimatedDistanceKm) ? { estimated_distance_km: seg.estimatedDistanceKm } : {}),
+    ...(Number.isFinite(finalDistanceKm) ? { estimated_distance_km: finalDistanceKm } : {}),
     ...(Number.isFinite(seg.estimatedDurationMinutes) ? { estimated_duration_minutes: seg.estimatedDurationMinutes } : {}),
-    ...(Number.isFinite(seg.estimatedDistanceKm) ? { travel_dist: seg.estimatedDistanceKm } : {}),
+    ...(Number.isFinite(finalDistanceKm) ? { travel_dist: finalDistanceKm } : {}),
   };
 
   // ── NO-OP GUARD (owner directive Oct 30 2026: 'it shouldn't need to redraw it
@@ -370,10 +481,12 @@ async function _regenCurrentLegPolylineInner({
     _prevOrder === Number(updateData.polyline_from_order) &&
     _sameEta
   ) {
-    return { success: true, unchanged: true, updatedDelivery: nextStop, updateData, originSource, usedVia: !!via };
+    return { success: true, unchanged: true, updatedDelivery: nextStop, updateData, originSource, usedVia: splice ? false : !!via, spliced: !!splice };
   }
 
-  console.log(`[currentLegRegenerator] leg regenerated: origin=${originSource}${via ? ' →GPS' : ''} → stop ${nextStop.stop_order}, dist=${seg.estimatedDistanceKm ?? 'n/a'}km, dur=${seg.estimatedDurationMinutes ?? 'n/a'}min, eta=${newEta}`);
+  console.log(`[currentLegRegenerator] leg regenerated: ${splice
+    ? `SPLICE at vertex ${splice.idx}/${splice.prevPts.length - 1} (driven ${Number(drivenKm || 0).toFixed(2)}km) → fresh ${splice.joinToStopKm.toFixed(2)}km → stop ${nextStop.stop_order}`
+    : `origin=${originSource}${via ? ' →GPS' : ''} → stop ${nextStop.stop_order}`}, dist=${finalDistanceKm ?? 'n/a'}km, dur=${seg.estimatedDurationMinutes ?? 'n/a'}min, eta=${newEta}`);
 
   // ── Commit: entityMutations.updateDelivery = optimistic UI + IDB + user-scoped
   // server write (WS broadcast to other devices) + local-write echo suppression.
@@ -406,5 +519,5 @@ async function _regenCurrentLegPolylineInner({
     }
   } catch (_) { /* non-fatal: the leg is already written */ }
 
-  return { success: true, updatedDelivery, updateData, originSource, usedVia: !!via };
+  return { success: true, updatedDelivery, updateData, originSource, usedVia: splice ? false : !!via, spliced: !!splice };
 };
