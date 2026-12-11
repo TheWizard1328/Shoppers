@@ -3549,7 +3549,19 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   const swipeAlreadyReconciled = useCallback((locId, row) => {
     const tuRaw = config?.trued_up_at || null;
     const tu = tuRaw ? new Date(tuRaw).getTime() : null;
-    const at = row?.created_at ? new Date(row.created_at).getTime() : NaN;
+    // OWNER REPORT (Dec 11 2026): "when I true up the balances I need to make
+    // sure the trued up balances do not rededuct the pending swipes again, they
+    // were already included." They DID rededuct: this read row.created_at, but
+    // PendingCardSwipe has no created_at field — Base44 stamps created_date (plus
+    // the owner's own swiped_at) — so the timestamp was always NaN, branch (1)
+    // never fired, and the money-identity fallback below cannot recognise a
+    // manual swipe because it carries no catalog item name. Every open swipe
+    // therefore deducted again on top of the balance the owner had just typed.
+    const at = (() => {
+      const raw = row?.created_at || row?.created_date || row?.swiped_at || null;
+      const t = raw ? new Date(raw).getTime() : NaN;
+      return Number.isFinite(t) ? t : NaN;
+    })();
     // (1) A swipe that ALREADY EXISTED when the true-up was taken is inside the
     // real card balance the owner typed: either its COD was counted at the
     // true-up (and is therefore already baked in) or it is an abandoned open tab
