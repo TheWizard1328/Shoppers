@@ -163,7 +163,17 @@ export const updatePatientGPS = async ({
     const driverLat = coordOrNull(driverCoords?.latitude);
     const driverLon = coordOrNull(driverCoords?.longitude);
     if (!confirmed) {
-      const MOVE_CONFIRM_KM = 0.15;
+      // OWNER REPORT (Dec 11 2026): "we have map markers moving without anyone
+      // doing anything ... the system is saying Jerry Moberly was moved Dec 10
+      // 2026 at 955am which happens to be the exact time the stop was completed."
+      // Jerry's pin moved 110 m from the CROSSHAIR at that moment and applied
+      // silently, because the Dec 2 move guard only asks for confirmation past
+      // 150 m. A crosshair point is the map centre, never a physical fix, so a
+      // stray tap on the face button (it swaps from Navigate to Update GPS as soon
+      // as the driver is within 100 m) can quietly drag a marker off the address.
+      // Crosshair moves now confirm past 25 m; a real device-GPS fix keeps the
+      // owner's 150 m rule.
+      const MOVE_CONFIRM_KM = updateSource === 'crosshair' ? 0.025 : 0.15;
       const moveFromStoredKm = (storedLat !== null && storedLon !== null)
         ? geoHaversineKm(storedLat, storedLon, nextLatitude, nextLongitude) : null;
       const moveFromDriverKm = (driverLat !== null && driverLon !== null)

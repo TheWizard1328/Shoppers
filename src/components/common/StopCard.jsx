@@ -1062,6 +1062,20 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
     gpsHandlerRef.current = handleUpdateGPS;
   });
 
+  // ── STRAY-TAP GUARD FOR UPDATE GPS (owner report Dec 11 2026) ─────────
+  // "map markers moving without anyone doing anything ... Jerry Moberly was
+  // moved at the exact time the stop was completed." The face button under the
+  // driver's thumb SWAPS from Navigate to Update GPS the instant the card
+  // becomes the active stop or its status flips (within 100 m), so a tap or
+  // double-tap aimed at the previous control lands on Update GPS and silently
+  // writes the map-crosshair point onto the patient. A control that appears
+  // under a finger must not act on that same touch: ignore an Update GPS tap
+  // that arrives within 1.2 s of the card's stop or status changing.
+  const gpsArmAtRef = useRef(0);
+  useEffect(() => {
+    gpsArmAtRef.current = Date.now();
+  }, [delivery?.id, delivery?.status, isNextDelivery]);
+
   // ── Hey Doc voice stop actions ─────────────────────────────────────
   // The voice hook (useHeyDoc) asks "say yes to confirm"; only after the
   // driver says yes does it fire 'heydoc:stopAction' with the resolved
@@ -1123,6 +1137,8 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
   // InterStoreLocation record.
   const handleUpdateGPS = async (e, opts = {}) => {
     e?.stopPropagation?.();
+    // Never act on a tap that landed while the button was still being swapped in.
+    if (opts?.fromMenu !== true && Date.now() - gpsArmAtRef.current < 1200) return;
     const fromMenu = opts?.fromMenu === true;
     const preferCrosshair = delivery?.status === 'completed' || (!isMobileDevice() && !isPrimaryDevice);
     // OWNER FIX (Dec 2 2026): the face button must always write a real antenna
