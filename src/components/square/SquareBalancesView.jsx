@@ -2522,10 +2522,22 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           const groupEntries = (entriesBySquare.get(String(sq).split('::')[0]) || []).filter((e) => groupDelIds.has(String(e.delivery_id)));
           const grossC = Math.round(group.reduce((s, r) => s + r.amount, 0) * 100);
           const label = group.find((r) => r.collectedLabel === 'Debit')?.collectedLabel || group[0].collectedLabel || 'Debit';
-          const feeC = sumCents(groupEntries, 'fee_cents');
+          const feeC0 = sumCents(groupEntries, 'fee_cents');
           const folderC = sumCents(groupEntries, 'folder_cents');
           const loanC = sumCents(groupEntries, 'loan_cents');
-          const settledC = sumCents(groupEntries, 'settled_cents');
+          const settledC0 = sumCents(groupEntries, 'settled_cents');
+          // OWNER REPORT (Dec 11 2026, still S: $0.00 after the row fix): the
+          // combined card does its OWN split from the raw ledger rows, so a row
+          // written with fee_cents 0 but a folder/loan split still printed a free
+          // swipe here. Bonnie Doon's 9.68 + 36.76 pair summed to fee 0, folder 92,
+          // loan 766 and settled 3786 against a 4644 gross — which balances, so the
+          // fee was never derived. When the fee is zero while folder or loan is not,
+          // take it from the rate sheet and settle the difference, giving fee 116,
+          // folder 92, loan 766 and net 3670, exactly the sweep the store was paid.
+          const brandIsInterac = groupEntries.some((e) => /interac/i.test(String(e?.card_brand || '')));
+          const feeWasMissing = feeC0 === 0 && (folderC > 0 || loanC > 0);
+          const feeC = feeWasMissing ? estimateCardFeeCents(grossC, brandIsInterac ? 'debit' : 'credit') : feeC0;
+          const settledC = feeWasMissing ? Math.max(0, grossC - feeC - folderC - loanC) : settledC0;
           const hasLedgerCents = groupEntries.length > 0 && (feeC > 0 || folderC > 0 || loanC > 0 || settledC > 0);
           // Square's cents are authoritative, and the S/F/L line must always sum to
           // gross minus net. If a split left the four components off by a cent or two
