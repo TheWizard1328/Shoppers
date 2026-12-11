@@ -2215,7 +2215,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // delivery from the list. Every marker/timestamp guard that used to sit
         // here is gone, so the page cannot disagree with the delivery again.
         if (!isCard && !refundedAt && !settledOnSquare) continue;
-        const effLabel = refundedAt ? 'Refunded' : (settledOnSquare && !isCard ? 'Debit' : label);
+        const effLabel = refundedAt ? 'Refunded' : (settledOnSquare && !isCard ? (/interac/i.test(String(swipedEntry?.card_brand || '')) ? 'Debit' : 'Credit') : label);
 
         const gross = refundedAt ? Number(d?.cod_refunded_amount || 0) : (required > 0 ? required : paidSum) / 100;
         const mark = manualSpendMarksRef.current?.[String(d.id)];
@@ -2328,12 +2328,30 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           const swFolder = Number(swipedEntry.folder_cents);
           const swLoan = Number(swipedEntry.loan_cents);
           const swSettled = Number(swipedEntry.settled_cents);
-          const sumSplit = (Number.isFinite(swFee) ? swFee : 0) + (Number.isFinite(swFolder) ? swFolder : 0) + (Number.isFinite(swLoan) ? swLoan : 0);
-          rowObj.netAmount = Number.isFinite(swSettled) && swSettled > 0 ?
-          swSettled / 100 :
+          // OWNER REPORT (Dec 11 2026): "the service fee is wrong on that one, it
+          // is showing $0.00". A cod_collection row can be written with the folder
+          // and loan split but fee_cents 0 (Bonnie Doon's 9.68 and 36.76 rows) and
+          // its settled cents were then computed as if the swipe were free, so the
+          // card showed nothing for Square. The sweep for the same money carries
+          // the real split (fee 1.16, folder 0.92, loan 7.66 on a 46.44 gross), so
+          // when the fee is zero but the other parts are not, the fee comes from
+          // the rate sheet and the net is rebuilt in whole cents: 46.44 - 1.16 -
+          // 0.92 - 7.66 = 36.70, exactly the sweep the store was paid.
+          const swFeeC = Math.round(Number(swFee) || 0);
+          const swFolderC = Math.round(Number(swFolder) || 0);
+          const swLoanC = Math.round(Number(swLoan) || 0);
+          const feeWasMissing = swFeeC === 0 && (swFolderC > 0 || swLoanC > 0);
+          const brandIsInterac = /interac/i.test(String(swipedEntry.card_brand || ''));
+          const swFeeEffC = feeWasMissing ? estimateCardFeeCents(swCents, brandIsInterac ? 'debit' : 'credit') : swFeeC;
+          const swSettledEffC = feeWasMissing ?
+          Math.max(0, swCents - swFeeEffC - swFolderC - swLoanC) :
+          Number(swSettled);
+          const sumSplit = swFeeEffC + swFolderC + swLoanC;
+          rowObj.netAmount = Number.isFinite(swSettledEffC) && swSettledEffC > 0 ?
+          swSettledEffC / 100 :
           Math.max(0, Math.round(rowObj.amount * 100) - sumSplit) / 100;
-          rowObj.feeParts = Number.isFinite(swFee) || Number.isFinite(swFolder) || Number.isFinite(swLoan) ?
-          { fee: (Number(swFee) || 0) / 100, folder: (Number(swFolder) || 0) / 100, loan: (Number(swLoan) || 0) / 100 } :
+          rowObj.feeParts = swFeeEffC > 0 || swFolderC > 0 || swLoanC > 0 ?
+          { fee: swFeeEffC / 100, folder: swFolderC / 100, loan: swLoanC / 100 } :
           estimateCardFeeCents(Math.round(rowObj.amount * 100), effLabel) != null ?
           { fee: estimateCardFeeCents(Math.round(rowObj.amount * 100), effLabel) / 100, folder: folderCentsFor(Math.round(rowObj.amount * 100), folderRateNow) / 100, loan: Math.round(rowObj.amount * 100 * Number(loanRateByLoc.get(locId) || 0)) / 100 } :
           null;
