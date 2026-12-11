@@ -68,4 +68,59 @@ const WeekendBands = ({
   );
 };
 
+/**
+ * GROUP-CENTRED AXIS LABELS (owner request Dec 11 2026): "the Date values to be
+ * centered under the column sets and not the first bar of each day set." On the
+ * grouped axis several rows share one day, so a per-category tick can only ever
+ * sit under the first bar. This overlay walks the same band scale the bars use,
+ * collects each group's first and last band, and draws one label at the middle of
+ * the whole set.
+ */
+export const GroupCenteredLabels = ({
+  xAxisMap, yAxisMap, rows, xValue, groupValue, labelValue,
+  fontSize = 11, color = 'var(--text-slate-600)', offset = 14,
+}) => {
+  if (!rows || !rows.length || !xAxisMap || !yAxisMap) return null;
+  const xAxis = Object.values(xAxisMap)[0];
+  const yAxis = Object.values(yAxisMap)[0];
+  const scale = xAxis && xAxis.scale;
+  if (!scale) return null;
+  const bandWidth = typeof scale.bandwidth === 'function' ? scale.bandwidth() : 0;
+  if (!bandWidth) return null;
+  const top = typeof yAxis.y === 'number' ? yAxis.y : 0;
+  const height = typeof yAxis.height === 'number' ? yAxis.height : 0;
+
+  const groups = [];
+  let current = null;
+  rows.forEach((row) => {
+    const key = groupValue(row);
+    const x = scale(xValue(row));
+    if (x == null || Number.isNaN(x)) return;
+    if (!current || current.key !== key) {
+      current = { key, start: x, end: x + bandWidth, label: labelValue(row) };
+      groups.push(current);
+    } else {
+      current.end = x + bandWidth;
+    }
+  });
+
+  return (
+    <g pointerEvents="none">
+      {groups.map((group) => (
+        <text
+          key={`group-${group.key}`}
+          x={(group.start + group.end) / 2}
+          y={top + height + offset}
+          textAnchor="middle"
+          fill={color}
+          fontSize={fontSize}
+          fontWeight={600}
+        >
+          {group.label}
+        </text>
+      ))}
+    </g>
+  );
+};
+
 export default WeekendBands;

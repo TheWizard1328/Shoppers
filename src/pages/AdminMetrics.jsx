@@ -24,7 +24,7 @@ import MonthlyStoreMetricsGrid from '../components/admin/MonthlyStoreMetricsGrid
 import { scopeMetricsToStores } from '../components/utils/scopeMetricsToStores';
 import { useAppData } from '../components/utils/AppDataContext';
 import DayByDayStoreMetricsGrid from '../components/admin/DayByDayStoreMetricsGrid';
-import WeekendBands, { isWeekendDay } from '../components/admin/WeekendBands';
+import WeekendBands, { isWeekendDay, GroupCenteredLabels } from '../components/admin/WeekendBands';
 import { isStatHoliday } from '../components/utils/albertaStatHolidays';
 
 // Counts printed inside a stacked bar segment (owner request Dec 8 2026). A
@@ -977,7 +977,12 @@ export default function AdminMetrics() {
         firstInGroup,
         abbr: store.abbreviation,
         color: store.color || '#64748b',
-        ...detail
+        ...detail,
+        // OWNER REQUEST (Dec 11 2026): the count strip reads Completed NET of the
+        // inter-store transfers, so Completed + ISP/ISD + Failed + Returned is the
+        // whole bar and the strip matches the pack. The bar itself is unchanged,
+        // so its completed segment still contains the transfers.
+        netCompleted: Math.max(0, detail.completed - (detail.isp || 0) - (detail.isd || 0))
       });
       return true;
     };
@@ -1715,15 +1720,18 @@ export default function AdminMetrics() {
                         dataKey="key"
                         interval={0}
                         height={24}
-                        tick={(props) => {
-                          const row = storeBreakdownChart.rows[props.index];
-                          if (!row || !row.firstInGroup) return null;
-                          return (
-                            <text x={props.x} y={props.y + 14} textAnchor="middle" fill="var(--text-slate-600)" fontSize={11} fontWeight={600}>
-                              {row.label}
-                            </text>);
-
-                        }} />
+                        tick={() => null} />
+                      {/* OWNER REQUEST (Dec 11 2026): the day number sits in the middle of
+                          that day's whole column set, not under its first bar. */}
+                      <Customized
+                        component={(props) =>
+                        <GroupCenteredLabels
+                          {...props}
+                          rows={storeBreakdownChart.rows}
+                          xValue={(row) => row.key}
+                          groupValue={(row) => row.label}
+                          labelValue={(row) => row.label} />
+                        } />
                       <YAxis width={64} tick={{ fill: 'var(--text-slate-600)', fontSize: 11 }} />
                       <Tooltip
                         cursor={{ fill: 'rgba(148,163,184,0.12)' }}
@@ -1783,7 +1791,10 @@ export default function AdminMetrics() {
                         Completed and Failed, and the row headers and values are a
                         size larger so the strip reads at a glance. The pair prints
                         P/D, the same way the PDF pack does. */}
-                    <div className="w-[74px] shrink-0 pr-1.5 text-right text-[11px] font-semibold leading-5">
+                    {/* OWNER REQUEST (Dec 11 2026): the counts align with the bars, so this
+                        gutter is exactly the YAxis width (64) and the cells take the same
+                        width as a category band. */}
+                    <div className="w-[64px] shrink-0 text-right text-[11px] font-semibold leading-5">
                       <div className="text-emerald-600">Completed:</div>
                       <div className="text-slate-700">ISP/ISD:</div>
                       <div className="text-red-500">Failed:</div>
@@ -1791,7 +1802,7 @@ export default function AdminMetrics() {
                     </div>
                     <div className="flex-1 pr-2">
                       {[
-                    { key: 'completed', tone: 'text-slate-700', read: (row) => row.completed || '' },
+                    { key: 'completed', tone: 'text-slate-700', read: (row) => row.netCompleted || '' },
                     { key: 'interstore', tone: 'text-slate-700', read: (row) => row.isp || row.isd ? `${row.isp || 0}/${row.isd || 0}` : '' },
                     { key: 'failed', tone: 'text-red-500', read: (row) => row.failed || '' },
                     { key: 'returned', tone: 'text-orange-500', read: (row) => row.returned || '' }].
