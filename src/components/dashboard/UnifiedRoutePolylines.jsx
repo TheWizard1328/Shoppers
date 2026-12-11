@@ -16,7 +16,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Polyline, useMap } from "react-leaflet";
+import { Polyline, CircleMarker, useMap } from "react-leaflet";
 import L from "leaflet";
 import { getTravelModeLineStyle, normalizeTravelMode } from "./travelModeHelpers";
 import RouteDirectionDecorator from "./RouteDirectionDecorator";
@@ -549,7 +549,37 @@ function UnifiedRoutePolylines({
                 positions={coords}
                 color={CURRENT_LEG_COLOR}
                 pane="currentLegPane"
-              />
+              />,
+              // ── DEVIATION DOTS (owner request Dec 11 2026: 'a small orange dot
+              // on the blue current leg polyline for each deviation point') ────
+              // One small orange dot at every recorded deviation point of THIS
+              // stop's leg, so the detours the blue line bends through are
+              // visible on the line itself instead of only in the data. Only the
+              // current leg's own points are drawn (never another stop's, and
+              // never the live position, which the driver marker already shows).
+              // interactive={false}: purely decorative, so map taps, marker
+              // collapse and the crosshair GPS move behave exactly as before.
+              // Same pane as the arrow decorator, so the dots always paint above
+              // the opaque blue instead of under it.
+              ...(Array.isArray(currentStop.deviation_waypoints)
+                ? currentStop.deviation_waypoints
+                    .filter((p) => Number.isFinite(Number(p?.lat)) && Number.isFinite(Number(p?.lng)))
+                    .map((p, i) => (
+                      <CircleMarker
+                        key={`unified-current-dev-${driverId}-${currentStop.id}-${i}`}
+                        center={[Number(p.lat), Number(p.lng)]}
+                        radius={4}
+                        pane="currentLegPane"
+                        interactive={false}
+                        pathOptions={{
+                          color: "#ffffff",
+                          weight: 1,
+                          fillColor: "#f97316",
+                          fillOpacity: 1,
+                        }}
+                      />
+                    ))
+                : [])
             );
           }
         }
