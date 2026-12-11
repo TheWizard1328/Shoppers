@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { ChevronDown, Check } from 'lucide-react';
+import { ChevronDown, Check, ArrowRight } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { useUser } from '../utils/UserContext';
 import { getPeriodNetAmount, sumDeductionAmounts } from './payrollSummaryCalculations';
 import { applyStillOwedToNotes } from './stillOwedNote';
+import { applyForwardedVarianceToNotes } from './forwardPayrollNote';
 import { formatPayrollAmount } from '@/components/utils/currencyFormat';
 import AddToPaidDialog from './AddToPaidDialog';
 
@@ -71,12 +72,14 @@ export default function PayrollMobileCard({
   onAppFeeClick,
   onNotesClick,
   onPaidAmountSave,
+  onForwardVariance,
   appUsers = []
 }) {
   const [expandedSection, setExpandedSection] = useState(null);
   const { currentUser } = useUser();
   const [payrollRecordId, setPayrollRecordId] = useState(null);
   const [payrollRecord, setPayrollRecord] = useState(null);
+  const [forwardingVariance, setForwardingVariance] = useState(false);
   const [adminNotes, setAdminNotes] = useState('');
   const [driverNotes, setDriverNotes] = useState('');
   const [isSavingAdmin, setIsSavingAdmin] = useState(false);
@@ -431,6 +434,51 @@ export default function PayrollMobileCard({
             </div>
           </div>
           }
+
+          {/* OWNER REQUEST (Dec 11 2026): "below the + & Check buttons add a
+              Forward button. This button will take the Unpaid or Over Paid amount
+              and forward it to the next pay cycle as a bonus." Shown only when
+              there IS a variance to move and this device may edit Paid; it settles
+              this cycle, notes it, and carries the amount onto the next cycle. */}
+          {(() => {
+            const paidNow = Number.parseFloat(paidDraft || '0') || 0;
+            const variance = Math.round((paidNow - periodNet) * 100) / 100;
+            if (!onForwardVariance || !payrollRecordId) return null;
+            if (!(isAdmin || currentUser?.id === data.driver.id)) return null;
+            if (!Number.isFinite(variance) || Math.abs(variance) < 0.005) return null;
+            const over = variance > 0;
+            const amount = Math.abs(variance);
+            return (
+              <div className="mt-1 flex justify-end">
+                <button
+                  type="button"
+                  disabled={forwardingVariance}
+                  onClick={async () => {
+                    setForwardingVariance(true);
+                    try {
+                      const result = await onForwardVariance(data.driver.id, variance, periodNet);
+                      if (result?.success) {
+                        const settled = (Number(periodNet) || 0).toFixed(2);
+                        setPaidDraft(settled);
+                        setPayrollRecord((prev) => prev ? { ...prev, paid_amount: Number(periodNet) || 0 } : prev);
+                        const forwarded = applyForwardedVarianceToNotes(driverNotes, amount);
+                        if (forwarded.changed) setDriverNotes(forwarded.notes);
+                      }
+                    } finally {
+                      setForwardingVariance(false);
+                    }
+                  }}
+                  title={over
+                    ? `Forward the ${formatPayrollAmount(amount)} overpay to the next pay cycle (it comes off that pay)`
+                    : `Forward the ${formatPayrollAmount(amount)} unpaid to the next pay cycle as a bonus`}
+                  aria-label="Forward the unpaid or overpaid amount to the next pay cycle"
+                  className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold leading-none disabled:opacity-50"
+                  style={{ borderColor: '#2563eb', background: 'rgba(37, 99, 235, 0.10)', color: '#1d4ed8' }}>
+                  <ArrowRight className="h-3 w-3" strokeWidth={3} />
+                  {forwardingVariance ? 'Forwarding…' : `Forward ${over ? 'overpay' : 'unpaid'} ${formatPayrollAmount(amount)}`}
+                </button>
+              </div>);
+          })()}
 
           {/* OWNER REQUEST (Dec 8 2026): "I need to also see the Underpaid &
               OverPaid on the mobile devices payroll page too." Same rule as the

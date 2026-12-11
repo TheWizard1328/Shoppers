@@ -33,6 +33,7 @@ import { exportPayrollPdf } from './payrollPdfExport';
 import PayrollSummaryRangeDialog from './PayrollSummaryRangeDialog';
 import { getDefaultPaidAmount, getPeriodNetAmount, sumDeductionAmounts, roundCurrency } from './payrollSummaryCalculations';
 import { applyStillOwedToNotes } from './stillOwedNote';
+import { applyForwardedVarianceToNotes, applyRolloverToNotes, nextPayPeriodFor } from './forwardPayrollNote';
 import { toDateOnlyStr } from '@/components/utils/dateOnly';
 import { isAfterHoursPickupStop, isAfterHoursDeliveryStop } from './payrollDeliveryUnits';
 import { getActiveDeductionsForPeriod, formatDeductionDateRange, normalizeDate, recurringDeductionKey, applyRecurringOverrides } from '../utils/deductionHelpers';
@@ -629,7 +630,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   }, [deliveries, stores, patients, periodStartStr, periodEndStr]);
 
   // Handle immediate save to Payroll entity and offline DB
-  const savePayrollChanges = async (driverId, updates) => {
+  const savePayrollChanges = async (driverId, updates, opts = {}) => {
     try {
       let existingRecord = getDriverPayrollRecord(driverId);
       if (!existingRecord) {
@@ -758,6 +759,17 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
         if (owedResult.changed) recalculatedUpdates.driver_notes = owedResult.notes;
       }
 
+      // OWNER FEATURE (Dec 11 2026): a Forward tap settles this cycle AND stamps
+      // its rollover wording in the SAME write, so the note and the Paid amount
+      // can never disagree about what happened.
+      if (typeof opts?.transformNotes === 'function') {
+        const baseNotes = recalculatedUpdates.driver_notes !== undefined
+          ? recalculatedUpdates.driver_notes
+          : existingRecord.driver_notes;
+        const nextNotes = opts.transformNotes(baseNotes);
+        if (nextNotes !== baseNotes) recalculatedUpdates.driver_notes = nextNotes;
+      }
+
       const finalUpdates = roundPayrollData(recalculatedUpdates);
       const updatedRecord = await base44.entities.Payroll.update(existingRecord.id, finalUpdates);
       const mergedRecord = { ...existingRecord, ...finalUpdates, ...updatedRecord };
@@ -790,6 +802,129 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
         await offlineDB.save(offlineDB.STORES.PAYROLL, mergedRecord);
       } catch (e) {/* ignore */}
     } catch (error) {console.error('❌ [Payroll] Failed to save changes:', error);}
+  };
+
+  // ── FORWARD A PAY VARIANCE INTO THE NEXT CYCLE (owner request Dec 11 2026) ──
+  // "below the + & Check buttons add a Forward button. This button will take the
+  // Unpaid or Over Paid amount and forward it to the next pay cycle as a bonus.
+  // And add a drivers note to the current pay: 'Unpaid/Over paid from last pay:
+  // $[amount]' and for the next cycle add: 'Rolled over from last pay:
+  // $[amount]' or 'Over paid from last pay: $[amount]'."
+  //
+  // One tap does three things: this cycle is SETTLED (Paid becomes exactly the
+  // Net, so the variance is gone because it moved, not because it was written
+  // off), its note records the move, and the amount lands on the next cycle's
+  // record as a SIGNED bonus. The sign matters: money the driver was short goes
+  // on as a bonus, money they were already given comes back off the next pay,
+  // so nothing is ever paid twice.
+  const forwardPayrollVariance = async (driverId, variance, netAmount) => {
+    const amount = Math.round(Math.abs(Number(variance) || 0) * 100) / 100;
+    if (!(amount > 0)) return { success: false };
+    const overPaid = Number(variance) > 0;
+    const signedBonus = overPaid ? -amount : amount;
+    // The cycle being left. When no record exists yet for it, savePayrollChanges
+    // creates one, and the cycle type/company for the rollover come from the
+    // page's own state so Forward still works on a card nobody has saved.
+    const currentRecord = getDriverPayrollRecord(driverId) || {
+      pay_period_start: periodStartStr,
+      pay_period_end: periodEndStr,
+      pay_period_type: payPeriod,
+      company_id: LOGISTICS_COMPANY_ID,
+      city_id: selectedCityId && selectedCityId !== 'all' ? selectedCityId : currentUser?.city_id || null
+    };
+    const nextPeriod = nextPayPeriodFor(currentRecord);
+    if (!nextPeriod) {
+      toast.error('Could not work out the next pay cycle', { description: 'This payroll record has no pay period end date.' });
+      return { success: false };
+    }
+
+    // 1) Settle this cycle and stamp its note in the same write.
+    skipNextAutoSyncRef.current = true;
+    await savePayrollChanges(
+      driverId,
+      { paid_amount: roundCurrency(Number(netAmount) || 0) },
+      { transformNotes: (notes) => applyForwardedVarianceToNotes(notes, amount).notes }
+    );
+
+    // 2) Carry the amount onto the next cycle (its record is created if the
+    //    cycle has not been opened yet).
+    try {
+      const matches = await base44.entities.Payroll.filter({
+        driver_id: driverId,
+        pay_period_start: nextPeriod.start,
+        pay_period_end: nextPeriod.end
+      });
+      const existingNext = (matches || []).sort((a, b) =>
+      new Date(b.updated_date || b.created_date) - new Date(a.updated_date || a.created_date)
+      )[0];
+
+      let nextRecord;
+      if (existingNext) {
+        const nextUpdates = {
+          bonus_pay: roundCurrency((Number(existingNext.bonus_pay) || 0) + signedBonus),
+          net_pay: roundCurrency((Number(existingNext.net_pay) || 0) + signedBonus),
+          driver_notes: applyRolloverToNotes(existingNext.driver_notes, signedBonus).notes
+        };
+        const saved = await base44.entities.Payroll.update(existingNext.id, nextUpdates);
+        nextRecord = { ...existingNext, ...nextUpdates, ...(saved || {}) };
+      } else {
+        const created = await base44.entities.Payroll.create(roundPayrollData({
+          driver_id: driverId,
+          company_id: currentRecord.company_id || LOGISTICS_COMPANY_ID,
+          city_id: currentRecord.city_id || null,
+          pay_period_start: nextPeriod.start,
+          pay_period_end: nextPeriod.end,
+          pay_period_type: currentRecord.pay_period_type || payPeriod,
+          total_deliveries: 0,
+          total_extra_km: 0,
+          total_oversized_deliveries: 0,
+          total_after_hours_deliveries: 0,
+          gross_pay: 0,
+          // Net carries the rollover so the next cycle shows it before any work
+          // is done; the live sync recomputes gross/net from deliveries later and
+          // never touches bonus_pay (payrollEntitySync), so it cannot be wiped.
+          net_pay: signedBonus,
+          bonus_pay: signedBonus,
+          tax_amount: 0,
+          total_deductions: 0,
+          deductions: [],
+          app_fee_percentage: 0,
+          app_fee_amount: 0,
+          paid_amount: 0,
+          status: 'draft',
+          driver_notes: applyRolloverToNotes('', signedBonus).notes
+        }));
+        nextRecord = created;
+      }
+
+      const nextRecords = payrollRecords.some((r) => r.id === nextRecord.id)
+        ? payrollRecords.map((r) => (r.id === nextRecord.id ? nextRecord : r))
+        : [...payrollRecords, nextRecord];
+      setPayrollRecords(nextRecords);
+      if (onPayrollRecordsChange) onPayrollRecordsChange(nextRecords);
+      try {
+        const { broadcastMutation } = await import('../utils/realtimeSync');
+        await broadcastMutation('Payroll', 'update', nextRecord.id, nextRecord);
+      } catch (e) {/* ignore */}
+      try {
+        const { offlineDB } = await import('../utils/offlineDatabase');
+        await offlineDB.save(offlineDB.STORES.PAYROLL, nextRecord);
+      } catch (e) {/* ignore */}
+
+      toast.success(
+        `${overPaid ? 'Overpay' : 'Unpaid'} ${formatPayrollAmount(amount)} forwarded to the next pay cycle`,
+        { description: overPaid ?
+          `It comes off the next pay as a negative bonus (${formatPayrollAmount(-amount)}).` :
+          `It is added to the next pay as a bonus (${formatPayrollAmount(amount)}).` }
+      );
+      return { success: true, amount, signedBonus, nextPeriod, overPaid };
+    } catch (error) {
+      console.error('❌ [Payroll] Forward to next cycle failed:', error);
+      toast.error('Forwarded the note, but the next cycle could not be updated', {
+        description: error?.message || 'Try the Forward button again.'
+      });
+      return { success: false, amount, signedBonus, overPaid };
+    }
   };
 
   // Auto-populate App Owner fee amount when the "Manage App Owner App Fee" dialog opens
@@ -2348,7 +2483,8 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                     onPaidAmountSave={async (driverId, paidAmount) => {
                       skipNextAutoSyncRef.current = true;
                       await savePayrollChanges(driverId, { paid_amount: paidAmount });
-                    }} />);
+                    }}
+                    onForwardVariance={forwardPayrollVariance} />);
 
 
               }
@@ -2578,7 +2714,8 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                             if (paidMatchesNet(paidNow, owedNow)) return null;
                             const coversNow = paidCoversNet(paidNow, owedNow);
                             return (
-                              <div className="flex items-center gap-[2px]">
+                              <div className="flex flex-col items-center gap-[2px]">
+                                <div className="flex items-center gap-[2px]">
                                 <button
                                   type="button"
                                   disabled={coversNow}
@@ -2603,6 +2740,23 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                     <Check className="h-3.5 w-3.5" strokeWidth={3} />
                                   </button> :
                                   null}
+                                </div>
+                                {/* OWNER REQUEST (Dec 11 2026): Forward the unpaid or
+                                    overpaid amount into the next pay cycle as a bonus. */}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    skipNextAutoSyncRef.current = true;
+                                    forwardPayrollVariance(driverKey, roundCurrency(paidNow - owedNow), owedNow);
+                                  }}
+                                  title={paidNow > owedNow
+                                    ? `Forward the ${formatPayrollAmount(paidNow - owedNow)} overpay to the next pay cycle (it comes off that pay)`
+                                    : `Forward the ${formatPayrollAmount(owedNow - paidNow)} unpaid to the next pay cycle as a bonus`}
+                                  aria-label="Forward the unpaid or overpaid amount to the next pay cycle"
+                                  className="mt-[1px] h-5 w-full shrink-0 whitespace-nowrap rounded border bg-surface flex items-center justify-center text-[9px] font-semibold leading-none cursor-pointer hover:bg-slate-100 px-0.5"
+                                  style={{ borderColor: 'var(--border-slate-300)', color: 'var(--text-slate-600)' }}>
+                                  Forward
+                                </button>
                               </div>);
                           })() :
                           null}
