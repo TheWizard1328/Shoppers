@@ -440,7 +440,7 @@ export default function PatientThreadsPanel({
   // patient used most recently (driver thread if that is where they wrote).
   const visibleThread = useMemo(() => {
     const rows = [...(thread || [])];
-    rows.sort((a, b) => new Date(a.created_date || 0) - new Date(b.created_date || 0));
+    rows.sort((a, b) => (parseEntityTimestamp(a?.created_date)?.getTime() || 0) - (parseEntityTimestamp(b?.created_date)?.getTime() || 0));
     return rows;
   }, [thread]);
 

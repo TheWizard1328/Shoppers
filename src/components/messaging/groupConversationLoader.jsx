@@ -1,4 +1,5 @@
 import { base44 } from '@/api/base44Client';
+import { parseEntityTimestamp } from '@/components/utils/localTimeHelper';
 import { resolveGroupMemberIds } from './groupHelpers';
 import { isHiddenSystemBroadcastMessageForThisDevice } from './updateBroadcastConfig';
 
@@ -54,9 +55,14 @@ let previewInFlight = null;
 const previewCacheKey = (currentUser, appUsers) =>
   `${currentUser?.id || 'anon'}::${Array.isArray(appUsers) ? appUsers.length : 0}`;
 
+// Same two-shapes problem as the thread itself (Dec 11 2026): a bare UTC stamp
+// parses as local, a zone-marked one parses correctly, so previews could order
+// wrongly once a freshly sent row was in the bucket. One parser for both.
 const newestFirst = (a, b) => {
-  const ta = Date.parse(a?.created_date || '') || 0;
-  const tb = Date.parse(b?.created_date || '') || 0;
+  const da = parseEntityTimestamp(a?.created_date);
+  const db = parseEntityTimestamp(b?.created_date);
+  const ta = da ? da.getTime() : 0;
+  const tb = db ? db.getTime() : 0;
   return tb - ta;
 };
 

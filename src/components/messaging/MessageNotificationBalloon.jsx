@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { parseEntityTimestamp } from '@/components/utils/localTimeHelper';
 import { X, MessageCircle } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { base44 } from '@/api/base44Client';
@@ -139,7 +140,10 @@ export default function MessageNotificationBalloon({ currentUser, onOpenConversa
         );
         if (!missed) return;
 
-        const age = Date.now() - new Date(missed.created_date).getTime();
+        // Bare UTC stamp (no zone marker) parses as LOCAL, which made a days-old
+        // broadcast look 7 hours in the future here (Dec 11 2026 audit).
+        const _missedAt = parseEntityTimestamp(missed.created_date);
+        const age = _missedAt ? Date.now() - _missedAt.getTime() : NaN;
         // Ignore stale broadcasts (e.g. from days ago on a device that was off).
         if (!Number.isFinite(age) || age > 6 * 60 * 60 * 1000) return;
 

@@ -21,8 +21,26 @@ import {
 // and a row arriving without conversation_id was dropped by the guard above. Every
 // update now goes through one merge that dedupes by id and re-sorts oldest→newest,
 // which keeps the newest message at the bottom where it belongs.
+// OWNER REPORT (Dec 11 2026): "messages are in the right order as soon as I load
+// the thread but as soon as I send a message my message becomes the first message
+// for that date not the most recent message at the bottom."
+//
+// ROOT CAUSE: the platform hands back TWO different shapes of the same field. Rows
+// read from the entity list carry a bare UTC stamp with microseconds and NO zone
+// marker ('2026-12-11T18:20:45.829000', verified on his own thread), while the row
+// returned by the create call is zone-marked. Date.parse reads a bare date-time as
+// LOCAL time, so in Edmonton every loaded row measured 7 hours NEWER than it really
+// was, while the message he had just sent measured correctly. On load the shift is
+// uniform, so the order looked perfect; the moment a fresh row joined the list it
+// sorted ~7 hours into the past, i.e. above every message already loaded for today
+// and directly under yesterday's last message - "the first message for that date".
+//
+// So every message timestamp in this thread goes through parseEntityTimestamp,
+// which appends Z when the stamp carries no zone (see localTimeHelper). Both shapes
+// now mean the same instant and the newest message stays at the bottom.
 const messageTimeMs = (m) => {
-  const t = Date.parse(m?.created_date || '');
+  const parsed = parseEntityTimestamp(m?.created_date);
+  const t = parsed ? parsed.getTime() : NaN;
   if (Number.isFinite(t)) return t;
   return Number(m?.__optimistic ? Number.MAX_SAFE_INTEGER : 0);
 };
@@ -383,7 +401,15 @@ function ChatWindow({
       removePendingImage();
       // Dedupe + time order: the realtime create event may already have delivered
       // this row, and mergeMessages drops the duplicate instead of rendering it twice.
-      if (createdMessage) setMessages((prev) => mergeMessages(prev, [createdMessage]));
+      // If the create response ever omits created_date, stamp it with the send time
+      // (zone-marked) so the row cannot sort to time 0 and jump to the top of the
+      // thread - the Dec 11 2026 report.
+      if (createdMessage) {
+        const row = createdMessage.created_date
+          ? createdMessage
+          : { ...createdMessage, created_date: new Date().toISOString() };
+        setMessages((prev) => mergeMessages(prev, [row]));
+      }
       shouldRestoreFocusRef.current = true;
       restoreInputFocus(isMobileRef.current ? 60 : 0);
     } catch (error) {

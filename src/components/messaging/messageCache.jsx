@@ -15,7 +15,19 @@
  *         tells any open panel to repaint from IndexedDB (no network).
  */
 import { base44 } from '@/api/base44Client';
+import { parseEntityTimestamp } from '@/components/utils/localTimeHelper';
 import { offlineDB } from '@/components/utils/offlineDatabase';
+
+// ONE PARSER FOR EVERY MESSAGE TIME (Dec 11 2026): the entity list returns
+// created_date as a bare UTC stamp with no zone marker ('...18:20:45.829000'),
+// which Date.parse reads as LOCAL time, while a row returned by create is
+// zone-marked. Mixing the two put a freshly sent message ~7 hours into the past.
+// parseEntityTimestamp appends Z when there is no zone, so both shapes agree.
+const msgTimeMs = (m) => {
+  const d = parseEntityTimestamp(m?.created_date);
+  const t = d ? d.getTime() : NaN;
+  return Number.isFinite(t) ? t : 0;
+};
 
 const STORE = offlineDB.STORES.MESSAGES;
 const NETWORK_REFRESH_MS = 5 * 60 * 1000; // one background read per scope / 5 min
@@ -82,7 +94,7 @@ export async function readCachedMessages(user = null) {
   try {
     const rows = await offlineDB.getAll(STORE);
     const list = (rows || []).filter((r) => r && r.id);
-    list.sort((a, b) => new Date(b.created_date || 0) - new Date(a.created_date || 0));
+    list.sort((a, b) => msgTimeMs(b) - msgTimeMs(a));
     return user ? filterVisible(list, user) : list;
   } catch { return []; }
 }
@@ -92,7 +104,7 @@ export async function readCachedPatientThread(patientId, user = null) {
   try {
     const rows = await offlineDB.getByIndex(STORE, 'patient_id', patientId);
     const list = user ? filterVisible(rows || [], user) : (rows || []);
-    list.sort((a, b) => new Date(a.created_date || 0) - new Date(b.created_date || 0));
+    list.sort((a, b) => msgTimeMs(a) - msgTimeMs(b));
     return list;
   } catch { return []; }
 }
@@ -115,7 +127,7 @@ export async function readCachedPatientThread(patientId, user = null) {
 export async function loadConversationMessages({ conversationId, otherUserId = null, currentUserId = null, limit = 500, force = false }) {
   if (!conversationId) return [];
 
-  const byDate = (a, b) => new Date(a.created_date || 0) - new Date(b.created_date || 0);
+  const byDate = (a, b) => msgTimeMs(a) - msgTimeMs(b);
   const matchesConversation = (m) => String(m?.conversation_id || '') === String(conversationId);
 
   const readCache = async () => {
@@ -187,7 +199,7 @@ export async function pruneMessageCache() {
     localStorage.setItem(PRUNE_STAMP, String(Date.now()));
     const rows = await offlineDB.getAll(STORE);
     if ((rows || []).length <= PRUNE_KEEP) return 0;
-    const ordered = (rows || []).sort((a, b) => new Date(b.created_date || 0) - new Date(a.created_date || 0));
+    const ordered = (rows || []).sort((a, b) => msgTimeMs(b) - msgTimeMs(a));
     const doomed = ordered.slice(PRUNE_KEEP);
     for (const row of doomed) await offlineDB.deleteRecord(STORE, row.id);
     return doomed.length;
@@ -300,7 +312,7 @@ export async function loadPatientThread({ user, patientId, limit = 200, force = 
       const staleIds = cached.filter((m) => m?.id && !serverIds.has(String(m.id))).map((m) => m.id);
       if (staleIds.length > 0) await removeCachedMessages(staleIds).catch(() => {});
       notifyMessagesChanged({ patientId });
-      return filterVisible(list, user).sort((a, b) => new Date(a.created_date || 0) - new Date(b.created_date || 0));
+      return filterVisible(list, user).sort((a, b) => msgTimeMs(a) - msgTimeMs(b));
     } catch { return null; }
   };
 
