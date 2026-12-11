@@ -206,7 +206,12 @@ export default function AdminMetrics() {
     checkAccess();
   }, []);
 
-  const getAdminMetricsCacheKey = useCallback((year, cityId) => `admin-metrics-v2-${year}-${cityId}`, []);
+  // OWNER REPORT (Dec 10 2026): a device could render the pack from its own cached
+  // payload before the background refresh landed, and a payload written before the
+  // inter-store split carries no ISP/ISD counters at all, so the columns read 0.
+  // The key is versioned with the payload SHAPE, so a shape change starts every
+  // device clean instead of serving a stale copy that looks complete.
+  const getAdminMetricsCacheKey = useCallback((year, cityId) => `admin-metrics-v3-${year}-${cityId}`, []);
 
   const loadOfflineMetrics = useCallback(async (year, cityId) => {
     const cacheId = getAdminMetricsCacheKey(year, cityId);
