@@ -249,13 +249,25 @@ Deno.serve(async (req) => {
 
     const snapshot = { at: computedAt, folder_start: folderStart, folder_balance: folderBalance, locations: current, deltas };
     const nextHistory = [...history, snapshot].slice(-MAX_SNAPSHOTS);
-    const payload = JSON.stringify({ snapshots: nextHistory, updated_at: new Date().toISOString() });
+    // OBJECT, NOT A STRING (owner report Dec 11 2026: "that last Square balances
+    // you just sent is a bit off of what is actually on the Square Balances
+    // page"). AppSettings.setting_value is declared `type: object` in the entity
+    // schema, so writing JSON.stringify(...) into it fails validation. Every
+    // write was swallowed by the catch below, so no square_balance_watch row
+    // ever existed: `history` was always empty, `prev` was always null, and the
+    // watcher could never report a delta or remember that a card had already
+    // gone negative. It re-sent the same negative-card lines every 30 minutes
+    // with no "since the last check" wording, which is exactly what the owner
+    // saw. Every other AppSettings writer in the app passes an object.
+    const payload = { snapshots: nextHistory, updated_at: new Date().toISOString() };
+    let snapshotSaved = false;
     try {
       if (watchRecordId) {
         await base44.asServiceRole.entities.AppSettings.update(watchRecordId, { setting_value: payload });
       } else {
         await base44.asServiceRole.entities.AppSettings.create({ setting_key: WATCH_KEY, setting_value: payload });
       }
+      snapshotSaved = true;
     } catch (e) {
       console.log('[squareBalanceWatch] snapshot write failed:', e?.message || e);
     }
@@ -274,6 +286,9 @@ Deno.serve(async (req) => {
       hasNews: message.length > 0,
       flagCount: flags.length,
       snapshotCount: nextHistory.length,
+      // Surfaced so a silent write failure can never look like a healthy watch
+      // again: without memory the deltas and the re-alert suppression are dead.
+      snapshotSaved,
     });
   } catch (error) {
     console.log('[squareBalanceWatch] error:', error?.message || error);
