@@ -3600,6 +3600,13 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       const deductedCents = deductedCentsByLoc[loc.location_id];
       const manCents = (manualSwipes.rows || [])
         .filter((r) => String(r.location_id || '') === String(loc.location_id))
+        // OWNER REPORT (Dec 11 2026, Londonderry saved 60.99 instead of 125.47):
+        // the true-up guard above was wired to the auto-detected Square swipes
+        // only, so the owner's own logged swipes were summed with no date test at
+        // all and came off the balance he had just typed — 125.47 minus his two
+        // open rows, 45.42 and 19.06, is exactly 60.99. Anything logged at or
+        // before the true-up is already inside the typed balance.
+        .filter((r) => !swipeAlreadyReconciled(loc.location_id, r))
         .filter((r) => {
           const cents = Math.round(Number(r.amount_cents || 0));
           // Same money as a COD already deducting here: never charge the card twice.
