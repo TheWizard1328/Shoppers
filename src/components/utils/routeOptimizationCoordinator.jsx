@@ -459,9 +459,12 @@ async function _performRouteOptimizationInner({
       let engineResult = null;
 
       // ── Step 1a: SERVER-SIDE optimization (owner toggle, Oct 16 2026) ──────
-      // When armed AND the requester is the app owner (owner-only rollout
-      // phase), route through the rxServerRouteOptimizer backend function
-      // FIRST. The server runs on ONLY the live data in the request (built
+      // When the owner has armed server mode, EVERY signed-in user routes
+      // through the rxServerRouteOptimizer backend function FIRST (owner
+      // directive Dec 11 2026: one setting, everybody uses it). The device
+      // falls back to the client engine on its own when the signal is
+      // extremely weak, and any unsupported shape or failure falls through to
+      // the client engine below. The server runs on ONLY the live data in the request (built
       // from this device's fresh resolved state — zero server-side reads), so
       // the old stale-data failure cannot repeat. Any unsupported shape,
       // failure, or toggle-off falls through to the client engine below.

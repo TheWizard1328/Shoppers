@@ -16,9 +16,11 @@
 // about the stop — and the client's local copy has now twice arrived without it,
 // which silently turned a cycling loop into a single driving pool.
 //
-// Auth: requester must be authenticated; the OWNER-ONLY rollout is enforced on
-// the client (the admin toggle only arms server mode on the app owner's
-// devices). The only entity read here is the requester's own AppUser record
+// Auth: requester must be authenticated AND be an app user (AppUser record). The
+// engine choice itself is the owner's, enforced on the client (the toggle only
+// arms server mode for the app owner; everyone else follows that setting since
+// Dec 11 2026, falling back to the client engine on an extremely weak signal).
+// The only entity read here is the requester's own AppUser record
 // (authorization, not route data).
 //
 // Scope (phase 1): standard driving routes. Cycling segments and unsupported
@@ -770,15 +772,23 @@ Deno.serve(async (req) => {
       return Response.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    // Authorization (not route data): admin or app-owner only. The owner-only
-    // rollout phase is enforced client-side; this is the server-side backstop.
+    // Authorization (not route data). OWNER DIRECTIVE (Dec 11 2026): "whatever
+    // path I have set for the route optimization be it server side or client side
+    // that is the path everybody will be using. But if the device detects an
+    // extremely weak signal then it should fall back to the client side."
+    //
+    // Server mode is no longer an owner-only rollout, so this backstop no longer
+    // demands the owner or admin role: a driver, dispatcher, store owner or admin
+    // all run the engine the owner armed. What it still refuses is an account that
+    // is not an app user at all (no AppUser record), which is what stops a patient
+    // portal session from spending HERE calls. The engine CHOICE stays the owner's,
+    // enforced on the client (toggleActiveOptimizationEngine is owner-only), and the
+    // weak-signal fallback is decided on the device, per run.
     try {
       const requesterAppUsers = await base44.asServiceRole.entities.AppUser.filter({ user_id: user.id }, '-updated_date', 1);
       const requesterAppUser = requesterAppUsers?.[0] || null;
-      const roles = Array.isArray(requesterAppUser?.app_roles) ? requesterAppUser.app_roles : [];
-      const isOwner = requesterAppUser?.is_app_owner === true || roles.includes('app_owner');
-      if (!isOwner && !roles.includes('admin')) {
-        return Response.json({ success: true, supported: false, reason: 'not_authorized_for_server_optimization' });
+      if (!requesterAppUser?.id) {
+        return Response.json({ success: true, supported: false, reason: 'not_an_app_user' });
       }
     } catch (authErr) {
       return Response.json({ success: true, supported: false, reason: 'authorization_check_failed' });

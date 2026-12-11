@@ -4,9 +4,22 @@
  * engine (default, battle-tested) and the server-side duplicate
  * (rxServerRouteOptimizer backend function) for testing, and fall back anytime.
  *
- * OWNER-ONLY PHASE: while `serverSideOptimization` is armed in the
- * 'route_optimization' AppSettings, ONLY the app owner's devices route through
- * the server engine. Once verified, the same flag will switch all users.
+ * ONE SETTING, EVERY DRIVER (owner directive, Dec 11 2026): "whatever path I have
+ * set for the route optimization be it server side or client side that is the
+ * path everybody will be using. But if the device detects an extremely weak
+ * signal then it should fall back to the client side."
+ *
+ * So `serverSideOptimization` in the 'route_optimization' AppSettings is now the
+ * ROLLOUT SWITCH, not an owner-only test: whoever is signed in resolves the same
+ * armed value and runs the same engine. The owner still owns the switch itself
+ * (toggleActiveOptimizationEngine and the settings panel stay owner-only), which
+ * doubles as the global kill switch back to the client engine.
+ *
+ * The one exception is the device's own connection: a dead or barely-there
+ * network falls back to the client engine for THAT RUN (getWeakNetworkReason),
+ * because a server run would only time out and fall back anyway. The decision is
+ * never sticky, so the next optimize on a recovered connection tries the server
+ * again.
  *
  * UI contract (owner spec): when SERVER side is active the manual re-optimize
  * FAB turns BLUE and shows an 'S' corner badge (same corner as the map cycle
@@ -27,6 +40,31 @@ import { getDeliveryCoords, getLatestFinishedDelivery } from './clientRouteEngin
 import { pickPolylineOrigin, polylineEndPoint, seedNearestNeighborOrder as sharedSeedNearestNeighborOrder } from '../../../base44/functions/rxServerRouteOptimizer/routeRules.js';
 
 const MODE_CACHE_TTL_MS = 60 * 1000;
+
+/**
+ * WEAK-SIGNAL FALLBACK (owner directive, Dec 11 2026). The server engine costs a
+ * round trip to the Deno function plus a server-side HERE call; on a dead or
+ * barely-there connection that is a long wait followed by a client fallback
+ * anyway. Read the platform's own Network Information rather than guessing, and
+ * only for genuinely extreme cases - offline, data saver, slow-2g, 2g - so a
+ * normal 3g or flaky-but-usable connection still gets the armed engine.
+ * Returns a short reason string, or null when the connection is good enough.
+ * Per run only: nothing here is cached or remembered.
+ */
+export const getWeakNetworkReason = () => {
+  try {
+    if (typeof navigator === 'undefined') return null;
+    if (navigator.onLine === false) return 'offline';
+    const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection || null;
+    if (!conn) return null;
+    if (conn.saveData === true) return 'save_data';
+    const type = String(conn.effectiveType || '').toLowerCase();
+    if (type === 'slow-2g' || type === '2g') return `effective_type_${type.replace('-', '_')}`;
+    return null;
+  } catch (_) {
+    return null;
+  }
+};
 let _cachedMode = { mode: 'client', at: 0, checked: false };
 
 /**
@@ -74,7 +112,11 @@ const pickRouteOptimizationRow = (rows) => {
 
 export const getActiveOptimizationEngine = async (currentUser = null) => {
   const user = currentUser || (await resolveAuthUser());
-  if (!user || !isAppOwner(user)) return 'client';
+  // Must be signed in - the server engine needs an authenticated caller.
+  if (!user) return 'client';
+  // Extremely weak signal: this device runs the client engine for this pass, so
+  // the badge tells the truth about what will actually sequence the route.
+  if (getWeakNetworkReason()) return 'client';
   if (_cachedMode.checked && Date.now() - _cachedMode.at < MODE_CACHE_TTL_MS) {
     return _cachedMode.mode;
   }
@@ -138,7 +180,8 @@ export const invalidateOptimizationModeCache = () => {
  */
 export const forceResolveOptimizationMode = async (currentUser = null) => {
   const user = currentUser || (await resolveAuthUser());
-  if (!user || !isAppOwner(user)) return 'client';
+  if (!user) return 'client';
+  if (getWeakNetworkReason()) return 'client';
   try {
     const rows = await refreshAppSetting('route_optimization');
     const value = pickRouteOptimizationRow(rows)?.setting_value || {};
@@ -920,6 +963,19 @@ const SERVER_BACKOFF_AFTER = 3;
 const SERVER_BACKOFF_MS = 30 * 60 * 1000;
 
 export const runServerSideOptimization = async (buildArgs) => {
+  // WEAK-SIGNAL FALLBACK (owner directive, Dec 11 2026): do not spend a 45 s
+  // round trip on a connection that cannot carry it. Same per-run rule as the
+  // badge above; the coordinator then sequences with the client engine.
+  const weakReason = getWeakNetworkReason();
+  if (weakReason) {
+    try {
+      window.dispatchEvent(new CustomEvent('optimizationEngineFallback', {
+        detail: { reason: `weak_network:${weakReason}`, source: buildArgs?.source || 'coordinator', at: Date.now() }
+      }));
+    } catch (_) {}
+    console.warn(`[serverOptimizationMode] weak network (${weakReason}) — using the client engine for this run`);
+    return { supported: false, reason: `weak_network:${weakReason}` };
+  }
   if (Date.now() < _serverBackoffUntil) {
     try {
       window.dispatchEvent(new CustomEvent('optimizationEngineFallback', {
