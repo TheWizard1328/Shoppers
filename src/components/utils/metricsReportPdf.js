@@ -91,14 +91,14 @@ const blankZero = (value) => Number(value || 0) === 0 ? '' : num(value);
 // A pickups/drop-offs pair prints as "P/D" and stays blank only when both sides
 // are zero, so the two halves always read together.
 const pairCell = (left, right) => Number(left || 0) === 0 && Number(right || 0) === 0 ? '' : `${num(left)}/${num(right)}`;
+// OWNER REQUEST (Dec 11 2026): the Inter-Store pair now sits directly after
+// Completed, so every table reads Completed, ISP/ISD, Failed, Returns, AH, Total.
 const cells = (label, c) => [
   label,
   blankZero(c.completed),
+  pairCell(c.isPickups, c.isDropoffs),
   blankZero(c.failed),
   blankZero(c.returned),
-  // OWNER REQUEST (Dec 10 2026): the Inter-Store pair sits BEFORE the After Hours
-  // pair in every table, so the pack reads Completed, Failed, Returns, IS, AH, Total.
-  pairCell(c.isPickups, c.isDropoffs),
   pairCell(c.pickups, c.deliveries),
   blankZero(c.total)
 ];
@@ -183,10 +183,10 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
     return cy;
   };
 
-  const longHead = ['Month', 'Completed', 'Failed', 'Returns', 'IS (P/D)', 'AH (P/D)', 'Total'];
+  const longHead = ['Month', 'Completed', 'ISP/ISD (P/D)', 'Failed', 'Returns', 'AH (P/D)', 'Total'];
   // The card and daily tables are narrow, so their headers drop the spaces and
   // brackets that would collide at 7-8pt.
-  const shortHead = (first) => [first, 'Comp', 'Fail', 'Ret', 'IS(P/D)', 'AH(P/D)', 'Total'];
+  const shortHead = (first) => [first, 'Comp', 'IS(P/D)', 'Fail', 'Ret', 'AH(P/D)', 'Total'];
 
   const withTotal = (rows) => {
     rows.totalRow = true;
@@ -229,7 +229,7 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
   if (stores.length > 1) totalRows.push(cells('All stores', addTotals(storeTotals.map((entry) => entry.c))));
   if (stores.length > 1) totalRows.totalRow = true;
   y = table({
-    x: margin, top: y, w: usable, head: ['Store', 'Completed', 'Failed', 'Returns', 'Interstore (P/D)', 'After Hrs (P/D)', 'Total'],
+    x: margin, top: y, w: usable, head: ['Store', 'Completed', 'ISP/ISD (P/D)', 'Failed', 'Returns', 'After Hrs (P/D)', 'Total'],
     rows: totalRows, fontSize: 9, rowH: 18, firstColW: usable - 6 * 68
   }) + 14;
 
@@ -286,15 +286,15 @@ export const buildMetricsReportPdf = async ({ year, stores = [], rawMetrics, mon
   }
 
   // OWNER REQUEST (Dec 9 2026): break the note onto its own lines at Completed,
-  // Failed, Returns, IS (P/D) and Total, leaving the housekeeping sentences on one
+  // ISP/ISD, Failed, Returns, AH (P/D) and Total, leaving the housekeeping sentences on one
   // last line. The owner's wording is kept exactly as he wrote it.
   const noteParts = [
     'Completed: Counts successfully delivered patient deliveries, NOT the inter-store pickups or drop-offs.',
+    'ISP/ISD(P/D): Are the completed Inter-Store Pickups (ISP) / Inter-Store Drop-Offs (ISD), read from the delivery ID and counted outside the completed figure.',
     'Failed: Counts failed patient deliveries.',
     'Returns: Are patient deliveries returned to the store after an unsuccessfull delivery.',
-    'IS(P/D): Are the completed Inter-Store Pickups (ISP) / Inter-Store Drop-Offs (ISD), read from the delivery ID and counted outside the completed figure.',
     'AH(P/D): Are the After-Hours Pickups / After-Hours patient deliveries, counted outside the completed figure for drivers being called back more then an hour after they have already left the store or on a non regular delivery day.',
-    'Total: The Completed + Failed + Returns + AH + IS.',
+    'Total: The Completed + ISP/ISD + Failed + Returns + AH.',
     'A blank cell is zero. Shaded rows are Saturdays and Sundays. Blue rows are Stat Holidays.',
   ];
   doc.setFont('helvetica', 'normal');

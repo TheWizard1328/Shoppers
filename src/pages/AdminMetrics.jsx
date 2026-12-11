@@ -953,6 +953,8 @@ export default function AdminMetrics() {
       completed: 0,
       failed: 0,
       returned: 0,
+      isp: 0,
+      isd: 0,
       value: 0
     }));
 
@@ -963,6 +965,8 @@ export default function AdminMetrics() {
       storeTotals[storeIndex].completed += detail.completed;
       storeTotals[storeIndex].failed += detail.failed;
       storeTotals[storeIndex].returned += detail.returned;
+      storeTotals[storeIndex].isp += detail.isp || 0;
+      storeTotals[storeIndex].isd += detail.isd || 0;
       storeTotals[storeIndex].value += detail.value;
       const magnitude = valueMode ? detail.value : detail.completed + detail.failed + detail.returned;
       if (!magnitude && !keepEmpty) return false;
@@ -985,13 +989,18 @@ export default function AdminMetrics() {
         let firstInGroup = true;
         tickedStores.forEach((store, storeIndex) => {
           const entry = (perStore[store.id] || []).find((d) => d.day === day);
-          const detail = { completed: 0, failed: 0, returned: 0, value: 0 };
+          const detail = { completed: 0, failed: 0, returned: 0, isp: 0, isd: 0, value: 0 };
           if (valueMode === 'fees') detail.value = entry?.fees || 0;else
           if (valueMode === 'extra_km') detail.value = entry?.extra_km || 0;else
           {
             detail.completed = (entry?.completed || 0) + (entry?.afterHours || 0);
             detail.failed = entry?.failed || 0;
             detail.returned = entry?.returned || 0;
+            // OWNER REQUEST (Dec 11 2026): inter-store pickups (ISP) and drop-offs
+            // (ISD) get their own count row, so the day's share is readable without
+            // sectioning the bars. completed already contains them.
+            detail.isp = entry?.interstorePickups || 0;
+            detail.isd = entry?.interstoreDropoffs || 0;
           }
           // Owner request Dec 9 2026: every ticked store keeps its slot on every day,
           // deliveries or not, so a quiet store never lets the next day's bars close up.
@@ -1008,7 +1017,7 @@ export default function AdminMetrics() {
         let firstInGroup = true;
         tickedStores.forEach((store, storeIndex) => {
           const row = monthRows.find((entry) => entry.storeId === store.id || entry.abbreviation === store.abbreviation);
-          const detail = { completed: 0, failed: 0, returned: 0, value: 0 };
+          const detail = { completed: 0, failed: 0, returned: 0, isp: 0, isd: 0, value: 0 };
           if (valueMode === 'fees') {
             const feeRow = (feeRowsByMonth[month] || []).find((entry) => entry.abbreviation === store.abbreviation || entry.storeAbbr === store.abbreviation);
             detail.value = row?.fees ?? feeRow?.fees ?? feeRow?.total_fees ?? 0;
@@ -1019,6 +1028,8 @@ export default function AdminMetrics() {
             detail.completed = (row?.completed || 0) + (row?.afterHours || 0);
             detail.failed = row?.failed || 0;
             detail.returned = row?.returned || 0;
+            detail.isp = row?.interstorePickups || 0;
+            detail.isd = row?.interstoreDropoffs || 0;
           }
           if (pushRow(store, storeIndex, label, label, detail, firstInGroup)) firstInGroup = false;
         });
@@ -1732,6 +1743,9 @@ export default function AdminMetrics() {
 
                               <div className="space-y-0.5">
                                   <div className="text-emerald-600">Completed: {(row.completed || 0).toLocaleString()}</div>
+                                  {row.isp || row.isd ?
+                              <div className="text-slate-600">ISP/ISD: {row.isp || 0}/{row.isd || 0}</div> :
+                              null}
                                   <div className="text-red-500">Failed: {(row.failed || 0).toLocaleString()}</div>
                                   <div className="text-orange-500">Returned: {(row.returned || 0).toLocaleString()}</div>
                                 </div>
@@ -1765,20 +1779,30 @@ export default function AdminMetrics() {
                       crowding numbers into thin segments. */}
                 {!storeBreakdownChart.valueMode &&
                 <div className="flex">
-                    <div className="w-16 shrink-0 pr-1.5 text-right text-[9px] font-semibold leading-4">
+                    {/* OWNER REQUEST (Dec 11 2026): an ISP/ISD row sits between
+                        Completed and Failed, and the row headers and values are a
+                        size larger so the strip reads at a glance. The pair prints
+                        P/D, the same way the PDF pack does. */}
+                    <div className="w-[74px] shrink-0 pr-1.5 text-right text-[11px] font-semibold leading-5">
                       <div className="text-emerald-600">Completed:</div>
+                      <div className="text-slate-700">ISP/ISD:</div>
                       <div className="text-red-500">Failed:</div>
                       <div className="text-orange-500">Returned:</div>
                     </div>
                     <div className="flex-1 pr-2">
-                      {['completed', 'failed', 'returned'].map((metric) =>
-                    <div key={metric} className="flex">
+                      {[
+                    { key: 'completed', tone: 'text-slate-700', read: (row) => row.completed || '' },
+                    { key: 'interstore', tone: 'text-slate-700', read: (row) => row.isp || row.isd ? `${row.isp || 0}/${row.isd || 0}` : '' },
+                    { key: 'failed', tone: 'text-red-500', read: (row) => row.failed || '' },
+                    { key: 'returned', tone: 'text-orange-500', read: (row) => row.returned || '' }].
+                    map((metric) =>
+                    <div key={metric.key} className="flex">
                           {storeBreakdownChart.rows.map((row) =>
                       <div
                         key={row.key}
-                        className={`flex-1 text-center text-[9px] leading-4 tabular-nums ${metric === 'completed' ? 'text-slate-700' : metric === 'failed' ? 'text-red-500' : 'text-orange-500'}`}>
+                        className={`flex-1 text-center text-[11px] leading-5 tabular-nums ${metric.tone}`}>
 
-                              {row[metric] || ''}
+                              {metric.read(row)}
                             </div>
                       )}
                         </div>
@@ -1814,9 +1838,9 @@ export default function AdminMetrics() {
                       <span className="font-semibold text-slate-700">{store.abbr}</span>
                       {metricsViewMode === 'deliveries' ?
                     <span>
-                          <span className="text-emerald-600">{store.completed.toLocaleString()}</span> done ·{' '}
-                          <span className="text-red-500">{store.failed.toLocaleString()}</span> failed ·{' '}
-                          <span className="text-orange-500">{store.returned.toLocaleString()}</span> ret
+                          Comp = <span className="text-emerald-600">{store.completed.toLocaleString()}</span> ·{' '}
+                          Failed = <span className="text-red-500">{store.failed.toLocaleString()}</span> ·{' '}
+                          RTN = <span className="text-orange-500">{store.returned.toLocaleString()}</span>
                         </span> :
 
                     <span className="text-slate-700">
