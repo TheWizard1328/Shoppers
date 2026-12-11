@@ -10,12 +10,19 @@ const storeMonthRow = (rawMetrics, month, store) => {
   return rows.find((row) => row.storeId === store.id || row.abbreviation === store.abbreviation) || null;
 };
 
-// Normalised counts for one month or day row. Completed is net of returns AND of
-// the completed inter-store transfers, which get their own P/D pair; After Hrs is
-// split into pickups (P) and patient deliveries (D).
+// Normalised counts for one month or day row. After Hrs is split into pickups (P)
+// and patient deliveries (D).
 // Owner rule Dec 10 2026: the inter-store pickups (ISP) and drop-offs (ISD) are
 // sectioned out of the completed figure and shown as their own column, so Total
 // still counts every finished stop exactly once.
+// OWNER REPORT (Dec 11 2026, SM Nov 9/12/26 and LR Nov 14 one completed short):
+// returns were being taken off completed a SECOND time. The backend's completed
+// counter already excludes returns (isCountableCompletedDelivery requires
+// !isReturnDelivery) and counts them in their own returned counter, so the old
+// `- returned` made every store-day with a return print one fewer, and every
+// month card and year total short by that store's return count. Only the
+// inter-store transfers are still sectioned out here; returns ride in their own
+// column and Total adds them back once.
 const counts = (row) => {
   const returned = Number(row?.returned || 0);
   const afterHours = Number(row?.afterHours || 0);
@@ -24,7 +31,7 @@ const counts = (row) => {
   const isPickups = Number(row?.interstorePickups || 0);
   const isDropoffs = Number(row?.interstoreDropoffs || 0);
   const interstore = isPickups + isDropoffs;
-  const completed = Math.max(0, Number(row?.completed || 0) - returned - interstore);
+  const completed = Math.max(0, Number(row?.completed || 0) - interstore);
   const failed = Number(row?.failed || 0);
   return {
     completed, failed, returned, afterHours, pickups, deliveries, isPickups, isDropoffs, interstore,
