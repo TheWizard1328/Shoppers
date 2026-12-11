@@ -204,14 +204,22 @@ export async function resolveTransferPlacement({
     console.warn('[transferPlacement] default pickup pre-creation failed:', err?.message || err);
   }
   const skeletonRows = dedupePickups([...existingPickups, ...createdPickups]);
-  const skeleton = skeletonRows.map((p, i) => ({
-    stopId: p.stop_id || p.puid || p.id || null,
-    start: p.delivery_time_start || '',
-    order: Number(p.stop_order) || i + 1,
-    storeId: String(p.store_id || ''),
-    status: String(p.status || '').toLowerCase(),
-    actual: p.actual_delivery_time || p.arrival_time || '',
-  }));
+  const skeleton = skeletonRows.map((p, i) => {
+    // Coordinates are what the shared corridor rule measures against. The old
+    // skeleton carried none, so resolveTransferStart could never have worked
+    // even if it had been called (it bails on a pickup without lat/lng).
+    const c = coordsOf(p, storesById);
+    return {
+      stopId: p.stop_id || p.puid || p.id || null,
+      start: p.delivery_time_start || '',
+      order: Number(p.stop_order) || i + 1,
+      storeId: String(p.store_id || ''),
+      status: String(p.status || '').toLowerCase(),
+      actual: p.actual_delivery_time || p.arrival_time || '',
+      lat: c?.lat ?? null,
+      lng: c?.lng ?? null,
+    };
+  });
 
   // ── 2. PUID never changes (owner rule Nov 9 2026) ─────────────────────────
   // The delivery was already collected, so it keeps the pickup it was collected
@@ -258,9 +266,34 @@ export async function resolveTransferPlacement({
   // start — including a move onto TODAY. Only a same-date driver move keeps the
   // stop's own window. (Supersedes the Nov 25 "move to today pins the patient
   // window" rule.)
+  // OWNER REPORT (Dec 10 2026): a return moved to tomorrow's route landed as
+  // STOP 1 with NO time window, ahead of its own store's 2:00 pickup, even though
+  // the pickups for that day already existed. Cause: this module imports the
+  // shared corridor rule and documents it as the thing that decides the start,
+  // but the code blanked the start on every date change and never called the
+  // rule, so the optimizer had nothing to sort the stop by and put it first.
+  // The corridor rule (pickup window + 5, the 09:00 home lead, or the tail
+  // pickup + 5) now decides it. A rule that finds nothing still leaves it blank,
+  // which is the Nov 26 2026 behaviour and keeps the optimizer free.
+  let corridor = null;
   if (dateChanged) {
-    placement.startTime = '';
-    clearStart = true;
+    try {
+      corridor = resolveTransferStart({ point, origin, skeleton });
+    } catch (err) {
+      console.warn('[transferPlacement] corridor rule failed:', err?.message || err);
+      corridor = null;
+    }
+  }
+  if (dateChanged) {
+    if (corridor?.startTime) {
+      placement.startTime = corridor.startTime;
+      clearStart = false;
+      console.log(`[transferPlacement] ${corridor.kind} corridor → start ${corridor.startTime} (pickup ${corridor.pickupStopId || 'n/a'})`);
+    } else {
+      placement.startTime = '';
+      clearStart = true;
+      console.log('[transferPlacement] corridor found no pickup anchor — start left blank');
+    }
   } else if (!Number.isFinite(existingMs) || existingMs > Date.now()) {
     const bumped = new Date(Date.now() + 5 * 60 * 1000);
     placement.startTime = `${String(bumped.getHours()).padStart(2, '0')}:${String(bumped.getMinutes()).padStart(2, '0')}`;

@@ -103,6 +103,38 @@ export async function checkAndToggleOffDutyAfterDelete({
     });
     console.log('✅ [PostDelete] setDriverStatus off_duty succeeded for driver:', driverId);
 
+    // OWNER REPORT (Dec 10 2026): "it was supposed to mark me off duty and it
+    // didn't, I had to do it manually." The DutyStatusLog shows the automatic
+    // flip DID fire (01:39:38, source route_deleted) yet the driver's very next
+    // manual toggle an minute later logged from_status on_duty, so the flip did
+    // not stick. Confirm it against the server and re-assert once; a silent
+    // no-op is exactly the failure he experienced.
+    try {
+      const verify = async () => {
+        const rows = await base44.entities.AppUser.filter({ user_id: driverId });
+        return String((rows || [])[0]?.driver_status || '').toLowerCase();
+      };
+      let stuck = await verify();
+      if (stuck === 'on_duty' || stuck === 'on_break') {
+        console.warn(`⚠️ [PostDelete] off_duty did not stick (server still ${stuck}) — re-asserting once`);
+        await base44.functions.invoke('setDriverStatus', {
+          newStatus: 'off_duty',
+          targetUserId: driverId,
+          selectedDate: deliveryDate,
+          source: 'route_deleted',
+          reason: 're-asserting the automatic off duty after the first flip did not stick',
+        });
+        stuck = await verify();
+      }
+      if (stuck === 'on_duty' || stuck === 'on_break') {
+        console.warn(`⚠️ [PostDelete] driver ${driverId} is STILL ${stuck} after a retry — off-duty flip failed`);
+      } else {
+        console.log('✅ [PostDelete] confirmed off_duty on the server:', stuck || 'off_duty');
+      }
+    } catch (verifyErr) {
+      console.warn('⚠️ [PostDelete] could not confirm off_duty:', verifyErr?.message || verifyErr);
+    }
+
     // Keep the 60-second accidental-tap guard in step with an AUTOMATIC flip.
     // Without a fresh stamp the guard compares the driver's next tap against the
     // older break/on-duty stamp and reads it as a mis-tap, so a driver put off duty
