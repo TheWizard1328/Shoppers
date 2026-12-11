@@ -23,8 +23,6 @@
  * module only does the bookkeeping so both start paths are identical.
  */
 
-export const DEVIATION_TRANSFER_CAP = 3;
-
 const isValidPoint = (p) => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng));
 
 const tsOf = (p) => String(p?.timestamp || '');
@@ -78,7 +76,8 @@ export function computeDeviationTransferOnStart({ deliveries, fromId, toId, orig
     });
   }
 
-  const merged = sortChrono([...toPts, ...movedPts]).slice(-DEVIATION_TRANSFER_CAP);
+  // No cap (owner rule Dec 11 2026): carry every deviation point of the leg.
+  const merged = sortChrono([...toPts, ...movedPts]);
 
   if (fromPts.length === 0 && movedPts.length === 0) return changes; // nothing driven to carry
   // OWNER REPORT (Nov 16 2026): only empty the source when the points were

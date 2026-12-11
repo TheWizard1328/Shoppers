@@ -50,7 +50,11 @@ export const DEVIATION_REGEN_LOG_PURPOSE = 'Route Deviation (Google Directions) 
 // (manual re-optimization mid-route, admin regenerate on completed routes) insert
 // these as via waypoints via generateRoutePolylines so the leg stays snapped to
 // the path actually driven instead of reverting to the theoretical route.
-const DEVIATION_WAYPOINT_CAP = 3;      // keep the 3 most recent points per leg
+// OWNER RULE (Dec 11 2026): no cap. Every deviation point recorded on this
+// leg is kept, so a leg with seven deviations still draws all seven stretches
+// the driver actually drove instead of the provider's shortcut between the
+// survivors. Dedupe stays: a point within 100 m of one already recorded adds
+// nothing to the geometry.
 const DEVIATION_DEDUPE_KM = 0.1;       // skip points within 100m of an existing one
 
 const gpsPointLat = (gps) => Number(gps.latitude);
@@ -76,7 +80,7 @@ function buildUpdatedDeviationWaypoints(existingWaypoints, gps, exitPoint = null
     const near = next.some((p) => haversineKm(Number(p.lat), Number(p.lng), Number(add.lat), Number(add.lng)) <= DEVIATION_DEDUPE_KM);
     if (!near) next.push(add);
   }
-  return next.slice(-DEVIATION_WAYPOINT_CAP);
+  return next;
 }
 
 // ── Edmonton wall-clock helpers (mirror clientRouteEngine's parse/format) ──

@@ -287,7 +287,6 @@ const edmontonTodayStr = () => {
 // capped at 3. STALE GUARD (client dropStaleVias): points recorded BEFORE
 // the current leg's origin completed belong to older legs — routing through
 // them bends the leg backward.
-const DEVIATION_WAYPOINT_CAP = 3;
 const _stopDeviationVias = (delivery, latestFinished) => {
   const raw = Array.isArray(delivery?.deviation_waypoints) ? delivery.deviation_waypoints : [];
   const originMs = latestFinished?.actual_delivery_time ? new Date(latestFinished.actual_delivery_time).getTime() : null;
@@ -310,9 +309,8 @@ const _stopDeviationVias = (delivery, latestFinished) => {
   const ordered = _allStamped
     ? [...valid].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
     : valid;
-  return ordered
-    .slice(-DEVIATION_WAYPOINT_CAP)
-    .map((pt) => ({ lat: Number(pt.lat), lng: Number(pt.lng) }));
+  // No cap (owner rule Dec 11 2026): every point of the leg is a via.
+  return ordered.map((pt) => ({ lat: Number(pt.lat), lng: Number(pt.lng) }));
 };
 
 const crowFliesKmLocal = (lat1, lng1, lat2, lng2) => {

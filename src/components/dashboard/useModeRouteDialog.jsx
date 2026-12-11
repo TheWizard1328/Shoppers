@@ -335,8 +335,7 @@ export default function useModeRouteDialog({
           if (!Number.isFinite(vt) || !Number.isFinite(_originCompletedMs)) return true;
           return vt >= _originCompletedMs;
         })
-        .sort((a, b) => String(a.timestamp || '').localeCompare(String(b.timestamp || '')))
-        .slice(-3);
+        .sort((a, b) => String(a.timestamp || '').localeCompare(String(b.timestamp || '')));
 
       let localUpserts;
       if (fromAcceptAllRef.current) {

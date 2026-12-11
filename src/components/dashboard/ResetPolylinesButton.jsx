@@ -141,8 +141,7 @@ function mergeEncodedPolylines(a, b) {
 // current-leg deviation regen when the driver strayed off the planned leg.
 // They are inserted as via waypoints on that stop's inbound leg so the
 // Regenerate Polylines button keeps legs snapped to the path actually
-// driven. Capped at the 3 most recent points per stop.
-const DEVIATION_WAYPOINT_CAP = 3;
+// driven. No cap (owner rule Dec 11 2026).
 function getDeviationWaypoints(delivery) {
   const raw = Array.isArray(delivery?.deviation_waypoints) ? delivery.deviation_waypoints : [];
   const valid = raw.filter(p => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)));
@@ -161,9 +160,7 @@ function getDeviationWaypoints(delivery) {
   const ordered = allStamped
     ? [...valid].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
     : valid;
-  return ordered
-    .map(p => ({ lat: Number(p.lat), lon: Number(p.lng) }))
-    .slice(-DEVIATION_WAYPOINT_CAP);
+  return ordered.map(p => ({ lat: Number(p.lat), lon: Number(p.lng) }));
 }
 
 /** Perpendicular distance (km) from a point to a line SEGMENT. */

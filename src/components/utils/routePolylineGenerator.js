@@ -815,15 +815,14 @@ export async function generateRoutePolylines({
   // stop's inbound leg so ANY polyline regeneration (manual re-optimization
   // mid-route, admin regenerate on completed routes, coordinator refreshes)
   // keeps the leg snapped to the path actually driven instead of reverting to
-  // the theoretical route. Capped at the 3 most recent points per stop.
-  const DEVIATION_WAYPOINT_CAP = 3;
+  // the theoretical route. No cap (owner rule Dec 11 2026): every recorded
+  // point of the leg is a via, in timestamp order.
   const getDeviationWaypoints = (delivery) => {
     const raw = Array.isArray(delivery?.deviation_waypoints) ? delivery.deviation_waypoints : [];
     return raw
       .filter((p) => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)))
       .sort((a, b) => String(a.timestamp || '').localeCompare(String(b.timestamp || '')))
-      .map((p) => ({ lat: Number(p.lat), lon: Number(p.lng), timestamp: p.timestamp || null }))
-      .slice(-DEVIATION_WAYPOINT_CAP);
+      .map((p) => ({ lat: Number(p.lat), lon: Number(p.lng), timestamp: p.timestamp || null }));
   };
   const groupResults = await Promise.all(modeGroups.map(async (group, groupIdx) => {
     const useVia = groupIdx === 0 && viaValid;

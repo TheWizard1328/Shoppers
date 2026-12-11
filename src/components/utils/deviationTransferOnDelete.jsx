@@ -26,8 +26,6 @@
 
 import { updateDelivery } from './entityMutations';
 
-export const DELETE_DEVIATION_CAP = 3;
-
 const TERMINAL_STATUSES = ['completed', 'failed', 'cancelled'];
 
 const isTerminal = (status) => TERMINAL_STATUSES.includes(String(status || ''));
@@ -51,7 +49,7 @@ const pointKey = (p) => `${Number(p.lat).toFixed(5)}|${Number(p.lng).toFixed(5)}
  * @param {number} cap      most recent points kept (default 3, system-wide)
  * @returns {Array} merged points, chronological, deduped, capped
  */
-export function mergeCarriedDeviationPoints(existing, carried, cap = DELETE_DEVIATION_CAP) {
+export function mergeCarriedDeviationPoints(existing, carried) {
   const own = (Array.isArray(existing) ? existing : []).filter(isValidPoint);
   const moved = (Array.isArray(carried) ? carried : []).filter(isValidPoint);
   const seen = new Set();
@@ -62,7 +60,8 @@ export function mergeCarriedDeviationPoints(existing, carried, cap = DELETE_DEVI
     seen.add(key);
     merged.push(pt);
   }
-  return merged.slice(-cap);
+  // No cap (owner rule Dec 11 2026): every carried point is kept.
+  return merged;
 }
 
 /**

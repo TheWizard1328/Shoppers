@@ -2172,8 +2172,8 @@ let _inheritedWindowCount = 0;
           const existingNextPts = keepers.flatMap((h) => h.pts)
             .sort((a, b) => String(a.timestamp || '').localeCompare(String(b.timestamp || '')));
           const merged = [...existingNextPts, ...keptPts]
-            .sort((a, b) => String(a.timestamp || '').localeCompare(String(b.timestamp || '')))
-            .slice(-3); // same cap as the regenerator / generator
+            .sort((a, b) => String(a.timestamp || '').localeCompare(String(b.timestamp || '')));
+          // No cap (owner rule Dec 11 2026): carry every deviation point of the leg.
           // Move: movers emptied, new next stop receives the merged list.
           for (const h of movers) {
             h.rs.delivery.deviation_waypoints = [];
