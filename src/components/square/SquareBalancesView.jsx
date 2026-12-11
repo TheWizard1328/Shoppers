@@ -3478,6 +3478,27 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // true-up. A pending swipe whose "MM/DD(XX)-Patient" item resolves to a COD
   // that is already listed as uncollected IS that COD — the same money — so it
   // must be dropped from the card math exactly like it is dropped from the rows.
+  // DOUBLE-COUNT GUARD (owner report Dec 11 2026, Londonderry $45.42): a logged
+  // swipe and the COD it belongs to must never both come off the card. Guy
+  // Gravel's 45.42 was swiped on the card on Dec 8 (spend stamp 23:09) and the
+  // same 45.42 was ALSO logged as an open pending swipe the next day, so the
+  // card was charged twice for one collection. A logged swipe whose cents match
+  // a COD already sitting in that location's deduction list is the same money:
+  // it is skipped here instead of subtracting again.
+  const deductedCentsByLoc = useMemo(() => {
+    const out = {};
+    const src = localOutstanding || codOutstandingByLoc || {};
+    for (const [locId, agg] of Object.entries(src)) {
+      const set = new Set();
+      for (const it of [...(agg?.items || []), ...(agg?.deductItems || []), ...(agg?.legacyDeductItems || [])]) {
+        const cents = Math.round(Number(it?.amount || 0) * 100);
+        if (cents > 0) set.add(cents);
+      }
+      if (set.size) out[locId] = set;
+    }
+    return out;
+  }, [localOutstanding, codOutstandingByLoc]);
+
   const listedCodKeysByLoc = useMemo(() => {
     const norm = (name, amount) => {
       const n = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -3564,8 +3585,15 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           return !(k && listed.has(k));
         })
         .reduce((sum, r) => sum + Math.round(Number(r.amount_cents || 0)), 0);
+      const deductedCents = deductedCentsByLoc[loc.location_id];
       const manCents = (manualSwipes.rows || [])
         .filter((r) => String(r.location_id || '') === String(loc.location_id))
+        .filter((r) => {
+          const cents = Math.round(Number(r.amount_cents || 0));
+          // Same money as a COD already deducting here: never charge the card twice.
+          if (cents > 0 && deductedCents && deductedCents.has(cents)) return false;
+          return true;
+        })
         .reduce((sum, r) => sum + Math.round(Number(r.amount_cents || 0)), 0);
       const cents = sqCents + manCents;
       if (!cents) return { ...loc, pendingSwipeCents: 0 };
@@ -3577,7 +3605,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         level: safeBalanceLevel(next / 100, Number(loc.weeklyCodAvg || 0))
       };
     });
-  }, [perLocationBase, pendingSwipesByLoc, manualSwipes.rows, listedCodKeysByLoc, swipeAlreadyReconciled]);
+  }, [perLocationBase, pendingSwipesByLoc, manualSwipes.rows, listedCodKeysByLoc, deductedCentsByLoc, swipeAlreadyReconciled]);
 
   // Auto-clear: a logged swipe disappears as soon as an EXACT COD delivery for
   // the same card exists, collected or not (owner rules Nov 22 2026 and
