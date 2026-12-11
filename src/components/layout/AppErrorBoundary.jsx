@@ -75,7 +75,16 @@ const shouldIgnoreNetworkError = (error) => {
 
 const shouldIgnoreError = (error) => {
   const message = error?.message || '';
+  const stack = error?.stack || '';
   if (!message) return false;
+
+  // Hot-module swap in the editor dev server (see remoteLogger for the full
+  // story): a module edited under a mounted tree changes a component's hook
+  // list, React warns about hook order, then reads a shifted effect slot and
+  // throws "Cannot read properties of null (reading 'destroy')". Only the dev
+  // server serves stacks with a ?t=<epoch> marker, so a real production
+  // hook-order fault is still logged.
+  if (/[?&]t=\d{10,}/.test(message) || /[?&]t=\d{10,}/.test(stack)) return true;
 
   if (message.includes('l is not a function') || message.includes('_leaflet_pos') || message.includes('Leaflet')) {
     return true;
@@ -123,7 +132,7 @@ const installGlobalErrorCapture = () => {
   window.addEventListener('error', (event) => {
     const error = event.error || event;
     const message = error?.message || String(event.message || 'Unknown error');
-    if (shouldIgnoreError({ message })) return;
+    if (shouldIgnoreError({ message, stack: error?.stack || '' })) return;
     storeCrashEntry({
       type: 'window.onerror',
       message,

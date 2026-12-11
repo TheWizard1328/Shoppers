@@ -544,6 +544,19 @@ const enqueue = async (level, args, extra = {}) => {
       _effectiveLevel = 'warn';
     }
   }
+  // Hot-module swap (editor dev server only, never a production bundle).
+  // OWNER ALERT, Dec 10 2026: two dashboard crashes on THE-DESKTOP(Editor) that
+  // I reported as a hook-order bug. They were not. Each one landed inside a
+  // minute of a push, and every row carried Vite's ?t=<epoch> hot-update marker:
+  // editing a module while the dashboard is mounted changes that component's
+  // hook list, so React warns about hook order and then reads a shifted effect
+  // slot and throws "Cannot read properties of null (reading 'destroy')".
+  // A reload clears it, so it ships as a warning and never pages the owner.
+  const HOT_SWAP_RX = /[?&]t=\d{10,}/;
+  if (_effectiveLevel === 'error' && HOT_SWAP_RX.test(message)
+      && (/change in the order of Hooks/.test(message) || /reading 'destroy'/.test(message))) {
+    _effectiveLevel = 'warn';
+  }
   if (shouldSkipDuplicateLog(_effectiveLevel, message)) return;
 
   const me = await getMe();
