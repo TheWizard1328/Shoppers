@@ -1139,15 +1139,30 @@ Deno.serve(async (req) => {
     // SERVER-SIDE DEBOUNCE: unless forced, a compute fresher than 90s is
     // returned as-is (page load + Refresh pass force=true; debounced COD
     // delivery events ride the cache) — one compute per change at most.
-    if (!force) {
+    //
+    // PREFER THE PAGE'S OWN NUMBER (owner report Dec 11 2026: "that last Square
+    // balances you just sent is a bit off of what is actually on the Square
+    // Balances page"). The stored snapshot is PUBLISHED BY THE PAGE
+    // (publish_payload), so it is exactly the figure the owner is looking at,
+    // while this function's own recompute is a second implementation that can
+    // drift from it. The balance watch quoted the recompute (it forces a
+    // compute), so its message disagreed with the page by $87.38 on Callingwood
+    // at 4:46pm while the page and the stored snapshot both read 37.88. With
+    // preferPublished the caller gets the page's published payload while it is
+    // fresh, and only falls back to a recompute once it goes stale.
+    const preferPublished = body?.preferPublished === true;
+    const maxAgeMs = preferPublished
+      ? Math.max(DEBOUNCE_MS, Math.round(Number(body?.maxAgeMinutes || 45) * 60_000))
+      : DEBOUNCE_MS;
+    if (!force || preferPublished) {
       try {
         const rows = await db.entities.SquareBalancesSnapshot.list('-version', 10, 0);
         const newestRow = (rows || []).filter(Boolean)
           .filter((r: any) => r?.ping !== true && r?.part_text == null)
           .sort((a: any, b: any) => Number(b?.version || 0) - Number(a?.version || 0))[0];
         const latest = newestRow ? await hydratePayload(db, newestRow) : null;
-        if (latest?.computed_at && Date.now() - new Date(latest.computed_at).getTime() < DEBOUNCE_MS && latest?.payload) {
-          return Response.json({ debounced: true, version: Number(latest.version), computed_at: latest.computed_at, computed_by: latest.computed_by || null, payload: latest.payload });
+        if (latest?.computed_at && Date.now() - new Date(latest.computed_at).getTime() < maxAgeMs && latest?.payload) {
+          return Response.json({ debounced: true, source: 'published', version: Number(latest.version), computed_at: latest.computed_at, computed_by: latest.computed_by || null, payload: latest.payload });
         }
       } catch { /* no snapshot yet / transient — compute */ }
     }
