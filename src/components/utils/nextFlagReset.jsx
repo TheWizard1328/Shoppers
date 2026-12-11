@@ -212,6 +212,39 @@ export async function resetNextFlagAndReoptimize({
   const electRows = freshDeliveries.length ? freshDeliveries : await readDriverRoute(driverId, deliveryDate);
   const { nextStopId } = await electFirstIncompleteNext({ driverId, deliveryDate, rows: electRows });
 
+  // OWNER RULE (Dec 11 2026): "the stop that was next should have its deviation
+  // points if any transferred to whichever stop becomes next after the route
+  // optimization is done when a return, retry or restart is created." A retry or
+  // a restart injects a stop and re-elects the flag; the detours the driver
+  // actually drove on the way to the stop that used to own the leg still belong
+  // to the current leg, so they move to the new owner instead of being stranded
+  // on a stop that no longer owns it. Non-blocking: a flag reset must never fail
+  // on deviation bookkeeping.
+  const _prevNext = (Array.isArray(swept) && swept.length) ? swept[0] : null;
+  if (_prevNext && nextStopId && String(nextStopId) !== String(_prevNext.id)) {
+    try {
+      const { transferDeviationsToNext } = await import('./deviationTransferOnDelete');
+      const _xfer = await transferDeviationsToNext({
+        fromStop: _prevNext,
+        driverId,
+        deliveryDate,
+        freshDeliveries: electRows,
+        deliveries: rows,
+        currentLocation,
+        patients,
+        stores,
+        appUsers,
+        source,
+        clearSource: true,
+      });
+      if (_xfer?.transferred) {
+        console.log(`[NextFlagReset] ${source} — moved ${_xfer.transferred} deviation point(s) from ${_prevNext.id} to the new next stop ${_xfer.targetId}`);
+      }
+    } catch (_xferErr) {
+      console.warn(`[NextFlagReset] ${source} — deviation transfer skipped:`, _xferErr?.message || _xferErr);
+    }
+  }
+
   if (!nextStopId && swept.length) {
     // Never leave a running route with no next stop: put the swept flag back.
     try {

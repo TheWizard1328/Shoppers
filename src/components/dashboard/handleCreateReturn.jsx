@@ -662,6 +662,42 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
         }
       }
 
+      // OWNER RULE (Dec 11 2026): "the stop that was next should have its
+      // deviation points if any transferred to whichever stop becomes next
+      // after the route optimization is done when a return, retry or restart is
+      // created." The points on the stop that used to own the flag are the
+      // detours the driver actually drove on the way to it; the return now owns
+      // the current leg, so they move to the return (or to whatever the
+      // optimizer elected) instead of being stranded on the failed stop. This
+      // runs AFTER the single-flag enforcement so the target is unambiguous, and
+      // it is non-blocking: creating a return must never fail on this.
+      {
+        const _prevNextStop = (Array.isArray(sweptFlags) && sweptFlags.length) ? sweptFlags[0] : null;
+        if (_prevNextStop && promoteId && String(promoteId) !== String(_prevNextStop.id)) {
+          try {
+            const { transferDeviationsToNext } = await import('@/components/utils/deviationTransferOnDelete');
+            const _xfer = await transferDeviationsToNext({
+              fromStop: _prevNextStop,
+              driverId,
+              deliveryDate: routeDate,
+              freshDeliveries: finalDeliveries,
+              deliveries: finalDeliveries,
+              currentLocation,
+              patients,
+              stores: store ? [store] : null,
+              appUsers,
+              source: 'return',
+              clearSource: true,
+            });
+            if (_xfer?.transferred) {
+              console.log(`[CREATE RETURN] moved ${_xfer.transferred} deviation point(s) from ${_prevNextStop.id} to ${_xfer.targetId}`);
+            }
+          } catch (_xferErr) {
+            console.warn('[CREATE RETURN] deviation transfer skipped:', _xferErr?.message || _xferErr);
+          }
+        }
+      }
+
       if (writeBatch.length > 0) {
         base44.functions.invoke('bulkUpdateDeliveries', { updates: writeBatch }).catch((e) => {
           console.warn('⚠️ [CREATE RETURN] bulkUpdateDeliveries failed:', e?.message || e);

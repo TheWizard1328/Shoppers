@@ -432,7 +432,34 @@ export function useStopCardStartActions({
               const _electRows = (Array.isArray(retryCoordResult?.freshDeliveries) && retryCoordResult.freshDeliveries.length)
                 ? retryCoordResult.freshDeliveries
                 : await readDriverRouteForElect(delivery.driver_id, retryDate);
-              await electFirstIncompleteNext({ driverId: delivery.driver_id, deliveryDate: retryDate, rows: _electRows });
+              const _electResult = await electFirstIncompleteNext({ driverId: delivery.driver_id, deliveryDate: retryDate, rows: _electRows });
+              // OWNER RULE (Dec 11 2026): "the stop that was next should have its
+              // deviation points if any transferred to whichever stop becomes next
+              // after the route optimization is done when a return, retry or
+              // restart is created." The detours the driver actually drove belong
+              // to the CURRENT leg, so they follow the flag off the stop that used
+              // to own it. Non-blocking: a retry must never fail on this.
+              try {
+                const _prevRetryNext = (Array.isArray(_sweptRetryFlags) && _sweptRetryFlags.length) ? _sweptRetryFlags[0] : null;
+                if (_prevRetryNext && _electResult?.nextStopId && String(_electResult.nextStopId) !== String(_prevRetryNext.id)) {
+                  const { transferDeviationsToNext } = await import('@/components/utils/deviationTransferOnDelete');
+                  const _xfer = await transferDeviationsToNext({
+                    fromStop: _prevRetryNext,
+                    driverId: delivery.driver_id,
+                    deliveryDate: retryDate,
+                    freshDeliveries: _electRows,
+                    deliveries: _electRows,
+                    currentLocation: await readDriverLocation(delivery.driver_id),
+                    source: 'retry',
+                    clearSource: true,
+                  });
+                  if (_xfer?.transferred) {
+                    console.log(`[Retry] moved ${_xfer.transferred} deviation point(s) from ${_prevRetryNext.id} to ${_xfer.targetId}`);
+                  }
+                }
+              } catch (_xferErr) {
+                console.warn('[Retry] deviation transfer skipped:', _xferErr?.message || _xferErr);
+              }
             } catch (_electErr) {
               console.warn('[Retry] next-flag election failed:', _electErr?.message || _electErr);
             }
@@ -550,6 +577,29 @@ export function useStopCardStartActions({
           );
           if (_prevFlagStop?.id) {
             lockDeliveryFields(_prevFlagStop.id, ['isNextDelivery'], 60000, { isNextDelivery: false });
+          }
+          // OWNER RULE (Dec 11 2026): a restart moves the flag to the restarted
+          // stop, so the stop that held it hands over the detours the driver
+          // actually drove. Non-blocking: a restart must never fail on this.
+          if (_prevFlagStop?.id && (Array.isArray(_prevFlagStop.deviation_waypoints) ? _prevFlagStop.deviation_waypoints.length : 0) > 0) {
+            try {
+              const { transferDeviationsToNext } = await import('@/components/utils/deviationTransferOnDelete');
+              const _xfer = await transferDeviationsToNext({
+                fromStop: _prevFlagStop,
+                driverId: delivery.driver_id,
+                deliveryDate: delivery.delivery_date,
+                freshDeliveries: restartedRouteDeliveries,
+                deliveries: restartedRouteDeliveries,
+                currentLocation: await readDriverLocation(delivery.driver_id).catch(() => null),
+                source: 'restart',
+                clearSource: true,
+              });
+              if (_xfer?.transferred) {
+                console.log(`[Restart] moved ${_xfer.transferred} deviation point(s) from ${_prevFlagStop.id} to ${_xfer.targetId}`);
+              }
+            } catch (_xferErr) {
+              console.warn('[Restart] deviation transfer skipped:', _xferErr?.message || _xferErr);
+            }
           }
 
           const _restartServerWrites = [];
