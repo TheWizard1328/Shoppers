@@ -580,6 +580,68 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
         console.warn('[CREATE RETURN] local patch merge skipped:', _mergePatchErr?.message || _mergePatchErr);
       }
 
+      // ── EXACTLY ONE NEXT STOP, ALWAYS ────────────────────────────────────
+      // OWNER REPORT (Dec 11 2026): "I just failed a stop and marked it as a
+      // return and for some reason the return mechanism and a route optimizer
+      // has set not only the return as the next delivery but also the delivery
+      // that was the next delivery prior to me hitting the return button — now
+      // I've got two stops that are next delivery with the return properly set
+      // as my next stop."
+      //
+      // The election above decides ONE winner, but three later steps could put a
+      // second flag back into the very array the UI is about to apply:
+      //   1. the optimizer's own writeBatch patch, which carries the flag it
+      //      stamped while sequencing;
+      //   2. the "_missing" merge below, which appends rows freshDeliveries never
+      //      returned straight out of IDB (pre-sweep values included);
+      //   3. any row that was not in the optimizer's output at all — a stop the
+      //      driver just FAILED is terminal, so the optimizer never returns it,
+      //      and its old flag then survives the local apply untouched.
+      // The server was already correct (clearAndSetNextDelivery clears the route
+      // and sets the winner) while the device showed two, which is the signature
+      // of a client-side duplicate. So: strip the flag out of every optimizer
+      // patch (clearAndSetNextDelivery is the only writer), re-assert the winner
+      // across the whole array, and sweep any other route row that still carries
+      // a flag in IDB.
+      for (const w of writeBatch) {
+        if (w?.data && Object.prototype.hasOwnProperty.call(w.data, 'isNextDelivery')) {
+          delete w.data.isNextDelivery;
+        }
+      }
+      {
+        const keepId = promoteId ? String(promoteId) : null;
+        let cleared = 0;
+        finalDeliveries = (finalDeliveries || []).map((d) => {
+          const shouldBeNext = !!keepId && String(d?.id) === keepId;
+          if (!!d?.isNextDelivery === shouldBeNext) return d;
+          if (!shouldBeNext) cleared += 1;
+          return { ...d, isNextDelivery: shouldBeNext };
+        });
+        // Rows the optimizer never handed back (terminal stops, untouched rows)
+        // are not in finalDeliveries at all, so sweep the whole route in IDB.
+        try {
+          const _sweepIds = new Set(finalDeliveries.map((d) => String(d?.id || '')).filter(Boolean));
+          const _stale = (routeDateDeliveries || []).filter(
+            (d) => d?.id && !_sweepIds.has(String(d.id)) && d.isNextDelivery === true
+          );
+          if (_stale.length) {
+            const nowIso = new Date().toISOString();
+            const _staleFalse = _stale.map((d) => ({ ...d, isNextDelivery: false, updated_date: nowIso }));
+            await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, _staleFalse);
+            for (const d of _staleFalse) {
+              notifyMutation({ type: 'update', entity: 'Delivery', id: d.id, data: d });
+              smartRefreshManager.registerPendingUpdate(d.id, driverId, routeDate);
+            }
+            cleared += _staleFalse.length;
+          }
+        } catch (_sweepErr) {
+          console.warn('[CREATE RETURN] stale flag sweep skipped:', _sweepErr?.message || _sweepErr);
+        }
+        if (cleared > 0) {
+          console.log(`[CREATE RETURN] enforced a single next flag: kept ${keepId || 'none'}, cleared ${cleared}`);
+        }
+      }
+
       if (writeBatch.length > 0) {
         base44.functions.invoke('bulkUpdateDeliveries', { updates: writeBatch }).catch((e) => {
           console.warn('⚠️ [CREATE RETURN] bulkUpdateDeliveries failed:', e?.message || e);
