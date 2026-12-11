@@ -30,7 +30,13 @@ class NativeSpeechRecognition {
     this.onerror = null;
     this.onstart = null;
     this._aborted = false;
+    // The standby handler lives outside the session object, because the native
+    // energy gate fires it while NO session exists. Preserve it across every
+    // new NativeSpeechRecognition, or arming would silently drop the gate.
+    const priorStandby = (typeof window !== 'undefined' && window.__nativeSpeech
+      && window.__nativeSpeech.onStandbySpeech) || null;
     window.__nativeSpeech = {
+      onStandbySpeech: priorStandby || (() => {}),
       onResult: (text, isFinal) => {
         if (this._aborted || !this.onresult || typeof text !== 'string') return;
         try {
@@ -119,6 +125,16 @@ const findWake = (normText, loose) => {
 };
 
 const armedStorageKey = (userId) => `heydoc_armed_${userId || 'default'}`;
+
+// Silent always-listening gate (owner request, 10 Dec 2026). The APK holds the
+// mic open on a native energy gate and only spins up the recognizer when someone
+// speaks, so there is no start/stop ding and no off/on flapping on silence.
+const nativeStandbyAvailable = () => {
+  try {
+    return !!(window.AndroidNative && window.AndroidNative.isVoiceStandbyAvailable
+      && window.AndroidNative.isVoiceStandbyAvailable());
+  } catch { return false; }
+};
 
 const isNativeApk = () => {
   try { return !!(window.AndroidNative && window.AndroidNative.isNative && window.AndroidNative.isNative()); } catch { return false; }
@@ -231,7 +247,9 @@ export function useHeyDoc({ currentUser, filteredDeliveries, patients, stores, a
   const vadCtxRef = useRef(null);
   const vadTimerRef = useRef(null);
   const vadModeRef = useRef(false); // true = VAD standby engine (mobile web)
+  const nativeStandbyModeRef = useRef(false); // true = native energy gate (APK)
   const startVadStandbyRef = useRef(null);
+  const armNativeStandbyRef = useRef(null); // APK energy gate opener
   const pendingActionRef = useRef(null); // { action, deliveryId, label, progressBody, progressSpeech }
   const pendingTimerRef = useRef(null);
 
@@ -745,6 +763,11 @@ export function useHeyDoc({ currentUser, filteredDeliveries, patients, stores, a
 
     recognition.onend = () => {
       recognitionRef.current = null;
+      if (nativeStandbyModeRef.current && armedRef.current) {
+        // Native gate: reopen the silent mic. No restart timer, no ding.
+        if (document.visibilityState === 'visible') armNativeStandbyRef.current?.();
+        return;
+      }
       if (vadModeRef.current && armedRef.current) {
         // VAD engine: back to silent standby (respect visibility below)
         if (document.visibilityState === 'visible') startVadStandbyRef.current?.();
@@ -855,10 +878,33 @@ export function useHeyDoc({ currentUser, filteredDeliveries, patients, stores, a
   }, [stopVad, startWakeSession]);
   startVadStandbyRef.current = startVadStandby;
 
+  // Open the native gate. The handler is installed on window.__nativeSpeech and
+  // survives every session object, so the gate keeps working after each command.
+  const armNativeStandby = useCallback(() => {
+    if (!armedRef.current || recognitionRef.current) return;
+    try {
+      window.__nativeSpeech = window.__nativeSpeech || {};
+      window.__nativeSpeech.onStandbySpeech = () => {
+        if (armedRef.current && !recognitionRef.current) startWakeSession();
+      };
+      window.AndroidNative.startVoiceStandby();
+    } catch {}
+  }, [startWakeSession]);
+  armNativeStandbyRef.current = armNativeStandby;
+
   const arm = useCallback(() => {
     armedRef.current = true;
     setArmed(true);
     wakeBackoffRef.current = 300;
+    // APK with the native gate: hold the mic open silently and let the gate
+    // wake the recognizer. This is the path that removes the ding and the
+    // off/on flapping the owner reported.
+    if (nativeStandbyAvailable()) {
+      nativeStandbyModeRef.current = true;
+      vadModeRef.current = false;
+      armNativeStandby();
+      return;
+    }
     // Native APK: recognition sessions are silent on-device — keep the
     // simple always-on wake loop. Mobile web (Chrome bleeps every start):
     // silent VAD standby that only opens a session when speech is heard.
@@ -875,11 +921,13 @@ export function useHeyDoc({ currentUser, filteredDeliveries, patients, stores, a
       vadModeRef.current = false;
       startWakeSession();
     }
-  }, [startWakeSession, startVadStandby]);
+  }, [startWakeSession, startVadStandby, armNativeStandby]);
 
   const disarm = useCallback(() => {
     armedRef.current = false;
     setArmed(false);
+    nativeStandbyModeRef.current = false;
+    try { window.AndroidNative?.stopVoiceStandby?.(); } catch {}
     stopRecognition();
     stopVad();
   }, [stopRecognition, stopVad]);
@@ -962,8 +1010,13 @@ export function useHeyDoc({ currentUser, filteredDeliveries, patients, stores, a
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') {
         try { recognitionRef.current?.abort?.(); } catch {}
+        if (nativeStandbyModeRef.current) {
+          try { window.AndroidNative?.stopVoiceStandby?.(); } catch {}
+        }
       } else if (armedRef.current && !recognitionRef.current) {
-        if (vadModeRef.current) {
+        if (nativeStandbyModeRef.current) {
+          armNativeStandbyRef.current?.();
+        } else if (vadModeRef.current) {
           startVadStandbyRef.current?.();
         } else {
           restartTimerRef.current = setTimeout(() => { if (armedRef.current) startWakeSession(); }, 400);

@@ -12,6 +12,10 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.Manifest;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -323,6 +327,40 @@ public class MainActivity extends BridgeActivity {
                     evalSpeechCb("onEnd", "");
                 }
             });
+        }
+
+        // ── Silent always-listening gate (owner request, 10 Dec 2026) ────
+        // Android plays its OWN ding on every SpeechRecognizer start and stop,
+        // so a recognizer restarted on every silence bleeps all day and the mic
+        // flaps off and on. Instead the mic stays open on an AudioRecord energy
+        // gate and the recognizer is only created when someone actually speaks.
+        // The web side owns the wake word and the command state: this fires
+        // onStandbySpeech, JS opens the session, and JS re-arms the gate after.
+        @JavascriptInterface
+        public boolean isVoiceStandbyAvailable() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public void startVoiceStandby() {
+            final MainActivity self = MainActivity.this;
+            self.runOnUiThread(() -> {
+                try {
+                    if (ContextCompat.checkSelfPermission(self, Manifest.permission.RECORD_AUDIO)
+                            != PackageManager.PERMISSION_GRANTED) {
+                        self.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},
+                                RECORD_AUDIO_REQUEST);
+                        return;
+                    }
+                    startStandbyGate();
+                } catch (Throwable ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void stopVoiceStandby() {
+            final MainActivity self = MainActivity.this;
+            self.runOnUiThread(MainActivity.this::releaseStandbyGate);
         }
 
         @JavascriptInterface
@@ -727,13 +765,150 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void destroyNativeRecognizerAndNotifyEnd() {
+        // The stop ding plays here, so hold the mute across the teardown and
+        // release it before the spoken reply starts.
+        muteRecognitionSounds();
         try {
             if (nativeRecognizer != null) {
                 nativeRecognizer.destroy();
                 nativeRecognizer = null;
             }
         } catch (Exception ignored) {}
+        restoreRecognitionSounds(350);
         evalSpeechCb("onEnd", "");
+    }
+
+    // ── Recognition sound mute ──────────────────────────────────────────
+    // The start and stop dings come from the recognition service, not from us,
+    // so the only lever is the audio stream they play on. Mute music + system
+    // for the transition window and restore right after. The window is short on
+    // purpose: the spoken reply (TTS on STREAM_MUSIC) starts well after it.
+    private int mutedMusicVolume = -1;
+    private int mutedSystemVolume = -1;
+
+    private void muteRecognitionSounds() {
+        if (mutedMusicVolume >= 0) return;
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            mutedMusicVolume = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+            try { mutedSystemVolume = am.getStreamVolume(AudioManager.STREAM_SYSTEM); } catch (Throwable ignored) {}
+            try { am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0); } catch (Throwable ignored) {}
+            try { am.setStreamVolume(AudioManager.STREAM_SYSTEM, 0, 0); } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {}
+    }
+
+    private void restoreRecognitionSounds(long delayMs) {
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (mutedMusicVolume < 0 && mutedSystemVolume < 0) return;
+            try {
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (am != null) {
+                    if (mutedMusicVolume >= 0) {
+                        try { am.setStreamVolume(AudioManager.STREAM_MUSIC, mutedMusicVolume, 0); } catch (Throwable ignored) {}
+                    }
+                    if (mutedSystemVolume >= 0) {
+                        try { am.setStreamVolume(AudioManager.STREAM_SYSTEM, mutedSystemVolume, 0); } catch (Throwable ignored) {}
+                    }
+                }
+            } catch (Throwable ignored) {}
+            mutedMusicVolume = -1;
+            mutedSystemVolume = -1;
+        }, Math.max(0L, delayMs));
+    }
+
+    // ── Energy gate ─────────────────────────────────────────────────────
+    // Tuned like the web VAD that already runs in the browser build: quiet
+    // speech sits around 0.008-0.03 RMS, road noise with noise suppression
+    // stays under ~0.007. Three consecutive hot reads (~190ms of voice) are
+    // needed, so a door slam or a pothole does not open a session.
+    private volatile boolean standbyArmed = false;
+    private Thread standbyThread = null;
+    private static final double STANDBY_TRIGGER = 0.012;
+    private static final double STANDBY_QUIET = 0.006;
+    private static final int STANDBY_HOT_READS = 3;
+    private static final int STANDBY_WARMUP_READS = 8;
+
+    private void startStandbyGate() {
+        if (standbyArmed) return;
+        if (standbyThread != null && standbyThread.isAlive()) return;
+        standbyArmed = true;
+        standbyThread = new Thread(() -> {
+            AudioRecord rec = null;
+            try {
+                int rate = 16000;
+                int minBuf = AudioRecord.getMinBufferSize(rate,
+                        AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                int bufBytes = Math.max(minBuf, 4096) * 2;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    rec = new AudioRecord.Builder()
+                            .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+                            .setAudioFormat(new AudioFormat.Builder()
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .setSampleRate(rate)
+                                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                                    .build())
+                            .setBufferSizeInBytes(bufBytes)
+                            .build();
+                } else {
+                    rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate,
+                            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufBytes);
+                }
+                if (rec == null || rec.getState() != AudioRecord.STATE_INITIALIZED) {
+                    standbyArmed = false;
+                    return;
+                }
+                rec.startRecording();
+                short[] buf = new short[1024];
+                int warmup = 0;
+                int hot = 0;
+                while (standbyArmed) {
+                    int n = rec.read(buf, 0, buf.length);
+                    if (n <= 0) {
+                        try { Thread.sleep(50); } catch (InterruptedException ignored) {}
+                        continue;
+                    }
+                    double sum = 0;
+                    for (int i = 0; i < n; i++) {
+                        double v = buf[i] / 32768.0;
+                        sum += v * v;
+                    }
+                    double rms = Math.sqrt(sum / Math.max(1, n));
+                    if (warmup < STANDBY_WARMUP_READS) { warmup++; continue; }
+                    if (rms >= STANDBY_TRIGGER) hot++;
+                    else if (rms < STANDBY_QUIET) hot = 0;
+                    if (hot >= STANDBY_HOT_READS) {
+                        hot = 0;
+                        // Release the mic BEFORE handing over, then let the web
+                        // side open the recognizer (it owns wake + command state).
+                        standbyArmed = false;
+                        try { rec.stop(); } catch (Throwable ignored) {}
+                        try { rec.release(); } catch (Throwable ignored) {}
+                        rec = null;
+                        evalSpeechCb("onStandbySpeech", "");
+                        break;
+                    }
+                }
+            } catch (Throwable ignored) {
+                standbyArmed = false;
+            } finally {
+                if (rec != null) {
+                    try { rec.stop(); } catch (Throwable ignored) {}
+                    try { rec.release(); } catch (Throwable ignored) {}
+                }
+                standbyThread = null;
+            }
+        }, "HeyDocStandby");
+        standbyThread.start();
+    }
+
+    private void releaseStandbyGate() {
+        standbyArmed = false;
+        Thread t = standbyThread;
+        standbyThread = null;
+        if (t != null) {
+            try { t.join(400); } catch (InterruptedException ignored) {}
+        }
     }
 
     private void startNativeRecognizer() {
@@ -741,6 +916,9 @@ public class MainActivity extends BridgeActivity {
             try { nativeRecognizer.destroy(); } catch (Exception ignored) {}
             nativeRecognizer = null;
         }
+        // The recognizer's own start ding is the beep the owner reported.
+        muteRecognitionSounds();
+        restoreRecognitionSounds(700);
         nativeRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
