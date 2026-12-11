@@ -1,11 +1,11 @@
 {
-  "buildId": "b121.w39-b7f9541b",
+  "buildId": "b121.w40-d7cca68b",
   "buildNumber": 121,
-  "webVersion": 39,
+  "webVersion": 40,
   "apkDigit": 53,
-  "pushCount": 7258,
-  "bundleHash": "f1058e5643db3521",
-  "webSourceHash": "72c28fded60d3afc",
-  "sha": "b7f9541b",
-  "generatedAt": "2026-12-11T21:18:18.620Z"
+  "pushCount": 7259,
+  "bundleHash": "888ce040f03d1a8e",
+  "webSourceHash": "539cc4a67f7c90f5",
+  "sha": "d7cca68b",
+  "generatedAt": "2026-12-11T21:28:21.804Z"
 }

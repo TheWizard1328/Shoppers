@@ -380,5 +380,31 @@ async function _regenCurrentLegPolylineInner({
   const updated = await updateDelivery(nextStop.id, updateData);
   const updatedDelivery = updated || { ...nextStop, ...updateData };
 
+  // ── UI REFRESH (owner request Dec 11 2026: 'once the deviation has been
+  // detected and the polyline has been updated locally and on the server the UI
+  // is also updated promptly') ───────────────────────────────────────────────
+  // Every other path that changes a leg — accept all, accept single, start,
+  // return creation, out-of-order terminal, pull-to-sync — dispatches
+  // `polylineUpdated`, and that event is what UnifiedRoutePolylines invalidates
+  // its decode cache and re-renders on. The deviation regen never fired it: it
+  // wrote the new leg to IDB and the server and relied on the React state merge
+  // alone, while the driver's own WebSocket echo is suppressed for five minutes,
+  // so the map kept drawing the pre-deviation leg until some unrelated refresh
+  // happened to repaint. Fire the same event here, from the one place every
+  // regen path (monitor, delete transfer, start transfer) goes through, so the
+  // redraw lands the moment the write does.
+  try {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('polylineUpdated', {
+        detail: {
+          driverId: updatedDelivery?.driver_id || driverId || null,
+          deliveryDate: updatedDelivery?.delivery_date || nextStop.delivery_date || null,
+          deliveryId: updatedDelivery?.id || nextStop.id,
+          source: 'route_deviation',
+        },
+      }));
+    }
+  } catch (_) { /* non-fatal: the leg is already written */ }
+
   return { success: true, updatedDelivery, updateData, originSource, usedVia: !!via };
 };
