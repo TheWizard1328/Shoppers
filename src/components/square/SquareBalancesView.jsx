@@ -3559,7 +3559,18 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
     // therefore deducted again on top of the balance the owner had just typed.
     const at = (() => {
       const raw = row?.created_at || row?.created_date || row?.swiped_at || null;
-      const t = raw ? new Date(raw).getTime() : NaN;
+      if (!raw) return NaN;
+      // OWNER REPORT (Dec 11 2026, second round): "true up is true up and only
+      // manually entered pending swipes AFTER the true up should count". The
+      // filter was there but the comparison was 7 hours out: Base44 stamps
+      // created_date as UTC with NO zone marker ("2026-12-11T04:53:53.428000"),
+      // and JS reads a bare date-time as LOCAL time, so a swipe logged at 04:53
+      // UTC looked like 11:53 UTC in Edmonton and every one logged today came out
+      // newer than a true-up taken at 07:30 UTC. Stamp it as UTC unless the string
+      // already carries a zone.
+      const str = String(raw).trim();
+      const hasZone = /(?:z|[+-]\d{2}:?\d{2})$/i.test(str);
+      const t = new Date(hasZone ? str : `${str}Z`).getTime();
       return Number.isFinite(t) ? t : NaN;
     })();
     // (1) A swipe that ALREADY EXISTED when the true-up was taken is inside the
