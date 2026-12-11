@@ -265,9 +265,23 @@ export function useLocalPerformanceStats({
 
         const isInterStore = (d) => { const id = String(d?.delivery_id || '').toUpperCase(); return id.startsWith('ISD-') || id.startsWith('ISP-'); };
 
+        // A return is payable only once it is FINISHED. OWNER REPORT (Dec 10 2026):
+        // tomorrow's card showed $6.15 earned with nothing finished, because the
+        // bare isReturnStop clause made a return payable the moment it existed on
+        // the day, whatever its status, so an in-transit return already paid its
+        // base rate. The clause exists so a failed or cancelled return still pays;
+        // a finished gate keeps that and stops paying unfinished ones. Note
+        // isCompletedStop and isFailedStop both exclude returns on purpose, so the
+        // return clause has to carry the terminal check itself. The payroll
+        // backend (calculateDriverPayroll) already gates the same way.
+        const FINISHED_STATUSES = ['completed', 'failed', 'cancelled'];
         const paidDeliveries = driverDeliveries.filter((delivery) => {
           if (!delivery) return false;
-          if (delivery.patient_id) return isCompletedStop(delivery) || isFailedStop(delivery) || isReturnStop(delivery);
+          if (delivery.patient_id) {
+            const finishedReturn = isReturnStop(delivery) &&
+              FINISHED_STATUSES.includes(String(delivery.status || '').toLowerCase());
+            return isCompletedStop(delivery) || isFailedStop(delivery) || finishedReturn;
+          }
           if (delivery.after_hours_pickup) return delivery.status === "completed" || delivery.status === "cancelled";
           if (isInterStore(delivery)) return delivery.status === "completed" || delivery.status === "failed";
           return false;
