@@ -245,6 +245,21 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
     const localReturn = {
       ...sanitizedLocal,
       isNextDelivery: false,
+      // A RETURN STARTS WITH NO DEVIATION HISTORY (owner report Dec 11 2026:
+      // "the stop that was the next delivery seemed to have a polyline still
+      // from the failed delivery through the return because of waypoints
+      // because it didn't repin the origin point after the return was created").
+      // The deviation detector keeps writing to whatever stop currently owns the
+      // flag, so a point recorded while he was still driving to the stop that
+      // then FAILED lands on the brand-new return the moment it is elected next.
+      // Its own leg was then chained through that point (measured live: the
+      // return's single waypoint at 23:03:38 sat 2 m from its drawn leg and
+      // 137 m from the failed stop, so the line bent through a place he had
+      // already passed). A point recorded before the stop existed is not that
+      // stop's history, and the owner rule is that only the CURRENT stop's
+      // deviation points are used, so the return begins clean and its leg is a
+      // straight fresh run from the last finished stop.
+      deviation_waypoints: [],
       id: tempId,
       created_date: new Date().toISOString(),
       updated_date: new Date().toISOString(),
@@ -375,6 +390,11 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       try {
         const createPayload = ensureDeliveryIdentity(await sanitizeDeliveryPayload({ ...freshReturn, id: undefined, _isLocal: undefined }));
         delete createPayload.id;
+        // Belt and braces for the same owner report: the deviation detector can
+        // attach a point to the temp row between STEP 1 and this create (it
+        // writes to whichever stop holds the flag), so a brand-new return must
+        // never be persisted carrying history from the drive that failed.
+        createPayload.deviation_waypoints = [];
         realReturn = await base44.entities.Delivery.create(createPayload);
       } catch (createErr) {
         console.warn('⚠️ [CREATE RETURN] Backend create failed, queuing for offline sync:', createErr?.message || createErr);
