@@ -78,7 +78,11 @@ const WeekendBands = ({
  */
 export const GroupCenteredLabels = ({
   xAxisMap, yAxisMap, rows, xValue, groupValue, labelValue,
-  fontSize = 11, color = 'var(--text-slate-600)', offset = 14,
+  // Recharts hands <Customized> its own `offset` object, so a prop called offset
+  // here is silently replaced and the label's y becomes "296[object Object]",
+  // which the browser drops and the day numbers vanish (owner report Dec 11
+  // 2026). Every custom prop is namespaced away from Recharts' own keys.
+  labelFontSize = 11, labelColor = 'var(--text-slate-600)', labelOffset = 14,
 }) => {
   if (!rows || !rows.length || !xAxisMap || !yAxisMap) return null;
   const xAxis = Object.values(xAxisMap)[0];
@@ -89,6 +93,7 @@ export const GroupCenteredLabels = ({
   if (!bandWidth) return null;
   const top = typeof yAxis.y === 'number' ? yAxis.y : 0;
   const height = typeof yAxis.height === 'number' ? yAxis.height : 0;
+  const offsetPx = Number.isFinite(Number(labelOffset)) ? Number(labelOffset) : 14;
 
   const groups = [];
   let current = null;
@@ -110,10 +115,10 @@ export const GroupCenteredLabels = ({
         <text
           key={`group-${group.key}`}
           x={(group.start + group.end) / 2}
-          y={top + height + offset}
+          y={top + height + offsetPx}
           textAnchor="middle"
-          fill={color}
-          fontSize={fontSize}
+          fill={labelColor}
+          fontSize={labelFontSize}
           fontWeight={600}
         >
           {group.label}
