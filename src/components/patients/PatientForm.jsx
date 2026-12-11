@@ -255,6 +255,29 @@ export default function PatientForm({
   // (owner report Nov 9 2026: label scan produced a patient with no PID, no GPS
   // and no distance because it was mistaken for an existing patient).
   const isNewPatientRecord = !patient || patient._isNew === true;
+  // OWNER REPORT (Dec 11 2026): "it is now selecting the store but it is also still
+  // opening the filter for a manual selection ... The blank store filter check should
+  // be after this auto set." Exactly right: the store WAS being filled in, but by an
+  // effect that runs AFTER the first paint, and the auto-open below saw an empty
+  // store on mount and forced the dropdown open for a manual pick that was already
+  // decided. So the store a brand-new patient opens on is resolved HERE, during the
+  // first render, and everything downstream sees it already set. Same evidence and
+  // same 150 m rule as Add to Route: the last position the tracker uploaded onto the
+  // AppUser. A pure dispatcher is exempt (they work across stores by design) and no
+  // fix still means no store, exactly as ruled on Dec 7: a store is never guessed.
+  const autoStoreIdRef = useRef(undefined);
+  if (autoStoreIdRef.current === undefined) {
+    let resolved = null;
+    const pureDispatcher = userHasRole(currentUser, 'dispatcher')
+      && !userHasRole(currentUser, 'admin')
+      && !userHasRole(currentUser, 'driver');
+    if (!pureDispatcher) {
+      const fix = readAppUserFix(currentUser);
+      const hit = fix ? matchStoreWithinRadius({ stores: stores || [], lat: fix.lat, lng: fix.lng }) : null;
+      resolved = hit ? hit.storeId : null;
+    }
+    autoStoreIdRef.current = resolved;
+  }
   useEffect(() => {
     if (isNewPatientRecord) {
       const newPID = generatePatientId(allPatientsRef.current.map((p) => p?.patient_id).filter(Boolean));
@@ -349,7 +372,7 @@ export default function PatientForm({
         address: duplicateMode === 'newAddress' ? "" : abbreviateAddressDirections(patient.address || ""),
         unit_number: duplicateMode === 'newAddress' ? "" : patient.unit_number || "",
         notes: patient.notes || "",
-        store_id: patient.store_id || "",
+        store_id: patient.store_id || (isNewPatientRecord ? autoStoreIdRef.current : "") || "",
         time_window_start: patient.time_window_start || "",
         time_window_end: patient.time_window_end || "",
         // OWNER RULE (Dec 1 2026): a patient being ADDED TO A ROUTE is always
@@ -997,7 +1020,9 @@ export default function PatientForm({
 
   // Auto-focus store dropdown if no store selected on new patient
   useEffect(() => {
-    if (!patient && !formData.store_id && storeSelectRef.current && shouldAutoFocusFields) {
+    // A store that was resolved on the first render (autoStoreIdRef) counts as
+    // decided, so the forced-open manual pick below must not fire at all.
+    if (!patient && !formData.store_id && !autoStoreIdRef.current && storeSelectRef.current && shouldAutoFocusFields) {
       setTimeout(() => {
         storeSelectRef.current?.click();
       }, 200);
