@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { toValidRecordIds } from '@/components/utils/recordIdUtils';
 import { haversineKm as geoHaversineKm } from '@/components/utils/geoUtils';
 import { base44 } from '@/api/base44Client';
-import { MapContainer, Polyline, Marker, Popup, useMap, useMapEvents } from 'react-leaflet';
+import { MapContainer, Polyline, Marker, Popup, CircleMarker, useMap, useMapEvents } from 'react-leaflet';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Loader2, MapPin, Trash2, RefreshCw, Filter, ChevronDown, Layers, Save, Pencil, Undo2, Download, Magnet, Check, X, Brush, Scissors, Zap } from 'lucide-react';
 import SnapAnalysisDialog from './SnapAnalysisDialog';
@@ -178,6 +178,32 @@ const encodePolylineForItem = (points, isBreadcrumb) => {
 // Tile caching handled by <CachedTileLayer> from hereTileCache.js
 const buildHereLightTileUrl = (k) => `https://maps.hereapi.com/v3/base/mc/{z}/{x}/{y}/png?style=explore.day&size=512&apiKey=${k}`;
 const buildHereDarkTileUrl  = (k) => `https://maps.hereapi.com/v3/base/mc/{z}/{x}/{y}/png?style=explore.night&size=512&apiKey=${k}`;
+
+// ── Deviation points (owner request, Dec 11 2026) ───────────────────────────
+// "on the Route viewer page, can we show the deviation points for each stop
+//  with an orange dot on both the Breadcrumbs view and the Polyline view and
+//  the combined view too. also on each stop card bottom right corner show the
+//  deveation point count, ie: Dev: 3"
+//
+// Every Delivery carries deviation_waypoints: [{ lat, lng, timestamp }], the
+// detour points the driver actually drove on the leg INTO that stop (same field
+// the dashboard draws its orange dots from). The viewer has no rotation plugin,
+// so plain Leaflet CircleMarkers are enough here. Breadcrumb records have no
+// deviation points of their own; they resolve the Delivery they belong to and
+// borrow its points, which is why the same stop shows the same dots in every
+// view mode.
+const getDeviationPoints = (delivery) => {
+  const raw = delivery?.deviation_waypoints;
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  return raw.map((pt) => {
+    const lat = Number(pt?.lat ?? pt?.latitude);
+    const lng = Number(pt?.lng ?? pt?.lon ?? pt?.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+    if (lat === 0 && lng === 0) return null;
+    return { lat, lng, timestamp: pt?.timestamp || null };
+  }).filter(Boolean);
+};
 
 // ── Marker icons ────────────────────────────────────────────────────────────
 const createNumberedIcon = (color, label) => {
@@ -773,6 +799,36 @@ export default function PolylineViewer({ users = [] }) {
   // focusedGroup: { key, delivery, breadcrumb } — set when user clicks a combined stop card
   const [focusedGroup, setFocusedGroup] = useState(null);
 
+  // Deviation-point lookups: a breadcrumb record borrows the deviation points of
+  // the Delivery it was sliced from. Prefer the explicit link, then fall back to
+  // driver + date + stop_order (the same join the breadcrumb distance row uses).
+  const deliveryById = useMemo(() => {
+    const m = new Map();
+    (deliveries || []).forEach((d) => { if (d?.id) m.set(d.id, d); });
+    return m;
+  }, [deliveries]);
+
+  const deliveryByStopKey = useMemo(() => {
+    const m = new Map();
+    (deliveries || []).forEach((d) => {
+      if (!d) return;
+      const k = `${d.driver_id}|${d.delivery_date}|${d.stop_order}`;
+      if (!m.has(k)) m.set(k, d);
+    });
+    return m;
+  }, [deliveries]);
+
+  const resolveDeliveryForRecord = useCallback((item) => {
+    if (!item) return null;
+    if (item.linked_delivery_id) {
+      const linked = deliveryById.get(item.linked_delivery_id);
+      if (linked) return linked;
+    }
+    const self = deliveryById.get(item.id);
+    if (self) return self;
+    return deliveryByStopKey.get(`${item.driver_id}|${item.delivery_date}|${item.stop_order}`) || null;
+  }, [deliveryById, deliveryByStopKey]);
+
   const mapSegments = useMemo(() => {
     // Combined mode: if a group is focused, show both its delivery polyline and breadcrumb
     if (viewMode === 'combined' && focusedGroup) {
@@ -812,6 +868,33 @@ export default function PolylineViewer({ users = [] }) {
     isCleaningMode && focusedItem?.id === s.item.id && s.isBreadcrumb ? cleanedPoints : s.coords
   // eslint-disable-next-line react-hooks/exhaustive-deps
   ), [mapSegments, isCleaningMode, focusedItem, focusedGroup]); // intentionally omit cleanedPoints
+
+  // Orange deviation dots for whatever is currently drawn on the map — the same
+  // set in Breadcrumbs, Polyline and Combined view, since each segment resolves
+  // to its Delivery. Deduped by coordinate so a focused combined group (delivery
+  // + crumb drawn together) never double-plots the same point.
+  const mapDeviationDots = useMemo(() => {
+    const dots = [];
+    const seen = new Set();
+    (mapSegments || []).forEach((seg) => {
+      const delivery = resolveDeliveryForRecord(seg.item);
+      if (!delivery) return;
+      getDeviationPoints(delivery).forEach((pt) => {
+        const k = `${pt.lat.toFixed(6)},${pt.lng.toFixed(6)}`;
+        if (seen.has(k)) return;
+        seen.add(k);
+        dots.push({
+          key: `dev-${delivery.id}-${k}`,
+          lat: pt.lat,
+          lng: pt.lng,
+          timestamp: pt.timestamp,
+          stop_order: delivery.stop_order ?? null,
+          driver_id: delivery.driver_id || null,
+        });
+      });
+    });
+    return dots;
+  }, [mapSegments, resolveDeliveryForRecord]);
 
   // ── Delete selected ───────────────────────────────────────────────────────
   const handleDeleteSelected = async () => {
@@ -1852,6 +1935,19 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
                     </>
                   );
                 })()}
+                {(() => {
+                  // Deviation count, bottom right of the card (owner request Dec 11 2026).
+                  const devCount = getDeviationPoints(resolveDeliveryForRecord(item)).length;
+                  if (devCount === 0) return null;
+                  return (
+                    <div className="flex justify-end">
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-orange-600 dark:text-orange-400">
+                        <span className="inline-block w-2 h-2 rounded-full bg-orange-500 ring-1 ring-white dark:ring-slate-900" />
+                        Dev: {devCount}
+                      </span>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -1934,6 +2030,21 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
                 <span>📏 {crumbDistStr} · {isEditingCrumb ? cleanedPoints.length : (crumb.point_count || 0)} pts</span>
               </div>
             )}
+            {(() => {
+              // Deviation count, bottom right of the combined stop card
+              // (owner request Dec 11 2026). A crumb-only group borrows the
+              // points from the Delivery it was sliced from.
+              const devCount = getDeviationPoints(delivery || resolveDeliveryForRecord(crumb)).length;
+              if (devCount === 0) return null;
+              return (
+                <div className="flex justify-end">
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-orange-600 dark:text-orange-400">
+                    <span className="inline-block w-2 h-2 rounded-full bg-orange-500 ring-1 ring-white dark:ring-slate-900" />
+                    Dev: {devCount}
+                  </span>
+                </div>
+              );
+            })()}
           </div>
         </div>
 
@@ -2462,6 +2573,26 @@ const DATE_INPUT_CLS = 'bg-white text-slate-900 border-slate-300 dark:bg-slate-8
                       );
                     })}
 
+                    {/* Deviation points — orange dots with a white ring, one per
+                        stored deviation point on every stop currently drawn
+                        (owner request Dec 11 2026). Decorative: no handlers, so
+                        cleaning-mode clicks and drags pass straight through. */}
+                    {mapDeviationDots.map(dot => (
+                      <CircleMarker
+                        key={dot.key}
+                        center={[dot.lat, dot.lng]}
+                        radius={5}
+                        pathOptions={{ color: '#ffffff', weight: 2, fillColor: '#ea580c', fillOpacity: 1 }}
+                      >
+                        <Popup>
+                          <strong>Deviation point</strong><br />
+                          Stop #{dot.stop_order ?? '—'} · {getDriverName(dot.driver_id)}<br />
+                          {dot.timestamp && <span>{format(new Date(dot.timestamp), 'MMM d, HH:mm:ss')}<br /></span>}
+                          {dot.lat.toFixed(6)}, {dot.lng.toFixed(6)}
+                        </Popup>
+                      </CircleMarker>
+                    ))}
+
                     {/* Stop dot markers on master timeline (stop_order === -1) */}
                     {stopMarkers.map(m => (
                       <Marker
@@ -2537,16 +2668,26 @@ const DATE_INPUT_CLS = 'bg-white text-slate-900 border-slate-300 dark:bg-slate-8
             </div>
 
             {/* Legend */}
-            {viewMode === 'combined' && (
+            {(viewMode === 'combined' || mapDeviationDots.length > 0) && (
               <div className="hidden md:flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400 px-1">
-                <div className="flex items-center gap-1.5">
-                  <div className="w-8 h-1 bg-blue-600 rounded" />
-                  <span>Delivery Polyline (HERE API)</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <div className="w-8 h-0.5 border-t-2 border-dashed border-green-600" />
-                  <span>GPS Breadcrumb (actual path)</span>
-                </div>
+                {viewMode === 'combined' && (
+                  <>
+                    <div className="flex items-center gap-1.5">
+                      <div className="w-8 h-1 bg-blue-600 rounded" />
+                      <span>Delivery Polyline (HERE API)</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <div className="w-8 h-0.5 border-t-2 border-dashed border-green-600" />
+                      <span>GPS Breadcrumb (actual path)</span>
+                    </div>
+                  </>
+                )}
+                {mapDeviationDots.length > 0 && (
+                  <div className="flex items-center gap-1.5">
+                    <div className="w-2.5 h-2.5 rounded-full bg-orange-500 ring-2 ring-white dark:ring-slate-900" />
+                    <span>Deviation point ({mapDeviationDots.length})</span>
+                  </div>
+                )}
               </div>
             )}
           </div>
