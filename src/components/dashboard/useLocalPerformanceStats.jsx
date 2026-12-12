@@ -120,6 +120,15 @@ export function useLocalPerformanceStats({
   // Cached fresh AppUser record(s) fetched on demand when pay rates are missing.
   // Keyed by user_id so multiple selections are remembered within the session.
   const [freshAppUserMap, setFreshAppUserMap] = useState({});
+  // OWNER REPORT (Dec 11 2026): the end-of-day panel's Total Pay showed only the
+  // viewer's own earnings in All Drivers mode while every other figure (stops,
+  // completed, failed, km, and even the 09:35 duty span, which is computed across
+  // all four drivers) was the whole team's. The all-drivers loop DID run: each
+  // driver is priced with calculateDeliveryPay, which returns 0 when the driver
+  // record is missing, and the only pay-rate enrich in here ran for a SINGLE
+  // selected driver. So any driver absent from the AppUser snapshot silently
+  // contributed nothing. This map throttles the per-driver rate fetch.
+  const rateFetchAt = useRef(new Map());
   // Bumped whenever a DriverDailyActivity row arrives (WS broadcast from the
   // device that toggled duty). Without this the stats effect never re-ran on an
   // activity change, so each device kept its own copy until some unrelated
@@ -221,6 +230,11 @@ export function useLocalPerformanceStats({
         } else {
           map.set(au.user_id, au);
         }
+        // ID-CONVENTION SAFETY NET: Delivery.driver_id stores the AUTH user id
+        // (AppUser.user_id), but a row written by an older path can carry the
+        // AppUser record id instead. Keying the record under both ids means such
+        // a row still prices instead of silently paying $0 in an all-drivers sum.
+        if (au?.id && !map.has(au.id)) map.set(au.id, map.get(au.user_id) || au);
       });
       return map;
     };
@@ -404,7 +418,8 @@ export function useLocalPerformanceStats({
         totalDutyMinutesRaw: totalDutyMinutes, // used by single-driver branch below
         extraKmLimit: isAllDrivers ? 0 : singleDriverExtraKmLimit,
         _singleDriver: !isAllDrivers,
-        _singleDriverId: !isAllDrivers ? driverIds[0] : null
+        _singleDriverId: !isAllDrivers ? driverIds[0] : null,
+        _driverIds: driverIds
       };
     };
 
@@ -673,22 +688,30 @@ export function useLocalPerformanceStats({
         setIsLoadingPayrollStats(false);
       }
 
-      // Whether the single selected driver is missing pay rates — if so, fetch & recompute.
-      if (selectedDriverId && selectedDriverId !== 'all') {
-        const existing = resolvedMap.get(selectedDriverId);
-        if (!hasPayRates(existing)) {
-          (async () => {
-            try {
-              const fresh = await base44.entities.AppUser.filter({ user_id: selectedDriverId });
-              const freshAu = fresh?.[0];
-              if (!freshAu) return;
-              setFreshAppUserMap(prev => ({ ...prev, [selectedDriverId]: freshAu }));
-            } catch (_) {
-              // Ignore — leave current calc (best-effort) in place
-            }
-          })();
-        }
+      // PAY-RATE ENRICH (owner report Dec 11 2026). Every driver in the current
+      // route set who has no usable rates in the AppUser snapshot is fetched by
+      // user_id and merged, so the All Drivers total is the real sum instead of
+      // whatever subset happened to resolve. Throttled per driver so a genuinely
+      // rate-less record (a store account) cannot spin.
+      const _missingRates = (stats._driverIds || []).filter((id) => !hasPayRates(resolvedMap.get(id)));
+      if (_missingRates.length > 0) {
+        console.debug(`[PayStats] ${_missingRates.length} driver(s) have no pay rates in the snapshot — fetching`, _missingRates.length);
       }
+      _missingRates.forEach((id) => {
+        const lastAt = rateFetchAt.current.get(id) || 0;
+        if (Date.now() - lastAt < 60000) return;
+        rateFetchAt.current.set(id, Date.now());
+        (async () => {
+          try {
+            const fresh = await base44.entities.AppUser.filter({ user_id: id });
+            const freshAu = fresh?.[0];
+            if (!freshAu) return;
+            setFreshAppUserMap(prev => (prev?.[id] ? prev : { ...prev, [id]: freshAu }));
+          } catch (_) {
+            // Ignore — leave the current calc in place; the cooldown stops a storm.
+          }
+        })();
+      });
     };
 
     run();
