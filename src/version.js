@@ -75,9 +75,9 @@ export const APK_SUCCESS_BASELINE = 316;
 // resets it to 0.
 // APK build 412 reset this to 0 (owner rule Oct 21 2026); this is the first web
 // push since that reset, so it counts up from zero to 1.
-// w80 (Dec 12 2026): patient portal sign-in merges records that belong to the
-// same patient even when a record carries an annotation like "(Old)".
-export const WEB_VERSION = 80;
+// w81 (Dec 12 2026): the patient portal login no longer opens the keyboard on
+// a phone or tablet — no field takes focus until the patient taps it.
+export const WEB_VERSION = 81;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

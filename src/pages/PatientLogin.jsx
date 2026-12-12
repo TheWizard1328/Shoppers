@@ -12,6 +12,18 @@ import PWAInstallPrompt from '@/components/common/PWAInstallPrompt';
 const normalizePhone = (p) => (p || '').replace(/\D/g, '');
 const VALID_PHONE_LENGTH = 10;
 
+// OWNER REQUEST Dec 12 2026: no field may grab focus on a phone or tablet, so
+// the on-screen keyboard stays down until the patient taps a field themselves.
+// A coarse pointer covers Android/iOS phones and tablets, and the UA test is
+// the belt for a device that reports a fine pointer (some Android WebViews).
+const isTouchDevice = () => {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return true;
+  } catch { /* matchMedia unavailable — fall through to the UA test */ }
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(String(navigator?.userAgent || ''));
+};
+
 export default function PatientLogin() {
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -36,12 +48,21 @@ export default function PatientLogin() {
 
 
   const lookupTimerRef = useRef(null);
+  const phoneInputRef = useRef(null);
 
   // If already logged in, redirect immediately
   useEffect(() => {
     if (PatientSessionManager.isValid()) {
       window.location.href = '/patient-portal';
     }
+  }, []);
+
+  // Desktop keeps the old convenience of a ready phone field. Touch devices get
+  // nothing: the keyboard must not open before the patient asks for it.
+  useEffect(() => {
+    if (isTouchDevice()) return;
+    if (PatientSessionManager.isValid()) return;
+    phoneInputRef.current?.focus();
   }, []);
 
   // Debounced phone lookup — fires when phone reaches 10 digits
@@ -197,7 +218,8 @@ export default function PatientLogin() {
                   <div className="relative">
                     <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-400" />
                     <Input id="phone" type="tel" placeholder="e.g. 780-555-1234" value={phone}
-                      onChange={(e) => setPhone(e.target.value)} className="pl-10 h-12" required autoFocus />
+                      onChange={(e) => setPhone(e.target.value)} className="pl-10 h-12" required
+                      ref={phoneInputRef} />
                     {lookingUp && (
                       <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-400 animate-spin" />
                     )}
