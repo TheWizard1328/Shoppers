@@ -409,7 +409,7 @@ export default function PayrollMobileCard({
             <div style={{ borderLeft: '1px solid var(--border-slate-300)' }}></div>
             <div className="flex items-center justify-center">
               <div className="flex items-center gap-[2px]">
-                {(isAdmin || currentUser?.id === data.driver.id) && driverHasConfirmed && !paidMatchesNet(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
+                {(isAdmin || currentUser?.id === data.driver.id) && driverHasConfirmed && adminHasFinalized && (Number.parseFloat(paidDraft || '0') || 0) > 0 && !paidMatchesNet(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
                   <button
                     type="button"
                     disabled={paidCoversNet(Number.parseFloat(paidDraft || '0') || 0, periodNet)}
@@ -423,7 +423,7 @@ export default function PayrollMobileCard({
                     +
                   </button> :
                   null}
-                {(isAdmin || currentUser?.id === data.driver.id) && driverHasConfirmed && paidIsShort(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
+                {(isAdmin || currentUser?.id === data.driver.id) && driverHasConfirmed && adminHasFinalized && (Number.parseFloat(paidDraft || '0') || 0) > 0 && paidIsShort(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
                   <button
                     type="button"
                     data-pay-exact-owed="true"
@@ -453,7 +453,7 @@ export default function PayrollMobileCard({
             // OWNER RULE (Dec 11 2026): the three buttons only appear on a
             // confirmed pay, and Forward only once a value has actually been
             // entered in Paid that is LESS than what the driver should be paid.
-            if (!driverHasConfirmed) return null;
+            if (!driverHasConfirmed || !adminHasFinalized) return null;
             if (!(paidNow > 0) || variance >= -0.005) return null;
             const amount = Math.abs(variance);
             return (

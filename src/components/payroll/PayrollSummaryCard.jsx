@@ -2712,9 +2712,12 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                             const paidNow = parsePaidAmount(getPaidDraftValue(driverKey, paidFallbackForCard), paidFallbackForCard);
                             const owedNow = paidFallbackForCard;
                             // OWNER RULE (Dec 11 2026): the +, the green check and
-                            // Forward are payroll actions on a confirmed pay, so none
-                            // of them appear until the driver has confirmed.
-                            if (!driverHasConfirmed) return null;
+                            // Forward are payroll actions on a settled pay, so none of
+                            // them appear until the driver has accepted AND an admin has
+                            // finalized, and until the Paid field actually holds an
+                            // amount (a blank or zero Paid has nothing to add to).
+                            if (!driverHasConfirmed || !adminHasFinalized) return null;
+                            if (!(paidNow > 0)) return null;
                             if (paidMatchesNet(paidNow, owedNow)) return null;
                             const coversNow = paidCoversNet(paidNow, owedNow);
                             // OWNER RULE (Dec 11 2026): Forward only once a value has
