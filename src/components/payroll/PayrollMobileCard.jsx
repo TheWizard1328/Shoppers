@@ -367,7 +367,7 @@ export default function PayrollMobileCard({
           </div>
 
           {(isAdmin || (canFinalize && driverHasConfirmed && currentUser?.id === data.driver.id)) &&
-          <div className="grid gap-1 text-label" style={{ gridTemplateColumns: '1fr 22px 88px 44px 88px' }}>
+          <div className="grid gap-1 text-label" style={{ gridTemplateColumns: '1fr 22px 88px 22px 88px' }}>
             <div className="text-left">Paid:</div>
             <div className="text-right pr-0.5">$</div>
             <div className="text-right font-semibold">
@@ -402,12 +402,13 @@ export default function PayrollMobileCard({
                 formatPayrollAmount(paidAmountValue)
               )}
             </div>
+            {/* OWNER RULE (Dec 11 2026): the Paid field sits directly under Net in
+                the same 88px column, and the + and green check live on the OTHER
+                side of the divider, in the YTD columns' space. Neither appears
+                until the driver has confirmed. */}
+            <div style={{ borderLeft: '1px solid var(--border-slate-300)' }}></div>
             <div className="flex items-center justify-center">
-              {/* OWNER RULE (Dec 11 2026): the + and the green check are payroll
-                  actions on a confirmed pay, so neither appears until the driver
-                  has confirmed. The two sit in one cell, close together, with a
-                  little breathing room off the Paid field. */}
-              <div className="flex items-center gap-[2px] pl-1">
+              <div className="flex items-center gap-[2px]">
                 {(isAdmin || currentUser?.id === data.driver.id) && driverHasConfirmed && !paidMatchesNet(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
                   <button
                     type="button"
@@ -436,7 +437,6 @@ export default function PayrollMobileCard({
                   null}
               </div>
             </div>
-            <div></div>
           </div>
           }
 
@@ -457,7 +457,8 @@ export default function PayrollMobileCard({
             if (!(paidNow > 0) || variance >= -0.005) return null;
             const amount = Math.abs(variance);
             return (
-              <div className="mt-1 flex justify-end">
+              <div className="mt-1 grid" style={{ gridTemplateColumns: '1fr 22px 88px 22px 88px' }}>
+                <div className="flex justify-center" style={{ gridColumn: '3 / 6' }}>
                 <button
                   type="button"
                   disabled={forwardingVariance}
@@ -483,6 +484,7 @@ export default function PayrollMobileCard({
                   <ArrowRight className="h-3 w-3" strokeWidth={3} />
                   {forwardingVariance ? 'Forwarding…' : `Forward unpaid ${formatPayrollAmount(amount)}`}
                 </button>
+                </div>
               </div>);
           })()}
 
