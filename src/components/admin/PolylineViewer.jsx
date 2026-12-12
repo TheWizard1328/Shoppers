@@ -1672,6 +1672,10 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
   const renderListItem = (item, inSheet = false) => {
     const isBreadcrumb = breadcrumbs.some(b => b.id === item.id);
     const isFocused = focusedItem?.id === item.id;
+    // Deviation count, resolved once and used in two places: bottom right while the
+    // card is collapsed, and on the action row beside the edit controls once it
+    // expands (owner request Dec 11 2026).
+    const devCount = getDeviationPoints(resolveDeliveryForRecord(item)).length;
     const isSelected = selectedIds.has(item.id);
     return (
       <div
@@ -1930,24 +1934,28 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
                               </>
                             )
                           )}
+                          {devCount > 0 && (
+                            <span className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-orange-600 dark:text-orange-400">
+                              <span className="inline-block w-2 h-2 rounded-full bg-orange-500 ring-1 ring-white dark:ring-slate-900" />
+                              Dev: {devCount}
+                            </span>
+                          )}
                         </div>
                       )}
                     </>
                   );
                 })()}
-                {(() => {
-                  // Deviation count, bottom right of the card (owner request Dec 11 2026).
-                  const devCount = getDeviationPoints(resolveDeliveryForRecord(item)).length;
-                  if (devCount === 0) return null;
-                  return (
-                    <div className="flex justify-end">
-                      <span className="inline-flex items-center gap-1 text-xs font-medium text-orange-600 dark:text-orange-400">
-                        <span className="inline-block w-2 h-2 rounded-full bg-orange-500 ring-1 ring-white dark:ring-slate-900" />
-                        Dev: {devCount}
-                      </span>
-                    </div>
-                  );
-                })()}
+                {/* Bottom-right while collapsed. A breadcrumb card grows an action
+                    row when it expands, so the count moves up there instead of
+                    sitting under the edit controls. */}
+                {devCount > 0 && !(isBreadcrumb && isFocused) && (
+                  <div className="flex justify-end">
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-orange-600 dark:text-orange-400">
+                      <span className="inline-block w-2 h-2 rounded-full bg-orange-500 ring-1 ring-white dark:ring-slate-900" />
+                      Dev: {devCount}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1961,6 +1969,9 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
     const { key, delivery, breadcrumb, driver_id, delivery_date, stop_order } = group;
     const isFocused = focusedGroup?.key === key;
     const crumb = breadcrumb;
+    // Same rule as the breadcrumb card: collapsed = bottom right, expanded = on
+    // the action row with the edit controls (owner request Dec 11 2026).
+    const devCount = getDeviationPoints(delivery || resolveDeliveryForRecord(crumb)).length;
     const isCrumbFocused = isFocused && crumb; // breadcrumb editing context
     const isEditingCrumb = isCleaningMode && crumb && focusedItem?.id === crumb.id;
 
@@ -2030,21 +2041,16 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
                 <span>📏 {crumbDistStr} · {isEditingCrumb ? cleanedPoints.length : (crumb.point_count || 0)} pts</span>
               </div>
             )}
-            {(() => {
-              // Deviation count, bottom right of the combined stop card
-              // (owner request Dec 11 2026). A crumb-only group borrows the
-              // points from the Delivery it was sliced from.
-              const devCount = getDeviationPoints(delivery || resolveDeliveryForRecord(crumb)).length;
-              if (devCount === 0) return null;
-              return (
-                <div className="flex justify-end">
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-orange-600 dark:text-orange-400">
-                    <span className="inline-block w-2 h-2 rounded-full bg-orange-500 ring-1 ring-white dark:ring-slate-900" />
-                    Dev: {devCount}
-                  </span>
-                </div>
-              );
-            })()}
+            {/* A crumb-only group borrows the points from the Delivery it was
+                sliced from. Collapsed = bottom right, expanded = action row. */}
+            {devCount > 0 && !isFocused && (
+              <div className="flex justify-end">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-orange-600 dark:text-orange-400">
+                  <span className="inline-block w-2 h-2 rounded-full bg-orange-500 ring-1 ring-white dark:ring-slate-900" />
+                  Dev: {devCount}
+                </span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -2146,6 +2152,12 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
                 </>
               )
             )}
+            {devCount > 0 && (
+              <span className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-orange-600 dark:text-orange-400">
+                <span className="inline-block w-2 h-2 rounded-full bg-orange-500 ring-1 ring-white dark:ring-slate-900" />
+                Dev: {devCount}
+              </span>
+            )}
           </div>
         )}
 
@@ -2170,6 +2182,12 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
               >
                 {isImportingCrumb ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
               </button>
+            )}
+            {devCount > 0 && (
+              <span className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-orange-600 dark:text-orange-400">
+                <span className="inline-block w-2 h-2 rounded-full bg-orange-500 ring-1 ring-white dark:ring-slate-900" />
+                Dev: {devCount}
+              </span>
             )}
           </div>
         )}
