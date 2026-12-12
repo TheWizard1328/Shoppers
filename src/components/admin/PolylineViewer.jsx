@@ -195,13 +195,16 @@ const buildHereDarkTileUrl  = (k) => `https://maps.hereapi.com/v3/base/mc/{z}/{x
 const getDeviationPoints = (delivery) => {
   const raw = delivery?.deviation_waypoints;
   if (!Array.isArray(raw) || raw.length === 0) return [];
-  return raw.map((pt) => {
+  // rawIndex is carried through so a delete can remove exactly the stored entry:
+  // the filters below drop invalid points, so a filtered index would point at the
+  // wrong entry, and two detour points can legitimately share coordinates.
+  return raw.map((pt, rawIndex) => {
     const lat = Number(pt?.lat ?? pt?.latitude);
     const lng = Number(pt?.lng ?? pt?.lon ?? pt?.longitude);
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
     if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
     if (lat === 0 && lng === 0) return null;
-    return { lat, lng, timestamp: pt?.timestamp || null };
+    return { lat, lng, timestamp: pt?.timestamp || null, rawIndex };
   }).filter(Boolean);
 };
 
@@ -888,6 +891,9 @@ export default function PolylineViewer({ users = [] }) {
           lat: pt.lat,
           lng: pt.lng,
           timestamp: pt.timestamp,
+          rawIndex: pt.rawIndex,
+          delivery_id: delivery.id,
+          delivery_date: delivery.delivery_date || null,
           stop_order: delivery.stop_order ?? null,
           driver_id: delivery.driver_id || null,
         });
@@ -895,6 +901,59 @@ export default function PolylineViewer({ users = [] }) {
     });
     return dots;
   }, [mapSegments, resolveDeliveryForRecord]);
+
+  // ── Delete one deviation point (owner request, Dec 11 2026) ───────────────
+  // "if I click on a deviation point on the Route Viewer I would like the Info
+  //  bubble to include a delete trash can icon only button to delete the
+  //  deviation point"
+  // The dot carries its Delivery id and the point's index in the RAW
+  // deviation_waypoints array, so the delete removes exactly that stored entry.
+  // Two taps on the trash: the first arms it (red), the second deletes, because
+  // a deviation point is recorded driving that cannot be recovered once dropped.
+  const [confirmDevKey, setConfirmDevKey] = useState(null);
+  const [deletingDevKey, setDeletingDevKey] = useState(null);
+
+  const handleDeleteDeviationPoint = useCallback(async (dot) => {
+    if (!dot?.delivery_id || dot.rawIndex == null) return;
+    const delivery = (deliveries || []).find((d) => d.id === dot.delivery_id);
+    const raw = Array.isArray(delivery?.deviation_waypoints) ? delivery.deviation_waypoints : [];
+    if (raw.length === 0) {
+      toast.error('That deviation point is already gone.');
+      return;
+    }
+    const nextPoints = raw.filter((_, i) => i !== dot.rawIndex);
+    const patch = (d) => (d.id === dot.delivery_id ? { ...d, deviation_waypoints: nextPoints } : d);
+    setDeletingDevKey(dot.key);
+    // Optimistic: the dot and the card's Dev count drop immediately.
+    setDeliveries((prev) => prev.map(patch));
+    setFocusedGroup((prev) => (prev?.delivery ? { ...prev, delivery: patch(prev.delivery) } : prev));
+    try {
+      await base44.entities.Delivery.update(dot.delivery_id, { deviation_waypoints: nextPoints });
+      const { offlineDB } = await import('../utils/offlineDatabase').catch(() => ({ offlineDB: null }));
+      if (offlineDB) {
+        const existing = await offlineDB.getById(offlineDB.STORES.DELIVERIES, dot.delivery_id).catch(() => null);
+        if (existing) {
+          await offlineDB.save(offlineDB.STORES.DELIVERIES, { ...existing, deviation_waypoints: nextPoints }).catch(() => {});
+        }
+      }
+      broadcastMutation('Delivery', 'update', dot.delivery_id, { id: dot.delivery_id, deviation_waypoints: nextPoints });
+      // Let the dashboard repaint its current leg through the points that remain.
+      window.dispatchEvent(new CustomEvent('polylineUpdated', {
+        detail: { driverId: dot.driver_id, deliveryDate: dot.delivery_date, deliveryId: dot.delivery_id, source: 'deviation_point_delete' }
+      }));
+      window.dispatchEvent(new CustomEvent('refreshDeliveryStats'));
+      toast.success(`Deviation point deleted · ${nextPoints.length} left`);
+    } catch (e) {
+      // Roll back so the map never claims a delete the server refused.
+      const restore = (d) => (d.id === dot.delivery_id ? { ...d, deviation_waypoints: raw } : d);
+      setDeliveries((prev) => prev.map(restore));
+      setFocusedGroup((prev) => (prev?.delivery ? { ...prev, delivery: restore(prev.delivery) } : prev));
+      toast.error(`Could not delete the deviation point: ${e.message || 'unknown error'}`);
+    } finally {
+      setDeletingDevKey(null);
+      setConfirmDevKey(null);
+    }
+  }, [deliveries]);
 
   // ── Delete selected ───────────────────────────────────────────────────────
   const handleDeleteSelected = async () => {
@@ -2608,10 +2667,36 @@ const DATE_INPUT_CLS = 'bg-white text-slate-900 border-slate-300 dark:bg-slate-8
                         pathOptions={{ color: '#ffffff', weight: 2, fillColor: '#ea580c', fillOpacity: 1 }}
                       >
                         <Popup>
-                          <strong>Deviation point</strong><br />
-                          Stop #{dot.stop_order ?? '—'} · {getDriverName(dot.driver_id)}<br />
-                          {dot.timestamp && <span>{format(new Date(dot.timestamp), 'MMM d, HH:mm:ss')}<br /></span>}
-                          {dot.lat.toFixed(6)}, {dot.lng.toFixed(6)}
+                          <div style={{ minWidth: '150px' }}>
+                            <strong>Deviation point</strong><br />
+                            Stop #{dot.stop_order ?? '—'} · {getDriverName(dot.driver_id)}<br />
+                            {dot.timestamp && <span>{format(new Date(dot.timestamp), 'MMM d, HH:mm:ss')}<br /></span>}
+                            {dot.lat.toFixed(6)}, {dot.lng.toFixed(6)}
+                            {/* OWNER REQUEST (Dec 11 2026): icon-only delete in the
+                                info bubble. First tap arms it red, second deletes. */}
+                            <div className="mt-1.5 flex justify-end">
+                              <button
+                                type="button"
+                                aria-label="Delete deviation point"
+                                title={confirmDevKey === dot.key ? 'Tap again to delete this deviation point' : 'Delete this deviation point'}
+                                disabled={deletingDevKey === dot.key}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (deletingDevKey === dot.key) return;
+                                  if (confirmDevKey !== dot.key) { setConfirmDevKey(dot.key); return; }
+                                  handleDeleteDeviationPoint(dot);
+                                }}
+                                className={`inline-flex items-center justify-center w-6 h-6 rounded border transition-colors ${
+                                deletingDevKey === dot.key ? 'bg-slate-200 border-slate-300 text-slate-500' :
+                                confirmDevKey === dot.key ? 'bg-red-600 border-red-700 text-white' :
+                                'bg-white border-slate-300 text-slate-600 hover:text-red-600 hover:border-red-400'}`
+                                }>
+                                {deletingDevKey === dot.key ?
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" /> :
+                                <Trash2 className="w-3.5 h-3.5" />}
+                              </button>
+                            </div>
+                          </div>
                         </Popup>
                       </CircleMarker>
                     ))}
