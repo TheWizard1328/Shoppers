@@ -1287,14 +1287,33 @@ mark('after_db_cleanup');
   const catalogIdsToPurge = new Set((Array.isArray(existingCatalogDb) ? existingCatalogDb : [])
     .map(unwrapEntityRecord).filter((r) => r?.delivery_id && allCollectedIds.has(r.delivery_id) && r?.id)
     .map((r) => r.id));
-  for (const id of txIdsToPurge) {
-    await base44.asServiceRole.entities.SquareTransaction.delete(id).catch(() => null);
-    purgedTxRows++;
-  }
-  for (const id of catalogIdsToPurge) {
-    await base44.asServiceRole.entities.SquareCatalogItems.delete(id).catch(() => null);
-    purgedCatalogRows++;
-  }
+  // OWNER SPEED FIX (Dec 12 2026). These two loops issued ONE entity DELETE per
+  // row: hundreds of sequential round-trips that dominated the whole sync —
+  // measured on a live run, 49.5 s of a 55.6 s call sat between
+  // floor_rows_fetched and after_collected_purge, while the Square order fetch
+  // itself took 1.7 s. Bulk deleteMany by id, chunked, with a per-id fallback if
+  // a chunk is rejected (some deployments refuse an empty query; an id list is
+  // the form clearRemoteLogs already runs in production).
+  const purgeByIds = async (entity, ids, chunkSize = 100) => {
+    const list = Array.from(ids || []);
+    let deleted = 0;
+    for (let i = 0; i < list.length; i += chunkSize) {
+      const chunk = list.slice(i, i + chunkSize);
+      try {
+        const res = await entity.deleteMany({ id: chunk });
+        deleted += Number(res?.deleted || 0) || chunk.length;
+      } catch (e) {
+        console.warn('[squareGetCodData2] bulk purge chunk failed, falling back per id:', e?.message || e);
+        for (const id of chunk) {
+          await entity.delete(id).catch(() => null);
+          deleted++;
+        }
+      }
+    }
+    return deleted;
+  };
+  purgedTxRows = await purgeByIds(base44.asServiceRole.entities.SquareTransaction, txIdsToPurge);
+  purgedCatalogRows = await purgeByIds(base44.asServiceRole.entities.SquareCatalogItems, catalogIdsToPurge);
 mark('after_collected_purge');
     console.log('[squareGetCodData2] Collected-delivery DB purge (floor-scoped):', { collected: allCollectedIds.size, txRowsPurged: purgedTxRows, catalogRowsPurged: purgedCatalogRows });
   const preStampedIds = new Set((activeDeliveriesWithAmounts || [])

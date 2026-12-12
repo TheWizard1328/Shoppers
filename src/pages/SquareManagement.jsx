@@ -694,6 +694,213 @@ const finalDataHasCompleteTxMirror = (res, rows) =>
     }
   };
 
+  // ── Apply one squareGetCodData2 response ────────────────────────────────
+  // OWNER SPEED SPEC (Dec 12 2026): "for the Square COD's to collect sync I need
+  // it to fast sync just the last 7 days first, then update the DB's and UI and
+  // broadcast, then silently in the background sync the remaining of the past 90
+  // days." So this apply path runs TWICE: the 7-day pass is user-facing
+  // (reconcile + Update Catalog trigger + completion toast) and the 90-day
+  // backfill is silent. Both write IDB, rebuild every list through the same
+  // reconcile and fire the same broadcast events, so the page ends up holding
+  // the full window either way.
+  const applyCodSyncResult = async (codData, { silent = false, syncStartMs = Date.now() } = {}) => {
+    const transactionRecords = codData.transactionRecords || [];
+    const catalogRecords = codData.catalogRecords || [];
+    const strippedDeliveries = Array.isArray(codData.deliveries) ?
+      codData.deliveries.map(({ delivery_route_breadcrumbs, encoded_polyline, proof_photo_urls, signature_image_url, ...rest }) => rest) :
+      [];
+    const deletedCount = (codData.deletedCatalogIds || []).length;
+
+    // Sync online → offline (IDB writes only, no UI state)
+    // Speed spec (Sep 30 2026): the saves now diff against the existing IDB
+    // rows and only write CHANGED records, so an ordinary sync (nothing
+    // collected, nothing new) does near-zero encryption work instead of
+    // re-encrypting and rewriting the whole catalog + 6-month tx mirror.
+    let savedCatalogSet = null; // what IDB now holds, for the preloaded reconcile
+    const catSave = await squareCODOfflineManager.saveCatalogItemsOffline(catalogRecords);
+    if (catSave?.success && (catalogRecords || []).length > 0) savedCatalogSet = catalogRecords;
+    // Guard the IDB tx history: a replace-save only happens when the response
+    // is a COMPLETE DB mirror (new backend: txRetentionFloor present AND rows).
+    // Partial/empty responses (old backend mid-deploy, failed order fetch)
+    // would otherwise wipe 6 months of history on every device.
+    let savedTxSet = null; // what IDB now holds, for the preloaded reconcile
+    if (finalDataHasCompleteTxMirror(codData, transactionRecords)) {
+      const txSave = await squareCODOfflineManager.savePaymentTransactionsOffline(transactionRecords);
+      if (!txSave?.success) {
+        console.error('[SquareManagement] Sync: IDB tx save FAILED — history untouched:', txSave?.error);
+      } else if ((transactionRecords || []).length > 0) {
+        savedTxSet = transactionRecords;
+      }
+    } else {
+      const keyOf = (t) => `${t?.square_transaction_id || ''}::${t?.raw_square_data?.line_item_uid || t?.id || ''}`;
+      const existingTxs = (await offlineDB.getAll(offlineDB.STORES.SQUARE_TRANSACTIONS)) || [];
+      const mergedTxs = new Map((existingTxs || []).map((t) => [keyOf(t), t]));
+      (transactionRecords || []).forEach((t) => { if (t) mergedTxs.set(keyOf(t), { ...mergedTxs.get(keyOf(t)), ...t }); });
+      const mergedTxSave = await squareCODOfflineManager.savePaymentTransactionsOffline(Array.from(mergedTxs.values()));
+      if (mergedTxSave?.success) savedTxSet = Array.from(mergedTxs.values());
+      console.warn('[SquareManagement] Partial/empty tx response — merged into IDB instead of replace-save', { rows: transactionRecords?.length, floor: codData?.txRetentionFloor });
+    }
+
+    // Merge deliveries non-destructively — preserve local-only fields (delivery_notes,
+    // encoded_polyline, etc.) that squareGetCodData2 doesn't return in its stripped payload.
+    // STRICT read (Sep 30 2026): a silent-[] timeout used to make this merge
+    // run on a phantom EMPTY store and the replace wiped local-only fields.
+    // On failure we skip the merge-write entirely — IDB keeps its records.
+    let existing;
+    try {
+      existing = (await offlineDB.getAllStrict(offlineDB.STORES.DELIVERIES)) || [];
+    } catch (readErr) {
+      console.error('[SquareManagement] Sync STEP 3: DELIVERIES read FAILED — skipping non-destructive merge (IDB untouched):', readErr?.message);
+      existing = null;
+    }
+    const existingMap = new Map((existing || []).map((r) => [r.id, r]));
+    // Speed spec (Sep 30 2026): the old flow replaceAllRecords'd the ENTIRE
+    // deliveries store every sync — re-encrypting and rewriting every row
+    // (AES-GCM on a PHI store, thousands of records) even when nothing
+    // changed. This is the single slowest IDB step of the sync. Now we
+    // bulkSave only the CHANGED records: server rows whose updated_date or
+    // content differs from what's stored, plus brand-new ones. Pruning is
+    // unnecessary here by construction — the merged set is existing + server
+    // rows, so nothing can be missing that replaceAllRecords would have
+    // deleted (server-side deletions were never pruned by this path anyway).
+    let changedDeliveries = [];
+    if (existing !== null) {
+      changedDeliveries = (strippedDeliveries || []).filter((r) => {
+        if (!r?.id) return false;
+        const prev = existingMap.get(r.id);
+        if (!prev) return true; // brand-new row
+        if (r.updated_date !== prev.updated_date) return true; // cheap fast-path
+        // updated_date identical but content could still differ — deep compare
+        const merged = { ...prev, ...r, delivery_notes: prev.delivery_notes || r.delivery_notes || '' };
+        return JSON.stringify(merged) !== JSON.stringify(prev);
+      }).map((r) => {
+        const prev = existingMap.get(r.id);
+        // Shallow-merge server fields on top of existing record, but keep
+        // any local-only fields the server strip omitted.
+        return prev ? { ...prev, ...r, delivery_notes: prev.delivery_notes || r.delivery_notes || '' } : r;
+      });
+      if (changedDeliveries.length > 0) {
+        await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, changedDeliveries);
+      }
+    }
+    (strippedDeliveries || []).forEach((r) => {
+      if (!r?.id) return;
+      const prev = existingMap.get(r.id);
+      if (prev) {
+        existingMap.set(r.id, { ...prev, ...r, delivery_notes: prev.delivery_notes || r.delivery_notes || '' });
+      } else {
+        existingMap.set(r.id, r);
+      }
+    });
+    console.log(`[SquareManagement] SYNC STEP 3: IDB saved — ${transactionRecords.length} txs, ${catalogRecords.length} catalog, ${deletedCount} deleted, deliveries changed ${existing === null ? 'SKIPPED (read failed)' : changedDeliveries.length + '/' + (strippedDeliveries || []).length}`);
+
+    // ── STEP 3: run the reconcile system (rebuilds every list and updates
+    // the UI state). Preloaded with the data this sync JUST wrote to IDB —
+    // skips the triple getAllStrict re-read + decrypt (speed spec, Sep 30
+    // 2026). savedCatalogSet/savedTxSet are null when the save was a no-op
+    // (empty incoming set) — then IDB holds the OLD rows and we must read.
+    const preloaded = (existing !== null && savedCatalogSet !== null && savedTxSet !== null) ? {
+      deliveries: Array.from(existingMap.values()),
+      catalogItems: savedCatalogSet,
+      transactions: savedTxSet,
+    } : null;
+    await runReconcile(preloaded);
+    console.log(`[SquareManagement] SYNC STEP 3: reconcile complete — lists + UI rebuilt ${preloaded ? 'from pre-sync data (IDB re-read skipped)' : 'from offline DB'}`);
+
+    // ── STEP 4: update the UI from the rebuilt state ────────────────
+    window.dispatchEvent(new CustomEvent('refreshDeliveryStats'));
+    window.dispatchEvent(new CustomEvent('offlineSyncComplete'));
+    console.log('[SquareManagement] SYNC STEP 4: UI updated');
+
+    if (!silent) {
+      // ── STEP 5 (FINAL): run the Update Catalog path for everything the
+      // sync marked as a NEW CATALOG ITEM (owner spec, Sep 28 2026). A short
+      // render yield comes FIRST: runReconcile's setStates haven't re-rendered
+      // yet, so reading the refs synchronously saw the PRE-sync list — that's
+      // why Update Catalog only ever ran after the SECOND sync (owner report,
+      // Sep 28). 50ms is plenty (refs are assigned during the render commit,
+      // not in effects); the old fixed 1000ms just burned sync time (speed
+      // spec, Sep 30 2026). Worst case a missed rebind = item created on the
+      // next sync/manual button, same graceful fallback as before.
+      await new Promise((r) => setTimeout(r, 50));
+      try {
+        const catalogDeliveryIds = new Set(
+          (filteredCatalogRowsRef.current || []).map((r) => r.rawDelivery?.id || r.id).filter(Boolean)
+        );
+        const hasNewItems = (reconciliationRowsRef.current || []).some((row) => {
+          if (row.catalogId && row.catalogId !== '--') return false;
+          const deliveryId = row.rawDelivery?.id || row.id;
+          if (deliveryId && catalogDeliveryIds.has(deliveryId)) return false;
+          const delivery = row.rawDelivery;
+          return !!(delivery && Number(delivery.cod_total_amount_required) > 0);
+        });
+        console.log(`[SquareManagement] SYNC STEP 5: New Catalog Items present = ${hasNewItems}`);
+        if (hasNewItems) {
+          // Only the isSyncing STATE is released (updateCatalog guards on
+          // it) — the in-flight refs/global stay held until the sync's
+          // finally, so no second sync trigger can start mid-STEP-5 and
+          // double-run the Square API burst into a rate limit (owner
+          // report, Sep 28). The 1s flush re-binds updateCatalogRef to the
+          // re-rendered callback whose isSyncing closure is now false.
+          setIsSyncing(false);
+          // Short render yield re-binds updateCatalogRef to the re-rendered
+          // callback whose isSyncing closure is now false (the old 1s wait
+          // just burned sync time — speed spec, Sep 30 2026).
+          await new Promise((r) => setTimeout(r, 50));
+          console.log('[SquareManagement] SYNC STEP 5: running Update Catalog path');
+          await updateCatalogRef.current?.('auto');
+        } else {
+          console.log('[SquareManagement] SYNC STEP 5: no New Catalog Items — skipping Update Catalog');
+        }
+      } catch (e) {
+        console.warn('[SquareManagement] SYNC STEP 5: Update Catalog trigger failed:', e?.message);
+      }
+
+      // ── Toast with combined results ──
+      const parts = [`${transactionRecords.length} transactions`];
+      if (deletedCount > 0) parts.push(`removed ${deletedCount} collected item(s)`);
+      const serverMs = Number(codData?.timings?.[codData.timings.length - 1]?.ms || 0);
+      const totalSec = Math.round((Date.now() - syncStartMs) / 1000);
+      parts.push(`${totalSec}s total (server ${Math.round((serverMs || totalSec * 1000) / 1000)}s + device ${Math.max(0, totalSec - Math.round((serverMs || 0) / 1000))}s)`);
+      console.log('[SquareManagement] SYNC STAGE TIMINGS (server):', codData?.timings);
+      toast.success(`Sync complete — ${parts.join(', ')}`);
+      console.log(`[SquareManagement] SYNC COMPLETE at ${new Date().toLocaleTimeString()} — ${transactionRecords.length} txs, ${catalogRecords.length} catalog, ${deletedCount} deleted`);
+    } else {
+      // Silent background pass: IDB, lists and broadcast events were already
+      // updated above — no toast and no second Update Catalog burst.
+      console.log(`[SquareManagement] SYNC STEP 6: 90-day backfill applied silently — ${transactionRecords.length} txs, ${catalogRecords.length} catalog, ${deletedCount} deleted`);
+    }
+  };
+
+  // ── Phase 2: silent 90-day backfill ─────────────────────────────────────
+  // Runs detached after the fast pass has already updated the page. One pass at
+  // a time (codBackfillRef) so a re-sync cannot stack Square API bursts.
+  const codBackfillRef = useRef(false);
+  const startCodHistoryBackfill = ({ orderFetchSince = null, syncStartMs = Date.now() } = {}) => {
+    if (codBackfillRef.current) return;
+    codBackfillRef.current = true;
+    (async () => {
+      try {
+        console.log(`[SquareManagement] SYNC STEP 6: 90-day backfill starting${orderFetchSince ? " (incremental since " + orderFetchSince + ")" : " (full 90-day window)"}`);
+        const res = await invokeWithLongTimeout('squareGetCodData2', {
+          forceDeliveryRefresh: true,
+          daysBack: 90,
+          ...(orderFetchSince ? { orderFetchSince } : {}),
+        });
+        const backfillData = res?.data || res || {};
+        await applyCodSyncResult(backfillData, { silent: true, syncStartMs });
+        // Only the completed 90-day pass stamps the incremental marker, so a
+        // failed backfill can never leave a coverage gap and the fast 7-day
+        // pass can never shorten the backfill's window.
+        localStorage.setItem('squareCod_lastOrderFetchAt', String(Date.now()));
+        console.log('[SquareManagement] SYNC STEP 6: 90-day backfill complete', backfillData?.timings);
+      } catch (e) {
+        console.warn('[SquareManagement] SYNC STEP 6: 90-day backfill FAILED:', e?.message, e?.status || '');
+      } finally {
+        codBackfillRef.current = false;
+      }
+    })();
+  };
   const syncFromSquare = async ({ force = false } = {}) => {
     const now = Date.now();
     // SHARED guards (localStorage-level): page load fired the sync TWICE even
@@ -773,197 +980,55 @@ const finalDataHasCompleteTxMirror = (res, rows) =>
       // No intermediate UI state changes happen during this phase.
       let syncError = null;
       let codData = null;
+      // Incremental order fetch marker (owner speed spec, Sep 28): the 90-day
+      // BACKFILL passes the last successful fetch minus a 7-day overlap so the
+      // backend only pulls COMPLETED Square orders created since then. Older
+      // orders are already mirrored in the retained DB rows the response merges
+      // in. No marker / stale marker (14d) → full window. Only the completed
+      // backfill stamps it, so a failed sync never leaves a coverage gap and the
+      // fast 7-day pass never eats the backfill's window.
+      const LS_ORDER_SINCE = 'squareCod_lastOrderFetchAt';
+      const lastOrderFetch = Number(localStorage.getItem(LS_ORDER_SINCE) || 0);
+      const orderFetchSince = (lastOrderFetch > 0 && Date.now() - lastOrderFetch < 14 * 86400000)
+        ? new Date(lastOrderFetch - 7 * 86400000).toISOString()
+        : null;
       try {
-        // Incremental order fetch (owner speed spec, Sep 28): pass the last
-        // successful fetch minus a 7-day overlap so the backend only pulls
-        // COMPLETED Square orders created since then instead of the whole
-        // 90-day window. Older orders are already mirrored in the retained DB
-        // rows the response merges in. No marker / stale marker (14d) → full
-        // window, same as before. Marker is only stamped on SUCCESS, so a
-        // failed sync can never leave a coverage gap.
-        const LS_ORDER_SINCE = 'squareCod_lastOrderFetchAt';
-        const lastOrderFetch = Number(localStorage.getItem(LS_ORDER_SINCE) || 0);
-        const orderFetchSince = (lastOrderFetch > 0 && Date.now() - lastOrderFetch < 14 * 86400000)
-          ? new Date(lastOrderFetch - 7 * 86400000).toISOString()
-          : null;
-        console.log(`[SquareManagement] SYNC STEP 2: Square API fetch starting (squareGetCodData2, daysBack=90${orderFetchSince ? ', incremental since ' + orderFetchSince : ', full window'} )`);
-        const codResponse = await invokeWithLongTimeout('squareGetCodData2', {
+        // ── PHASE 1 (fast, user-facing): THE LAST 7 DAYS OF SQUARE ORDERS ────
+        // Owner speed spec (Dec 12 2026): the page used to wait for the whole
+        // 90-day Square ORDER fetch before it showed anything. The last 7 days
+        // are the part that changes during the day, so they are fetched first,
+        // written to IDB, reconciled and broadcast — and only then does the rest
+        // of the window backfill in the background (startCodHistoryBackfill).
+        //
+        // daysBack STAYS 90 on purpose: the backend uses it for the delivery
+        // window that collection matching and the out-of-window stamped-delivery
+        // cleanup walk. Shortening it to 7 pushes almost every delivery into the
+        // "out-of-window" bucket, and that path re-scans MONTHS of Square orders
+        // (WIDE-LOOKBACK COLLECTED-CONFIRMED SCAN) to look for older
+        // collections — measured slower than the 90-day call, not faster. Only
+        // the ORDER fetch window is narrowed here, via orderFetchSince, which is
+        // the one input that actually costs Square time.
+        const fastOrderSince = new Date(Date.now() - 7 * 86400000).toISOString();
+        console.log(`[SquareManagement] SYNC STEP 2a: fast Square fetch starting (squareGetCodData2, daysBack=90, orders since ${fastOrderSince})`);
+        const fastResponse = await invokeWithLongTimeout('squareGetCodData2', {
           forceDeliveryRefresh: true,
           daysBack: 90,
-          ...(orderFetchSince ? { orderFetchSince } : {}),
+          orderFetchSince: fastOrderSince,
         });
-        codData = codResponse?.data || codResponse || {};
-        localStorage.setItem(LS_ORDER_SINCE, String(Date.now()));
-        console.log(`[SquareManagement] SYNC STEP 2: Square API fetch done — ${(codData.transactions || codData.transactionRecords || []).length} txs, ${(codData.catalog || codData.catalogRecords || []).length} catalog, ${(codData.deletedCatalogIds || []).length} deleted`, 'server timings:', codData?.timings);
+        codData = fastResponse?.data || fastResponse || {};
+        console.log(`[SquareManagement] SYNC STEP 2a: fast fetch done — ${(codData.transactions || codData.transactionRecords || []).length} txs, ${(codData.catalog || codData.catalogRecords || []).length} catalog, ${(codData.deletedCatalogIds || []).length} deleted`, 'server timings:', codData?.timings);
         // Let the parallel STEP 1 UI load settle (it never blocks the server call;
         // by now it has almost always finished long ago).
         await step1Promise;
       } catch (err) {
         syncError = err;
-        console.error('[SquareManagement] SYNC STEP 2: Square API fetch FAILED:', err?.message, err?.status || '');
+        console.error('[SquareManagement] SYNC STEP 2a: fast Square fetch FAILED:', err?.message, err?.status || '');
       }
 
       if (!syncError && codData) {
-        const transactionRecords = codData.transactionRecords || [];
-        const catalogRecords = codData.catalogRecords || [];
-        const strippedDeliveries = Array.isArray(codData.deliveries) ?
-          codData.deliveries.map(({ delivery_route_breadcrumbs, encoded_polyline, proof_photo_urls, signature_image_url, ...rest }) => rest) :
-          [];
-        const deletedCount = (codData.deletedCatalogIds || []).length;
-
-        // Sync online → offline (IDB writes only, no UI state)
-        // Speed spec (Sep 30 2026): the saves now diff against the existing IDB
-        // rows and only write CHANGED records, so an ordinary sync (nothing
-        // collected, nothing new) does near-zero encryption work instead of
-        // re-encrypting and rewriting the whole catalog + 6-month tx mirror.
-        let savedCatalogSet = null; // what IDB now holds, for the preloaded reconcile
-        const catSave = await squareCODOfflineManager.saveCatalogItemsOffline(catalogRecords);
-        if (catSave?.success && (catalogRecords || []).length > 0) savedCatalogSet = catalogRecords;
-        // Guard the IDB tx history: a replace-save only happens when the response
-        // is a COMPLETE DB mirror (new backend: txRetentionFloor present AND rows).
-        // Partial/empty responses (old backend mid-deploy, failed order fetch)
-        // would otherwise wipe 6 months of history on every device.
-        let savedTxSet = null; // what IDB now holds, for the preloaded reconcile
-        if (finalDataHasCompleteTxMirror(codData, transactionRecords)) {
-          const txSave = await squareCODOfflineManager.savePaymentTransactionsOffline(transactionRecords);
-          if (!txSave?.success) {
-            console.error('[SquareManagement] Sync: IDB tx save FAILED — history untouched:', txSave?.error);
-          } else if ((transactionRecords || []).length > 0) {
-            savedTxSet = transactionRecords;
-          }
-        } else {
-          const keyOf = (t) => `${t?.square_transaction_id || ''}::${t?.raw_square_data?.line_item_uid || t?.id || ''}`;
-          const existingTxs = (await offlineDB.getAll(offlineDB.STORES.SQUARE_TRANSACTIONS)) || [];
-          const mergedTxs = new Map((existingTxs || []).map((t) => [keyOf(t), t]));
-          (transactionRecords || []).forEach((t) => { if (t) mergedTxs.set(keyOf(t), { ...mergedTxs.get(keyOf(t)), ...t }); });
-          const mergedTxSave = await squareCODOfflineManager.savePaymentTransactionsOffline(Array.from(mergedTxs.values()));
-          if (mergedTxSave?.success) savedTxSet = Array.from(mergedTxs.values());
-          console.warn('[SquareManagement] Partial/empty tx response — merged into IDB instead of replace-save', { rows: transactionRecords?.length, floor: codData?.txRetentionFloor });
-        }
-
-        // Merge deliveries non-destructively — preserve local-only fields (delivery_notes,
-        // encoded_polyline, etc.) that squareGetCodData2 doesn't return in its stripped payload.
-        // STRICT read (Sep 30 2026): a silent-[] timeout used to make this merge
-        // run on a phantom EMPTY store and the replace wiped local-only fields.
-        // On failure we skip the merge-write entirely — IDB keeps its records.
-        let existing;
-        try {
-          existing = (await offlineDB.getAllStrict(offlineDB.STORES.DELIVERIES)) || [];
-        } catch (readErr) {
-          console.error('[SquareManagement] Sync STEP 3: DELIVERIES read FAILED — skipping non-destructive merge (IDB untouched):', readErr?.message);
-          existing = null;
-        }
-        const existingMap = new Map((existing || []).map((r) => [r.id, r]));
-        // Speed spec (Sep 30 2026): the old flow replaceAllRecords'd the ENTIRE
-        // deliveries store every sync — re-encrypting and rewriting every row
-        // (AES-GCM on a PHI store, thousands of records) even when nothing
-        // changed. This is the single slowest IDB step of the sync. Now we
-        // bulkSave only the CHANGED records: server rows whose updated_date or
-        // content differs from what's stored, plus brand-new ones. Pruning is
-        // unnecessary here by construction — the merged set is existing + server
-        // rows, so nothing can be missing that replaceAllRecords would have
-        // deleted (server-side deletions were never pruned by this path anyway).
-        let changedDeliveries = [];
-        if (existing !== null) {
-          changedDeliveries = (strippedDeliveries || []).filter((r) => {
-            if (!r?.id) return false;
-            const prev = existingMap.get(r.id);
-            if (!prev) return true; // brand-new row
-            if (r.updated_date !== prev.updated_date) return true; // cheap fast-path
-            // updated_date identical but content could still differ — deep compare
-            const merged = { ...prev, ...r, delivery_notes: prev.delivery_notes || r.delivery_notes || '' };
-            return JSON.stringify(merged) !== JSON.stringify(prev);
-          }).map((r) => {
-            const prev = existingMap.get(r.id);
-            // Shallow-merge server fields on top of existing record, but keep
-            // any local-only fields the server strip omitted.
-            return prev ? { ...prev, ...r, delivery_notes: prev.delivery_notes || r.delivery_notes || '' } : r;
-          });
-          if (changedDeliveries.length > 0) {
-            await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, changedDeliveries);
-          }
-        }
-        (strippedDeliveries || []).forEach((r) => {
-          if (!r?.id) return;
-          const prev = existingMap.get(r.id);
-          if (prev) {
-            existingMap.set(r.id, { ...prev, ...r, delivery_notes: prev.delivery_notes || r.delivery_notes || '' });
-          } else {
-            existingMap.set(r.id, r);
-          }
-        });
-        console.log(`[SquareManagement] SYNC STEP 3: IDB saved — ${transactionRecords.length} txs, ${catalogRecords.length} catalog, ${deletedCount} deleted, deliveries changed ${existing === null ? 'SKIPPED (read failed)' : changedDeliveries.length + '/' + (strippedDeliveries || []).length}`);
-
-        // ── STEP 3: run the reconcile system (rebuilds every list and updates
-        // the UI state). Preloaded with the data this sync JUST wrote to IDB —
-        // skips the triple getAllStrict re-read + decrypt (speed spec, Sep 30
-        // 2026). savedCatalogSet/savedTxSet are null when the save was a no-op
-        // (empty incoming set) — then IDB holds the OLD rows and we must read.
-        const preloaded = (existing !== null && savedCatalogSet !== null && savedTxSet !== null) ? {
-          deliveries: Array.from(existingMap.values()),
-          catalogItems: savedCatalogSet,
-          transactions: savedTxSet,
-        } : null;
-        await runReconcile(preloaded);
-        console.log(`[SquareManagement] SYNC STEP 3: reconcile complete — lists + UI rebuilt ${preloaded ? 'from pre-sync data (IDB re-read skipped)' : 'from offline DB'}`);
-
-        // ── STEP 4: update the UI from the rebuilt state ────────────────
-        window.dispatchEvent(new CustomEvent('refreshDeliveryStats'));
-        window.dispatchEvent(new CustomEvent('offlineSyncComplete'));
-        console.log('[SquareManagement] SYNC STEP 4: UI updated');
-
-        // ── STEP 5 (FINAL): run the Update Catalog path for everything the
-        // sync marked as a NEW CATALOG ITEM (owner spec, Sep 28 2026). A short
-        // render yield comes FIRST: runReconcile's setStates haven't re-rendered
-        // yet, so reading the refs synchronously saw the PRE-sync list — that's
-        // why Update Catalog only ever ran after the SECOND sync (owner report,
-        // Sep 28). 50ms is plenty (refs are assigned during the render commit,
-        // not in effects); the old fixed 1000ms just burned sync time (speed
-        // spec, Sep 30 2026). Worst case a missed rebind = item created on the
-        // next sync/manual button, same graceful fallback as before.
-        await new Promise((r) => setTimeout(r, 50));
-        try {
-          const catalogDeliveryIds = new Set(
-            (filteredCatalogRowsRef.current || []).map((r) => r.rawDelivery?.id || r.id).filter(Boolean)
-          );
-          const hasNewItems = (reconciliationRowsRef.current || []).some((row) => {
-            if (row.catalogId && row.catalogId !== '--') return false;
-            const deliveryId = row.rawDelivery?.id || row.id;
-            if (deliveryId && catalogDeliveryIds.has(deliveryId)) return false;
-            const delivery = row.rawDelivery;
-            return !!(delivery && Number(delivery.cod_total_amount_required) > 0);
-          });
-          console.log(`[SquareManagement] SYNC STEP 5: New Catalog Items present = ${hasNewItems}`);
-          if (hasNewItems) {
-            // Only the isSyncing STATE is released (updateCatalog guards on
-            // it) — the in-flight refs/global stay held until the sync's
-            // finally, so no second sync trigger can start mid-STEP-5 and
-            // double-run the Square API burst into a rate limit (owner
-            // report, Sep 28). The 1s flush re-binds updateCatalogRef to the
-            // re-rendered callback whose isSyncing closure is now false.
-            setIsSyncing(false);
-            // Short render yield re-binds updateCatalogRef to the re-rendered
-            // callback whose isSyncing closure is now false (the old 1s wait
-            // just burned sync time — speed spec, Sep 30 2026).
-            await new Promise((r) => setTimeout(r, 50));
-            console.log('[SquareManagement] SYNC STEP 5: running Update Catalog path');
-            await updateCatalogRef.current?.('auto');
-          } else {
-            console.log('[SquareManagement] SYNC STEP 5: no New Catalog Items — skipping Update Catalog');
-          }
-        } catch (e) {
-          console.warn('[SquareManagement] SYNC STEP 5: Update Catalog trigger failed:', e?.message);
-        }
-
-        // ── Toast with combined results ──
-        const parts = [`${transactionRecords.length} transactions`];
-        if (deletedCount > 0) parts.push(`removed ${deletedCount} collected item(s)`);
-        const serverMs = Number(codData?.timings?.[codData.timings.length - 1]?.ms || 0);
-        const totalSec = Math.round((Date.now() - syncStartMs) / 1000);
-        parts.push(`${totalSec}s total (server ${Math.round((serverMs || totalSec * 1000) / 1000)}s + device ${Math.max(0, totalSec - Math.round((serverMs || 0) / 1000))}s)`);
-        console.log('[SquareManagement] SYNC STAGE TIMINGS (server):', codData?.timings);
-        toast.success(`Sync complete — ${parts.join(', ')}`);
-        console.log(`[SquareManagement] SYNC COMPLETE at ${new Date().toLocaleTimeString()} — ${transactionRecords.length} txs, ${catalogRecords.length} catalog, ${deletedCount} deleted`);
+        await applyCodSyncResult(codData, { silent: false, syncStartMs });
+        // Phase 2 — the remaining 83 days, silently, once the page is current.
+        startCodHistoryBackfill({ orderFetchSince, syncStartMs });
       } else if (syncError) {
         console.error('[SquareManagement] SYNC FAILED — falling back to entity API', { error: syncError?.message });
         setError(syncError.message);
