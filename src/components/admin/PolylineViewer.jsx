@@ -1761,7 +1761,7 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
                         <div className="flex items-center gap-1 mt-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-700" onClick={e => e.stopPropagation()}>
                           {/* OWNER SPEC (Nov 28 2026): the selected-card row is state driven.
                               • Card selected, not editing  → Edit + Import only (no Save yet)
-                              • Edit mode (cleaning)        → Save, Bulk delete (brush), point count
+                              • Edit mode (cleaning)        → Undo, Save, Bulk delete (brush), point count
                               Save is meaningless before Edit is pressed, so it no longer
                               appears on a plain selection. */}
                           {!(isCleaningMode && focusedItem?.id === item.id) && !needsImportSave && (
@@ -1781,16 +1781,6 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
                               className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-400 transition-colors"
                             >
                               <Undo2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          {/* Bulk delete (brush) — EDIT MODE ONLY */}
-                          {isCleaningMode && focusedItem?.id === item.id && (
-                            <button
-                              title={isBrushPickMode ? 'Cancel brush — back to point edit' : 'Bulk delete: click map to remove points within 5 m'}
-                              onClick={e => { e.stopPropagation(); handleToggleBrushMode(); }}
-                              className={`p-1 rounded transition-colors ${isBrushPickMode ? 'bg-amber-200 text-amber-900 ring-1 ring-amber-500' : 'hover:bg-amber-100 dark:hover:bg-amber-900/40 text-amber-700'}`}
-                            >
-                              <Brush className="w-3.5 h-3.5" />
                             </button>
                           )}
                           {/* OWNER REQUEST (Dec 9 2026): Save sits in the same slot as the
@@ -1833,6 +1823,18 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
                               className="p-1 rounded hover:bg-green-100 dark:hover:bg-green-900/40 text-green-700 dark:text-green-400 disabled:opacity-50 transition-colors"
                             >
                               {isSavingCrumb ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                            </button>
+                          )}
+                          {/* Bulk delete (brush) — EDIT MODE ONLY, now to the RIGHT of
+                              Save (owner request Dec 11 2026: "in edit mode I want the
+                              bulk delete and save buttons swapped order"). */}
+                          {isCleaningMode && focusedItem?.id === item.id && (
+                            <button
+                              title={isBrushPickMode ? 'Cancel brush — back to point edit' : 'Bulk delete: click map to remove points within 5 m'}
+                              onClick={e => { e.stopPropagation(); handleToggleBrushMode(); }}
+                              className={`p-1 rounded transition-colors ${isBrushPickMode ? 'bg-amber-200 text-amber-900 ring-1 ring-amber-500' : 'hover:bg-amber-100 dark:hover:bg-amber-900/40 text-amber-700'}`}
+                            >
+                              <Brush className="w-3.5 h-3.5" />
                             </button>
                           )}
                           {/* Point count — EDIT MODE ONLY. Owner request (Dec 9 2026):
@@ -2058,7 +2060,7 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
         {isFocused && crumb && (
           <div className="flex items-center gap-1 mt-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-700" onClick={e => e.stopPropagation()}>
             {/* Same state-driven row as the selected card.
-                Selected → Edit + Import. Edit mode → Undo, Bulk delete (brush), Save,
+                Selected → Edit + Import. Edit mode → Undo, Save, Bulk delete (brush),
                 then the point count trailing Save (Dec 9 2026). */}
             {!isEditingCrumb && !(crumb.imported_from_delivery && crumb.saved_to_route === false) && (
               <button title="Edit crumb points manually" onClick={e => { e.stopPropagation(); handleToggleCleaningMode(crumb); setFocusedGroup(group); }} className="p-1 rounded hover:bg-orange-100 dark:hover:bg-orange-900/40 text-orange-600 dark:text-orange-400 transition-colors">
@@ -2069,15 +2071,6 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
             {isEditingCrumb && undoStack.length > 0 && (
               <button title={`Undo (${undoStack.length} steps)`} onClick={e => { e.stopPropagation(); handleUndo(); }} className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-400 transition-colors">
                 <Undo2 className="w-3.5 h-3.5" />
-              </button>
-            )}
-            {isEditingCrumb && (
-              <button
-                title={isBrushPickMode ? 'Cancel brush' : 'Bulk delete: click map to remove nearby points'}
-                onClick={e => { e.stopPropagation(); handleToggleBrushMode(); }}
-                className={`p-1 rounded transition-colors ${isBrushPickMode ? 'bg-amber-200 text-amber-900 ring-1 ring-amber-500' : 'hover:bg-amber-100 dark:hover:bg-amber-900/40 text-amber-700'}`}
-              >
-                <Brush className="w-3.5 h-3.5" />
               </button>
             )}
             {/* OWNER REQUEST (Dec 9 2026): Save moved into the Import / Confirm Import
@@ -2101,8 +2094,20 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
                 {isSavingCrumb ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
               </button>
             )}
-            {/* Point count — edit mode only, always to the RIGHT of Save
-                (owner request Dec 9 2026). */}
+            {/* Bulk delete (brush) — now to the RIGHT of Save, matching the
+                breadcrumb card (owner request Dec 11 2026). */}
+            {isEditingCrumb && (
+              <button
+                title={isBrushPickMode ? 'Cancel brush' : 'Bulk delete: click map to remove nearby points'}
+                onClick={e => { e.stopPropagation(); handleToggleBrushMode(); }}
+                className={`p-1 rounded transition-colors ${isBrushPickMode ? 'bg-amber-200 text-amber-900 ring-1 ring-amber-500' : 'hover:bg-amber-100 dark:hover:bg-amber-900/40 text-amber-700'}`}
+              >
+                <Brush className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {/* Point count — edit mode only, always last in the row
+                (owner request Dec 9 2026; trails the brush since the Dec 11
+                swap put Save ahead of bulk delete). */}
             {isEditingCrumb && (
               <span className="text-xs text-orange-700 dark:text-orange-300 font-medium ml-1">{cleanedPoints.length} pts</span>
             )}
