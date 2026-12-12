@@ -1281,6 +1281,7 @@ mark('after_db_cleanup');
   // failed its SquareTransaction.list call and returned a hollow "tx: 0"
   // response. Row snapshots are already in memory (existingTransactions,
   // existingCatalogDb), so resolve ids locally and issue deletes only.
+  mark('stamps_done');
   const txIdsToPurge = new Set((existingTransactions || [])
     .filter((t) => t?.delivery_id && collectedOldIds.has(t.delivery_id) && t?.id)
     .map((t) => t.id));
@@ -1303,10 +1304,16 @@ mark('after_db_cleanup');
         const res = await entity.deleteMany({ id: chunk });
         deleted += Number(res?.deleted || 0) || chunk.length;
       } catch (e) {
-        console.warn('[squareGetCodData2] bulk purge chunk failed, falling back per id:', e?.message || e);
-        for (const id of chunk) {
-          await entity.delete(id).catch(() => null);
-          deleted++;
+        console.warn('[squareGetCodData2] bulk purge chunk failed, falling back to pooled per-id deletes:', e?.message || e);
+        // Pooled, not serial: an unsupported deleteMany must not put the sync
+        // back to hundreds of sequential round-trips. 8 at a time stays well
+        // inside the entity rate budget the old per-delivery filter() calls
+        // used to exhaust.
+        const POOL = 8;
+        for (let j = 0; j < chunk.length; j += POOL) {
+          const slice = chunk.slice(j, j + POOL);
+          const results = await Promise.all(slice.map((id) => entity.delete(id).then(() => true).catch(() => false)));
+          deleted += results.filter(Boolean).length;
         }
       }
     }
