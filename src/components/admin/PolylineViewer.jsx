@@ -277,6 +277,73 @@ const CulledCleanDotMarkers = React.memo(({ points, onMove, onRemove, onBrushRem
   });
 });
 
+// ── Deviation points vs a rewritten polyline (owner rule, Dec 11 2026) ───────
+// "when saving the breadcrumbs over the stops encoded polyline data, the
+//  deviation points should be cleared if they do not fall on the new encoded
+//  polyline data"
+// Saving a crumb over a stop's encoded polyline redefines that leg, so a
+// deviation point the new line no longer passes through is stale: it would keep
+// pulling the current-leg splice through a detour that is no longer drawn.
+// 75 m, chosen from the stored data: across 169 deviation points measured
+// against their own stop's line, 161 sit within 75 m (106 of them within 5 m)
+// and the next cluster starts past 250 m, so 75 m sits in the empty band and
+// separates "on the line" from "the line no longer passes here" with margin.
+const DEVIATION_ON_LINE_TOLERANCE_M = 75;
+
+// Perpendicular distance from a point to one segment, in metres. Local
+// equirectangular projection: exact to centimetres at city scale, and it never
+// touches the coordinates at 1e7 precision that broke the bitwise encoders.
+const pointToSegmentMeters = (pLat, pLng, aLat, aLng, bLat, bLng) => {
+  const mPerDegLat = 111320;
+  const mPerDegLng = 111320 * Math.cos((pLat * Math.PI) / 180);
+  const px = pLng * mPerDegLng, py = pLat * mPerDegLat;
+  const ax = aLng * mPerDegLng, ay = aLat * mPerDegLat;
+  const bx = bLng * mPerDegLng, by = bLat * mPerDegLat;
+  const dx = bx - ax, dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  let t = len2 > 0 ? ((px - ax) * dx + (py - ay) * dy) / len2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+};
+
+const pointOnPolyline = (points, lat, lng, toleranceM = DEVIATION_ON_LINE_TOLERANCE_M) => {
+  if (!Array.isArray(points) || points.length === 0) return false;
+  if (points.length === 1) return pointToSegmentMeters(lat, lng, points[0][0], points[0][1], points[0][0], points[0][1]) <= toleranceM;
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i], b = points[i + 1];
+    if (!a || !b) continue;
+    if (pointToSegmentMeters(lat, lng, a[0], a[1], b[0], b[1]) <= toleranceM) return true;
+  }
+  return false;
+};
+
+// Keeps only the stored deviation points that still fall on `points`. Invalid
+// coordinates are dropped for the same reason getDeviationPoints drops them:
+// they can never be drawn, so they are noise in the record.
+const trimDeviationPointsToPolyline = (points, deviationWaypoints) => {
+  const raw = Array.isArray(deviationWaypoints) ? deviationWaypoints : [];
+  if (raw.length === 0 || !Array.isArray(points) || points.length < 2) return raw;
+  // Safety net: a decoded line that spans more than two degrees is not this
+  // stop's leg (a corrupt encoded_polyline decodes to longitude ~0), and trimming
+  // against it would wipe every deviation point. Leave the record alone instead.
+  let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity;
+  for (const pt of points) {
+    if (!Array.isArray(pt)) return raw;
+    if (pt[0] < minLat) minLat = pt[0];
+    if (pt[0] > maxLat) maxLat = pt[0];
+    if (pt[1] < minLng) minLng = pt[1];
+    if (pt[1] > maxLng) maxLng = pt[1];
+  }
+  if (!Number.isFinite(minLat) || !Number.isFinite(minLng)) return raw;
+  if (maxLat - minLat > 2 || maxLng - minLng > 2) return raw;
+  return raw.filter((pt) => {
+    const lat = Number(pt?.lat ?? pt?.latitude);
+    const lng = Number(pt?.lng ?? pt?.lon ?? pt?.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+    return pointOnPolyline(points, lat, lng);
+  });
+};
+
 // ── Point-to-segment geometry helper ────────────────────────────────────────
 // Returns the index AFTER which the new point should be inserted (0-based)
 const findClosestSegmentIndex = (points, lat, lng) => {
@@ -317,8 +384,17 @@ const makeDotIcon = (idx) => L.divIcon({
 });
 
 // ── Memoized dot marker to avoid re-mounting on pan/zoom ────────────────────
+// A tap that slides a couple of pixels still counts as a drag to Leaflet: the
+// drag runs, Leaflet preventDefaults the touchmove, and the browser never
+// delivers the click — so deleting a point took two taps. Anything under
+// TAP_SLOP_PX is a tap (delete); anything beyond it is a move.
+const TAP_SLOP_PX = 8;
+
 const CleanDotMarker = React.memo(({ pt, idx, onMove, onRemove, onBrushRemove, isBrushMode }) => {
   const icon = React.useMemo(() => makeDotIcon(idx), [idx]);
+  // Set when a micro-drag already deleted the point, so the click that follows
+  // (browsers that DO deliver it) cannot delete a second point behind it.
+  const handledAtRef = React.useRef(0);
   return (
     <Marker
       position={pt}
@@ -326,15 +402,26 @@ const CleanDotMarker = React.memo(({ pt, idx, onMove, onRemove, onBrushRemove, i
       zIndexOffset={2000}
       draggable={!isBrushMode}
       eventHandlers={{
-        dragstart: (e) => { e.target._dragging = true; },
         dragend: (e) => {
+          let px = Number(e?.distance);
+          if (!Number.isFinite(px)) {
+            // Leaflet always sends DragEndEvent.distance; if it ever does not,
+            // treat a sub-3 m move as the same micro-jitter.
+            const { lat, lng } = e.target.getLatLng();
+            px = haversineKm(pt[0], pt[1], lat, lng) * 1000 < 3 ? 0 : TAP_SLOP_PX;
+          }
+          // Every drag release is followed by a click, so mark it handled either
+          // way: a tap was already deleted here, and a real move must never
+          // delete the point it just moved.
+          handledAtRef.current = Date.now();
+          if (!isBrushMode && px < TAP_SLOP_PX) { onRemove(); return; }
           const { lat, lng } = e.target.getLatLng();
-          e.target._dragging = false;
           onMove(lat, lng);
         },
-        click: (e) => {
+        click: () => {
           if (isBrushMode) { onBrushRemove(pt[0], pt[1]); return; }
-          if (!e.target._dragging) onRemove();
+          if (Date.now() - handledAtRef.current < 500) return;
+          onRemove();
         },
       }}
     />
@@ -1085,6 +1172,17 @@ export default function PolylineViewer({ users = [] }) {
           detail: { breadcrumbId: pending.item.id, deliveryId, stopOrder: pending.item.stop_order, driverId: pending.item.driver_id, deliveryDate: pending.item.delivery_date, travelDistKm }
         }));
         if (deliveryId) {
+          // OWNER RULE (Dec 11 2026): the auto-saved crumb is this stop's leg now,
+          // so deviation points the new line no longer passes through are cleared
+          // here too, exactly as the Save button does.
+          const devDelivery = deliveryById.get(deliveryId) || null;
+          const devRaw = Array.isArray(devDelivery?.deviation_waypoints) ? devDelivery.deviation_waypoints : [];
+          const survivors = trimDeviationPointsToPolyline(points, devRaw);
+          const devChanged = survivors.length !== devRaw.length;
+          if (devChanged) {
+            base44.entities.Delivery.update(deliveryId, { deviation_waypoints: survivors }).catch(() => {});
+            toast.success(`Cleared ${devRaw.length - survivors.length} deviation point(s) that no longer sit on the saved line.`);
+          }
           import('../utils/offlineDatabase').then(({ offlineDB }) => {
             offlineDB.getById(offlineDB.STORES.DELIVERIES, deliveryId)
               .then(existing => {
@@ -1093,17 +1191,17 @@ export default function PolylineViewer({ users = [] }) {
                 // The server re-encodes at 1e5 and returns it as deliveryEncodedPolyline.
                 // Fallback: re-encode locally if server didn't return it.
                 const deliveryPoly = res?.data?.deliveryEncodedPolyline || (pendingIsBreadcrumb ? encodePolyline(points) : newPoly);
-                const updatedDelivery = { ...existing, travel_dist: travelDistKm ?? existing.travel_dist, encoded_polyline: deliveryPoly };
+                const updatedDelivery = { ...existing, travel_dist: travelDistKm ?? existing.travel_dist, encoded_polyline: deliveryPoly, ...(devChanged ? { deviation_waypoints: survivors } : {}) };
                 return offlineDB.save(offlineDB.STORES.DELIVERIES, updatedDelivery).then(() => updatedDelivery);
               })
               .then(updatedDelivery => {
                 if (updatedDelivery) {
                   broadcastMutation('Delivery', 'update', deliveryId, updatedDelivery);
                   // Combined Overlay: refresh the planned polyline in local state
-                  setDeliveries(prev => prev.map(d => d.id === deliveryId ? { ...d, encoded_polyline: updatedDelivery.encoded_polyline, travel_dist: updatedDelivery.travel_dist } : d));
+                  setDeliveries(prev => prev.map(d => d.id === deliveryId ? { ...d, encoded_polyline: updatedDelivery.encoded_polyline, travel_dist: updatedDelivery.travel_dist, ...(devChanged ? { deviation_waypoints: survivors } : {}) } : d));
                   setFocusedGroup(prev => {
                     if (!prev || !prev.delivery) return prev;
-                    return { ...prev, delivery: { ...prev.delivery, encoded_polyline: updatedDelivery.encoded_polyline, travel_dist: updatedDelivery.travel_dist } };
+                    return { ...prev, delivery: { ...prev.delivery, encoded_polyline: updatedDelivery.encoded_polyline, travel_dist: updatedDelivery.travel_dist, ...(devChanged ? { deviation_waypoints: survivors } : {}) } };
                   });
                 }
                 window.dispatchEvent(new CustomEvent('refreshDeliveryStats'));
@@ -1336,25 +1434,36 @@ export default function PolylineViewer({ users = [] }) {
             // Use server's re-encoded 1e5 polyline for the Delivery entity.
             // polyToSave is at breadcrumb precision (1e5) — Delivery entity expects 1e5.
             const deliveryPoly = res?.data?.deliveryEncodedPolyline || (saveIsBreadcrumb ? encodePolyline(points) : polyToSave);
+            // OWNER RULE (Dec 11 2026): the saved crumb IS this stop's leg now, so
+            // any deviation point the new line no longer passes through is cleared
+            // in the same write. A point left behind would keep splicing the
+            // current leg back through a detour that is no longer drawn.
+            const devDelivery = deliveryById.get(deliveryId) || null;
+            const survivors = trimDeviationPointsToPolyline(points, devDelivery?.deviation_waypoints);
+            const devChanged = survivors.length !== (Array.isArray(devDelivery?.deviation_waypoints) ? devDelivery.deviation_waypoints.length : 0);
             await base44.entities.Delivery.update(deliveryId, {
               encoded_polyline: deliveryPoly,
               travel_dist: travelDistKm ?? undefined,
               polyline_saved_at: nowIso,
+              ...(devChanged ? { deviation_waypoints: survivors } : {}),
             }).catch(() => {});
             let existing = await offlineDB.getById(offlineDB.STORES.DELIVERIES, deliveryId).catch(() => null);
             if (!existing) existing = await base44.entities.Delivery.get(deliveryId).catch(() => null);
             const updatedDelivery = existing
-              ? { ...existing, travel_dist: travelDistKm ?? existing.travel_dist, encoded_polyline: deliveryPoly, polyline_saved_at: nowIso }
-              : { id: deliveryId, encoded_polyline: deliveryPoly, travel_dist: travelDistKm, polyline_saved_at: nowIso };
+              ? { ...existing, travel_dist: travelDistKm ?? existing.travel_dist, encoded_polyline: deliveryPoly, polyline_saved_at: nowIso, ...(devChanged ? { deviation_waypoints: survivors } : {}) }
+              : { id: deliveryId, encoded_polyline: deliveryPoly, travel_dist: travelDistKm, polyline_saved_at: nowIso, ...(devChanged ? { deviation_waypoints: survivors } : {}) };
             await offlineDB.save(offlineDB.STORES.DELIVERIES, updatedDelivery).catch(() => {});
+            if (devChanged) {
+              toast.success(`Cleared ${(devDelivery?.deviation_waypoints?.length || 0) - survivors.length} deviation point(s) that no longer sit on the saved line.`);
+            }
             // Combined Overlay: refresh the deliveries state + focused group's delivery
             // so the planned polyline re-renders on the map with the saved breadcrumb path.
             setDeliveries(prev => prev.map(d => d.id === deliveryId
-              ? { ...d, encoded_polyline: deliveryPoly, travel_dist: travelDistKm ?? d.travel_dist, polyline_saved_at: nowIso }
+              ? { ...d, encoded_polyline: deliveryPoly, travel_dist: travelDistKm ?? d.travel_dist, polyline_saved_at: nowIso, ...(devChanged ? { deviation_waypoints: survivors } : {}) }
               : d));
             setFocusedGroup(prev => {
               if (!prev || !prev.delivery) return prev;
-              return { ...prev, delivery: { ...prev.delivery, encoded_polyline: deliveryPoly, travel_dist: travelDistKm ?? prev.delivery.travel_dist, polyline_saved_at: nowIso } };
+              return { ...prev, delivery: { ...prev.delivery, encoded_polyline: deliveryPoly, travel_dist: travelDistKm ?? prev.delivery.travel_dist, polyline_saved_at: nowIso, ...(devChanged ? { deviation_waypoints: survivors } : {}) } };
             });
             broadcastMutation('Delivery', 'update', deliveryId, updatedDelivery);
             window.dispatchEvent(new CustomEvent('pullToSyncDataReady', {
