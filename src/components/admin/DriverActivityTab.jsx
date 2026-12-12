@@ -18,7 +18,7 @@ import { resolveStopNamesByIds, humanizeStopReferences, RECORD_ID_RE } from '@/c
 
 const STATUS_COLORS = {
   on_duty: { bg: 'bg-emerald-500', light: 'bg-emerald-100', text: 'text-emerald-700', border: 'border-emerald-300', label: 'On Duty' },
-  on_break: { bg: 'bg-amber-400', light: 'bg-amber-100', text: 'text-amber-700', border: 'border-amber-300', label: 'Break' },
+  on_break: { bg: 'bg-blue-400', light: 'bg-blue-100', text: 'text-blue-700', border: 'border-blue-300', label: 'Break' },
   off_duty: { bg: 'bg-slate-400', light: 'bg-slate-100 dark:bg-slate-800', text: 'text-slate-600 dark:text-slate-400', border: 'border-slate-300 dark:border-slate-600', label: 'Off Duty' }
 };
 

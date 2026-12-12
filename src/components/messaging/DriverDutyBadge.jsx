@@ -16,13 +16,13 @@ export const normalizeDriverDuty = (status) => (
 
 const STYLES = {
   on_duty: 'bg-green-100 text-green-700 border-green-200 dark:bg-green-950 dark:text-green-300 dark:border-green-800',
-  on_break: 'bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-950 dark:text-amber-300 dark:border-amber-800',
+  on_break: 'bg-blue-100 text-blue-700 border-blue-200 dark:bg-blue-950 dark:text-blue-300 dark:border-blue-800',
   off_duty: 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700',
 };
 
 const DOTS = {
   on_duty: 'bg-green-500',
-  on_break: 'bg-amber-500',
+  on_break: 'bg-blue-500',
   off_duty: 'bg-slate-400',
 };
 

@@ -2663,7 +2663,7 @@ export default function DeliveriesPage() {
     const driverStatus = freshAppUser?.driver_status ?? fallbackStatus ?? 'off_duty';
 
     if (driverStatus === 'on_duty') return 'bg-emerald-500 text-white border-emerald-500';
-    if (driverStatus === 'on_break') return 'bg-orange-400 text-white border-orange-400';
+    if (driverStatus === 'on_break') return 'bg-blue-500 text-white border-blue-500';
     if (driverStatus === 'online') return 'bg-emerald-500 text-white border-emerald-500';
     if (driverStatus === 'off_duty') return 'bg-red-500 text-white border-red-500';
     return 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-600';

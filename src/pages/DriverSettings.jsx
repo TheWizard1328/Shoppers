@@ -184,8 +184,9 @@ export default function DriverSettings() {
 
     switch (driverStatus) {
       case 'on_duty':return { label: 'On Duty', color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' };
-      case 'on_break':return { label: 'On Break', color: 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300' };
-      case 'online':return { label: 'Online', color: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300' };
+      case 'on_break':return { label: 'On Break', color: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300' };
+      // Online shares the on-duty green so BLUE means on break only (owner decision Dec 12 2026).
+      case 'online':return { label: 'Online', color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' };
       default:return { label: 'Off Duty', color: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300' };
     }
   };

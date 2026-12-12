@@ -478,7 +478,9 @@ export default function StatsPanel({
 
   const getStatusColor = (status) => {
     if (status === 'on_duty' || status === 'online') return '#16a34a';
-    if (status === 'on_break') return '#f97316';
+    // Blue matches the driver marker on the map (owner decision Dec 12 2026):
+    // orange is the stale-heartbeat colour there, so break would misread.
+    if (status === 'on_break') return '#2563EB';
     return '#dc2626';
   };
 

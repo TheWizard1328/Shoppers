@@ -1072,7 +1072,10 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
   const statusConfig = {
     off_duty:  { label: 'Off', activeColor: 'bg-red-600' },
     on_duty:   { label: 'On',  activeColor: 'bg-emerald-600' },
-    on_break:  { label: 'Br',  activeColor: 'bg-amber-500' },
+    // On break is BLUE everywhere (owner decision Dec 12 2026). Blue reads as
+    // paused rather than a warning, and on the map orange already means a stale
+    // heartbeat that overrides the status colour, so orange would misread.
+    on_break:  { label: 'Br',  activeColor: 'bg-blue-500' },
   };
 
   const currentConfig = statusConfig[status] || statusConfig.off_duty;

@@ -34,8 +34,10 @@ export default function DriverDetailSheet({ driver, currentUser, onClose }) {
   const getDriverDutyStatus = (drv) => {
     switch (drv?.driver_status ?? 'off_duty') {
       case 'on_duty':  return { label: 'On Duty',  color: 'bg-emerald-100 text-emerald-800' };
-      case 'on_break': return { label: 'On Break', color: 'bg-orange-100 text-orange-800' };
-      case 'online':   return { label: 'Online',   color: 'bg-blue-100 text-blue-800' };
+      case 'on_break': return { label: 'On Break', color: 'bg-blue-100 text-blue-800' };
+      // Online shares the on-duty green so BLUE means on break and nothing else
+      // (owner decision Dec 12 2026).
+      case 'online':   return { label: 'Online',   color: 'bg-emerald-100 text-emerald-800' };
       default:         return { label: 'Off Duty', color: 'bg-red-100 text-red-800' };
     }
   };
