@@ -62,7 +62,7 @@ export default function getAdminNavigationItems({
         // OWNER REQUEST (Dec 9 2026): the polyline Route Viewer moved out of
         // Admin Utilities > Data > Routes and became its own Admin section link,
         // directly below Admin Metrics.
-        title: 'Polyline Route Viewer',
+        title: 'Route Viewer',
         pageName: 'PolylineRouteViewer',
         url: createPageUrl('PolylineRouteViewer'),
         icon: Route
