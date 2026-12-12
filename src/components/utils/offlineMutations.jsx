@@ -32,6 +32,34 @@ const normalizeComparableValue = (value) => {
 
 const FORCE_DELIVERY_UPDATE_FIELDS = new Set(['arrival_time', 'actual_delivery_time', 'transport_mode', 'delivery_time_start', 'delivery_time_end', 'after_hours_pickup']);
 
+// ── COMPLETION TIME GUARD (owner report, Dec 12 2026) ────────────────────────
+// "clicked the start button and it seems to not be using the most recent
+//  finished stop but instead it is using the stop before the last finished stop"
+// Root cause was NOT the origin pick: pickPolylineOrigin takes the finished stop
+// with the highest stop_order, and StopOrderManager renumbers by
+// actual_delivery_time. A SECOND completion of an already-finished stop rewrote
+// its completion time LATER than the stop the driver had just finished (Sharuk
+// 2026-12-12: Jacqueline Williams completed 11:50, re-completed 12:13 at an
+// address 9 km away, so she was renumbered above Somia Siffledeen at 12:12 and
+// the current leg was anchored 9 km back at her door).
+// actual_delivery_time and arrival_time are FORCE fields, so they bypassed every
+// guard. A finished stop's completion time is now write-once in the forward
+// direction: a later value on an already-terminal row is dropped (the first
+// completion wins). Moving it EARLIER still works, which is how an admin
+// corrects a bad time, and a restart blanks the time, so a genuine
+// re-completion after a restart is unaffected.
+const COMPLETION_TIME_FIELDS = new Set(['actual_delivery_time', 'arrival_time']);
+const TERMINAL_FOR_COMPLETION = new Set(['completed', 'failed', 'cancelled']);
+
+// Time-of-day in minutes, tolerant of both shapes these fields arrive in:
+// '2026-12-12T12:13:00' (app writes) and a bare '11:46' (legacy writes).
+const completionTimeMinutes = (v) => {
+  const m = String(v ?? '').match(/(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  const mins = Number(m[1]) * 60 + Number(m[2]);
+  return Number.isFinite(mins) ? mins : null;
+};
+
 export const hasStopOrderChanged = (previousDelivery = {}, nextDelivery = {}) => {
   const previousStopOrder = previousDelivery?.stop_order ?? null;
   const nextStopOrder = nextDelivery?.stop_order ?? previousStopOrder;
@@ -42,6 +70,25 @@ const getMeaningfulDeliveryUpdates = async (existingDelivery, updates = {}) => {
   // UPDATE payloads are partial: never mint identity here (see stripIdentityFromUpdate).
   const sanitizedUpdates = await sanitizeDeliveryPayload(stripIdentityFromUpdate(updates, existingDelivery), { stampIdentity: false });
   return Object.entries(sanitizedUpdates).reduce((acc, [key, value]) => {
+    // Completion time is write-once forward on a finished stop (see guard above).
+    if (COMPLETION_TIME_FIELDS.has(key)) {
+      const _existingStatus = String(existingDelivery?.status || '').toLowerCase();
+      const _existingValue = existingDelivery?.[key];
+      const _hasExisting = _existingValue !== undefined && _existingValue !== null && String(_existingValue).trim() !== '';
+      const _existingMin = completionTimeMinutes(_existingValue);
+      const _incomingMin = completionTimeMinutes(value);
+      if (TERMINAL_FOR_COMPLETION.has(_existingStatus) && _hasExisting
+          && _existingMin !== null && _incomingMin !== null && _incomingMin > _existingMin) {
+        console.warn('[COMPLETION-TIME-GUARD] kept the first completion time — a finished stop cannot be pushed later by a second completion', {
+          deliveryId: existingDelivery?.id,
+          field: key,
+          kept: _existingValue,
+          dropped: value,
+          status: _existingStatus,
+        });
+        return acc;
+      }
+    }
     // Force-update fields always pass through (explicit user intent)
     if (FORCE_DELIVERY_UPDATE_FIELDS.has(key)) {
       // OWNER RULE (Nov 25 2026) enforced at the gateway: a stop that was
