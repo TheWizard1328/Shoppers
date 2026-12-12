@@ -43,6 +43,34 @@ export const shouldUseMobileLayout = () => {
 };
 
 /**
+ * Which shell is running this app (owner request, Dec 12 2026):
+ * "I need to know have the ability to know if the user is using Chrome/PWA, or
+ * APK." The user agent cannot answer it — an installed Android PWA and a Chrome
+ * tab send the SAME UA string — so it is detected from the runtime instead:
+ *   'apk'     → Capacitor native shell (the Android APK)
+ *   'pwa'     → installed/standalone (Android display-mode or iOS navigator.standalone)
+ *   'browser' → an ordinary browser tab
+ * @returns {'apk'|'pwa'|'browser'}
+ */
+export const getAppShell = () => {
+  try {
+    if (isCapacitorNativeApp()) return 'apk';
+  } catch (_) { /* fall through */ }
+  try {
+    if (typeof window !== 'undefined') {
+      if (window.matchMedia?.('(display-mode: standalone)')?.matches) return 'pwa';
+      if (window.matchMedia?.('(display-mode: fullscreen)')?.matches) return 'pwa';
+      if (navigator.standalone === true) return 'pwa';
+    }
+  } catch (_) { /* fall through */ }
+  return 'browser';
+};
+
+/** Human label for the shell above, for panels and logs. */
+export const getAppShellLabel = (shell = getAppShell()) =>
+  shell === 'apk' ? 'APK' : shell === 'pwa' ? 'PWA' : 'Browser';
+
+/**
  * Detects device type and operating system from user agent and screen width
  * Wide-screen devices (> 525px = 1.75 × statscard width) are treated as desktop even if mobile user agent
  * @returns {Object} - { deviceType: 'Mobile'|'Desktop'|'Tablet', os: string }
@@ -63,7 +91,8 @@ export const getUserAgentInfo = () => {
 
     return {
       deviceType,
-      os: platform === 'android' ? 'Android' : platform === 'ios' ? 'iOS' : 'Unknown OS'
+      os: platform === 'android' ? 'Android' : platform === 'ios' ? 'iOS' : 'Unknown OS',
+      shell: 'apk'
     };
   }
 
@@ -113,7 +142,7 @@ export const getUserAgentInfo = () => {
   else if (/Mac OS X/i.test(ua)) os = 'macOS';
   else if (/Linux/i.test(ua)) os = 'Linux';
 
-  return { deviceType, os };
+  return { deviceType, os, shell: getAppShell() };
 };
 
 /**

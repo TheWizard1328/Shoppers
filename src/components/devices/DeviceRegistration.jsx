@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
 import { Smartphone, Tablet, Monitor, CheckCircle } from 'lucide-react';
-import { getUserAgentInfo } from '../utils/deviceUtils';
+import { getUserAgentInfo, getAppShell } from '../utils/deviceUtils';
 import { invalidateDeviceIdentifierCache } from '../utils/userSettingsManager';
 
 const DEVICE_ID_KEY = 'rxdeliver_device_identifier';
@@ -253,6 +253,8 @@ export default function DeviceRegistration({ currentUser, onDeviceRegistered }) 
       
       // Get device info
       const { deviceType, os, browser } = getUserAgentInfo();
+      // Which shell this device runs the app in (owner request Dec 12 2026).
+      const shell = getAppShell();
 
       // If this will be primary, unset any existing primary devices
       if (isPrimaryTracker) {
@@ -272,9 +274,11 @@ export default function DeviceRegistration({ currentUser, onDeviceRegistered }) 
         device_name: newDeviceName.trim(),
         is_primary_tracker: isPrimaryTracker,
         last_active_at: new Date().toISOString(),
+        shell,
         device_info: {
           os,
           browser,
+          shell,
           device_type: deviceType,
           // Domain this device registered on (owner request Oct 29 2026) — shown
           // in the Devices panel so each device's server is identifiable.

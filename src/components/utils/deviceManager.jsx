@@ -1,4 +1,5 @@
 import { base44 } from '@/api/base44Client';
+import { getAppShell } from '@/components/utils/deviceUtils';
 
 const DEVICE_ID_KEY = 'rxdeliver_device_identifier';
 
@@ -134,13 +135,24 @@ function maybeSyncDeviceRecord(userId, deviceId) {
         // may have set device_type/other info on the record and that must survive.
         let currentHost = null;
         try { currentHost = window.location.hostname || null; } catch (_) {}
+        // Shell stamp (owner request Dec 12 2026): APK, PWA or plain browser tab.
+        // Written on the ordinary 5-minute up-sync so every registered device
+        // records it within minutes of boot, without anyone opening the Devices
+        // panel or re-registering.
+        let currentShell = null;
+        try { currentShell = getAppShell(); } catch (_) {}
         const deviceInfo = rec.device_info && typeof rec.device_info === 'object' ? { ...rec.device_info } : {};
         if (currentHost && deviceInfo.host !== currentHost) deviceInfo.host = currentHost;
+        if (currentShell && deviceInfo.shell !== currentShell) deviceInfo.shell = currentShell;
         const updated = await base44.entities.UserDevice.update(rec.id, {
           last_active_at: new Date().toISOString(),
-          // host goes out FLAT and nested — older SDK builds drop undeclared
-          // nested device_info keys, so the flat field is the reliable one.
-          ...(currentHost ? { host: currentHost, device_info: deviceInfo } : {}),
+          // host and shell go out FLAT and nested — older SDK builds drop
+          // undeclared nested device_info keys, so the flat field is the reliable one.
+          ...(currentHost || currentShell ? {
+            ...(currentHost ? { host: currentHost } : {}),
+            ...(currentShell ? { shell: currentShell } : {}),
+            device_info: deviceInfo,
+          } : {}),
         });
         const fresh = (updated && typeof updated === 'object') ? { ...rec, ...updated, id: rec.id } : { ...rec };
         memoryRecord = fresh;

@@ -1,6 +1,6 @@
 import { base44 } from '@/api/base44Client';
 import { getDeviceIdentifier } from '@/components/utils/userSettingsManager';
-import { getUserAgentInfo } from '@/components/utils/deviceUtils';
+import { getUserAgentInfo, getAppShell } from '@/components/utils/deviceUtils';
 import { getCurrentDevice } from '@/components/utils/deviceManager';
 import { getRemoteLoggingSettings } from '@/components/utils/configCache';
 import { isCapacitorNativeApp } from '@/components/utils/locationProviders/capacitorRuntime';
@@ -566,7 +566,9 @@ const enqueue = async (level, args, extra = {}) => {
   let _displayName = me?.id ? await resolveAppUserDisplayName(me.id).catch(() => null) : null;
   if (!_displayName) _displayName = me?.full_name || null;
   if (_displayName && me?.id && _displayName !== me?.full_name) backfillBufferedUserNames(me.id, _displayName);
-  const { deviceType, os } = getUserAgentInfo();
+  const { deviceType, os, shell: agentShell } = getUserAgentInfo();
+  // Shell this row came from (owner request Dec 12 2026): 'apk' | 'pwa' | 'browser'.
+  const appShell = agentShell || getAppShell();
   const currentDevice = me?.id ? await getCurrentDevice(me.id).catch(() => null) : null;
   const current = readBuffer();
   current.push({
@@ -585,6 +587,9 @@ const enqueue = async (level, args, extra = {}) => {
       device_name: currentDevice?.device_name || null,
       device_os: currentDevice?.device_info?.os || os || null,
       device_type: currentDevice?.device_info?.device_type || deviceType || null,
+      // Runtime shell, not UA-derived: an installed Android PWA and a Chrome tab
+      // are byte-identical in the user agent.
+      device_shell: currentDevice?.device_info?.shell || appShell || null,
       // DOMAIN MIGRATION (owner request Oct 25 2026): record which URL this
       // bundle was served from so device→domain mapping is verifiable server-side.
       host: (typeof window !== 'undefined' && window.location?.hostname) ? window.location.hostname : null,

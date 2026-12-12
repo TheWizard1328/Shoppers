@@ -14,6 +14,7 @@ import {
 import { toast } from 'sonner';
 import { getLocationProvider } from '@/components/utils/locationProviders';
 import DeviceForm from '@/components/devices/DeviceForm';
+import { getAppShell, getAppShellLabel } from '@/components/utils/deviceUtils';
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
@@ -249,15 +250,26 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
           let host = null;
           try { host = window.location.hostname || null; } catch (_) {}
           const own = next.find((d) => d.device_identifier === storedId);
-          const stampKey = `${storedId}:${host}`;
+          // Shell stamp (owner request Dec 12 2026): the runtime shell this device
+          // is running in, so existing devices pick it up without re-registering.
+          let shell = null;
+          try { shell = getAppShell(); } catch (_) {}
+          const stampKey = `${storedId}:${host}:${shell}`;
           const ownHost = own?.host || own?.device_info?.host;
-          if (own?.id && host && ownHost !== host && hostStampAttemptedRef.current !== stampKey) {
+          const ownShell = own?.shell || own?.device_info?.shell;
+          const hostNeeds = own?.id && host && ownHost !== host;
+          const shellNeeds = own?.id && shell && ownShell !== shell;
+          if (own?.id && (hostNeeds || shellNeeds) && hostStampAttemptedRef.current !== stampKey) {
             hostStampAttemptedRef.current = stampKey;
             // Backend stamp: works even when the device's record was created by
             // another account (RLS would silently reject a direct update).
-            base44.functions.invoke('stampDeviceHost', { deviceIdentifier: storedId, host }).then(() => {
+            base44.functions.invoke('stampDeviceHost', {
+              deviceIdentifier: storedId,
+              ...(host ? { host } : {}),
+              ...(shell ? { shell } : {}),
+            }).then(() => {
               setDevices((prev) => prev.map((d) => d.id === own.id
-                ? { ...d, host, device_info: { ...(d.device_info || {}), host } }
+                ? { ...d, ...(host ? { host } : {}), ...(shell ? { shell } : {}), device_info: { ...(d.device_info || {}), ...(host ? { host } : {}), ...(shell ? { shell } : {}) } }
                 : d));
             }).catch(() => {});
           }
@@ -652,6 +664,15 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
         const lastActive = device.last_active_at ? new Date(device.last_active_at).toLocaleString() : 'Never';
         // "Current" only means something on your OWN device list.
         const isCurrent = isOwnDevices && device.id === currentDeviceId;
+        // Which shell this device runs (owner request Dec 12 2026): APK, PWA or a
+        // plain browser tab. A record written before this existed shows the live
+        // value for the device you are on, and nothing for other devices until
+        // their next boot stamps it. Declared AFTER isCurrent on purpose: reading
+        // it first is a TDZ crash that the build does not catch.
+        const recordedShell = device.shell || device.device_info?.shell || null;
+        const shellLabel = recordedShell
+          ? getAppShellLabel(recordedShell)
+          : (isCurrent ? getAppShellLabel() : null);
         const deviceHost = device.host || device.device_info?.host
           || (isCurrent ? (() => { try { return window.location.hostname; } catch (_) { return ''; } })() : '')
           || '';
@@ -673,7 +694,9 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
                       {device.device_name}
                       {isCurrent && <Badge className="ml-2 bg-blue-500 text-white text-xs">Current</Badge>}
                     </p>
-                    <p className="text-sm text-soft break-words">{displayOS} · {lastActive}</p>
+                    <p className="text-sm text-soft break-words">
+                      {displayOS} · <span className="font-semibold">{shellLabel || 'Shell not recorded'}</span> · {lastActive}
+                    </p>
                     {/* Owner request Oct 30 2026: one line, "Domain: <badge>" —
                         the status badge lives here instead of beside the name.
                         The raw host stays available as a hover title. */}

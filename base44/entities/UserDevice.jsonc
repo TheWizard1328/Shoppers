@@ -49,8 +49,26 @@
             "Desktop",
             "Tablet"
           ]
+        },
+        "shell": {
+          "type": "string",
+          "enum": [
+            "apk",
+            "pwa",
+            "browser"
+          ],
+          "description": "Which shell this device runs the app in (owner request Dec 12 2026): apk = Capacitor native Android app, pwa = installed/standalone web app, browser = ordinary browser tab. Detected from the runtime, never the user agent, because an installed Android PWA and a Chrome tab send an identical UA."
         }
       }
+    },
+    "shell": {
+      "type": "string",
+      "enum": [
+        "apk",
+        "pwa",
+        "browser"
+      ],
+      "description": "Which shell this device runs the app in, mirrored out of device_info as a FLAT field for the same reason as host: older SDK versions strip undeclared nested device_info properties on write. Re-stamped on boot and whenever the Devices panel loads, so existing devices pick it up without re-registering."
     },
     "host": {
       "type": "string",

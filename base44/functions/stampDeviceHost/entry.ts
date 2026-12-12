@@ -29,8 +29,14 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const deviceIdentifier = String(body?.deviceIdentifier || '').trim();
     const host = normalizeHost(body?.host);
+    // Shell stamp (owner request Dec 12 2026): "I need to know have the ability
+    // to know if the user is using Chrome/PWA, or APK." Same self-scoped write,
+    // so a device that was registered before this existed picks it up on its
+    // next boot without re-registering.
+    const rawShell = String(body?.shell || '').trim().toLowerCase();
+    const shell = ['apk', 'pwa', 'browser'].includes(rawShell) ? rawShell : '';
     if (!deviceIdentifier) return Response.json({ error: 'Missing deviceIdentifier' }, { status: 400 });
-    if (!host) return Response.json({ error: 'Missing host' }, { status: 400 });
+    if (!host && !shell) return Response.json({ error: 'Missing host and shell' }, { status: 400 });
 
     // Self-scoped only: the caller's auth id is the UserDevice.user_id key.
     const authId = String(user.id);
@@ -42,20 +48,26 @@ Deno.serve(async (req) => {
     if (!rec?.id) return Response.json({ skipped: 'device record not found' });
 
     const deviceInfo = rec.device_info && typeof rec.device_info === 'object' ? { ...rec.device_info } : {};
-    if (rec.host === host && deviceInfo.host === host) return Response.json({ unchanged: true, host });
+    const hostSame = !host || (rec.host === host && deviceInfo.host === host);
+    const shellSame = !shell || (rec.shell === shell && deviceInfo.shell === shell);
+    if (hostSame && shellSame) return Response.json({ unchanged: true, host, shell });
 
-    deviceInfo.host = host;
-    // Write BOTH the flat field and the nested mirror. Older SDK builds filter
+    if (host) deviceInfo.host = host;
+    if (shell) deviceInfo.shell = shell;
+    // Write BOTH the flat fields and the nested mirrors. Older SDK builds filter
     // undeclared nested device_info keys out of the payload, which is exactly
     // how the first version of this function returned 200 while saving nothing.
     const updated = await base44.asServiceRole.entities.UserDevice.update(rec.id, {
-      host,
+      ...(host ? { host } : {}),
+      ...(shell ? { shell } : {}),
       device_info: deviceInfo,
     });
     const savedHost = updated?.host || updated?.device_info?.host || null;
+    const savedShell = updated?.shell || updated?.device_info?.shell || null;
     return Response.json({
       host: savedHost || host,
-      saved: savedHost === host,
+      shell: savedShell || shell,
+      saved: (!host || savedHost === host) && (!shell || savedShell === shell),
       device: updated,
     });
   } catch (error) {
