@@ -105,20 +105,35 @@ const RecentDeliveries = ({ allDeliveries, isLoading, patient, currentUser, onEd
                 key={delivery.id}
                 onClick={() => canExpandBarcodes && setExpandedId((cur) => cur === delivery.id ? null : delivery.id)}
                 className={`p-3 rounded-lg border border-surface ${canExpandBarcodes ? 'cursor-pointer' : ''}`} style={{ background: 'var(--bg-slate-50)' }}>
-                  <div className="grid grid-cols-2 gap-3 mb-2">
-                    <div className="text-xs space-y-1">
-                      <div className="text-sm font-medium text-body">
-                        {format(new Date(delivery.delivery_date + 'T12:00:00'), 'EEE, MMM d')}
+                  {/* OWNER REQUEST (Dec 11 2026): row 1 is now three columns —
+                      date with the finished time beside it, the driver badge
+                      centred, status and COD badges on the right — and the R:/T:
+                      counts moved down to the bottom left, leaving Edit and View
+                      on the bottom right. */}
+                  <div className="grid grid-cols-3 items-center gap-2 mb-2">
+                    <div className="text-xs space-y-1 min-w-0">
+                      <div className="text-sm font-medium text-body flex flex-wrap items-baseline gap-x-1">
+                        <span>{format(new Date(delivery.delivery_date + 'T12:00:00'), 'EEE, MMM d')}</span>
+                        {delivery.actual_delivery_time &&
+                        <>
+                          <span className="text-soft">•</span>
+                          <span className="text-xs font-normal text-label">
+                            {format(new Date(delivery.actual_delivery_time), 'HH:mm')}
+                          </span>
+                        </>
+                        }
                       </div>
                       {delivery.tracking_number &&
-                    <div className="text-label">
+                    <div className="text-label truncate">
                           <span className="font-medium">TR#:</span> {delivery.tracking_number}
                         </div>
                     }
-                      {delivery.actual_delivery_time &&
-                    <div className="text-label">
-                          <span className="font-medium">Completed:</span> {format(new Date(delivery.actual_delivery_time), 'HH:mm')}
-                        </div>
+                    </div>
+                    <div className="flex justify-center min-w-0">
+                      {delivery.driver_name &&
+                    <Badge variant="outline" className="text-xs text-body-2 max-w-full truncate">
+                          {delivery.driver_name}
+                        </Badge>
                     }
                     </div>
                     <div className="flex flex-col gap-1 items-end">
@@ -131,11 +146,9 @@ const RecentDeliveries = ({ allDeliveries, isLoading, patient, currentUser, onEd
                       delivery.status === 'failed' ? 'Failed' :
                       delivery.status}
                       </Badge>
-                      {/* OWNER SPEC (Nov 28 2026): the COD badge sits on the time/driver row,
-                          between the delivery time and the driver's name, vertically
-                          centred, so one badge row is saved and the amount reads beside the
-                          time. Collected payments keep their own badge and suppress the
-                          required-amount badge so the money never shows twice. */}
+                      {/* COD badges stay under the status badge. Collected payments
+                          keep their own badge and suppress the required-amount badge
+                          so the money never shows twice. */}
                       <div className="flex items-center justify-end gap-1 flex-wrap">
                       {Number(delivery.cod_total_amount_required || 0) > 0 &&
                     delivery.status !== 'completed' &&
@@ -149,22 +162,20 @@ const RecentDeliveries = ({ allDeliveries, isLoading, patient, currentUser, onEd
                           {delivery.cod_payments[0].type}: ${delivery.cod_payments.reduce((sum, p) => sum + p.amount, 0).toFixed(2)}
                         </Badge>
                     }
-                      {delivery.driver_name &&
-                    <Badge variant="outline" className="text-xs text-body-2">
-                          {delivery.driver_name}
-                        </Badge>
-                    }
                       </div>
                     </div>
                   </div>
-                  <div className={`flex items-center justify-between ${delivery.delivery_notes ? 'pt-2 border-t' : ''}`} style={{ borderColor: 'var(--border-slate-300)' }}>
-                    {delivery.delivery_notes &&
-                  <div className="text-xs flex-1 mr-2 whitespace-pre-wrap text-label">
-                        <div className="font-medium">Notes:</div>
-                        <div className="mt-0.5 whitespace-pre-wrap">{delivery.delivery_notes}</div>
-                      </div>
-                  }
-                    <div className="ml-auto flex items-center gap-2">
+                  <div className={`flex items-end justify-between gap-2 ${delivery.delivery_notes ? 'pt-2 border-t' : ''}`} style={{ borderColor: 'var(--border-slate-300)' }}>
+                    <div className="flex flex-col items-start gap-1 min-w-0">
+                      {delivery.delivery_notes &&
+                    <div className="text-xs whitespace-pre-wrap text-label">
+                          <div className="font-medium">Notes:</div>
+                          <div className="mt-0.5 whitespace-pre-wrap">{delivery.delivery_notes}</div>
+                        </div>
+                    }
+                      {canExpandBarcodes && <BarcodeCounts delivery={delivery} />}
+                    </div>
+                    <div className="ml-auto flex items-center gap-2 shrink-0">
                       {userHasRole(currentUser, 'admin') && onEditDelivery &&
                     <button
                       onClick={() => onEditDelivery(delivery)}
@@ -174,7 +185,6 @@ const RecentDeliveries = ({ allDeliveries, isLoading, patient, currentUser, onEd
                           Edit
                         </button>
                     }
-                      {canExpandBarcodes && <BarcodeCounts delivery={delivery} />}
                       <Link
                       to={createPageUrl(`Dashboard?date=${delivery.delivery_date}&driver=${delivery.driver_id || ''}`)}
                       onClick={(e) => e.stopPropagation()}
@@ -185,7 +195,7 @@ const RecentDeliveries = ({ allDeliveries, isLoading, patient, currentUser, onEd
                       </Link>
                     </div>
                   </div>
-                  {canExpandBarcodes && expandedId === delivery.id && <DeliveryBarcodeDetails delivery={delivery} />}
+                                    {canExpandBarcodes && expandedId === delivery.id && <DeliveryBarcodeDetails delivery={delivery} />}
                 </div>);
 
           })}
