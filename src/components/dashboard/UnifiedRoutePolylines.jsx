@@ -200,6 +200,21 @@ function UnifiedRoutePolylines({
   // from w40 is gone, so there is nothing left to repoint and no extra pane that
   // could sit over the route.
   const currentLegLayerRef = useRef(null);
+  // OWNER REPORT (Dec 11 2026): "the auto zoom and rotate to the driver's next
+  // turn is making the deviation point dots float around everywhere on the map.
+  // The deviation points aren't following the zoom and rotate." The dots were
+  // CircleMarkers pinned to a custom pane ('currentLegPane'), and leaflet-rotate
+  // only rotates its OWN tree: the plugin builds a 'rotatePane' under mapPane and
+  // moves tilePane and overlayPane into it, but app panes created with
+  // map.createPane() stay children of mapPane (the plugin's own createPane hook
+  // that would nest them is commented out in leaflet-rotate 0.2.8). So the dots
+  // were drawn in unrotated screen space and swung off the line on every turn,
+  // while the polylines stayed correct because a canvas renderer ignores its
+  // `pane` option and lives in overlayPane, which IS inside rotatePane.
+  // Fix: give the dots their own canvas renderer with no pane, so they are in the
+  // same rotated coordinate space as the line, and lift that canvas above the
+  // route canvas with a z-index so the opaque blue never covers them.
+  const deviationCanvas = useRef(null);
   const [rendererReady, setRendererReady] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   const [localDriverTravelModes, setLocalDriverTravelModes] = useState({});
@@ -210,11 +225,20 @@ function UnifiedRoutePolylines({
     const init = () => {
       if (canvasRenderer.current) return;
       canvasRenderer.current = L.canvas({ padding: 0.5, tolerance: 5 });
+      deviationCanvas.current = L.canvas({ padding: 0.5, tolerance: 5 });
       setRendererReady(true);
     };
     if (map._loaded) init();
     else { map.once("load", init); return () => map.off("load", init); }
   }, [map]);
+
+  // The deviation dots share the rotated pane with every polyline, so they are
+  // lifted above the route canvas by z-index: one canvas each, no paint-order
+  // fight with the blue current leg's bringToFront.
+  useEffect(() => {
+    const el = deviationCanvas.current?._container;
+    if (el && el.style.zIndex !== '2') el.style.zIndex = '2';
+  });
 
   // KEEP THE BLUE ON TOP (owner report Dec 2 2026: the red next leg blending
   // over the blue current leg from the cycling start marker to the callingwood
@@ -389,6 +413,7 @@ function UnifiedRoutePolylines({
   const currentLines = [];
   const seenKeys = new Set();
   const renderer = rendererReady ? canvasRenderer.current : undefined;
+  const deviationRenderer = rendererReady ? deviationCanvas.current : undefined;
   // Current leg paints in its own canvas (same rotated pane, higher z-index).
 
   driverStops.forEach((stops, driverId) => {
@@ -559,8 +584,10 @@ function UnifiedRoutePolylines({
               // never the live position, which the driver marker already shows).
               // interactive={false}: purely decorative, so map taps, marker
               // collapse and the crosshair GPS move behave exactly as before.
-              // Same pane as the arrow decorator, so the dots always paint above
-              // the opaque blue instead of under it.
+              // Drawn on the shared ROTATED canvas (see deviationCanvas above) so
+              // they track the map through the turn auto-zoom and rotate instead
+              // of drifting off the line, and lifted above the route canvas so
+              // the opaque blue never hides them.
               ...(Array.isArray(currentStop.deviation_waypoints)
                 ? currentStop.deviation_waypoints
                     .filter((p) => Number.isFinite(Number(p?.lat)) && Number.isFinite(Number(p?.lng)))
@@ -569,7 +596,7 @@ function UnifiedRoutePolylines({
                         key={`unified-current-dev-${driverId}-${currentStop.id}-${i}`}
                         center={[Number(p.lat), Number(p.lng)]}
                         radius={4}
-                        pane="currentLegPane"
+                        renderer={deviationRenderer}
                         interactive={false}
                         pathOptions={{
                           color: "#ffffff",
