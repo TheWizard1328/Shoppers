@@ -219,16 +219,13 @@ export default function PatientCard({
                 </Badge>
               }
             </div>
-            {(deliveryBadges.length > 0 || patient.status === 'inactive') &&
+            {deliveryBadges.length > 0 &&
             <div className="flex items-center gap-2 mb-1 flex-wrap">
                 {deliveryBadges.map((badge) =>
               <Badge key={badge.key} style={badge.style}>
                     {badge.label}
                   </Badge>
               )}
-                {patient.status === 'inactive' &&
-              <Badge className="bg-red-500 text-white border border-red-600">INACTIVE</Badge>
-              }
               </div>
             }
             <p className="text-sm text-label">{displayAddress}</p>
@@ -388,22 +385,34 @@ export default function PatientCard({
           </div>
           }
 
-          {/* Last Delivered Date — bottom-left badge */}
+          {/* Bottom row — Last Delivered date on the left, INACTIVE in the bottom
+              right corner (owner request Dec 11 2026: the badge used to sit up
+              beside the name, which pushed the address down and read like a
+              delivery badge). The row still renders when there is no LD date but
+              the patient is inactive, so the badge keeps its corner. */}
           {(() => {
             const ldDate = patient.delivery_history?.[0]?.delivery_date || patient.last_delivery_date;
-            if (!ldDate) return null;
-            let label;
-            try {
-              label = format(new Date(ldDate + 'T00:00:00'), 'MMM d, yyyy');
-            } catch {
-              label = String(ldDate);
+            const isInactive = patient.status === 'inactive';
+            let label = null;
+            if (ldDate) {
+              try {
+                label = format(new Date(ldDate + 'T00:00:00'), 'MMM d, yyyy');
+              } catch {
+                label = String(ldDate);
+              }
             }
+            if (!label && !isInactive) return null;
             return (
-              <div className="pt-3 flex justify-start" style={{ borderTop: '1px solid var(--border-slate-100)' }}>
+              <div className="pt-3 flex items-center justify-between gap-2" style={{ borderTop: '1px solid var(--border-slate-100)' }}>
+                {label ?
                 <Badge variant="outline" className="text-xs text-body-2" style={{ background: 'var(--bg-slate-100)', borderColor: 'var(--border-slate-300)' }}>
                   <Calendar className="w-3.5 h-3 mr-1" />
                   LD: {label}
-                </Badge>
+                </Badge> :
+                <span />}
+                {isInactive &&
+                <Badge className="bg-red-500 text-white border border-red-600 ml-auto">INACTIVE</Badge>
+                }
               </div>
             );
           })()}
