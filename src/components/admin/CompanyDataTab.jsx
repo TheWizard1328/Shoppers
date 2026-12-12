@@ -18,8 +18,15 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Loader2, Building2, Users, Package, MapPin, HeartPulse, DollarSign, RefreshCw, DatabaseZap } from 'lucide-react';
 import { offlineDB } from '@/components/utils/offlineDatabase';
+import { LOGISTICS_COMPANY_ID } from '@/components/utils/deliveryIdentity';
 
 const RGISTICS_LABEL = 'RGistics (default)';
+// Payroll records ALWAYS belong to the logistics company: every payroll write
+// falls back to LOGISTICS_COMPANY_ID (RGistics). A blank company_id on a
+// Payroll row is therefore never "unassigned" — it is RGistics. Counting those
+// blanks in a separate "(default)" bucket is what split the Payrolls number
+// into 30 + 118 instead of one RGistics total (owner report Dec 12 2026).
+const PAYROLL_COMPANY_ID = LOGISTICS_COMPANY_ID;
 const PAGE = 500;
 const MAX_PAGES = 60; // hard stop: 30k records per entity
 
@@ -104,7 +111,10 @@ export default function CompanyDataTab() {
       preferIdb
         ? offlineDB.getAll('companies').catch(() => []).then((r) => (r?.length ? r : base44.entities.Company.list('-created_date', 50).catch(() => [])))
         : base44.entities.Company.list('-created_date', 50).catch(() => []),
-      ...keys.map((k) => readEntity(k, preferIdb)),
+      // Payroll is a small table (one page) and is the one entity whose blanks
+      // were reported as a phantom company, so it is always counted from the
+      // server — a stale cached copy can no longer split or inflate the total.
+      ...keys.map((k) => readEntity(k, k === 'payrolls' ? false : preferIdb)),
     ]);
 
     // store_id → company_id, used to attribute records that cannot hold the field.
@@ -116,7 +126,8 @@ export default function CompanyDataTab() {
     const next = {};
     let anyIdb = false;
     keys.forEach((k, i) => {
-      next[k] = buildCounts(reads[i]?.rows, k === 'patients' ? viaStore : null);
+      const fallback = k === 'patients' ? viaStore : k === 'payrolls' ? () => PAYROLL_COMPANY_ID : null;
+      next[k] = buildCounts(reads[i]?.rows, fallback);
       if (reads[i]?.from === 'idb') anyIdb = true;
     });
     setCounts(next);
@@ -124,10 +135,26 @@ export default function CompanyDataTab() {
     setSource(anyIdb ? 'IndexedDB' : 'server');
   }, [readEntity]);
 
+  // Stamp blank company_id on cached Payroll rows with RGistics. The server has
+  // no blanks, so a blank cached copy is always stale — healing it keeps the
+  // local mirror honest for every other reader of the payroll store.
+  const healPayrollCache = useCallback(async () => {
+    try {
+      const rows = await offlineDB.getAll(SOURCES.payrolls.store);
+      if (!Array.isArray(rows) || !rows.length) return;
+      const blanks = rows.filter((r) => !r?.company_id || !String(r.company_id).trim());
+      if (!blanks.length) return;
+      await offlineDB.bulkSave(SOURCES.payrolls.store, blanks.map((r) => ({ ...r, company_id: PAYROLL_COMPANY_ID })));
+    } catch {
+      /* cache heal is best-effort */
+    }
+  }, []);
+
   useEffect(() => {
     let alive = true;
     (async () => {
       try {
+        await healPayrollCache();
         await load({ preferIdb: true });
       } catch (err) {
         console.error('CompanyDataTab load error:', err);
@@ -136,7 +163,7 @@ export default function CompanyDataTab() {
       }
     })();
     return () => { alive = false; };
-  }, [load]);
+  }, [load, healPayrollCache]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -258,7 +285,7 @@ export default function CompanyDataTab() {
       )}
 
       <div className="text-sm text-slate-500 dark:text-slate-400 bg-blue-50 dark:bg-blue-950 border border-blue-200 rounded-lg px-3 py-2 dark:border-blue-800">
-        Records with a blank <code className="font-mono text-xs bg-blue-100 px-1 rounded dark:bg-blue-900">company_id</code> are counted under <strong>RGistics (default)</strong>. Patients have no company_id field, so they are counted under the company of their store. Backfill Companies stamps blanks on Store, Delivery, Payroll and AppUser with the single company's real record id.
+        Records with a blank <code className="font-mono text-xs bg-blue-100 px-1 rounded dark:bg-blue-900">company_id</code> are counted under <strong>RGistics (default)</strong>. Payrolls are the exception: every payroll belongs to the logistics company, so blank payroll company IDs count under <strong>RGistics</strong> and are always read live from the server. Patients have no company_id field, so they are counted under the company of their store. Backfill Companies stamps blanks on Store, Delivery, Payroll and AppUser with the single company's real record id.
       </div>
 
       {rows.map((row) => {

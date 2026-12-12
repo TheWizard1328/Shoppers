@@ -24,7 +24,7 @@ import { markFailedCodRefunded } from "@/components/square/useSquareBalancesSumm
 import { getStatusBadge, getTypeBadge, getPaymentMethodBadge } from "@/components/square/badgeHelpers";
 import { format } from "date-fns";
 import * as squareCODOfflineManager from "@/components/utils/squareCODOfflineManager";
-import { generateDriverColor, hexToRgba } from "@/components/utils/colorGenerator";
+import { generateDriverColor, hexToRgba } from "@/components/utils/colorGenerator"; import { offlineDB } from "@/components/utils/offlineDatabase";
 
 export default function SquareManagement() {
   const {
