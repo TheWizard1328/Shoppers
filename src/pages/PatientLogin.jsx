@@ -7,22 +7,11 @@ import { verifyPatient } from '@/functions/verifyPatient';
 import { lookupPatientPhoneMatches } from '@/functions/lookupPatientPhoneMatches';
 import { PatientSessionManager } from '@/components/patient-portal/PatientSessionManager';
 import { patientNameIdentity } from '@/components/utils/patientLinkedRecords';
+import { isTouchDevice } from '@/components/utils/touchDevice';
 import PWAInstallPrompt from '@/components/common/PWAInstallPrompt';
 
 const normalizePhone = (p) => (p || '').replace(/\D/g, '');
 const VALID_PHONE_LENGTH = 10;
-
-// OWNER REQUEST Dec 12 2026: no field may grab focus on a phone or tablet, so
-// the on-screen keyboard stays down until the patient taps a field themselves.
-// A coarse pointer covers Android/iOS phones and tablets, and the UA test is
-// the belt for a device that reports a fine pointer (some Android WebViews).
-const isTouchDevice = () => {
-  if (typeof window === 'undefined') return false;
-  try {
-    if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) return true;
-  } catch { /* matchMedia unavailable — fall through to the UA test */ }
-  return /Android|iPhone|iPad|iPod|Mobile/i.test(String(navigator?.userAgent || ''));
-};
 
 export default function PatientLogin() {
   const [phone, setPhone] = useState('');

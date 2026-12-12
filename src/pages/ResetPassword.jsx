@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Lock, Loader2, AlertTriangle } from "lucide-react";
 import AuthLayout from "@/components/AuthLayout";
+import { shouldAutoFocus } from "@/components/utils/touchDevice";
 
 export default function ResetPassword() {
   const [searchParams] = useSearchParams();
@@ -73,7 +74,7 @@ export default function ResetPassword() {
               id="password"
               type="password"
               autoComplete="new-password"
-              autoFocus
+              autoFocus={shouldAutoFocus()}
               placeholder="••••••••"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}

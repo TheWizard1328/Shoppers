@@ -10,6 +10,7 @@ import { initEncryption } from "@/components/utils/idbCrypto";
 import { PatientSessionManager } from '@/components/patient-portal/PatientSessionManager';
 import GoogleIcon from "@/components/GoogleIcon";
 import { isCapacitorNativeApp } from '@/components/utils/locationProviders/capacitorRuntime';
+import { shouldAutoFocus } from '@/components/utils/touchDevice';
 
 // When running inside the native APK, OAuth must redirect back to the app.
 //
@@ -243,7 +244,7 @@ export default function Login() {
               id="email"
               type="email"
               autoComplete="email"
-              autoFocus
+              autoFocus={shouldAutoFocus()}
               placeholder="you@example.com"
               value={email}
               onKeyDown={makeCapsSafeKeyHandler(emailCapsPendingRef, (e) => {
