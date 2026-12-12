@@ -100,18 +100,24 @@ const RecentDeliveries = ({ allDeliveries, isLoading, patient, currentUser, onEd
           <div className="space-y-2 flex-1 overflow-y-auto pr-1">
             {patientDeliveries.map((delivery) => {
             const statusStyle = getStatusStyle(delivery.status);
+            const codCollected = delivery.cod_payments && delivery.cod_payments.length > 0;
+            const codRequired = Number(delivery.cod_total_amount_required || 0) > 0 && delivery.status !== 'completed' && !codCollected;
+            const hasCod = codRequired || codCollected;
             return (
               <div
                 key={delivery.id}
                 onClick={() => canExpandBarcodes && setExpandedId((cur) => cur === delivery.id ? null : delivery.id)}
                 className={`p-3 rounded-lg border border-surface ${canExpandBarcodes ? 'cursor-pointer' : ''}`} style={{ background: 'var(--bg-slate-50)' }}>
-                  {/* OWNER REQUEST (Dec 11 2026): row 1 is now three columns —
-                      date with the finished time beside it, the driver badge
-                      centred, status and COD badges on the right — and the R:/T:
-                      counts moved down to the bottom left, leaving Edit and View
-                      on the bottom right. */}
-                  <div className="grid grid-cols-3 items-center gap-2 mb-2">
-                    <div className="text-xs space-y-1 min-w-0">
+                  {/* OWNER LAYOUT (Dec 11 2026, refined): row 1 date+time / driver
+                      centred / status, row 2 TR# / COD, row 3 barcode counts /
+                      Edit + View. Row 2 only exists when the card carries a
+                      tracking number or COD money, so plain cards keep two rows.
+                      Row 1 uses 1fr/auto/1fr tracks: the two equal side tracks keep
+                      the driver badge exactly on the card's centre line while the
+                      middle track still takes the name's natural width, so a long
+                      name is not cut to a third of the card. */}
+                  <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 mb-2">
+                    <div className="text-xs min-w-0">
                       <div className="text-sm font-medium text-body flex flex-wrap items-baseline gap-x-1">
                         <span>{format(new Date(delivery.delivery_date + 'T12:00:00'), 'EEE, MMM d')}</span>
                         {delivery.actual_delivery_time &&
@@ -123,11 +129,6 @@ const RecentDeliveries = ({ allDeliveries, isLoading, patient, currentUser, onEd
                         </>
                         }
                       </div>
-                      {delivery.tracking_number &&
-                    <div className="text-label truncate">
-                          <span className="font-medium">TR#:</span> {delivery.tracking_number}
-                        </div>
-                    }
                     </div>
                     <div className="flex justify-center min-w-0">
                       {delivery.driver_name &&
@@ -136,7 +137,7 @@ const RecentDeliveries = ({ allDeliveries, isLoading, patient, currentUser, onEd
                         </Badge>
                     }
                     </div>
-                    <div className="flex flex-col gap-1 items-end">
+                    <div className="flex justify-end">
                       <Badge
                       className="text-xs font-semibold"
                       style={{ background: statusStyle.background, color: statusStyle.color, border: statusStyle.border }}>
@@ -146,25 +147,33 @@ const RecentDeliveries = ({ allDeliveries, isLoading, patient, currentUser, onEd
                       delivery.status === 'failed' ? 'Failed' :
                       delivery.status}
                       </Badge>
-                      {/* COD badges stay under the status badge. Collected payments
-                          keep their own badge and suppress the required-amount badge
-                          so the money never shows twice. */}
-                      <div className="flex items-center justify-end gap-1 flex-wrap">
-                      {Number(delivery.cod_total_amount_required || 0) > 0 &&
-                    delivery.status !== 'completed' &&
-                    !(delivery.cod_payments && delivery.cod_payments.length > 0) &&
+                    </div>
+                  </div>
+                  {(delivery.tracking_number || hasCod) &&
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <div className="text-xs min-w-0 truncate text-label">
+                      {delivery.tracking_number &&
+                      <>
+                          <span className="font-medium">TR#:</span> {delivery.tracking_number}
+                        </>
+                      }
+                    </div>
+                    {/* Collected payments keep their own badge and suppress the
+                        required-amount badge so the money never shows twice. */}
+                    <div className="flex items-center justify-end gap-1 flex-wrap shrink-0">
+                      {codRequired &&
                     <Badge className="text-xs font-semibold" style={{ background: 'rgba(217,119,6,0.15)', color: '#b45309', border: '1px solid rgba(217,119,6,0.3)' }}>
                           COD ${Number(delivery.cod_total_amount_required).toFixed(2)}
                         </Badge>
                     }
-                      {delivery.cod_payments && delivery.cod_payments.length > 0 &&
+                      {codCollected &&
                     <Badge variant="secondary" className="text-xs">
                           {delivery.cod_payments[0].type}: ${delivery.cod_payments.reduce((sum, p) => sum + p.amount, 0).toFixed(2)}
                         </Badge>
                     }
-                      </div>
                     </div>
                   </div>
+                  }
                   <div className={`flex items-end justify-between gap-2 ${delivery.delivery_notes ? 'pt-2 border-t' : ''}`} style={{ borderColor: 'var(--border-slate-300)' }}>
                     <div className="flex flex-col items-start gap-1 min-w-0">
                       {delivery.delivery_notes &&
