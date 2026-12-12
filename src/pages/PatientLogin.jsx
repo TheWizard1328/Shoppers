@@ -6,6 +6,7 @@ import { Label } from '@/components/ui/label';
 import { verifyPatient } from '@/functions/verifyPatient';
 import { lookupPatientPhoneMatches } from '@/functions/lookupPatientPhoneMatches';
 import { PatientSessionManager } from '@/components/patient-portal/PatientSessionManager';
+import { patientNameIdentity } from '@/components/utils/patientLinkedRecords';
 import PWAInstallPrompt from '@/components/common/PWAInstallPrompt';
 
 const normalizePhone = (p) => (p || '').replace(/\D/g, '');
@@ -25,6 +26,10 @@ export default function PatientLogin() {
   // phone, different store/address) there is nothing to choose — one login
   // shows all of their records, so these are held only to explain that.
   const [householdMatches, setHouseholdMatches] = useState([]);
+  // One row per PERSON, not per record (owner report Dec 12 2026): a number can
+  // hold several records of the same patient, and the picker must never list
+  // that patient twice.
+  const [personGroups, setPersonGroups] = useState([]);
   const [selectedPatient, setSelectedPatient] = useState(null); // {id, full_name, has_email}
   const [showNamePicker, setShowNamePicker] = useState(false);
 
@@ -49,6 +54,7 @@ export default function PatientLogin() {
       setSelectedPatient(null);
       setShowNamePicker(false);
       setHouseholdMatches([]);
+      setPersonGroups([]);
       setError('');
       return;
     }
@@ -59,33 +65,47 @@ export default function PatientLogin() {
       try {
         const res = await lookupPatientPhoneMatches({ phone: digits });
         const matches = res.data?.matches || [];
-        const normName = (n) => String(n || '').trim().toLowerCase().replace(/\s+/g, ' ');
-        const samePerson = matches.length > 1 &&
-          matches.every((m) => normName(m.full_name) === normName(matches[0].full_name));
+        // ONE ROW PER PERSON (owner rule Dec 12 2026): records that belong to
+        // the same patient — same name once record annotations like "(Old)" are
+        // ignored — are ONE entry, so the picker only appears when the number
+        // really is shared by people with different names.
+        const grouped = [];
+        const byIdentity = new Map();
+        for (const m of matches) {
+          const key = patientNameIdentity(m.full_name) || String(m.id);
+          if (!byIdentity.has(key)) {
+            const group = { key, records: [] };
+            byIdentity.set(key, group);
+            grouped.push(group);
+          }
+          byIdentity.get(key).records.push(m);
+        }
+        const people = grouped.map((g) => ({
+          key: g.key,
+          records: g.records,
+          primary: g.records.find((m) => String(m.status || 'active').toLowerCase() !== 'inactive') || g.records[0],
+        }));
+        setPersonGroups(people);
 
-        if (samePerson) {
-          // One person, several records: log them straight in on the first
-          // active record and let the portal merge the rest.
-          const primary = matches.find((m) => String(m.status || 'active').toLowerCase() !== 'inactive') || matches[0];
+        if (people.length === 1) {
+          // One person, several records: log them straight in on the active
+          // record and let the portal merge every linked record.
           setPhoneMatches(matches);
-          setHouseholdMatches(matches);
-          setSelectedPatient(primary);
+          setHouseholdMatches(people[0].records);
+          setSelectedPatient(people[0].primary);
           setShowNamePicker(false);
           return;
         }
 
         setHouseholdMatches([]);
         setPhoneMatches(matches);
-        if (matches.length === 1) {
-          setSelectedPatient(matches[0]);
-          setShowNamePicker(false);
-        } else if (matches.length > 1) {
-          setSelectedPatient(null);
-          setShowNamePicker(true);
-        } else {
+        if (matches.length === 0) {
           setSelectedPatient(null);
           setShowNamePicker(false);
           setError('No patient found with that phone number.');
+        } else {
+          setSelectedPatient(null);
+          setShowNamePicker(true);
         }
       } catch {
         setError('Could not look up phone number. Please try again.');
@@ -185,7 +205,7 @@ export default function PatientLogin() {
                 </div>
 
                 {/* 2) Name picker — only when multiple patients share the same number */}
-                {showNamePicker && phoneMatches.length > 1 && (
+                {showNamePicker && personGroups.length > 1 && (
                   <div className="space-y-2">
                     <Label htmlFor="namePicker">Select Your Name</Label>
                     {/* OWNER REQUEST Nov 4 2026: each duplicate record identifies
@@ -193,7 +213,8 @@ export default function PatientLogin() {
                         active/inactive badge, then the address. A native <select>
                         cannot render badges, so these are real buttons. */}
                     <div className="space-y-2">
-                      {phoneMatches.map((m) => {
+                      {personGroups.map((g) => {
+                        const m = g.primary;
                         const isSelected = selectedPatient?.id === m.id;
                         const isInactive = String(m.status || '').toLowerCase() === 'inactive';
                         const storeLabel = m.store_abbreviation || m.store_name || '';
@@ -201,7 +222,7 @@ export default function PatientLogin() {
                           .filter(Boolean).join(' · ');
                         return (
                           <button
-                            key={m.id}
+                            key={g.key}
                             type="button"
                             onClick={() => setSelectedPatient(m)}
                             className={`w-full text-left rounded-lg border px-4 py-3 transition-colors ${
@@ -224,6 +245,11 @@ export default function PatientLogin() {
                               }`}>
                                 {isInactive ? 'Inactive' : 'Active'}
                               </span>
+                              {g.records.length > 1 && (
+                                <span className="px-2 py-0.5 rounded text-[11px] font-bold uppercase tracking-wide bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300">
+                                  {g.records.length} records
+                                </span>
+                              )}
                               {isSelected && <CheckCircle className="w-4 h-4 text-blue-600 shrink-0 ml-auto" />}
                             </div>
                             {addressLine && (
