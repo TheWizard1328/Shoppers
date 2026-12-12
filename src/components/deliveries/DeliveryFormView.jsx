@@ -162,7 +162,7 @@ export default function DeliveryFormView({
   handleCancelClick, handleBatchSave, handleUpdateStaged, handleAddToStaging, handleAddInterStoreTransfer,
   handleSubmit, handleClearForm: _handleClearForm,
   buttonState, cancelButtonState, isFormValid, hasChanges, isPatientFormOpen,
-  closeOnSave, onCancel, openMode, forceOpenDriverOnLoad = false, pickupsAddedCount = 0,
+  closeOnSave, onCancel, openMode, forceOpenDriverOnLoad = false, driverRequiredPrompt = false, pickupsAddedCount = 0,
   applyDeliveryChangesLocally, onDriverManuallyChanged,
   scheduledDriverMap = {},
   defaultSlotDrivers = null,
@@ -466,6 +466,12 @@ export default function DeliveryFormView({
     return !(existsInStaged || existsInSaved);
   })();
 
+  // OWNER REPORT (Dec 12 2026): when the selected date has no scheduled driver
+  // and nothing else resolved one, the form must ask instead of guessing. This
+  // joins the existing "no pickup for this store/date/slot" prompt so the panel
+  // turns red, the dropdown opens and saving waits for a real choice.
+  const needsDriverPrompt = requiresDriverSelection || driverRequiredPrompt;
+
   const hasSelectedLocationAndDriver = Boolean(
     formData?.delivery_date && formData?.driver_id && (formData?.store_id || selectedPatient?.store_id || selectedPickupOption)
   );
@@ -474,15 +480,15 @@ export default function DeliveryFormView({
   const [forceOpenDriverSelect, setForceOpenDriverSelect] = React.useState(false);
   const prevRequiresDriverSelectionRef = React.useRef(false);
   React.useEffect(() => {
-    const shouldOpen = (requiresDriverSelection || forceOpenDriverOnLoad) && !isInterStoreMode;
+    const shouldOpen = (needsDriverPrompt || forceOpenDriverOnLoad) && !isInterStoreMode;
     // Only open programmatically when transitioning from not-required → required.
     // Never force-close via this effect — the Select's onValueChange handles that,
     // preventing the double-open caused by the effect firing after a driver is chosen.
     if (shouldOpen && !prevRequiresDriverSelectionRef.current) {
       setForceOpenDriverSelect(true);
     }
-    prevRequiresDriverSelectionRef.current = requiresDriverSelection;
-  }, [requiresDriverSelection, forceOpenDriverOnLoad]);
+    prevRequiresDriverSelectionRef.current = needsDriverPrompt;
+  }, [needsDriverPrompt, forceOpenDriverOnLoad]);
 
   React.useEffect(() => {
     const handleForceOpenDriverSelect = () => setForceOpenDriverSelect(true);
@@ -1016,7 +1022,7 @@ export default function DeliveryFormView({
           runLockedAction('update_staged_delivery', handleUpdateStaged);
         }
       } else if (effectiveButtonState === 'add') {
-        const isDisabled = isSaving || effectiveDeliveryActionBusy || !formData?.driver_id || !hasSelectedLocationAndDriver || !isFormValid && !hasSelectedLocationAndDriver || requiresDriverSelection && !hasSelectedLocationAndDriver;
+        const isDisabled = isSaving || effectiveDeliveryActionBusy || !formData?.driver_id || !hasSelectedLocationAndDriver || !isFormValid && !hasSelectedLocationAndDriver || needsDriverPrompt && !hasSelectedLocationAndDriver;
         if (!isDisabled) {
           runLockedAction('add_staged_delivery', async () => {
             await handleAddToStaging();
@@ -1565,7 +1571,7 @@ export default function DeliveryFormView({
                             <Input type="date" value={formData.delivery_date} onChange={(e) => setFormData((prev) => ({ ...prev, delivery_date: e.target.value }))} disabled={isSaving} onClick={(e) => { try { e.currentTarget.showPicker?.(); } catch {} }} className="h-9" />
                           </div>
 
-                          <div className={`min-w-0 space-y-1 p-3 rounded-lg border ${requiresDriverSelection ? 'border-red-400 ring-2 ring-red-300 bg-red-50 dark:bg-red-950' : ''}`} style={requiresDriverSelection ? { background: 'var(--form-error-bg, #fef2f2)', borderColor: '#f87171' } : { background: 'var(--bg-slate-50)', borderColor: 'rgba(148, 163, 184, 0.85)' }}>
+                          <div className={`min-w-0 space-y-1 p-3 rounded-lg border ${needsDriverPrompt ? 'border-red-400 ring-2 ring-red-300 bg-red-50 dark:bg-red-950' : ''}`} style={needsDriverPrompt ? { background: 'var(--form-error-bg, #fef2f2)', borderColor: '#f87171' } : { background: 'var(--bg-slate-50)', borderColor: 'rgba(148, 163, 184, 0.85)' }}>
                             <Label className="text-sm font-semibold text-body">Driver {delivery ? '*' : ''}</Label>
                             <Select open={forceOpenDriverSelect} onOpenChange={setForceOpenDriverSelect} value={formData.driver_id || 'all'} onValueChange={(driverId) => {
                             const newDriverId = driverId === 'all' ? '' : driverId;
@@ -1619,7 +1625,7 @@ export default function DeliveryFormView({
                           <Input type="date" value={formData.delivery_date} onChange={(e) => setFormData((prev) => ({ ...prev, delivery_date: e.target.value }))} disabled={isSaving} onClick={(e) => { try { e.currentTarget.showPicker?.(); } catch {} }} className="h-9" />
                         </div>
 
-                        <div className={`min-w-0 h-[102px] flex flex-col justify-end space-y-1 p-3 rounded-lg border ${requiresDriverSelection ? 'border-red-400 ring-2 ring-red-300 bg-red-50 dark:bg-red-950' : ''}`} style={requiresDriverSelection ? { background: 'var(--form-error-bg, #fef2f2)', borderColor: '#f87171' } : { background: 'var(--bg-slate-50)', borderColor: 'rgba(148, 163, 184, 0.85)' }}>
+                        <div className={`min-w-0 h-[102px] flex flex-col justify-end space-y-1 p-3 rounded-lg border ${needsDriverPrompt ? 'border-red-400 ring-2 ring-red-300 bg-red-50 dark:bg-red-950' : ''}`} style={needsDriverPrompt ? { background: 'var(--form-error-bg, #fef2f2)', borderColor: '#f87171' } : { background: 'var(--bg-slate-50)', borderColor: 'rgba(148, 163, 184, 0.85)' }}>
                           <Label className="text-sm font-semibold text-body">Driver {delivery ? '*' : ''}</Label>
                           <Select open={forceOpenDriverSelect} onOpenChange={setForceOpenDriverSelect} value={formData.driver_id || 'all'} onValueChange={(driverId) => {
                           const newDriverId = driverId === 'all' ? '' : driverId;
@@ -1656,7 +1662,7 @@ export default function DeliveryFormView({
                         <Input type="date" value={formData.delivery_date} onChange={(e) => setFormData((prev) => ({ ...prev, delivery_date: e.target.value }))} disabled={isSaving} onClick={(e) => { try { e.currentTarget.showPicker?.(); } catch {} }} className="px-3 py-1 text-base rounded-md flex w-full border shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-sm h-9 [&::-webkit-calendar-picker-indicator]:mr-1 [&::-webkit-calendar-picker-indicator]:scale-100" />
                       </div>
 
-                      <div className={`flex-1 space-y-1 rounded-lg border ${useMobileLayout ? 'p-3' : 'px-1 py-1'}`} style={requiresDriverSelection ? { background: 'var(--form-error-bg, #fef2f2)', borderColor: '#f87171' } : { background: 'var(--bg-slate-50)', borderColor: 'rgba(148, 163, 184, 0.85)' }}>
+                      <div className={`flex-1 space-y-1 rounded-lg border ${useMobileLayout ? 'p-3' : 'px-1 py-1'}`} style={needsDriverPrompt ? { background: 'var(--form-error-bg, #fef2f2)', borderColor: '#f87171' } : { background: 'var(--bg-slate-50)', borderColor: 'rgba(148, 163, 184, 0.85)' }}>
                         <Label className="peer-disabled:cursor-not-allowed peer-disabled:opacity-70 text-sm font-semibold leading-tight text-body">Driver {delivery ? '*' : ''}</Label>
                         <Select open={forceOpenDriverSelect} onOpenChange={setForceOpenDriverSelect} value={formData.driver_id || 'all'} onValueChange={(driverId) => {
                           const newDriverId = driverId === 'all' ? '' : driverId;
@@ -2495,7 +2501,7 @@ export default function DeliveryFormView({
                     {isSaving ? <><div className="animate-spin w-4 h-4 border-2 border-white border-t-transparent rounded-full" />Saving...</> : <><CheckCircle className="w-4 h-4" />Done</>}
                   </Button> :
                 effectiveButtonState === 'updateStaged' ?
-                <Button type="button" size="sm" onClick={() => runLockedAction('update_staged_delivery', handleUpdateStaged)} className="inline-flex items-center justify-center whitespace-nowrap font-medium h-8 rounded-md px-3 text-xs !text-white bg-blue-600 hover:bg-blue-700 gap-2" disabled={isSaving || effectiveDeliveryActionBusy || !isFormValid || requiresDriverSelection}>
+                <Button type="button" size="sm" onClick={() => runLockedAction('update_staged_delivery', handleUpdateStaged)} className="inline-flex items-center justify-center whitespace-nowrap font-medium h-8 rounded-md px-3 text-xs !text-white bg-blue-600 hover:bg-blue-700 gap-2" disabled={isSaving || effectiveDeliveryActionBusy || !isFormValid || needsDriverPrompt}>
                     <Edit2 className="w-4 h-4" />Update
                   </Button> :
                 effectiveButtonState === 'add' ?
@@ -2532,7 +2538,7 @@ export default function DeliveryFormView({
                       }
                     });
                   }
-                }} className="inline-flex min-h-11 min-w-20 items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 text-primary-foreground shadow h-8 rounded-md px-3 text-xs bg-blue-600 hover:bg-blue-700 gap-2" disabled={isSaving || effectiveDeliveryActionBusy || (isInterStoreMode ? !interStoreReady || !formData.driver_id : !formData.driver_id || !isFormValid && selectedPickupStoreIds.size === 0 || requiresDriverSelection)} title={isInterStoreMode && (!interStoreReady || !formData.driver_id) ? !formData.driver_id ? 'Select a driver to continue' : 'Select both From and To stores to continue' : !formData.driver_id ? 'Select a driver before adding' : !isFormValid && selectedPickupStoreIds.size === 0 ? 'Complete the required pickup fields before adding' : requiresDriverSelection ? 'Select a driver to create a pickup for this store/date' : undefined}>
+                }} className="inline-flex min-h-11 min-w-20 items-center justify-center whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 text-primary-foreground shadow h-8 rounded-md px-3 text-xs bg-blue-600 hover:bg-blue-700 gap-2" disabled={isSaving || effectiveDeliveryActionBusy || (isInterStoreMode ? !interStoreReady || !formData.driver_id : !formData.driver_id || !isFormValid && selectedPickupStoreIds.size === 0 || needsDriverPrompt)} title={isInterStoreMode && (!interStoreReady || !formData.driver_id) ? !formData.driver_id ? 'Select a driver to continue' : 'Select both From and To stores to continue' : !formData.driver_id ? 'Select a driver before adding' : !isFormValid && selectedPickupStoreIds.size === 0 ? 'Complete the required pickup fields before adding' : needsDriverPrompt ? 'Select a driver to continue' : undefined}>
                     <Plus className="w-4 h-4" />{isInterStoreMode ? 'InterStore' : isPickupMode && selectedPickupStoreIds.size > 1 ? `Add (${selectedPickupStoreIds.size})` : 'Add'}
                   </Button> :
 
@@ -2663,7 +2669,7 @@ export default function DeliveryFormView({
                       runPostDeliveryUpdateSync({ driverId: _driverId, deliveryDate: _deliveryDate, hasTimeWindowChanges: _shouldOptimizeInBackground, travelModeOnly: _travelModeOnly, currentUser, skipStatsRefresh: _wasPendingStaysPending });
                     } catch (_) {}
                   })();
-                }} className="bg-emerald-600 hover:bg-emerald-700 text-white gap-2" disabled={isSaving || effectiveDeliveryActionBusy || !isFormValid || isFormLockedByPayroll || requiresDriverSelection}>
+                }} className="bg-emerald-600 hover:bg-emerald-700 text-white gap-2" disabled={isSaving || effectiveDeliveryActionBusy || !isFormValid || isFormLockedByPayroll || needsDriverPrompt}>
                     {isSaving ? <><div className="animate-spin w-4 h-4 border-2 border-white border-t-transparent rounded-full" />Saving...</> : <><Save className="w-4 h-4" />{delivery?.is_cycling_marker ? 'Update Cycle' : isInterStoreMode ? 'Update InterStore' : isPickupMode ? 'Update Pickup' : 'Update Delivery'}</>}
                   </Button>
                 }

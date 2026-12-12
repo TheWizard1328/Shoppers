@@ -37,7 +37,18 @@ export const resolveDefaultDriverForNewDelivery = ({
   // driver selected expects a new stop to land on THAT driver, not on whoever
   // the schedule says. This wins over the 3-tier lookup below; the driver field
   // in the form stays editable so they can still hand the stop to someone else.
-  if (isDispatcher && !isAdmin) {
+  //
+  // OWNER REPORT (Dec 12 2026) narrows it to TODAY: Londonderry filed two
+  // Wednesday stops and both landed on Sharuk, the driver on duty today, because
+  // the dashboard's selected driver beat the schedule for a date that is not
+  // today. The selected driver is about the route being watched right now, so it
+  // only answers for today's date. Any other date belongs to that date's own
+  // schedule and is resolved by the block below.
+  const todayKey = edmontonTodayKey();
+  const selectedDateKey = deliveryDate || todayKey;
+  const isTodayDate = selectedDateKey === todayKey;
+
+  if ((isDispatcher || isAdmin) && isTodayDate) {
     const wantedDriverId = initialDriverId && initialDriverId !== 'all' ? initialDriverId : null;
     if (wantedDriverId) {
       const selectedDriver = (allDrivers || []).find((d) =>
@@ -57,7 +68,7 @@ export const resolveDefaultDriverForNewDelivery = ({
   //   2. DriverScheduleOverride (via scheduledDriverMap, keyed by store_id — slot-agnostic)
   //   3. Store's default driver for the date's day-of-week slot
   // Admins without store_ids fall through to empty (resolved when a patient is selected).
-  if ((isDispatcher || isAdmin) && !isDriver) {
+  if (isDispatcher || isAdmin) {
     const relevantStoreIds = (currentUser.store_ids || []);
     if (relevantStoreIds.length === 0) return { driverId: '', driverName: '' };
 

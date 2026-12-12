@@ -412,6 +412,12 @@ export default function DeliveryForm({
   const originalPidRef = useRef('');
   const autoCreatedPickupsRef = useRef(new Set()), batchSaveLockRef = useRef(false);
   const driverManuallyChangedRef = useRef(false); // true once user explicitly picks a driver
+  // OWNER REPORT (Dec 12 2026): the id we resolved automatically for the CURRENT
+  // date. An auto driver belongs to that date's schedule, so changing the date
+  // must drop it and let the new date resolve its own default.
+  const autoAssignedDriverRef = useRef(!delivery ? (formData.driver_id || '') : '');
+  // True when the selected date's schedule resolved nobody: prompt the picker.
+  const [driverUnresolved, setDriverUnresolved] = useState(false);
   const [statHolidayWarning, setStatHolidayWarning] = useState(null); // holiday name or null
   const statHolidaysRef = useRef(null); // cached holiday list
 
@@ -454,7 +460,17 @@ export default function DeliveryForm({
       allDeliveries: allDeliveries || []
     });
     if (driverIdToSet && driverNameToSet) {
-      setFormData((prev) => ({ ...prev, driver_id: driverIdToSet, driver_name: driverNameToSet }));
+      autoAssignedDriverRef.current = driverIdToSet;
+      setDriverUnresolved(false);
+      setFormData((prev) => (prev.driver_id === driverIdToSet ? prev : { ...prev, driver_id: driverIdToSet, driver_name: driverNameToSet }));
+    } else {
+      // The selected date has no schedule driver for this store: leave the field
+      // empty and prompt the dispatcher to pick one (owner report Dec 12 2026).
+      // Only when the store is knowable: an admin with no store_ids and no store
+      // picked yet resolves nothing by design, which is not a missing default.
+      autoAssignedDriverRef.current = '';
+      const storeKnown = !!formData.store_id || (currentUser.store_ids || []).length > 0;
+      if (storeKnown) setDriverUnresolved(true);
     }
   }, [delivery, currentUser, freshStores, stores, drivers, allDrivers, formData.delivery_date, formData.driver_id, scheduledDriverMap]);
 
@@ -1220,6 +1236,12 @@ export default function DeliveryForm({
 
     // If the dispatcher/admin manually chose a driver, keep it — don't override with the scheduled driver
     const autoSelectedDriverId = driverManuallyChangedRef.current && formData.driver_id ? formData.driver_id : resolvedDriverId;
+    // Remember it as an AUTO pick: it belongs to this date, so a later date change
+    // must drop it and resolve the new date's own default (owner report Dec 12 2026).
+    if (!driverManuallyChangedRef.current) {
+      autoAssignedDriverRef.current = resolvedDriverId || '';
+      if (resolvedDriverId) setDriverUnresolved(false);
+    }
     const autoSelectedDriverName = driverManuallyChangedRef.current && formData.driver_id ? formData.driver_name : resolvedDriverName;
 
     const updatedFormData = { ...buildSelectedPatientFormData({ formData, patient, deliveryAMPM, autoSelectedDriverId, autoSelectedDriverName }), patient_email: patient.email || '' };
@@ -2452,8 +2474,18 @@ export default function DeliveryForm({
     if (formData.delivery_date !== prevDeliveryDateRef.current) {
       prevDeliveryDateRef.current = formData.delivery_date;
       driverManuallyChangedRef.current = false; // date changed — re-derive scheduled driver
+      // OWNER REPORT (Dec 12 2026): a Wednesday stop kept Sharuk, who only drives
+      // today. The auto driver was resolved for the OLD date and the auto-select
+      // effect skips a filled field, so it survived the date change. Clear it when
+      // it is the one we assigned; a driver the user picked is never touched.
+      if (!delivery) {
+        const autoId = autoAssignedDriverRef.current;
+        setFormData((prev) => (autoId && prev.driver_id === autoId
+          ? { ...prev, driver_id: '', driver_name: '' }
+          : prev));
+      }
     }
-  }, [formData.delivery_date]);
+  }, [formData.delivery_date, delivery]);
 
   // ── Inactivity auto-commit: only in add_to_route mode, not InterStore, not editing ──
   // Timer continues even when app is backgrounded — so changes are saved rather than lost.
@@ -2614,7 +2646,7 @@ export default function DeliveryForm({
       showMatchPopup={showMatchPopup} scanMatches={scanMatches} extractedData={extractedData} handleSelectMatchedPatient={handleSelectMatchedPatient}
       setShowMatchPopup={setShowMatchPopup} setScanMatches={setScanMatches} setExtractedData={setExtractedData}
       availableStores={availableStores} allDrivers={allDrivers} stores={stores} patients={patients} currentUser={currentUser}
-      onDriverManuallyChanged={() => { driverManuallyChangedRef.current = true; }}
+      onDriverManuallyChanged={() => { driverManuallyChangedRef.current = true; setDriverUnresolved(false); }}
       appUsers={appUsers} cities={cities}
       allDeliveries={allDeliveries} selectedPickupOption={selectedPickupOption} setSelectedPickupOption={setSelectedPickupOption}
       getDriverDisplayName={getDriverDisplayName} getDriverNameForStorage={getDriverNameForStorage}
@@ -2637,6 +2669,7 @@ export default function DeliveryForm({
       isFormValid={isFormValid} hasChanges={hasChanges} isPatientFormOpen={isPatientFormOpen}
       closeOnSave={closeOnSave} onCancel={onCancel} openMode={openMode}
       forceOpenDriverOnLoad={forceOpenDriverSelectOnLoad}
+      driverRequiredPrompt={driverUnresolved && !formData.driver_id}
       applyDeliveryChangesLocally={applyDeliveryChangesLocally}
       scheduledDriverMap={scheduledDriverMap}
       defaultSlotDrivers={defaultSlotDrivers}

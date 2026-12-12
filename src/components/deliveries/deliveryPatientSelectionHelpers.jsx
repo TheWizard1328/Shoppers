@@ -87,7 +87,11 @@ export const resolvePatientDriverAssignment = ({
     driverId = patientStore[preferredField] || patientStore[fallbackField] || '';
   }
 
-  const driver = driverId ? drivers.find((item) => item && item.id === driverId) : null;
+  // Store default driver fields hold either an AppUser id or a user_id, so the
+  // name lookup has to accept both or the stop saves with a driver and no name.
+  const driver = driverId
+    ? drivers.find((item) => item && (item.id === driverId || item.user_id === driverId))
+    : null;
 
   return {
     autoSelectedDriverId: driverId,
