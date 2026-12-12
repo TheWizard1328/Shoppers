@@ -59,7 +59,7 @@ export default function getAdminNavigationItems({
         icon: BarChart3
       },
       {
-        // OWNER REQUEST (Dec 9 2026): the polyline Route Viewer moved out of
+        // OWNER REQUEST (Dec 9 2026): the Route Viewer moved out of
         // Admin Utilities > Data > Routes and became its own Admin section link,
         // directly below Admin Metrics.
         title: 'Route Viewer',
