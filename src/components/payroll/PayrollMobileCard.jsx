@@ -367,7 +367,7 @@ export default function PayrollMobileCard({
           </div>
 
           {(isAdmin || (canFinalize && driverHasConfirmed && currentUser?.id === data.driver.id)) &&
-          <div className="grid gap-1 text-label" style={{ gridTemplateColumns: '1fr 22px 88px 22px 88px' }}>
+          <div className="grid gap-1 text-label" style={{ gridTemplateColumns: '1fr 22px 88px 44px 88px' }}>
             <div className="text-left">Paid:</div>
             <div className="text-right pr-0.5">$</div>
             <div className="text-right font-semibold">
@@ -403,35 +403,40 @@ export default function PayrollMobileCard({
               )}
             </div>
             <div className="flex items-center justify-center">
-              {(isAdmin || currentUser?.id === data.driver.id) && !paidMatchesNet(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
-                <button
-                  type="button"
-                  disabled={paidCoversNet(Number.parseFloat(paidDraft || '0') || 0, periodNet)}
-                  onClick={() => setShowAddPaid(true)}
-                  title={paidCoversNet(Number.parseFloat(paidDraft || '0') || 0, periodNet)
-                    ? 'Paid in full — nothing left to add'
-                    : 'Add an amount to what has already been paid'}
-                  aria-label="Add to paid amount"
-                  className="h-[18px] w-[18px] shrink-0 rounded border border-slate-300 dark:border-slate-600 flex items-center justify-center text-[11px] font-bold leading-none disabled:cursor-not-allowed disabled:opacity-40">
+              {/* OWNER RULE (Dec 11 2026): the + and the green check are payroll
+                  actions on a confirmed pay, so neither appears until the driver
+                  has confirmed. The two sit in one cell, close together, with a
+                  little breathing room off the Paid field. */}
+              <div className="flex items-center gap-[2px] pl-1">
+                {(isAdmin || currentUser?.id === data.driver.id) && driverHasConfirmed && !paidMatchesNet(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
+                  <button
+                    type="button"
+                    disabled={paidCoversNet(Number.parseFloat(paidDraft || '0') || 0, periodNet)}
+                    onClick={() => setShowAddPaid(true)}
+                    title={paidCoversNet(Number.parseFloat(paidDraft || '0') || 0, periodNet)
+                      ? 'Paid in full — nothing left to add'
+                      : 'Add an amount to what has already been paid'}
+                    aria-label="Add to paid amount"
+                    className="h-[18px] w-[18px] shrink-0 rounded border border-slate-300 dark:border-slate-600 flex items-center justify-center text-[11px] font-bold leading-none disabled:cursor-not-allowed disabled:opacity-40">
 
-                  +
-                </button> :
-                null}
+                    +
+                  </button> :
+                  null}
+                {(isAdmin || currentUser?.id === data.driver.id) && driverHasConfirmed && paidIsShort(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
+                  <button
+                    type="button"
+                    data-pay-exact-owed="true"
+                    onClick={payExactOwed}
+                    title="Set Paid to what is owed"
+                    aria-label="Set paid to the amount owed"
+                    className="h-[18px] w-[18px] shrink-0 rounded border flex items-center justify-center"
+                    style={{ borderColor: '#16a34a', background: 'rgba(16, 185, 129, 0.14)', color: '#15803d' }}>
+                    <Check className="h-3 w-3" strokeWidth={3} />
+                  </button> :
+                  null}
+              </div>
             </div>
-            <div className="flex items-center justify-center">
-              {(isAdmin || currentUser?.id === data.driver.id) && paidIsShort(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
-                <button
-                  type="button"
-                  data-pay-exact-owed="true"
-                  onClick={payExactOwed}
-                  title="Set Paid to what is owed"
-                  aria-label="Set paid to the amount owed"
-                  className="h-[18px] w-[18px] shrink-0 rounded border flex items-center justify-center"
-                  style={{ borderColor: '#16a34a', background: 'rgba(16, 185, 129, 0.14)', color: '#15803d' }}>
-                  <Check className="h-3 w-3" strokeWidth={3} />
-                </button> :
-                null}
-            </div>
+            <div></div>
           </div>
           }
 
@@ -445,8 +450,11 @@ export default function PayrollMobileCard({
             const variance = Math.round((paidNow - periodNet) * 100) / 100;
             if (!onForwardVariance || !payrollRecordId) return null;
             if (!(isAdmin || currentUser?.id === data.driver.id)) return null;
-            if (!Number.isFinite(variance) || Math.abs(variance) < 0.005) return null;
-            const over = variance > 0;
+            // OWNER RULE (Dec 11 2026): the three buttons only appear on a
+            // confirmed pay, and Forward only once a value has actually been
+            // entered in Paid that is LESS than what the driver should be paid.
+            if (!driverHasConfirmed) return null;
+            if (!(paidNow > 0) || variance >= -0.005) return null;
             const amount = Math.abs(variance);
             return (
               <div className="mt-1 flex justify-end">
@@ -468,14 +476,12 @@ export default function PayrollMobileCard({
                       setForwardingVariance(false);
                     }
                   }}
-                  title={over
-                    ? `Forward the ${formatPayrollAmount(amount)} overpay to the next pay cycle (it comes off that pay)`
-                    : `Forward the ${formatPayrollAmount(amount)} unpaid to the next pay cycle as a bonus`}
-                  aria-label="Forward the unpaid or overpaid amount to the next pay cycle"
+                  title={`Forward the ${formatPayrollAmount(amount)} unpaid to the next pay cycle as a bonus`}
+                  aria-label="Forward the unpaid amount to the next pay cycle"
                   className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold leading-none disabled:opacity-50"
                   style={{ borderColor: '#2563eb', background: 'rgba(37, 99, 235, 0.10)', color: '#1d4ed8' }}>
                   <ArrowRight className="h-3 w-3" strokeWidth={3} />
-                  {forwardingVariance ? 'Forwarding…' : `Forward ${over ? 'overpay' : 'unpaid'} ${formatPayrollAmount(amount)}`}
+                  {forwardingVariance ? 'Forwarding…' : `Forward unpaid ${formatPayrollAmount(amount)}`}
                 </button>
               </div>);
           })()}

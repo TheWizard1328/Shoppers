@@ -2711,11 +2711,21 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                             // matches the Net to the cent.
                             const paidNow = parsePaidAmount(getPaidDraftValue(driverKey, paidFallbackForCard), paidFallbackForCard);
                             const owedNow = paidFallbackForCard;
+                            // OWNER RULE (Dec 11 2026): the +, the green check and
+                            // Forward are payroll actions on a confirmed pay, so none
+                            // of them appear until the driver has confirmed.
+                            if (!driverHasConfirmed) return null;
                             if (paidMatchesNet(paidNow, owedNow)) return null;
                             const coversNow = paidCoversNet(paidNow, owedNow);
+                            // OWNER RULE (Dec 11 2026): Forward only once a value has
+                            // actually been entered in Paid that is LESS than what the
+                            // driver should be paid.
+                            const canForwardNow = paidNow > 0 && paidNow < owedNow - 0.005;
                             return (
                               <div className="flex flex-col items-center gap-[2px]">
-                                <div className="flex items-center gap-[2px]">
+                                {/* + and the green check sit close together, with a
+                                    little breathing room off the Paid field. */}
+                                <div className="flex items-center gap-[2px] pl-1">
                                 <button
                                   type="button"
                                   disabled={coversNow}
@@ -2741,22 +2751,23 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                   </button> :
                                   null}
                                 </div>
-                                {/* OWNER REQUEST (Dec 11 2026): Forward the unpaid or
-                                    overpaid amount into the next pay cycle as a bonus. */}
+                                {/* OWNER REQUEST (Dec 11 2026): Forward the unpaid
+                                    amount into the next pay cycle as a bonus. Shown only
+                                    on a confirmed pay, only once an amount is in Paid,
+                                    and only while that amount is short of the Net. */}
+                                {canForwardNow ?
                                 <button
                                   type="button"
                                   onClick={() => {
                                     skipNextAutoSyncRef.current = true;
                                     forwardPayrollVariance(driverKey, roundCurrency(paidNow - owedNow), owedNow);
                                   }}
-                                  title={paidNow > owedNow
-                                    ? `Forward the ${formatPayrollAmount(paidNow - owedNow)} overpay to the next pay cycle (it comes off that pay)`
-                                    : `Forward the ${formatPayrollAmount(owedNow - paidNow)} unpaid to the next pay cycle as a bonus`}
-                                  aria-label="Forward the unpaid or overpaid amount to the next pay cycle"
+                                  title={`Forward the ${formatPayrollAmount(owedNow - paidNow)} unpaid to the next pay cycle as a bonus`}
+                                  aria-label="Forward the unpaid amount to the next pay cycle"
                                   className="mt-[1px] h-5 w-full shrink-0 whitespace-nowrap rounded border bg-surface flex items-center justify-center text-[9px] font-semibold leading-none cursor-pointer hover:bg-slate-100 px-0.5"
                                   style={{ borderColor: 'var(--border-slate-300)', color: 'var(--text-slate-600)' }}>
                                   Forward
-                                </button>
+                                </button> : null}
                               </div>);
                           })() :
                           null}
