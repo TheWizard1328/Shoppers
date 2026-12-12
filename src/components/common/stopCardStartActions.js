@@ -1605,7 +1605,10 @@ export function useStopCardStartActions({
   }) => {
     // 1. Atomic IDB write — offline-first, no smart-refresh trigger.
     //    This is ESSENTIAL WRITE #1: status + actual_delivery_time.
-    await Promise.allSettled([updateDeliveryLocal(delivery.id, criticalUpdate, { skipSmartRefresh: true })]);
+    // isCompletionAction marks this as a COMPLETION, the only kind of write the
+    // completion-time guard judges (owner directive Dec 12 2026: a manual edit
+    // must bypass it, in either direction).
+    await Promise.allSettled([updateDeliveryLocal(delivery.id, criticalUpdate, { skipSmartRefresh: true, isCompletionAction: true })]);
 
     // 2. Clear breadcrumbs (no-op stub — kept for future use, non-blocking)
     if (pendingBreadcrumbsString) {

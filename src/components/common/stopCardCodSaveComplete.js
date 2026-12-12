@@ -147,7 +147,7 @@ export async function performSaveAndCompleteCOD({
       ...(typeof retroTravelDist === 'number' ? { travel_dist: retroTravelDist } : {})
     };
 
-    await updateDeliveryLocal(delivery.id, completionUpdate, { skipSmartRefresh: true });
+    await updateDeliveryLocal(delivery.id, completionUpdate, { skipSmartRefresh: true, isCompletionAction: true });
     // Square reconcile happens inside runTerminalDeliverySideEffects —
     // the reconciler decides cash-stays / card-removes server-side.
     runTerminalDeliverySideEffects({

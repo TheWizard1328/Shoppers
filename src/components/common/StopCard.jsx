@@ -1500,7 +1500,7 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
                   finished_leg_transport_mode: currentDriverAppUser?.preferred_travel_mode || 'driving',
                 };
                 // 1. Write status update locally + backend
-                await updateDeliveryLocal(targetDelivery.id, completionUpdate, { skipSmartRefresh: true });
+                await updateDeliveryLocal(targetDelivery.id, completionUpdate, { skipSmartRefresh: true, isCompletionAction: true });
 
                 // 2. Recalculate isNextDelivery across all stops for this driver+date — same as executeTerminalAction
                 const allDriverDeliveries = allDeliveries
@@ -1545,7 +1545,7 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
                   finished_leg_transport_mode: currentDriverAppUser?.preferred_travel_mode || 'driving',
                 };
                 // 1. Write status update locally + backend
-                await updateDeliveryLocal(targetDelivery.id, failUpdate, { skipSmartRefresh: true });
+                await updateDeliveryLocal(targetDelivery.id, failUpdate, { skipSmartRefresh: true, isCompletionAction: true });
 
                 // 2. Recalculate isNextDelivery across all stops — same as executeTerminalAction
                 const allDriverDeliveries = allDeliveries

@@ -43,11 +43,14 @@ const FORCE_DELIVERY_UPDATE_FIELDS = new Set(['arrival_time', 'actual_delivery_t
 // address 9 km away, so she was renumbered above Somia Siffledeen at 12:12 and
 // the current leg was anchored 9 km back at her door).
 // actual_delivery_time and arrival_time are FORCE fields, so they bypassed every
-// guard. A finished stop's completion time is now write-once in the forward
-// direction: a later value on an already-terminal row is dropped (the first
-// completion wins). Moving it EARLIER still works, which is how an admin
-// corrects a bad time, and a restart blanks the time, so a genuine
-// re-completion after a restart is unaffected.
+// guard. A COMPLETION ACTION can no longer push a finished stop's time later: on
+// an already-terminal row that already holds a time, a later value is dropped and
+// the first completion wins. Moving it EARLIER still works, and a restart blanks
+// the time, so a genuine re-completion after a restart is unaffected.
+// A MANUAL EDIT IS NEVER JUDGED (owner directive Dec 12 2026): "so a manual edit
+// should bypass this check" and "regardless if the time is after or before". The
+// form, bulk edit and admin corrections all pass straight through, because the
+// guard only runs for a writer that sets options.isCompletionAction.
 const COMPLETION_TIME_FIELDS = new Set(['actual_delivery_time', 'arrival_time']);
 const TERMINAL_FOR_COMPLETION = new Set(['completed', 'failed', 'cancelled']);
 
@@ -66,12 +69,18 @@ export const hasStopOrderChanged = (previousDelivery = {}, nextDelivery = {}) =>
   return normalizeComparableValue(previousStopOrder) !== normalizeComparableValue(nextStopOrder);
 };
 
-const getMeaningfulDeliveryUpdates = async (existingDelivery, updates = {}) => {
+const getMeaningfulDeliveryUpdates = async (existingDelivery, updates = {}, options = {}) => {
   // UPDATE payloads are partial: never mint identity here (see stripIdentityFromUpdate).
   const sanitizedUpdates = await sanitizeDeliveryPayload(stripIdentityFromUpdate(updates, existingDelivery), { stampIdentity: false });
   return Object.entries(sanitizedUpdates).reduce((acc, [key, value]) => {
     // Completion time is write-once forward on a finished stop (see guard above).
-    if (COMPLETION_TIME_FIELDS.has(key)) {
+    // ONLY a completion action is judged here. A manual edit (the delivery form,
+    // a bulk edit, an admin correction) passes through in BOTH directions — owner
+    // directive Dec 12 2026: "so a manual edit should bypass this check" and
+    // "regardless if the time is after or before". The payload cannot tell them
+    // apart (the edit form sends the same fields, including the transport mode),
+    // so the completion paths declare themselves through options.
+    if (options?.isCompletionAction === true && COMPLETION_TIME_FIELDS.has(key)) {
       const _existingStatus = String(existingDelivery?.status || '').toLowerCase();
       const _existingValue = existingDelivery?.[key];
       const _hasExisting = _existingValue !== undefined && _existingValue !== null && String(_existingValue).trim() !== '';
@@ -803,7 +812,7 @@ export const updateDeliveryLocal = async (deliveryId, updates, options = {}) => 
       }
     }
 
-    const meaningfulUpdates = await getMeaningfulDeliveryUpdates(existingDelivery, updates);
+    const meaningfulUpdates = await getMeaningfulDeliveryUpdates(existingDelivery, updates, options);
     if (Object.keys(meaningfulUpdates).length === 0) {
       return existingDelivery;
     }
