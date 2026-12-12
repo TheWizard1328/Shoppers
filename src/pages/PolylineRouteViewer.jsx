@@ -7,9 +7,9 @@ import { useAppData } from '@/components/utils/AppDataContext';
 import PolylineViewer from '@/components/admin/PolylineViewer';
 
 /**
- * Polyline Route Viewer — standalone page.
+ * Route Viewer — standalone page.
  *
- * OWNER REQUEST (Dec 9 2026): "move the polyline Route Viewer out of admin
+ * OWNER REQUEST (Dec 9 2026): "move the Route Viewer out of admin
  * Utilities and onto a sidebar link in the Admin Section bellow the Admin
  * Metrics". It used to be the Routes sub-tab inside Admin Utilities > Data,
  * which meant two clicks and a tab strip to reach it, and the tab unmounted the
@@ -72,7 +72,7 @@ export default function PolylineRouteViewer() {
     <div className="w-full flex flex-col" style={{ background: 'var(--bg-slate-50)', height: '100%', overflow: 'hidden' }}>
       <div className="flex-shrink-0 px-2 md:px-3 pt-2 md:pt-3 pb-2 flex items-center gap-2" style={{ background: 'var(--bg-slate-50)' }}>
         <MapPin className="w-5 h-5 md:w-6 md:h-6 text-emerald-600" />
-        <h1 className="text-xl md:text-3xl font-bold text-body">Polyline Route Viewer</h1>
+        <h1 className="text-xl md:text-3xl font-bold text-body">Route Viewer</h1>
       </div>
       <div className="flex-1 min-h-0 flex flex-col px-2 md:px-3 pb-3">
         <PolylineViewer users={viewerUsers} />
