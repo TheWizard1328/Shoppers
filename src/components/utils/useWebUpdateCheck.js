@@ -17,6 +17,7 @@ import { BUILD_NUMBER } from '@/changeLog';
 import { WEB_VERSION } from '@/version';
 import { base44 } from '@/api/base44Client';
 import { isUpdateSuppressed, clearUpdateAttempts } from '@/components/utils/updateLoopGuard';
+import { getAppShell } from '@/components/utils/deviceUtils';
 
 // OWNER (Nov 23 2026): "we need the background update checks to be more frequent
 // too." 60s instead of 5 minutes; /version.json is a tiny static file and the fetch
@@ -60,6 +61,45 @@ const isEditorEmbedded = () => {
     if (topHost === 'base44.com' || topHost.endsWith('.base44.com')) return true;
   } catch { /* cross-origin parent — already handled above */ }
   return false;
+};
+
+/**
+ * EDITOR SHELL WEBVIEW (owner report Dec 12 2026): "when I am using the native
+ * Android Base 44 editor I keep getting continual notifications for an update
+ * being ready on the web updates. But I'm not getting it when I'm on the web
+ * version of the editor. The editor is not supposed to receive these updates
+ * because the editor updates automatically as soon as it syncs from GitHub."
+ *
+ * The WEB editor is covered by isEditorEmbedded() (it frames the app from
+ * app.base44.com), but the NATIVE Base44 editor app does not frame it: it loads
+ * the preview SANDBOX host directly in its own WebView, so `window.self ===
+ * window.top` and the host is `preview-sandbox--<appId>.base44.app`, which is a
+ * preview surface that deliberately keeps polling (Nov 30 rule: the owner's own
+ * APK/PWA run the preview deployment and must see real updates there). The
+ * result was a preview-host update balloon inside the editor, which the editor's
+ * own GitHub sync clears anyway.
+ *
+ * The editor's WebView is distinguishable: it is a platform-hosted page inside an
+ * Android WebView ("; wv)" in the UA, no Safari token on iOS) that is NOT our
+ * Capacitor shell. Our own APK reports shell 'apk' and keeps polling; a real
+ * Chrome tab never carries the wv marker. Only platform-hosted pages are
+ * considered, so the live site still announces updates even inside a stray
+ * in-app browser.
+ */
+const isEditorShellWebView = () => {
+  try {
+    const host = String(window?.location?.hostname || '').toLowerCase();
+    // Only Base44-platform-served pages. The real deployment origins are ours.
+    if (!/\.base44\.(app|com)$/.test(host)) return false;
+    // Our own APK is a WebView too, and it must keep polling.
+    if (getAppShell() === 'apk') return false;
+    const ua = String(navigator?.userAgent || '');
+    if (/Android/i.test(ua) && /;\s*wv\)/i.test(ua)) return true;
+    if (/iPhone|iPad|iPod/i.test(ua) && !/Safari\//.test(ua) && !/CriOS|FxiOS/i.test(ua)) return true;
+    return false;
+  } catch (_) {
+    return false;
+  }
 };
 
 /**
@@ -283,6 +323,15 @@ export function useWebUpdateCheck() {
     // just the platform rebuilding, and reloading the iframe cannot clear it.
     if (isEditorEmbedded()) {
       console.info('[Update] editor embed — update check disabled (the editor restarts on every sync)');
+      setHasUpdate(false);
+      return () => { mountedRef.current = false; };
+    }
+    // Native Base44 editor app (owner report Dec 12 2026): it loads the preview
+    // sandbox host directly in its own WebView, so it is not framed and the guard
+    // above misses it. Same rule applies — the editor syncs from GitHub itself and
+    // must never be told to update.
+    if (isEditorShellWebView()) {
+      console.info('[Update] editor app webview — update check disabled (the editor syncs from GitHub)');
       setHasUpdate(false);
       return () => { mountedRef.current = false; };
     }
