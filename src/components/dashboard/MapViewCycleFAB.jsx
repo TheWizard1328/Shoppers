@@ -1,4 +1,5 @@
 import { useAppData } from '../utils/AppDataContext';
+import { useGlobalFilters } from '@/components/utils/globalFilters';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { usePanelBottomPx } from '@/components/dashboard/usePanelBottomPx';
 import { motion } from 'framer-motion';
@@ -6,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Target, Maximize2, Minimize2 } from 'lucide-react';
 
 import { fabControlEvents } from '@/components/utils/fabControlEvents';
-import { usePortalWatchCount, useAllPortalWatchers, isDeliveryInStoreScope } from '@/components/utils/portalWatchers';
+import { usePortalWatchCount, useAllPortalWatchers, usePortalWatcherScope, isDeliveryInStoreScope } from '@/components/utils/portalWatchers';
 
 export default function MapViewCycleFAB({
   currentUser = null, filteredDeliveries = [], onClick, currentPhase, hasVisibleCards = false, isAIVisible = false, isLocked = false, isEnabled = true, stopCardsHeight = 75, isMotionDimmed = false, immersiveHidden = false, bottomNavHeight = 0, hideForExpandedCard = false }) {
@@ -74,11 +75,19 @@ export default function MapViewCycleFAB({
     // see" union let a dispatcher pulse other stores' patients.
     return allWatchers.filter((w) => isDeliveryInStoreScope({ store_id: w?.store_id, driver_id: w?.driver_id }, _fabViewerAppUser));
   }, [allWatchers, _fabViewerAppUser]);
-  const balloonWatchers = scopedWatchers;
-  const scopedWatchCount = _fabIsAdmin && !_fabStoreBound
-    ? watchingCount
+  // ── ADMIN-LEVEL SCOPE (owner request Dec 12 2026) ─────────────────────────
+  // An administrator counts EVERY patient watching in the city he has selected,
+  // and the app owner counts every patient watching anywhere — no delivery for the
+  // selected date or the selected driver required. usePortalWatcherScope returns
+  // null for drivers and store-bound accounts, which keep the delivery-based
+  // scoping below. Badge and balloon read the SAME list so they always agree.
+  const _fabSelectedCityId = useGlobalFilters().selectedCityId;
+  const adminWatcherList = usePortalWatcherScope(_fabViewerAppUser, _fabSelectedCityId);
+  const balloonWatchers = adminWatcherList || scopedWatchers;
+  const scopedWatchCount = adminWatcherList
+    ? adminWatcherList.length
     : Math.max(watchingCount, scopedWatchers.length);
-  const hasAnyWatcher = (_fabIsAdmin && !_fabStoreBound) ? allWatchers.length > 0 : scopedWatchCount > 0;
+  const hasAnyWatcher = adminWatcherList ? adminWatcherList.length > 0 : scopedWatchCount > 0;
   // ── NEW-VIEWER ANNOUNCEMENT (owner spec Nov 26 2026) ──────────────────────
   // The balloon is no longer a hover tooltip that can stick open on a touch
   // screen. It announces a patient who has JUST opened the portal and clears

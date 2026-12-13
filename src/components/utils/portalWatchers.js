@@ -207,10 +207,44 @@ export function usePortalWatchCount(deliveries, appUser = null) {
 }
 
 /**
- * React binding: EVERY watcher on the polled date, whatever route or store they
- * belong to (owner request Nov 3 2026). The app owner needs to know a patient is
- * watching a driver even when that route is not the one currently selected, so
- * the FAB keeps its halo; the count badge still uses the scoped hook below.
+ * OWNER REQUEST (Dec 12 2026): "an administrator should see the halo even if the
+ * patient viewing has no deliveries for that day or that driver; the badge should
+ * count the total patients viewing for that city the administrator has selected.
+ * Whereas the app owner myself should be global for all cities and all patients."
+ *
+ * Returns the watcher list an ADMIN-level viewer is allowed to count, or null when
+ * this viewer is not admin-level (a driver or a store-bound dispatcher), in which
+ * case the caller keeps the delivery-intersection scoping it already had.
+ *   • app owner (or app_owner role) → every watcher, every city, no delivery needed
+ *   • admin (not store-bound)       → watchers in the selected city; if no city is
+ *                                     selected, everything (same as before)
+ * Store-bound accounts still go through isDeliveryInStoreScope: a dispatcher who
+ * also carries an admin role must NOT see other stores' viewers (Nov 25 2026).
+ */
+export function usePortalWatcherScope(appUser, selectedCityId) {
+  // The store version MUST be a memo dependency: the hook re-renders on every
+  // presence change, but appUser and the selected city rarely change, so without
+  // it the memo would hand back the first list it ever built.
+  const version = useSyncExternalStore(portalWatchersStore.subscribe, portalWatchersStore.getVersion);
+  return useMemo(() => {
+    const roles = Array.isArray(appUser?.app_roles) ? appUser.app_roles : [];
+    const isOwner = appUser?.is_app_owner === true || roles.includes('app_owner');
+    const isAdmin = isOwner || roles.includes('admin');
+    const storeBound = (roles.includes('dispatcher') || roles.includes('store_owner'))
+      && Array.isArray(appUser?.store_ids) && appUser.store_ids.length > 0;
+    if (!isAdmin || storeBound) return null;
+    const all = Array.from(portalWatchersStore.getWatchers().values());
+    if (isOwner) return all;
+    const city = String(selectedCityId || '');
+    const validCity = city && city !== 'all' && city !== 'waiting-for-selection' && city !== 'select-city';
+    return validCity ? all.filter((w) => String(w?.city_id || '') === city) : all;
+  }, [appUser, selectedCityId, version]);
+}
+
+/**
+ * React binding: EVERY watcher, whatever route, store or city they belong to
+ * (owner request Nov 3 2026, widened Dec 12 2026). Used by admin-level viewers
+ * through usePortalWatcherScope, and by the FAB halo.
  */
 export function useAllPortalWatchers() {
   useSyncExternalStore(portalWatchersStore.subscribe, portalWatchersStore.getVersion);

@@ -26,6 +26,14 @@
       "type": "string",
       "description": "Denormalized display name of the associated store"
     },
+    "city_id": {
+      "type": "string",
+      "description": "City the watched delivery (or the patient's own store) belongs to — lets an administrator count viewers in the city he has selected"
+    },
+    "city_name": {
+      "type": "string",
+      "description": "Denormalized display name of the city above"
+    },
     "delivery_date": {
       "type": "string",
       "format": "date",
