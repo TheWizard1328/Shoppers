@@ -2764,12 +2764,41 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // waiting for the live catalog sweep + collected-today reads. The rows are also
   // merged into THIS device's offline summary, which is how a websocket-delivered
   // snapshot refreshes another device's IDB in the background for a fast next load.
+  // STALE COLLECTED ROWS (owner report Dec 13 2026): "Susan Gillie was processed
+  // through Square at 16:43 Dec 11 so her COD card should not be showing anymore.
+  // Collected items are supposed to clear around 4 or 5 am the following day."
+  // A fresh compute already drops her (its gate keeps a row only when it was
+  // spent, completed or settled on THIS business day), but every other path
+  // repainted a STORED copy of the rows (shared snapshot, offline summary, rows
+  // holder) with no day test at all, so a row computed on Dec 11 stayed on the
+  // card until some later compute overwrote it, and a recompute that returned
+  // nothing kept the previous rows. The collection moment is the row's sortMs
+  // (when Square took the money); the day rolls at 05:00 Edmonton like the rest
+  // of the page. Rows that carry their own keep rule (a Not Tapped mark, a
+  // refund inside its week, card activity rows) are never dropped here.
+  const dropStaleCollectedRows = useCallback((byLoc) => {
+    if (!byLoc || typeof byLoc !== 'object') return byLoc;
+    const todayBiz = edmontonBusinessDayKey(new Date());
+    const out = {};
+    for (const [loc, rows] of Object.entries(byLoc)) {
+      out[loc] = (Array.isArray(rows) ? rows : []).filter((r) => {
+        if (!r) return false;
+        if (r.notTapped || r.carriedOver || r.refunded || r.isCardActivity || r.nonCounted) return true;
+        const ms = Number(r.sortMs);
+        if (!Number.isFinite(ms) || ms <= 0) return true; // no moment on record: leave it to the compute
+        return edmontonBusinessDayKey(new Date(ms)) === todayBiz;
+      });
+    }
+    return out;
+  }, []);
+
   const applyRowsFromSnapshot = useCallback((data) => {
     if (!data) return;
     try {
       if (data.codCollectedToday && Object.keys(data.codCollectedToday).length) {
-        codCollectedTodayRef.current = data.codCollectedToday;
-        setCodCollectedTodayByLoc(data.codCollectedToday);
+        const freshRows = dropStaleCollectedRows(data.codCollectedToday);
+        codCollectedTodayRef.current = freshRows;
+        setCodCollectedTodayByLoc(freshRows);
       }
       if (data.catalogUncollected) {
         catalogUncollectedByLocRef.current = data.catalogUncollected;
@@ -2779,16 +2808,16 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       // it just received, so the chain keeps converging instead of dropping them.
       if (data.codCollectedToday !== undefined || data.catalogUncollected !== undefined) {
         setRowsSnapshot({
-          codCollectedToday: data.codCollectedToday || {},
+          codCollectedToday: dropStaleCollectedRows(data.codCollectedToday || {}),
           catalogUncollected: data.catalogUncollected || {},
         });
       }
       mergeRowsIntoSummarySnapshot(currentUser?.id || null, {
-        codCollectedToday: data.codCollectedToday || {},
+        codCollectedToday: dropStaleCollectedRows(data.codCollectedToday || {}),
         catalogUncollected: data.catalogUncollected || {},
       }).catch?.(() => {});
     } catch {/* rows are best-effort — the live compute below still lands */}
-  }, [currentUser?.id]);
+  }, [currentUser?.id, dropStaleCollectedRows]);
 
   const paintLatestSharedSnapshot = useCallback(async (opts = {}) => {
     try {
@@ -5221,7 +5250,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                     }
                     return rows;
                   })];
-                  const allCollectedRows = [...(codCollectedTodayByLoc[loc.location_id] || []), ...carryOverNotTappedRows, ...dayActivityRows];
+                  const allCollectedRows = [...(dropStaleCollectedRows({ [loc.location_id]: codCollectedTodayByLoc[loc.location_id] || [] })[loc.location_id] || []), ...carryOverNotTappedRows, ...dayActivityRows];
                   // OWNER REQUEST (Dec 5 2026): "make sure all the collected items are
                   // sorted via the time stamps." Collected mixes delivery collections,
                   // Square payment cards, top ups and transfers, so each row is ordered
