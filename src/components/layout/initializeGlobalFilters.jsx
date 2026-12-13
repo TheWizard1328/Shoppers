@@ -27,12 +27,32 @@ export function initializeGlobalFilters(fetchedUser, savedSettings) {
   // to overwrite the good local selection with 'all', and the dashboard then fell
   // back to the admin's own id. Trust order is now: saved server value → the
   // selection already in this device's globalFilters/localStorage → 'all'.
+  // OWNER REPORT (Dec 13 2026): "for administrators and dispatchers, when the app
+  // loads or refreshes on the dashboard it always reloads the selected driver from
+  // the last session. I've been noticing that when I am administrator and the app
+  // owner reloads or refreshes the dashboard it always defaults back to me as the
+  // driver." selected_driver_id is a DEVICE setting, so THIS device's stored value
+  // is by definition the last pick made here. The old order trusted the SERVER copy
+  // first, and on a rate-limited or failed write (common on the editor device) the
+  // server keeps a stale id — usually the admin's own id written once by the
+  // dashboard's old fallback — and every boot restored that over the good local
+  // pick. Local specific driver now wins, then the server copy, then 'all'.
   const savedDriverId = () => {
-    const fromServer = String(s.selected_driver_id || '');
-    if (fromServer) return fromServer;
     const local = String(globalFilters.getSelectedDriverId() || '');
-    return local && local !== 'all' ? local : 'all';
+    if (local && local !== 'all') return local;
+    const fromServer = String(s.selected_driver_id || '');
+    if (fromServer && fromServer !== 'all') return fromServer;
+    return 'all';
   };
+
+  // A saved id equal to the admin's OWN id, with no real pick ever recorded on
+  // this device, is the retired self-default from an early boot — not a choice.
+  // It restores as 'all' so the dashboard stops opening on the admin's own route.
+  const explicitPick = (() => {
+    try { return String(localStorage.getItem('rx_selected_driver_explicit') || ''); } catch (_) { return ''; }
+  })();
+  const dropSelfDefault = (id) =>
+    isAdmin && String(id || '') === String(fetchedUser.id) && explicitPick !== String(fetchedUser.id) ? 'all' : id;
 
   if (isDriverOnly) {
     // Drivers: always today + their own ID
@@ -41,11 +61,11 @@ export function initializeGlobalFilters(fetchedUser, savedSettings) {
   } else if (isDispatcherOnly) {
     // Dispatchers: always today + saved driver pref (or 'all')
     globalFilters.setSelectedDate(todayStr, fetchedUser.id);
-    globalFilters.setSelectedDriverId(savedDriverId(), fetchedUser.id);
+    globalFilters.setSelectedDriverId(dropSelfDefault(savedDriverId()), fetchedUser.id);
   } else if (isAdmin) {
     // Admins: restore saved date + driver, fallback to today/'all'
     globalFilters.setSelectedDate(s.selected_date || todayStr, fetchedUser.id);
-    globalFilters.setSelectedDriverId(savedDriverId(), fetchedUser.id);
+    globalFilters.setSelectedDriverId(dropSelfDefault(savedDriverId()), fetchedUser.id);
   } else {
     // Fallback
     globalFilters.setSelectedDate(todayStr, fetchedUser.id);

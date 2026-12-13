@@ -2425,10 +2425,23 @@ function Dashboard() {
 
     let selection = 'all';
 
-    if (isAdmin && isDriverRole) { if (hasSaved) selection = saved; else if (driverExists(currentUser.id)) selection = currentUser.id; else selection = 'all'; }
+    // OWNER REPORT (Dec 13 2026): an admin who also drives must never be defaulted
+    // to their OWN route when nothing was saved — that fallback wrote the admin's id
+    // into selected_driver_id, and every later boot restored it, so the dashboard
+    // "always defaults back to me as the driver". Admins and the app owner restore
+    // their last pick, and 'all' when there is none; only a driver-only account
+    // defaults to itself (below).
+    if (isAdmin && isDriverRole) { selection = hasSaved ? saved : 'all'; }
     else if (isDriverRole && !isAdmin && !isDispatcherRole) { selection = driverExists(currentUser.id) ? currentUser.id : 'all'; }
     else if (isAdmin) { selection = hasSaved ? saved : 'all'; }
     else { selection = 'all'; }
+    // Same guard as the boot restore: an admin's own id that no real pick ever
+    // recorded is the retired self-default, so open on 'all' instead of their route.
+    if (isAdmin && String(selection) === String(currentUser.id)) {
+      let explicit = '';
+      try { explicit = String(localStorage.getItem('rx_selected_driver_explicit') || ''); } catch (_) {}
+      if (explicit !== String(currentUser.id)) selection = 'all';
+    }
     if (!isDispatcherRole) { setSelectedDriverId(selection); globalFilters.setSelectedDriverId(selection); hasSetInitialDriverDashboard.current = true; return; }
     // DISPATCHER: single store — existing pickup driver → schedule override → store default driver → ''
     hasSetInitialDriverDashboard.current = true;
@@ -2660,6 +2673,10 @@ function Dashboard() {
     driverChangeInProgressRef.current = true;
     hasShownSummaryRef.current.clear();
     const nextTrigger = mapViewTrigger + 1;
+    // OWNER REPORT (Dec 13 2026): remember that a REAL pick was made, so the boot
+    // restore can tell a deliberate choice (including picking yourself) from the old
+    // fallback that wrote the admin's own id with no user action.
+    try { localStorage.setItem('rx_selected_driver_explicit', String(driverId || 'all')); } catch (_) {}
     setSelectedDriverId(driverId);globalFilters.setSelectedDriverId(driverId, currentUser?.id);
     try {
       setIsExpanded(false);setSelectedCardId(null);cardExpandedAtRef.current = null;setAreCardsVisible(false);setCurrentToNextPolyline(null);setDriverRoutes([]);window.dispatchEvent(new CustomEvent('clearRoutePolylines'));
