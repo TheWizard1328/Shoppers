@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Edit, Trash2, Palette, Save, X, Copy, Check, DollarSign, Calendar, CreditCard, Phone, MapPin, Building2 } from "lucide-react";
+import { Edit, Trash2, Palette, Save, X, Copy, Check, DollarSign, Calendar, CreditCard, Phone, MapPin } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar as CalendarComponent } from "@/components/ui/calendar";
@@ -138,30 +138,6 @@ export default function StoreCard({ store, onEdit, onDelete, onSave, currentUser
     }
   };
 
-  // COMPANY ASSIGNMENT (owner request Dec 13 2026): "each of the basic info cards
-  // needs a way to assign the store to a company too. Currently all new stores are
-  // being auto assigned to RGistics." Same durable local-first path as the driver
-  // slot pickers: IDB write, server mutation, invalidate, broadcast and the
-  // storeUpdated event so every open dashboard merges the change.
-  const handleCompanySelect = async (companyId) => {
-    try {
-      const nextCompanyId = companyId === 'none' ? null : companyId;
-      const updatedStore = await updateStoreLocal(store.id, { company_id: nextCompanyId });
-      setEditableStore(updatedStore);
-      const { invalidate } = await import('@/components/utils/dataManager');
-      invalidate('Store');
-      const { broadcastMutation } = await import('@/components/utils/realtimeSync');
-      broadcastMutation('Store', 'update', store.id, updatedStore);
-      window.dispatchEvent(new CustomEvent('storeUpdated', { detail: { storeId: store.id, updatedStore } }));
-    } catch (error) {
-      console.error('Error saving store company:', error);
-    }
-  };
-
-  const companyList = (companies || []).filter((c) => c && c.name);
-  const storeCompany = companyList.find((c) => String(c.id) === String(store.company_id || '')) || null;
-  const canEditCompany = !hideEditDelete && !!currentUser && userHasRole(currentUser, 'admin');
-
   // Helper to get background style for active slots
   const getSlotBgStyle = (isEnabled, hasDriver) => {
     if (isEnabled !== false && hasDriver) {
@@ -272,30 +248,6 @@ export default function StoreCard({ store, onEdit, onDelete, onSave, currentUser
                     }
                   </div>
 
-                  {/* COMPANY ROW (owner request Dec 13 2026) — admin picks the company
-                      right on the card; everyone else just sees which company the store
-                      belongs to. Click is stopped so the card's select handler never
-                      fires while the dropdown is in use. */}
-                  {(canEditCompany || storeCompany) &&
-                  <div className="mt-1 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                    <Building2 className="w-3.5 h-3.5 flex-shrink-0" style={{ color: '#7c3aed' }} />
-                    {canEditCompany ?
-                    <Select value={String(store.company_id || 'none')} onValueChange={handleCompanySelect}>
-                        <SelectTrigger className="h-6 w-auto min-w-[130px] max-w-[200px] px-2 py-0 text-xs text-body bg-surface" style={{ borderColor: 'var(--menu-border)' }}>
-                          <SelectValue placeholder="No company" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="none">No company</SelectItem>
-                          {companyList.map((c) =>
-                        <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
-                        )}
-                        </SelectContent>
-                      </Select> :
-
-                    <span className="text-xs text-soft">{storeCompany?.name || 'No company'}</span>
-                    }
-                  </div>
-                  }
                 </div>
                 
                 {/* Call and navigate buttons - always visible for limited view (drivers/dispatchers), mobile-only for admins */}

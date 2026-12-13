@@ -359,6 +359,15 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
     onSave(dataToSave);
   };
 
+  // Shared column template for the Driver Assignments table (owner request Dec 13
+  // 2026): Day | driver picker | Start | End | driver picker | Start | End.
+  const COL_TEMPLATE = '96px 1fr 104px 104px 1fr 104px 104px';
+  const DAY_ROWS = [
+    { key: 'weekday', label: 'Mon-Fri' },
+    { key: 'saturday', label: 'Saturdays' },
+    { key: 'sunday', label: 'Sundays' }
+  ];
+
   return (
     <div className="store-form-fit space-y-6 w-full max-w-full min-w-0 overflow-x-hidden">
             <form onSubmit={handleSubmit} className="space-y-8">
@@ -366,7 +375,12 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                 <div className="space-y-4">
                     <h3 className="text-lg font-semibold pb-2 text-body" style={{ borderBottom: '1px solid var(--border-slate-200)' }}>Basic Information</h3>
                     
-                    <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-4">
+                    {/* BASIC INFORMATION ROWS (owner request Dec 13 2026):
+                        1) Store Name, Abbreviation, Company, Status on one row
+                        2) Address (2 columns) with Latitude and Longitude
+                        3) City, Phone, Scan Day, Sort Order
+                        4) Assigned Dispatcher, Square Location, Emails */}
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
                         <div>
                             <Label htmlFor="name" className="text-body">Store Name *</Label>
                             <Input
@@ -425,7 +439,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                     </div>
 
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
-                        <div>
+                        <div className="col-span-2">
                             <Label htmlFor="address" className="text-body">Address *</Label>
                             <Input
                 id="address"
@@ -437,52 +451,6 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
 
                         </div>
                         
-                        <div>
-                            <Label htmlFor="phone" className="text-body">Phone Number *</Label>
-                            <PhoneInput
-                id="phone"
-                value={formData.phone}
-                onChange={(value) => setFormData({ ...formData, phone: value })}
-                required
-                className="text-sm" />
-
-                        </div>
-
-                        <div>
-                            <Label htmlFor="city_id" className="text-body">City *</Label>
-                            <Select
-                value={formData.city_id || ''}
-                onValueChange={(value) => setFormData({ ...formData, city_id: value })}
-                required>
-
-                                <SelectTrigger style={{ borderColor: 'var(--menu-border)' }} className="text-body bg-surface">
-                                    <SelectValue placeholder="Select city..." />
-                                </SelectTrigger>
-                                <SelectContent className="z-[10001] bg-surface border-surface" position="popper" sideOffset={4}>
-                                    {sortedCities.map((city) =>
-                  <SelectItem key={city.id} value={city.id} className="text-body">
-                                            {city.name}
-                                        </SelectItem>
-                  )}
-                                </SelectContent>
-                            </Select>
-                        </div>
-
-                        <div>
-                            <Label htmlFor="sort_order" className="text-body">Sort Order</Label>
-                            <Input
-                id="sort_order"
-                name="sort_order"
-                type="number"
-                value={formData.sort_order ?? ''}
-                onChange={(e) => setFormData({ ...formData, sort_order: e.target.value })}
-                placeholder="Optional"
-                style={{ borderColor: 'var(--menu-border)' }} className="text-body bg-surface" />
-
-                        </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
                         <div>
                             <Label htmlFor="latitude" className="text-body">Latitude</Label>
                             <Input
@@ -511,6 +479,76 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
 
                         </div>
 
+                    </div>
+
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
+                        <div>
+                            <Label htmlFor="city_id" className="text-body">City *</Label>
+                            <Select
+                value={formData.city_id || ''}
+                onValueChange={(value) => setFormData({ ...formData, city_id: value })}
+                required>
+
+                                <SelectTrigger style={{ borderColor: 'var(--menu-border)' }} className="text-body bg-surface">
+                                    <SelectValue placeholder="Select city..." />
+                                </SelectTrigger>
+                                <SelectContent className="z-[10001] bg-surface border-surface" position="popper" sideOffset={4}>
+                                    {sortedCities.map((city) =>
+                  <SelectItem key={city.id} value={city.id} className="text-body">
+                                            {city.name}
+                                        </SelectItem>
+                  )}
+                                </SelectContent>
+                            </Select>
+                        </div>
+
+                        <div>
+                            <Label htmlFor="phone" className="text-body">Phone Number *</Label>
+                            <PhoneInput
+                id="phone"
+                value={formData.phone}
+                onChange={(value) => setFormData({ ...formData, phone: value })}
+                required
+                className="text-sm" />
+
+                        </div>
+
+                        <div>
+                          <Label htmlFor="patient_scan_day" className="text-body">Patient Scan Day</Label>
+                          <Select
+                value={formData.patient_scan_day !== null && formData.patient_scan_day !== undefined ? String(formData.patient_scan_day) : 'null'}
+                onValueChange={(v) => setFormData({ ...formData, patient_scan_day: v === 'null' ? null : Number(v) })}>
+                            <SelectTrigger style={{ borderColor: 'var(--menu-border)' }} className="text-body bg-surface">
+                              <SelectValue placeholder="No scan day" />
+                            </SelectTrigger>
+                            <SelectContent className="z-[10001] bg-surface" position="popper" sideOffset={4}>
+                              <SelectItem value="null">No Scan</SelectItem>
+                              <SelectItem value="0">Sunday</SelectItem>
+                              <SelectItem value="1">Monday</SelectItem>
+                              <SelectItem value="2">Tuesday</SelectItem>
+                              <SelectItem value="3">Wednesday</SelectItem>
+                              <SelectItem value="4">Thursday</SelectItem>
+                              <SelectItem value="5">Friday</SelectItem>
+                              <SelectItem value="6">Saturday</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+
+                        <div>
+                            <Label htmlFor="sort_order" className="text-body">Sort Order</Label>
+                            <Input
+                id="sort_order"
+                name="sort_order"
+                type="number"
+                value={formData.sort_order ?? ''}
+                onChange={(e) => setFormData({ ...formData, sort_order: e.target.value })}
+                placeholder="Optional"
+                style={{ borderColor: 'var(--menu-border)' }} className="text-body bg-surface" />
+
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
                         <div>
                             <Label htmlFor="dispatcher_id" className="text-body">Assigned Dispatcher</Label>
                             <Select
@@ -534,27 +572,6 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                   )}
                                 </SelectContent>
                             </Select>
-                        </div>
-
-                        <div>
-                          <Label htmlFor="patient_scan_day" className="text-body">Patient Scan Day</Label>
-                          <Select
-                value={formData.patient_scan_day !== null && formData.patient_scan_day !== undefined ? String(formData.patient_scan_day) : 'null'}
-                onValueChange={(v) => setFormData({ ...formData, patient_scan_day: v === 'null' ? null : Number(v) })}>
-                            <SelectTrigger style={{ borderColor: 'var(--menu-border)' }} className="text-body bg-surface">
-                              <SelectValue placeholder="No scan day" />
-                            </SelectTrigger>
-                            <SelectContent className="z-[10001] bg-surface" position="popper" sideOffset={4}>
-                              <SelectItem value="null">No Scan</SelectItem>
-                              <SelectItem value="0">Sunday</SelectItem>
-                              <SelectItem value="1">Monday</SelectItem>
-                              <SelectItem value="2">Tuesday</SelectItem>
-                              <SelectItem value="3">Wednesday</SelectItem>
-                              <SelectItem value="4">Thursday</SelectItem>
-                              <SelectItem value="5">Friday</SelectItem>
-                              <SelectItem value="6">Saturday</SelectItem>
-                            </SelectContent>
-                          </Select>
                         </div>
 
                         <div>
@@ -716,371 +733,79 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                         Driver Assignments & Pickup Times
                     </h3>
 
-                    {/* Table Header */}
-                    <div className="grid grid-cols-7 gap-2 min-w-[600px] text-sm font-semibold pb-1 text-body-2" style={{ borderBottom: '1px solid var(--border-slate-200)' }}>
-                        <div className="col-span-1">Day</div>
-                        <div className="col-span-3 text-center">AM Shift</div>
-                        <div className="col-span-3 text-center">PM Shift</div>
+                    {/* TABLE (owner request Dec 13 2026): the pickup time windows now sit
+                        on the SAME row as the driver picker, and every row shares one
+                        fixed column template so the Start/End inputs line up in columns
+                        under the AM Shift and PM Shift labels. Explicit gridColumn values
+                        keep a column in place when a shift is switched off. */}
+                    <div className="grid gap-2 min-w-[1000px] text-sm font-semibold pb-1 text-body-2"
+                         style={{ gridTemplateColumns: COL_TEMPLATE, borderBottom: '1px solid var(--border-slate-200)' }}>
+                        <div style={{ gridColumn: '1' }}>Day</div>
+                        <div style={{ gridColumn: '2 / span 3', textAlign: 'center' }}>AM Shift</div>
+                        <div style={{ gridColumn: '5 / span 3', textAlign: 'center' }}>PM Shift</div>
                     </div>
 
-                    {/* Weekdays Row */}
-                    <div className="grid grid-cols-7 gap-2 min-w-[600px] items-start" style={{ borderBottom: '1px solid var(--border-slate-100)' }}>
-                        <div className="col-span-1 font-medium pt-2 text-body-2">
-                            Mon-Fri
+                    {DAY_ROWS.map(({ key: dayKey, label }) => (
+                        <div key={dayKey} className="grid gap-2 min-w-[1000px] items-center"
+                             style={{ gridTemplateColumns: COL_TEMPLATE, borderBottom: '1px solid var(--border-slate-100)' }}>
+                            <div style={{ gridColumn: '1' }} className="font-medium text-body-2">{label}</div>
+                            {[0, 1].map((halfIdx) => {
+                                const half = halfIdx === 0 ? 'am' : 'pm';
+                                const slot = `${dayKey}_${half}`;
+                                const baseCol = halfIdx === 0 ? 2 : 5;
+                                const enabled = formData[`${slot}_enabled`] !== false;
+                                const driverId = formData[`${slot}_driver_id`];
+                                const selected = driverId ? sortedDrivers.find((d) => d.id === driverId) : null;
+                                return (
+                                    <React.Fragment key={slot}>
+                                        <div style={{ gridColumn: `${baseCol}` }} className="flex items-center gap-1.5 min-w-0">
+                                            <Switch
+                                                id={`${slot.replace('_', '-')}-enabled`}
+                                                checked={enabled}
+                                                onCheckedChange={(checked) => setFormData({ ...formData, [`${slot}_enabled`]: checked })} />
+                                            {enabled &&
+                                                <Select
+                                                    value={driverId || 'null'}
+                                                    onValueChange={(value) => handleDriverSelect(value, slot)}>
+                                                    <SelectTrigger className="h-9 flex-1 min-w-0 text-body bg-surface" style={{ borderColor: 'var(--menu-border)' }}>
+                                                        <SelectValue placeholder="Select driver...">
+                                                            {selected ? selected.user_name || selected.full_name : 'Select driver...'}
+                                                        </SelectValue>
+                                                    </SelectTrigger>
+                                                    <SelectContent className="z-[10001] bg-surface border-surface" position="popper" sideOffset={4}>
+                                                        <SelectItem value="null" className="text-body">No Driver</SelectItem>
+                                                        {sortedDrivers.map((driver) =>
+                                                            <SelectItem key={driver.id} value={driver.id} className="text-body">
+                                                                {driver.user_name || driver.full_name}
+                                                            </SelectItem>
+                                                        )}
+                                                    </SelectContent>
+                                                </Select>
+                                            }
+                                        </div>
+                                        {enabled && <>
+                                            <Input
+                                                type="time"
+                                                value={formData[`${slot}_start`] || ''}
+                                                onChange={(e) => setFormData({ ...formData, [`${slot}_start`]: e.target.value })}
+                                                placeholder="Start"
+                                                aria-label={`${label} ${half.toUpperCase()} start`}
+                                                className="h-9 px-1 text-xs text-body bg-surface"
+                                                style={{ gridColumn: `${baseCol + 1}`, borderColor: 'var(--menu-border)' }} />
+                                            <Input
+                                                type="time"
+                                                value={formData[`${slot}_end`] || ''}
+                                                onChange={(e) => setFormData({ ...formData, [`${slot}_end`]: e.target.value })}
+                                                placeholder="End"
+                                                aria-label={`${label} ${half.toUpperCase()} end`}
+                                                className="h-9 px-1 text-xs text-body bg-surface"
+                                                style={{ gridColumn: `${baseCol + 2}`, borderColor: 'var(--menu-border)' }} />
+                                        </>}
+                                    </React.Fragment>
+                                );
+                            })}
                         </div>
-                        
-                        {/* AM Column */}
-                        <div className="col-span-3 space-y-2">
-                            <div className="flex items-center gap-2">
-                                <Switch
-                  id="weekday-am-enabled"
-                  checked={formData.weekday_am_enabled !== false}
-                  onCheckedChange={(checked) => setFormData({ ...formData, weekday_am_enabled: checked })} />
-
-                                <Label htmlFor="weekday-am-enabled" className="text-xs font-medium">
-                                    {formData.weekday_am_enabled !== false ? 'On' : 'Off'}
-                                </Label>
-                            </div>
-                            
-                            {formData.weekday_am_enabled !== false &&
-              <>
-                                    <Select
-                  value={formData.weekday_am_driver_id || 'null'}
-                  onValueChange={(value) => handleDriverSelect(value, "weekday_am")}>
-
-                                        <SelectTrigger className="h-9 text-body bg-surface" style={{ borderColor: 'var(--menu-border)' }}>
-                                            <SelectValue placeholder="Select driver...">
-                                                {formData.weekday_am_driver_id ?
-                      sortedDrivers.find((d) => d.id === formData.weekday_am_driver_id)?.user_name || sortedDrivers.find((d) => d.id === formData.weekday_am_driver_id)?.full_name :
-                      "Select driver..."}
-                                            </SelectValue>
-                                        </SelectTrigger>
-                                        <SelectContent className="z-[10001] bg-surface border-surface" position="popper" sideOffset={4}>
-                                            <SelectItem value="null" className="text-body">No Driver</SelectItem>
-                                            {sortedDrivers.map((driver) =>
-                    <SelectItem key={driver.id} value={driver.id} className="text-body">
-                                                    {driver.user_name || driver.full_name}
-                                                </SelectItem>
-                    )}
-                                        </SelectContent>
-                                    </Select>
-                                    
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <Input
-                    type="time"
-                    value={formData.weekday_am_start || ''}
-                    onChange={(e) => setFormData({ ...formData, weekday_am_start: e.target.value })}
-                    className="h-9 text-xs"
-                    placeholder="Start"
-                    style={{ borderColor: 'var(--menu-border)' }} className="text-body bg-surface" />
-
-                                        <Input
-                    type="time"
-                    value={formData.weekday_am_end || ''}
-                    onChange={(e) => setFormData({ ...formData, weekday_am_end: e.target.value })}
-                    className="h-9 text-xs"
-                    placeholder="End"
-                    style={{ borderColor: 'var(--menu-border)' }} className="text-body bg-surface" />
-
-                                    </div>
-                                </>
-              }
-                        </div>
-
-                        {/* PM Column */}
-                        <div className="col-span-3 space-y-2">
-                            <div className="flex items-center gap-2">
-                                <Switch
-                  id="weekday-pm-enabled"
-                  checked={formData.weekday_pm_enabled !== false}
-                  onCheckedChange={(checked) => setFormData({ ...formData, weekday_pm_enabled: checked })} />
-
-                                <Label htmlFor="weekday-pm-enabled" className="text-xs font-medium">
-                                    {formData.weekday_pm_enabled !== false ? 'On' : 'Off'}
-                                </Label>
-                            </div>
-                            
-                            {formData.weekday_pm_enabled !== false &&
-              <>
-                                    <Select
-                  value={formData.weekday_pm_driver_id || 'null'}
-                  onValueChange={(value) => handleDriverSelect(value, "weekday_pm")}>
-
-                                        <SelectTrigger className="h-9">
-                                            <SelectValue placeholder="Select driver...">
-                                                {formData.weekday_pm_driver_id ?
-                      sortedDrivers.find((d) => d.id === formData.weekday_pm_driver_id)?.user_name || sortedDrivers.find((d) => d.id === formData.weekday_pm_driver_id)?.full_name :
-                      "Select driver..."}
-                                            </SelectValue>
-                                        </SelectTrigger>
-                                        <SelectContent className="z-[10001]" position="popper" sideOffset={4}>
-                                            <SelectItem value="null">No Driver</SelectItem>
-                                            {sortedDrivers.map((driver) =>
-                    <SelectItem key={driver.id} value={driver.id}>
-                                                    {driver.user_name || driver.full_name}
-                                                </SelectItem>
-                    )}
-                                        </SelectContent>
-                                    </Select>
-                                    
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <Input
-                    type="time"
-                    value={formData.weekday_pm_start || ''}
-                    onChange={(e) => setFormData({ ...formData, weekday_pm_start: e.target.value })}
-                    className="h-9 text-xs"
-                    placeholder="Start" />
-
-                                        <Input
-                    type="time"
-                    value={formData.weekday_pm_end || ''}
-                    onChange={(e) => setFormData({ ...formData, weekday_pm_end: e.target.value })}
-                    className="h-9 text-xs"
-                    placeholder="End" />
-
-                                    </div>
-                                </>
-              }
-                        </div>
-                    </div>
-
-                    {/* Saturday Row */}
-                    <div className="grid grid-cols-7 gap-2 min-w-[600px] items-start" style={{ borderBottom: '1px solid var(--border-slate-100)' }}>
-                        <div className="col-span-1 font-medium pt-2 text-body-2">
-                            Saturday
-                        </div>
-                        
-                        {/* AM Column */}
-                        <div className="col-span-3 space-y-2">
-                            <div className="flex items-center gap-2">
-                                <Switch
-                  id="saturday-am-enabled"
-                  checked={formData.saturday_am_enabled !== false}
-                  onCheckedChange={(checked) => setFormData({ ...formData, saturday_am_enabled: checked })} />
-
-                                <Label htmlFor="saturday-am-enabled" className="text-xs font-medium">
-                                    {formData.saturday_am_enabled !== false ? 'On' : 'Off'}
-                                </Label>
-                            </div>
-                            
-                            {formData.saturday_am_enabled !== false &&
-              <>
-                                    <Select
-                  value={formData.saturday_am_driver_id || 'null'}
-                  onValueChange={(value) => handleDriverSelect(value, "saturday_am")}>
-
-                                        <SelectTrigger className="h-9">
-                                            <SelectValue placeholder="Select driver...">
-                                                {formData.saturday_am_driver_id ?
-                      sortedDrivers.find((d) => d.id === formData.saturday_am_driver_id)?.user_name || sortedDrivers.find((d) => d.id === formData.saturday_am_driver_id)?.full_name :
-                      "Select driver..."}
-                                            </SelectValue>
-                                        </SelectTrigger>
-                                        <SelectContent className="z-[10001]" position="popper" sideOffset={4}>
-                                            <SelectItem value="null">No Driver</SelectItem>
-                                            {sortedDrivers.map((driver) =>
-                    <SelectItem key={driver.id} value={driver.id}>
-                                                    {driver.user_name || driver.full_name}
-                                                </SelectItem>
-                    )}
-                                        </SelectContent>
-                                    </Select>
-                                    
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <Input
-                    type="time"
-                    value={formData.saturday_am_start || ''}
-                    onChange={(e) => setFormData({ ...formData, saturday_am_start: e.target.value })}
-                    className="h-9 text-xs"
-                    placeholder="Start" />
-
-                                        <Input
-                    type="time"
-                    value={formData.saturday_am_end || ''}
-                    onChange={(e) => setFormData({ ...formData, saturday_am_end: e.target.value })}
-                    className="h-9 text-xs"
-                    placeholder="End" />
-
-                                    </div>
-                                </>
-              }
-                        </div>
-
-                        {/* PM Column */}
-                        <div className="col-span-3 space-y-2">
-                            <div className="flex items-center gap-2">
-                                <Switch
-                  id="saturday-pm-enabled"
-                  checked={formData.saturday_pm_enabled !== false}
-                  onCheckedChange={(checked) => setFormData({ ...formData, saturday_pm_enabled: checked })} />
-
-                                <Label htmlFor="saturday-pm-enabled" className="text-xs font-medium">
-                                    {formData.saturday_pm_enabled !== false ? 'On' : 'Off'}
-                                </Label>
-                            </div>
-                            
-                            {formData.saturday_pm_enabled !== false &&
-              <>
-                                    <Select
-                  value={formData.saturday_pm_driver_id || 'null'}
-                  onValueChange={(value) => handleDriverSelect(value, "saturday_pm")}>
-
-                                        <SelectTrigger className="h-9">
-                                            <SelectValue placeholder="Select driver...">
-                                                {formData.saturday_pm_driver_id ?
-                      sortedDrivers.find((d) => d.id === formData.saturday_pm_driver_id)?.user_name || sortedDrivers.find((d) => d.id === formData.saturday_pm_driver_id)?.full_name :
-                      "Select driver..."}
-                                            </SelectValue>
-                                        </SelectTrigger>
-                                        <SelectContent className="z-[10001]" position="popper" sideOffset={4}>
-                                            <SelectItem value="null">No Driver</SelectItem>
-                                            {sortedDrivers.map((driver) =>
-                    <SelectItem key={driver.id} value={driver.id}>
-                                                    {driver.user_name || driver.full_name}
-                                                </SelectItem>
-                    )}
-                                        </SelectContent>
-                                    </Select>
-                                    
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <Input
-                    type="time"
-                    value={formData.saturday_pm_start || ''}
-                    onChange={(e) => setFormData({ ...formData, saturday_pm_start: e.target.value })}
-                    className="h-9 text-xs"
-                    placeholder="Start" />
-
-                                        <Input
-                    type="time"
-                    value={formData.saturday_pm_end || ''}
-                    onChange={(e) => setFormData({ ...formData, saturday_pm_end: e.target.value })}
-                    className="h-9 text-xs"
-                    placeholder="End" />
-
-                                    </div>
-                                </>
-              }
-                        </div>
-                    </div>
-
-                    {/* Sunday Row */}
-                    <div className="grid grid-cols-7 gap-2 min-w-[600px] items-start">
-                        <div className="col-span-1 font-medium pt-2 text-body-2">
-                            Sunday
-                        </div>
-                        
-                        {/* AM Column */}
-                        <div className="col-span-3 space-y-2">
-                            <div className="flex items-center gap-2">
-                                <Switch
-                  id="sunday-am-enabled"
-                  checked={formData.sunday_am_enabled !== false}
-                  onCheckedChange={(checked) => setFormData({ ...formData, sunday_am_enabled: checked })} />
-
-                                <Label htmlFor="sunday-am-enabled" className="text-xs font-medium">
-                                    {formData.sunday_am_enabled !== false ? 'On' : 'Off'}
-                                </Label>
-                            </div>
-                            
-                            {formData.sunday_am_enabled !== false &&
-              <>
-                                    <Select
-                  value={formData.sunday_am_driver_id || 'null'}
-                  onValueChange={(value) => handleDriverSelect(value, "sunday_am")}>
-
-                                        <SelectTrigger className="h-9">
-                                            <SelectValue placeholder="Select driver...">
-                                                {formData.sunday_am_driver_id ?
-                      sortedDrivers.find((d) => d.id === formData.sunday_am_driver_id)?.user_name || sortedDrivers.find((d) => d.id === formData.sunday_am_driver_id)?.full_name :
-                      "Select driver..."}
-                                            </SelectValue>
-                                        </SelectTrigger>
-                                        <SelectContent className="z-[10001]" position="popper" sideOffset={4}>
-                                            <SelectItem value="null">No Driver</SelectItem>
-                                            {sortedDrivers.map((driver) =>
-                    <SelectItem key={driver.id} value={driver.id}>
-                                                    {driver.user_name || driver.full_name}
-                                                </SelectItem>
-                    )}
-                                        </SelectContent>
-                                    </Select>
-                                    
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <Input
-                    type="time"
-                    value={formData.sunday_am_start || ''}
-                    onChange={(e) => setFormData({ ...formData, sunday_am_start: e.target.value })}
-                    className="h-9 text-xs"
-                    placeholder="Start" />
-
-                                        <Input
-                    type="time"
-                    value={formData.sunday_am_end || ''}
-                    onChange={(e) => setFormData({ ...formData, sunday_am_end: e.target.value })}
-                    className="h-9 text-xs"
-                    placeholder="End" />
-
-                                    </div>
-                                </>
-              }
-                        </div>
-
-                        {/* PM Column */}
-                        <div className="col-span-3 space-y-2">
-                            <div className="flex items-center gap-2">
-                                <Switch
-                  id="sunday-pm-enabled"
-                  checked={formData.sunday_pm_enabled !== false}
-                  onCheckedChange={(checked) => setFormData({ ...formData, sunday_pm_enabled: checked })} />
-
-                                <Label htmlFor="sunday-pm-enabled" className="text-xs font-medium">
-                                    {formData.sunday_pm_enabled !== false ? 'On' : 'Off'}
-                                </Label>
-                            </div>
-                            
-                            {formData.sunday_pm_enabled !== false &&
-              <>
-                                    <Select
-                  value={formData.sunday_pm_driver_id || 'null'}
-                  onValueChange={(value) => handleDriverSelect(value, "sunday_pm")}>
-
-                                        <SelectTrigger className="h-9">
-                                            <SelectValue placeholder="Select driver...">
-                                                {formData.sunday_pm_driver_id ?
-                      sortedDrivers.find((d) => d.id === formData.sunday_pm_driver_id)?.user_name || sortedDrivers.find((d) => d.id === formData.sunday_pm_driver_id)?.full_name :
-                      "Select driver..."}
-                                            </SelectValue>
-                                        </SelectTrigger>
-                                        <SelectContent className="z-[10001]" position="popper" sideOffset={4}>
-                                            <SelectItem value="null">No Driver</SelectItem>
-                                            {sortedDrivers.map((driver) =>
-                    <SelectItem key={driver.id} value={driver.id}>
-                                                    {driver.user_name || driver.full_name}
-                                                </SelectItem>
-                    )}
-                                        </SelectContent>
-                                    </Select>
-                                    
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <Input
-                    type="time"
-                    value={formData.sunday_pm_start || ''}
-                    onChange={(e) => setFormData({ ...formData, sunday_pm_start: e.target.value })}
-                    className="h-9 text-xs"
-                    placeholder="Start" />
-
-                                        <Input
-                    type="time"
-                    value={formData.sunday_pm_end || ''}
-                    onChange={(e) => setFormData({ ...formData, sunday_pm_end: e.target.value })}
-                    className="h-9 text-xs"
-                    placeholder="End" />
-
-                                    </div>
-                                </>
-              }
-                        </div>
-                    </div>
+                    ))}
                 </div>
 
                 {/* Form Actions */}

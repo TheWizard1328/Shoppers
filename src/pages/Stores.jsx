@@ -481,7 +481,6 @@ export default function StoresPage() {
               onSave={handleSaveStore}
               currentUser={currentUser}
               drivers={drivers}
-              companies={activeCompanies}
               isLimitedView={currentUser && !userHasRole(currentUser, 'admin')}
               hideEditDelete={currentUser && userHasRole(currentUser, 'dispatcher')}
               isDispatcherOtherStore={isDispatcherViewer}
