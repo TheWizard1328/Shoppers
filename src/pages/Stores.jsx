@@ -3,7 +3,8 @@ import { base44 } from "@/api/base44Client";
 import StoreCard from "../components/stores/StoreCard";
 import StoreForm from "../components/stores/StoreForm";
 import { Button } from "@/components/ui/button";
-import { Plus } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Plus, Building2 } from "lucide-react";
 import { getData, invalidate } from "../components/utils/dataManager";
 import { createStoreLocal, updateStoreLocal, deleteStoreLocal } from "../components/utils/offlineMutations";
 import { offlineDB } from "../components/utils/offlineDatabase";
@@ -32,6 +33,34 @@ export default function StoresPage() {
   const maxStoreCountRef = useRef(0);
   const [stores, setStores] = useState(() => contextStores.length ? sortStores(contextStores) : []);
   const [cities, setCities] = useState(() => contextCities.length ? contextCities : []);
+  // COMPANY FILTER (owner request Dec 13 2026): a company selector sits to the left
+  // of + Add Store so the page can be narrowed to one company's stores. Companies
+  // come from the offline copy first (instant, no API call), then the server list.
+  const [companies, setCompanies] = useState([]);
+  const [companyFilter, setCompanyFilter] = useState('all');
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const local = await offlineDB.getAll(offlineDB.STORES.COMPANIES).catch(() => []);
+        if (alive && Array.isArray(local) && local.length) setCompanies(local);
+        const server = await base44.entities.Company.list('-created_date', 50).catch(() => null);
+        if (alive && Array.isArray(server) && server.length) setCompanies(server);
+      } catch (_) { /* filter simply stays hidden */ }
+    })();
+    return () => { alive = false; };
+  }, []);
+  const activeCompanies = React.useMemo(
+    () => (companies || []).filter((c) => c && c.name && c.status !== 'inactive'),
+    [companies]
+  );
+  // A store belongs to a company by its own company_id, or by the company's
+  // store_ids list (the two records are maintained separately, so either counts).
+  const storeMatchesCompany = React.useCallback((store, company) => {
+    if (!store || !company) return true;
+    if (String(store.company_id || '') === String(company.id)) return true;
+    return Array.isArray(company.store_ids) && company.store_ids.includes(store.id);
+  }, []);
 
   // Hydrate stores from offline IndexedDB on mount — runs before AppDataContext syncs
   useEffect(() => {
@@ -63,9 +92,13 @@ export default function StoresPage() {
   // (active + inactive) since they manage store status here.
   const isPureDriverViewer = !!(currentUser && userHasRole(currentUser, 'driver') && !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'dispatcher'));
   const visibleStores = React.useMemo(() => {
-    if (!isPureDriverViewer) return stores;
-    return stores.filter((store) => store.status !== 'inactive');
-  }, [stores, isPureDriverViewer]);
+    let list = isPureDriverViewer ? stores.filter((store) => store.status !== 'inactive') : stores;
+    if (companyFilter !== 'all') {
+      const company = activeCompanies.find((c) => String(c.id) === String(companyFilter));
+      if (company) list = list.filter((store) => storeMatchesCompany(store, company));
+    }
+    return list;
+  }, [stores, isPureDriverViewer, companyFilter, activeCompanies, storeMatchesCompany]);
 
   // ----- Dispatcher limited view for ALL stores -----
   // Dispatchers see every store card in the limited format: basic header
@@ -385,25 +418,48 @@ export default function StoresPage() {
     <div className="h-full flex flex-col overflow-hidden" style={{ background: 'var(--bg-slate-50)' }}>
       {/* Static header */}
       <div className="flex-shrink-0 px-6 pt-6 pb-4 max-w-7xl w-full mx-auto">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <SmartRefreshIndicator inline={true} />
-            <div>
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            {/* Refresh spinner rides the title row, right of the "Stores" text
+                (owner request Dec 13 2026). */}
+            <div className="flex items-center gap-2">
               <h1 className="text-3xl font-bold text-body">Stores</h1>
-              <p className="mt-1 text-label">
-                Manage your pharmacy store locations and schedules
-              </p>
+              <SmartRefreshIndicator inline={true} />
             </div>
+            <p className="mt-1 text-label">
+              Manage your pharmacy store locations and schedules
+            </p>
           </div>
-          {currentUser && userHasRole(currentUser, 'admin') &&
-          <Button
-            onClick={handleAddStore}
-            className="bg-emerald-500 hover:bg-emerald-600">
-            
-              <Plus className="w-5 h-5 mr-2" />
-              Add Store
-            </Button>
-          }
+          <div className="flex items-center gap-2 flex-shrink-0">
+            {/* Company filter — left of + Add Store (owner request Dec 13 2026).
+                Hidden when there is only one company, so it never adds a control
+                that cannot change anything. */}
+            {activeCompanies.length > 1 && !isPureDriverViewer &&
+            <Select value={companyFilter} onValueChange={setCompanyFilter}>
+              <SelectTrigger className="w-[190px] bg-white dark:bg-slate-900">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Building2 className="w-4 h-4 text-slate-500 flex-shrink-0" />
+                  <SelectValue placeholder="All Companies" />
+                </div>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Companies</SelectItem>
+                {activeCompanies.map((c) =>
+                <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+            }
+            {currentUser && userHasRole(currentUser, 'admin') &&
+            <Button
+              onClick={handleAddStore}
+              className="bg-emerald-500 hover:bg-emerald-600">
+              
+                <Plus className="w-5 h-5 mr-2" />
+                Add Store
+              </Button>
+            }
+          </div>
         </div>
 
         {/* Online Status Banner */}
@@ -434,8 +490,12 @@ export default function StoresPage() {
             </div> :
 
           <div className="text-center py-12">
-              <p className="mb-4 text-soft">No stores found</p>
-              {currentUser && userHasRole(currentUser, 'admin') &&
+              <p className="mb-4 text-soft">
+                {companyFilter !== 'all'
+                  ? `No stores found for ${(activeCompanies.find((c) => String(c.id) === String(companyFilter)) || {}).name || 'this company'}`
+                  : 'No stores found'}
+              </p>
+              {companyFilter === 'all' && currentUser && userHasRole(currentUser, 'admin') &&
             <Button onClick={handleAddStore} variant="outline" style={{ borderColor: 'var(--border-slate-300)' }} className="text-body bg-surface">
                   <Plus className="w-4 h-4 mr-2" />
                   Add Your First Store
