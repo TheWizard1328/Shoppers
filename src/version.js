@@ -78,7 +78,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // w82 (Dec 12 2026): the staff Login, Forgot password and Reset password
 // screens no longer autofocus on a phone or tablet either (w81 only covered the
 // patient portal page, but the owner's video showed the staff Login email field).
-export const WEB_VERSION = 93;
+export const WEB_VERSION = 0;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
@@ -86,7 +86,7 @@ export const WEB_VERSION = 93;
 // published bundle is the APK version that existed when it went live. The live
 // site therefore keeps reading v2.[BAKED_APK_DIGIT].[its WEB digit] even after a
 // new APK run bumps the live success count, until the next web publish.
-export const BAKED_APK_DIGIT = 53;
+export const BAKED_APK_DIGIT = 54;
 
 
 /** Successful build-apk.yml run count → APK release count under this scheme. */
