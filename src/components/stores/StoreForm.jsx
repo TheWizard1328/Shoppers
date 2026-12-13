@@ -12,6 +12,8 @@ import { motion } from 'framer-motion';
 import { useAppData } from '../utils/AppDataContext';
 import { base44 } from '@/api/base44Client';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
+import { resolveDeliveryCompanyId } from '@/components/utils/deliveryIdentity';
+import { offlineDB } from '@/components/utils/offlineDatabase';
 
 export default function StoreForm({ store, cities = [], drivers = [], allUsers = [], onSave, onCancel }) {
   // Safely get context - may not be available if rendered outside AppDataProvider
@@ -19,6 +21,24 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
   const setIsFormOverlayOpen = appDataContext?.setIsFormOverlayOpen;
 
   const [squareLocationConfigs, setSquareLocationConfigs] = useState([]);
+  // COMPANY PICKER (owner request Dec 13 2026): the store's company must be a
+  // visible choice, not a silent stamp. Offline copy first, then the server list.
+  const [companies, setCompanies] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const local = await offlineDB.getAll(offlineDB.STORES.COMPANIES).catch(() => []);
+        const list = (local && local.length)
+          ? local
+          : await base44.entities.Company.list('-created_date', 50).catch(() => []);
+        if (alive) setCompanies(Array.isArray(list) ? list.filter((c) => c && c.name) : []);
+      } catch (_) {
+        if (alive) setCompanies([]);
+      }
+    })();
+    return () => { alive = false; };
+  }, []);
 
   useEffect(() => {
     const loadSquareConfigs = async () => {
@@ -92,6 +112,11 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
       dispatcher_id: null,
       square_location_config_id: null,
       status: "active",
+      // OWNER REPORT (Dec 13 2026): every new store was silently stamped with the
+      // default company (RGistics) by createGenericEntityLocal, with no way to pick
+      // one. The form now carries the company explicitly so the value is visible and
+      // editable, and it seeds the same default so nothing changes until you pick.
+      company_id: "",
       pays_app_fees: false,
       app_fee_history: [],
       patient_scan_day: null,
@@ -132,6 +157,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
 
     if (store) {
       const initialData = { ...defaultData, ...store };
+      if (!String(initialData.company_id || '').trim()) initialData.company_id = '';
 
       // Ensure sort_order, latitude, longitude are null if not provided
       initialData.sort_order = store.sort_order ?? null;
@@ -192,7 +218,9 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
 
       return initialData;
     }
-    return defaultData;
+    // New store: seed the SAME company the old silent stamp would have used, so the
+    // choice is visible instead of applied behind the scenes.
+    return { ...defaultData, company_id: resolveDeliveryCompanyId() };
   });
 
   // Sort drivers, users and cities for display
@@ -362,6 +390,23 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                 required
                 style={{ borderColor: 'var(--menu-border)' }} className="text-body bg-surface" />
 
+                        </div>
+
+                        <div>
+                            <Label htmlFor="company_id" className="text-body">Company</Label>
+                            <Select
+                                value={String(formData.company_id || 'none')}
+                                onValueChange={(v) => setFormData({ ...formData, company_id: v === 'none' ? null : v })}>
+                                <SelectTrigger id="company_id" className="h-10 mt-1 text-body bg-surface" style={{ borderColor: 'var(--menu-border)' }}>
+                                    <SelectValue placeholder="No company" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="none">No company</SelectItem>
+                                    {companies.map((c) => (
+                                        <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
                         </div>
 
                         <div>

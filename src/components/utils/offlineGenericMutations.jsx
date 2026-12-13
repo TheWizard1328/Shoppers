@@ -14,7 +14,11 @@ export const createGenericEntityLocal = async ({ entityName, entityData, mutatio
   }
 
   let stampedData = entityData;
-  if (COMPANY_SCOPED_ENTITIES.includes(entityName) && !String(entityData?.company_id || '').trim()) {
+  // OWNER REPORT (Dec 13 2026): a store's company must be a real choice. An explicit
+  // null (the form's "No company") is honoured; only a MISSING or empty company_id is
+  // stamped with the default, so programmatic creates keep the Dec 2 invariant.
+  const _companyChosenAsNone = entityData && Object.prototype.hasOwnProperty.call(entityData, 'company_id') && entityData.company_id === null;
+  if (COMPANY_SCOPED_ENTITIES.includes(entityName) && !_companyChosenAsNone && !String(entityData?.company_id || '').trim()) {
     const { resolveDeliveryCompanyId } = await import('./deliveryIdentity');
     stampedData = { ...entityData, company_id: resolveDeliveryCompanyId() };
   }
