@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { MapPin, Settings, X, CheckCircle2, Loader2 } from 'lucide-react';
 import {
@@ -125,14 +125,14 @@ export default function LocationPermissionModal() {
 
   return (
     <div className="fixed inset-0 z-[60000] flex items-center justify-center bg-black/60 p-4">
-      <div className="w-full max-w-sm rounded-2xl bg-white shadow-2xl overflow-hidden">
+      <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#1a1410] dark:border dark:border-white/10 shadow-2xl overflow-hidden">
         <div className="flex items-start gap-3 p-4 pb-2">
-          <div className="mt-0.5 rounded-full bg-amber-100 p-2">
-            <MapPin className="h-5 w-5 text-amber-600" />
+          <div className="mt-0.5 rounded-full bg-amber-100 dark:bg-amber-500/20 p-2">
+            <MapPin className="h-5 w-5 text-amber-600 dark:text-amber-300" />
           </div>
           <div className="flex-1">
-            <h2 className="text-base font-semibold text-slate-900">Location is required</h2>
-            <p className="mt-1 text-sm text-slate-600">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-[#f5f0ea]">Location is required</h2>
+            <p className="mt-1 text-sm text-slate-600 dark:text-[#a89b8f]">
               {isNative
                 ? 'RxDeliver needs location set to “Allow all the time” so deliveries, breadcrumbs and arrival detection work while the app is closed.'
                 : 'RxDeliver needs location set to “Allow while using the app” so deliveries, breadcrumbs and arrival detection work.'}
@@ -141,7 +141,7 @@ export default function LocationPermissionModal() {
           <button
             type="button"
             onClick={handleDismiss}
-            className="rounded-full p-1 text-slate-400 hover:bg-slate-100"
+            className="rounded-full p-1 text-slate-400 hover:bg-slate-100 dark:text-[#a89b8f] dark:hover:bg-[#241c17]"
             aria-label="Dismiss"
           >
             <X className="h-4 w-4" />
@@ -149,7 +149,7 @@ export default function LocationPermissionModal() {
         </div>
 
         {denied && (
-          <div className="mx-4 mb-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+          <div className="mx-4 mb-2 rounded-lg bg-slate-50 dark:bg-[#241c17] p-3 text-xs text-slate-600 dark:text-[#d6cfc7]">
             {isNative ? (
               <span>
                 Location is currently blocked. Tap <strong>Open settings</strong>, then set Location to
@@ -166,7 +166,7 @@ export default function LocationPermissionModal() {
         )}
 
         {!denied && needsAlways && (
-          <div className="mx-4 mb-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
+          <div className="mx-4 mb-2 rounded-lg bg-amber-50 dark:bg-amber-500/15 p-3 text-xs text-amber-800 dark:text-amber-200">
             Foreground location is on. Set it to <strong>Allow all the time</strong> so GPS keeps
             working in the background.
           </div>
@@ -180,7 +180,11 @@ export default function LocationPermissionModal() {
             </Button>
           )}
           {(denied || needsAlways) && (
-            <Button variant="outline" onClick={handleSettings} className="w-full">
+            <Button
+              variant="outline"
+              onClick={handleSettings}
+              className="w-full dark:bg-[#241c17] dark:text-[#d6cfc7] dark:border-white/15 dark:hover:bg-[#2f251e] dark:hover:text-[#f5f0ea]"
+            >
               <Settings className="h-4 w-4" />
               <span className="ml-2">{isNative ? 'Open settings' : 'How to allow'}</span>
             </Button>
@@ -188,7 +192,7 @@ export default function LocationPermissionModal() {
           <button
             type="button"
             onClick={handleDismiss}
-            className="text-xs text-slate-500 hover:text-slate-700 py-1"
+            className="text-xs text-slate-500 hover:text-slate-700 dark:text-[#a89b8f] dark:hover:text-[#d6cfc7] py-1"
           >
             Not now
           </button>
