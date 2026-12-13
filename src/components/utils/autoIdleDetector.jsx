@@ -188,6 +188,7 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
     movingSince: 0,
     movingTicks: 0,
     departedStopId: null,
+    dayKey: null,             // Edmonton day the persisted state belongs to
     coordsCache: new Map(),
     coordsCacheAt: 0,
   });
@@ -208,6 +209,9 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
     if (!allowed) return;
     const saved = loadState();
     if (saved) {
+      // The persisted day key rides along so the rollover reset only fires on a
+      // real date change, never on a same-day app restart.
+      stateRef.current.dayKey = saved.dayKey || null;
       stateRef.current.window = saved.window || null;
       stateRef.current.pending = saved.pending || null;
       stateRef.current.applied = saved.applied || null;
@@ -253,6 +257,7 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
     saveState({
       window: s.window, pending: s.pending, applied: s.applied, reaskAt: s.reaskAt,
       stillAnchor: s.stillAnchor, movingSince: s.movingSince, movingTicks: s.movingTicks,
+      dayKey: s.dayKey,
     });
   }, []);
 
@@ -596,6 +601,25 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
       // back on duty, and any question already on screen is dropped rather than
       // auto-applying an on-duty flip overnight.
       const { active, lastFinished, finishedList, firstStartMinutes } = await readTodayStops(currentUser.id);
+      // ── DAY ROLLOVER (owner report Dec 13 2026) ──────────────────────────
+      // The applied/pending state is persisted, so a toggle this detector made on
+      // an earlier day could still arm today's "are you back on duty?" question.
+      // The duty ask must always be judged against the CURRENT date, so state that
+      // belongs to a previous day is dropped here before any branch reads it.
+      const todayKey = edmontonTodayKey();
+      if (s.dayKey !== todayKey) {
+        if (s.applied || s.pending) log('day rolled over — clearing previous day detector state');
+        s.dayKey = todayKey;
+        s.applied = null;
+        s.pending = null;
+        s.window = null;
+        s.movingSince = 0;
+        s.movingTicks = 0;
+        s.reaskAt = 0;
+        s.stillAnchor = s.lastFix ? { ...s.lastFix } : null;
+        setPrompt(null);
+        persist();
+      }
       const edmontonMinutes = edmontonNowMinutes();
       const edmontonHour = Math.floor(edmontonMinutes / 60);
       const edmontonDow = new Date(`${edmontonTodayKey()}T00:00:00`).getDay();
@@ -673,6 +697,33 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
           ? edmontonMinutes >= firstStartMinutes - MORNING_LEAD_MINUTES && edmontonMinutes <= firstStartMinutes + MORNING_GRACE_MINUTES
           : edmontonHour >= morningFromHour && edmontonHour < MORNING_TO_HOUR;
         const morningAsk = inMorningWindow && !noStopsLeft;
+        // ── NO WORK TODAY = NO DUTY QUESTION (owner report Dec 13 2026) ──────
+        // "I keep getting this excess movement notification would you like to go
+        // on duty message even though I've got no stops for today. The movement
+        // detection mechanism should only be asking the driver to go on duty if
+        // that driver has stops assigned for that day." The resume branch used to
+        // fire on ANY sustained movement once this detector had applied a toggle
+        // at some point, with no check for work that day, so a driver with an
+        // empty route was nagged every time he drove. Both the resume ask and the
+        // morning ask now require at least one non-terminal stop on TODAY's route
+        // (readTodayStops is keyed to edmontonTodayKey, never the calendar's
+        // selected date), and a resume question already on screen is dropped.
+        const hasWorkToday = (active?.length || 0) > 0;
+        if (!hasWorkToday) {
+          if (s.pending?.kind === 'resume') {
+            log('no stops assigned today — dropping pending resume question');
+            setPrompt(null);
+            s.pending = null;
+          }
+          if (s.movingSince || s.movingTicks) {
+            log('no stops assigned today — duty ask disabled');
+          }
+          s.movingSince = 0;
+          s.movingTicks = 0;
+          s.stillAnchor = s.lastFix ? { ...s.lastFix } : null;
+          persist();
+          return;
+        }
         if ((s.applied && s.applied.anchor) || morningAsk) {
           const fix = s.lastFix;
           if (!s.stillAnchor) s.stillAnchor = { ...fix };
