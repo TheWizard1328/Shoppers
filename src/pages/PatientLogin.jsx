@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Loader2, Phone, HeartPulse, CheckCircle, Mail } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { Loader2, Phone, HeartPulse, CheckCircle, KeyRound, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { verifyPatient } from '@/functions/verifyPatient';
+import { base44 } from '@/api/base44Client';
 import { lookupPatientPhoneMatches } from '@/functions/lookupPatientPhoneMatches';
 import { PatientSessionManager } from '@/components/patient-portal/PatientSessionManager';
 import { patientNameIdentity } from '@/components/utils/patientLinkedRecords';
@@ -15,7 +15,15 @@ const VALID_PHONE_LENGTH = 10;
 
 export default function PatientLogin() {
   const [phone, setPhone] = useState('');
-  const [email, setEmail] = useState('');
+  // PIN login (owner spec Dec 2026): the email check is gone. pinMode is
+  // 'verify' for a patient who has a PIN, 'create' for a first login and
+  // 'replace' after an owner reset handed them the temporary 1234.
+  const [pin, setPin] = useState('');
+  const [pinConfirm, setPinConfirm] = useState('');
+  const [pinMode, setPinMode] = useState('verify');
+  const [tempPin, setTempPin] = useState('');
+  const [resetState, setResetState] = useState('idle'); // idle | sending | sent
+  const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(false);
   const [lookingUp, setLookingUp] = useState(false);
   const [error, setError] = useState('');
@@ -127,37 +135,111 @@ export default function PatientLogin() {
     return () => clearTimeout(lookupTimerRef.current);
   }, [phone]);
 
-  // Whether the email field should be enabled
-  const phoneValid = normalizePhone(phone).length >= VALID_PHONE_LENGTH;
-  const emailEnabled = phoneValid && !!selectedPatient;
+  // A patient without a PIN creates one on this login; one with a PIN verifies it.
+  useEffect(() => {
+    if (!selectedPatient) return;
+    setPinMode(selectedPatient.has_pin ? 'verify' : 'create');
+    setPin('');
+    setPinConfirm('');
+    setTempPin('');
+    setResetState('idle');
+    setNotice('');
+  }, [selectedPatient?.id]);
 
-  // Main login submit
+  const completeLogin = (patient) => {
+    PatientSessionManager.login(patient);
+    setSuccess(true);
+    setTimeout(() => { window.location.href = '/patient-portal'; }, 1200);
+  };
+
+  // Main login submit — verify an existing PIN, or save the new one.
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!selectedPatient) return;
+    if (!/^\d{4,8}$/.test(pin)) {
+      setError('Enter a PIN of 4 to 8 digits.');
+      return;
+    }
     setError('');
+    setNotice('');
+
+    if (pinMode !== 'verify' && pin !== pinConfirm) {
+      setError('Those PINs do not match.');
+      return;
+    }
+
     setLoading(true);
     try {
-      const payload = {
+      if (pinMode !== 'verify') {
+        const res = await base44.functions.invoke('patientPinAuth', {
+          action: 'setPin',
+          patient_id: selectedPatient.id,
+          phone: phone.trim(),
+          pin,
+          current_pin: pinMode === 'replace' ? tempPin : undefined,
+        });
+        const data = res.data || res;
+        if (data?.success && data?.patient) completeLogin(data.patient);
+        else setError(data?.error || 'Could not save your PIN.');
+        return;
+      }
+
+      const res = await base44.functions.invoke('patientPinAuth', {
+        action: 'login',
         patient_id: selectedPatient.id,
         phone: phone.trim(),
-        email: email.trim() || undefined,
-      };
+        pin,
+      });
+      const data = res.data || res;
 
-      const res = await verifyPatient(payload);
-      const data = res.data;
-
-      if (data?.success && data?.patient) {
-        PatientSessionManager.login({ ...data.patient, email: email.trim() || data.patient.email });
-        setSuccess(true);
-        setTimeout(() => { window.location.href = '/patient-portal'; }, 1200);
-      } else {
-        setError(data?.error || 'Verification failed. Please try again.');
+      if (data?.requires_pin_change) {
+        // Temporary PIN accepted — choose a real one before the portal opens.
+        setTempPin(pin);
+        setPinMode('replace');
+        setPin('');
+        setPinConfirm('');
+        setNotice('Your temporary PIN was accepted. Choose a new 4 to 8 digit PIN to finish signing in.');
+        return;
       }
+      if (data?.requires_setup) {
+        setPinMode('create');
+        setPin('');
+        setPinConfirm('');
+        setNotice('Choose a 4 to 8 digit PIN for your next sign-in.');
+        return;
+      }
+      if (data?.success && data?.patient) completeLogin(data.patient);
+      else setError(data?.error || 'Verification failed. Please try again.');
     } catch (err) {
-      setError(err?.response?.data?.error || 'Verification failed. Please check your details.');
+      setError(err?.response?.data?.error || err?.data?.error || 'Verification failed. Please check your details.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Forgot PIN — queue a durable request and alert the App Owner.
+  const handleResetRequest = async () => {
+    if (!selectedPatient) return;
+    setError('');
+    setNotice('');
+    setResetState('sending');
+    try {
+      const res = await base44.functions.invoke('patientPinReset', {
+        action: 'request',
+        patient_id: selectedPatient.id,
+        phone: phone.trim(),
+      });
+      const data = res.data || res;
+      if (data?.ok) {
+        setResetState('sent');
+        setNotice('Your pharmacy has been notified. They will reset your PIN and send you a temporary one.');
+      } else {
+        setResetState('idle');
+        setError(data?.error || 'Could not send the reset request.');
+      }
+    } catch (err) {
+      setResetState('idle');
+      setError(err?.response?.data?.error || 'Could not send the reset request.');
     }
   };
 
@@ -198,6 +280,7 @@ export default function PatientLogin() {
                 </div>
               )}
               {error && <div className="mb-4 p-3 rounded-lg bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-sm">{error}</div>}
+              {notice && <div className="mb-4 p-3 rounded-lg bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-900 text-blue-700 dark:text-blue-300 text-sm">{notice}</div>}
 
               <form onSubmit={handleSubmit} className="space-y-4">
 
@@ -303,34 +386,73 @@ export default function PatientLogin() {
                   </div>
                 )}
 
-                {/* 3) Email — replaces "Full Name"; disabled until phone valid + patient selected */}
-                <div className="space-y-2">
-                  <Label htmlFor="email" className={!emailEnabled ? 'text-slate-400 dark:text-slate-400' : ''}>
-                    Email Address
-                    {!emailEnabled && <span className="ml-1 text-xs font-normal">(enter phone first)</span>}
-                    {emailEnabled && !selectedPatient?.has_email && <span className="ml-1 text-xs font-normal text-blue-600">(you'll set this on first login)</span>}
-                  </Label>
-                  <div className="relative">
-                    <Mail className={`absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 ${emailEnabled ? 'text-slate-400 dark:text-slate-400' : 'text-slate-300'}`} />
-                    <Input
-                      id="email"
-                      type="email"
-                      placeholder={emailEnabled ? 'you@example.com' : 'Enter phone number first'}
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      className={`pl-10 h-12 ${!emailEnabled ? 'bg-slate-50 dark:bg-slate-800 text-slate-400 dark:text-slate-400 cursor-not-allowed' : ''}`}
-                      disabled={!emailEnabled}
-                      required={emailEnabled && selectedPatient?.has_email}
-                    />
+                {/* 3) PIN — replaces the old email check (owner spec Dec 2026) */}
+                {selectedPatient && (
+                  <div className="space-y-3">
+                    <div className="space-y-2">
+                      <Label htmlFor="pin">
+                        {pinMode === 'create' ? 'Create Your PIN' : pinMode === 'replace' ? 'Choose Your New PIN' : 'Your PIN'}
+                        <span className="ml-1 text-xs font-normal text-slate-500 dark:text-slate-400">(4 to 8 digits)</span>
+                        {pinMode === 'verify' && selectedPatient?.pin_temp && (
+                          <span className="ml-1 text-xs font-normal text-amber-600 dark:text-amber-400">(temporary PIN)</span>
+                        )}
+                      </Label>
+                      <div className="relative">
+                        <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-400" />
+                        <Input
+                          id="pin"
+                          type="password"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          pattern="[0-9]*"
+                          maxLength={8}
+                          placeholder="••••"
+                          value={pin}
+                          onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                          className="pl-10 h-12 tracking-[0.35em]"
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    {pinMode !== 'verify' && (
+                      <div className="relative">
+                        <ShieldCheck className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-400" />
+                        <Input
+                          id="pinConfirm"
+                          type="password"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          pattern="[0-9]*"
+                          maxLength={8}
+                          placeholder="Re-enter PIN"
+                          value={pinConfirm}
+                          onChange={(e) => setPinConfirm(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                          className="pl-10 h-12 tracking-[0.35em]"
+                          required
+                        />
+                      </div>
+                    )}
+
+                    {pinMode === 'verify' && (
+                      <button
+                        type="button"
+                        onClick={handleResetRequest}
+                        disabled={resetState !== 'idle'}
+                        className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:underline disabled:opacity-60"
+                      >
+                        {resetState === 'sending' ? 'Sending request...' : resetState === 'sent' ? 'Reset requested' : 'Forgot your PIN? Request a reset'}
+                      </button>
+                    )}
                   </div>
-                </div>
+                )}
 
                 <Button
                   type="submit"
                   className="w-full h-12 font-medium bg-slate-900 hover:bg-slate-800 text-white dark:bg-slate-100 dark:hover:bg-white dark:text-slate-900"
-                  disabled={loading || success || !selectedPatient}
+                  disabled={loading || success || !selectedPatient || pin.length < 4}
                 >
-                  {loading ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Verifying...</> : 'Access My Deliveries'}
+                  {loading ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Verifying...</> : pinMode === 'verify' ? 'Access My Deliveries' : 'Save PIN & Continue'}
                 </Button>
               </form>
           </>

@@ -1,0 +1,80 @@
+{
+  "name": "PinResetRequest",
+  "type": "object",
+  "description": "Patient portal PIN reset queue. Created by the public patient login page (service role), shown to the App Owner in an in-app dialog and closed when the owner clears the PIN to the temporary 1234.",
+  "properties": {
+    "patient_id": {
+      "type": "string",
+      "description": "Patient record that asked for the reset"
+    },
+    "patient_name": {
+      "type": "string",
+      "description": "Patient name at request time (denormalized for the owner dialog)"
+    },
+    "phone": {
+      "type": "string",
+      "description": "Phone number the patient used on the login screen"
+    },
+    "store_id": {
+      "type": "string",
+      "description": "Store the patient belongs to at request time"
+    },
+    "store_name": {
+      "type": "string",
+      "description": "Store name at request time"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "completed"
+      ],
+      "enumColors": [
+        "yellow",
+        "green"
+      ],
+      "default": "pending",
+      "description": "pending = waiting for the owner; completed = PIN cleared to the temporary 1234"
+    },
+    "requested_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the patient asked for the reset"
+    },
+    "resolved_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the owner cleared the PIN"
+    },
+    "resolved_by_name": {
+      "type": "string",
+      "description": "Name of the owner who cleared the PIN"
+    }
+  },
+  "required": [
+    "patient_id",
+    "status"
+  ],
+  "rls": {
+    "read": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

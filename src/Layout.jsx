@@ -26,6 +26,7 @@ import { Switch } from "@/components/ui/switch";
 import { getEffectiveUser, clearUserCache } from "./components/utils/auth";
 import { applyTestModeOverlay } from "./components/utils/testMode";
 import TestModeBanner from "./components/layout/TestModeBanner";
+import OwnerPinResetDialog from "./components/patients/OwnerPinResetDialog";
 import { base44 } from '@/api/base44Client';
 import { motion, AnimatePresence } from "framer-motion";
 import { userHasRole, getPrimaryRole, formatRoles, isAppOwner } from './components/utils/userRoles';
@@ -2234,6 +2235,8 @@ export default function Layout({ children, currentPageName }) {
                 receive an alert yet. */}
             <EmergencyController currentUser={currentUser} />
             <TestModeBanner />
+            {/* Owner-only queue: patient portal PIN reset requests (Dec 2026) */}
+            <OwnerPinResetDialog currentUser={currentUser} />
             {/* Dispatcher geo-fence — mobile-only, full-screen block when off-site (Sep 15, 2026) */}
             <DispatcherLocationGate />
           </AppDataProvider>

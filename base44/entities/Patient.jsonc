@@ -88,7 +88,11 @@
           },
           "status": {
             "type": "string",
-            "enum": ["completed", "failed", "returned"],
+            "enum": [
+              "completed",
+              "failed",
+              "returned"
+            ],
             "description": "Terminal delivery status"
           },
           "return_delivery_id": {
@@ -113,14 +117,18 @@
             "description": "Store name for the return run, for history display"
           }
         },
-        "required": ["id", "delivery_date", "status"]
+        "required": [
+          "id",
+          "delivery_date",
+          "status"
+        ]
       },
       "default": []
     },
     "last_delivery_date": {
       "type": "string",
       "format": "date",
-      "description": "DEPRECATED — being replaced by delivery_history[0].delivery_date. Kept during transition only."
+      "description": "DEPRECATED \u2014 being replaced by delivery_history[0].delivery_date. Kept during transition only."
     },
     "last_login_date": {
       "type": "string",
@@ -176,7 +184,7 @@
     "care_pros": {
       "type": "boolean",
       "default": false,
-      "description": "Care Pro's flag — replaces COD with CP Name and Envelope Count fields"
+      "description": "Care Pro's flag \u2014 replaces COD with CP Name and Envelope Count fields"
     },
     "cp_name": {
       "type": "string",
@@ -258,6 +266,20 @@
     "signature_image_url": {
       "type": "string",
       "description": "URL to the patient's saved proof of delivery signature"
+    },
+    "patient_pin": {
+      "type": "string",
+      "description": "Patient portal PIN as a salted PBKDF2-SHA256 hash (pbkdf2:iterations:saltHex:hashHex). NEVER plaintext. Empty/missing = the patient must create a PIN on their next login."
+    },
+    "patient_pin_temp": {
+      "type": "boolean",
+      "default": false,
+      "description": "True while the PIN is the temporary 1234 issued by an owner reset. The portal forces the patient to choose a new PIN before it opens."
+    },
+    "pincode_last_updated": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the patient's PIN was last set or reset"
     }
   },
   "required": [

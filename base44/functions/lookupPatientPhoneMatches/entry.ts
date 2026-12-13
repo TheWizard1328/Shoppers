@@ -46,6 +46,10 @@ Deno.serve(async (req) => {
     const shape = (p) => ({
       id: p.id,
       full_name: p.full_name,
+      // PIN login (owner spec Dec 2026): has_pin drives "enter your PIN" vs
+      // "create a PIN"; pin_temp tells the login page a reset is pending.
+      has_pin: !!p.patient_pin,
+      pin_temp: p.patient_pin_temp === true,
       has_email: !!(p.email && p.email.trim()),
       status: p.status || 'active',
       store_abbreviation: storeAbbrev.get(p.store_id) || '',
