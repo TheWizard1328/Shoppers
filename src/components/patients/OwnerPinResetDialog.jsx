@@ -122,7 +122,7 @@ export default function OwnerPinResetDialog({ currentUser }) {
               </div>
               <Button
                 size="sm"
-                className="shrink-0 bg-slate-900 hover:bg-slate-800 text-white dark:bg-slate-100 dark:hover:bg-white dark:text-slate-900"
+                className="shrink-0 bg-amber-500 hover:bg-amber-600 text-slate-950 dark:bg-amber-400 dark:hover:bg-amber-300 dark:text-slate-950"
                 onClick={() => clearPin(request)}
                 disabled={busyId === request.id}
               >
