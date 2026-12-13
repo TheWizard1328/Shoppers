@@ -285,7 +285,13 @@ class DriverLocationPoller {
        // ========================================
        if (!isSelf) {
          const updatedAt = user.location_updated_at ? new Date(user.location_updated_at).getTime() : 0;
-         if (!updatedAt || (currentTime - updatedAt) > maxStaleTime) {
+         // OWNER REPORT (Dec 12 2026): an on-break driver's marker vanished. An
+         // ACTIVE-DUTY driver (on duty or on break) is exempt from this 5-minute
+         // gate — the marker shows ORANGE when stale instead of disappearing, per
+         // the Oct 16 owner rule. Break is active duty and a backgrounded WebView
+         // throttles the heartbeat, so this gate was deleting the marker first.
+         const _activeDutyDriver = user.driver_status === 'on_duty' || user.driver_status === 'on_break';
+         if (!updatedAt || ((currentTime - updatedAt) > maxStaleTime && !_activeDutyDriver)) {
            return false;
          }
        }
@@ -317,7 +323,7 @@ class DriverLocationPoller {
        // RULE 3: Admins (non-AppOwners) — see all on_duty drivers for selected city
        // ========================================
        if (isAdmin) {
-         if (user.driver_status !== 'on_duty') return false;
+         if (user.driver_status !== 'on_duty' && user.driver_status !== 'on_break') return false;
          // City filter: admins see drivers in their selected city
          if (currentUserCityId) {
            const userCityIds = user.city_ids && user.city_ids.length > 0 ? user.city_ids : (user.city_id ? [user.city_id] : []);
@@ -331,7 +337,7 @@ class DriverLocationPoller {
        // Location gate needed, and no delivery/store matching required.
        // ========================================
        if (isDispatcher && !isDriver) {
-         if (user.driver_status !== 'on_duty') return false;
+         if (user.driver_status !== 'on_duty' && user.driver_status !== 'on_break') return false;
 
          if (currentUserCityId) {
            const userCityIds = user.city_ids && user.city_ids.length > 0 ? user.city_ids : (user.city_id ? [user.city_id] : []);

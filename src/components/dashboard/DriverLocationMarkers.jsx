@@ -339,7 +339,15 @@ const DriverLocationMarkers = ({ users, currentUser, activeDriver, deliveries = 
     // (device offline, app backgrounded, GPS suspended) STAYS visible in ORANGE
     // instead of vanishing — the staleness icon color already handles it.
     // Off-duty/offline drivers still need a fresh heartbeat to show at all.
-    const staysVisibleWhenStale = user.driver_status === 'on_duty' && user.status !== 'inactive';
+    //
+    // OWNER REPORT (Dec 12 2026): a driver on BREAK vanished off the map even
+    // though his APK was still heartbeating. Break is an active duty state (the
+    // tracker keeps breadcrumbs and heartbeats through it), and a backgrounded
+    // WebView throttles the 15s timer, so the timestamp slides past 5 minutes and
+    // the marker blinked out and back. Break now gets the same rule as on duty:
+    // stay on the map, shown orange once stale.
+    const _activeDutyStatus = user.driver_status === 'on_duty' || user.driver_status === 'on_break';
+    const staysVisibleWhenStale = _activeDutyStatus && user.status !== 'inactive';
 
     // ── ROLE-BASED VISIBILITY RULES ──
     // App Owner: sees ANY driver with a fresh heartbeat (< 5 min) — no gate on
@@ -352,12 +360,14 @@ const DriverLocationMarkers = ({ users, currentUser, activeDriver, deliveries = 
     // Admin: sees all on_duty drivers (fresh heartbeat OR stale-but-on-duty,
     // shown orange) — city filter applied in DeliveryMap.jsx
     if (isAdmin) {
-      return (hasFreshHeartbeat || staysVisibleWhenStale) && user.driver_status === 'on_duty';
+      // Break is duty: an admin must still see a driver who is on a break.
+      return (hasFreshHeartbeat || staysVisibleWhenStale) && _activeDutyStatus;
     }
 
     // Dispatcher: sees all on_duty drivers in their same city — no Share Location gate.
     if (isDispatcher && !isSelf) {
-      if (user.driver_status !== 'on_duty') return false;
+      // Break is duty: a dispatcher must still see a driver who is on a break.
+      if (!_activeDutyStatus) return false;
       if (user.status === 'inactive') return false;
 
       const currentUserCityId = currentUser?.city_id;

@@ -12,7 +12,8 @@ import { calculateDistanceKm } from '@/components/utils/geoUtils';
  * ONLY runs on driver's mobile device - not on dispatchers or desktop
  * Updates ETAs when:
  * 1. Driver is in motion (location changed by >500m)
- * 2. Driver is On Duty (paused when Off Duty or On Break)
+ * 2. Driver is On Duty or On Break (paused only when Off Duty); a break also
+ *    re-runs the pass every 5 minutes because a break fires no events
  */
 export default function ETATracker({ 
   selectedDriverId, 
@@ -44,8 +45,11 @@ export default function ETATracker({
       return;
     }
 
-    // CRITICAL: Only run when driver is On Duty (pause when Off Duty or On Break)
-    if (currentUser.driver_status !== 'on_duty') {
+    // CRITICAL: run while the driver is on duty OR on break (owner report Dec 12
+    // 2026). A break is an active duty state: the route still exists and patients
+    // are still waiting, so their ETAs must keep being corrected. Only off duty
+    // pauses the tracker now.
+    if (currentUser.driver_status !== 'on_duty' && currentUser.driver_status !== 'on_break') {
       console.log('⏸️ [ETATracker] Paused - driver not on duty (status:', currentUser.driver_status, ')');
       if (intervalRef.current) {
         clearInterval(intervalRef.current);
@@ -200,6 +204,22 @@ export default function ETATracker({
         inFlightRef.current = false;
       }
     };
+
+    // ── ON-BREAK ETA HEARTBEAT (owner request Dec 12 2026) ──────────────────
+    // ETAs are event-driven: a status change, an optimization, a pickup. A break
+    // produces none of those, so every waiting patient's ETA froze at its
+    // pre-break value and drifted further behind with each passing minute. While
+    // the driver is on break, re-run the same pass on an interval so the times
+    // stay honest (5 minutes is well inside the app's Google/HERE budget, and it
+    // only runs during a break).
+    const BREAK_ETA_REFRESH_MS = 5 * 60 * 1000;
+    if (currentUser.driver_status === 'on_break') {
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
+      intervalRef.current = setInterval(() => { updateETAs(5); }, BREAK_ETA_REFRESH_MS);
+    }
 
     // Listen for events that should trigger ETA updates
     const handleETAUpdateEvent = (event) => {

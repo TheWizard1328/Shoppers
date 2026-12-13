@@ -117,6 +117,13 @@ export function buildPatientDeliveryMessage({ state, patientName, etaText, windo
     // OWNER APPROVED COPY (Nov 25 2026): the stop was passed to another driver.
     case 'handoff':
       return `Dear ${name}, Your Rx delivery is now with ${driverName}, ETA ${window}`;
+    // OWNER REQUEST (Dec 12 2026): a driver on break stops the route without
+    // changing any stop's status, so the patient heard nothing while their ETA
+    // quietly slipped. One short notice per break, quoting the current window.
+    case 'break':
+      return window
+        ? `Dear ${name}, Your driver is on a short break. Your Rx delivery ETA is ${window} and will update when they are back on the road.`
+        : `Dear ${name}, Your driver is on a short break. Your Rx delivery ETA will update when they are back on the road.`;
     // OWNER REQUEST (Nov 26 2026): the driver's device already knows the moment it
     // arrives (the Navigate button becomes Update GPS and immersive mode drops).
     // The patient hears about it once, from that same detection.
@@ -413,6 +420,35 @@ export function usePatientDeliveryPushes({ deliveries, patients, currentUser, en
           await pushPatient(delivery.patient_id, title, body, `rx-delayed-${delivery.id}`, { store_id: delivery.store_id, store_name: delivery.store_name });
           entry.etaEnd = newEnd;
           entry.delayedAt = now;
+        }
+      }
+
+      // ── 7. DRIVER ON BREAK (owner request Dec 12 2026) ───────────────────
+      // A break is the one state where the route is live, the patient is still
+      // waiting, and NOTHING moves: no status change, no completion, so no
+      // notice and no corrected ETA. The driver's own primary device is the only
+      // place that knows the break, so it tells the stops that are already on the
+      // way (in transit / en route). One notice per break episode: the ledger
+      // keeps the last break notice time and a new one only goes out after 2h,
+      // so a reload or a long break cannot spam the patient.
+      const _selfDriverId = String(userRef.current?.user_id || userRef.current?.id || '');
+      const _selfOnBreak = String(userRef.current?.driver_status || '') === 'on_break';
+      if (primaryDevice && _selfOnBreak && _selfDriverId && driverId === _selfDriverId
+        && dateKey === today && (status === 'in_transit' || status === 'en_route') && !collected) {
+        const BREAK_NOTICE_REPEAT_MS = 2 * 60 * 60 * 1000;
+        const lastBreakNotice = Number(entry.breakAt || 0);
+        if (!lastBreakNotice || now - lastBreakNotice > BREAK_NOTICE_REPEAT_MS) {
+          const body = buildPatientDeliveryMessage({
+            state: 'break',
+            patientName,
+            window: eta != null ? windowText(eta) : '',
+          });
+          await pushPatient(delivery.patient_id, title, body, `rx-break-${delivery.id}`, {
+            store_id: delivery.store_id,
+            store_name: delivery.store_name,
+            sender_name: String(delivery.driver_name || '').trim(),
+          });
+          entry.breakAt = now;
         }
       }
 

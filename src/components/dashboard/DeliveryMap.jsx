@@ -1351,9 +1351,16 @@ function DeliveryMap({
       const isSelf = user.id === currentUserId || user.user_id === currentUserId;
 
       // ── GLOBAL HEARTBEAT CHECK — non-self markers require location update within 5 min ──
+      // OWNER REPORT (Dec 12 2026): a driver on break dropped off the map entirely.
+      // An ACTIVE-DUTY driver (on duty or on break) is exempt from this gate: the
+      // Oct 16 rule is that a stale active driver stays visible and turns ORANGE
+      // (createDriverIcon already does that). Break is active duty, and a
+      // backgrounded WebView throttles the 15s heartbeat, so the old gate here
+      // deleted the marker before the staleness colour could ever apply.
       if (!isSelf) {
         const locUpdatedAt = user.location_updated_at ? new Date(user.location_updated_at).getTime() : 0;
-        if (!locUpdatedAt || (now - locUpdatedAt) > fiveMinutesMs) return null;
+        const _activeDutyDriver = user.driver_status === 'on_duty' || user.driver_status === 'on_break';
+        if (!locUpdatedAt || ((now - locUpdatedAt) > fiveMinutesMs && !_activeDutyDriver)) return null;
       }
 
       // ── VISIBILITY RULES (single source of truth for location marker visibility) ──
@@ -1363,11 +1370,11 @@ function DeliveryMap({
         // No status/city/location_tracking_enabled check — app owner sees all broadcasting drivers
         // (heartbeat recency already checked above, inactive already filtered above)
       } else if (isAdmin && !isSelf) {
-        // Admin: sees all on_duty drivers for the selected city
-        if (user.driver_status !== 'on_duty') return null;
+        // Admin: sees all on-duty and on-break drivers for the selected city
+        if (user.driver_status !== 'on_duty' && user.driver_status !== 'on_break') return null;
       } else if (isDispatcher && !isSelf) {
-        // Dispatcher: sees all on_duty drivers in their same city — no Share Location gate.
-        if (user.driver_status !== 'on_duty') return null;
+        // Dispatcher: sees all on-duty and on-break drivers in their same city — no Share Location gate.
+        if (user.driver_status !== 'on_duty' && user.driver_status !== 'on_break') return null;
       } else if (isDriver && !isSelf) {
         // Driver: sees same-city drivers with Share Location ON — no On Duty gate.
         // Location sharing auto-turns off when off duty/break, but can be left on manually.
