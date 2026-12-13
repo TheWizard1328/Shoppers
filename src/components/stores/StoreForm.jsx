@@ -29,15 +29,15 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
     (async () => {
       try {
         const local = await offlineDB.getAll(offlineDB.STORES.COMPANIES).catch(() => []);
-        const list = (local && local.length)
-          ? local
-          : await base44.entities.Company.list('-created_date', 50).catch(() => []);
+        const list = local && local.length ?
+        local :
+        await base44.entities.Company.list('-created_date', 50).catch(() => []);
         if (alive) setCompanies(Array.isArray(list) ? list.filter((c) => c && c.name) : []);
       } catch (_) {
         if (alive) setCompanies([]);
       }
     })();
-    return () => { alive = false; };
+    return () => {alive = false;};
   }, []);
 
   useEffect(() => {
@@ -363,10 +363,10 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
   // 2026): Day | driver picker | Start | End | driver picker | Start | End.
   const COL_TEMPLATE = '96px 1fr 104px 104px 1fr 104px 104px';
   const DAY_ROWS = [
-    { key: 'weekday', label: 'Mon-Fri' },
-    { key: 'saturday', label: 'Saturdays' },
-    { key: 'sunday', label: 'Sundays' }
-  ];
+  { key: 'weekday', label: 'Mon-Fri' },
+  { key: 'saturday', label: 'Saturdays' },
+  { key: 'sunday', label: 'Sundays' }];
+
 
   return (
     <div className="store-form-fit space-y-6 w-full max-w-full min-w-0 overflow-x-hidden">
@@ -376,10 +376,10 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                     <h3 className="text-lg font-semibold pb-2 text-body" style={{ borderBottom: '1px solid var(--border-slate-200)' }}>Basic Information</h3>
                     
                     {/* BASIC INFORMATION ROWS (owner request Dec 13 2026):
-                        1) Store Name, Abbreviation, Company, Status on one row
-                        2) Address (2 columns) with Latitude and Longitude
-                        3) City, Phone, Scan Day, Sort Order
-                        4) Assigned Dispatcher, Square Location, Emails */}
+               1) Store Name, Abbreviation, Company, Status on one row
+               2) Address (2 columns) with Latitude and Longitude
+               3) City, Phone, Scan Day, Sort Order
+               4) Assigned Dispatcher, Square Location, Emails */}
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
                         <div>
                             <Label htmlFor="name" className="text-body">Store Name *</Label>
@@ -394,7 +394,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                         </div>
 
                         <div>
-                            <Label htmlFor="abbreviation" className="text-body">Abbreviation (2 chars) *</Label>
+                            <Label htmlFor="abbreviation" className="text-body">Abbr (2 chars) *</Label>
                             <Input
                 id="abbreviation"
                 name="abbreviation"
@@ -409,16 +409,16 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                         <div>
                             <Label htmlFor="company_id" className="text-body">Company</Label>
                             <Select
-                                value={String(formData.company_id || 'none')}
-                                onValueChange={(v) => setFormData({ ...formData, company_id: v === 'none' ? null : v })}>
+                value={String(formData.company_id || 'none')}
+                onValueChange={(v) => setFormData({ ...formData, company_id: v === 'none' ? null : v })}>
                                 <SelectTrigger id="company_id" className="h-10 mt-1 text-body bg-surface" style={{ borderColor: 'var(--menu-border)' }}>
                                     <SelectValue placeholder="No company" />
                                 </SelectTrigger>
                                 <SelectContent>
                                     <SelectItem value="none">No company</SelectItem>
-                                    {companies.map((c) => (
-                                        <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
-                                    ))}
+                                    {companies.map((c) =>
+                  <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
+                  )}
                                 </SelectContent>
                             </Select>
                         </div>
@@ -610,20 +610,20 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                           </Label>
                           <div className="flex items-center gap-2 mt-1">
                             <Input
-                              value={emailDraft}
-                              onChange={(e) => setEmailDraft(e.target.value)}
-                              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addExportEmail(); } }}
-                              placeholder="name@example.com"
-                              className="text-body bg-surface min-w-0" />
+                  value={emailDraft}
+                  onChange={(e) => setEmailDraft(e.target.value)}
+                  onKeyDown={(e) => {if (e.key === 'Enter') {e.preventDefault();addExportEmail();}}}
+                  placeholder="name@example.com"
+                  className="text-body bg-surface min-w-0" />
                             <Button type="button" size="sm" variant="outline" onClick={addExportEmail} className="gap-1 shrink-0">
                               <Plus className="w-4 h-4" /> Add
                             </Button>
                           </div>
                           <div className="flex flex-wrap gap-2 mt-2">
                             {(formData.route_export_emails || []).length === 0 &&
-                              <span className="text-xs text-slate-500 dark:text-slate-400">No export emails yet.</span>}
+                <span className="text-xs text-slate-500 dark:text-slate-400">No export emails yet.</span>}
                             {(formData.route_export_emails || []).map((email) =>
-                              <span key={email} className="inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs bg-surface" style={{ borderColor: 'var(--menu-border)' }}>
+                <span key={email} className="inline-flex items-center gap-1 rounded-full border px-2 py-1 text-xs bg-surface" style={{ borderColor: 'var(--menu-border)' }}>
                                 {email}
                                 <button type="button" onClick={() => removeExportEmail(email)} className="text-red-600 hover:text-red-700" aria-label={`Remove ${email}`}>
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -734,39 +734,39 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                     </h3>
 
                     {/* TABLE (owner request Dec 13 2026): the pickup time windows now sit
-                        on the SAME row as the driver picker, and every row shares one
-                        fixed column template so the Start/End inputs line up in columns
-                        under the AM Shift and PM Shift labels. Explicit gridColumn values
-                        keep a column in place when a shift is switched off. */}
+               on the SAME row as the driver picker, and every row shares one
+               fixed column template so the Start/End inputs line up in columns
+               under the AM Shift and PM Shift labels. Explicit gridColumn values
+               keep a column in place when a shift is switched off. */}
                     <div className="grid gap-2 min-w-[1000px] text-sm font-semibold pb-1 text-body-2"
-                         style={{ gridTemplateColumns: COL_TEMPLATE, borderBottom: '1px solid var(--border-slate-200)' }}>
+          style={{ gridTemplateColumns: COL_TEMPLATE, borderBottom: '1px solid var(--border-slate-200)' }}>
                         <div style={{ gridColumn: '1' }}>Day</div>
                         <div style={{ gridColumn: '2 / span 3', textAlign: 'center' }}>AM Shift</div>
                         <div style={{ gridColumn: '5 / span 3', textAlign: 'center' }}>PM Shift</div>
                     </div>
 
-                    {DAY_ROWS.map(({ key: dayKey, label }) => (
-                        <div key={dayKey} className="grid gap-2 min-w-[1000px] items-center"
-                             style={{ gridTemplateColumns: COL_TEMPLATE, borderBottom: '1px solid var(--border-slate-100)' }}>
+                    {DAY_ROWS.map(({ key: dayKey, label }) =>
+          <div key={dayKey} className="grid gap-2 min-w-[1000px] items-center"
+          style={{ gridTemplateColumns: COL_TEMPLATE, borderBottom: '1px solid var(--border-slate-100)' }}>
                             <div style={{ gridColumn: '1' }} className="font-medium text-body-2">{label}</div>
                             {[0, 1].map((halfIdx) => {
-                                const half = halfIdx === 0 ? 'am' : 'pm';
-                                const slot = `${dayKey}_${half}`;
-                                const baseCol = halfIdx === 0 ? 2 : 5;
-                                const enabled = formData[`${slot}_enabled`] !== false;
-                                const driverId = formData[`${slot}_driver_id`];
-                                const selected = driverId ? sortedDrivers.find((d) => d.id === driverId) : null;
-                                return (
-                                    <React.Fragment key={slot}>
+              const half = halfIdx === 0 ? 'am' : 'pm';
+              const slot = `${dayKey}_${half}`;
+              const baseCol = halfIdx === 0 ? 2 : 5;
+              const enabled = formData[`${slot}_enabled`] !== false;
+              const driverId = formData[`${slot}_driver_id`];
+              const selected = driverId ? sortedDrivers.find((d) => d.id === driverId) : null;
+              return (
+                <React.Fragment key={slot}>
                                         <div style={{ gridColumn: `${baseCol}` }} className="flex items-center gap-1.5 min-w-0">
                                             <Switch
-                                                id={`${slot.replace('_', '-')}-enabled`}
-                                                checked={enabled}
-                                                onCheckedChange={(checked) => setFormData({ ...formData, [`${slot}_enabled`]: checked })} />
+                      id={`${slot.replace('_', '-')}-enabled`}
+                      checked={enabled}
+                      onCheckedChange={(checked) => setFormData({ ...formData, [`${slot}_enabled`]: checked })} />
                                             {enabled &&
-                                                <Select
-                                                    value={driverId || 'null'}
-                                                    onValueChange={(value) => handleDriverSelect(value, slot)}>
+                    <Select
+                      value={driverId || 'null'}
+                      onValueChange={(value) => handleDriverSelect(value, slot)}>
                                                     <SelectTrigger className="h-9 flex-1 min-w-0 text-body bg-surface" style={{ borderColor: 'var(--menu-border)' }}>
                                                         <SelectValue placeholder="Select driver...">
                                                             {selected ? selected.user_name || selected.full_name : 'Select driver...'}
@@ -775,37 +775,37 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                                                     <SelectContent className="z-[10001] bg-surface border-surface" position="popper" sideOffset={4}>
                                                         <SelectItem value="null" className="text-body">No Driver</SelectItem>
                                                         {sortedDrivers.map((driver) =>
-                                                            <SelectItem key={driver.id} value={driver.id} className="text-body">
+                        <SelectItem key={driver.id} value={driver.id} className="text-body">
                                                                 {driver.user_name || driver.full_name}
                                                             </SelectItem>
-                                                        )}
+                        )}
                                                     </SelectContent>
                                                 </Select>
-                                            }
+                    }
                                         </div>
                                         {enabled && <>
                                             <Input
-                                                type="time"
-                                                value={formData[`${slot}_start`] || ''}
-                                                onChange={(e) => setFormData({ ...formData, [`${slot}_start`]: e.target.value })}
-                                                placeholder="Start"
-                                                aria-label={`${label} ${half.toUpperCase()} start`}
-                                                className="h-9 px-1 text-xs text-body bg-surface"
-                                                style={{ gridColumn: `${baseCol + 1}`, borderColor: 'var(--menu-border)' }} />
+                      type="time"
+                      value={formData[`${slot}_start`] || ''}
+                      onChange={(e) => setFormData({ ...formData, [`${slot}_start`]: e.target.value })}
+                      placeholder="Start"
+                      aria-label={`${label} ${half.toUpperCase()} start`}
+                      className="h-9 px-1 text-xs text-body bg-surface"
+                      style={{ gridColumn: `${baseCol + 1}`, borderColor: 'var(--menu-border)' }} />
                                             <Input
-                                                type="time"
-                                                value={formData[`${slot}_end`] || ''}
-                                                onChange={(e) => setFormData({ ...formData, [`${slot}_end`]: e.target.value })}
-                                                placeholder="End"
-                                                aria-label={`${label} ${half.toUpperCase()} end`}
-                                                className="h-9 px-1 text-xs text-body bg-surface"
-                                                style={{ gridColumn: `${baseCol + 2}`, borderColor: 'var(--menu-border)' }} />
+                      type="time"
+                      value={formData[`${slot}_end`] || ''}
+                      onChange={(e) => setFormData({ ...formData, [`${slot}_end`]: e.target.value })}
+                      placeholder="End"
+                      aria-label={`${label} ${half.toUpperCase()} end`}
+                      className="h-9 px-1 text-xs text-body bg-surface"
+                      style={{ gridColumn: `${baseCol + 2}`, borderColor: 'var(--menu-border)' }} />
                                         </>}
-                                    </React.Fragment>
-                                );
-                            })}
+                                    </React.Fragment>);
+
+            })}
                         </div>
-                    ))}
+          )}
                 </div>
 
                 {/* Form Actions */}
