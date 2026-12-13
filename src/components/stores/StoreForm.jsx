@@ -361,7 +361,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
 
   // Shared column template for the Driver Assignments table (owner request Dec 13
   // 2026): Day | driver picker | Start | End | driver picker | Start | End.
-  const COL_TEMPLATE = '96px 1fr 104px 104px 1fr 104px 104px';
+  const COL_TEMPLATE = '84px minmax(0, 1fr) 96px 96px';
   const DAY_ROWS = [
   { key: 'weekday', label: 'Mon-Fri' },
   { key: 'saturday', label: 'Saturdays' },
@@ -733,36 +733,39 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                         Driver Assignments & Pickup Times
                     </h3>
 
-                    {/* TABLE (owner request Dec 13 2026): the pickup time windows now sit
-               on the SAME row as the driver picker, and every row shares one
-               fixed column template so the Start/End inputs line up in columns
-               under the AM Shift and PM Shift labels. Explicit gridColumn values
-               keep a column in place when a shift is switched off. */}
-                    <div className="grid gap-2 min-w-[1000px] text-sm font-semibold pb-1 text-body-2"
-          style={{ gridTemplateColumns: COL_TEMPLATE, borderBottom: '1px solid var(--border-slate-200)' }}>
+                    {/* TABLE (owner request Dec 13 2026, restacked same day): the PM shift
+                        now sits BELOW the AM shift inside the same day block instead of
+                        beside it, so the table needs four narrow columns rather than seven
+                        wide ones and no longer scrolls sideways. The day label spans both
+                        shift rows and each shift row carries a small AM/PM tag, which keeps
+                        the stacked rows readable without the old spanning headers. */}
+                    <div className="grid gap-x-2 gap-y-1 text-xs font-semibold pb-1 text-body-2"
+                         style={{ gridTemplateColumns: COL_TEMPLATE, borderBottom: '1px solid var(--border-slate-200)' }}>
                         <div style={{ gridColumn: '1' }}>Day</div>
-                        <div style={{ gridColumn: '2 / span 3', textAlign: 'center' }}>AM Shift</div>
-                        <div style={{ gridColumn: '5 / span 3', textAlign: 'center' }}>PM Shift</div>
+                        <div style={{ gridColumn: '2' }}>Driver</div>
+                        <div style={{ gridColumn: '3' }}>Start</div>
+                        <div style={{ gridColumn: '4' }}>End</div>
                     </div>
 
                     {DAY_ROWS.map(({ key: dayKey, label }) =>
-          <div key={dayKey} className="grid gap-2 min-w-[1000px] items-center"
-          style={{ gridTemplateColumns: COL_TEMPLATE, borderBottom: '1px solid var(--border-slate-100)' }}>
-                            <div style={{ gridColumn: '1' }} className="font-medium text-body-2">{label}</div>
+                    <div key={dayKey} className="grid gap-x-2 gap-y-1 items-center pt-1"
+                    style={{ gridTemplateColumns: COL_TEMPLATE, gridTemplateRows: 'auto auto', borderBottom: '1px solid var(--border-slate-100)' }}>
+                            <div style={{ gridColumn: '1', gridRow: '1 / span 2' }} className="font-medium text-body-2">{label}</div>
                             {[0, 1].map((halfIdx) => {
-              const half = halfIdx === 0 ? 'am' : 'pm';
-              const slot = `${dayKey}_${half}`;
-              const baseCol = halfIdx === 0 ? 2 : 5;
-              const enabled = formData[`${slot}_enabled`] !== false;
-              const driverId = formData[`${slot}_driver_id`];
-              const selected = driverId ? sortedDrivers.find((d) => d.id === driverId) : null;
-              return (
+                const half = halfIdx === 0 ? 'am' : 'pm';
+                const slot = `${dayKey}_${half}`;
+                const row = halfIdx === 0 ? 1 : 2;
+                const enabled = formData[`${slot}_enabled`] !== false;
+                const driverId = formData[`${slot}_driver_id`];
+                const selected = driverId ? sortedDrivers.find((d) => d.id === driverId) : null;
+                return (
                 <React.Fragment key={slot}>
-                                        <div style={{ gridColumn: `${baseCol}` }} className="flex items-center gap-1.5 min-w-0">
+                                        <div style={{ gridColumn: '2', gridRow: `${row}` }} className="flex items-center gap-1.5 min-w-0">
                                             <Switch
                       id={`${slot.replace('_', '-')}-enabled`}
                       checked={enabled}
                       onCheckedChange={(checked) => setFormData({ ...formData, [`${slot}_enabled`]: checked })} />
+                                            <span className="text-[10px] font-semibold text-soft w-5 flex-shrink-0">{half.toUpperCase()}</span>
                                             {enabled &&
                     <Select
                       value={driverId || 'null'}
@@ -791,7 +794,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                       placeholder="Start"
                       aria-label={`${label} ${half.toUpperCase()} start`}
                       className="h-9 px-1 text-xs text-body bg-surface"
-                      style={{ gridColumn: `${baseCol + 1}`, borderColor: 'var(--menu-border)' }} />
+                      style={{ gridColumn: '3', gridRow: `${row}`, borderColor: 'var(--menu-border)' }} />
                                             <Input
                       type="time"
                       value={formData[`${slot}_end`] || ''}
@@ -799,7 +802,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                       placeholder="End"
                       aria-label={`${label} ${half.toUpperCase()} end`}
                       className="h-9 px-1 text-xs text-body bg-surface"
-                      style={{ gridColumn: `${baseCol + 2}`, borderColor: 'var(--menu-border)' }} />
+                      style={{ gridColumn: '4', gridRow: `${row}`, borderColor: 'var(--menu-border)' }} />
                                         </>}
                                     </React.Fragment>);
 
