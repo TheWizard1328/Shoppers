@@ -228,7 +228,27 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
     } catch (_) { /* non-critical */ }
 
     if (_deliveriesToSave.length > 0) {
-      await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, _deliveriesToSave).catch(() => {});
+      // WRITE VERIFICATION (owner report Dec 13 2026): "there's always been the
+      // same two or three stops that load from the idb and then the rest would
+      // load from the online database but not refresh it into the idb. So every
+      // time I go back to view that date it's still only loads the ones from the
+      // idb and then repulses again from the online database doing a double load."
+      // The save result was discarded, so a failed or short write left the date
+      // permanently thin and no later visit could heal it. The rows that did not
+      // land are now read back and retried once, and a still-failing write is
+      // reported instead of vanishing.
+      const _saveRes = await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, _deliveriesToSave).catch(() => ({ success: false }));
+      if (_saveRes && _saveRes.success === false) {
+        try {
+          const _reread = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDateStr).catch(() => []);
+          const _have = new Set((_reread || []).map(d => d?.id).filter(Boolean));
+          const _missing = _deliveriesToSave.filter(d => d?.id && !_have.has(d.id));
+          if (_missing.length > 0) {
+            const _retry = await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, _missing).catch(() => null);
+            console.warn(`[FilterSync] IDB write short for ${selectedDateStr}: ${_missing.length} of ${_deliveriesToSave.length} row(s) missing after the first pass — retried: ${_retry?.success ? 'recovered' : 'STILL FAILING'} (${_saveRes?.error || 'unknown'})`);
+          }
+        } catch (_) { /* verification is best-effort */ }
+      }
     }
     invalidateEntityCache('Delivery');
 

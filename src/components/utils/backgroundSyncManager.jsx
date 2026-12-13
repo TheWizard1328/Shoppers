@@ -518,13 +518,27 @@ class BackgroundSyncManager {
     // owner device except THE-DESKTOP(Editor)) do NOT run the historical
     // backfill at all — one device backfilling the year is enough, and every
     // extra device re-walked the cursor on its own quota.
+    // LIGHT PROFILE → RECENT-WINDOW MAINTENANCE (owner report Dec 13 2026):
+    // "The historical sync should be maintaining those more recent deliveries
+    // especially on mobile devices so that as soon as somebody clicks on it the
+    // entire route should load." A secondary owner device (every owner device
+    // except THE-DESKTOP(Editor)) used to skip the backfill entirely, so its
+    // offline copy of a recent day never healed and every visit re-fetched the
+    // same date from the server. Light devices now keep the last
+    // LIGHT_RECENT_DAYS days current — one date per pass, at most one pass every
+    // LIGHT_PASS_INTERVAL_MS — while the full year-long walk stays editor-only.
+    let _lightProfile = false;
     try {
       const { isSecondaryOwnerInstance } = await import('./deviceManager');
-      if (await isSecondaryOwnerInstance(this.currentUser)) {
-        console.log('⏭️ [BackgroundSync] Historical sync skipped — secondary owner instance (light profile)');
+      _lightProfile = await isSecondaryOwnerInstance(this.currentUser);
+    } catch (_) { /* fail-open: lookup error keeps the full profile */ }
+    if (_lightProfile) {
+      const LIGHT_PASS_INTERVAL_MS = 30 * 60 * 1000;
+      if (Date.now() - (this._lastLightHistoricalAt || 0) < LIGHT_PASS_INTERVAL_MS) {
         return;
       }
-    } catch (_) { /* fail-open: lookup error keeps the full profile */ }
+      this._lastLightHistoricalAt = Date.now();
+    }
 
     // Load latest stores from offline DB (cheap local read — ensures fresh city→store mapping)
     const stores = await offlineDB.getAll(offlineDB.STORES.STORES);
@@ -556,14 +570,29 @@ class BackgroundSyncManager {
     const cutoffDate = new Date(today);
     cutoffDate.setDate(cutoffDate.getDate() - 365);
 
+    // Light devices only ever walk the recent window (see the light-profile note
+    // above); the editor keeps the full year.
+    let _cutoff = cutoffDate;
+    if (_lightProfile) {
+      const _lightFloor = new Date(yesterday);
+      _lightFloor.setDate(_lightFloor.getDate() - (this.config.historicalLightRecentDays || 7));
+      if (_lightFloor > _cutoff) _cutoff = _lightFloor;
+    }
+
     // Load persisted cursor (city-scoped) — resume from where we left off across restarts
     if (this.historicalSyncDateCursor == null) {
       const persisted = await loadHistoricalCursor(this.cityIdsHash);
-      if (persisted && persisted >= cutoffDate && persisted <= yesterday) {
+      if (persisted && persisted >= _cutoff && persisted <= yesterday) {
         this.historicalSyncDateCursor = persisted;
       } else {
         this.historicalSyncDateCursor = yesterday;
       }
+    }
+    // A cursor left outside the light window (the editor walked a year back on
+    // this account) must be clamped, or the pass below would find nothing to do
+    // and never reset itself.
+    if (_lightProfile && new Date(this.historicalSyncDateCursor) < _cutoff) {
+      this.historicalSyncDateCursor = yesterday;
     }
 
     let syncedCount = 0;
@@ -579,7 +608,7 @@ class BackgroundSyncManager {
     }
 
     try {
-      while (cursor >= cutoffDate && checkedDates < maxDatesPerCycle) {
+      while (cursor >= _cutoff && checkedDates < maxDatesPerCycle) {
         if (this.isPaused || !this.isRunning) break;
         if (this.currentCycleAPICalls >= this.config.maxAPICallsPerCycle) break;
 
@@ -636,8 +665,11 @@ class BackgroundSyncManager {
       }
     }
 
-    // Reached the 365-day floor → reset cursor to yesterday for re-validation pass
-    const reachedFloor = this.historicalSyncDateCursor < cutoffDate;
+    // Reached the floor → reset cursor to yesterday for re-validation pass.
+    // A light device restarts its 7-day window every pass, but only the editor
+    // reaching the 365-day floor may run the year prune.
+    const reachedFloor = this.historicalSyncDateCursor < _cutoff;
+    const reachedYearFloor = this.historicalSyncDateCursor < cutoffDate;
     if (reachedFloor) {
       this.historicalSyncDateCursor = yesterday;
       await saveHistoricalCursor(yesterday, this.cityIdsHash);
@@ -647,7 +679,7 @@ class BackgroundSyncManager {
     // Only purge expired deliveries when we've completed a full backfill pass
     // (cursor reached the 365-day floor). Running prune on every 3-minute
     // cycle is wasteful and causes unnecessary IDB churn.
-    if (reachedFloor) {
+    if (reachedYearFloor) {
       try {
         const pruneResult = await offlineDB.pruneOldDeliveries();
         if (pruneResult?.removed > 0) {
