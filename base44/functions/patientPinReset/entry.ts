@@ -1,5 +1,5 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
-import { hashPin, TEMP_PIN, patientPayload, phoneMatches } from '../../shared/patientPin.ts';
+import { patientPayload, phoneMatches } from '../../shared/patientPin.ts';
 import { sendPushToUser } from '../../shared/pushDelivery.ts';
 
 /**
@@ -9,7 +9,8 @@ import { sendPushToUser } from '../../shared/pushDelivery.ts';
  *   request → PUBLIC. A patient on the login page asks for a reset. The request
  *             is stored in PinResetRequest and the App Owner's devices are pushed.
  *   list    → OWNER ONLY. Pending requests, newest first (the in-app dialog).
- *   clear   → OWNER ONLY. Sets the patient's PIN to the temporary 1234, stamps
+ *   clear   → OWNER ONLY. Wipes the patient's stored PIN hash so the portal asks
+ *             them to choose a brand-new PIN on their next sign-in, stamps
  *             pincode_last_updated, closes the request and pushes the patient.
  *
  * Patients are not Base44 users, so `request` runs unauthenticated but still
@@ -120,9 +121,12 @@ Deno.serve(async (req) => {
       const patient = await base44.asServiceRole.entities.Patient.get(targetPatientId).catch(() => null);
       if (!patient) return Response.json({ ok: false, error: 'Patient not found.' }, { status: 404 });
 
+      // CLEAR, do not hand out a temporary PIN (owner request Dec 12 2026):
+      // an empty hash is exactly what the portal treats as "no PIN yet", so the
+      // next load of the login page asks the patient to create their own.
       await base44.asServiceRole.entities.Patient.update(patient.id, {
-        patient_pin: await hashPin(TEMP_PIN),
-        patient_pin_temp: true,
+        patient_pin: '',
+        patient_pin_temp: false,
         pincode_last_updated: new Date().toISOString(),
       });
 
@@ -147,8 +151,8 @@ Deno.serve(async (req) => {
       }
 
       const push = await sendPushToUser(base44, `patient:${patient.id}`, {
-        title: 'Your PIN was reset',
-        body: `Your temporary PIN is ${TEMP_PIN}. Sign in and choose a new PIN.`,
+        title: 'Your PIN was cleared',
+        body: 'Open the patient portal and create a new PIN.',
         url: '/patient-login',
         tag: 'patient-pin-reset-done',
         data: { patient_id: patient.id },

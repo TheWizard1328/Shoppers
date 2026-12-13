@@ -16,8 +16,9 @@ import { isAppOwner } from '@/components/utils/userRoles';
  * on app load, on returning to the foreground and on every realtime change, so a
  * request raised while the app was closed still surfaces immediately.
  *
- * Pressing Reset sets the patient's PIN to the temporary 1234 (the backend also
- * pushes that to the patient's devices) and closes the request.
+ * Pressing Reset wipes the patient's stored PIN (the backend also pushes that to
+ * the patient's devices), so their next sign-in asks them to create a new one,
+ * and closes the request.
  */
 export default function OwnerPinResetDialog({ currentUser }) {
   const [requests, setRequests] = useState([]);
@@ -77,7 +78,7 @@ export default function OwnerPinResetDialog({ currentUser }) {
         return;
       }
       setRequests((prev) => prev.filter((r) => r.id !== request.id));
-      toast.success(`PIN cleared for ${request.patient_name || 'the patient'}. Temporary PIN 1234 sent.`);
+      toast.success(`PIN cleared for ${request.patient_name || 'the patient'}. They will create a new PIN on their next sign-in.`);
       window.base44NativeBridge?.haptics?.notification('success');
     } catch (err) {
       toast.error(err?.response?.data?.error || 'Could not reset that PIN.');
@@ -97,7 +98,7 @@ export default function OwnerPinResetDialog({ currentUser }) {
             PIN reset {requests.length > 1 ? `requests (${requests.length})` : 'request'}
           </DialogTitle>
           <DialogDescription>
-            These patients asked to reset their portal PIN. Resetting sets it to the temporary PIN 1234 and sends it to their phone.
+            These patients asked to reset their portal PIN. Resetting clears their PIN so they choose a new one the next time they sign in.
           </DialogDescription>
         </DialogHeader>
 

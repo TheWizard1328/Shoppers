@@ -16,8 +16,9 @@ const VALID_PHONE_LENGTH = 10;
 export default function PatientLogin() {
   const [phone, setPhone] = useState('');
   // PIN login (owner spec Dec 2026): the email check is gone. pinMode is
-  // 'verify' for a patient who has a PIN, 'create' for a first login and
-  // 'replace' after an owner reset handed them the temporary 1234.
+  // 'verify' for a patient who has a PIN, 'create' when they have none (first
+  // login, or the owner cleared it) and 'replace' only for a legacy temporary
+  // PIN that an older owner reset left on the record.
   const [pin, setPin] = useState('');
   const [pinConfirm, setPinConfirm] = useState('');
   const [pinMode, setPinMode] = useState('verify');
@@ -247,7 +248,7 @@ export default function PatientLogin() {
       const data = res.data || res;
       if (data?.ok) {
         setResetState('sent');
-        setNotice('Your pharmacy has been notified. They will reset your PIN and send you a temporary one.');
+        setNotice('Your pharmacy has been notified. Once they clear your PIN, come back here and create a new one.');
       } else {
         setResetState('idle');
         setError(data?.error || 'Could not send the reset request.');
