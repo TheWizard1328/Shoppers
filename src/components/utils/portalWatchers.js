@@ -189,14 +189,20 @@ export function useIsPatientWatching(patientId) {
 export function usePortalWatchCount(deliveries, appUser = null) {
   useSyncExternalStore(portalWatchersStore.subscribe, portalWatchersStore.getVersion);
   return useMemo(() => {
-    let count = 0;
+    // OWNER REPORT (Dec 12 2026): the FAB badge read 2 while the info balloon
+    // listed one patient (Juanita Ferris). This counted DELIVERY ROWS, and she
+    // had two stops on the date (stop 22 in transit, stop 18 failed), so one
+    // portal session lit both rows. A watcher is a patient, not a stop, and the
+    // balloon lists watchers, so the badge must count distinct patients or the
+    // two disagree whenever a patient has more than one stop that day.
+    const seen = new Set();
     for (const d of deliveries || []) {
       if (!d?.patient_id || !_watchers.has(d.patient_id)) continue;
       // No appUser supplied → keep the old behaviour for callers that gate elsewhere.
       if (appUser && !isDeliveryInStoreScope(d, appUser)) continue;
-      count++;
+      seen.add(d.patient_id);
     }
-    return count;
+    return seen.size;
   }, [deliveries, appUser]);
 }
 
