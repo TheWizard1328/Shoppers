@@ -273,7 +273,17 @@ export default function StatsPanel({
       const dispatcherStoreIds = new Set(isDispatcher ? currentUser?.store_ids || [] : []);
 
       const offlineDateDeliveries = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDateStr).catch(() => []);
-      const sourceDeliveries = offlineDateDeliveries?.length > 0 ? offlineDateDeliveries : deliveries || [];
+      // LEGEND COUNT FIX (owner report Dec 13 2026): "it is also not properly
+      // showing the correct stop counts on the driver legend ... on past dates".
+      // This preferred the offline copy whenever it held ANY row for the date, so a
+      // partial offline slice (older dates keep only the rows touched locally) made
+      // the legend count fewer stops than the map was showing. The two sources are
+      // now UNIONED by id: whichever holds a stop, it counts, so the legend can never
+      // undercount what the dashboard is displaying.
+      const _legendById = new Map();
+      for (const row of (deliveries || [])) { if (row?.id) _legendById.set(row.id, row); }
+      for (const row of (offlineDateDeliveries || [])) { if (row?.id) _legendById.set(row.id, row); }
+      const sourceDeliveries = Array.from(_legendById.values());
       const nextLegendDeliveries = sourceDeliveries.filter((delivery) => {
         if (!delivery || delivery.delivery_date !== selectedDateStr || !delivery.driver_id) return false;
         if (isDispatcher) return dispatcherStoreIds.has(delivery.store_id);

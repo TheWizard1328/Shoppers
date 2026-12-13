@@ -100,11 +100,31 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
     let _stampMap = {};
     try { _stampMap = JSON.parse(localStorage.getItem('rxdeliver_filtersync_stamps') || '{}') || {}; } catch (_) { _stampMap = {}; }
     const _stampKey = `${selectedDateStr}|${selectedCityId || 'all'}`;
-    const _idbSliceFresh = Date.now() - Number(_stampMap[_stampKey] || 0) < FILTER_SYNC_STAMP_TTL
-      && Array.isArray(_idbForDate) && _idbForDate.length > 0;
-    const _recordStamp = () => {
+    // PARTIAL-SLICE FIX (owner report Dec 13 2026): "when changing dates on the
+    // dashboard only a few stops are loaded for the selected driver + date then a
+    // few sec later the remaining stops are finally loaded". The gate used to trust
+    // ANY non-empty offline slice stamped inside the TTL, so a date whose offline
+    // copy held only a handful of rows (a rate-limited or partial earlier fetch, or
+    // rows pruned since) skipped the server pass entirely and those few rows became
+    // the whole route until some later refresh. The stamp now records HOW MANY rows
+    // the last successful server fetch delivered, and the slice is only trusted when
+    // the offline copy still holds at least that many. A legacy bare-timestamp stamp
+    // has no count, so it is never trusted once (one server pass rewrites it).
+    const _readStamp = (key) => {
+      const raw = _stampMap[key];
+      if (raw && typeof raw === 'object') {
+        const count = Number(raw.count);
+        return { at: Number(raw.at) || 0, count: Number.isFinite(count) ? count : null };
+      }
+      return { at: Number(raw) || 0, count: null };
+    };
+    const _stamp = _readStamp(_stampKey);
+    const _idbSliceFresh = _stamp.count != null && _stamp.count > 0
+      && Date.now() - _stamp.at < FILTER_SYNC_STAMP_TTL
+      && Array.isArray(_idbForDate) && _idbForDate.length >= _stamp.count;
+    const _recordStamp = (count) => {
       try {
-        _stampMap[_stampKey] = Date.now();
+        _stampMap[_stampKey] = { at: Date.now(), count: Number.isFinite(Number(count)) ? Number(count) : 0 };
         localStorage.setItem('rxdeliver_filtersync_stamps', JSON.stringify(_stampMap));
       } catch (_) { /* non-critical */ }
     };
@@ -122,7 +142,7 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
       _sliceFromIdb = true;
       _markersConfirmed = false; // no positive server confirmation -> never purge
       freshDeliveries = _idbForDate;
-      console.log(`⚡ [FilterSync] Step 3b skipped — offline DB already holds ${_idbForDate.length} rows for ${_stampKey} (synced ${Math.round((Date.now() - Number(_stampMap[_stampKey])) / 1000)}s ago)`);
+      console.log(`⚡ [FilterSync] Step 3b skipped — offline DB holds ${_idbForDate.length}/${_stamp.count} rows for ${_stampKey} (synced ${Math.round((Date.now() - _stamp.at) / 1000)}s ago)`);
     } else if (cityStoreIds.length > 0) {
       // Fetch city-scoped deliveries AND cycling markers (no store_id) in parallel
       const [cityDeliveries, cyclingMarkers] = await Promise.all([
@@ -142,7 +162,7 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
       freshDeliveries = await queueEntityRequest(() => Delivery.filter({ delivery_date: selectedDateStr }, '-updated_date', 1000), 'Delivery.filterChangeSync.all').catch(() => []);
     }
 
-    if (!_sliceFromIdb) _recordStamp();
+    if (!_sliceFromIdb) _recordStamp((freshDeliveries || []).length);
 
     // ── STEP 3c: Sync ONLY patients referenced by this date's deliveries ──────
     // Fast path — only what's needed for the current view
