@@ -136,9 +136,12 @@ export default function PatientLogin() {
   }, [phone]);
 
   // A patient without a PIN creates one on this login; one with a PIN verifies it.
+  // Only an explicit "no PIN yet" opens the create form: an older lookup build
+  // that does not report has_pin must fall through to the normal PIN check
+  // instead of asking an existing patient to create a PIN again.
   useEffect(() => {
     if (!selectedPatient) return;
-    setPinMode(selectedPatient.has_pin ? 'verify' : 'create');
+    setPinMode(selectedPatient.has_pin === false ? 'create' : 'verify');
     setPin('');
     setPinConfirm('');
     setTempPin('');
@@ -179,8 +182,20 @@ export default function PatientLogin() {
           current_pin: pinMode === 'replace' ? tempPin : undefined,
         });
         const data = res.data || res;
-        if (data?.success && data?.patient) completeLogin(data.patient);
-        else setError(data?.error || 'Could not save your PIN.');
+        if (data?.success && data?.patient) {
+          completeLogin(data.patient);
+          return;
+        }
+        if (data?.requires_current_pin) {
+          // A PIN already exists on this record (the lookup said otherwise):
+          // ask for that PIN instead of letting them create a second one.
+          setPinMode('verify');
+          setPin('');
+          setPinConfirm('');
+          setNotice('You already have a PIN. Enter it below to sign in.');
+          return;
+        }
+        setError(data?.error || 'Could not save your PIN.');
         return;
       }
 

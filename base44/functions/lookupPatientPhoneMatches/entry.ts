@@ -43,12 +43,13 @@ Deno.serve(async (req) => {
       normalizePhone(p.phone) === inputPhone ||
       normalizePhone(p.phone_secondary) === inputPhone;
 
+    // PIN login (owner spec Dec 2026): has_pin drives "enter your PIN" vs
+    // "create a PIN"; pin_temp tells the login page a reset is pending. This is
+    // read straight off the stored hash, so it is true the moment a PIN is set.
     const shape = (p) => ({
       id: p.id,
       full_name: p.full_name,
-      // PIN login (owner spec Dec 2026): has_pin drives "enter your PIN" vs
-      // "create a PIN"; pin_temp tells the login page a reset is pending.
-      has_pin: !!p.patient_pin,
+      has_pin: !!(p.patient_pin && String(p.patient_pin).length > 0),
       pin_temp: p.patient_pin_temp === true,
       has_email: !!(p.email && p.email.trim()),
       status: p.status || 'active',
