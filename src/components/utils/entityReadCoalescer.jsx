@@ -71,6 +71,17 @@ export function invalidateEntityReads() {
   try { installedInvalidate?.(); } catch (_) {}
 }
 
+// While this runs, entity reads skip the cache entirely (no TTL hit, no
+// in-flight share) so a verification can never be answered by an entry that was
+// captured before the write it is checking. Used by the Accept All transition
+// verification: clearing the cache is not enough on its own if another consumer
+// re-populates it in the same tick.
+let bypassDepth = 0;
+export async function withFreshEntityReads(fn) {
+  bypassDepth += 1;
+  try { return await fn(); } finally { bypassDepth -= 1; }
+}
+
 export function installEntityReadCoalescer(base44, options = {}) {
   if (!base44 || !base44.entities) return () => {};
   if (base44.__entityReadCoalescerInstalled) return base44.__entityReadCoalescerTeardown || (() => {});
@@ -122,6 +133,8 @@ export function installEntityReadCoalescer(base44, options = {}) {
           }
 
           if (!isRead) return original.apply(target, args);
+          // Verification reads (see withFreshEntityReads) always hit the server.
+          if (bypassDepth > 0) { stats.misses += 1; return coercePromise(original.apply(target, args)); }
 
           const key = `${entityName}|${prop}|${stableKey(args)}`;
           const now = Date.now();

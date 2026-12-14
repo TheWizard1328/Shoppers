@@ -22,7 +22,7 @@ import { syncDeliverySquareCod, syncDeliveriesSquareCod } from '../utils/squareC
 import { updateDeliveryLocal, pauseOfflineMutations, resumeOfflineMutations } from '../utils/offlineMutations';
 import { fabControlEvents } from '../utils/fabControlEvents';
 import { invalidate } from '../utils/dataManager';
-import { invalidateEntityReads } from '../utils/entityReadCoalescer';
+import { invalidateEntityReads, withFreshEntityReads } from '../utils/entityReadCoalescer';
 import { generateCompletionTimestamp, calculateRetroactiveStopTiming, computeRetroTimingFallback, shouldUseRegularTiming } from '../utils/timeRoundingHelper';
 import { waitForRouteTransitionSettle, getCurrentLocalTimeString } from "./stopCardActionHelpers";
 import { appendBoundaryBreadcrumbPoints } from '../utils/breadcrumbBoundaryPoints';
@@ -483,7 +483,7 @@ export function useStopCardCompletionActions({
             console.warn(`[AcceptAll] retrying ${retryIds.length} stop(s) that did not confirm: ${retryIds.join(', ')}`);
             await writeTransitions(retryIds);
           }
-          const byId = await readTransitionStates(transitionIds);
+          const byId = await withFreshEntityReads(() => readTransitionStates(transitionIds));
           stillPending = [];
           unreadable = [];
           for (const id of transitionIds) {
