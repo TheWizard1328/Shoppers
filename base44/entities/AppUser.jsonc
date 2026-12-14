@@ -4,7 +4,14 @@
   "properties": {
     "company_id": {
       "type": "string",
-      "description": "Reference to the Company this user belongs to"
+      "description": "Reference to the Company this user belongs to (primary company)"
+    },
+    "company_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Every company this user belongs to. company_id stays the primary (first) company for payroll, delivery identity and branding."
     },
     "user_id": {
       "type": "string",

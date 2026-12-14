@@ -245,10 +245,22 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
   // driver is assigned to the company. A driver with no company_id of their own counts
   // as the logistics company (RGistics), the same fallback payroll and delivery identity
   // use, so an unset field never hides a legitimate driver.
+  // A driver can now belong to SEVERAL companies (AppUser.company_ids), so membership
+  // means "the store's company is in the driver's list", with company_id still counting
+  // as their primary one and a driver with no company at all counting as RGistics.
   const storeCompanyId = String(formData.company_id || '').trim();
-  const companyIdOfDriver = (d) => String(d?.company_id || '').trim() || LOGISTICS_COMPANY_ID;
+  const companyIdsOfDriver = (d) => {
+    const list = (Array.isArray(d?.company_ids) ? d.company_ids : []).
+    filter(Boolean).
+    map((id) => String(id).trim()).
+    filter(Boolean);
+    const primary = String(d?.company_id || '').trim();
+    if (primary && !list.includes(primary)) list.push(primary);
+    return list.length ? list : [LOGISTICS_COMPANY_ID];
+  };
+  const driverBelongsToCompany = (d, companyId) => !companyId || companyIdsOfDriver(d).includes(companyId);
   const companyDrivers = storeCompanyId
-    ? sortedDrivers.filter((d) => companyIdOfDriver(d) === storeCompanyId)
+    ? sortedDrivers.filter((d) => driverBelongsToCompany(d, storeCompanyId))
     : sortedDrivers;
   const sortedUsers = sortUsers(allUsers);
   const sortedCities = [...cities].sort((a, b) => a.name.localeCompare(b.name));
@@ -323,7 +335,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
           const driverId = prev[idField];
           if (!driverId) return;
           const driver = sortedDrivers.find((d) => d && d.id === driverId);
-          const stillAllowed = !nextCompanyId || (driver && companyIdOfDriver(driver) === nextCompanyId);
+          const stillAllowed = !nextCompanyId || (driver && driverBelongsToCompany(driver, nextCompanyId));
           if (!stillAllowed) {
             next[idField] = null;
             next[nameField] = '';

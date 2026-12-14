@@ -37,8 +37,13 @@ export default function DriverEditForm({ driver, onSave, onCancel }) {
     pay_rate_history: driver.pay_rate_history || [],
     square_location_ids: driver.square_location_ids || [],
     // OWNER REQUEST (Dec 13 2026): a driver's company was only settable at creation,
-    // so the Company assigner below mirrors the Square Card Locations pattern.
-    company_id: driver.company_id || '',
+    // so the Company assigner below mirrors the Square Card Locations pattern. The
+    // owner then asked for it to be a MULTI select, so a driver can belong to more
+    // than one company: company_ids holds every company, company_id stays the
+    // primary (first) one for payroll, delivery identity and branding.
+    company_ids: Array.isArray(driver.company_ids) && driver.company_ids.filter(Boolean).length ?
+      driver.company_ids.filter(Boolean) :
+      (driver.company_id ? [driver.company_id] : []),
     effective_date: format(new Date(), 'yyyy-MM-dd')  // default to today, editable
   });
   const [isSaving, setIsSaving] = useState(false);
@@ -113,9 +118,13 @@ export default function DriverEditForm({ driver, onSave, onCancel }) {
       // Include Square location assignments
       updates.square_location_ids = formData.square_location_ids;
 
-      // Company assignment (owner request Dec 13 2026). Empty string is the same
-      // No company value the store form writes, so the two stay consistent.
-      updates.company_id = formData.company_id || '';
+      // Company assignment (owner request Dec 13 2026). Every selected company goes in
+      // company_ids and the first one becomes company_id, the primary company the rest
+      // of the app already reads. No companies selected writes the same empty string
+      // the store form writes for No company.
+      const companyIds = (formData.company_ids || []).filter(Boolean);
+      updates.company_ids = companyIds;
+      updates.company_id = companyIds[0] || '';
 
       // Always update main pay rate fields on the AppUser
       const newPayRate = parseFloat(formData.pay_rate_per_delivery) || 0;
@@ -441,24 +450,14 @@ export default function DriverEditForm({ driver, onSave, onCancel }) {
                 <Building2 className="w-3 h-3" />
                 Company
               </Label>
-              <Select
-                value={formData.company_id || 'none'}
-                onValueChange={(value) => setFormData((prev) => ({ ...prev, company_id: value === 'none' ? '' : value }))}>
-
-                <SelectTrigger id="company_id" className="h-9 text-body bg-surface" style={{ borderColor: 'var(--menu-border)', height: '36px', minHeight: '36px' }}>
-                  <SelectValue placeholder="Select company..." />
-                </SelectTrigger>
-                <SelectContent className="z-[10002] bg-surface border-surface" position="popper" sideOffset={4}>
-                  <SelectItem value="none" className="text-body">No company</SelectItem>
-                  {companies.map((company) =>
-                  <SelectItem key={company.id} value={company.id} className="text-body">
-                      {company.name}
-                    </SelectItem>
-                  )}
-                </SelectContent>
-              </Select>
+              <MultiSelect
+                id="company_ids"
+                options={companies.map((company) => ({ label: company.name, value: company.id }))}
+                value={formData.company_ids}
+                onChange={(values) => setFormData((prev) => ({ ...prev, company_ids: values }))}
+                placeholder="Select companies..." />
               <p className="text-xs mt-1 text-soft">
-                The company this driver belongs to. Store shift pickers only offer drivers from the store's own company.
+                Companies this driver belongs to. The first one is their primary company. Store shift pickers only offer drivers assigned to the store's own company.
               </p>
             </div>
           )}
