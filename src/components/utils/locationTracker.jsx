@@ -24,7 +24,7 @@ import { offlineDB } from './offlineDatabase';
 import { selectChainCommitPoint, shouldDropByAccuracy } from './breadcrumbChainCommit';
 import { errorText, isRateLimitError } from './errorText';
 import { connectionMonitor } from './connectionMonitor';
-import { markNativeHidden } from './uiGate';
+import { markNativeHidden, isUIHidden } from './uiGate';
 import * as driverIdleAlerts from './driverIdleAlerts';
 
 // ── STALE FIX GATE (owner report Oct 25 2026 — Sharuk's app restarts) ────────
@@ -1244,7 +1244,13 @@ class LocationTracker {
     // The native foreground service (CapGo) continues POSTing to the server every ~1s
     // regardless of WebView visibility, so other devices/dispatchers still see live
     // coordinates. This throttle only affects the LOCAL UI on the driver's own device.
-    if (typeof window !== 'undefined' && (typeof document === 'undefined' || !document.hidden)) {
+    // uiGate, not document.hidden: on the APK the native appStateChange listener
+    // marks the UI hidden on screen off / app switch, while document.hidden stays
+    // false (Android WebView does not fire visibilitychange for those). Gating on
+    // document.hidden alone kept pushing driverPositionUpdated into React state
+    // with the app minimized, which is how the deviation monitor kept running and
+    // appending points during Sharuk's stop 8 -> 9 drive (owner report Dec 14 2026).
+    if (typeof window !== 'undefined' && !isUIHidden()) {
       const detail = {
         userId: this.currentUser?.id,
         latitude,

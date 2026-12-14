@@ -477,6 +477,21 @@ export function useRouteDeviationMonitor({
       const now = Date.now();
       const s = stateRef.current;
 
+      // ── VISIBILITY HARD GATE (owner report Dec 14 2026) ────────────────────
+      // "the app was minimized the entire drive between those two stops which
+      // means the deviation mechanism should not have been running."
+      // Detection is foreground-only by design, but only the 15s safety interval
+      // enforced it. Trigger 1 (driverLocation state changes) had NO gate, and on
+      // the APK the two hidden signals disagree: locationTracker dispatches
+      // driverPositionUpdated whenever document.hidden is false, while uiGate's
+      // hidden flag is ALSO set by the native appStateChange listener (Android
+      // WebView does not fire visibilitychange on screen off or an app switch).
+      // While they disagree the GPS state kept updating, every tick re-measured
+      // the current leg, and each regen appended a deviation point: 13 points on
+      // Sharuk's stop 8 -> 9 leg between 16:41 and 16:53. The gate now lives
+      // INSIDE tick() so no caller can bypass it.
+      if (isUIHidden()) { _diag('gate:hidden_ui'); return; }
+
       // ── Throttle ──
       if (now - lastCheckAtRef.current < CHECK_THROTTLE_MS) return;
       lastCheckAtRef.current = now;
