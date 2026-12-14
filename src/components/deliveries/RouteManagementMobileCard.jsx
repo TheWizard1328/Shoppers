@@ -6,6 +6,7 @@ import { getStoreColor } from "../utils/colorGenerator";
 import { getCurrentEtaForDelivery } from "../utils/etaTrendBus";
 import { useInterStoreDisplayName, isInterStoreDelivery } from "../utils/interStoreDisplayName";
 import { getCyclingMarkerDisplayInfo } from "../utils/deliveryTypeUtils";
+import { stopNumber } from '@/components/utils/stopNumber';
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 
@@ -73,7 +74,7 @@ export default function RouteManagementMobileCard({
   const showStoreBadge = shouldShowStoreBadges(currentUser);
 
   // ── Row 1 data ──────────────────────────────────────────────────────────
-  const stopNum = delivery.display_stop_order ?? delivery.stop_order ?? "";
+  const stopNum = stopNumber(delivery, "");
   const trackingNum = delivery.tracking_number ? parseInt(delivery.tracking_number) || 0 : null;
   const storeAbbr = store?.abbreviation ? store.abbreviation.slice(0, 2).toUpperCase() : null;
   const sid = delivery.stop_id || null;

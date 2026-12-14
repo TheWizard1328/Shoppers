@@ -72,6 +72,7 @@ import { getInterStoreLocationSync, getInterStoreLocationForRecordSync, getInter
 import { interStoreKindFromPatientName } from '../utils/interStoreDisplayName';
 import { countLegendStops } from "./legendStopCounter";
 import { getCurrentDevice } from "../utils/deviceManager";
+import { stopNumber } from '@/components/utils/stopNumber';
 
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -980,7 +981,7 @@ function DeliveryMap({
           longitude: cycLng,
           driver,
           pinColor: isStart ? '#16a34a' : '#dc2626',
-          number: delivery.display_stop_order || delivery.stop_order || 0,
+          number: stopNumber(delivery, 0),
           markerType: 'cycling',
           isOtherDriver: !!(selectedDriverId && selectedDriverId !== "all" && delivery.driver_id !== selectedDriverId),
         });
@@ -1039,7 +1040,7 @@ function DeliveryMap({
           pinColor: isAllDriversMode
             ? getPolylineColorForDriver(delivery.driver_id, (driver || driverLookupMap.get(delivery.driver_id))?.sort_order)
             : (store ? getStoreColor(store) : '#6B7280'),
-          number: delivery.display_stop_order || delivery.stop_order || 0,
+          number: stopNumber(delivery, 0),
           isFirstTime: !!delivery.first_delivery,
           isNextInLine: !!delivery.isNextDelivery,
           isDriverOnDuty: driver?.driver_status === 'on_duty',
@@ -1066,7 +1067,7 @@ function DeliveryMap({
           pinColor: isAllDriversMode
               ? getPolylineColorForDriver(delivery.driver_id, (driver || driverLookupMap.get(delivery.driver_id))?.sort_order)
               : (store ? getStoreColor(store) : "#6B7280"),
-          number: delivery.display_stop_order || delivery.stop_order || 0,
+          number: stopNumber(delivery, 0),
           // OWNER REPORT (Nov 23 2026): the marker showed the new-delivery icon
           // for patients with real history because it read the raw
           // first_delivery flag while the stop card stayed quiet. Both now use
@@ -1123,7 +1124,7 @@ function DeliveryMap({
         store: markerStore,
         driver,
         pinColor: markerColor,
-        number: delivery.display_stop_order || delivery.stop_order || 0,
+        number: stopNumber(delivery, 0),
         markerType: "pickup",
         isInterStorePickup: isInterStore,
         useSimpleCircle: false,

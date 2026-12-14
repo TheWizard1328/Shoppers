@@ -10,6 +10,7 @@ import { matchCyclingLocation, normalizeCyclingName } from '@/components/utils/c
 import { resolveGpsUpdateCoords } from '@/components/utils/patientGPSUpdater';
 import { isMobileDevice } from '@/components/utils/deviceUtils';
 import { base44 } from '@/api/base44Client';
+import { stopNumber } from '@/components/utils/stopNumber';
 
 const getCyclingType = (delivery) => {
   const notes = (delivery?.delivery_notes || '').trim().toLowerCase();
@@ -209,7 +210,7 @@ export default function CyclingMarkerStopCard({ delivery, stopOrder, onEdit, onD
   // regular card right after it also read #18. Every other card shows the
   // gap-free display number; this one alone printed the raw stop_order. It now
   // uses the same display number, with the raw order only as a fallback.
-  const stopNum = delivery?.display_stop_order ?? delivery?.stop_order ?? stopOrder ?? '?';
+  const stopNum = stopNumber(delivery) ?? stopOrder ?? '?';
   const cyclingLabel = type === 'end' ? 'Cycling End' : 'Cycling Start';
   const markerName = locationName || cyclingLabel;
 

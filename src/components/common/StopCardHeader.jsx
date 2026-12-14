@@ -15,6 +15,7 @@ import { useIsPatientWatching } from "../utils/portalWatchers";
 import { computeFridgeAvgTemp } from "../utils/fridgeTempAverage";
 import { offlineDB } from "../utils/offlineDatabase";
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
+import { stopNumber } from '@/components/utils/stopNumber';
 // Fridge safe zone — defaults match AppSettings; overridden on first render
 let _scTempMin = 2;
 let _scTempMax = 6;
@@ -330,7 +331,7 @@ export default function StopCardHeader({
               />
             </div>
           )}
-          <span className="pointer-events-none">#{delivery?.display_stop_order || delivery?.stop_order || 0}</span>
+          <span className="pointer-events-none">#{stopNumber(delivery, 0)}</span>
         </Badge>
 
         {/* Fridge item marker — icon only, sitting to the right of the stop number.

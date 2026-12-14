@@ -2,6 +2,7 @@ import React, { useEffect } from "react";
 import { Badge } from "@/components/ui/badge";
 import SpecialSymbolsBadges from "../utils/SpecialSymbolsBadges";
 import { getCurrentEtaForDelivery, primeEtaTrendBus } from "../utils/etaTrendBus";
+import { stopNumber } from '@/components/utils/stopNumber';
 
 function formatBatchTracking(delivery, store) {
   if (!delivery?.tracking_number || !store?.abbreviation) return null;
@@ -127,7 +128,7 @@ export default function ImmersiveMapTopOverlay({ delivery, store, patient, isPic
             className={`${infoBadgeClass} text-[13px]`}
             style={{ backgroundColor: storeColor || "#10B981", color: "white" }}
           >
-            {formatStopOrder(delivery?.display_stop_order || delivery?.stop_order)}
+            {formatStopOrder(stopNumber(delivery))}
           </Badge>
 
           <div className="min-w-0 truncate text-center text-[16px] font-semibold text-slate-900 dark:text-slate-100 dark:text-white">

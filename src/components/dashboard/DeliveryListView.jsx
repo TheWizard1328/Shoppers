@@ -15,6 +15,7 @@ import { useDeliveryDisplayInfo } from '../common/StopCardRedaction';
 import { getCyclingMarkerDisplayInfo } from '../utils/deliveryTypeUtils';
 import { formatAddressWithUnit, cleanBuzzerFromAddress } from '../utils/addressCleaner';
 import { isInterStoreDelivery } from '@/components/utils/interStoreDisplayName';
+import { stopNumber } from '@/components/utils/stopNumber';
 
 // Memoized row component to prevent re-renders
 const DeliveryRow = memo(({
@@ -62,7 +63,7 @@ const DeliveryRow = memo(({
   'grid min-w-max grid-cols-[120px_120px_90px_minmax(300px,1fr)_minmax(200px,1fr)_100px_100px_40px_100px_120px] gap-2';
 
   // ── Mobile 7-row card data ────────────────────────────────────────────────
-  const stopNum = delivery.display_stop_order || delivery.stop_order || '—';
+  const stopNum = stopNumber(delivery, '—');
   const trLabel = delivery.tracking_number || null;
   const FINISHED = ['completed', 'failed', 'cancelled'];
   const isFinished = FINISHED.includes(delivery.status);
@@ -281,7 +282,7 @@ const DeliveryRow = memo(({
       }
         <div className="flex items-center justify-center">
           <div className="flex flex-col leading-tight">
-            <span className={`font-mono text-sm ${isNextDelivery ? 'font-bold text-blue-700' : 'text-slate-700 dark:text-slate-300'}`}>#{delivery.display_stop_order || delivery.stop_order || '—'}</span>
+            <span className={`font-mono text-sm ${isNextDelivery ? 'font-bold text-blue-700' : 'text-slate-700 dark:text-slate-300'}`}>#{stopNumber(delivery, '—')}</span>
             <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">{delivery.tracking_number || '—'}</span>
           </div>
         </div>

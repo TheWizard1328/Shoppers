@@ -13,6 +13,7 @@ import { portalWatchersStore, usePortalWatcherVersion, isWatcherVisibleForDelive
 import { getCodSymbolColor } from '../utils/SpecialSymbolsBadges';
 import { useAppData } from '../utils/AppDataContext';
 import { useWinterModeEnabled } from '../utils/travelModeDisplay';
+import { stopNumber } from '@/components/utils/stopNumber';
 
 // Zoom level at which co-located markers fan out on their own. OWNER REQUEST
 // (Oct 30 2026): 15 on phones (they show far less ground per zoom step), 16 on
@@ -217,7 +218,7 @@ function DeliveryMarkers({
         const allPairsHere = cyclingPairsByLocation.get(locKey) || [];
         // The pin head carries this marker's own stop number (owner request Dec 10
         // 2026), gated to the same zoom band the regular markers use.
-        const cycNumber = delivery.number ?? delivery.display_stop_order ?? delivery.stop_order ?? null;
+        const cycNumber = delivery.number ?? stopNumber(delivery);
         const cycIcon = isStart
           ? createCyclingStartIcon(isMobile, pairsAtLoc, currentZoom, cycNumber)
           : createCyclingEndIcon(isMobile, pairsAtLoc, currentZoom, cycNumber);
