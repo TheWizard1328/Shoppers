@@ -12,6 +12,15 @@ const BALLOON_WIDTH = 272;
 const GAP = 72;
 const TAIL_W = 7;          // half-width of the tail triangle
 const TAIL_H = GAP - 4;    // tip stops 4 px above the button
+// Cold-load placement guards (owner report Dec 14 2026). The stop card exists in
+// the DOM before the carousel has centred it, so an early measure put the balloon
+// at the bottom edge of the screen with nothing to point at. The anchor now has to
+// be fully on screen, hold still for SETTLE_MS, and the balloon never runs off the
+// top of the viewport.
+const MIN_TOP = 96;
+const SETTLE_MS = 140;
+const RETRY_MS = 220;
+const MAX_ATTEMPTS = 90;
 
 /**
  * CodCollectBalloon — the info balloon that pops out of the Square COD button
@@ -84,12 +93,22 @@ export default function CodCollectBalloon({
     const rect = el.getBoundingClientRect();
     if (!rect || (rect.width === 0 && rect.height === 0)) return null;
     const viewportW = window.innerWidth || document.documentElement.clientWidth;
+    const viewportH = window.innerHeight || document.documentElement.clientHeight;
+    // The anchor has to be on screen before it counts as a target. On a cold load
+    // the card is still below the fold while the carousel centres it, and pinning
+    // to that rect is what dropped the tail at the bottom of the app with no Square
+    // button under it. Judge by the button's CENTRE rather than requiring full
+    // containment: a tall card can sit a few pixels past an edge once it is
+    // centred, but a card still below the fold has its centre off screen.
+    const anchorY = rect.top + rect.height / 2;
+    if (anchorY < 40 || anchorY > viewportH - 40) return null;
     // Centre the balloon on the button, then keep it fully on screen.
     const anchorCenter = rect.left + rect.width / 2;
     let left = anchorCenter - BALLOON_WIDTH / 2;
     left = Math.max(8, Math.min(left, viewportW - BALLOON_WIDTH - 8));
     const tailLeft = Math.max(10, Math.min(anchorCenter - left - TAIL_W, BALLOON_WIDTH - TAIL_W * 2 - 10));
-    const top = rect.top - GAP; // balloon sits ABOVE the button
+    // Above the button, but never off the top of the screen.
+    const top = Math.max(MIN_TOP, rect.top - GAP);
     return { left, top, tailLeft, bottom: rect.bottom };
   }, [anchorRef]);
 
@@ -101,6 +120,27 @@ export default function CodCollectBalloon({
     setVisible(false);
     setPos(null);
   }, [deliveryId, deliveryDate]);
+
+  // A card that only finishes centring after the retry budget is spent still gets
+  // its balloon: any scroll or resize while the balloon is still pending restarts
+  // the placement attempt (throttled, so a scroll fling cannot spin the loop).
+  const [retryNonce, setRetryNonce] = useState(0);
+  const rearmAtRef = useRef(0);
+  useEffect(() => {
+    if (!active || visible) return undefined;
+    const rearm = () => {
+      const now = Date.now();
+      if (now - rearmAtRef.current < 400) return;
+      rearmAtRef.current = now;
+      setRetryNonce((n) => n + 1);
+    };
+    window.addEventListener('scroll', rearm, true);
+    window.addEventListener('resize', rearm);
+    return () => {
+      window.removeEventListener('scroll', rearm, true);
+      window.removeEventListener('resize', rearm);
+    };
+  }, [active, visible]);
 
   // Show lifecycle, latched per stop and retried until it can place itself.
   useEffect(() => {
@@ -114,22 +154,36 @@ export default function CodCollectBalloon({
 
     const attempt = () => {
       if (cancelled) return;
-      const placement = measure();
-      if (placement) {
-        setPos(placement);
-        setVisible(true);
-        shownForRef.current = deliveryId;
-        markSeen();
+      const first = measure();
+      if (!first) {
+        // The button is not measurable yet (or not on screen yet); try again rather
+        // than skipping the stop.
+        attempts += 1;
+        if (attempts < MAX_ATTEMPTS) timer = setTimeout(attempt, RETRY_MS);
         return;
       }
-      // The button is not measurable yet; try again rather than skipping the stop.
-      attempts += 1;
-      if (attempts < 40) timer = setTimeout(attempt, 250);
+      // Require the anchor to hold still. A card that is still sliding into place,
+      // or a page still laying out, measures differently a moment later, and
+      // pinning to that early rect is the "rendered before the card centred"
+      // flicker the owner reported.
+      timer = setTimeout(() => {
+        if (cancelled) return;
+        const second = measure();
+        if (second && Math.abs(second.top - first.top) <= 2 && Math.abs(second.left - first.left) <= 2) {
+          setPos(second);
+          setVisible(true);
+          shownForRef.current = deliveryId;
+          markSeen();
+          return;
+        }
+        attempts += 1;
+        if (attempts < MAX_ATTEMPTS) timer = setTimeout(attempt, RETRY_MS);
+      }, SETTLE_MS);
     };
 
     timer = setTimeout(attempt, showDelayMs);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [active, deliveryId, deliveryDate, showDelayMs, measure, alreadySeen, markSeen]);
+  }, [active, deliveryId, deliveryDate, showDelayMs, measure, alreadySeen, markSeen, retryNonce]);
 
   // Nothing left to collect: retire it even while it is on screen.
   useEffect(() => {
