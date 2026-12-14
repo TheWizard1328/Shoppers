@@ -73,7 +73,18 @@ const edmontonTodayStr = () => {
     }).format(new Date());
   } catch (_) { return ''; }
 };
-const WEEKDAY_CODES = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+// HERE access constraints require the TWO-LETTER WEEKDAY IN LOWERCASE
+// ("mo,tu,we,th,fr,sa,su"). This table was uppercase, so every windowed
+// findsequence2 request came back
+//   400 Bad format for constraint: "MO15:05:00-06:00"
+// the function burned its whole sway retry ladder (sway 0, 30, 60) on 400s and
+// then "recovered" by re-sequencing with windows=false, i.e. the SERVER ENGINE
+// NEVER APPLIED A TIME WINDOW. Owner report Dec 14 2026 (stops 24-27, Beverly
+// sequenced ahead of 2717 Maple Way) is exactly that: no windows reached HERE,
+// and the local floor-chronology guard then decided the order. The client engine
+// and getHereDirections already used lowercase, which is why a client run and a
+// server run could disagree about the same stops.
+const WEEKDAY_CODES = ['su', 'mo', 'tu', 'we', 'th', 'fr', 'sa'];
 
 const parseTimeToMinutes = (timeStr) => {
   if (!timeStr || typeof timeStr !== 'string') return Infinity;
@@ -503,9 +514,12 @@ async function callHereSequence({ origin, stops, home, destination, mode = 'car'
         // producing two different orders. Future dates keep their real windows.
         if (routeIsToday) {
           if (Number.isFinite(openMin) && openMin < currentMinutes) {
-            // PAST START = FLOOR ALREADY MET (owner rule Nov 30 2026): open now,
-            // never shifted forward behind later windows.
-            openMin = currentMinutes;
+            // PAST START IS NOT A FLOOR AT ALL (owner directive Dec 14 2026):
+            // "if the current time is beyond the delivery start time of any stop
+            // that delivery start time should not be enforced 100%". Clamping it
+            // to now still handed HERE a floor; dropping it lets the stop be
+            // placed by geography. A future end still ships as the deadline.
+            openMin = null;
           }
           if (Number.isFinite(closeMin) && closeMin <= currentMinutes) closeMin = null;
         }
@@ -1798,14 +1812,14 @@ Deno.serve(async (req) => {
     try {
       const _floorOf = (st: any) => {
         const m = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart);
-        // OWNER RULE (Dec 9 2026): "the sequencer is still thinking that a start
-        // time is absolute if it is in the past. It always puts the 15:00 start
-        // before the 16:00 starts even though none of them have end times and it
-        // is after 4 pm." On today's route every past start collapses to NOW, so
-        // a group of expired stops TIES instead of re-imposing its stale
-        // chronology, and HERE's geographic answer stands. Future dates keep
-        // their real ladder.
-        return _routeIsToday ? sharedFloorMinutesAtNow(m, currentMinutes) : (Number.isFinite(m) ? (m as number) : null);
+        if (!Number.isFinite(m)) return null;
+        // OWNER DIRECTIVE (Dec 14 2026): a start that has ALREADY PASSED is not a
+        // floor at all, so it can neither rank its stop nor be moved by this pass.
+        // Collapsing it to NOW (the Dec 9 2026 rule) still ranked it, and a tie at
+        // now preserved whatever order the windowless HERE answer happened to
+        // return, which is how Beverly landed ahead of 2717 Maple Way.
+        if (_routeIsToday && Number.isFinite(currentMinutes) && (m as number) < (currentMinutes as number)) return null;
+        return m as number;
       };
       const _inverted = orderedStops.some((a: any, i: number) => {
         const fa = _floorOf(a);
@@ -1816,19 +1830,20 @@ Deno.serve(async (req) => {
         });
       });
       if (_inverted) {
-        const _pinId = explicitNextDeliveryId && !clearNextDeliveryLock ? String(explicitNextDeliveryId) : null;
-        const _head = _pinId && String(orderedStops[0]?.id) === _pinId ? [orderedStops[0]] : [];
-        const _rest = _head.length ? orderedStops.slice(1) : orderedStops.slice();
-        let _carry: number | null = null;
-        const _keyed = _rest.map((st: any, i: number) => {
-          const f = _floorOf(st);
-          const k = Number.isFinite(f) ? (f as number) : (_carry != null ? _carry : 99999);
-          if (Number.isFinite(f)) _carry = f as number;
-          return { st, k, i };
-        });
-        _keyed.sort((a, b) => a.k - b.k || a.i - b.i);
-        orderedStops = [..._head, ..._keyed.map((x) => x.st)];
-        console.warn('[rxServerRouteOptimizer] floor chronology guard: re-sorted by start floor (an earlier floor was sitting behind a later one)');
+        // Only the stops that still carry a real floor trade places, and slot 0
+        // (the pinned/started stop) never moves. A stop whose start already passed
+        // has no floor and keeps its slot, so the pass can no longer drag it to the
+        // front or push it to the back.
+        const _slots = orderedStops
+          .map((st: any, i: number) => ({ st, i, f: _floorOf(st) }))
+          .filter((x: any) => Number.isFinite(x.f) && x.i > 0);
+        if (_slots.length >= 2) {
+          const _sorted = [..._slots].sort((a: any, b: any) => (a.f as number) - (b.f as number) || a.i - b.i);
+          const _next = orderedStops.slice();
+          _slots.forEach((slot: any, k: number) => { _next[slot.i] = _sorted[k].st; });
+          orderedStops = _next;
+          console.warn('[rxServerRouteOptimizer] floor chronology guard: re-sorted the floored stops in place (an earlier floor was sitting behind a later one)');
+        }
       }
     } catch (chronErr: any) {
       console.warn(`[rxServerRouteOptimizer] floor chronology guard skipped: ${chronErr?.message || chronErr}`);

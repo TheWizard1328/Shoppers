@@ -1512,10 +1512,17 @@ export function pickupGateWindow({
   if (hasActiveDelivery) {
     // START IS THE ANCHOR. A start already in the past reads as now (a floor
     // already met), exactly like every other window on today's route.
-    const anchor = s === null ? now : (now !== null && s < now ? now : s);
+    const startPassed = s !== null && now !== null && s < now;
+    const anchor = s === null ? now : (startPassed ? now : s);
     if (anchor === null) return { openMin: null, closeMin: null };
     return {
-      openMin: Math.max(0, anchor - earlyLeeway),
+      // The early leeway is for a pickup whose start is still AHEAD (a noon
+      // collection done at 11:30). Once the start has PASSED the floor is now,
+      // and subtracting the leeway there put the pickup's floor behind a
+      // delivery clamped to now, which the floor-chronology guard reads as "an
+      // earlier floor sitting behind a later one" and re-sorts the pickup
+      // forward. Owner report Dec 14 2026: Beverly ahead of 2717 Maple Way.
+      openMin: startPassed ? anchor : Math.max(0, anchor - earlyLeeway),
       closeMin: Math.min(dayEnd, anchor + lateFlex),
     };
   }

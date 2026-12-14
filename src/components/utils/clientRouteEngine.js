@@ -384,26 +384,33 @@ const enforceWindowBands = (stops, nowMin, clampPastToNow = false) => {
   if (!Array.isArray(stops) || stops.length < 2) return stops;
   const windowOf = (st) => {
     const m = parseTimeToMinutes(st?.windowStart);
-    // OWNER RULE (Dec 9 2026, server parity): on today's route a start that has
-    // already passed reads as NOW, so an expired stamp can never band its stop
-    // ahead of a later one (or be re-banded by a stale gap).
-    return clampPastToNow ? sharedFloorMinutesAtNow(m, nowMin) : (Number.isFinite(m) ? m : null);
+    if (!Number.isFinite(m)) return null;
+    // OWNER DIRECTIVE (Dec 14 2026): a start that has ALREADY PASSED is not a
+    // floor, so it can neither band its stop ahead of a later one nor be moved by
+    // the band pass. It used to collapse to NOW, which still ranked it.
+    if (clampPastToNow && Number.isFinite(nowMin) && m < nowMin) return null;
+    return m;
   };
   const bandOf = (st) => {
     const m = windowOf(st);
-    if (!Number.isFinite(m)) return 0; // windowless rides with the current band
+    if (!Number.isFinite(m)) return null; // no floor = never moves
     const base = Number.isFinite(nowMin) ? nowMin : m;
     return Math.max(0, Math.floor((m - base) / 90));
   };
   const keyed = stops.map((st, i) => ({ st, i, b: bandOf(st), w: windowOf(st) }));
-  const inverted = keyed.some((a, idx) => keyed.slice(idx + 1).some((b) =>
-    b.b < a.b
-    && Number.isFinite(a.w) && Number.isFinite(b.w)
+  const inverted = keyed.some((a, idx) => Number.isFinite(a.b) && keyed.slice(idx + 1).some((b) =>
+    Number.isFinite(b.b)
+    && b.b < a.b
     && (a.w - b.w) > WINDOW_BAND_GRACE_MIN
   ));
   if (!inverted) return stops;
-  console.warn(`🍞 [WindowBands] real window-ladder violation (>${WINDOW_BAND_GRACE_MIN} min) — re-banding ${stops.length} stop(s)`);
-  return keyed.sort((a, b) => a.b - b.b || a.i - b.i).map((x) => x.st);
+  // Only the floored stops trade places; a stop with no floor keeps its slot.
+  const floored = keyed.filter((x) => Number.isFinite(x.b));
+  const sorted = [...floored].sort((a, b) => a.b - b.b || a.i - b.i);
+  const out = stops.slice();
+  floored.forEach((slot, k) => { out[slot.i] = sorted[k].st; });
+  console.warn(`🍞 [WindowBands] real window-ladder violation (>${WINDOW_BAND_GRACE_MIN} min) — re-banding ${floored.length} floored stop(s) in place`);
+  return out;
 };
 
 // ─── START IS A FLOOR, NOT AN APPOINTMENT (owner rule Nov 26 2026) ──────────
@@ -643,11 +650,14 @@ async function callHereSequence({ sequenceStart, stopsToSequence, resolvedHomePo
       if (!isPickupStop || _pickupHasRealWindow) {
         const nowMin = Number.isFinite(currentMinutes) ? currentMinutes : parseTimeToMinutes(currentLocalTime || '');
         let openMin = parseTimeToMinutes(stop.windowStart);
-        // PAST START = FLOOR ALREADY MET (owner report Nov 30 2026): open now.
-        // Never shifted forward, which used to park past-window stops behind every
-        // later window on the day. The window band guard keeps the real ladder.
+        // PAST START IS NOT A FLOOR AT ALL (owner directive Dec 14 2026): "if the
+        // current time is beyond the delivery start time of any stop that delivery
+        // start time should not be enforced 100%". It used to clamp to now, which
+        // still handed HERE a floor and let the floor guard pin the stop to the
+        // front of the route; now the start is simply dropped and the stop is
+        // placed by geography. A future end still ships as the deadline.
         if (Number.isFinite(openMin) && Number.isFinite(nowMin) && openMin < nowMin) {
-          openMin = nowMin;
+          openMin = null;
         }
         if (Number.isFinite(openMin)) openMin = Math.max(0, openMin - WINDOW_SWAY_MINUTES);
         let closeMin = parseTimeToMinutes(stop.windowEnd);
