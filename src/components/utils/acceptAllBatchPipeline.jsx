@@ -53,14 +53,18 @@ export async function runAcceptAllBatchPipeline({
   // delivery start time for the cycling route and marker plus 5 minutes and it's
   // the actual cycling markers when accepted that get the current time plus 5
   // minutes or at the time of acceptance."
-  // Inside an active cycling loop the loop's START marker owns the clock: the
-  // marker itself is stamped accept + 5, and every non-cycling stop accepted in
-  // that loop is stamped marker start + 5, so the loop's stops always queue
-  // behind their marker. Before this the whole batch shared ONE stamp, so nothing
-  // told the sequencer the loop stops come after the marker.
+  // Inside an active cycling loop the markers own the clock (owner correction
+  // Dec 14 2026: "The non-cycling markers that get accepted are supposed to have
+  // the cycling route end marker plus 5 minutes. Not the cycling route start
+  // marker."):
+  //   - a marker being accepted is stamped accept + 5,
+  //   - a CYCLING stop queues behind the loop's START marker + 5 (inside the loop),
+  //   - a DRIVING stop queues behind the loop's END marker + 5 (after the loop),
+  // so nothing lands in the middle of a loop it does not belong to. Before this the
+  // whole batch shared ONE stamp, so nothing told the sequencer where the loop was.
   const acceptAnchor = deliveryTimeStart || '09:00';
   const markerAcceptedInThisBatch = scopedPendingDeliveries.some(
-    (d) => getCyclingMarkerDisplayInfo(d).isCyclingStart
+    (d) => getCyclingMarkerDisplayInfo(d).isCyclingMarker
   );
   const loopAnchor = resolveCyclingLoopAnchor({
     deliveries: allDeliveries,

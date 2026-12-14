@@ -1787,11 +1787,11 @@ export function useStopCardCompletionActions({
         const pickupBaseTR = parseInt(newPickupTR, 10);
         const newDeliveryTR = String(pickupBaseTR + 1).padStart(2, '0');
 
-        // CYCLING LOOP (owner directive Dec 14 2026): a stop accepted inside an
-        // active cycling loop is stamped from the loop's START marker + 5, and a
-        // cycling marker itself from the accept moment + 5, so the loop's stops
-        // queue behind their marker. Outside a loop the existing rule stands:
-        // keep a projected start, else now + 5.
+        // CYCLING LOOP (owner directive + correction Dec 14 2026): a cycling
+        // marker takes the accept moment + 5, a CYCLING stop queues behind the
+        // loop's START marker + 5, and a DRIVING stop accepted while the loop is
+        // still active queues behind the loop's END marker + 5. Outside a loop the
+        // existing rule stands: keep a projected start, else now + 5.
         const _markerInfoSingle = getCyclingMarkerDisplayInfo(projectedDelivery);
         const _loopAnchorSingle = resolveCyclingLoopAnchor({
           deliveries: driverDeliveries,
@@ -1821,7 +1821,7 @@ export function useStopCardCompletionActions({
           isNextDelivery: false,
         };
 
-        console.log(`[AcceptSingle] STEP 3-4 — Delivery reassigned: puid=${newPuid}, TR=${newDeliveryTR}, status=in_transit, time_start=${singleAcceptStart}${_loopAnchorSingle ? ` (cycling loop anchor from marker ${_loopAnchorSingle.startStr})` : ''}`);
+        console.log(`[AcceptSingle] STEP 3-4 — Delivery reassigned: puid=${newPuid}, TR=${newDeliveryTR}, status=in_transit, time_start=${singleAcceptStart}${_loopAnchorSingle ? ` (loop anchors: entry ${_loopAnchorSingle.cyclingStr || '-'}, exit ${_loopAnchorSingle.exitStr || '-'})` : ''}`);
 
         // Write to offline DB
         try {

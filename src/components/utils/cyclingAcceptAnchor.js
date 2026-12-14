@@ -1,26 +1,28 @@
 /**
  * cyclingAcceptAnchor (Dec 14 2026)
  *
- * Owner directive: "in order for us to make sure that stops are ordered
- * correctly when accepted within a cycling loop what we should do then is make
- * sure that any non-cycling stops that have been accepted get the delivery start
- * time for the cycling route and marker plus 5 minutes and it's the actual
- * cycling markers when accepted that get the current time plus 5 minutes or at
- * the time of acceptance."
+ * Owner directive, first pass: "any non-cycling stops that have been accepted get
+ * the delivery start time for the cycling route and marker plus 5 minutes and it's
+ * the actual cycling markers when accepted that get the current time plus 5 minutes
+ * or at the time of acceptance."
+ *
+ * Owner correction, same day: "The non-cycling markers that get accepted are
+ * supposed to have the cycling route end marker plus 5 minutes. Not the cycling
+ * route start marker."
  *
  * The rule, in one place so Accept All and Accept Single can never drift:
  *
- *   1. A CYCLING MARKER being accepted takes the accept moment + 5 minutes.
- *      The marker is the head of the loop, so it is stamped from the clock.
- *   2. A NON-CYCLING stop accepted inside an active cycling loop takes the
- *      loop's START marker delivery_time_start + 5 minutes, so the loop's stops
- *      queue behind their marker in start-time order.
- *   3. No active loop (or a marker with no start time yet) falls back to the
- *      accept moment + 5, which is the pre-existing behavior.
- *
- * Why it matters: every stop in an accepted batch used to receive the SAME
- * accept-time stamp, so nothing in the payload told the sequencer that the loop
- * stops come after the marker, and the loop could be re-ordered at will.
+ *   1. A CYCLING MARKER being accepted (start or end) takes the accept moment + 5.
+ *      Markers are the fixed points of the loop, so they are stamped from the clock.
+ *   2. A CYCLING stop accepted inside an active loop takes the loop's START marker
+ *      start + 5, so it queues inside the loop, behind its entry point.
+ *   3. A NON-CYCLING (driving) stop accepted while a loop is still active takes the
+ *      loop's END marker start + 5, so it queues AFTER the loop finishes instead of
+ *      being pulled into the middle of it. Live proof (Robert, Dec 14 2026): stops
+ *      33-39 were accepted at 16:45 with a 16:45 start while his loop's end marker
+ *      ran to 17:54, so the sequencer would have dropped them into the loop.
+ *   4. No active loop (or a marker with no start yet) falls back to accept + 5,
+ *      which is the pre-existing behavior.
  */
 import { getCyclingMarkerDisplayInfo } from './deliveryTypeUtils';
 
@@ -49,41 +51,56 @@ export const formatHHMM = (minutes) => {
 
 const addLead = (minutes) => (Number.isFinite(minutes) ? formatHHMM(minutes + CYCLING_ANCHOR_LEAD_MIN) : null);
 
+const isCyclingMarkerRecord = (d) => !!d && (d.is_cycling_marker === true);
+
 /**
- * The active cycling START marker that owns the clock for a driver's date.
+ * The active cycling markers that own the clock for a driver's date.
  * When a route carries more than one loop, the loop whose start time is latest
  * wins (the loop being worked now), with created_date as the tie-break.
  *
- * @returns {{ marker: object, startStr: string, startMin: number } | null}
+ * @returns {{ start: object|null, end: object|null }}
  */
-export function findActiveCyclingStartMarker({ deliveries, driverId, deliveryDate }) {
-  const candidates = (deliveries || []).filter((d) => {
-    if (!d || d.is_cycling_marker !== true) return false;
+export function findActiveCyclingMarkers({ deliveries, driverId, deliveryDate }) {
+  const pool = (deliveries || []).filter((d) => {
+    if (!isCyclingMarkerRecord(d)) return false;
     if (driverId && d.driver_id && d.driver_id !== driverId) return false;
     if (deliveryDate && d.delivery_date && d.delivery_date !== deliveryDate) return false;
-    if (TERMINAL.includes(String(d.status || '').toLowerCase())) return false;
-    return getCyclingMarkerDisplayInfo(d).isCyclingStart;
+    return !TERMINAL.includes(String(d.status || '').toLowerCase());
   });
-  if (!candidates.length) return null;
+  if (!pool.length) return { start: null, end: null };
+
   const score = (d) => {
     const min = parseHHMM(d.delivery_time_start);
     return min == null ? -1 : min;
   };
-  const best = candidates
+  const latest = (list) => list
     .slice()
-    .sort((a, b) => (score(b) - score(a)) || String(b.created_date || '').localeCompare(String(a.created_date || '')))[0];
-  return { marker: best, startStr: best.delivery_time_start || null, startMin: parseHHMM(best.delivery_time_start) };
+    .sort((a, b) => (score(b) - score(a)) || String(b.created_date || '').localeCompare(String(a.created_date || '')))[0] || null;
+
+  const starts = pool.filter((d) => getCyclingMarkerDisplayInfo(d).isCyclingStart);
+  const ends = pool.filter((d) => getCyclingMarkerDisplayInfo(d).isCyclingEnd);
+
+  // Pair the latest start with the end marker that belongs to the same loop: the
+  // earliest end marker at or after that start, else the latest end marker.
+  const start = latest(starts);
+  let end = null;
+  if (ends.length) {
+    const startMin = start ? score(start) : -1;
+    const after = ends
+      .filter((d) => score(d) >= startMin)
+      .sort((a, b) => score(a) - score(b));
+    end = after[0] || latest(ends);
+  }
+  return { start, end };
 }
 
 /**
- * Resolve the loop anchor for a batch/single accept.
+ * Resolve both loop anchors for a batch/single accept.
  *
- * @param {object}   args
- * @param {string}   args.acceptAnchor  accept moment + 5, already formatted HH:MM
- * @param {boolean}  args.markerAcceptedInThisBatch  the loop's start marker is one
- *        of the stops being accepted right now, so its stored start is stale: it
- *        is about to be stamped with the accept anchor itself.
- * @returns {{ startStr: string, startMin: number, marker: object|null, source: string } | null}
+ * @param {boolean} markerAcceptedInThisBatch  a marker of this loop is being accepted
+ *        right now, so its stored start is stale: it is about to be stamped with
+ *        the accept anchor itself.
+ * @returns {{ cyclingStr: string|null, exitStr: string|null, start: object|null, end: object|null } | null}
  */
 export function resolveCyclingLoopAnchor({
   deliveries,
@@ -92,32 +109,37 @@ export function resolveCyclingLoopAnchor({
   acceptAnchor,
   markerAcceptedInThisBatch = false,
 }) {
-  const found = findActiveCyclingStartMarker({ deliveries, driverId, deliveryDate });
+  const found = findActiveCyclingMarkers({ deliveries, driverId, deliveryDate });
   const acceptMin = parseHHMM(acceptAnchor);
-  if (!found && !markerAcceptedInThisBatch) return null;
+  if (!found.start && !found.end && !markerAcceptedInThisBatch) return null;
 
-  if (markerAcceptedInThisBatch) {
-    // The marker is stamped accept + 5 in this same write, so the loop's stops sit
-    // 5 minutes behind that.
-    const startStr = addLead(acceptMin);
-    if (!startStr) return null;
-    return { startStr, startMin: parseHHMM(startStr), marker: found?.marker || null, source: 'marker_in_batch' };
-  }
+  const startMin = parseHHMM(found.start?.delivery_time_start);
+  const endMin = parseHHMM(found.end?.delivery_time_start);
 
-  if (found?.startMin == null) return null;
-  const startStr = addLead(found.startMin);
-  return { startStr, startMin: parseHHMM(startStr), marker: found.marker, source: 'loop_marker' };
+  // Cycling stops queue behind the loop's entry point.
+  let cyclingStr = startMin != null ? addLead(startMin) : null;
+  if (cyclingStr == null && markerAcceptedInThisBatch) cyclingStr = addLead(acceptMin);
+
+  // Driving stops accepted mid-loop queue after the loop's exit point.
+  let exitStr = endMin != null ? addLead(endMin) : null;
+  if (exitStr == null && markerAcceptedInThisBatch) exitStr = addLead(acceptMin);
+
+  if (cyclingStr == null && exitStr == null) return null;
+  return { cyclingStr, exitStr, start: found.start, end: found.end };
 }
 
 /**
  * The anchor a single stop should be stamped from.
- * Markers come from the clock; everything else inside a loop comes from the marker.
+ * Markers come from the clock, cycling stops from the loop entry, driving stops
+ * from the loop exit.
  */
-export function pickAcceptAnchor({ isCyclingMarker, loopAnchor, acceptAnchor }) {
+export function pickAcceptAnchor({ isCyclingMarker, isCyclingStop, loopAnchor, acceptAnchor }) {
   if (isCyclingMarker) return acceptAnchor;
-  if (loopAnchor?.startStr) return loopAnchor.startStr;
-  return acceptAnchor;
+  if (isCyclingStop) return loopAnchor?.cyclingStr || acceptAnchor;
+  return loopAnchor?.exitStr || acceptAnchor;
 }
+
+const isCyclingTransport = (delivery) => String(delivery?.transport_mode || '').toLowerCase() === 'cycling';
 
 /**
  * Full resolution for one accepted stop, including the real-promise exception:
@@ -133,7 +155,8 @@ export function resolveAcceptedStopStart({
   loopAnchor,
   acceptAnchor,
 }) {
-  const anchor = pickAcceptAnchor({ isCyclingMarker, loopAnchor, acceptAnchor });
+  const isCyclingStop = !isCyclingMarker && isCyclingTransport(delivery);
+  const anchor = pickAcceptAnchor({ isCyclingMarker, isCyclingStop, loopAnchor, acceptAnchor });
   const anchorMin = parseHHMM(anchor);
   const ownMin = parseHHMM(delivery?.delivery_time_start);
   const patientMin = parseHHMM(patientWindowStart);
@@ -145,16 +168,20 @@ export function resolveAcceptedStopStart({
     const start = (patientIsPromise && ownMin < patientMin)
       ? patientWindowStart
       : delivery.delivery_time_start;
-    return { start, anchor, keptOwn: true, keptPatient: false, source: loopAnchor ? 'own_promise_in_loop' : 'own_promise' };
+    return { start, anchor, keptOwn: true, keptPatient: false, source: 'own_promise' };
   }
   if (patientIsPromise) {
-    return { start: patientWindowStart, anchor, keptOwn: false, keptPatient: true, source: loopAnchor ? 'patient_promise_in_loop' : 'patient_promise' };
+    return { start: patientWindowStart, anchor, keptOwn: false, keptPatient: true, source: 'patient_promise' };
   }
   return {
     start: anchor,
     anchor,
     keptOwn: false,
     keptPatient: false,
-    source: isCyclingMarker ? 'cycling_marker_accept_plus_5' : (loopAnchor?.source || 'accept_plus_5'),
+    source: isCyclingMarker
+      ? 'cycling_marker_accept_plus_5'
+      : isCyclingStop
+        ? 'cycling_stop_behind_loop_entry'
+        : (loopAnchor?.exitStr ? 'driving_stop_behind_loop_exit' : 'accept_plus_5'),
   };
 }
