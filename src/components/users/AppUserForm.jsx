@@ -58,6 +58,7 @@ export default function AppUserForm({ appUser, authUsers, stores, cities, compan
     city_ids: [],
     store_ids: [],
     company_id: '',
+    company_ids: [],
     sort_order: 0,
     home_latitude: null,
     home_longitude: null,
@@ -85,7 +86,12 @@ export default function AppUserForm({ appUser, authUsers, stores, cities, compan
         store_ids: appUser.store_ids || [],
         // OWNER REPORT (Dec 14 2026): the form had no company field at all, so a dispatcher's
         // company could never be changed here and the store dispatcher list kept reading the old one.
+        // Owner follow-up same day: companies are a multi select like Assigned Stores, so a user can
+        // belong to several. company_id stays the primary (the first one picked) for payroll.
         company_id: appUser.company_id || '',
+        company_ids: (Array.isArray(appUser.company_ids) && appUser.company_ids.length
+          ? appUser.company_ids
+          : (appUser.company_id ? [appUser.company_id] : [])),
         sort_order: appUser.sort_order || 0,
         home_latitude: appUser.home_latitude || null,
         home_longitude: appUser.home_longitude || null,
@@ -105,6 +111,7 @@ export default function AppUserForm({ appUser, authUsers, stores, cities, compan
         city_ids: [],
         store_ids: [],
         company_id: '',
+        company_ids: [],
         sort_order: 0,
         home_latitude: null,
         home_longitude: null,
@@ -144,6 +151,7 @@ export default function AppUserForm({ appUser, authUsers, stores, cities, compan
     const dataToSave = {
       ...formData,
       city_id: formData.city_ids?.[0] || '',
+      company_id: formData.company_ids?.[0] || '',
       pay_rate_history: normalizedHistory
     };
     onSave(dataToSave);
@@ -320,24 +328,17 @@ export default function AppUserForm({ appUser, authUsers, stores, cities, compan
               </div>
             </div>
 
-            {/* Company (owner request Dec 14 2026) */}
+            {/* Companies (owner request Dec 14 2026, multi select same day) */}
             <div>
-                <Label htmlFor="company_id">Company</Label>
-                <Select
-                value={formData.company_id || 'none'}
-                onValueChange={(value) => setFormData((prev) => ({ ...prev, company_id: value === 'none' ? '' : value }))}>
-                    <SelectTrigger id="company_id">
-                        <SelectValue placeholder="Select company..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                        <SelectItem value="none">No company</SelectItem>
-                        {companies.map((c) =>
-                        <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
-                        )}
-                    </SelectContent>
-                </Select>
+                <Label>Assigned Companies</Label>
+                <MultiSelect
+                options={[...companies].
+                map((c) => ({ label: c.name, value: c.id }))}
+                value={formData.company_ids || []}
+                onChange={(values) => setFormData((prev) => ({ ...prev, company_ids: values }))}
+                placeholder="Select companies..." />
                 <p className="text-xs text-muted-foreground mt-1">
-                    Drives payroll and which stores this user can dispatch for.
+                    The first one picked is the primary company. Drives payroll and which stores this user can dispatch for.
                 </p>
               </div>
 
