@@ -103,6 +103,10 @@ async function writeRow(row) {
 let current = readJson(CURRENT_KEY, null);
 let fixPromise = null;
 let writeChain = Promise.resolve();
+// localId -> cloud row id. OUTLIVES clearCurrentIncident() so a decision that
+// was queued a moment before the incident was released still UPDATES the row
+// created at trigger time instead of creating a second one.
+const cloudIds = new Map();
 
 function readCurrent() {
   return current;
@@ -148,19 +152,30 @@ export async function flushEmergencyAlertLog() {
 
 /** Serialised writer for the current incident. */
 function saveCurrentRow() {
+  if (!current?.row) return writeChain;
+  // ROOT-CAUSE FIX (Dec 14 2026): the row is snapshotted HERE, not inside the
+  // queued callback. The cancel and stand-down paths release the incident
+  // (clearCurrentIncident) immediately after marking it, so the old code found
+  // `current === null` when the queued write finally ran and silently dropped
+  // the decision — every row stayed pending_confirmation forever and not one
+  // was ever cancelled.
+  const localId = current.localId || current.row.localId;
+  const snapshot = { ...current.row };
   writeChain = writeChain.then(async () => {
-    if (!current?.row) return;
-    const snapshot = { ...current.row };
+    // An earlier link in this chain may have just created the row: reuse that
+    // id so the decision updates it instead of creating a duplicate.
+    if (!snapshot.cloudId) snapshot.cloudId = cloudIds.get(localId) || null;
     try {
       const cloudId = await writeRow(snapshot);
       if (cloudId) {
-        if (current) {
+        cloudIds.set(localId, cloudId);
+        snapshot.cloudId = cloudId;
+        if (current && (current.localId || current.row?.localId) === localId) {
           current = { ...current, cloudId, row: { ...current.row, cloudId } };
           writeCurrent(current);
         }
-        snapshot.cloudId = cloudId;
       }
-      queueRemove(snapshot.localId);
+      queueRemove(localId);
     } catch {
       queueUpsert(snapshot);
     }
