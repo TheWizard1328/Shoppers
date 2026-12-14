@@ -504,8 +504,8 @@ export default function DriverSettings() {
                             same height as the distance badge. */}
                         <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                           {/* OWNER REQUEST (Dec 13 2026): every badge on this row is pinned to
-                              the same h-5 box, and the Edit control is an icon-only pencil
-                              button of that exact height, right justified with ml-auto. */}
+                              the same h-5 box. The pencil-only Edit button lives in the right
+                              hand column, directly under the sort order badge. */}
                           <Badge className={`text-xs h-5 px-2 py-0 inline-flex items-center ${(latestAppUser?.status ?? driver.status) === 'active' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'}`}>
                             {(latestAppUser?.status ?? driver.status) === 'active' ? 'Active' : 'Inactive'}
                           </Badge>
@@ -524,16 +524,6 @@ export default function DriverSettings() {
                               {distToStore}
                             </Badge>
                           }
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setEditingDriver(driver)}
-                            aria-label="Edit driver"
-                            title="Edit driver"
-                            className="ml-auto h-5 w-5 p-0 flex-shrink-0 inline-flex items-center justify-center"
-                            style={{ borderColor: 'var(--border-slate-300)' }}>
-                            <Edit className="w-3 h-3" />
-                          </Button>
                         </div>
 
                         {driverCompanyNames.length > 0 &&
@@ -641,10 +631,23 @@ export default function DriverSettings() {
                       </div>
 
                       {/* Actions */}
+                      {/* OWNER REQUEST (Dec 13 2026): the pencil-only Edit button is fully
+                          right justified directly under the sort order badge, at the same
+                          20px height as the status badges. */}
                       <div className="flex flex-col gap-2 items-end self-start">
-                        <Badge variant="outline" className="text-xs text-label" style={{ borderColor: 'var(--border-slate-300)' }}>
+                        <Badge variant="outline" className="text-xs h-5 px-2 py-0 inline-flex items-center text-label" style={{ borderColor: 'var(--border-slate-300)' }}>
                           #{driver.sort_order || '—'}
                         </Badge>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setEditingDriver(driver)}
+                          aria-label="Edit driver"
+                          title="Edit driver"
+                          className="h-5 w-5 p-0 flex-shrink-0 inline-flex items-center justify-center"
+                          style={{ borderColor: 'var(--border-slate-300)' }}>
+                          <Edit className="w-3 h-3" />
+                        </Button>
                       </div>
                     </div>
                   </CardContent>
