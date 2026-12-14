@@ -12,7 +12,7 @@ import { motion } from 'framer-motion';
 import { useAppData } from '../utils/AppDataContext';
 import { base44 } from '@/api/base44Client';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
-import { resolveDeliveryCompanyId } from '@/components/utils/deliveryIdentity';
+import { resolveDeliveryCompanyId, LOGISTICS_COMPANY_ID } from '@/components/utils/deliveryIdentity';
 import { offlineDB } from '@/components/utils/offlineDatabase';
 
 export default function StoreForm({ store, cities = [], drivers = [], allUsers = [], onSave, onCancel }) {
@@ -220,13 +220,36 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
     }
     // New store: seed the SAME company the old silent stamp would have used, so the
     // choice is visible instead of applied behind the scenes.
-    return { ...defaultData, company_id: resolveDeliveryCompanyId() };
+    // OWNER REQUEST (Dec 13 2026): a brand new store must open with Driver Assignments
+    // & Pickup Times completely blank — every shift toggled OFF, no driver and no
+    // times — so nothing is pre-assigned before the store has a company and a schedule.
+    const blankStore = { ...defaultData, company_id: resolveDeliveryCompanyId() };
+    ['weekday', 'saturday', 'sunday'].forEach((day) => {
+      ['am', 'pm'].forEach((half) => {
+        blankStore[`${day}_${half}_enabled`] = false;
+        blankStore[`${day}_${half}_driver_id`] = null;
+        blankStore[`${day}_${half}_driver`] = '';
+        blankStore[`${day}_${half}_start`] = '';
+        blankStore[`${day}_${half}_end`] = '';
+      });
+    });
+    return blankStore;
   });
 
   // Sort drivers, users and cities for display
   // Filter drivers to include all available users who can be assigned to slots (drivers, dispatchers, admins)
   const filteredDrivers = drivers.filter((d) => d && (d.app_roles?.includes('driver') || d.app_roles?.includes('dispatcher') || d.app_roles?.includes('admin')));
   const sortedDrivers = sortUsers(filteredDrivers.length > 0 ? filteredDrivers : drivers);
+
+  // OWNER RULE (Dec 13 2026): no driver may cross over between companies unless that
+  // driver is assigned to the company. A driver with no company_id of their own counts
+  // as the logistics company (RGistics), the same fallback payroll and delivery identity
+  // use, so an unset field never hides a legitimate driver.
+  const storeCompanyId = String(formData.company_id || '').trim();
+  const companyIdOfDriver = (d) => String(d?.company_id || '').trim() || LOGISTICS_COMPANY_ID;
+  const companyDrivers = storeCompanyId
+    ? sortedDrivers.filter((d) => companyIdOfDriver(d) === storeCompanyId)
+    : sortedDrivers;
   const sortedUsers = sortUsers(allUsers);
   const sortedCities = [...cities].sort((a, b) => a.name.localeCompare(b.name));
 
@@ -283,6 +306,31 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
       });
 
       return updated;
+    });
+  };
+
+  // OWNER RULE (Dec 13 2026): switching a store to another company must not leave that
+  // store's shifts pointing at drivers from the old company. Any shift whose driver is
+  // not assigned to the newly chosen company is cleared here, before saving.
+  const handleCompanySelect = (value) => {
+    const nextCompanyId = value === 'none' ? '' : value;
+    setFormData((prev) => {
+      const next = { ...prev, company_id: nextCompanyId };
+      ['weekday', 'saturday', 'sunday'].forEach((day) => {
+        ['am', 'pm'].forEach((half) => {
+          const idField = `${day}_${half}_driver_id`;
+          const nameField = `${day}_${half}_driver`;
+          const driverId = prev[idField];
+          if (!driverId) return;
+          const driver = sortedDrivers.find((d) => d && d.id === driverId);
+          const stillAllowed = !nextCompanyId || (driver && companyIdOfDriver(driver) === nextCompanyId);
+          if (!stillAllowed) {
+            next[idField] = null;
+            next[nameField] = '';
+          }
+        });
+      });
+      return next;
     });
   };
 
@@ -415,7 +463,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                             <Label htmlFor="company_id" className="text-body">Company</Label>
                             <Select
                 value={String(formData.company_id || 'none')}
-                onValueChange={(v) => setFormData({ ...formData, company_id: v === 'none' ? null : v })}>
+                onValueChange={handleCompanySelect}>
                                 <SelectTrigger id="company_id" className="h-10 mt-1 text-body bg-surface" style={{ borderColor: 'var(--menu-border)' }}>
                                     <SelectValue placeholder="No company" />
                                 </SelectTrigger>
@@ -752,6 +800,12 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                         <div style={{ gridColumn: '4' }}>End</div>
                     </div>
 
+                    {storeCompanyId && companyDrivers.length === 0 &&
+                    <div className="text-xs text-amber-600 dark:text-amber-400 pt-1">
+                        No drivers are assigned to this store's company yet, so the shift pickers stay empty. Assign drivers to that company first.
+                    </div>
+                    }
+
                     {DAY_ROWS.map(({ key: dayKey, label }) =>
                     <div key={dayKey} className="grid gap-x-2 gap-y-1 items-center pt-1"
                     style={{ gridTemplateColumns: COL_TEMPLATE, gridTemplateRows: SHIFT_ROW_TEMPLATE, borderBottom: '1px solid var(--border-slate-100)' }}>
@@ -782,7 +836,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                                                     </SelectTrigger>
                                                     <SelectContent className="z-[10001] bg-surface border-surface" position="popper" sideOffset={4}>
                                                         <SelectItem value="null" className="text-body">No Driver</SelectItem>
-                                                        {sortedDrivers.map((driver) =>
+                                                        {companyDrivers.map((driver) =>
                         <SelectItem key={driver.id} value={driver.id} className="text-body">
                                                                 {driver.user_name || driver.full_name}
                                                             </SelectItem>
