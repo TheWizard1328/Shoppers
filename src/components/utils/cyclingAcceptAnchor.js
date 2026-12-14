@@ -10,19 +10,34 @@
  * supposed to have the cycling route end marker plus 5 minutes. Not the cycling
  * route start marker."
  *
- * The rule, in one place so Accept All and Accept Single can never drift:
+ * Owner's complete rule set, same evening: "all pending stops unless the patient
+ * has time Windows already set have no delivery start times or end times they get
+ * set at the moment of acceptance which means stops that are already tagged
+ * cycling get the current time plus five all other stops get the cycling route
+ * [end] marker time plus five ... the only way I see that third path firing is
+ * when the driver manually switches transport mode after acceptance with the
+ * button on the stop cards or by editing the stop manually at which point that
+ * stop that transitions to cycling should have a delivery start time of now and
+ * if it's transitioning to driving then it should get the cycling route [end]
+ * marker plus five if there is still a cycling route end marker still active
+ * otherwise transitioning it to driving would get a delivery start time of now."
  *
- *   1. A CYCLING MARKER being accepted (start or end) takes the accept moment + 5.
- *      Markers are the fixed points of the loop, so they are stamped from the clock.
- *   2. A CYCLING stop accepted inside an active loop takes the loop's START marker
- *      start + 5, so it queues inside the loop, behind its entry point.
- *   3. A NON-CYCLING (driving) stop accepted while a loop is still active takes the
- *      loop's END marker start + 5, so it queues AFTER the loop finishes instead of
- *      being pulled into the middle of it. Live proof (Robert, Dec 14 2026): stops
- *      33-39 were accepted at 16:45 with a 16:45 start while his loop's end marker
- *      ran to 17:54, so the sequencer would have dropped them into the loop.
- *   4. No active loop (or a marker with no start yet) falls back to accept + 5,
- *      which is the pre-existing behavior.
+ * AT ACCEPTANCE (one place, so Accept All and Accept Single can never drift):
+ *   1. A CYCLING MARKER being accepted (start or end) takes accept + 5. Markers
+ *      are the fixed points of the loop, so they are stamped from the clock.
+ *   2. A stop already tagged cycling takes accept + 5 as well: it is what the
+ *      driver works now, at the head of the loop.
+ *   3. Any OTHER (driving) stop accepted while a loop is still active takes the
+ *      loop's END marker start + 5, so it queues AFTER the loop finishes instead
+ *      of being pulled into the middle of it. Live proof (Robert, Dec 14 2026):
+ *      stops 33-39 were accepted at 16:45 with a 16:45 start while his loop's end
+ *      marker ran to 17:54, so the sequencer would have dropped them into the loop.
+ *   4. No active loop (or a marker with no start yet) falls back to accept + 5.
+ *
+ * AFTER ACCEPTANCE, on a manual transport-mode switch (stop card button or the
+ * edit form): switching a stop TO cycling stamps its start at now; switching it
+ * back TO driving stamps the end marker + 5 when a cycling end marker is still
+ * active, otherwise now. See resolveModeSwitchStart().
  */
 import { getCyclingMarkerDisplayInfo } from './deliveryTypeUtils';
 
@@ -130,12 +145,11 @@ export function resolveCyclingLoopAnchor({
 
 /**
  * The anchor a single stop should be stamped from.
- * Markers come from the clock, cycling stops from the loop entry, driving stops
- * from the loop exit.
+ * Markers and already-cycling stops come from the clock (they are what the driver
+ * works now); driving stops come from the loop exit so they queue after it.
  */
 export function pickAcceptAnchor({ isCyclingMarker, isCyclingStop, loopAnchor, acceptAnchor }) {
-  if (isCyclingMarker) return acceptAnchor;
-  if (isCyclingStop) return loopAnchor?.cyclingStr || acceptAnchor;
+  if (isCyclingMarker || isCyclingStop) return acceptAnchor;
   return loopAnchor?.exitStr || acceptAnchor;
 }
 
@@ -181,7 +195,32 @@ export function resolveAcceptedStopStart({
     source: isCyclingMarker
       ? 'cycling_marker_accept_plus_5'
       : isCyclingStop
-        ? 'cycling_stop_behind_loop_entry'
+        ? 'cycling_stop_accept_plus_5'
         : (loopAnchor?.exitStr ? 'driving_stop_behind_loop_exit' : 'accept_plus_5'),
   };
+}
+
+/** Current local clock as HH:MM. */
+export function currentHHMM(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/**
+ * OWNER RULE (Dec 14 2026) — manual transport-mode switch on an already-accepted
+ * stop, via the stop card button or the edit form:
+ *   • to cycling → start = now
+ *   • to driving → the still-active cycling END marker + 5 when one exists, else now
+ * A pending stop is left alone: the accept flow stamps it.
+ *
+ * @returns {string|null} HH:MM to stamp, or null when nothing should change
+ */
+export function resolveModeSwitchStart({ toMode, deliveries, driverId, deliveryDate, nowStr }) {
+  const mode = String(toMode || '').toLowerCase();
+  const now = nowStr || currentHHMM();
+  if (mode === 'cycling' || mode === 'pedestrian') return now;
+  if (mode !== 'driving') return null;
+  const activeEnd = findActiveCyclingMarkers({ deliveries, driverId, deliveryDate }).end;
+  const endMin = parseHHMM(activeEnd?.delivery_time_start);
+  return endMin != null ? addLead(endMin) : now;
 }

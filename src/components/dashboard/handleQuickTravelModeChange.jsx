@@ -41,9 +41,35 @@ export async function handleQuickTravelModeChange(delivery, newMode, currentUser
   if (!delivery?.id || !delivery?.driver_id || !delivery?.delivery_date) return null;
   if (!['driving', 'cycling', 'pedestrian'].includes(newMode)) return null;
 
+  // ── OWNER RULE (Dec 14 2026) ─────────────────────────────────────────────
+  // A manual mode switch on an ALREADY-ACCEPTED stop re-stamps its start:
+  //   • to cycling -> now
+  //   • to driving -> the still-active cycling END marker + 5, else now
+  // A pending stop keeps its blank start; the accept flow stamps it.
+  let modeSwitchStart = null;
+  if (String(delivery.status || '') !== 'pending' && !delivery.is_cycling_marker) {
+    try {
+      const { resolveModeSwitchStart } = await import('@/components/utils/cyclingAcceptAnchor');
+      const routeLocal = await offlineDB.getByCompoundIndex(
+        offlineDB.STORES.DELIVERIES,
+        'date_driver',
+        [delivery.delivery_date, delivery.driver_id]
+      ).catch(() => []);
+      modeSwitchStart = resolveModeSwitchStart({
+        toMode: newMode,
+        deliveries: routeLocal || [],
+        driverId: delivery.driver_id,
+        deliveryDate: delivery.delivery_date,
+      });
+    } catch (err) {
+      console.warn('⚠️ [TravelModeToggle] start stamp skipped:', err?.message || err);
+    }
+  }
+
   const updated = await updateDeliveryLocal(delivery.id, {
     transport_mode: newMode,
     finished_leg_transport_mode: newMode,
+    ...(modeSwitchStart ? { delivery_time_start: modeSwitchStart } : {}),
   });
 
   try {

@@ -53,6 +53,7 @@ import InterStoreFormContent from './InterStoreFormContent';
 import CyclingLocationSearch from './CyclingLocationSearch';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
 import { useWinterModeEnabled } from '@/components/utils/travelModeDisplay';
+import { resolveModeSwitchStart } from '@/components/utils/cyclingAcceptAnchor';
 
 
 const CheckboxField = ({ id, label, checked, onChange, disabled, tooltip }) =>
@@ -1330,7 +1331,22 @@ export default function DeliveryFormView({
                       }
                       <TravelModeButtons
                       value={formData.transport_mode || formData.finished_leg_transport_mode || delivery?.transport_mode || delivery?.finished_leg_transport_mode || 'driving'}
-                      onChange={(mode) => setFormData((prev) => ({ ...prev, transport_mode: mode, finished_leg_transport_mode: mode }))}
+                      onChange={(mode) => setFormData((prev) => {
+                        const updates = { transport_mode: mode, finished_leg_transport_mode: mode };
+                        // OWNER RULE (Dec 14 2026): a manual mode switch on an already-accepted
+                        // stop re-stamps its start (cycling = now, driving = active cycling end
+                        // marker + 5, else now). Pending stops keep the blank start for the accept.
+                        if (delivery && !delivery.is_cycling_marker && String(delivery.status || '') !== 'pending') {
+                          const stamped = resolveModeSwitchStart({
+                            toMode: mode,
+                            deliveries: allDeliveries || [],
+                            driverId: delivery.driver_id,
+                            deliveryDate: delivery.delivery_date,
+                          });
+                          if (stamped) updates.delivery_time_start = stamped;
+                        }
+                        return { ...prev, ...updates };
+                      })}
                       currentUser={currentUser}
                       appUsers={appUsers}
                       useMobileLayout={useMobileLayout}
@@ -1701,6 +1717,16 @@ export default function DeliveryFormView({
                               if (prev.is_cycling_marker || delivery?.is_cycling_marker) {
                                 if (mode === 'driving') updates.delivery_notes = 'Cycling Route Start';else
                                 if (mode === 'cycling') updates.delivery_notes = 'Cycling Route End';
+                              } else if (delivery && String(delivery.status || '') !== 'pending') {
+                                // OWNER RULE (Dec 14 2026): manual mode switch re-stamps the start
+                                // (cycling = now, driving = active cycling end marker + 5, else now).
+                                const stamped = resolveModeSwitchStart({
+                                  toMode: mode,
+                                  deliveries: allDeliveries || [],
+                                  driverId: delivery.driver_id,
+                                  deliveryDate: delivery.delivery_date,
+                                });
+                                if (stamped) updates.delivery_time_start = stamped;
                               }
                               return { ...prev, ...updates };
                             });
