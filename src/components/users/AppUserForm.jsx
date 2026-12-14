@@ -44,7 +44,7 @@ function getStatusOptionsForRoles(roles) {
   return DEFAULT_STATUS_OPTIONS;
 }
 
-export default function AppUserForm({ appUser, authUsers, stores, cities, onSave, onCancel }) {
+export default function AppUserForm({ appUser, authUsers, stores, cities, companies = [], onSave, onCancel }) {
   const { setIsFormOverlayOpen } = useAppData();
 
   const [formData, setFormData] = useState({
@@ -57,6 +57,7 @@ export default function AppUserForm({ appUser, authUsers, stores, cities, onSave
     city_id: '',
     city_ids: [],
     store_ids: [],
+    company_id: '',
     sort_order: 0,
     home_latitude: null,
     home_longitude: null,
@@ -82,6 +83,9 @@ export default function AppUserForm({ appUser, authUsers, stores, cities, onSave
         city_id: appUser.city_id || '',
         city_ids: cityIds,
         store_ids: appUser.store_ids || [],
+        // OWNER REPORT (Dec 14 2026): the form had no company field at all, so a dispatcher's
+        // company could never be changed here and the store dispatcher list kept reading the old one.
+        company_id: appUser.company_id || '',
         sort_order: appUser.sort_order || 0,
         home_latitude: appUser.home_latitude || null,
         home_longitude: appUser.home_longitude || null,
@@ -100,6 +104,7 @@ export default function AppUserForm({ appUser, authUsers, stores, cities, onSave
         city_id: '',
         city_ids: [],
         store_ids: [],
+        company_id: '',
         sort_order: 0,
         home_latitude: null,
         home_longitude: null,
@@ -314,6 +319,27 @@ export default function AppUserForm({ appUser, authUsers, stores, cities, onSave
 
               </div>
             </div>
+
+            {/* Company (owner request Dec 14 2026) */}
+            <div>
+                <Label htmlFor="company_id">Company</Label>
+                <Select
+                value={formData.company_id || 'none'}
+                onValueChange={(value) => setFormData((prev) => ({ ...prev, company_id: value === 'none' ? '' : value }))}>
+                    <SelectTrigger id="company_id">
+                        <SelectValue placeholder="Select company..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="none">No company</SelectItem>
+                        {companies.map((c) =>
+                        <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
+                        )}
+                    </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground mt-1">
+                    Drives payroll and which stores this user can dispatch for.
+                </p>
+              </div>
 
             {/* Assigned Stores for Dispatchers */}
             {formData.app_roles?.includes('dispatcher') &&

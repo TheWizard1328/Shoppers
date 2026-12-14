@@ -17,6 +17,7 @@ export default function AppUsers() {
   const [appUsers, setAppUsers] = useState([]);
   const [authUsers, setAuthUsers] = useState([]);
   const [stores, setStores] = useState([]);
+  const [companies, setCompanies] = useState([]);
   const [cities, setCities] = useState([]);
   const [currentUser, setCurrentUser] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -65,17 +66,19 @@ export default function AppUsers() {
       const user = await getEffectiveUser();
       setCurrentUser(user);
 
-      const [appUsersData, authUsersData, storesData, citiesData] = await Promise.all([
+      const [appUsersData, authUsersData, storesData, citiesData, companiesData] = await Promise.all([
         base44.entities.AppUser.list(),
         base44.entities.User.list(),
         base44.entities.Store.list(),
-        base44.entities.City.list()
+        base44.entities.City.list(),
+        base44.entities.Company.list()
       ]);
 
       setAppUsers(appUsersData || []);
       setAuthUsers(authUsersData || []);
       setStores(storesData || []);
       setCities(citiesData || []);
+      setCompanies(companiesData || []);
     } catch (error) {
       console.error('Error loading data:', error);
     } finally {
@@ -335,6 +338,7 @@ export default function AppUsers() {
           authUsers={authUsers}
           stores={stores}
           cities={cities}
+          companies={companies}
           onSave={handleSave}
           onCancel={() => { setShowForm(false); setEditingAppUser(null); }}
         />
