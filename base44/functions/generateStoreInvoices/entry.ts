@@ -6,8 +6,32 @@ Deno.serve(async (req) => {
     const base44 = createClientFromRequest(req);
     const user = await base44.auth.me();
 
-    // Admin only
-    if (!user || user.role !== 'App Owner') {
+    // ADMIN / APP-OWNER ONLY.
+    // OWNER REPORT (Dec 14 2026): "the okay button throws an error message ...
+    // generating invoices request failed with status code 403". The old gate
+    // tested `user.role !== 'App Owner'`, but Base44's platform role is 'admin'
+    // (the 'App Owner' string is legacy), so EVERY caller including the app
+    // owner was rejected before the function ever ran.
+    // The app owner is the pinned platform account, the same rule isAppOwner()
+    // uses in src/components/utils/userRoles.jsx. In-app admins are AppUser rows
+    // carrying app_roles 'admin' (Robert, Riyaz, Ana Marie), which is exactly the
+    // audience the Store Invoices page is shown to.
+    const PINNED_OWNER_PLATFORM_USER_ID = '68570f3cd01bfa2d2408a9d7';
+    if (!user) {
+      return Response.json({ error: 'Forbidden: Admin access required' }, { status: 403 });
+    }
+    const isPinnedAppOwner = user.role === 'admin' && user.id === PINNED_OWNER_PLATFORM_USER_ID;
+    let callerAppRoles = [];
+    if (!isPinnedAppOwner) {
+      try {
+        const callerRows = await base44.asServiceRole.entities.AppUser.filter({ user_id: user.id });
+        const callerRow = Array.isArray(callerRows) ? callerRows[0] : null;
+        callerAppRoles = Array.isArray(callerRow?.app_roles) ? callerRow.app_roles : [];
+      } catch (_) {
+        callerAppRoles = [];
+      }
+    }
+    if (!isPinnedAppOwner && !callerAppRoles.includes('admin')) {
       return Response.json({ error: 'Forbidden: Admin access required' }, { status: 403 });
     }
 

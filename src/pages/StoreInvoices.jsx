@@ -167,11 +167,14 @@ export default function StoreInvoices() {
             <CardTitle>Generate Invoices</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="flex flex-col md:flex-row gap-4 items-end">
-              <div className="flex-1">
-                <label className="text-sm font-medium block mb-2">Year</label>
+            {/* OWNER REQUEST (Dec 14 2026): Year, Month and Generate Invoices sit
+                on ONE row at every width, so the period controls and the action
+                read as a single line instead of stacking on a phone. */}
+            <div className="flex flex-row gap-2 items-end">
+              <div className="w-[84px] shrink-0">
+                <label className="text-xs font-medium block mb-1.5">Year</label>
                 <Select value={selectedYear} onValueChange={setSelectedYear}>
-                  <SelectTrigger>
+                  <SelectTrigger className="h-10">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -181,10 +184,10 @@ export default function StoreInvoices() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="flex-1">
-                <label className="text-sm font-medium block mb-2">Month</label>
+              <div className="flex-1 min-w-0">
+                <label className="text-xs font-medium block mb-1.5">Month</label>
                 <Select value={selectedMonth} onValueChange={setSelectedMonth}>
-                  <SelectTrigger>
+                  <SelectTrigger className="h-10">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -197,17 +200,18 @@ export default function StoreInvoices() {
               <Button 
                 onClick={handleGenerateInvoices}
                 disabled={isGenerating}
-                className="gap-2"
+                className="gap-2 shrink-0 h-10 px-3"
               >
                 {isGenerating ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    Generating...
+                    <span className="hidden sm:inline">Generating...</span>
                   </>
                 ) : (
                   <>
                     <RefreshCw className="w-4 h-4" />
-                    Generate Invoices
+                    <span className="hidden sm:inline">Generate Invoices</span>
+                    <span className="sm:hidden">Generate</span>
                   </>
                 )}
               </Button>
