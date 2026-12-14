@@ -106,7 +106,15 @@ const hasDirectPayment = (d) => (Array.isArray(d?.cod_payments) ? d.cod_payments
 // desiredState: 'want' | 'remove' | 'ignore'
 const desiredState = (d) => {
   if (!d) return 'ignore';
-  if (d?.cod_confirmed_collected) return 'ignore'; // confirmed rung through Square — never want, never re-create
+  // OWNER REPORT (Dec 14 2026, Callingwood / Olga Hunka): a confirmed collection
+  // means the COD was rung through Square and the money is in. 'ignore' left any
+  // leftover catalog item sitting ACTIVE, and the page (catalogue decides what is
+  // uncollected) then showed the same COD twice - once Collected with its net, once
+  // Uncollected Pending - and the phantom item kept a second deduction off the card
+  // balance. A confirmed collection is now 'remove': retire the leftover item and
+  // its bookkeeping. The create path stays blocked by the tx/ledger evidence guard
+  // below, so 'remove' can never flip into a re-create.
+  if (d?.cod_confirmed_collected) return 'remove';
   const cod = Number(d.cod_total_amount_required || 0);
   const status = String(d.status || '').toLowerCase();
   if (REMOVE_STATUSES.includes(status)) return 'remove';
@@ -534,6 +542,33 @@ Deno.serve(async (req) => {
         // the item from being (re)created when the tender is edited back to cash.
         const mine = (cts || []).filter((t) => isSameDayOrFuture(txMomentMs(t), c.delivery.delivery_date));
         if (mine.length > 0 && !ownerCorrectedToNonCard(c.delivery)) txSkipIds.add(c.delivery.id);
+      }
+      // ── LEDGER COLLECTED GUARD (owner report Dec 14 2026) ───────────────
+      // Callingwood / Olga Hunka: Square took her $22.07 COD on the card at
+      // 16:46:23 and the ledger row synced at 16:46:49, yet a reconcile five
+      // seconds later re-created her catalog item plus a pending transaction from
+      // a stale caller patch, so the card read her as BOTH collected and pending
+      // and the phantom item deducted a second $22.07. A COMPLETED collected
+      // ledger row is the money actually moving, so it outranks any patch: never
+      // (re)create an item for a delivery the ledger says is already paid.
+      if (toCreate.length > txSkipIds.size) {
+        const _ledgerIds = toCreate.map((c) => c.delivery.id).filter((id) => !txSkipIds.has(id));
+        for (let _li = 0; _li < _ledgerIds.length; _li += 200) {
+          const _chunk = _ledgerIds.slice(_li, _li + 200);
+          const _rows = await b.asServiceRole.entities.SquareLedgerEntry
+            .filter({ delivery_id: { $in: _chunk } }, '-occurred_at', 500, 0)
+            .catch(() => []);
+          for (const _r of _rows || []) {
+            const _kind = String(_r?.entry_kind || '').toLowerCase();
+            const _st = String(_r?.status || '').toUpperCase();
+            if (!_r?.delivery_id) continue;
+            if (_kind !== 'collected' && _kind !== 'cod_collection') continue;
+            if (_st && _st !== 'COMPLETED') continue;
+            if (Number(_r?.amount_cents || 0) <= 0) continue;
+            txSkipIds.add(String(_r.delivery_id));
+          }
+        }
+        if (_ledgerIds.length) log(`ledger-collected guard checked ${_ledgerIds.length} create candidate(s)`);
       }
       if (txSkipIds.size > 0) {
         for (const did of txSkipIds) { await removeBookkeeping(b, did, 'completed_transaction_exists', 'cancelled').catch(() => null); }
