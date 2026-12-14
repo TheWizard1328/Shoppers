@@ -498,13 +498,10 @@ export default function DriverSettings() {
                               {getDriverDisplayName(driver)}
                             </h3>
                           </div>
-                          {distToStore &&
-                          <Badge className={`text-xs gap-1 flex-shrink-0 ${distBadgeClass}`}>
-                              <MapPin className="w-3 h-3" />
-                              {distToStore}
-                            </Badge>
-                          }
                         </div>
+                        {/* Status badges row — OWNER REQUEST (Dec 13 2026): the distance badge
+                            and the Edit button now sit on this same row, with the button the
+                            same height as the distance badge. */}
                         <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                           <Badge className={`text-xs ${(latestAppUser?.status ?? driver.status) === 'active' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'}`}>
                             {(latestAppUser?.status ?? driver.status) === 'active' ? 'Active' : 'Inactive'}
@@ -518,6 +515,21 @@ export default function DriverSettings() {
                               GPS: {gpsLabel.label}
                             </Badge>
                           }
+                          {distToStore &&
+                          <Badge className={`text-xs gap-1 flex-shrink-0 h-6 px-2 ${distBadgeClass}`}>
+                              <MapPin className="w-3 h-3" />
+                              {distToStore}
+                            </Badge>
+                          }
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setEditingDriver(driver)}
+                            className="h-6 px-2 gap-1 flex-shrink-0"
+                            style={{ borderColor: 'var(--border-slate-300)' }}>
+                            <Edit className="w-3 h-3" />
+                            <span className="text-[11px] leading-none">Edit</span>
+                          </Button>
                         </div>
 
                         {driverCompanyNames.length > 0 &&
@@ -555,22 +567,34 @@ export default function DriverSettings() {
                         {/* Pay rates display - admins only */}
                         {(latestAppUser?.pay_cycle_type || latestAppUser?.pay_rate_per_delivery > 0) &&
                         <div className="flex items-center gap-1.5 mt-1.5 text-xs flex-wrap text-soft">
+                            {/* Pay cycle as a badge (owner request Dec 13 2026) */}
                             {latestAppUser?.pay_cycle_type &&
-                          <span className="capitalize">{latestAppUser.pay_cycle_type === 'biweekly' ? 'Bi-Weekly' : latestAppUser.pay_cycle_type === 'semimonthly' ? 'Semi-Monthly' : latestAppUser.pay_cycle_type}</span>
+                          <Badge
+                            variant="outline"
+                            className="text-[10px] py-0 h-5 px-1.5 capitalize text-label"
+                            style={{ borderColor: 'var(--border-slate-300)' }}>
+                                {latestAppUser.pay_cycle_type === 'biweekly' ? 'Bi-Weekly' : latestAppUser.pay_cycle_type === 'semimonthly' ? 'Semi-Monthly' : latestAppUser.pay_cycle_type}
+                              </Badge>
                           }
-                            {latestAppUser?.pay_cycle_type && latestAppUser?.pay_rate_per_delivery > 0 && <span>•</span>}
                             {latestAppUser?.pay_rate_per_delivery > 0 &&
                           <span>${Number(latestAppUser.pay_rate_per_delivery).toFixed(2)}/delivery</span>
                           }
                           </div>
                         }
+                        {/* Extra km rate, km limit and oversized rate share ONE row (owner
+                            request Dec 13 2026): a fixed three column grid, so a long value
+                            can never push the row onto a second line. */}
                         {(latestAppUser?.extra_km_rate > 0 || latestAppUser?.extra_km_limit > 0 || latestAppUser?.oversized_item_rate > 0) &&
-                        <div className="flex items-center gap-1.5 mt-0.5 text-xs flex-wrap text-soft">
-                            {latestAppUser?.extra_km_rate > 0 && <span>${Number(latestAppUser.extra_km_rate).toFixed(2)}/km</span>}
-                            {latestAppUser?.extra_km_rate > 0 && latestAppUser?.extra_km_limit > 0 && <span>•</span>}
-                            {latestAppUser?.extra_km_limit > 0 && <span>{Number(latestAppUser.extra_km_limit).toFixed(2)}km limit</span>}
-                            {(latestAppUser?.extra_km_rate > 0 || latestAppUser?.extra_km_limit > 0) && latestAppUser?.oversized_item_rate > 0 && <span>•</span>}
-                            {latestAppUser?.oversized_item_rate > 0 && <span>${Number(latestAppUser.oversized_item_rate).toFixed(2)}/oversized</span>}
+                        <div className="grid grid-cols-3 gap-1 mt-0.5 text-[11px] text-soft">
+                            <span className="truncate">
+                              {latestAppUser?.extra_km_rate > 0 ? `$${Number(latestAppUser.extra_km_rate).toFixed(2)}/km` : '—'}
+                            </span>
+                            <span className="truncate">
+                              {latestAppUser?.extra_km_limit > 0 ? `${Number(latestAppUser.extra_km_limit).toFixed(0)}km limit` : '—'}
+                            </span>
+                            <span className="truncate">
+                              {latestAppUser?.oversized_item_rate > 0 ? `$${Number(latestAppUser.oversized_item_rate).toFixed(2)}/oversized` : '—'}
+                            </span>
                           </div>
                         }
 
@@ -614,10 +638,6 @@ export default function DriverSettings() {
 
                       {/* Actions */}
                       <div className="flex flex-col gap-2 items-end self-start">
-                        <Button variant="outline" size="sm" onClick={() => setEditingDriver(driver)} className="h-8 gap-1">
-                          <Edit className="w-3.5 h-3.5" />
-                          <span className="text-xs">Edit</span>
-                        </Button>
                         <Badge variant="outline" className="text-xs text-label" style={{ borderColor: 'var(--border-slate-300)' }}>
                           #{driver.sort_order || '—'}
                         </Badge>
