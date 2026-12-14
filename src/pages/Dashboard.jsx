@@ -2415,13 +2415,20 @@ function Dashboard() {
     const driverExists = (id) => !!id && driversList.some((d) => d && (d.id === id || d.user_id === id));
 
     const saved = globalFilters.getSelectedDriverId();
-    // OWNER FIX (Nov 8 2026): a saved driver whose stops for THIS date/city are
-    // not in driversList still counts — validating only against the date-scoped
-    // list dropped a perfectly good selection and silently reset an admin back
-    // to their own account. Any AppUser holding the driver role qualifies.
-    const savedIsKnownDriver = !!saved && saved !== 'all' && (driverExists(saved) ||
-      (appUsers || []).some((u) => u && String(u.user_id || '') === String(saved) && Array.isArray(u.app_roles) && u.app_roles.includes('driver')));
-    const hasSaved = savedIsKnownDriver;
+    // OWNER REPORT (Dec 13 2026): "we need to fix the driver selection when the app
+    // loads. It seems it is almost always selecting All Drivers on every cold start.
+    // It is like the AppUser data is not loaded yet when the last selected driver is
+    // checked." Correct: the saved id used to be validated against driversList and
+    // appUsers, which at boot can still be a partial snapshot, so a perfectly good
+    // pick was thrown away, the fallback 'all' was written to localStorage AND the
+    // server setting, and every later cold start restored that 'all' — a
+    // self-reinforcing loop. The last REAL pick on this device is recorded in
+    // rx_selected_driver_explicit by handleDriverChange only, so it is never written
+    // by boot logic and is the authoritative source here. A saved id is no longer
+    // required to be present in the (possibly incomplete) user lists.
+    let explicitPick = '';
+    try { explicitPick = String(localStorage.getItem('rx_selected_driver_explicit') || ''); } catch (_) {explicitPick = '';}
+    const candidate = explicitPick ? explicitPick : saved && saved !== 'all' ? String(saved) : 'all';
 
     let selection = 'all';
 
@@ -2431,9 +2438,9 @@ function Dashboard() {
     // "always defaults back to me as the driver". Admins and the app owner restore
     // their last pick, and 'all' when there is none; only a driver-only account
     // defaults to itself (below).
-    if (isAdmin && isDriverRole) { selection = hasSaved ? saved : 'all'; }
-    else if (isDriverRole && !isAdmin && !isDispatcherRole) { selection = driverExists(currentUser.id) ? currentUser.id : 'all'; }
-    else if (isAdmin) { selection = hasSaved ? saved : 'all'; }
+    if (isDriverRole && !isAdmin && !isDispatcherRole) { selection = driverExists(currentUser.id) ? currentUser.id : 'all'; }
+    else if (isAdmin) { selection = candidate; }
+    else if (isDispatcherRole) { selection = candidate; }
     else { selection = 'all'; }
     // Same guard as the boot restore: an admin's own id that no real pick ever
     // recorded is the retired self-default, so open on 'all' instead of their route.
@@ -2442,7 +2449,7 @@ function Dashboard() {
       try { explicit = String(localStorage.getItem('rx_selected_driver_explicit') || ''); } catch (_) {}
       if (explicit !== String(currentUser.id)) selection = 'all';
     }
-    if (!isDispatcherRole) { setSelectedDriverId(selection); globalFilters.setSelectedDriverId(selection); hasSetInitialDriverDashboard.current = true; return; }
+    if (!isDispatcherRole || isAdmin) { setSelectedDriverId(selection); globalFilters.setSelectedDriverId(selection); hasSetInitialDriverDashboard.current = true; return; }
     // DISPATCHER: single store — existing pickup driver → schedule override → store default driver → ''
     hasSetInitialDriverDashboard.current = true;
     {const _ds=format(selectedDate,'yyyy-MM-dd'),_dayIdx=new Date(_ds+'T00:00:00').getDay(),_isSat=_dayIdx===6,_isSun=_dayIdx===0;const _storeId=String((currentUser?.store_ids||[])[0]||'');const _store=(stores||[]).find((s)=>s&&String(s.id)===_storeId);const _driverInAppUsers=(id)=>!!id&&appUsers.some((au)=>au?.user_id===id&&au?.app_roles?.includes('driver'));
@@ -2453,6 +2460,33 @@ function Dashboard() {
     const _storeDefault=()=>{if(!_store)return'';const _defId=_isSat?(_store.saturday_am_driver_id||_store.saturday_pm_driver_id||''):_isSun?(_store.sunday_am_driver_id||_store.sunday_pm_driver_id||''):(_store.weekday_am_driver_id||_store.weekday_pm_driver_id||'');return _storeHasDeliveries(_defId)?_defId:'';};const _apply=(_f)=>{setSelectedDriverId(_f);globalFilters.setSelectedDriverId(_f);};if(!_storeId){_apply('');return;}// Priority 1: driver who already has a pickup for this store on this date
     const _pickupDriver=(deliveries||[]).find((d)=>d&&d.delivery_date===_ds&&d.store_id===_storeId&&!d.patient_id&&d.driver_id&&!['cancelled','failed'].includes(d.status))?.driver_id||'';if(_pickupDriver&&_driverInAppUsers(_pickupDriver)){_apply(_pickupDriver);return;}base44.entities.DriverScheduleOverride.filter({date:_ds,store_id:_storeId}).then((_ov)=>{const _ovId=(_ov||[]).find((o)=>o&&String(o.store_id)===_storeId)?.driver_id||'';if(!window.__dispatcherOverrideDriverIds)window.__dispatcherOverrideDriverIds={};window.__dispatcherOverrideDriverIds[_ds]=_ovId?[_ovId]:[];_apply(_ovId&&_driverInAppUsers(_ovId)?_ovId:_storeDefault());}).catch(()=>{_apply(_storeDefault());});}
   }, [currentUser?.id, isDataLoaded, userSettingsLoaded, isFiltersReady, driversList, stores, selectedDate]);
+
+  // Deferred validation of the restored driver (owner report Dec 13 2026). A saved
+  // driver that no longer exists anywhere is the only reason to drop to All Drivers,
+  // and that check may not run until the user lists are genuinely populated: waiting
+  // ten seconds and requiring both lists to be non-empty means an unfinished cold
+  // start can never clear a good pick the way the old synchronous check did.
+  const validatedSavedDriverRef = useRef(false);
+  useEffect(() => {
+    if (validatedSavedDriverRef.current) return;
+    if (!isDataLoaded || !hasSetInitialDriverDashboard.current) return;
+    if (!(appUsers || []).length || !(users || []).length) return;
+    if (!selectedDriverId || selectedDriverId === 'all') { validatedSavedDriverRef.current = true; return; }
+    if (String(selectedDriverId) === String(currentUser?.id || '')) { validatedSavedDriverRef.current = true; return; }
+    const timer = setTimeout(() => {
+      if (validatedSavedDriverRef.current) return;
+      validatedSavedDriverRef.current = true;
+      const id = String(selectedDriverId);
+      const known = (appUsers || []).some((u) => u && (String(u.user_id || '') === id || String(u.id || '') === id)) ||
+        (users || []).some((u) => u && (String(u.id || '') === id || String(u.user_id || '') === id));
+      if (known) return;
+      console.warn('[Dashboard] restored driver no longer exists — opening All Drivers:', id);
+      try { localStorage.removeItem('rx_selected_driver_explicit'); } catch (_) {}
+      setSelectedDriverId('all');
+      globalFilters.setSelectedDriverId('all', currentUser?.id);
+    }, 10000);
+    return () => clearTimeout(timer);
+  }, [isDataLoaded, appUsers, users, selectedDriverId, currentUser?.id]);
 
   // On driver/date change: reset all ref-flags and both stateful flags
   useEffect(() => {

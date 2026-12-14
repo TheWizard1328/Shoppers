@@ -38,6 +38,12 @@ export function initializeGlobalFilters(fetchedUser, savedSettings) {
   // dashboard's old fallback — and every boot restored that over the good local
   // pick. Local specific driver now wins, then the server copy, then 'all'.
   const savedDriverId = () => {
+    // The last REAL pick on this device (written only by handleDriverChange) outranks
+    // everything else. selected_driver_id can be poisoned to 'all' by an old boot
+    // fallback, which then survived every restart (owner report Dec 13 2026).
+    let explicit = '';
+    try { explicit = String(localStorage.getItem('rx_selected_driver_explicit') || ''); } catch (_) {explicit = '';}
+    if (explicit) return explicit;
     const local = String(globalFilters.getSelectedDriverId() || '');
     if (local && local !== 'all') return local;
     const fromServer = String(s.selected_driver_id || '');

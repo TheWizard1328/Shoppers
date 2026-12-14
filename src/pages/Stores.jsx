@@ -465,7 +465,9 @@ export default function StoresPage() {
         </div>
 
         {/* Online Status Banner */}
-        <StoreOnlineStatusBanner stores={stores} appUsers={contextAppUsers} />
+        {/* OWNER REQUEST (Dec 13 2026): the status bar follows the company filter, so
+            only the selected company's stores are listed. */}
+        <StoreOnlineStatusBanner stores={visibleStores} appUsers={contextAppUsers} />
       </div>
 
 
