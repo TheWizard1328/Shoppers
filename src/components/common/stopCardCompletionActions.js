@@ -22,6 +22,7 @@ import { syncDeliverySquareCod, syncDeliveriesSquareCod } from '../utils/squareC
 import { updateDeliveryLocal, pauseOfflineMutations, resumeOfflineMutations } from '../utils/offlineMutations';
 import { fabControlEvents } from '../utils/fabControlEvents';
 import { invalidate } from '../utils/dataManager';
+import { invalidateEntityReads } from '../utils/entityReadCoalescer';
 import { generateCompletionTimestamp, calculateRetroactiveStopTiming, computeRetroTimingFallback, shouldUseRegularTiming } from '../utils/timeRoundingHelper';
 import { waitForRouteTransitionSettle, getCurrentLocalTimeString } from "./stopCardActionHelpers";
 import { appendBoundaryBreadcrumbPoints } from '../utils/breadcrumbBoundaryPoints';
@@ -448,6 +449,13 @@ export function useStopCardCompletionActions({
         // return, so a partial read can never masquerade as a failed transition.
         const readTransitionStates = async (ids) => {
           const byId = new Map();
+          // OWNER REPORT Dec 14 2026 (nine Callingwood stops aborted as "still
+          // pending" 4s after the server had them in_transit): the write above
+          // goes through a backend function, which the entity read cache does
+          // not see, so this verification reused a pre-write entry and every
+          // retry re-read it inside the 4s TTL. Clear the read cache first so
+          // each attempt asks the server for the real status.
+          invalidateEntityReads();
           try {
             const rows = await base44.entities.Delivery.filter({ id: { $in: ids } });
             for (const row of (Array.isArray(rows) ? rows : [])) {

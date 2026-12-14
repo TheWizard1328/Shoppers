@@ -62,6 +62,15 @@ const stableKey = (value, depth = 0) => {
   return `{${keys.map((k) => `${k}:${stableKey(value[k], depth + 1)}`).join(',')}}`;
 };
 
+// ── FORCED FRESH READS (owner report Dec 14 2026) ───────────────────────────
+// Callers that must see the effect of a write they know just happened (an
+// accept/transition verification, a post-commit check) call this before reading.
+// The cache clears, so the next read hits the server instead of a 4s-old entry.
+let installedInvalidate = null;
+export function invalidateEntityReads() {
+  try { installedInvalidate?.(); } catch (_) {}
+}
+
 export function installEntityReadCoalescer(base44, options = {}) {
   if (!base44 || !base44.entities) return () => {};
   if (base44.__entityReadCoalescerInstalled) return base44.__entityReadCoalescerTeardown || (() => {});
@@ -77,6 +86,7 @@ export function installEntityReadCoalescer(base44, options = {}) {
     cache.clear();
     stats.invalidations += 1;
   };
+  installedInvalidate = invalidateAll;
 
   const prune = () => {
     if (cache.size <= maxEntries) return;
@@ -207,6 +217,41 @@ export function installEntityReadCoalescer(base44, options = {}) {
   }
   if (!installed) base44.__entityReadCoalescerSkipped = true;
   base44.__entityReadCoalescerInstalled = true;
+
+  // ── BACKEND FUNCTIONS ARE WRITES (owner report Dec 14 2026) ───────────────
+  // The transition/accept path writes through base44.functions.invoke
+  // ('bulkUpdateDeliveries', silent) because a function can do one service-role
+  // commit with no WebSocket storm. The proxy above only sees ENTITY methods, so
+  // that write never cleared this cache: the verification read that followed
+  // reused a pre-write entry, saw all nine Callingwood stops still 'pending',
+  // retried inside the same 4s window (so it kept reading the same stale rows),
+  // and aborted Accept All before the optimizer, the polylines and the pickup
+  // notes could run — while the server had in_transit from 18:14:30. Any
+  // function call can write, so clear reads whenever one settles, success or
+  // failure (a function can write and then fail to answer).
+  try {
+    const fnApi = base44.functions;
+    const originalInvoke = fnApi?.invoke;
+    if (typeof originalInvoke === 'function' && fnApi.__readCacheInvalidating !== true) {
+      const wrappedInvoke = function (...args) {
+        const result = originalInvoke.apply(fnApi, args);
+        if (result && typeof result.then === 'function') {
+          return result.then(
+            (value) => { invalidateAll(); return value; },
+            (error) => { invalidateAll(); throw error; },
+          );
+        }
+        invalidateAll();
+        return result;
+      };
+      try {
+        Object.defineProperty(fnApi, '__readCacheInvalidating', { value: true, configurable: true });
+        fnApi.invoke = wrappedInvoke;
+      } catch (_) {
+        try { base44.functions = { ...fnApi, invoke: wrappedInvoke, __readCacheInvalidating: true }; } catch (_) {}
+      }
+    }
+  } catch (_) {}
 
   const teardown = () => {
     base44.entities = entitiesProxy; // proxy is inert once flags are cleared
