@@ -26,7 +26,16 @@ const WATCH_KEY = 'square_balance_watch';
 // rxHourlyDigest). A relay-key header is accepted in place of the admin session;
 // direct calls from a device still need an admin.
 const RELAY_KEY = Deno.env.get('RX_RELAY_KEY') || '6adf4c8bea92bae7fc06851d220e2f93a9d9902d';
-const MAX_SNAPSHOTS = 240;
+// OWNER REPORT (Dec 14 2026): "[AppSettings] was oversize and got slimmed for
+// transport" on four devices, eleven times, for square_balance_watch. The only
+// snapshot this function ever reads is the LAST one (prev, for the negative-card
+// and folder checks), yet the record kept 240 of them: 61 snapshots at ~730 bytes
+// made setting_value 44 KB, and any field over 10 KB is emptied by the realtime
+// broadcaster, so every device received a stub of the settings row. Six snapshots
+// (the last three hours at the 30 minute cadence) keep the record around 4 KB,
+// well under the 10 KB slim threshold, while still leaving the last few checks for
+// debugging.
+const MAX_SNAPSHOTS = 6;
 
 const cents = (v) => Math.round(Number(v || 0) * 100);
 const dollars = (c) => Math.round(Number(c || 0)) / 100;
@@ -247,7 +256,23 @@ Deno.serve(async (req) => {
     }
     const message = messageLines.join('\n');
 
-    const snapshot = { at: computedAt, folder_start: folderStart, folder_balance: folderBalance, locations: current, deltas };
+    // Lean snapshot: only the fields a later run actually reads (locations[].card
+    // and .loan for the negative/delta checks, name for the wording, folder_start
+    // and folder_balance for the folder checks). Storing the full `current` rows
+    // (level, card_start, loan_start, per-location deltas) doubled every entry for
+    // nothing and is what pushed the record past the broadcast limit.
+    const snapshot = {
+      at: computedAt,
+      folder_start: folderStart,
+      folder_balance: folderBalance,
+      locations: (current || []).map((l) => ({
+        location_id: l.location_id,
+        name: l.name,
+        card: l.card,
+        loan: l.loan,
+      })),
+      deltas,
+    };
     const nextHistory = [...history, snapshot].slice(-MAX_SNAPSHOTS);
     // OBJECT, NOT A STRING (owner report Dec 11 2026: "that last Square balances
     // you just sent is a bit off of what is actually on the Square Balances
