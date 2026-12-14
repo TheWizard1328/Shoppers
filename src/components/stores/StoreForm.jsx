@@ -269,6 +269,11 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
     ? sortedDrivers.filter((d) => driverBelongsToCompany(d, storeCompanyId))
     : sortedDrivers;
   const sortedUsers = sortUsers(allUsers);
+  // OWNER REQUEST (Dec 14 2026): the Assigned Dispatcher list only offers dispatchers who belong
+  // to the store's company, the same membership rule the shift driver pickers already use. A store
+  // with no company has nothing to filter by, so it keeps the full list.
+  const companyDispatchers = sortedUsers.filter((u) => u && u.app_roles && u.app_roles.includes('dispatcher')
+    && driverBelongsToCompany(u, storeCompanyId));
   const sortedCities = [...cities].sort((a, b) => a.name.localeCompare(b.name));
 
   useEffect(() => {
@@ -348,6 +353,15 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
           }
         });
       });
+      // the same rule for the assigned dispatcher: a store cannot keep a dispatcher from the
+      // company it was just moved away from.
+      if (prev.dispatcher_id) {
+        const dispatcher = sortedUsers.find((u) => u && u.id === prev.dispatcher_id);
+        if (nextCompanyId && !(dispatcher && driverBelongsToCompany(dispatcher, nextCompanyId))) {
+          next.dispatcher_id = null;
+          next.dispatcher_name = '';
+        }
+      }
       return next;
     });
   };
@@ -636,8 +650,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                                 </SelectTrigger>
                                 <SelectContent className="z-[10001] bg-surface border-surface" position="popper" sideOffset={4}>
                                     <SelectItem value="null" className="text-body">No Dispatcher</SelectItem>
-                                    {sortedUsers.
-                  filter((u) => u && u.app_roles && u.app_roles.includes('dispatcher')).
+                                    {companyDispatchers.
                   map((dispatcher) =>
                   <SelectItem key={dispatcher.id} value={dispatcher.id} className="text-body">
                                                 {dispatcher.user_name || dispatcher.full_name}
@@ -645,6 +658,13 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                   )}
                                 </SelectContent>
                             </Select>
+                            {/* same courtesy as the shift pickers: say why the list is empty
+                                instead of leaving a bare dropdown */}
+                            {storeCompanyId && companyDispatchers.length === 0 &&
+                            <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
+                                No dispatchers are assigned to this store's company yet. Assign a dispatcher to that company first.
+                            </p>
+                            }
                         </div>
 
                         <div>
