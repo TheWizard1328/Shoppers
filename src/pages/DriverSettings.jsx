@@ -20,6 +20,8 @@ import { globalFilters } from '../components/utils/globalFilters';
 import { getData } from '../components/utils/dataManager';
 import { subscribeMutations } from '../components/utils/entityMutations';
 import { calculateHaversineDistance } from '../components/utils/distanceCalculator';
+import { isAppOwner } from '../components/utils/userRoles';
+import { offlineDB } from '../components/utils/offlineDatabase';
 import { getActiveDeductions, formatDeductionDateRange, getTodayDateStr } from '../components/utils/deductionHelpers';
 
 export default function DriverSettings() {
@@ -27,6 +29,10 @@ export default function DriverSettings() {
   const { currentUser } = useUser();
   const { isMobile } = useDevice();
   const [searchQuery, setSearchQuery] = useState('');
+  // OWNER REQUEST (Dec 13 2026): a Company filter sits between the search box and the
+  // city filter, and only the app owner may see or use company filters and selectors.
+  const [companyFilter, setCompanyFilter] = useState('all');
+  const [companies, setCompanies] = useState([]);
   const [freshAppUsers, setFreshAppUsers] = useState([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [editingDriver, setEditingDriver] = useState(null);
@@ -54,6 +60,44 @@ export default function DriverSettings() {
   const sortedCities = useMemo(() => {
     return [...cities].sort((a, b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity));
   }, [cities]);
+
+  // Companies for the filter and the per-driver company names. Offline copy first so
+  // both still work on a weak connection, then the server list.
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const local = await offlineDB.getAll('companies').catch(() => []);
+        const list = local && local.length ?
+        local :
+        await base44.entities.Company.list('-created_date', 50).catch(() => []);
+        if (alive) setCompanies(Array.isArray(list) ? list.filter((c) => c && c.name) : []);
+      } catch (_) {
+        if (alive) setCompanies([]);
+      }
+    })();
+    return () => {alive = false;};
+  }, []);
+
+  const activeCompanies = useMemo(
+    () => (companies || []).filter((c) => c && c.name && c.status !== 'inactive'),
+    [companies]
+  );
+
+  // Every company a driver belongs to: company_ids first, with company_id kept as the
+  // primary one so a legacy single-company record still shows.
+  const companyIdsForAppUser = (au) => {
+    const ids = (Array.isArray(au?.company_ids) ? au.company_ids : []).
+    filter(Boolean).
+    map((id) => String(id));
+    const primary = String(au?.company_id || '').trim();
+    if (primary && !ids.includes(primary)) ids.push(primary);
+    return ids;
+  };
+  const companyNamesForAppUser = (au) =>
+  companyIdsForAppUser(au).
+  map((id) => (companies || []).find((c) => String(c.id) === id)?.name).
+  filter(Boolean);
 
   // Fetch fresh AppUser data AND all drivers on mount
   useEffect(() => {
@@ -150,6 +194,14 @@ export default function DriverSettings() {
       });
     }
 
+    // Filter by company (app owner only; the picker itself is owner-only too)
+    if (isAppOwner(currentUser) && companyFilter !== 'all') {
+      result = result.filter((driver) => {
+        const appUser = mergedAppUsers.find((au) => au?.user_id === driver.id || au?.id === driver.id);
+        return companyIdsForAppUser(appUser).includes(String(companyFilter));
+      });
+    }
+
     // Filter by search query
     if (!searchQuery.trim()) return result;
     const query = searchQuery.toLowerCase();
@@ -159,7 +211,7 @@ export default function DriverSettings() {
       const email = driver.email?.toLowerCase() || '';
       return name.includes(query) || phone.includes(query) || email.includes(query);
     });
-  }, [drivers, searchQuery, selectedCityId]);
+  }, [drivers, searchQuery, selectedCityId, companyFilter, mergedAppUsers, companies, currentUser]);
 
   // Get store name helper
   const getStoreName = (storeId) => {
@@ -264,8 +316,8 @@ export default function DriverSettings() {
       </div>
 
       {/* Search and City Selector */}
-      <div className="mb-4 flex gap-3 items-center">
-        <div className="relative flex-1">
+      <div className="mb-4 flex flex-wrap gap-2 items-center">
+        <div className="relative flex-1 min-w-[180px]">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 dark:text-slate-400" />
           <Input
             placeholder="Search drivers by name, phone, or email..."
@@ -273,6 +325,22 @@ export default function DriverSettings() {
             onChange={(e) => setSearchQuery(e.target.value)}
             className="pl-10" />
         </div>
+        {isAppOwner(currentUser) && activeCompanies.length > 1 &&
+        <Select value={companyFilter} onValueChange={setCompanyFilter}>
+            <SelectTrigger className="w-[160px] h-10 text-body bg-surface" style={{ borderColor: 'var(--border-slate-300)' }}>
+              <div className="flex items-center gap-2 min-w-0">
+                <Building2 className="w-4 h-4 flex-shrink-0" />
+                <SelectValue placeholder="All Companies" />
+              </div>
+            </SelectTrigger>
+            <SelectContent className="bg-surface border-surface">
+              <SelectItem value="all" className="text-body">All Companies</SelectItem>
+              {activeCompanies.map((c) =>
+            <SelectItem key={c.id} value={String(c.id)} className="text-body">{c.name}</SelectItem>
+            )}
+            </SelectContent>
+          </Select>
+        }
         {sortedCities.length > 0 && currentUser?.app_roles?.includes('admin') &&
         <Select
           value={selectedCityId}
@@ -313,6 +381,8 @@ export default function DriverSettings() {
         const inactiveDrivers = filteredDrivers.filter((d) => _inactiveDriver(d));
         const renderDriverCard = (driver) => {
               const latestAppUser = mergedAppUsers.find((au) => au?.user_id === driver.id);
+              // Company names shown under the status badges (owner request Dec 13 2026).
+              const driverCompanyNames = companyNamesForAppUser(latestAppUser);
               const dutyStatus = getDriverDutyStatus(driver);
               const avatarColor = driver.app_roles?.includes('admin') ?
               'bg-gradient-to-br from-blue-500 to-blue-600' :
@@ -390,8 +460,18 @@ export default function DriverSettings() {
                           }
                         </div>
 
-                        {/* Row 3: spacer — document requests moved to Documents page */}
-                        <div className="col-span-3 h-6" />
+                        {/* Row 3: company names under the status badges. Document
+                            requests moved to the Documents page, so this row is free. */}
+                        <div className="col-span-3 h-6 flex items-center gap-1 overflow-hidden">
+                          {driverCompanyNames.length > 0 &&
+                          <>
+                              <Building2 className="w-3 h-3 flex-shrink-0 text-soft" />
+                              <span className="text-[10px] text-soft truncate">
+                                {driverCompanyNames.join(' · ')}
+                              </span>
+                            </>
+                          }
+                        </div>
                       </div>
                     </CardContent>
                   </Card>);
@@ -439,6 +519,21 @@ export default function DriverSettings() {
                             </Badge>
                           }
                         </div>
+
+                        {driverCompanyNames.length > 0 &&
+                        <div className="flex items-center gap-1 mt-1 flex-wrap">
+                            <Building2 className="w-3 h-3 flex-shrink-0 text-soft" />
+                            {driverCompanyNames.map((name) =>
+                          <Badge
+                            key={name}
+                            variant="outline"
+                            className="text-[10px] py-0 h-4 px-1.5 text-label"
+                            style={{ borderColor: 'var(--border-slate-300)' }}>
+                                {name}
+                              </Badge>
+                          )}
+                          </div>
+                        }
 
                         <div className="flex flex-col gap-1 mt-1 text-sm text-label">
                           {driver.phone &&

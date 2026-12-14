@@ -11,7 +11,7 @@ import { offlineDB } from "../components/utils/offlineDatabase";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { sortStores } from "../components/utils/sorting";
 import { mergeUsersWithAppUsers } from "../components/utils/driverUtils";
-import { userHasRole } from "../components/utils/userRoles";
+import { userHasRole, isAppOwner } from "../components/utils/userRoles";
 import { useUser } from "../components/utils/UserContext";
 import { useAppData } from "../components/utils/AppDataContext";
 import SmartRefreshIndicator from '../components/layout/SmartRefreshIndicator';
@@ -434,7 +434,9 @@ export default function StoresPage() {
             {/* Company filter — left of + Add Store (owner request Dec 13 2026).
                 Hidden when there is only one company, so it never adds a control
                 that cannot change anything. */}
-            {activeCompanies.length > 1 && !isPureDriverViewer &&
+            {/* Owner rule (Dec 13 2026): company filters and selectors are visible and
+                usable only by the app owner, app wide. */}
+            {isAppOwner(currentUser) && activeCompanies.length > 1 && !isPureDriverViewer &&
             <Select value={companyFilter} onValueChange={setCompanyFilter}>
               <SelectTrigger className="w-[190px] bg-white dark:bg-slate-900">
                 <div className="flex items-center gap-2 min-w-0">

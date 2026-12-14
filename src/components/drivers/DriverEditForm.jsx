@@ -12,6 +12,8 @@ import { format } from 'date-fns';
 import { toDateOnlyStr, parseDateOnlyLocal } from '@/components/utils/dateOnly';
 import { base44 } from '@/api/base44Client';
 import { offlineDB } from '@/components/utils/offlineDatabase';
+import { useUser } from '@/components/utils/UserContext';
+import { isAppOwner } from '@/components/utils/userRoles';
 import { normalizeDate } from '@/components/utils/deductionHelpers';
 
 // Helper to format number with min 2 decimals, preserving extra precision
@@ -23,6 +25,10 @@ const formatRate = (value) => {
 };
 
 export default function DriverEditForm({ driver, onSave, onCancel }) {
+  // OWNER RULE (Dec 13 2026): only the app owner may see or use company filters and
+  // selectors anywhere in the app, so this company selector is owner-only.
+  const { currentUser } = useUser();
+  const canManageCompanies = isAppOwner(currentUser);
   const [formData, setFormData] = useState({
     status: driver.status || 'active',
     driver_status: driver.driver_status || 'off_duty',
@@ -444,7 +450,7 @@ export default function DriverEditForm({ driver, onSave, onCancel }) {
           {/* Company — OWNER REQUEST (Dec 13 2026): same assigner pattern as the Square
               Card Locations block, sitting directly above it behind its own divider so a
               driver's company can be changed here instead of only at creation. */}
-          {companies.length > 0 && (
+          {canManageCompanies && companies.length > 0 && (
             <div className="pt-2 border-t">
               <Label className="text-xs font-semibold uppercase tracking-wider text-soft mb-2 block flex items-center gap-1">
                 <Building2 className="w-3 h-3" />

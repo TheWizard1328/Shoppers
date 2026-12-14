@@ -14,8 +14,14 @@ import { base44 } from '@/api/base44Client';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
 import { resolveDeliveryCompanyId, LOGISTICS_COMPANY_ID } from '@/components/utils/deliveryIdentity';
 import { offlineDB } from '@/components/utils/offlineDatabase';
+import { useUser } from '../utils/UserContext';
+import { isAppOwner } from '@/components/utils/userRoles';
 
 export default function StoreForm({ store, cities = [], drivers = [], allUsers = [], onSave, onCancel }) {
+  // OWNER RULE (Dec 13 2026): only the app owner may see or use company filters and
+  // selectors anywhere in the app, so this company selector is owner-only.
+  const { currentUser } = useUser();
+  const canManageCompanies = isAppOwner(currentUser);
   // Safely get context - may not be available if rendered outside AppDataProvider
   const appDataContext = useAppData();
   const setIsFormOverlayOpen = appDataContext?.setIsFormOverlayOpen;
@@ -471,6 +477,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
 
                         </div>
 
+                        {canManageCompanies &&
                         <div>
                             <Label htmlFor="company_id" className="text-body">Company</Label>
                             <Select
@@ -487,6 +494,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                                 </SelectContent>
                             </Select>
                         </div>
+                        }
 
                         <div>
                             <Label htmlFor="status" className="text-body">Store Status</Label>
