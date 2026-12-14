@@ -130,13 +130,20 @@ export default function AppUsers() {
   };
 
   // Merge AppUser with auth User data for display
+  // owner request Dec 14 2026: the table now shows which company a user belongs to, so each row
+  // carries the names of its companies (company_ids, with company_id as the fallback for older rows).
+  const companyNameById = companies.reduce((acc, c) => { acc[c.id] = c.name; return acc; }, {});
   const mergedUsers = appUsers.map(appUser => {
     const authUser = authUsers.find(u => u.id === appUser.user_id);
+    const companyIds = (Array.isArray(appUser.company_ids) && appUser.company_ids.length)
+      ? appUser.company_ids
+      : (appUser.company_id ? [appUser.company_id] : []);
     return {
       ...appUser,
       email: authUser?.email || 'Unknown',
       full_name: authUser?.full_name || 'Unknown',
-      platform_role: authUser?.role || 'user'
+      platform_role: authUser?.role || 'user',
+      company_names: companyIds.map(id => companyNameById[id]).filter(Boolean)
     };
   });
 
@@ -221,36 +228,40 @@ export default function AppUsers() {
             </CardHeader>
           </Card>
 
-          {/* Fixed Table Headers */}
-          <Card>
-            <CardContent className="p-0">
-              <div className="overflow-x-auto">
-                <table className="w-full">
-                  <thead className="bg-white dark:bg-slate-900 border-b">
-                    <tr>
-                      <th className="text-left p-3 font-semibold text-slate-700 dark:text-slate-300">User Name</th>
-                      <th className="text-left p-3 font-semibold text-slate-700 dark:text-slate-300">Full Name</th>
-                      <th className="text-left p-3 font-semibold text-slate-700 dark:text-slate-300">Email</th>
-                      <th className="text-left p-3 font-semibold text-slate-700 dark:text-slate-300">App Roles</th>
-                      <th className="text-left p-3 font-semibold text-slate-700 dark:text-slate-300">Status</th>
-                      <th className="text-left p-3 font-semibold text-slate-700 dark:text-slate-300">Phone</th>
-                      <th className="text-right p-3 font-semibold text-slate-700 dark:text-slate-300">Actions</th>
-                    </tr>
-                  </thead>
-                </table>
-              </div>
-            </CardContent>
-          </Card>
         </div>
       </div>
 
-      {/* Scrollable Content - Table Body Only */}
+      {/* Users table (owner request Dec 14 2026): a single table with a sticky header, so the
+          headers and the cells share one set of column widths instead of two tables guessing at
+          each other, and a Company column sits between Email and App Roles. */}
       <div className="flex-1 overflow-y-auto px-6 pb-6">
         <div className="max-w-7xl mx-auto">
           <Card>
             <CardContent className="p-0">
               <div className="overflow-x-auto">
-                <table className="w-full">
+                <table className="w-full min-w-[1000px] table-fixed">
+                  <colgroup>
+                    <col style={{ width: '15%' }} />
+                    <col style={{ width: '13%' }} />
+                    <col style={{ width: '18%' }} />
+                    <col style={{ width: '15%' }} />
+                    <col style={{ width: '13%' }} />
+                    <col style={{ width: '8%' }} />
+                    <col style={{ width: '10%' }} />
+                    <col style={{ width: '8%' }} />
+                  </colgroup>
+                  <thead className="sticky top-0 z-10 bg-white dark:bg-slate-900 border-b">
+                    <tr>
+                      <th className="text-left px-3 py-3 font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300">User Name</th>
+                      <th className="text-left px-3 py-3 font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300">Full Name</th>
+                      <th className="text-left px-3 py-3 font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300">Email</th>
+                      <th className="text-left px-3 py-3 font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300">Company</th>
+                      <th className="text-left px-3 py-3 font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300">App Roles</th>
+                      <th className="text-left px-3 py-3 font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300">Status</th>
+                      <th className="text-left px-3 py-3 font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300">Phone</th>
+                      <th className="text-right px-3 py-3 font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300">Actions</th>
+                    </tr>
+                  </thead>
                   <tbody>
                     {filteredUsers.map(user => (
                       <tr 
@@ -258,18 +269,35 @@ export default function AppUsers() {
                         className="border-b hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-800 cursor-pointer transition-colors"
                         onClick={() => handleEdit(user)}
                       >
-                        <td className="p-3 font-medium">
-                          <div className="flex items-center gap-2">
+                        <td className="px-3 py-3 align-middle font-medium">
+                          <div className="flex items-center gap-2 min-w-0">
                             <div
                               className="w-2.5 h-2.5 rounded-full flex-shrink-0"
                               style={{ backgroundColor: getUserStatusIndicator(user) }}
                             />
-                            {getDriverDisplayName(user)}
+                            <span className="truncate">{getDriverDisplayName(user)}</span>
                           </div>
                         </td>
-                        <td className="p-3 text-slate-600 dark:text-slate-400">{user.full_name}</td>
-                        <td className="p-3 text-slate-600 dark:text-slate-400">{user.email}</td>
-                        <td className="p-3">
+                        <td className="px-3 py-3 align-middle text-slate-600 dark:text-slate-400">
+                          <div className="truncate" title={user.full_name || ''}>{user.full_name}</div>
+                        </td>
+                        <td className="px-3 py-3 align-middle text-slate-600 dark:text-slate-400">
+                          <div className="truncate" title={user.email || ''}>{user.email}</div>
+                        </td>
+                        <td className="px-3 py-3 align-middle">
+                          {user.company_names?.length ? (
+                            <div className="flex flex-wrap gap-1">
+                              {user.company_names.map((name) => (
+                                <Badge key={name} variant="outline" className="font-normal whitespace-nowrap">
+                                  {name}
+                                </Badge>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400 dark:text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 align-middle">
                           <div className="flex flex-wrap gap-1">
                             {(user.app_roles || []).map(role => (
                               <Badge key={role} className={getRoleBadgeColor(user.app_roles)}>
@@ -278,13 +306,12 @@ export default function AppUsers() {
                             ))}
                           </div>
                         </td>
-                        <td className="p-3">
+                        <td className="px-3 py-3 align-middle">
                           <Badge className={getStatusBadgeColor(user.status)}>
                             {user.status || 'active'}
                           </Badge>
                         </td>
-                        {/* Modified Phone column to use formatPhoneNumber and tel: link */}
-                        <td className="p-3">
+                        <td className="px-3 py-3 align-middle whitespace-nowrap">
                           {user.phone ? (
                             <a
                               href={`tel:${user.phone}`}
@@ -296,8 +323,7 @@ export default function AppUsers() {
                             <span className="text-slate-400 dark:text-slate-400">—</span>
                           )}
                         </td>
-                        {/* End of Modified Phone column */}
-                        <td className="p-3">
+                        <td className="px-3 py-3 align-middle">
                           <div className="flex justify-end gap-2">
                             <Button 
                               size="sm" 
