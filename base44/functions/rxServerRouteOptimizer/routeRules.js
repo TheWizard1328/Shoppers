@@ -1464,3 +1464,86 @@ export function buildEtaChain({
   }
   return rows;
 }
+
+// ── PICKUP WINDOW MODEL (owner directive Dec 14 2026) ──────────────────────
+// "for pickups only the delivery end time is only a solid necessity when
+// ordering the pickups in their correct order once there are active deliveries
+// on the driver's route a pickups delivery end time is flexible it's the start
+// time for a pickup that should be static with a little bit of leeway for early
+// arrival. The delivery windows for pickups are only there to help keep pickups
+// in a specific order not a specific times as long as the pickup happens
+// sometime near or after the delivery start time window that's all that matters.
+// Pickups can be maneuvered within reason earlier after their delivery start
+// times just as long as each pickup is sorted in the correct pick up delivery
+// start time ordered" + "if a driver starts at 10:00 and has only two deliveries
+// but their next delivery start time isn't until noon we can maneuver that next
+// pickup a little bit earlier instead of always pinning it to the exact 12:00
+// start time as long as there are deliveries in between the two pickups".
+//
+// So a pickup's START is the anchor: it may run PICKUP_EARLY_LEEWAY_MIN early,
+// and its close is derived from that anchor rather than from the store's
+// appointment end, so the store window orders the pickups without pinning the
+// drive. The 2-hour flex keeps the Dec 4 2026 regression closed (a 17:30-18:30
+// collection reached HERE as "not before 17:30" with no deadline at all and got
+// served at 20:05); 17:30 + 120 still refuses 20:05.
+// Ordering itself is guaranteed by enforcePickupWindowOrder, which re-sorts the
+// pickups ascending by start after HERE answers, so the windows no longer have
+// to be tight to keep Beverly before Londonderry.
+// A PICKUPS-ONLY route (no active patient delivery in the sequence) keeps the
+// real end gating both sides: that is the case the owner calls "a solid
+// necessity when ordering the pickups".
+export const PICKUP_EARLY_LEEWAY_MIN = 30;
+export const PICKUP_LATE_FLEX_MIN = 120;
+export const PICKUP_REAL_WINDOW_OPEN_SWAY_MIN = 5;
+export const PICKUP_REAL_WINDOW_CLOSE_SWAY_MIN = 10;
+
+export function pickupGateWindow({
+  startMin = null,
+  endMin = null,
+  nowMin = null,
+  hasActiveDelivery = false,
+  earlyLeeway = PICKUP_EARLY_LEEWAY_MIN,
+  lateFlex = PICKUP_LATE_FLEX_MIN,
+  dayEnd = 23 * 60 + 59,
+} = {}) {
+  const s = Number.isFinite(startMin) ? startMin : null;
+  const e = Number.isFinite(endMin) ? endMin : null;
+  const now = Number.isFinite(nowMin) ? nowMin : null;
+  if (hasActiveDelivery) {
+    // START IS THE ANCHOR. A start already in the past reads as now (a floor
+    // already met), exactly like every other window on today's route.
+    const anchor = s === null ? now : (now !== null && s < now ? now : s);
+    if (anchor === null) return { openMin: null, closeMin: null };
+    return {
+      openMin: Math.max(0, anchor - earlyLeeway),
+      closeMin: Math.min(dayEnd, anchor + lateFlex),
+    };
+  }
+  if (e !== null && (now === null || e > now)) {
+    return {
+      openMin: s === null ? null : Math.max(0, Math.max(s, now === null ? s : now) - PICKUP_REAL_WINDOW_OPEN_SWAY_MIN),
+      closeMin: Math.min(dayEnd, e + PICKUP_REAL_WINDOW_CLOSE_SWAY_MIN),
+    };
+  }
+  return { openMin: null, closeMin: null };
+}
+
+// The close a late-pickup rescue must judge against. With active deliveries on
+// the route the pickup's real appointment end is no longer a deadline, so the
+// rescue uses the same flexed close the sequencer was given; otherwise it would
+// immediately drag the pickup back ahead of the stops it was allowed to follow.
+export function pickupFlexCloseMinutes({
+  startMin = null,
+  endMin = null,
+  hasActiveDelivery = false,
+  lateFlex = PICKUP_LATE_FLEX_MIN,
+} = {}) {
+  const s = Number.isFinite(startMin) ? startMin : null;
+  const e = Number.isFinite(endMin) ? endMin : null;
+  if (hasActiveDelivery) {
+    if (s === null) return e;
+    const flexed = s + lateFlex;
+    return e === null ? flexed : Math.max(e, flexed);
+  }
+  return e;
+}

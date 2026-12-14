@@ -60,6 +60,8 @@ import {
   expandDegenerateSections as sharedExpandDegenerateSections,
   coLocatedStopIds,
   floorMinutesAtNow as sharedFloorMinutesAtNow,
+  pickupGateWindow,
+  pickupFlexCloseMinutes,
 } from './routeRules.js';
 
 const TIME_ZONE = 'America/Edmonton';
@@ -289,7 +291,18 @@ const rescueLatePickupsServer = (stops: any[], nowMin: number, clampPastToNow = 
   // OWNER RULE (Dec 9 2026): a start already in the past reads as NOW on today's
   // route, so the rescue compares real floors instead of stale stamps.
   const startOf = (st: any) => { const m = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart); return clampPastToNow ? sharedFloorMinutesAtNow(m, nowMin) : (Number.isFinite(m) ? (m as number) : null); };
-  const endOf = (st: any) => { const m = parseTimeToMinutes(st?.windowEnd ?? st?.windowEndRaw); return Number.isFinite(m) ? (m as number) : null; };
+  // OWNER DIRECTIVE (Dec 14 2026): a pickup's appointment end is no longer a
+  // deadline once the route carries active deliveries, so the rescue must judge
+  // against the same flexed close the sequencer was given.
+  const _rescueHasActiveDelivery = () => stops.some((st: any) => st?.isPickup !== true && !st?.isCyclingMarker && !!st?.patientId);
+  const endOf = (st: any) => {
+    const m = parseTimeToMinutes(st?.windowEnd ?? st?.windowEndRaw);
+    if (_rescueHasActiveDelivery() && _isPickupStopOf(st)) {
+      const flexed = pickupFlexCloseMinutes({ startMin: startOf(st), endMin: Number.isFinite(m) ? (m as number) : null, hasActiveDelivery: true });
+      return Number.isFinite(flexed) ? (flexed as number) : null;
+    }
+    return Number.isFinite(m) ? (m as number) : null;
+  };
   // OWNER REPORT (Dec 4 2026, client parity): an ISP/ISD has no patientId, so
   // `!patientId` made the server read an inter-store leg as a pickup too. A
   // pickup with no window END is deliberately never gated, so the ISD's own 18:00
@@ -458,6 +471,11 @@ async function callHereSequence({ origin, stops, home, destination, mode = 'car'
   // past start is a floor that is already MET: clamp it to now and let the window
   // band guard keep the intended ladder.
 
+  // OWNER DIRECTIVE (Dec 14 2026): a pickup window only orders the pickups; it
+  // stops being an appointment the moment the driver has real deliveries on the
+  // route. Resolve that switch once for the whole sequence.
+  const _hasActiveDelivery = stops.some((st: any) => st?.isPickup !== true && !st?.isCyclingMarker && !!st?.patientId);
+
   stops.forEach((stop, index) => {
     const segments = [`${stop.stopId || stop.id};${stop.lat},${stop.lng}`];
     if (includeTimeWindows) {
@@ -503,19 +521,23 @@ async function callHereSequence({ origin, stops, home, destination, mode = 'car'
         // 5-minute outward sway keeps consecutive pickup windows strictly
         // ascending; a start-only stamp still gates on the start alone.
         if (stop.isPickup === true) {
+          // OWNER DIRECTIVE (Dec 14 2026), CLIENT PARITY: the pickup's START is
+          // the anchor (it may run a little early) and its END is flexible once
+          // there are active deliveries on the route, because the store window
+          // only exists to keep the pickups in ascending start order and
+          // enforcePickupWindowOrder guarantees that separately. A pickups-only
+          // route keeps the real end gating both sides.
           const _pkStartRaw = parseTimeToMinutes(stop.windowStartRaw ?? stop.windowStart);
           const _pkEndRaw = parseTimeToMinutes(stop.windowEnd);
-          const _pkOpenSway = 5;
-          const _pkCloseSway = 10;
-          const _pkNow = Number.isFinite(currentMinutes) ? (currentMinutes as number) : 0;
-          if (Number.isFinite(_pkEndRaw) && (_pkEndRaw as number) > _pkNow) {
-            openMin = Number.isFinite(_pkStartRaw)
-              ? Math.max(0, Math.max(_pkStartRaw as number, _pkNow) - _pkOpenSway)
-              : null;
-            closeMin = Math.min(23 * 60 + 59, (_pkEndRaw as number) + _pkCloseSway);
-          } else {
-            closeMin = null;
-          }
+          const _pkNow = Number.isFinite(currentMinutes) ? (currentMinutes as number) : null;
+          const _pkGate = pickupGateWindow({
+            startMin: _pkStartRaw as number,
+            endMin: _pkEndRaw as number,
+            nowMin: _pkNow,
+            hasActiveDelivery: _hasActiveDelivery,
+          });
+          openMin = _pkGate.openMin as any;
+          closeMin = _pkGate.closeMin as any;
         }
         const acc = buildAccessConstraint(
           deliveryDate,

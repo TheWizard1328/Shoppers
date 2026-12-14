@@ -23,6 +23,8 @@ import {
   coLocatedStopIds,
   seedNearestNeighborOrder as sharedSeedNearestNeighborOrder,
   floorMinutesAtNow as sharedFloorMinutesAtNow,
+  pickupGateWindow,
+  pickupFlexCloseMinutes,
 } from '../../../base44/functions/rxServerRouteOptimizer/routeRules.js';
 import { edmontonNowMinutes, edmontonNowHHmm, edmontonTodayKey, edmontonOffsetStringForWallDate } from './albertaTime';
 import { getLegTravelMinutes, SAME_ADDRESS_TRAVEL_MINUTES } from './legTravelMinutes';
@@ -318,7 +320,25 @@ const PICKUP_ETA_EARLY_GRACE_MIN = 60;
 const rescueLatePickups = (stops, nowMin) => {
   if (!Array.isArray(stops) || stops.length < 3 || !Number.isFinite(nowMin)) return stops;
   const startOf = (st) => { const m = parseTimeToMinutes(st?.delivery?.delivery_time_start ?? st?.windowStartRaw ?? st?.windowStart ?? st?.delivery_time_start); return Number.isFinite(m) ? m : null; };
-  const endOf = (st) => { const m = parseTimeToMinutes(st?.delivery?.delivery_time_end ?? st?.windowEnd ?? st?.windowEndRaw ?? st?.delivery_time_end); return Number.isFinite(m) ? m : null; };
+  // OWNER DIRECTIVE (Dec 14 2026): with active deliveries on the route a
+  // pickup's appointment end is no longer a deadline, so the rescue must judge
+  // against the same flexed close the sequencer was given; otherwise it drags
+  // the pickup straight back ahead of the stops it is now allowed to follow.
+  // Lazy on purpose: isPickupOf is declared below this line, so computing this
+  // eagerly would hit the TDZ before the first call.
+  const _rescueHasActiveDelivery = () => stops.some((st) => {
+    const d = st?.delivery || st || {};
+    if (isPickupOf(st) || d.is_cycling_marker) return false;
+    return !!d.patient_id;
+  });
+  const endOf = (st) => {
+    const m = parseTimeToMinutes(st?.delivery?.delivery_time_end ?? st?.windowEnd ?? st?.windowEndRaw ?? st?.delivery_time_end);
+    if (_rescueHasActiveDelivery() && isPickupOf(st)) {
+      const flexed = pickupFlexCloseMinutes({ startMin: startOf(st), endMin: Number.isFinite(m) ? m : null, hasActiveDelivery: true });
+      return Number.isFinite(flexed) ? flexed : null;
+    }
+    return Number.isFinite(m) ? m : null;
+  };
   const isPickupOf = (st) => st?.isPickup === true || st?.__isPickup === true || isPickupRecord(st?.delivery || st);
   const svc = (st) => Math.round(Number(st?.delivery?.extra_time ?? st?.extraTime ?? (isPickupOf(st) ? 15 : 5)));
   const coordsOf = (st) => {
@@ -577,6 +597,15 @@ async function callHereSequence({ sequenceStart, stopsToSequence, resolvedHomePo
   // a 10:28 start became 13:09 and past-window stops sorted after later windows.
   // A past start is a floor already met: clamp to now (see below).
 
+  // OWNER DIRECTIVE (Dec 14 2026): pickup windows only order the pickups; they
+  // stop being appointment times the moment the driver has real deliveries on
+  // the route. That switch is per-route, so resolve it once here.
+  const _hasActiveDelivery = stopsToSequence.some((s) => {
+    const d = s?.delivery || {};
+    if (s?.isPickup === true || d.is_cycling_marker) return false;
+    return !!d.patient_id;
+  });
+
   stopsToSequence.forEach((stop, index) => {
     const segments = [`${stop.delivery.stop_id || stop.delivery.delivery_id || stop.delivery.id};${stop.lat},${stop.lng}`];
     if (includeTimeWindows) {
@@ -657,16 +686,23 @@ async function callHereSequence({ sequenceStart, stopsToSequence, resolvedHomePo
           // the close and -5 on the open cannot overlap the next store's window
           // (Beverly closes 15:40, Londonderry opens 15:55) and still lands the
           // pickup strictly before any 18:00 start.
-          const _pkOpenSway = 5;
-          const _pkCloseSway = 10;
-          if (Number.isFinite(_pkEndRaw) && _pkEndRaw > nowMin) {
-            openMin = Number.isFinite(_pkStartRaw)
-              ? Math.max(0, Math.max(_pkStartRaw, nowMin) - _pkOpenSway)
-              : null;
-            closeMin = Math.min(23 * 60 + 59, _pkEndRaw + _pkCloseSway);
-          } else {
-            closeMin = null;
-          }
+          // OWNER DIRECTIVE (Dec 14 2026): "it's the start time for a pickup
+          // that should be static with a little bit of leeway for early
+          // arrival ... a pickups delivery end time is flexible". With active
+          // deliveries on the route the store window only ORDERS the pickups
+          // (enforcePickupWindowOrder guarantees the ascending order), so the
+          // close is derived from the pickup's own start instead of the store's
+          // appointment end. That is what frees the sequencer to run the short
+          // loop instead of backtracking to protect a 15:30 close. On a
+          // pickups-only route the real end still gates both sides.
+          const _pkGate = pickupGateWindow({
+            startMin: _pkStartRaw,
+            endMin: _pkEndRaw,
+            nowMin,
+            hasActiveDelivery: _hasActiveDelivery,
+          });
+          openMin = _pkGate.openMin;
+          closeMin = _pkGate.closeMin;
         }
         // An open side that is at/after the close side is an impossible window;
         // sending it to HERE parks the stop at the end of the route (owner report
