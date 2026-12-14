@@ -5,12 +5,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
-import { X, Save, Calendar, Plus, Trash2, DollarSign, CreditCard, Pencil } from 'lucide-react';
+import { X, Save, Calendar, Plus, Trash2, DollarSign, CreditCard, Pencil, Building2 } from 'lucide-react';
 import { Checkbox } from "@/components/ui/checkbox";
 import { MultiSelect } from "@/components/ui/multi-select";
 import { format } from 'date-fns';
 import { toDateOnlyStr, parseDateOnlyLocal } from '@/components/utils/dateOnly';
 import { base44 } from '@/api/base44Client';
+import { offlineDB } from '@/components/utils/offlineDatabase';
 import { normalizeDate } from '@/components/utils/deductionHelpers';
 
 // Helper to format number with min 2 decimals, preserving extra precision
@@ -35,6 +36,9 @@ export default function DriverEditForm({ driver, onSave, onCancel }) {
     deductions: driver.deductions || [],
     pay_rate_history: driver.pay_rate_history || [],
     square_location_ids: driver.square_location_ids || [],
+    // OWNER REQUEST (Dec 13 2026): a driver's company was only settable at creation,
+    // so the Company assigner below mirrors the Square Card Locations pattern.
+    company_id: driver.company_id || '',
     effective_date: format(new Date(), 'yyyy-MM-dd')  // default to today, editable
   });
   const [isSaving, setIsSaving] = useState(false);
@@ -43,6 +47,7 @@ export default function DriverEditForm({ driver, onSave, onCancel }) {
   const [newDeductionStartDate, setNewDeductionStartDate] = useState('');
   const [newDeductionEndDate, setNewDeductionEndDate] = useState('');
   const [squareLocations, setSquareLocations] = useState([]);
+  const [companies, setCompanies] = useState([]);
   // OWNER REQUEST Nov 5 2026: rate-history rows are editable. While an entry is
   // being edited, Save rewrites THAT entry instead of appending a new one.
   const [editingHistoryKey, setEditingHistoryKey] = useState(null);
@@ -63,6 +68,24 @@ export default function DriverEditForm({ driver, onSave, onCancel }) {
       }
     };
     loadSquareLocations();
+  }, []);
+
+  // Companies for the Company assigner. Offline copy first so the picker still fills
+  // when the device is on a weak connection, then the server list.
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const local = await offlineDB.getAll('companies').catch(() => []);
+        const list = local && local.length ?
+        local :
+        await base44.entities.Company.list('-created_date', 50).catch(() => []);
+        if (alive) setCompanies(Array.isArray(list) ? list.filter((c) => c && c.name) : []);
+      } catch (_) {
+        if (alive) setCompanies([]);
+      }
+    })();
+    return () => {alive = false;};
   }, []);
 
   const handleSave = async () => {
@@ -89,6 +112,10 @@ export default function DriverEditForm({ driver, onSave, onCancel }) {
 
       // Include Square location assignments
       updates.square_location_ids = formData.square_location_ids;
+
+      // Company assignment (owner request Dec 13 2026). Empty string is the same
+      // No company value the store form writes, so the two stay consistent.
+      updates.company_id = formData.company_id || '';
 
       // Always update main pay rate fields on the AppUser
       const newPayRate = parseFloat(formData.pay_rate_per_delivery) || 0;
@@ -404,6 +431,37 @@ export default function DriverEditForm({ driver, onSave, onCancel }) {
           <p className="text-xs text-soft">
             KM Limit: Minimum km before extra pay starts
           </p>
+
+          {/* Company — OWNER REQUEST (Dec 13 2026): same assigner pattern as the Square
+              Card Locations block, sitting directly above it behind its own divider so a
+              driver's company can be changed here instead of only at creation. */}
+          {companies.length > 0 && (
+            <div className="pt-2 border-t">
+              <Label className="text-xs font-semibold uppercase tracking-wider text-soft mb-2 block flex items-center gap-1">
+                <Building2 className="w-3 h-3" />
+                Company
+              </Label>
+              <Select
+                value={formData.company_id || 'none'}
+                onValueChange={(value) => setFormData((prev) => ({ ...prev, company_id: value === 'none' ? '' : value }))}>
+
+                <SelectTrigger id="company_id" className="h-9 text-body bg-surface" style={{ borderColor: 'var(--menu-border)', height: '36px', minHeight: '36px' }}>
+                  <SelectValue placeholder="Select company..." />
+                </SelectTrigger>
+                <SelectContent className="z-[10002] bg-surface border-surface" position="popper" sideOffset={4}>
+                  <SelectItem value="none" className="text-body">No company</SelectItem>
+                  {companies.map((company) =>
+                  <SelectItem key={company.id} value={company.id} className="text-body">
+                      {company.name}
+                    </SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
+              <p className="text-xs mt-1 text-soft">
+                The company this driver belongs to. Store shift pickers only offer drivers from the store's own company.
+              </p>
+            </div>
+          )}
 
           {/* Square Card Locations */}
           {squareLocations.length > 0 && (
