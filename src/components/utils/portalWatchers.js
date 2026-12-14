@@ -135,6 +135,26 @@ export function usePortalWatcherVersion() {
 //   • app_owner / admin          → every route they view
 //   • the stop's own driver      → their own route
 //   • dispatcher / store_owner   → only deliveries whose store_id is in store_ids
+// ── PINNED APP OWNER (owner directive Dec 14 2026) ──────────────────────────
+// The owner is being set up as a store_owner for EVERY store while the
+// store-owner features (invoices, owner metrics, owner portal) are still being
+// built and tested, because no real store-owner accounts exist yet. That
+// assignment must never narrow his own views: a delivery with no store_id (an
+// interstore leg) or a store created after the assignment would silently hide
+// his patient-view indicators, and the admin watcher list would collapse.
+// Store scoping still applies to every real dispatcher and store owner, which
+// is what the Nov 25 2026 report fixed. Mirrors APP_OWNER_PLATFORM_USER_ID in
+// userRoles.jsx; duplicated here because this module imports nothing from it.
+const PINNED_APP_OWNER_PLATFORM_USER_ID = '68570f3cd01bfa2d2408a9d7';
+
+export const isPinnedAppOwnerViewer = (appUser) => {
+  if (!appUser) return false;
+  if (appUser.is_app_owner === true) return true;
+  return [appUser.user_id, appUser.id]
+    .filter(Boolean)
+    .some((v) => String(v) === PINNED_APP_OWNER_PLATFORM_USER_ID);
+};
+
 export const isDeliveryInStoreScope = (delivery, appUser) => {
   if (!delivery || !appUser) return false;
   const roles = Array.isArray(appUser.app_roles) ? appUser.app_roles : [];
@@ -144,7 +164,10 @@ export const isDeliveryInStoreScope = (delivery, appUser) => {
   // admin/owner role fell through to the see-everything bypass. Store accounts
   // are now scoped by their OWN store_ids first, whatever other roles they hold.
   const storeIds = Array.isArray(appUser.store_ids) ? appUser.store_ids : [];
-  const storeBound = roles.includes('dispatcher') || roles.includes('store_owner');
+  // The pinned App Owner is never store-bound, even while he carries the
+  // store_owner role for every store during testing (Dec 14 2026).
+  const storeBound = !isPinnedAppOwnerViewer(appUser)
+    && (roles.includes('dispatcher') || roles.includes('store_owner'));
   if (storeBound && storeIds.length) {
     return !!delivery.store_id && storeIds.includes(delivery.store_id);
   }
@@ -230,7 +253,8 @@ export function usePortalWatcherScope(appUser, selectedCityId) {
     const roles = Array.isArray(appUser?.app_roles) ? appUser.app_roles : [];
     const isOwner = appUser?.is_app_owner === true || roles.includes('app_owner');
     const isAdmin = isOwner || roles.includes('admin');
-    const storeBound = (roles.includes('dispatcher') || roles.includes('store_owner'))
+    const storeBound = !isPinnedAppOwnerViewer(appUser)
+      && (roles.includes('dispatcher') || roles.includes('store_owner'))
       && Array.isArray(appUser?.store_ids) && appUser.store_ids.length > 0;
     if (!isAdmin || storeBound) return null;
     const all = Array.from(portalWatchersStore.getWatchers().values());

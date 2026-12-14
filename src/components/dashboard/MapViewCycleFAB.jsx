@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Target, Maximize2, Minimize2 } from 'lucide-react';
 
 import { fabControlEvents } from '@/components/utils/fabControlEvents';
-import { usePortalWatchCount, useAllPortalWatchers, usePortalWatcherScope, isDeliveryInStoreScope } from '@/components/utils/portalWatchers';
+import { usePortalWatchCount, useAllPortalWatchers, usePortalWatcherScope, isDeliveryInStoreScope, isPinnedAppOwnerViewer } from '@/components/utils/portalWatchers';
 
 export default function MapViewCycleFAB({
   currentUser = null, filteredDeliveries = [], onClick, currentPhase, hasVisibleCards = false, isAIVisible = false, isLocked = false, isEnabled = true, stopCardsHeight = 75, isMotionDimmed = false, immersiveHidden = false, bottomNavHeight = 0, hideForExpandedCard = false }) {
@@ -60,7 +60,10 @@ export default function MapViewCycleFAB({
     || _fabRoles.includes('admin');
   // A store account that also carries admin/owner roles must NOT see every
   // store's watchers (owner report Nov 25 2026).
-  const _fabStoreBound = (_fabRoles.includes('dispatcher') || _fabRoles.includes('store_owner'))
+  // The pinned App Owner is never store-bound, even while he carries the
+  // store_owner role for every store during testing (owner directive Dec 14 2026).
+  const _fabStoreBound = !isPinnedAppOwnerViewer(_fabViewerAppUser)
+    && (_fabRoles.includes('dispatcher') || _fabRoles.includes('store_owner'))
     && (Array.isArray(_fabViewerAppUser?.store_ids) && _fabViewerAppUser.store_ids.length > 0);
   const [showWatchersBalloon, setShowWatchersBalloon] = useState(false);
   // Hover balloon list: every watcher for the owner, otherwise only the watchers
