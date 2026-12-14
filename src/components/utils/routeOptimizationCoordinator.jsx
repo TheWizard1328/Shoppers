@@ -683,6 +683,30 @@ async function _performRouteOptimizationInner({
       // pickup 13) with nobody re-drawing the legs: every leg ended up anchored
       // to the previous adjacency. Renumbering first makes the chain the exact
       // order that is about to be committed.
+      // SINGLE POLYLINE PASS (owner directive Dec 14 2026): "on a normal route with
+      // no cycling loop there should be one call to the Google API for everything —
+      // sequencing, polyline generation, ETAs — and then we forgo calling the
+      // polyline generator since the Google API did it already. The only reason we
+      // are keeping the standalone polyline generator is because we've got other
+      // features that call it without resequencing."
+      //
+      // Both engines now draw the WHOLE active set in one request: the server
+      // chains one Google geometry call per mode group and its per-leg durations
+      // feed the ETA ladder, and the client's single full-set generateRoutePolylines
+      // pass covers origin -> vias -> live GPS -> every active stop. Running this
+      // repair pass on top of that re-bought every leg (the owner's Callingwood
+      // accept spent 2 server Google calls AND 2 client calls for one route), so it
+      // now runs ONLY when the engine produced no geometry at all: an orderUnchanged
+      // skip, a missing polyline origin, a provider fallback, or a partial pass.
+      // Features that regenerate polylines without resequencing (completed-route
+      // regenerator, deviation editor, breadcrumb edits) still call the standalone
+      // generator directly and are untouched.
+      const _enginePolyLegs = (optimizeData?.writeBatch || []).filter((w) => w?.data?.encoded_polyline != null).length;
+      const _engineDrewFullSet = engineResult?.polylinesDrawn === true && _enginePolyLegs > 0;
+      if (_engineDrewFullSet) {
+        console.log(`[RouteOptimization] ${source} — SINGLE polyline pass: engine drew ${_enginePolyLegs} leg(s) in its own chain, full repolyline skipped (no duplicate Google call)`);
+      } else {
+        console.log(`[RouteOptimization] ${source} — engine produced no leg geometry (polylinesDrawn=${engineResult?.polylinesDrawn === true}), running the full repolyline repair pass`);
       try {
         const { repolylineActiveRoute } = await import('./repolylineActiveRoute');
         const _reline = await repolylineActiveRoute({
@@ -711,6 +735,7 @@ async function _performRouteOptimizationInner({
         }
       } catch (_relineErr) {
         console.warn(`[RouteOptimization] ${source} — full repolyline skipped:`, _relineErr?.message || _relineErr);
+      }
       }
 
       // ── Step 1b: Recalculate tracking numbers into writeBatch (Accept All only) ─

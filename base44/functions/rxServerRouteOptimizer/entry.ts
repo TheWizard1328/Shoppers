@@ -575,7 +575,7 @@ async function callHereSequence({ origin, stops, home, destination, mode = 'car'
 // getGoogleDirectionsPolyline (25-point chunking, legs→steps decode→encode,
 // crow-flies fallback). HERE Router remains only as an emergency fallback when
 // no Google key resolves.
-async function getMultiStopRouteSectionsGoogle(points, transportMode, googleKey) {
+async function getMultiStopRouteSectionsGoogle(points, transportMode, googleKey, prefs = null) {
   const validPoints = (points || []).filter((p) => Number.isFinite(p?.lat) && Number.isFinite(p?.lon));
   if (validPoints.length < 2) return { sections: [], usedFallbackPolyline: false };
 
@@ -611,6 +611,18 @@ async function getMultiStopRouteSectionsGoogle(points, transportMode, googleKey)
     params.set('destination', `${chunk[chunk.length - 1].lat},${chunk[chunk.length - 1].lon}`);
     params.set('key', googleKey);
     params.set('mode', travelMode);
+    // ROUTE PREFERENCE PARITY (owner directive Dec 14 2026): this geometry call is
+    // now the ONLY polyline pass on a server run, so it must honour the saved Route
+    // Optimization settings exactly like the client's polyline call does
+    // (getGoogleDirectionsPolyline): trafficAware sends departure_time=now so Google
+    // returns traffic-adjusted durations (and therefore realistic ETAs), and a
+    // non-fastest preference asks for alternatives.
+    if (prefs?.trafficAware === true && travelMode === 'driving') {
+      params.set('departure_time', 'now');
+    }
+    if (prefs?.routePreference && prefs.routePreference !== 'fastest') {
+      params.set('alternatives', 'true');
+    }
     const wps = chunk.slice(1, -1).map((p) => `${p.lat},${p.lon}`);
     if (wps.length) params.set('waypoints', wps.join('|'));
 
@@ -627,7 +639,15 @@ async function getMultiStopRouteSectionsGoogle(points, transportMode, googleKey)
       console.warn('[rxServerRouteOptimizer] Google Directions fetch threw', err?.message || err);
     }
 
-    const legs = Array.isArray(routeData?.routes?.[0]?.legs) ? routeData.routes[0].legs : [];
+    // 'shortest' picks the alternative with the fewest total metres; every other
+    // preference keeps Google's own recommendation (routes[0]), same as the client.
+    const _routes = Array.isArray(routeData?.routes) ? routeData.routes : [];
+    let _pickedRoute = _routes[0];
+    if (prefs?.routePreference === 'shortest' && _routes.length > 1) {
+      const _totalM = (r) => (r?.legs || []).reduce((sum, l) => sum + (Number(l?.distance?.value) || 0), 0);
+      _pickedRoute = _routes.reduce((best, r) => (_totalM(r) < _totalM(best) ? r : best), _routes[0]);
+    }
+    const legs = Array.isArray(_pickedRoute?.legs) ? _pickedRoute.legs : [];
     if (!httpOk || legs.length === 0) {
       for (let i = 0; i < chunk.length - 1; i++) {
         const from = chunk[i], to = chunk[i + 1];
@@ -1574,7 +1594,7 @@ Deno.serve(async (req) => {
           const tryGoogle = async () => {
             if (!googleKey) return null;
             try {
-              const res = await getMultiStopRouteSectionsGoogle(pts, mode, googleKey);
+              const res = await getMultiStopRouteSectionsGoogle(pts, mode, googleKey, routePrefs);
               googleCalls++;
               return res;
             } catch (gErr) {
@@ -2167,6 +2187,11 @@ Deno.serve(async (req) => {
       routeChanged: routeOrderChanged,
       usedFallbackOrdering,
       usedFallbackPolyline,
+      // SINGLE POLYLINE PASS (owner directive Dec 14 2026): this run already
+      // fetched every leg's geometry AND its per-leg durations (which feed the
+      // ETA ladder below), so the client must NOT run its own full repolyline on
+      // top of it. The client reads this flag and skips that second pass.
+      polylines_drawn: sectionByStopId.size > 0,
       writeBatch,
       here_calls: hereCalls,
       google_calls: googleCalls,

@@ -1108,6 +1108,10 @@ export const runServerSideOptimization = async (buildArgs) => {
     routeChanged: !!result.routeChanged,
     usedFallbackOrdering: !!result.usedFallbackOrdering,
     usedFallbackPolyline: !!result.usedFallbackPolyline,
+    // SINGLE POLYLINE PASS (owner directive Dec 14 2026): the server drew the
+    // whole active set in one Google chain per mode group, so the coordinator
+    // skips its own full repolyline instead of buying the same legs twice.
+    polylinesDrawn: result.polylines_drawn === true,
     writeBatch: result.writeBatch,
   };
 };

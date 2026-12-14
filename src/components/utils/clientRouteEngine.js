@@ -3423,6 +3423,13 @@ let _inheritedWindowCount = 0;
     preserveExistingOrder,
     nextDeliveryId: nextStopId,
     shouldRefreshPolylines: activeStops.length > 0,
+    // SINGLE POLYLINE PASS (owner directive Dec 14 2026): did this run actually
+    // produce leg geometry? The coordinator uses it to decide whether the full
+    // active-set repolyline still needs to run, so a route is never polylined
+    // twice. False when the pass was skipped (orderUnchanged with every leg
+    // intact, or no polyline origin), which is exactly when the repair pass is
+    // still needed.
+    polylinesDrawn: (segmentPolylineByDeliveryId?.size || 0) > 0,
     orderedDeliveryIds,
     optimizedRoute,
     writeBatch,
