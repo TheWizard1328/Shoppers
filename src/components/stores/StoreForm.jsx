@@ -362,6 +362,11 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
   // Shared column template for the Driver Assignments table (owner request Dec 13
   // 2026): Day | driver picker | Start | End | driver picker | Start | End.
   const COL_TEMPLATE = '84px minmax(0, 1fr) 96px 96px';
+  // OWNER REPORT (Dec 13 2026): toggling AM/PM changed the form's height because an
+  // enabled shift rendered an h-9 picker and time inputs while a disabled shift left
+  // only the small switch. Both shift rows are now a fixed 36px (the h-9 control
+  // height), so switching a shift off leaves a gap of exactly the same height.
+  const SHIFT_ROW_TEMPLATE = '36px 36px';
   const DAY_ROWS = [
   { key: 'weekday', label: 'Mon-Fri' },
   { key: 'saturday', label: 'Saturdays' },
@@ -749,7 +754,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
 
                     {DAY_ROWS.map(({ key: dayKey, label }) =>
                     <div key={dayKey} className="grid gap-x-2 gap-y-1 items-center pt-1"
-                    style={{ gridTemplateColumns: COL_TEMPLATE, gridTemplateRows: 'auto auto', borderBottom: '1px solid var(--border-slate-100)' }}>
+                    style={{ gridTemplateColumns: COL_TEMPLATE, gridTemplateRows: SHIFT_ROW_TEMPLATE, borderBottom: '1px solid var(--border-slate-100)' }}>
                             <div style={{ gridColumn: '1', gridRow: '1 / span 2' }} className="font-medium text-body-2">{label}</div>
                             {[0, 1].map((halfIdx) => {
                 const half = halfIdx === 0 ? 'am' : 'pm';
@@ -760,7 +765,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                 const selected = driverId ? sortedDrivers.find((d) => d.id === driverId) : null;
                 return (
                 <React.Fragment key={slot}>
-                                        <div style={{ gridColumn: '2', gridRow: `${row}` }} className="flex items-center gap-1.5 min-w-0">
+                                        <div style={{ gridColumn: '2', gridRow: `${row}` }} className="flex h-full items-center gap-1.5 min-w-0">
                                             <Switch
                       id={`${slot.replace('_', '-')}-enabled`}
                       checked={enabled}
