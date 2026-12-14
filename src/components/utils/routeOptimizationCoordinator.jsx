@@ -24,6 +24,7 @@ import { recalculateTrackingNumbersLocal } from '@/components/utils/recalculateT
 import { getAllLocations, isInterStoreDelivery } from '@/components/utils/interStoreDisplayName';
 import { cancelDeferredReoptimization } from '@/components/utils/deferredRouteReoptimization';
 import { retryTrace, retryTraceRoute } from '@/components/utils/retryTrace';
+import { notifyApiUsageChanged } from '@/components/utils/apiCountsCache';
 
 /**
  * Core route optimization engine (client-side).
@@ -1034,6 +1035,13 @@ async function _performRouteOptimizationInner({
       optimizationLocalSave.catch(() => {});
     }
 
+    // API USAGE COUNTER (owner report Dec 14 2026): the server-side run logs its
+    // HERE sequencing and Google polyline calls with metadata.source='backend',
+    // and service-role writes emit no WebSocket event, so the badge's realtime
+    // handler never saw them and its 5-minute IDB window kept showing the old
+    // totals after an accept. Tell a mounted badge to pull the real numbers.
+    notifyApiUsageChanged();
+
     return {
       success: true,
       serverCommitFailed: _serverCommitFailed,
@@ -1046,6 +1054,8 @@ async function _performRouteOptimizationInner({
     };
   } catch (error) {
     console.error(`[RouteOptimization] ${source} — Error:`, error);
+    // A failed pass still spent HERE/Google calls, so the counter must refresh too.
+    notifyApiUsageChanged();
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('optimizationRunning', { detail: { driverId, deliveryDate, active: false } }));
       window.dispatchEvent(new CustomEvent('routeOptimizationComplete', { detail: { source, driverId, deliveryDate, optimizedCount: null } }));

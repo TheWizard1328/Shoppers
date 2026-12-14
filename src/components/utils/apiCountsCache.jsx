@@ -116,3 +116,43 @@ export const needsServerRefresh = (cached) => {
 };
 
 export const REFRESH_INTERVAL_MS = REFRESH_AFTER_MS;
+
+/**
+ * Mark the cached day stale so the next badge read pulls from the server.
+ *
+ * WHY (owner report Dec 14 2026): "my API counts for the Google API and the HERE
+ * API did not increase after the route was optimized and polylined — it read 150
+ * and 26 and neither changed after I accepted my Callingwood stops." The calls
+ * WERE made and logged (GoogleAPILog rows at 18:22:50-53 carry
+ * metadata.source='backend', +5 Google and +2 HERE routing), but a backend
+ * function writes with the service role, and service-role writes emit NO
+ * WebSocket broadcast — so the badge's realtime handler never fired, and the
+ * IDB-first rule (pull only when the cached copy is 5+ minutes old) kept the old
+ * numbers on screen. Anything that runs a server-side optimization must call
+ * this so the counter refreshes instead of waiting out the 5-minute window.
+ */
+export const markApiCountsStale = async (day = dayKeyOf()) => {
+  const row = await tx('readonly', (store) => store.get(day));
+  const base = row || { day, ...EMPTY };
+  await tx('readwrite', (store) => store.put({
+    ...base,
+    day,
+    google: Number(base.google) || 0,
+    hereRouting: Number(base.hereRouting) || 0,
+    hereTiles: Number(base.hereTiles) || 0,
+    fetchedAt: 0,
+  }));
+};
+
+/**
+ * Mark stale AND tell a mounted badge to refetch right now (one event, one
+ * refetch — the badge debounces). Safe to call from any flow; never throws.
+ */
+export const notifyApiUsageChanged = () => {
+  try { markApiCountsStale().catch(() => {}); } catch (_) {}
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('rx-api-counts-stale'));
+    }
+  } catch (_) {}
+};

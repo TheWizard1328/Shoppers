@@ -72,12 +72,12 @@ export default function ApiUsageBadge({ currentUser, stopCardsHeight = 0, showRo
     return () => { alive = false; };
   }, [currentUser?.id]);
 
-  const fetchCounts = async (attempt = 0) => {
+  const fetchCounts = async (attempt = 0, force = false) => {
     // IDB FIRST (owner spec Nov 9 2026): a device only asks the server when its
     // own cached copy is 5+ minutes old. The old secondary-instance hourly cap is
     // gone — it could not stop the first fetch of a load, which is exactly the
     // call that fed the 429 bursts on the editor instance.
-    if (attempt === 0) {
+    if (attempt === 0 && !force) {
       const cached = await readApiCounts();
       if (!needsServerRefresh(cached)) {
         if (cached.hasData) {
@@ -130,7 +130,7 @@ export default function ApiUsageBadge({ currentUser, stopCardsHeight = 0, showRo
         // Rate-limited attempts wait in 15s/30s steps for the quota bucket to
         // refill; other transient errors keep the short 2-16s backoff.
         const wait = rateLimited ? [15000, 30000, 30000, 45000, 45000, 60000][attempt] : 2000 * Math.pow(2, attempt);
-        setTimeout(() => fetchCounts(attempt + 1), wait);
+        setTimeout(() => fetchCounts(attempt + 1, force), wait);
       }
     }
   };
@@ -154,6 +154,31 @@ export default function ApiUsageBadge({ currentUser, stopCardsHeight = 0, showRo
       if (needsServerRefresh(cached)) fetchCounts(0);
     })();
     return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser?.id, isOwner]);
+
+  // SERVER-SIDE USAGE REFRESH (owner report Dec 14 2026): an optimization or
+  // polyline pass that runs in a backend function writes its GoogleAPILog rows
+  // with the service role, and service-role writes emit no WebSocket event, so
+  // the realtime handler above never hears about them. The optimizer calls
+  // notifyApiUsageChanged() when it finishes; this refetches the real totals
+  // immediately instead of waiting out the 5-minute IDB window. Debounced so a
+  // multi-step flow (accept → optimize → repolyline) costs one pull.
+  useEffect(() => {
+    if (!currentUser || !isOwner) return undefined;
+    let timer = null;
+    const onStale = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        fetchCounts(0, true);
+      }, 2500);
+    };
+    window.addEventListener('rx-api-counts-stale', onStale);
+    return () => {
+      window.removeEventListener('rx-api-counts-stale', onStale);
+      if (timer) clearTimeout(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser?.id, isOwner]);
 

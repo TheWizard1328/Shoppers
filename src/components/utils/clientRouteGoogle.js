@@ -9,6 +9,7 @@
 // One section per leg (points.length - 1), matching getMultiStopRouteHere's shape.
 
 import { base44 } from '@/api/base44Client';
+import { notifyApiUsageChanged } from '@/components/utils/apiCountsCache';
 
 // Consolidated into geoUtils — identical math, single source of truth.
 import { haversineKm } from './geoUtils';
@@ -68,6 +69,12 @@ export async function getMultiStopRouteGoogle(points, transportMode, _googleApiK
     const data = res?.data || res || {};
     let sections = Array.isArray(data.sections) ? data.sections : [];
     let usedFallbackPolyline = !!data.usedFallbackPolyline;
+
+    // The backend logs this call with metadata.source='backend', and service-role
+    // writes emit no WebSocket event, so the API usage badge would keep showing
+    // yesterday's number until its 5-minute window expired (owner report
+    // Dec 14 2026). Mark the cached counts stale so a mounted badge refetches.
+    try { notifyApiUsageChanged(); } catch (_) {}
 
     return { sections, usedFallbackPolyline };
   } catch (err) {
