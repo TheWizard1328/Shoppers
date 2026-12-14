@@ -41,12 +41,19 @@ export default function DriverAvailabilityPanel({ currentUser, stores, appUsers,
   const deliveriesRef = useRef(deliveries);
   useEffect(() => {deliveriesRef.current = deliveries;}, [deliveries]);
 
-  // Only dispatchers see this panel
+  // Dispatcher-like accounts only.
+  // OWNER REPORT (Dec 14 2026): "now for me the app owner and administrator I am
+  // seeing the request a driver button on my sidebar when I should not be because
+  // that is for dispatchers." The old gate was `isDispatcher || isAdmin`, and the
+  // panel only renders when the viewer has store_ids, so the app owner never saw it
+  // until he was assigned every store for store-owner testing (w135). Requesting a
+  // driver is a dispatcher job: an account that is only an admin (or admin plus
+  // store_owner, like the owner) must never see it, whatever store assignments it
+  // carries. Store owners keep it, because they run a dispatcher-like interface for
+  // their own stores.
   const isDispatcher = currentUser && userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin');
-  const isAdmin = currentUser && userHasRole(currentUser, 'admin');
-
-  // Admins can also use it (for testing / managing)
-  const canUse = isDispatcher || isAdmin;
+  const isStoreOwnerViewer = currentUser && userHasRole(currentUser, 'store_owner') && !userHasRole(currentUser, 'admin');
+  const canUse = isDispatcher || isStoreOwnerViewer;
   const [guardPassed, setGuardPassed] = useState(true);
   const [guardLoading, setGuardLoading] = useState(false);
   const [showDialog, setShowDialog] = useState(false);
