@@ -775,7 +775,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                     <Select
                       value={driverId || 'null'}
                       onValueChange={(value) => handleDriverSelect(value, slot)}>
-                                                    <SelectTrigger className="h-9 flex-1 min-w-0 text-body bg-surface" style={{ borderColor: 'var(--menu-border)' }}>
+                                                    <SelectTrigger className="h-9 flex-1 min-w-0 text-body bg-surface" style={{ borderColor: 'var(--menu-border)', height: '36px', minHeight: '36px' }}>
                                                         <SelectValue placeholder="Select driver...">
                                                             {selected ? selected.user_name || selected.full_name : 'Select driver...'}
                                                         </SelectValue>
@@ -799,7 +799,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                       placeholder="Start"
                       aria-label={`${label} ${half.toUpperCase()} start`}
                       className="h-9 px-1 text-xs text-body bg-surface"
-                      style={{ gridColumn: '3', gridRow: `${row}`, borderColor: 'var(--menu-border)' }} />
+                      style={{ gridColumn: '3', gridRow: `${row}`, borderColor: 'var(--menu-border)', height: '36px', minHeight: '36px' }} />
                                             <Input
                       type="time"
                       value={formData[`${slot}_end`] || ''}
@@ -807,7 +807,7 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                       placeholder="End"
                       aria-label={`${label} ${half.toUpperCase()} end`}
                       className="h-9 px-1 text-xs text-body bg-surface"
-                      style={{ gridColumn: '4', gridRow: `${row}`, borderColor: 'var(--menu-border)' }} />
+                      style={{ gridColumn: '4', gridRow: `${row}`, borderColor: 'var(--menu-border)', height: '36px', minHeight: '36px' }} />
                                         </>}
                                     </React.Fragment>);
 
