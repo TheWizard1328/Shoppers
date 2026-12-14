@@ -536,7 +536,27 @@ export const createDelivery = async (deliveryData, options = {}) => {
 
   try {
     // CRITICAL: Sanitize actual_delivery_time before saving
-    const sanitizedData = sanitizeDeliveryData(deliveryData);
+    // TEMP-ID GUARD (owner report Dec 14 2026): a single stop created while the
+    // patient's create was still queued carried `temp_patient_*` as its
+    // patient_id and shipped it to the server, leaving a "Unknown patient"
+    // pending stop on Mathew's SouthPoint route that nobody could open or
+    // finish. batchCreateDeliveries has resolved temp ids since Oct 6 2026;
+    // this single-create path never did. Resolve here too, and never let a temp
+    // id reach the server: if it still cannot be resolved, keep the stop local
+    // and let the offline drain remap it once the patient exists.
+    const { resolveTempPatientId } = await import('./tempPatientIdMap');
+    const resolveTempPatient = (data) => {
+      const clean = sanitizeDeliveryData(data);
+      if (clean?.patient_id && String(clean.patient_id).startsWith('temp_patient_')) {
+        const resolved = resolveTempPatientId(clean.patient_id);
+        if (resolved !== clean.patient_id) {
+          console.log(`🔗 [EntityMutations] createDelivery: resolved temp patient id → ${resolved}`);
+          clean.patient_id = resolved;
+        }
+      }
+      return clean;
+    };
+    let sanitizedData = resolveTempPatient(deliveryData);
     const creatorAppUserId = await getCurrentCreatorAppUserId();
     const payloadWithCreator = ensureDeliveryIdentity({
       ...sanitizedData,
@@ -563,6 +583,31 @@ export const createDelivery = async (deliveryData, options = {}) => {
     if (!connectionMonitor.canAttemptNetwork()) {
       await restartSmartRefresh();
       return localDelivery;
+    }
+
+    // ONLINE RACE: the patient create is queued even while online, so this
+    // create can outrun it. Force ONE drain (creates the queued patient,
+    // records the temp→real mapping, remaps orphans) and resolve again.
+    if (String(payloadWithCreator?.patient_id || '').startsWith('temp_patient_')) {
+      try {
+        const { processPendingMutations } = await import('./offlineSync');
+        await processPendingMutations();
+        sanitizedData = resolveTempPatient(payloadWithCreator);
+      } catch (drainErr) {
+        console.warn('⚠️ [EntityMutations] createDelivery: pre-drain for queued patients failed:', drainErr?.message || drainErr);
+      }
+    }
+    if (String(sanitizedData?.patient_id || '').startsWith('temp_patient_')) {
+      // Still unresolved: the patient does not exist server-side yet. Keep the
+      // stop local (its queued create is already registered) so the drain can
+      // remap and post it later. A temp id must never be written to the server.
+      console.warn('⏳ [EntityMutations] createDelivery: patient still temp, keeping stop local until the patient syncs:', sanitizedData.patient_id);
+      await restartSmartRefresh();
+      return localDelivery;
+    }
+    if (sanitizedData?.patient_id !== payloadWithCreator?.patient_id) {
+      payloadWithCreator.patient_id = sanitizedData.patient_id;
+      await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, [{ ...localDelivery, patient_id: sanitizedData.patient_id }]);
     }
 
     try {
