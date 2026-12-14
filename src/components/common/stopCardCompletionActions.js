@@ -402,46 +402,161 @@ export function useStopCardCompletionActions({
 
       // ── STEP 3c: TRANSITION BEFORE OPTIMIZATION (owner directive Nov 5 2026) ──
       // "I want to make sure that these stops have transitioned before any
-      // optimization happens." Previously the pending→in_transit write only
-      // travelled inside the optimizer's single merged commit at STEP 5.5, so the
-      // engine, the polyline generator and the pickup notes could all act on a
-      // route the server still had as pending — which is how 10 Hamptons stops
-      // ended up half-transitioned with polylines drawn "sort of". The status
-      // write is now committed FIRST, verified with ONE read, and optimization is
-      // skipped entirely if the transition did not land. Exactly one optimization
-      // run follows; a failure is reported, never retried per stop.
+      // optimization happens."
+      //
+      // OWNER DIRECTIVE (Dec 14 2026): "prior to transitioning the stops we need to
+      // first count how many stops need to be transitioned and make sure that prior
+      // to Route optimization and poly lining that all the stops have transitioned
+      // even if we have to retry any that have failed so that all end up
+      // transitioning before optimization."
+      //
+      // So the order is: count → write → verify → retry only the stragglers →
+      // verify again, and give up only on a stop CONFIRMED still pending. Two
+      // traps this closes:
+      //  (1) the old single verification read aborted the ENTIRE accept when one
+      //      stop read back pending. On Dec 14 2026 that left Sharuk's Kingsway
+      //      route with no optimization and no polyline at all even though 8 of 9
+      //      stops had transitioned fine;
+      //  (2) a batch read can come back partial (one row for a 31-row day, logged
+      //      13 times in 23h on that same device), so a stop MISSING from the read
+      //      is never counted as pending — it is re-read on its own by id.
       if (transitionedIds.size > 0) {
         const transitionIds = [...transitionedIds];
-        let transitionOk = false;
-        try {
-          const transRes = await base44.functions.invoke('bulkUpdateDeliveries', {
-            updates: transitionIds.map((id) => ({ id, data: { status: 'in_transit' } })),
-            silent: true,
-          });
-          const transPayload = transRes?.data || transRes || {};
-          const failedIds = Array.isArray(transPayload?.failedIds) ? transPayload.failedIds : [];
-          transitionOk = failedIds.length === 0;
-          if (!transitionOk) console.error(`[AcceptAll] transition rejected for ${failedIds.length}/${transitionIds.length} stop(s): ${failedIds.join(', ')}`);
-        } catch (err) {
-          console.error('[AcceptAll] transition commit failed:', err?.message || err);
-        }
+        const expectedCount = transitionIds.length;
+        const TRANSITION_ATTEMPTS = 3;
+        const statusOf = (row) => String(row?.status || '').toLowerCase();
 
-        // ONE verification read — no retry loop, no per-stop retries.
-        try {
-          const verified = await base44.entities.Delivery.filter({ id: { $in: transitionIds } });
-          const stillPending = (Array.isArray(verified) ? verified : []).filter((d) => String(d?.status || '').toLowerCase() === 'pending');
-          if (stillPending.length > 0) {
-            console.error(`[AcceptAll] ${stillPending.length} stop(s) still pending on the server — aborting before optimization: ${stillPending.map((d) => d.id).join(', ')}`);
-            transitionOk = false;
+        const writeTransitions = async (ids) => {
+          try {
+            const res = await base44.functions.invoke('bulkUpdateDeliveries', {
+              updates: ids.map((id) => ({ id, data: { status: 'in_transit' } })),
+              silent: true,
+            });
+            const payload = res?.data || res || {};
+            const failed = Array.isArray(payload?.failedIds) ? payload.failedIds : [];
+            if (failed.length > 0) {
+              console.error(`[AcceptAll] transition rejected for ${failed.length}/${ids.length} stop(s): ${failed.join(', ')}`);
+            }
+            return failed;
+          } catch (err) {
+            console.error('[AcceptAll] transition commit failed:', err?.message || err);
+            return ids;
           }
-        } catch (err) {
-          console.warn('[AcceptAll] transition verification read failed:', err?.message || err);
+        };
+
+        // One batch read, then an individual re-read for anything the batch did not
+        // return, so a partial read can never masquerade as a failed transition.
+        const readTransitionStates = async (ids) => {
+          const byId = new Map();
+          try {
+            const rows = await base44.entities.Delivery.filter({ id: { $in: ids } });
+            for (const row of (Array.isArray(rows) ? rows : [])) {
+              if (row?.id) byId.set(row.id, row);
+            }
+          } catch (err) {
+            console.warn('[AcceptAll] transition verification read failed:', err?.message || err);
+          }
+          for (const id of ids) {
+            if (byId.has(id)) continue;
+            try {
+              const one = await base44.entities.Delivery.filter({ id });
+              const row = Array.isArray(one) ? one[0] : one;
+              if (row?.id) byId.set(row.id, row);
+            } catch (_) { /* stays unreadable for this attempt */ }
+          }
+          return byId;
+        };
+
+        let stillPending = [];
+        let unreadable = [];
+        for (let attempt = 1; attempt <= TRANSITION_ATTEMPTS; attempt++) {
+          const retryIds = [...stillPending, ...unreadable];
+          if (attempt > 1 && retryIds.length > 0) {
+            console.warn(`[AcceptAll] retrying ${retryIds.length} stop(s) that did not confirm: ${retryIds.join(', ')}`);
+            await writeTransitions(retryIds);
+          }
+          const byId = await readTransitionStates(transitionIds);
+          stillPending = [];
+          unreadable = [];
+          for (const id of transitionIds) {
+            const row = byId.get(id);
+            if (!row) { unreadable.push(id); continue; }
+            if (statusOf(row) === 'pending') stillPending.push(id);
+          }
+          console.log(`[AcceptAll] transition attempt ${attempt}/${TRANSITION_ATTEMPTS} — ${expectedCount} to move, ${stillPending.length} still pending, ${unreadable.length} unreadable`);
+          if (stillPending.length === 0 && unreadable.length === 0) break;
+          if (attempt < TRANSITION_ATTEMPTS) {
+            await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 700 : 1500));
+          }
         }
 
-        if (!transitionOk) {
-          toast.error('Stops did not all transition to Accepted. Nothing was optimized — try Accept All again.');
+        if (stillPending.length > 0) {
+          console.error(`[AcceptAll] ${stillPending.length}/${expectedCount} stop(s) still pending after ${TRANSITION_ATTEMPTS} attempts — aborting before optimization: ${stillPending.join(', ')}`);
+          toast.error(`Stops did not all transition to Accepted (${stillPending.length} of ${expectedCount}). Nothing was optimized — try Accept All again.`);
           return;
         }
+        if (unreadable.length > 0) {
+          // Every readable stop is in_transit and the writes were retried; an
+          // unreadable record must not cost the driver his route the way the old
+          // single read did, so optimization proceeds and the read is logged.
+          console.warn(`[AcceptAll] ${unreadable.length} stop(s) could not be re-read after ${TRANSITION_ATTEMPTS} attempts — optimizing because every readable stop is in_transit: ${unreadable.join(', ')}`);
+        } else {
+          console.log(`[AcceptAll] all ${expectedCount} stop(s) confirmed in_transit — optimizing next`);
+        }
+      }
+
+      // ── STEP 3d: THE PICKUP IS NEXT WHEN THE FLAG GOT CLEARED (owner Dec 14 2026) ──
+      // "if the next delivery flag somehow got cleared the rule should be that
+      // through the accept all path it's the pickup that's getting its deliveries
+      // accepted that needs to be the next delivery." An accept that used to abort
+      // left the route with no next stop at all, so the current leg had no target
+      // and the polyline had nothing to draw to (Sharuk's Kingsway route, Dec 14).
+      // Before optimizing, if nothing incomplete carries the flag, the trigger
+      // pickup takes it; if the pickup itself is already finished, the first
+      // incomplete stop does, so a route is never left without a next stop.
+      try {
+        const TERMINAL_SET = new Set(['completed', 'failed', 'cancelled']);
+        const isTerminalRow = (d) => TERMINAL_SET.has(String(d?.status || '').toLowerCase());
+        const routeRows = (fullDeliveriesForOptimizer || []).filter((d) => d && d.id);
+        const flaggedLive = routeRows.filter((d) => d.isNextDelivery === true && !isTerminalRow(d));
+        if (flaggedLive.length === 0) {
+          const orderOf = (d) => (Number.isFinite(Number(d?.stop_order)) ? Number(d.stop_order) : Infinity);
+          const pickupRow = routeRows.find((d) => String(d.id) === String(delivery?.id)) || null;
+          const firstIncomplete = routeRows
+            .filter((d) => !isTerminalRow(d))
+            .sort((a, b) => orderOf(a) - orderOf(b))[0] || null;
+          const elected = (pickupRow && !isTerminalRow(pickupRow)) ? pickupRow : firstIncomplete;
+          if (elected) {
+            const losers = routeRows.filter((d) => d.isNextDelivery === true && d.id !== elected.id);
+            for (const d of routeRows) d.isNextDelivery = d.id === elected.id;
+            console.log(`[AcceptAll] route had no next stop — elected ${elected.id === pickupRow?.id ? 'the pickup' : 'the first incomplete stop'} ${elected.id} (order ${elected.stop_order ?? '?'})`);
+            try {
+              const { offlineDB } = await import('../utils/offlineDatabase');
+              await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, [
+                { ...elected, isNextDelivery: true },
+                ...losers.map((d) => ({ ...d, isNextDelivery: false, next_flag_owner: null })),
+              ]).catch(() => {});
+            } catch (_) { /* best-effort local write */ }
+            try {
+              // Written straight through bulkUpdateDeliveries: the transition locks
+              // pin isNextDelivery=false for 90s, so the silent-commit helper would
+              // drop this claim as a "stale stomp".
+              const { buildFlagOwnerStamp } = await import('../utils/nextFlagOwnership');
+              const stamp = buildFlagOwnerStamp();
+              await base44.functions.invoke('bulkUpdateDeliveries', {
+                updates: [
+                  { id: elected.id, data: { isNextDelivery: true, next_flag_owner: stamp } },
+                  ...losers.map((d) => ({ id: d.id, data: { isNextDelivery: false, next_flag_owner: null } })),
+                ],
+                silent: true,
+              });
+            } catch (err) {
+              console.warn('[AcceptAll] next-stop claim write failed (optimizer commit will still order the route):', err?.message || err);
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('[AcceptAll] next-stop election skipped:', err?.message || err);
       }
 
       // ── STEP 4: Route optimization + polyline generation ─────────────────────
