@@ -269,11 +269,20 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
     ? sortedDrivers.filter((d) => driverBelongsToCompany(d, storeCompanyId))
     : sortedDrivers;
   const sortedUsers = sortUsers(allUsers);
-  // OWNER REQUEST (Dec 14 2026): the Assigned Dispatcher list only offers dispatchers who belong
-  // to the store's company, the same membership rule the shift driver pickers already use. A store
-  // with no company has nothing to filter by, so it keeps the full list.
+  // OWNER REQUEST (Dec 14 2026): the Assigned Dispatcher list only offers dispatchers who belong to
+  // this store. A dispatcher with a store list belongs to exactly those stores; one with no store
+  // list belongs to every store in their company. Company alone was not enough: most dispatcher
+  // accounts are scoped to one store, and The Wizard sat in RGistics while being assigned to My
+  // Store, so Hamptons kept offering him and My Store offered nobody.
+  const storeIdForScope = String(formData.id || '').trim();
+  const dispatcherBelongsToStore = (u, companyId, storeId) => {
+    const storeIds = (Array.isArray(u?.store_ids) ? u.store_ids : []).map((id) => String(id).trim()).filter(Boolean);
+    if (storeIds.length) return !!storeId && storeIds.includes(storeId);
+    return driverBelongsToCompany(u, companyId);
+  };
   const companyDispatchers = sortedUsers.filter((u) => u && u.app_roles && u.app_roles.includes('dispatcher')
-    && driverBelongsToCompany(u, storeCompanyId));
+    && (dispatcherBelongsToStore(u, storeCompanyId, storeIdForScope)
+      || String(u.id) === String(formData.dispatcher_id || '')));
   const sortedCities = [...cities].sort((a, b) => a.name.localeCompare(b.name));
 
   useEffect(() => {
@@ -353,11 +362,11 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
           }
         });
       });
-      // the same rule for the assigned dispatcher: a store cannot keep a dispatcher from the
-      // company it was just moved away from.
+      // the same rule for the assigned dispatcher: a store cannot keep a dispatcher who no longer
+      // belongs to it once the company changes.
       if (prev.dispatcher_id) {
         const dispatcher = sortedUsers.find((u) => u && u.id === prev.dispatcher_id);
-        if (nextCompanyId && !(dispatcher && driverBelongsToCompany(dispatcher, nextCompanyId))) {
+        if (!(dispatcher && dispatcherBelongsToStore(dispatcher, nextCompanyId, String(prev.id || '').trim()))) {
           next.dispatcher_id = null;
           next.dispatcher_name = '';
         }
@@ -658,11 +667,10 @@ export default function StoreForm({ store, cities = [], drivers = [], allUsers =
                   )}
                                 </SelectContent>
                             </Select>
-                            {/* same courtesy as the shift pickers: say why the list is empty
-                                instead of leaving a bare dropdown */}
-                            {storeCompanyId && companyDispatchers.length === 0 &&
+                            {/* say why the list is empty instead of leaving a bare dropdown */}
+                            {companyDispatchers.length === 0 &&
                             <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
-                                No dispatchers are assigned to this store's company yet. Assign a dispatcher to that company first.
+                                No dispatcher is available for this store yet. Give a dispatcher this store in their store list, or leave their store list empty to cover the whole company.
                             </p>
                             }
                         </div>
