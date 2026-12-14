@@ -6,6 +6,8 @@
  */
 import { offlineDB } from './offlineDatabase';
 import { base44 } from '@/api/base44Client';
+import { getCyclingMarkerDisplayInfo } from './deliveryTypeUtils';
+import { resolveCyclingLoopAnchor, resolveAcceptedStopStart } from './cyclingAcceptAnchor';
 
 const _parseTimeToMinutes = (timeStr) => {
   if (!timeStr || typeof timeStr !== 'string') return null;
@@ -46,17 +48,30 @@ export async function runAcceptAllBatchPipeline({
   // Pre-compute now and now+5 in minutes for time comparisons
   const nowMinutes = _parseTimeToMinutes(currentLocalTime);
 
+  // ── CYCLING LOOP ANCHOR (owner directive Dec 14 2026) ──────────────────
+  // "make sure that any non-cycling stops that have been accepted get the
+  // delivery start time for the cycling route and marker plus 5 minutes and it's
+  // the actual cycling markers when accepted that get the current time plus 5
+  // minutes or at the time of acceptance."
+  // Inside an active cycling loop the loop's START marker owns the clock: the
+  // marker itself is stamped accept + 5, and every non-cycling stop accepted in
+  // that loop is stamped marker start + 5, so the loop's stops always queue
+  // behind their marker. Before this the whole batch shared ONE stamp, so nothing
+  // told the sequencer the loop stops come after the marker.
+  const acceptAnchor = deliveryTimeStart || '09:00';
+  const markerAcceptedInThisBatch = scopedPendingDeliveries.some(
+    (d) => getCyclingMarkerDisplayInfo(d).isCyclingStart
+  );
+  const loopAnchor = resolveCyclingLoopAnchor({
+    deliveries: allDeliveries,
+    driverId,
+    deliveryDate,
+    acceptAnchor,
+    markerAcceptedInThisBatch,
+  });
+
   // Build updated delivery objects
   const updatedDeliveries = scopedPendingDeliveries.map((delivery, idx) => {
-    // ETA: staggered 5 min apart starting from now+5
-    const baseMinutes = (() => {
-      const [h, m] = (deliveryTimeStart || '09:00').split(':').map(Number);
-      return h * 60 + m + (idx * 5);
-    })();
-    const etaHours = Math.floor((baseMinutes % 1440) / 60);
-    const etaMins = baseMinutes % 60;
-    const eta = `${String(etaHours).padStart(2, '0')}:${String(etaMins).padStart(2, '0')}`;
-
     const patient = delivery.patient_id ? patientMap.get(delivery.patient_id) : null;
 
     // ── delivery_time_start resolution (owner rule, restated 6th time Sep 30 2026) ──
@@ -69,16 +84,11 @@ export async function runAcceptAllBatchPipeline({
     //      18:00 delivery to its patient's stale 15:00 default).
     //   2) Blank delivery start + valid (not passed) patient window — use it.
     //   3) Otherwise — now+5 stamp (existing behavior).
-    const ownStartMin = delivery.delivery_time_start ? _parseTimeToMinutes(delivery.delivery_time_start) : null;
-    const patientWindowStartMin = patient?.time_window_start ? _parseTimeToMinutes(patient.time_window_start) : null;
-
-    let resolvedStart;
-
-    // ── BATCH ANCHOR (owner directive Nov 9 2026) ─────────────────────────
+    // ── BATCH ANCHOR (owner directive Nov 9 2026, cycling loop rule Dec 14 2026) ──
     // "At the moment Assign All is clicked and it is cycling through every
     // pending stop for that pickup, it should stamp them with the current time
-    // plus 5 minutes." That is the rule: the whole accepted batch shares ONE
-    // start anchored to the accept moment, so the engine orders them by road
+    // plus 5 minutes." That is still the base rule: the accepted batch shares ONE
+    // start anchored to the accept moment, so the engine orders the stops by road
     // geometry instead of by a ladder of minutes nobody asked for.
     //
     // The four Londonderry stops proved it: created one by one in the morning
@@ -86,28 +96,35 @@ export async function runAcceptAllBatchPipeline({
     // accept as 16:48 / 17:02 / 17:02 / 17:02 and the far stop jumped the
     // queue. An arrival default is NOT a customer promise.
     //
+    // Inside a cycling loop the anchor is the loop's START marker + 5 instead of
+    // the accept moment (owner directive Dec 14 2026), and a cycling marker being
+    // accepted keeps the accept moment + 5. Both live in cyclingAcceptAnchor.js so
+    // Accept Single follows the same rule.
+    //
     // Two things still win over the anchor, because they are real constraints:
     //   - a patient window that is genuinely ahead (fridge / appointment), and
     //   - a start the dispatcher pushed well into the future (>= 20 min ahead),
     //     which cannot be an inherited arrival time.
-    const ACCEPT_REANCHOR_GAP_MIN = 20;
-    const anchor = deliveryTimeStart || '09:00';
-    const anchorMin = _parseTimeToMinutes(anchor);
-    const ownIsRealPromise = ownStartMin != null && anchorMin != null && ownStartMin >= anchorMin + ACCEPT_REANCHOR_GAP_MIN;
-    const patientIsRealPromise = patientWindowStartMin != null && anchorMin != null && patientWindowStartMin >= anchorMin + ACCEPT_REANCHOR_GAP_MIN;
+    const markerInfo = getCyclingMarkerDisplayInfo(delivery);
+    const startResolution = resolveAcceptedStopStart({
+      delivery,
+      patientWindowStart: patient?.time_window_start || null,
+      isCyclingMarker: markerInfo.isCyclingMarker,
+      loopAnchor,
+      acceptAnchor,
+    });
+    const resolvedStart = startResolution.start;
 
-    if (ownIsRealPromise) {
-      // A dispatcher-set / promised start well ahead of the accept time is kept.
-      resolvedStart = (patientIsRealPromise && ownStartMin < patientWindowStartMin)
-        ? patient.time_window_start
-        : delivery.delivery_time_start;
-    } else if (patientIsRealPromise) {
-      resolvedStart = patient.time_window_start;
-    } else {
-      // Arrival default (inherited from the pickup slot, or already passed) —
-      // the whole batch stamps now + 5.
-      resolvedStart = anchor;
-    }
+    // ETA: staggered 5 min apart from this stop's own anchor, so a loop's ETAs
+    // stay behind its marker instead of jumping ahead of the marker's start.
+    const eta = (() => {
+      const anchorMin = _parseTimeToMinutes(startResolution.anchor);
+      if (anchorMin == null) return delivery.delivery_time_eta || '';
+      const baseMinutes = anchorMin + (idx * 5);
+      const etaHours = Math.floor((baseMinutes % 1440) / 60);
+      const etaMins = baseMinutes % 60;
+      return `${String(etaHours).padStart(2, '0')}:${String(etaMins).padStart(2, '0')}`;
+    })();
 
     // delivery_time_end: same precedence — delivery's own end first, patient
     // default only as fallback when the delivery's end is blank

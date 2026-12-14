@@ -893,6 +893,36 @@ export function useStopCardStartActions({
               });
             }
             _cyclingSilentUpdates.push(...changed.map((item) => ({ id: item.id, data: { isNextDelivery: item.isNextDelivery } })));
+
+          // ── OWNER DIRECTIVE (Dec 14 2026): "it's the actual cycling markers
+          // when accepted that get the current time plus 5 minutes or at the time
+          // of acceptance." The loop's non-cycling stops are anchored to this
+          // marker's start + 5 (utils/cyclingAcceptAnchor.js), so the marker MUST
+          // carry a fresh stamp at acceptance — a stale plan time left the whole
+          // loop queued behind a start from hours ago. This replaces the old
+          // fast-path rule of never writing delivery_time_start on a marker.
+          try {
+            const _mkNowPlus5 = new Date(Date.now() + 5 * 60000);
+            const _pad2 = (n) => String(n).padStart(2, '0');
+            const _markerStartStr = `${_pad2(_mkNowPlus5.getHours())}:${_pad2(_mkNowPlus5.getMinutes())}`;
+            if (delivery.delivery_time_start !== _markerStartStr) {
+              const _markerRow = {
+                ...delivery,
+                delivery_time_start: _markerStartStr,
+                delivery_time_eta: _markerStartStr,
+                updated_date: new Date().toISOString(),
+              };
+              await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, [_markerRow]);
+              updateDeliveriesLocally?.([_markerRow], false);
+              _cyclingSilentUpdates.push({
+                id: delivery.id,
+                data: { delivery_time_start: _markerStartStr, delivery_time_eta: _markerStartStr },
+              });
+              console.log(`[CyclingMarker] start stamped at accept + 5: ${_markerStartStr} (${delivery.delivery_notes || 'marker'})`);
+            }
+          } catch (_mkErr) {
+            console.warn('[CyclingMarker] failed to stamp marker start:', _mkErr?.message || _mkErr);
+          }
           }
 
           // persistToBackend:false — its per-stop user-scoped writes would

@@ -27,6 +27,8 @@ import { generateCompletionTimestamp, calculateRetroactiveStopTiming, computeRet
 import { waitForRouteTransitionSettle, getCurrentLocalTimeString } from "./stopCardActionHelpers";
 import { appendBoundaryBreadcrumbPoints } from '../utils/breadcrumbBoundaryPoints';
 import { runAcceptAllBatchPipeline } from '../utils/acceptAllBatchPipeline';
+import { getCyclingMarkerDisplayInfo } from '../utils/deliveryTypeUtils';
+import { resolveCyclingLoopAnchor, resolveAcceptedStopStart } from '../utils/cyclingAcceptAnchor';
 import { runWithDeliveryActionLock } from '../utils/deliveryActionLock';
 import { pauseOfflineSync, resumeOfflineSync } from '../utils/offlineSync';
 import { pauseRealtimeSync, resumeRealtimeSync } from '../utils/realtimeSync';
@@ -1785,19 +1787,41 @@ export function useStopCardCompletionActions({
         const pickupBaseTR = parseInt(newPickupTR, 10);
         const newDeliveryTR = String(pickupBaseTR + 1).padStart(2, '0');
 
+        // CYCLING LOOP (owner directive Dec 14 2026): a stop accepted inside an
+        // active cycling loop is stamped from the loop's START marker + 5, and a
+        // cycling marker itself from the accept moment + 5, so the loop's stops
+        // queue behind their marker. Outside a loop the existing rule stands:
+        // keep a projected start, else now + 5.
+        const _markerInfoSingle = getCyclingMarkerDisplayInfo(projectedDelivery);
+        const _loopAnchorSingle = resolveCyclingLoopAnchor({
+          deliveries: driverDeliveries,
+          driverId: projectedDelivery?.driver_id,
+          deliveryDate: projectedDelivery?.delivery_date,
+          acceptAnchor: nowPlus5Str,
+        });
+        const singleAcceptStart = (_markerInfoSingle.isCyclingMarker || _loopAnchorSingle)
+          ? resolveAcceptedStopStart({
+              delivery: projectedDelivery,
+              patientWindowStart: null,
+              isCyclingMarker: _markerInfoSingle.isCyclingMarker,
+              loopAnchor: _loopAnchorSingle,
+              acceptAnchor: nowPlus5Str,
+            }).start
+          : (projectedDelivery.delivery_time_start || nowPlus5Str);
+
         const updatedDelivery = {
           ...projectedDelivery,
           puid: newPuid,
           tracking_number: newDeliveryTR,
-          // STEP 3b: Delivery gets Now+5min as its time window start
-          delivery_time_start: projectedDelivery.delivery_time_start || nowPlus5Str,
-          delivery_time_eta: nowPlus5Str,
+          // STEP 3b: accept-time start (now + 5), or the cycling loop anchor
+          delivery_time_start: singleAcceptStart,
+          delivery_time_eta: singleAcceptStart,
           // STEP 4: Status → in_transit
           status: 'in_transit',
           isNextDelivery: false,
         };
 
-        console.log(`[AcceptSingle] STEP 3-4 — Delivery reassigned: puid=${newPuid}, TR=${newDeliveryTR}, status=in_transit, time_start=${nowPlus5Str}`);
+        console.log(`[AcceptSingle] STEP 3-4 — Delivery reassigned: puid=${newPuid}, TR=${newDeliveryTR}, status=in_transit, time_start=${singleAcceptStart}${_loopAnchorSingle ? ` (cycling loop anchor from marker ${_loopAnchorSingle.startStr})` : ''}`);
 
         // Write to offline DB
         try {
