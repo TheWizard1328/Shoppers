@@ -503,20 +503,23 @@ export default function DriverSettings() {
                             and the Edit button now sit on this same row, with the button the
                             same height as the distance badge. */}
                         <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                          <Badge className={`text-xs ${(latestAppUser?.status ?? driver.status) === 'active' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'}`}>
+                          {/* OWNER REQUEST (Dec 13 2026): every badge on this row is pinned to
+                              the same h-5 box, and the Edit control is an icon-only pencil
+                              button of that exact height, right justified with ml-auto. */}
+                          <Badge className={`text-xs h-5 px-2 py-0 inline-flex items-center ${(latestAppUser?.status ?? driver.status) === 'active' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'}`}>
                             {(latestAppUser?.status ?? driver.status) === 'active' ? 'Active' : 'Inactive'}
                           </Badge>
-                          <Badge className={`text-xs ${dutyStatus.color}`}>
+                          <Badge className={`text-xs h-5 px-2 py-0 inline-flex items-center ${dutyStatus.color}`}>
                             {dutyStatus.label}
                           </Badge>
                           {gpsLabel &&
-                          <Badge className={`text-xs gap-1 ${gpsLabel.isRecent ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'}`}>
+                          <Badge className={`text-xs gap-1 h-5 px-2 py-0 inline-flex items-center ${gpsLabel.isRecent ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'}`}>
                               <Navigation className="w-3 h-3" />
                               GPS: {gpsLabel.label}
                             </Badge>
                           }
                           {distToStore &&
-                          <Badge className={`text-xs gap-1 flex-shrink-0 h-6 px-2 ${distBadgeClass}`}>
+                          <Badge className={`text-xs gap-1 flex-shrink-0 h-5 px-2 py-0 inline-flex items-center ${distBadgeClass}`}>
                               <MapPin className="w-3 h-3" />
                               {distToStore}
                             </Badge>
@@ -525,10 +528,11 @@ export default function DriverSettings() {
                             variant="outline"
                             size="sm"
                             onClick={() => setEditingDriver(driver)}
-                            className="h-6 px-2 gap-1 flex-shrink-0"
+                            aria-label="Edit driver"
+                            title="Edit driver"
+                            className="ml-auto h-5 w-5 p-0 flex-shrink-0 inline-flex items-center justify-center"
                             style={{ borderColor: 'var(--border-slate-300)' }}>
                             <Edit className="w-3 h-3" />
-                            <span className="text-[11px] leading-none">Edit</span>
                           </Button>
                         </div>
 
