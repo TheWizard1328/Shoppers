@@ -43,12 +43,31 @@ const SOURCES = {
 // Patient has no company_id field at all (verified Nov 8 2026), so those records
 // were all landing in the "(default)" bucket and inflating it by the entire
 // patient table. Patients inherit their store's company instead.
+// A record can belong to MORE THAN ONE company: AppUser carries company_ids
+// (every company it belongs to) alongside the primary company_id. Counting only
+// the primary id hid shared records entirely from the other company — 28 app
+// users with one of them on both companies read as 28 / 0 instead of 28 / 1
+// (owner report Dec 14 2026). Every company a record belongs to gets a count.
+const companyKeysFor = (r) => {
+  const keys = [];
+  const add = (value) => {
+    const id = value ? String(value).trim() : '';
+    if (id && !keys.includes(id)) keys.push(id);
+  };
+  add(r?.company_id);
+  if (Array.isArray(r?.company_ids)) r.company_ids.forEach(add);
+  return keys;
+};
+
 const buildCounts = (records, resolveFallback) => {
   const map = {};
   (records || []).forEach((r) => {
-    const raw = r?.company_id ? String(r.company_id).trim() : '';
-    const key = raw || (resolveFallback ? resolveFallback(r) : '') || 'default';
-    map[key] = (map[key] || 0) + 1;
+    const keys = companyKeysFor(r);
+    if (!keys.length) {
+      const fallback = resolveFallback ? String(resolveFallback(r) || '').trim() : '';
+      keys.push(fallback || 'default');
+    }
+    keys.forEach((key) => { map[key] = (map[key] || 0) + 1; });
   });
   return map;
 };
@@ -114,7 +133,10 @@ export default function CompanyDataTab() {
       // Payroll is a small table (one page) and is the one entity whose blanks
       // were reported as a phantom company, so it is always counted from the
       // server — a stale cached copy can no longer split or inflate the total.
-      ...keys.map((k) => readEntity(k, k === 'payrolls' ? false : preferIdb)),
+      // AppUser is read live for the same reason: its company_ids (the shared
+      // companies) change after the cached copy was written, and a stale copy
+      // hides a shared user from the second company.
+      ...keys.map((k) => readEntity(k, k === 'payrolls' || k === 'appUsers' ? false : preferIdb)),
     ]);
 
     // store_id → company_id, used to attribute records that cannot hold the field.
@@ -285,7 +307,7 @@ export default function CompanyDataTab() {
       )}
 
       <div className="text-sm text-slate-500 dark:text-slate-400 bg-blue-50 dark:bg-blue-950 border border-blue-200 rounded-lg px-3 py-2 dark:border-blue-800">
-        Records with a blank <code className="font-mono text-xs bg-blue-100 px-1 rounded dark:bg-blue-900">company_id</code> are counted under <strong>RGistics (default)</strong>. Payrolls are the exception: every payroll belongs to the logistics company, so blank payroll company IDs count under <strong>RGistics</strong> and are always read live from the server. Patients have no company_id field, so they are counted under the company of their store. Backfill Companies stamps blanks on Store, Delivery, Payroll and AppUser with the single company's real record id.
+        Records with a blank <code className="font-mono text-xs bg-blue-100 px-1 rounded dark:bg-blue-900">company_id</code> are counted under <strong>RGistics (default)</strong>. Payrolls are the exception: every payroll belongs to the logistics company, so blank payroll company IDs count under <strong>RGistics</strong> and are always read live from the server. Patients have no company_id field, so they are counted under the company of their store. A record attached to more than one company (App Users can be) is counted under each of them, so per-company counts can add up to more than the number of records. Backfill Companies stamps blanks on Store, Delivery, Payroll and AppUser with the single company's real record id.
       </div>
 
       {rows.map((row) => {
