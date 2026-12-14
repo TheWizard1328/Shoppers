@@ -591,43 +591,6 @@ async function _performRouteOptimizationInner({
 
       optimizeData = engineResult;
 
-      // ── Step 1a2: FULL ACTIVE-SET REPOLYLINE (owner rule Nov 27 2026) ──────
-      // No staleness guessing. After every successful optimization the WHOLE
-      // active set is re-drawn in one chain: most recent finished stop -> every
-      // sequenced active stop in stop_order, with the current stop's deviation
-      // points and the driver's live position (when he is not at a stop) folded
-      // in by the generator. The fresh legs replace the engine's output so the
-      // map always shows the route that was just sequenced.
-      try {
-        const { repolylineActiveRoute } = await import('./repolylineActiveRoute');
-        const _reline = await repolylineActiveRoute({
-          deliveries: resolvedDeliveries || [],
-          writeBatch: optimizeData?.writeBatch || [],
-          patients: resolvedPatients || [],
-          stores: resolvedStores || [],
-          appUsers: resolvedAppUsers || [],
-          hereApiKey,
-          polylineProvider,
-          polylineApiKey,
-          driverId,
-          currentLocation,
-          source,
-        });
-        _relinePatches = _reline.patches;
-        if (_reline.patches.size > 0) {
-          for (const [id, patch] of _reline.patches) {
-            const entry = (optimizeData.writeBatch || []).find((w) => w?.id === id);
-            if (entry) entry.data = { ...(entry.data || {}), ...patch };
-            else (optimizeData.writeBatch = optimizeData.writeBatch || []).push({ id, data: { ...patch } });
-            const rec = (resolvedDeliveries || []).find((d) => d?.id === id);
-            if (rec) Object.assign(rec, patch);
-          }
-          console.log(`[RouteOptimization] ${source} — full repolyline: ${_reline.patches.size} of ${_reline.stops} active stop(s) redrawn`);
-        }
-      } catch (_relineErr) {
-        console.warn(`[RouteOptimization] ${source} — full repolyline skipped:`, _relineErr?.message || _relineErr);
-      }
-
       // ── Step 1a: Anchor the generated sequence to the last finished stop ────
       // OWNER DIRECTION (Dec 9 2026): "the route optimizer confirms the stop order
       // matches the order it generated — if the last finished stop was 17, every
@@ -694,6 +657,59 @@ async function _performRouteOptimizationInner({
         } catch (_anchorErr) {
           console.warn(`[RouteOptimization] ${source} — stop-order anchor skipped:`, _anchorErr?.message || _anchorErr);
         }
+      }
+
+      // ── Step 1a2: FULL ACTIVE-SET REPOLYLINE (owner rule Nov 27 2026) ──────
+      // No staleness guessing. After every successful optimization the WHOLE
+      // active set is re-drawn in one chain: most recent finished stop -> every
+      // sequenced active stop in stop_order, with the current stop's deviation
+      // points and the driver's live position (when he is not at a stop) folded
+      // in by the generator. The fresh legs replace the engine's output so the
+      // map always shows the route that was just sequenced.
+      //
+      // ORDER MATTERS: this runs AFTER Step 1a's anchor renumber, never before
+      // (owner report Dec 14 2026). "When creating cycling route markers it
+      // generated the polyline from my last finished stop to the cycling road but
+      // did not update the polyline that was originally from that last finished
+      // stop to the Callingwood pickup... it looks as though it is skipping the
+      // full polyline regeneration for all active stops and only polylining the
+      // newly added cycling route markers." The chain is built by sorting the
+      // records by stop_order, and the engine's own numbers (what the records
+      // still carried before the anchor) put the pickup BEFORE the markers that
+      // the server had just sequenced ahead of it. So the pickup's leg was drawn
+      // from the last finished stop, the start marker's leg from the pickup, and
+      // the anchor then renumbered the batch to the server's order (marker 12,
+      // pickup 13) with nobody re-drawing the legs: every leg ended up anchored
+      // to the previous adjacency. Renumbering first makes the chain the exact
+      // order that is about to be committed.
+      try {
+        const { repolylineActiveRoute } = await import('./repolylineActiveRoute');
+        const _reline = await repolylineActiveRoute({
+          deliveries: resolvedDeliveries || [],
+          writeBatch: optimizeData?.writeBatch || [],
+          patients: resolvedPatients || [],
+          stores: resolvedStores || [],
+          appUsers: resolvedAppUsers || [],
+          hereApiKey,
+          polylineProvider,
+          polylineApiKey,
+          driverId,
+          currentLocation,
+          source,
+        });
+        _relinePatches = _reline.patches;
+        if (_reline.patches.size > 0) {
+          for (const [id, patch] of _reline.patches) {
+            const entry = (optimizeData.writeBatch || []).find((w) => w?.id === id);
+            if (entry) entry.data = { ...(entry.data || {}), ...patch };
+            else (optimizeData.writeBatch = optimizeData.writeBatch || []).push({ id, data: { ...patch } });
+            const rec = (resolvedDeliveries || []).find((d) => d?.id === id);
+            if (rec) Object.assign(rec, patch);
+          }
+          console.log(`[RouteOptimization] ${source} — full repolyline: ${_reline.patches.size} of ${_reline.stops} active stop(s) redrawn`);
+        }
+      } catch (_relineErr) {
+        console.warn(`[RouteOptimization] ${source} — full repolyline skipped:`, _relineErr?.message || _relineErr);
       }
 
       // ── Step 1b: Recalculate tracking numbers into writeBatch (Accept All only) ─
