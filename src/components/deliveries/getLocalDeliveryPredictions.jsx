@@ -1,4 +1,5 @@
 import { getLastDeliveryDate } from '@/components/utils/patientHistoryUtils';
+import { readAppUserFix, haversineKm } from '@/components/utils/defaultStoreResolver';
 import {
   projectionVisibleInCycle,
   missedRotations,
@@ -30,7 +31,7 @@ const diffDays = (leftDate, rightDate) => {
   return Math.floor((leftDate - rightDate) / (1000 * 60 * 60 * 24));
 };
 
-export function getLocalDeliveryPredictions({ currentUser, stores, patients, allDeliveries, selectedDate, scheduledDriverMap, excludeDeliveryIds = null }) {
+export function getLocalDeliveryPredictions({ currentUser, stores, patients, allDeliveries, selectedDate, scheduledDriverMap, excludeDeliveryIds = null, nearestStoreId = null }) {
   if (!currentUser || !selectedDate) return [];
 
   const dateObj = new Date(`${selectedDate}T00:00:00`);
@@ -120,7 +121,32 @@ export function getLocalDeliveryPredictions({ currentUser, stores, patients, all
       }
     });
 
-  return (patients || []).filter((patient) => {
+  // OWNER REQUEST (Dec 14 2026): the projections list is ordered by how close the
+  // active user is to each patient's store, nearest store first, so a driver or an
+  // administrator working one store sees that store's projections at the top instead
+  // of an arbitrary patient order. Distance comes from the AppUser's last uploaded
+  // GPS fix (readAppUserFix applies the 30 minute window and the bare-UTC timestamp
+  // parse). With no usable fix the form's resolved nearest store still leads and the
+  // rest keep their existing order, so nothing reorders on a cold or offline boot.
+  const _storeDistance = (() => {
+    // A parked phone stops getting fresh watchPosition fixes, so a stale-but-real
+    // fix up to six hours old still ranks the stores sensibly for this list.
+    const fix = readAppUserFix(currentUser) || readAppUserFix(currentUser, 6 * 60 * 60 * 1000);
+    const map = new Map();
+    (stores || []).forEach((store) => {
+      if (!store || !store.id) return;
+      const km = fix ? haversineKm(fix.lat, fix.lng, store.latitude, store.longitude) : null;
+      map.set(store.id, Number.isFinite(km) ? km : Infinity);
+    });
+    return map;
+  })();
+  const _storeRank = (storeId) => {
+    if (nearestStoreId && String(storeId) === String(nearestStoreId)) return -1;
+    const km = _storeDistance.get(storeId);
+    return Number.isFinite(km) ? km : Infinity;
+  };
+
+  const _rows = (patients || []).filter((patient) => {
     if (!patient || patient.status !== 'active') return false;
     if (!storeIdsToPredict.includes(patient.store_id)) return false;
     if (existingPatientIds.has(patient.id)) return false;
@@ -250,4 +276,9 @@ export function getLocalDeliveryPredictions({ currentUser, stores, patients, all
       days_since_last: daysSinceLast
     };
   }).filter(Boolean);
+
+  return _rows
+    .map((row, index) => ({ row, index, rank: _storeRank(row?.store_id) }))
+    .sort((a, b) => (a.rank === b.rank ? a.index - b.index : a.rank - b.rank))
+    .map((entry) => entry.row);
 }

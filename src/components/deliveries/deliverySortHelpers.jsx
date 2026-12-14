@@ -1,3 +1,5 @@
+import { readAppUserFix, haversineKm } from '@/components/utils/defaultStoreResolver';
+
 export function sortStagedDeliveries({ stagedDeliveries, stores, selectedDriverId }) {
   let filtered = [...stagedDeliveries];
 
@@ -66,7 +68,7 @@ export function sortDeliveriesByTime(deliveries) {
   return [...incomplete, ...completed];
 }
 
-export function sortProjectedDeliveries({ projectedDeliveries, allDeliveries, stores, patients, selectedDriverId, deliveryDate, isDispatcher = false, scheduledDriverMap = {}, calculateDistance }) {
+export function sortProjectedDeliveries({ projectedDeliveries, allDeliveries, stores, patients, selectedDriverId, deliveryDate, isDispatcher = false, scheduledDriverMap = {}, calculateDistance, currentUser = null }) {
   const scheduledPatientIds = new Set(
     (allDeliveries || [])
       .filter((delivery) => delivery && delivery.delivery_date === deliveryDate && delivery.patient_id)
@@ -110,6 +112,30 @@ export function sortProjectedDeliveries({ projectedDeliveries, allDeliveries, st
   const patientMap = new Map((patients || []).filter(Boolean).map((p) => [p.id, p]));
   const storeMap = new Map((stores || []).filter(Boolean).map((s) => [s.id, s]));
 
+  // OWNER REQUEST (Dec 14 2026): the store the ACTIVE USER is closest to is listed
+  // first, so a driver or an administrator working one store sees that store's
+  // projections at the top instead of store sort_order deciding the order. Distance
+  // is measured from the AppUser's last uploaded fix (the usual 30 minute window,
+  // then a six hour fallback because a parked phone stops producing fixes). With no
+  // usable fix every store ranks 0 and the previous store sort_order order is kept
+  // exactly as before, so nothing reorders on a cold or offline boot.
+  const _userFix = readAppUserFix(currentUser) || readAppUserFix(currentUser, 6 * 60 * 60 * 1000);
+  const _storeUserDistance = (() => {
+    if (!_userFix) return null;
+    const map = new Map();
+    (stores || []).forEach((store) => {
+      if (!store || !store.id) return;
+      const km = haversineKm(_userFix.lat, _userFix.lng, store.latitude, store.longitude);
+      map.set(store.id, Number.isFinite(km) ? km : Infinity);
+    });
+    return map;
+  })();
+  const _userRank = (storeId) => {
+    if (!_storeUserDistance) return 0;
+    const km = _storeUserDistance.get(storeId);
+    return Number.isFinite(km) ? km : Infinity;
+  };
+
   const enriched = filtered.map((p) => {
     const patient = patientMap.get(p.patient_id);
     const store = storeMap.get(p.store_id);
@@ -123,12 +149,14 @@ export function sortProjectedDeliveries({ projectedDeliveries, allDeliveries, st
       p,
       addressKey: `${address}|${unit}`,
       distance: distance ?? Infinity,
-      sortOrder: store?.sort_order ?? Infinity
+      sortOrder: store?.sort_order ?? Infinity,
+      userRank: _userRank(p.store_id)
     };
   });
 
   // Sort: store sort order (primary) → distance from store (within store) → patient name (tie-breaker)
   enriched.sort((a, b) => {
+    if (a.userRank !== b.userRank) return a.userRank - b.userRank;
     if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
     if (a.distance !== b.distance) return a.distance - b.distance;
     return (a.p.patient_name || '').localeCompare(b.p.patient_name || '');

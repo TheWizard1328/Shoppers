@@ -147,6 +147,75 @@ function patientHasRecurringPattern(patient) {
   );
 }
 
+/**
+ * OWNER DIRECTIVE (Dec 14 2026): the weekly scan must REPAIR each patient's
+ * last_delivery_date AND delivery_history, not just read them. Both drift (a
+ * wrong newest date, missing or stale entries) and the projections manager reads
+ * delivery_history[0] to decide whether a patient is due, so a bad history hides
+ * a patient from the projections list entirely (owner's Evan Logan case: due on
+ * the Friday, never appeared in the projections).
+ *
+ * The Delivery records are the source of truth; the embedded array is a cache.
+ * Conventions match the app helpers in patientHistoryUtils.js: newest first by
+ * delivery_date then actual_delivery_time, deduped by delivery id, hard capped at
+ * 20 entries (the cap that keeps the Patient record under the realtime broadcast
+ * size limit).
+ */
+const HISTORY_STATUSES = new Set(['completed', 'failed', 'returned']);
+const MAX_HISTORY_ENTRIES = 20;
+const RETURN_FIELDS = ['return_delivery_id', 'return_delivery_date', 'return_delivery_time', 'return_store_id', 'return_store_name'];
+
+function buildCanonicalHistory(patient, terminalDeliveries) {
+  const existingById = new Map();
+  const existingList = Array.isArray(patient?.delivery_history) ? patient.delivery_history : [];
+  for (const e of existingList) {
+    if (!e) continue;
+    const key = e.id || `${e.delivery_date || ''}|${e.actual_delivery_time || ''}|${e.status || ''}`;
+    if (!existingById.has(key)) existingById.set(key, e);
+  }
+
+  const byId = new Map();
+  for (const d of terminalDeliveries || []) {
+    if (!d || !d.id || !d.delivery_date) continue;
+    const status = String(d.status || '').toLowerCase();
+    if (!HISTORY_STATUSES.has(status)) continue;
+    const prev = existingById.get(d.id);
+    // A Return run stamps the FAILED record's history entry as 'returned' with the
+    // return metadata. The Delivery row itself stays 'failed', so never downgrade it.
+    const keepReturned = prev?.status === 'returned' && status === 'failed';
+    const entry = {
+      id: d.id,
+      delivery_date: d.delivery_date,
+      actual_delivery_time: d.actual_delivery_time || null,
+      status: keepReturned ? 'returned' : status,
+    };
+    if (keepReturned || prev?.status === 'returned') {
+      for (const k of RETURN_FIELDS) {
+        if (prev?.[k] != null) entry[k] = prev[k];
+      }
+    }
+    byId.set(d.id, entry);
+  }
+
+  return Array.from(byId.values())
+    .sort((a, b) => {
+      const ad = a.delivery_date || '';
+      const bd = b.delivery_date || '';
+      if (ad !== bd) return bd.localeCompare(ad);
+      return String(b.actual_delivery_time || '').localeCompare(String(a.actual_delivery_time || ''));
+    })
+    .slice(0, MAX_HISTORY_ENTRIES);
+}
+
+const historySignature = (list) => JSON.stringify((Array.isArray(list) ? list : []).map((e) => [
+  e?.id || '',
+  e?.delivery_date || '',
+  e?.actual_delivery_time || '',
+  e?.status || '',
+  e?.return_delivery_id || '',
+  e?.return_delivery_date || '',
+]));
+
 Deno.serve(async (req) => {
   try {
     const base44 = createClientFromRequest(req);
@@ -191,6 +260,9 @@ Deno.serve(async (req) => {
       patients_flagged_inactive: 0,
       patterns_ambiguous: 0,
       patterns_detected: 0,
+      histories_repaired: 0,
+      last_dates_repaired: 0,
+      history_skipped_no_records: 0,
       errors: []
     };
 
@@ -206,22 +278,56 @@ Deno.serve(async (req) => {
 
         for (const patient of patients) {
           try {
-            // Fetch all completed deliveries for this patient (last 12 months for pattern analysis)
+            // Every delivery for this patient: the completed ones feed the pattern
+            // analysis, the terminal ones rebuild the history cache below.
+            const allPatientDeliveries = await base44.asServiceRole.entities.Delivery.filter({
+              patient_id: patient.id
+            });
+
             const twelveMonthsAgo = new Date();
             twelveMonthsAgo.setMonth(twelveMonthsAgo.getMonth() - 12);
             const twelveMonthsAgoStr = twelveMonthsAgo.toISOString().split('T')[0];
 
-            const deliveries = await base44.asServiceRole.entities.Delivery.filter({
-              patient_id: patient.id,
-              status: 'completed'
-            });
+            const deliveries = (allPatientDeliveries || []).filter(d => d && String(d.status || '').toLowerCase() === 'completed');
+            const terminalDeliveries = (allPatientDeliveries || []).filter(d => d && HISTORY_STATUSES.has(String(d.status || '').toLowerCase()));
+            const recentDeliveries = deliveries.filter(d => d.delivery_date && d.delivery_date >= twelveMonthsAgoStr);
 
-            const recentDeliveries = deliveries.filter(d => d.delivery_date >= twelveMonthsAgoStr);
-            const lastDelivery = deliveries.length > 0
-              ? deliveries.sort((a, b) => b.delivery_date.localeCompare(a.delivery_date))[0]
-              : null;
+            // --- REPAIR last_delivery_date + delivery_history (owner directive Dec 14 2026) ---
+            // Nothing is written when the history already matches the Delivery records.
+            // A patient with no terminal deliveries but an existing history is left
+            // alone: the records may have been purged, and wiping the cache would lose
+            // the only copy of those dates.
+            const existingHistory = Array.isArray(patient.delivery_history) ? patient.delivery_history : [];
+            const canonicalHistory = buildCanonicalHistory(patient, terminalDeliveries);
+            const canonicalLastDate = canonicalHistory[0]?.delivery_date || null;
+            const historyChanged = historySignature(existingHistory) !== historySignature(canonicalHistory);
+            const lastDateChanged = String(patient.last_delivery_date || '') !== String(canonicalLastDate || '');
+            const canRepair = canonicalHistory.length > 0 || existingHistory.length === 0;
 
-            const lastDeliveryDate = lastDelivery?.delivery_date || patient.delivery_history?.[0]?.delivery_date || patient.last_delivery_date || null;
+            if (canRepair && (historyChanged || lastDateChanged)) {
+              const patch = {};
+              if (historyChanged) patch.delivery_history = canonicalHistory;
+              if (lastDateChanged) patch.last_delivery_date = canonicalLastDate;
+              try {
+                await base44.asServiceRole.entities.Patient.update(patient.id, patch);
+                if (historyChanged) {
+                  results.histories_repaired++;
+                  storeResult.histories_repaired = (storeResult.histories_repaired || 0) + 1;
+                }
+                if (lastDateChanged) results.last_dates_repaired++;
+              } catch (repairErr) {
+                if (!isNotFoundError(repairErr)) {
+                  results.errors.push(`Patient ${patient.id} (${patient.full_name}) history repair: ${repairErr.message}`);
+                }
+              }
+            } else if (!canRepair) {
+              results.history_skipped_no_records++;
+            }
+
+            const lastDeliveryDate = canonicalLastDate
+              || existingHistory[0]?.delivery_date
+              || patient.last_delivery_date
+              || null;
 
             // --- CHECK INACTIVITY ---
             if (!lastDeliveryDate || lastDeliveryDate < sixMonthsAgoStr) {
