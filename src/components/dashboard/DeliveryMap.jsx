@@ -1043,7 +1043,10 @@ function DeliveryMap({
       const store = storeById.get(delivery.store_id) || null;
       const driver = driverLookupMap.get(delivery.driver_id) || (delivery.driver_name ? { id: delivery.driver_id, user_name: delivery.driver_name, full_name: delivery.driver_name } : null);
       const isOtherDriver = !!(selectedDriverId && selectedDriverId !== "all" && delivery.driver_id !== selectedDriverId);
-      const isCurrentUserDispatcher = currentUser && userHasRole(currentUser, "dispatcher");
+      // A store owner gets the same placeholder rule as a dispatcher (owner
+      // directive Dec 15 2026: store-owner map markers act like a dispatcher's).
+      const isCurrentUserDispatcher = currentUser &&
+        (userHasRole(currentUser, "dispatcher") || userHasRole(currentUser, "store_owner"));
       const isStopInDispatcherStore = !!(isCurrentUserDispatcher && currentUser?.store_ids?.includes(delivery.store_id));
       const useDispatcherPlaceholder = isCurrentUserDispatcher && !isStopInDispatcherStore;
 
@@ -1388,6 +1391,14 @@ function DeliveryMap({
     const _isAppOwner = isAppOwner(currentUser);
     const isDriver = currentUser && userHasRole(currentUser, "driver");
     const isDispatcher = currentUser && userHasRole(currentUser, "dispatcher") && !isAdmin && !isDriver;
+    // OWNER DIRECTIVE (Dec 15 2026): "map markers for Store Owners should act the
+    // same as they do for Dispatchers." A store_owner-only account used to fall
+    // through every branch below as an unknown role and lose every other driver's
+    // live dot, so it is treated exactly like a dispatcher here: all on-duty and
+    // on-break drivers in its city, no Share Location gate, and never narrowed by
+    // the selected-driver filter.
+    const isStoreOwnerViewer = currentUser && userHasRole(currentUser, "store_owner") && !isAdmin && !isDriver;
+    const isDispatcherLike = isDispatcher || isStoreOwnerViewer;
     const currentUserId = currentUser?.id;
     const currentUserCityId = currentUser?.city_id;
     const now = Date.now();
@@ -1396,7 +1407,7 @@ function DeliveryMap({
     // app owner, dispatchers, or drivers — they always see all eligible drivers' live GPS
     // dots per the role-based visibility rules above (city/on_duty/location_tracking_enabled).
     // The selectedDriverId filter only applies to delivery stop markers (stops, routes, polylines).
-    const skipDriverSelectionFilter = isAdmin || _isAppOwner || isDispatcher || isDriver;
+    const skipDriverSelectionFilter = isAdmin || _isAppOwner || isDispatcherLike || isDriver;
 
     const markers = safeUsers.map((user) => {
       if (!user?.id || user.status === "inactive") return null;
@@ -1425,8 +1436,9 @@ function DeliveryMap({
       } else if (isAdmin && !isSelf) {
         // Admin: sees all on-duty and on-break drivers for the selected city
         if (user.driver_status !== 'on_duty' && user.driver_status !== 'on_break') return null;
-      } else if (isDispatcher && !isSelf) {
-        // Dispatcher: sees all on-duty and on-break drivers in their same city — no Share Location gate.
+      } else if (isDispatcherLike && !isSelf) {
+        // Dispatcher (and a store owner, same rule): sees all on-duty and on-break
+        // drivers in their same city — no Share Location gate.
         if (user.driver_status !== 'on_duty' && user.driver_status !== 'on_break') return null;
       } else if (isDriver && !isSelf) {
         // Driver: sees same-city drivers with Share Location ON — no On Duty gate.
@@ -1457,9 +1469,10 @@ function DeliveryMap({
 
       const resolvedDriverName = driverNameLookupMap.get(user.id) || driverNameLookupMap.get(user.user_id) || user.user_name || user.full_name || "Driver";
 
-      if (isDispatcher && !isSelf) {
-        // Dispatcher sees any on_duty driver in their same city — no delivery/store
-        // matching required (that gate was replaced by the same-city check above).
+      if (isDispatcherLike && !isSelf) {
+        // Dispatcher (and a store owner) sees any on_duty driver in their same city —
+        // no delivery/store matching required (that gate was replaced by the
+        // same-city check above).
         const dispatcherCityId = currentUser?.city_id;
         const dispatcherCityIds = currentUser?.city_ids || (dispatcherCityId ? [dispatcherCityId] : []);
         const userCityIds = user.city_ids || (user.city_id ? [user.city_id] : []);
@@ -1467,7 +1480,7 @@ function DeliveryMap({
         if (!isSameCity) return null;
       }
 
-      if (!isAdmin && !isDriver && !isDispatcher && !_isAppOwner) return null;
+      if (!isAdmin && !isDriver && !isDispatcherLike && !_isAppOwner) return null;
 
       return {
         id: user.id,
@@ -1777,6 +1790,9 @@ function DeliveryMap({
     const visibleDriverIds = new Set([...deliveryMarkers, ...pickupMarkers].map((stop) => stop?.driver_id).filter(Boolean));
     const routeDriverIds = new Set(Array.from(driverHomeVisibilityById.entries()).filter(([, state]) => (state.completed > 0 || state.remainingPickups > 0 || state.remainingDeliveries > 0)).map(([driverId]) => driverId));
     const isDispatcher = currentUser && userHasRole(currentUser, "dispatcher") && !userHasRole(currentUser, "admin") && !userHasRole(currentUser, "driver");
+    // Same parity rule as the live dots: a store owner follows the dispatcher path.
+    const isStoreOwnerViewer = currentUser && userHasRole(currentUser, "store_owner") && !userHasRole(currentUser, "admin") && !userHasRole(currentUser, "driver");
+    const isDispatcherLike = isDispatcher || isStoreOwnerViewer;
     const items = safeUsers.filter((user) => {
       const driverKey = user?.id || user?.user_id;
       const hasHomeCoords = Number.isFinite(Number(user?.home_latitude)) && Number.isFinite(Number(user?.home_longitude));
@@ -1808,7 +1824,7 @@ function DeliveryMap({
       if (!homeVisibility?.shouldShowHomeMarker) return false;
       if (isAdminViewer && isSelectedDriver) return true;
       if (isPureDriver && driverKey !== currentUser.id && !(showOtherDriverDeliveries || isAllDriversMode)) return false;
-      if (isDispatcher) {
+      if (isDispatcherLike) {
         if (!(showOtherDriverDeliveries || isAllDriversMode)) return false;
         return hasVisibleStops;
       }

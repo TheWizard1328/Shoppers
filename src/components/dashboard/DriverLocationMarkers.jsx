@@ -296,6 +296,12 @@ const DriverLocationMarkers = ({ users, currentUser, activeDriver, deliveries = 
   const isAdmin = currentUser && userHasRole(currentUser, 'admin');
   const isDispatcher = currentUser && userHasRole(currentUser, 'dispatcher');
   const isDriver = currentUser && userHasRole(currentUser, 'driver');
+  // OWNER DIRECTIVE (Dec 15 2026): "map markers for Store Owners should act the
+  // same as they do for Dispatchers." A store_owner-only viewer follows every
+  // dispatcher rule below (on-duty/on-break drivers in its city, no Share Location
+  // gate, never narrowed by the selected-driver filter).
+  const isStoreOwnerViewer = currentUser && userHasRole(currentUser, 'store_owner') && !isAdmin && !isDriver;
+  const isDispatcherLike = isDispatcher || isStoreOwnerViewer;
 
   // CONSOLIDATED VISIBILITY LOGIC - Single source of truth for marker filtering
   const _isAppOwner = isAppOwner(currentUser);
@@ -364,8 +370,9 @@ const DriverLocationMarkers = ({ users, currentUser, activeDriver, deliveries = 
       return (hasFreshHeartbeat || staysVisibleWhenStale) && _activeDutyStatus;
     }
 
-    // Dispatcher: sees all on_duty drivers in their same city — no Share Location gate.
-    if (isDispatcher && !isSelf) {
+    // Dispatcher (and a store owner, same rule): sees all on_duty drivers in their
+    // same city — no Share Location gate.
+    if (isDispatcherLike && !isSelf) {
       // Break is duty: a dispatcher must still see a driver who is on a break.
       if (!_activeDutyStatus) return false;
       if (user.status === 'inactive') return false;
@@ -426,7 +433,7 @@ const DriverLocationMarkers = ({ users, currentUser, activeDriver, deliveries = 
     // Admins, app owner, dispatchers, and drivers always see ALL eligible driver location
     // markers regardless of which driver is selected. The selectedDriverId filter only
     // restricts delivery stop markers (stops, routes, polylines), NOT live GPS location dots.
-    if (isAdmin || _isAppOwner || isDispatcher || isDriver) return true;
+    if (isAdmin || _isAppOwner || isDispatcherLike || isDriver) return true;
 
     // No specific driver selected or "all" mode → show everything that passes shouldShowMarker
     if (!selectedDriverId || selectedDriverId === 'all') return true;
