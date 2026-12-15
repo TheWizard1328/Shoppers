@@ -115,14 +115,61 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
           if (marks?.[String(d.id)]) return false;          // already marked refunded
           if (String(d.cod_refunded_at || '')) return false;
           const notes = String(d.delivery_notes || '');
-          if (/\[Returned\]/i.test(notes)) return false;     // return recorded
+          // OWNER REPORT (Dec 15 2026): Catalina Cammayo's Nov 20 Meadows stop read
+          // "[Retried} Nov 21, 26" — a hand-typed brace instead of a bracket — so the
+          // strict /\[Retried\]/ test missed it and the stop never cleared. The
+          // markers now accept ] } or a space after the word, for both Retried and
+          // Returned.
+          if (/\[returned[\s\]}]/i.test(notes)) return false; // return recorded
           // OWNER RULE (Nov 29 2026): a [Retried] failed delivery is handled by
           // the retry, so it must not appear as needing a refund.
-          if (/\[Retried\]/i.test(notes)) return false;
+          if (/\[retried[\s\]}]/i.test(notes)) return false;
           if (String(d.cod_returned_at || '')) return false;
           if (myStoreIds && !myStoreIds.includes(String(d.store_id || ''))) return false;
           return true;
         });
+        // OWNER REPORT (Dec 15 2026): "This COD for Catalina Cammayo ... has a
+        // successful retry on Nov 21 yet is still showing up in the list." The
+        // note is not a reliable signal on its own — it can be missing, typo'd or
+        // written by hand — so a stop is also cleared when a LATER delivery for the
+        // same patient completed with its COD collected (or was marked a
+        // redelivery) within 14 days. The retry already took the money, so there is
+        // nothing to refund on the failed attempt.
+        const retriedSuccessfully = async (d) => {
+          const pid = d.patient_id;
+          if (!pid) return false;
+          try {
+            const list = await base44.entities.Delivery.filter({ patient_id: pid }, '-delivery_date', 20);
+            const base = String(d.delivery_date || '').slice(0, 10);
+            if (!base) return false;
+            const limit = new Date(base + 'T00:00:00');
+            limit.setDate(limit.getDate() + 14);
+            const limitKey = dayKey(limit);
+            const puid = String(d.puid || '');
+            return (Array.isArray(list) ? list : []).some((x) => {
+              if (!x || x.id === d.id) return false;
+              const xk = String(x.delivery_date || '').slice(0, 10);
+              if (!xk || xk <= base || xk > limitKey) return false;
+              if (String(x.status || '').toLowerCase() !== 'completed') return false;
+              // Same PUID is the same prescription chain (Catalina's failed Nov 20
+              // stop and its Nov 21 retry are both puid 'aj1'), so a completed
+              // sibling means the Rx did go out. A hand-written redelivery note is
+              // the fallback when either record has no PUID. An unrelated later
+              // order for the same patient has a different PUID and never clears.
+              const samePuid = !!puid && String(x.puid || '') === puid;
+              const redelivery = /redeliver/i.test(String(x.delivery_notes || ''));
+              return samePuid || redelivery;
+            });
+          } catch { return false; }
+        };
+        const survivors = [];
+        for (const d of needed) {
+          // eslint-disable-next-line no-await-in-loop
+          if (await retriedSuccessfully(d)) continue;
+          survivors.push(d);
+        }
+        const stillNeeded = survivors;
+
         // OWNER RULE (Nov 29 2026): never show "Patient" when a name exists.
         // Deliveries outside the loaded window have no patient record in app
         // data, so resolve any still-missing name straight from the server.
@@ -132,7 +179,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
           return p?.full_name || [p?.first_name, p?.last_name].filter(Boolean).join(' ') || '';
         };
         const fetched = {};
-        const missingIds = [...new Set(needed.filter((d) => !localName(d)).map((d) => d.patient_id).filter(Boolean))];
+        const missingIds = [...new Set(stillNeeded.filter((d) => !localName(d)).map((d) => d.patient_id).filter(Boolean))];
         await Promise.all(missingIds.slice(0, 40).map(async (pid) => {
           try {
             const p = await base44.entities.Patient.get(pid);
@@ -140,7 +187,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
           } catch { /* leave blank */ }
         }));
         if (!cancelled) {
-          setRows(needed.map((d) => ({ ...d, _patientLabel: localName(d) || fetched[d.patient_id] || '' })));
+          setRows(stillNeeded.map((d) => ({ ...d, _patientLabel: localName(d) || fetched[d.patient_id] || '' })));
         }
       } catch { /* banner is advisory */ }
     };
