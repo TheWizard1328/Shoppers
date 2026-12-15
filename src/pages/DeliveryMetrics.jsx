@@ -456,6 +456,27 @@ function DeliveryMetricsInner() {
               app_roles: au.app_roles
             }));
         }
+        // OWNER DIRECTIVE (Dec 15 2026): the Route Metrics page is gated to a
+        // store owner's own stores, the same as the Routes page, so their driver
+        // list is the drivers who actually ran those stores in this span plus
+        // anyone assigned to them — never the whole company.
+        const _viewerStoreIds = new Set(foundAppUser?.store_ids || []);
+        if (_viewerStoreIds.size > 0) {
+          const _driverKeys = new Set();
+          (deliveriesData || []).forEach((d) => {
+            if (!d || !d.store_id || !_viewerStoreIds.has(d.store_id)) return;
+            if (d.driver_id) _driverKeys.add(String(d.driver_id));
+            if (d.driver_name) _driverKeys.add(String(d.driver_name).toLowerCase().trim());
+          });
+          const _scopedDrivers = allDrivers.filter((dr) => {
+            const ids = [dr?.id, dr?.user_id, dr?.appUserId].filter(Boolean).map(String);
+            if (ids.some((v) => _driverKeys.has(v))) return true;
+            if (_driverKeys.has(String(dr?.user_name || '').toLowerCase().trim())) return true;
+            if (_driverKeys.has(String(dr?.display_name || dr?.full_name || '').toLowerCase().trim())) return true;
+            return (dr?.store_ids || []).some((sid) => _viewerStoreIds.has(sid));
+          });
+          if (_scopedDrivers.length > 0) allDrivers = _scopedDrivers;
+        }
         // Default the driver filter to 'all' for dispatchers, once. After that a
         // dispatcher's own pick survives a reload or a range change.
         if (!dispatcherDriverDefaultedRef.current) {
@@ -572,14 +593,34 @@ function DeliveryMetricsInner() {
   // the span holds; a driver gets only the rows stamped with his id (or, for a
   // legacy row with no driver_id, his name).
   const scopedDeliveries = useMemo(() => {
-    if (!driverSelfScope) return deliveries;
-    return deliveries.filter((d) => {
-      if (!d) return false;
-      if (d.driver_id) return driverSelfScope.ids.has(String(d.driver_id));
-      const name = String(d.driver_name || '').trim().toLowerCase();
-      return !!name && driverSelfScope.names.has(name);
-    });
-  }, [deliveries, driverSelfScope]);
+    let rows = deliveries;
+    if (driverSelfScope) {
+      rows = rows.filter((d) => {
+        if (!d) return false;
+        if (d.driver_id) return driverSelfScope.ids.has(String(d.driver_id));
+        const name = String(d.driver_name || '').trim().toLowerCase();
+        return !!name && driverSelfScope.names.has(name);
+      });
+    }
+    // OWNER DIRECTIVE (Dec 15 2026): a store owner (and a dispatcher, same rule)
+    // only ever sees their own stores on Route Metrics. Scoping the source rows
+    // here means every tab, chart, card and export is gated, not just the ones
+    // that remembered to apply the store filter. A stop with no store_id is kept
+    // when its patient belongs to one of the viewer's stores.
+    if (dispatcherStoreIds) {
+      const patientStoreById = new Map((patients || []).map((pt) => [pt?.id, pt?.store_id]));
+      rows = rows.filter((d) => {
+        if (!d) return false;
+        if (d.store_id && dispatcherStoreIds.has(d.store_id)) return true;
+        if (d.patient_id) {
+          const sid = patientStoreById.get(d.patient_id);
+          if (sid && dispatcherStoreIds.has(sid)) return true;
+        }
+        return false;
+      });
+    }
+    return rows;
+  }, [deliveries, driverSelfScope, dispatcherStoreIds, patients]);
 
   // ── DRIVERS FILTER LIST (owner request Dec 4 2026) ─────────────────────────
   // The dropdown listed every driver account on the books, inactive ones and
