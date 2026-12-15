@@ -33,6 +33,7 @@ function DashboardView({
   // Data
   deliveries, patients, stores, drivers, appUsers, cities,
   filteredDeliveries, deliveriesWithStopOrder, stats, driversList,
+  soStoreFilter = 'all', handleSoStoreFilterChange = null, soStoreScopeIds = null,
   // Date & driver selection
   selectedDate, selectedDateStr, selectedDriverId, calendarMonth, setCalendarMonth,
   isCalendarOpen, setIsCalendarOpen, handleDateChange, handleDriverChange,
@@ -461,6 +462,7 @@ function DashboardView({
           currentUser={currentUser} isDriver={isDriver} isAdmin={isAdmin} isDispatcher={isDispatcher || isStoreOwnerViewer}
           heyDocAvailable={heyDoc.available} heyDocArmed={heyDoc.armed} onToggleHeyDoc={heyDoc.toggle}
           deliveries={deliveries} filteredDeliveries={filteredDeliveries} drivers={drivers} stores={stores} appUsers={appUsers} driversList={driversList}
+          storeScopeIds={soStoreScopeIds} storeOwnerStoreFilter={soStoreFilter} onStoreOwnerStoreChange={handleSoStoreFilterChange}
           selectedDate={selectedDate} selectedDateStr={selectedDateStr} selectedDriverId={selectedDriverId}
           calendarMonth={calendarMonth} setCalendarMonth={setCalendarMonth}
           isCalendarOpen={isCalendarOpen} setIsCalendarOpen={setIsCalendarOpen}

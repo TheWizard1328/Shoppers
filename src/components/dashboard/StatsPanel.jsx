@@ -48,6 +48,7 @@ import {
 export default function StatsPanel({
   currentUser, isDriver, isAdmin, isDispatcher,
   deliveries, filteredDeliveries, patients, drivers, stores, appUsers, driversList,
+  storeScopeIds = null, storeOwnerStoreFilter = 'all', onStoreOwnerStoreChange = null,
   driverLocation,
   selectedDate, selectedDateStr, selectedDriverId, calendarMonth, setCalendarMonth,
   isCalendarOpen, setIsCalendarOpen, handleDateChange, handleDriverChange,
@@ -276,7 +277,12 @@ export default function StatsPanel({
       const cityStoreIds = new Set(
         (stores || []).filter((store) => store?.city_id === selectedCityId).map((store) => store.id)
       );
-      const dispatcherStoreIds = new Set((isDispatcher || isStoreOwnerViewer) ? currentUser?.store_ids || [] : []);
+      // A store owner's store list can narrow the scope to ONE store (owner
+      // request Dec 15 2026); storeScopeIds is null for every other role.
+      const scopedStoreIds = (isStoreOwnerViewer && Array.isArray(storeScopeIds) && storeScopeIds.length)
+        ? storeScopeIds
+        : (currentUser?.store_ids || []);
+      const dispatcherStoreIds = new Set((isDispatcher || isStoreOwnerViewer) ? scopedStoreIds : []);
 
       const offlineDateDeliveries = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDateStr).catch(() => []);
       // LEGEND COUNT FIX (owner report Dec 13 2026): "it is also not properly
@@ -310,7 +316,7 @@ export default function StatsPanel({
       active = false;
       legendEvents.forEach((evt) => window.removeEventListener(evt, loadLegendDeliveries));
     };
-  }, [selectedDateStr, stores, deliveries, isDispatcher, isStoreOwnerViewer, (currentUser?.store_ids || []).join(',')]);
+  }, [selectedDateStr, stores, deliveries, isDispatcher, isStoreOwnerViewer, (currentUser?.store_ids || []).join(','), (storeScopeIds || []).join(',')]);
 
   const legendData = (() => {
     const routeMap = new Map((driverRoutes || []).map((route) => [route.driverId, route]));
@@ -520,6 +526,17 @@ export default function StatsPanel({
   // lag behind the actual heartbeat — the server-side monitor updates it asynchronously.
   // Green = at least one dispatcher with a fresh heartbeat; orange = dispatcher marked
   // 'online' but heartbeat is stale/missing; grey = no sign of activity.
+  // Store-owner store list options: every store the owner holds (never narrowed
+  // by the pick itself, so All Stores can always be chosen again).
+  const storeOwnerStores = useMemo(() => {
+    if (!isStoreOwnerViewer) return [];
+    const mine = new Set((currentUser?.store_ids || []).map(String));
+    return (stores || [])
+      .filter((st) => st && mine.has(String(st.id)))
+      .map((st) => ({ id: st.id, label: st.abbreviation || st.name || 'Store', color: st.color || '#64748b' }))
+      .sort((a, b) => String(a.label).localeCompare(String(b.label)));
+  }, [isStoreOwnerViewer, stores, (currentUser?.store_ids || []).join(',')]);
+
   const showStoreStatusRow = !isMobile && isAppOwner(currentUser) && !isStoreOwnerViewer;
   const ONLINE_THRESHOLD_MS = 5 * 60 * 1000;
   const storeStatusData = showStoreStatusRow ?
@@ -1245,7 +1262,8 @@ export default function StatsPanel({
             {(() => {
               const showDriverLegendRow = legendDataOrdered.length > 0 && !(isDriver && !isAdmin && !isDispatcher && isDateFinished);
               const showStoreRow = showStoreStatusRow && storeStatusData.length > 0;
-              if (!showDriverLegendRow && !showStoreRow) return null;
+              const showSoStoreList = isStoreOwnerViewer && storeOwnerStores.length > 1;
+              if (!showDriverLegendRow && !showStoreRow && !showSoStoreList) return null;
               return (
                 <>
                 <div data-stats-legend="true" className={`backdrop-blur-sm rounded-xl shadow-lg border h-auto overflow-visible w-full ${emergencyImpactActive ? 'border-red-500' : 'bg-surface border-surface'}`}
@@ -1268,6 +1286,31 @@ export default function StatsPanel({
                   } : {})
                 }}
                 onMouseEnter={() => handleCardInteraction(true)} onMouseLeave={() => handleCardInteraction(false)}>
+                  {/* STORE LIST (owner request Dec 15 2026): a store owner holding
+                      more than one store gets 'All Stores' at the top of their store
+                      list, then each of their stores. All Stores shows every store's
+                      drivers, markers, stop cards and stats; picking a store narrows
+                      all of that to the one store. */}
+                  {isStoreOwnerViewer && storeOwnerStores.length > 1 &&
+                  <div className="flex h-auto flex-wrap items-center justify-center gap-x-1 gap-y-0.5 pb-0.5">
+                    {[{ id: 'all', label: 'All Stores', color: null }, ...storeOwnerStores].map((opt) => {
+                      const isActive = (storeOwnerStoreFilter || 'all') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          title={opt.label}
+                          onClick={(e) => { e.stopPropagation(); onStoreOwnerStoreChange?.(opt.id); }}
+                          className={`text-xs leading-none rounded inline-flex min-h-0 items-center gap-1 self-center transition-colors px-1 py-0.5 h-[20px] ${emergencyImpactActive ? 'bg-transparent' : 'hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700'} ${isActive ? 'underline underline-offset-2 font-semibold' : 'text-body-2'}`}>
+                          {opt.color &&
+                          <span className="w-2 h-2 rounded-full shadow-sm flex-shrink-0" style={{ backgroundColor: opt.color }} />
+                          }
+                          <span className="whitespace-nowrap">{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  }
                   {showDriverLegendRow &&
                   <div className="flex h-auto flex-wrap items-center justify-center gap-x-0.25 leading-none gap-y-0.5">
                     {legendDataOrdered.map((route) => {
