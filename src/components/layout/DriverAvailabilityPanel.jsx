@@ -5,7 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { Truck, Clock, AlertCircle, CheckCircle2, Radio, X, XCircle, Loader2, ChevronUp } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
-import { userHasRole, isAppOwner } from '@/components/utils/userRoles';
+import { userHasRole } from '@/components/utils/userRoles';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
 
 /**
@@ -42,18 +42,23 @@ export default function DriverAvailabilityPanel({ currentUser, stores, appUsers,
   useEffect(() => {deliveriesRef.current = deliveries;}, [deliveries]);
 
   // Dispatcher-like accounts: dispatchers, store owners, and the app owner.
-  // OWNER DIRECTIVE (Dec 14 2026, supersedes the same-day w138 gate): "The app
-  // owners need to have all the same items on the sidebar as the dispatchers do;
-  // the differences are what they can see when they go into each of the pages."
-  // So the ITEM is now side-by-side for the app owner too; what differs is what
-  // the panel does. A dispatcher holds one store, so the panel acts on that store
-  // exactly as before. The app owner holds every store, so he gets a store picker
-  // and the request and the en-route guard both scope to the store he picks
-  // (otherwise one driver en route to any of 15 stores would grey out his button).
+  // OWNER DIRECTIVE (Dec 14 2026, 9:34 PM — supersedes the 8:27 PM w149 reading):
+  // "once again I am seeing Dispatcher features on my app owner(Admin, Driver)
+  // user." The two directives reconcile like this, and this is the rule now:
+  //   • SIDEBAR ITEMS are identical for the app owner and a dispatcher. Every
+  //     navigation link (Routes, Route Metrics, Patients, Stores, Drivers, COD's
+  //     to Collect, Card Balances, Card Locations, Finance Audit, Store Invoices,
+  //     Documents, Driver Activity, User Settings) stays side-by-side.
+  //   • DISPATCHER ACTION WIDGETS are NOT owner features. This panel asks a
+  //     dispatcher to summon a spare driver for their store; the app owner is not
+  //     a dispatcher, so it must not render on an admin/driver account. It is
+  //     back to dispatchers and store owners only, exactly as w138 had it.
+  // A dispatcher holds one store, so the panel acts on that store. A multi-store
+  // owner still gets the store picker, and the request and the en-route guard both
+  // scope to the store they pick.
   const isDispatcher = currentUser && userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin');
   const isStoreOwnerViewer = currentUser && userHasRole(currentUser, 'store_owner') && !userHasRole(currentUser, 'admin');
-  const isAppOwnerViewer = !!currentUser && isAppOwner(currentUser);
-  const canUse = isDispatcher || isStoreOwnerViewer || isAppOwnerViewer;
+  const canUse = isDispatcher || isStoreOwnerViewer;
   const [pickedStoreId, setPickedStoreId] = useState('');
   const [guardPassed, setGuardPassed] = useState(true);
   const [guardLoading, setGuardLoading] = useState(false);
