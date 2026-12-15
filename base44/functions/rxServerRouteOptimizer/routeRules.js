@@ -1492,6 +1492,17 @@ export function buildEtaChain({
 // A PICKUPS-ONLY route (no active patient delivery in the sequence) keeps the
 // real end gating both sides: that is the case the owner calls "a solid
 // necessity when ordering the pickups".
+// OWNER DIRECTIVE (Dec 15 2026): "the delivery end time is technically not
+// supposed to be taking into account in the sequencing only in the ordering of
+// all pickups and since it was the only one it didn't really matter." A pickup
+// window has exactly one job: keep the pickups in ascending start order. With a
+// single active pickup there is nothing to order, so its window must not touch
+// the sequence at all — no floor, no close, no rescue — and the stop is placed
+// purely by geography like any delivery. Robert's Hamptons PM pickup (16:30-17:00
+// as the only pickup) was pulled into the middle of his remaining stops and left
+// him backtracking until he widened the window by hand.
+export const pickupWindowOrdersPickups = (activePickupCount) => Number(activePickupCount) >= 2;
+
 export const PICKUP_EARLY_LEEWAY_MIN = 30;
 export const PICKUP_LATE_FLEX_MIN = 120;
 export const PICKUP_REAL_WINDOW_OPEN_SWAY_MIN = 5;

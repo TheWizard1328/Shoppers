@@ -24,6 +24,7 @@ import {
   seedNearestNeighborOrder as sharedSeedNearestNeighborOrder,
   floorMinutesAtNow as sharedFloorMinutesAtNow,
   pickupGateWindow,
+  pickupWindowOrdersPickups,
   pickupFlexCloseMinutes,
 } from '../../../base44/functions/rxServerRouteOptimizer/routeRules.js';
 import { edmontonNowMinutes, edmontonNowHHmm, edmontonTodayKey, edmontonOffsetStringForWallDate } from './albertaTime';
@@ -340,6 +341,12 @@ const rescueLatePickups = (stops, nowMin) => {
     return Number.isFinite(m) ? m : null;
   };
   const isPickupOf = (st) => st?.isPickup === true || st?.__isPickup === true || isPickupRecord(st?.delivery || st);
+  // OWNER DIRECTIVE (Dec 15 2026): the rescue exists to keep several pickups
+  // inside their windows in order. A lone pickup has no order to keep, so it is
+  // never pulled forward out of its geographic slot either. Placed after
+  // isPickupOf on purpose: it is a function-scope const, so reading it above
+  // this line would throw before initialization.
+  if (stops.filter((st) => isPickupOf(st)).length < 2) return stops;
   const svc = (st) => Math.round(Number(st?.delivery?.extra_time ?? st?.extraTime ?? (isPickupOf(st) ? 15 : 5)));
   const coordsOf = (st) => {
     const lat = Number(st?.delivery?.latitude ?? st?.lat); const lng = Number(st?.delivery?.longitude ?? st?.lng);
@@ -613,6 +620,15 @@ async function callHereSequence({ sequenceStart, stopsToSequence, resolvedHomePo
     return !!d.patient_id;
   });
 
+  // OWNER DIRECTIVE (Dec 15 2026): a pickup window only orders the pickups
+  // among themselves, so with a single active pickup it must not constrain the
+  // sequence at all. Robert added one Hamptons PM pickup (16:30-17:00) and the
+  // optimizer parked it in the middle of his remaining stops with backtracking
+  // around it; once he widened the window by hand it sequenced correctly, which
+  // is the proof the window (not geography) was driving it.
+  const _activePickupCount = stopsToSequence.filter((s) => s?.isPickup === true || s?.delivery?.is_pickup === true).length;
+  const _pickupOrdersPickups = pickupWindowOrdersPickups(_activePickupCount);
+
   stopsToSequence.forEach((stop, index) => {
     const segments = [`${stop.delivery.stop_id || stop.delivery.delivery_id || stop.delivery.id};${stop.lat},${stop.lng}`];
     if (includeTimeWindows) {
@@ -647,7 +663,9 @@ async function callHereSequence({ sequenceStart, stopsToSequence, resolvedHomePo
       // auto "5 min after accept" stamps (start only, no end) still never gate.
       const _pickupHasRealWindow = isPickupStop &&
         parseTimeToMinutes(stop.windowEnd) > 0;
-      if (!isPickupStop || _pickupHasRealWindow) {
+      // A LONE pickup is never gated, real window or not: its window has nothing
+      // to order, so gating it only pins it against geography.
+      if (!isPickupStop || (_pickupHasRealWindow && _pickupOrdersPickups)) {
         const nowMin = Number.isFinite(currentMinutes) ? currentMinutes : parseTimeToMinutes(currentLocalTime || '');
         let openMin = parseTimeToMinutes(stop.windowStart);
         // PAST START IS NOT A FLOOR AT ALL (owner directive Dec 14 2026): "if the

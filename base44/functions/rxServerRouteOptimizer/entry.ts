@@ -61,6 +61,7 @@ import {
   coLocatedStopIds,
   floorMinutesAtNow as sharedFloorMinutesAtNow,
   pickupGateWindow,
+  pickupWindowOrdersPickups,
   pickupFlexCloseMinutes,
 } from './routeRules.js';
 
@@ -299,6 +300,9 @@ const _isPickupStopOf = (st: any) => !_isInterStoreStop(st) && (st?.isPickup ===
 // only the pickup moves; the pinned first stop (slot 0) never moves.
 const rescueLatePickupsServer = (stops: any[], nowMin: number, clampPastToNow = false) => {
   if (!Array.isArray(stops) || stops.length < 3 || !Number.isFinite(nowMin)) return stops;
+  // OWNER DIRECTIVE (Dec 15 2026): a lone pickup has no order to keep, so the
+  // rescue must not drag it forward out of its geographic slot (client parity).
+  if (stops.filter((st: any) => _isPickupStopOf(st)).length < 2) return stops;
   // OWNER RULE (Dec 9 2026): a start already in the past reads as NOW on today's
   // route, so the rescue compares real floors instead of stale stamps.
   const startOf = (st: any) => { const m = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart); return clampPastToNow ? sharedFloorMinutesAtNow(m, nowMin) : (Number.isFinite(m) ? (m as number) : null); };
@@ -487,6 +491,11 @@ async function callHereSequence({ origin, stops, home, destination, mode = 'car'
   // route. Resolve that switch once for the whole sequence.
   const _hasActiveDelivery = stops.some((st: any) => st?.isPickup !== true && !st?.isCyclingMarker && !!st?.patientId);
 
+  // OWNER DIRECTIVE (Dec 15 2026), CLIENT PARITY: a pickup window only orders
+  // the pickups among themselves; with one active pickup it constrains nothing.
+  const _activePickupCount = stops.filter((st: any) => st?.isPickup === true).length;
+  const _pickupOrdersPickups = pickupWindowOrdersPickups(_activePickupCount);
+
   stops.forEach((stop, index) => {
     const segments = [`${stop.stopId || stop.id};${stop.lat},${stop.lng}`];
     if (includeTimeWindows) {
@@ -504,7 +513,8 @@ async function callHereSequence({ origin, stops, home, destination, mode = 'car'
       // with genuine windows floated on a distance tie-break. A pickup with a
       // real window END is a scheduled collection and gates like a delivery.
       const _pickupHasRealWindow = stop.isPickup === true && parseTimeToMinutes(stop.windowEnd) > 0;
-      if (stop.isPickup !== true || _pickupHasRealWindow) {
+      // A LONE pickup is never gated, real window or not (client parity).
+      if (stop.isPickup !== true || (_pickupHasRealWindow && _pickupOrdersPickups)) {
         let openMin = parseTimeToMinutes(stop.windowStartRaw ?? stop.windowStart);
         let closeMin = parseTimeToMinutes(stop.windowEnd);
         // EXPIRED WINDOWS ARE NOT CONSTRAINTS (client parity). On TODAY's route
