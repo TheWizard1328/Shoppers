@@ -861,11 +861,18 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
       let mark = roundInstantToFiveMin(s.window.startedAt || t, 'floor');
       // A stop's own time is NEVER rewritten with the backdated break time, and
       // the break can never start before the last stop finished: clamp to the
-      // stop's own stamp (its finish time rounded up) when one exists.
+      // stop's own stamp when one exists.
+      // OWNER FIX (Dec 15 2026): "it says I've been idle for 5 minutes which means
+      // it should have backlogged it to 3:45" — the clamp used to round the stop's
+      // finish UP to the next 5-minute mark, so a stop completed at 15:48:59 turned
+      // a 15:45 backdated break into 15:50, i.e. the prompt read the clock at the
+      // moment it popped up instead of the moment movement stopped. Rounding DOWN
+      // to the mark at or before the stop's own finish keeps the idle window's
+      // credit while still refusing to start the break in an earlier bucket.
       const stopStamp = lastFinished
         ? (() => {
           const stopTime = parseAnyTimestamp(lastFinished.actual_delivery_time);
-          return stopTime ? roundInstantToFiveMin(stopTime.getTime(), 'ceil') : null;
+          return stopTime ? roundInstantToFiveMin(stopTime.getTime(), 'floor') : null;
         })()
         : null;
       if (stopStamp != null && mark < stopStamp) mark = stopStamp;
