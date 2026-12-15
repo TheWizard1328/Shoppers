@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
-import { FileText, RefreshCw, Loader2, CheckCircle2, Send, Trash2 } from 'lucide-react';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
+import { FileText, RefreshCw, Loader2, CheckCircle2, Send, Trash2, X, AlertTriangle } from 'lucide-react';
 import { format } from 'date-fns';
 
 /**
@@ -66,10 +67,23 @@ export default function StoreInvoices() {
   // bulk from the selection below.
   const [selectedDraftIds, setSelectedDraftIds] = useState([]);
   const [isDeleting, setIsDeleting] = useState(false);
+  // No browser dialogs anywhere on this page: confirmations are an in-app
+  // dialog and results are an inline banner that clears itself.
+  const [confirmState, setConfirmState] = useState(null);
+  const [notice, setNotice] = useState(null);
   // Browsing filters (year / month / company), separate from the generate period.
   const [yearFilter, setYearFilter] = useState('all');
   const [monthFilter, setMonthFilter] = useState('all');
   const [companyFilter, setCompanyFilter] = useState('all');
+
+  const showNotice = (type, text) => setNotice({ type, text });
+  const askConfirm = (options) => setConfirmState(options);
+
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = setTimeout(() => setNotice(null), 8000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const availableYears = Array.from({ length: 4 }, (_, i) =>
     (new Date().getFullYear() - i).toString()
@@ -106,11 +120,7 @@ export default function StoreInvoices() {
   }, [yearFilter, monthFilter, companyFilter]);
 
   // Generate invoices for the period
-  const handleGenerateInvoices = async () => {
-    if (!window.confirm(`Generate invoices for ${format(new Date(parseInt(selectedYear), parseInt(selectedMonth) - 1, 1), 'MMMM yyyy')}?`)) {
-      return;
-    }
-
+  const runGenerateInvoices = async () => {
     setIsGenerating(true);
     try {
       const response = await base44.functions.invoke('generateStoreInvoices', {
@@ -122,21 +132,32 @@ export default function StoreInvoices() {
 
       if (data.error) {
         if (data.error.includes('already exist')) {
-          alert(`Invoices already exist for this period (${data.existingCount} invoices)`);
+          showNotice('warning', `Invoices already exist for this period (${data.existingCount} invoices). Delete the drafts to regenerate.`);
         } else {
-          alert(`Error: ${data.error}`);
+          showNotice('error', data.error);
         }
       } else {
-        alert(`Successfully generated ${data.invoices.length} invoices`);
+        const created = data.invoices?.length || 0;
+        showNotice('success', `${created} invoice${created === 1 ? '' : 's'} generated.`);
         await loadInvoices();
         setYearFilter(selectedYear);
         setMonthFilter(String(parseInt(selectedMonth)));
       }
     } catch (error) {
-      alert('Error generating invoices: ' + error.message);
+      showNotice('error', 'Error generating invoices: ' + error.message);
     } finally {
       setIsGenerating(false);
     }
+  };
+
+  const handleGenerateInvoices = () => {
+    const period = format(new Date(parseInt(selectedYear), parseInt(selectedMonth) - 1, 1), 'MMMM yyyy');
+    askConfirm({
+      title: 'Generate invoices',
+      message: `Create invoices for every fee-paying store for ${period}?`,
+      confirmLabel: 'Generate',
+      onConfirm: runGenerateInvoices
+    });
   };
 
   // Approve invoice
@@ -151,9 +172,9 @@ export default function StoreInvoices() {
       setApprovalNotes('');
       setExpandedInvoice(null);
       loadInvoices();
-      alert('Invoice approved');
+      showNotice('success', 'Invoice approved.');
     } catch (error) {
-      alert('Error approving invoice: ' + error.message);
+      showNotice('error', 'Error approving invoice: ' + error.message);
     }
   };
 
@@ -166,9 +187,9 @@ export default function StoreInvoices() {
         sent_at: now.toISOString()
       });
       loadInvoices();
-      alert('Invoice marked as sent');
+      showNotice('success', 'Invoice marked as sent.');
     } catch (error) {
-      alert('Error sending invoice: ' + error.message);
+      showNotice('error', 'Error sending invoice: ' + error.message);
     }
   };
 
@@ -181,26 +202,16 @@ export default function StoreInvoices() {
         approved_by: null
       });
       loadInvoices();
-      alert('Invoice rejected');
+      showNotice('info', 'Invoice returned to draft.');
     } catch (error) {
-      alert('Error rejecting invoice: ' + error.message);
+      showNotice('error', 'Error rejecting invoice: ' + error.message);
     }
   };
 
   // ── DRAFT DELETION ─────────────────────────────────────────────────────────
   // Base44's delete moves a record to the entity's trash, so a mis-click is
   // recoverable from Recently deleted in the dashboard.
-  const deleteDrafts = async (ids) => {
-    const drafts = allInvoices.filter((inv) => ids.includes(inv.id) && inv.status === 'draft');
-    if (drafts.length === 0) {
-      alert('Only draft invoices can be deleted.');
-      return;
-    }
-    const label = drafts.length === 1
-      ? `Delete draft invoice ${drafts[0].invoice_number} (${drafts[0].store_name})?`
-      : `Delete ${drafts.length} draft invoices?`;
-    if (!window.confirm(`${label}\n\nDrafts can be regenerated for the period afterwards.`)) return;
-
+  const runDeleteDrafts = async (drafts) => {
     setIsDeleting(true);
     const results = await Promise.allSettled(drafts.map((inv) => base44.entities.Invoice.delete(inv.id)));
     const failed = results.filter((r) => r.status === 'rejected');
@@ -209,8 +220,27 @@ export default function StoreInvoices() {
     setExpandedInvoice(null);
     await loadInvoices();
     if (failed.length > 0) {
-      alert(`${drafts.length - failed.length} deleted, ${failed.length} failed: ${failed[0].reason?.message || 'unknown error'}`);
+      showNotice('error', `${drafts.length - failed.length} deleted, ${failed.length} failed: ${failed[0].reason?.message || 'unknown error'}`);
+    } else {
+      showNotice('success', `${drafts.length} draft invoice${drafts.length === 1 ? '' : 's'} deleted.`);
     }
+  };
+
+  const deleteDrafts = (ids) => {
+    const drafts = allInvoices.filter((inv) => ids.includes(inv.id) && inv.status === 'draft');
+    if (drafts.length === 0) {
+      showNotice('warning', 'Only draft invoices can be deleted.');
+      return;
+    }
+    askConfirm({
+      title: drafts.length === 1 ? 'Delete draft invoice' : 'Delete draft invoices',
+      message: drafts.length === 1
+        ? `${drafts[0].invoice_number} for ${drafts[0].store_name} will be removed. Drafts can be regenerated for the period afterwards.`
+        : `${drafts.length} draft invoices will be removed. Drafts can be regenerated for the period afterwards.`,
+      confirmLabel: drafts.length === 1 ? 'Delete' : `Delete ${drafts.length}`,
+      tone: 'danger',
+      onConfirm: () => runDeleteDrafts(drafts)
+    });
   };
 
   const toggleDraftSelected = (invoiceId) => {
@@ -310,6 +340,32 @@ export default function StoreInvoices() {
             </p>
           </div>
         </div>
+
+        {/* Inline result banner: replaces the browser alert boxes */}
+        {notice && (
+          <div
+            className={`flex items-start gap-3 rounded-lg border px-4 py-3 text-sm ${
+              notice.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-200'
+                : notice.type === 'error'
+                  ? 'bg-red-50 border-red-200 text-red-800 dark:bg-red-950/40 dark:border-red-800 dark:text-red-200'
+                  : notice.type === 'warning'
+                    ? 'bg-amber-50 border-amber-200 text-amber-900 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-200'
+                    : 'bg-slate-50 border-slate-200 text-slate-700 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200'
+            }`}
+          >
+            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+            <div className="flex-1">{notice.text}</div>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="opacity-60 hover:opacity-100"
+              aria-label="Dismiss"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
 
         {/* Period Selection & Actions */}
         <Card>
@@ -556,6 +612,29 @@ export default function StoreInvoices() {
           </Tabs>
         )}
       </div>
+
+      {/* In-app confirmation: replaces window.confirm */}
+      <Dialog open={!!confirmState} onOpenChange={(open) => { if (!open) setConfirmState(null); }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>{confirmState?.title || 'Confirm'}</DialogTitle>
+            <DialogDescription>{confirmState?.message}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" onClick={() => setConfirmState(null)}>Cancel</Button>
+            <Button
+              variant={confirmState?.tone === 'danger' ? 'destructive' : 'default'}
+              onClick={() => {
+                const action = confirmState?.onConfirm;
+                setConfirmState(null);
+                if (action) action();
+              }}
+            >
+              {confirmState?.confirmLabel || 'Continue'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
