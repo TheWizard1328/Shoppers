@@ -196,13 +196,13 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
   return (
     <>
       <div
-        className={`${inline ? 'mx-auto w-fit my-2' : fluid ? 'mx-auto w-fit' : 'fixed top-2 left-1/2 -translate-x-1/2 z-[9000]'} flex items-center justify-center gap-2 px-4 py-1.5 text-sm font-semibold text-white bg-red-600 rounded-full cursor-pointer shadow-lg ${inline || fluid ? 'flex-wrap text-center max-w-[min(92vw,520px)]' : 'whitespace-nowrap'}`}
+        className={`${inline ? 'mx-auto w-fit my-2' : fluid ? 'mx-auto w-fit' : 'fixed top-2 left-1/2 -translate-x-1/2 z-[9000]'} flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-red-600 px-3 py-1.5 text-[10px] font-semibold text-white shadow-lg cursor-pointer sm:gap-2 sm:px-4 sm:text-sm`}
         onClick={() => setOpen(true)}
         role="button"
         aria-label="Failed COD refunds needed"
       >
-        <AlertTriangle className="w-4 h-4" />
-        {sorted.length} failed deliver{sorted.length === 1 ? 'y' : 'ies'} with COD's still require{sorted.length === 1 ? 's' : ''} a refund
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+        {sorted.length} failed COD{sorted.length === 1 ? '' : 's'} need{sorted.length === 1 ? 's' : ''} a refund
         <span className="font-normal opacity-90">· Click for more info</span>
       </div>
 
