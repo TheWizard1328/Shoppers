@@ -31,7 +31,12 @@ const TabsContent = React.forwardRef(({ className, ...props }, ref) => (
   <TabsPrimitive.Content
     ref={ref}
     className={cn(
-      "mt-2 ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+      // Radix marks an inactive panel with the `hidden` attribute, but that is a
+      // UA rule with no specificity: any display class on the panel (e.g. the
+      // `flex flex-col` the invoices page needs so its list can scroll) beats it
+      // and the panel keeps taking layout space. The data-state variant has
+      // attribute specificity, so an inactive panel is really hidden.
+      "mt-2 ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 data-[state=inactive]:hidden",
       className
     )}
     {...props} />

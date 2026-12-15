@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { base44 } from '@/api/base44Client';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -346,6 +346,7 @@ export default function StoreInvoices() {
 
   // The list scrolls inside its own box once there are more invoices than fit.
   const scrollBox = 'flex-1 min-h-0 overflow-y-auto pr-1 space-y-3 pb-1';
+  const scrollBoxProps = { 'data-invoice-scroller': '1' };
 
   const emptyState = (label) => (
     <Card>
@@ -397,12 +398,11 @@ export default function StoreInvoices() {
           </div>
         )}
 
-        {/* Period Selection & Actions */}
+        {/* Period Selection & Actions. The card title is gone on purpose: the
+            page header already names the page and the button names the action,
+            and the space it used is worth more to the invoice list below. */}
         <Card className="shrink-0">
-          <CardHeader>
-            <CardTitle>Generate Invoices</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
+          <CardContent className="px-4 py-2.5">
             {/* Year, Month and Generate Invoices sit on ONE row at every width. */}
             <div className="flex flex-row gap-2 items-end">
               <div className="w-[84px] shrink-0">
@@ -453,50 +453,19 @@ export default function StoreInvoices() {
           </CardContent>
         </Card>
 
-        {/* Summary Cards */}
-        <div className="grid grid-cols-3 gap-2 shrink-0">
-          <Card>
-            <CardContent className="px-3 py-3">
-              <div className="text-[11px] sm:text-sm text-slate-600 dark:text-slate-400 mb-1">Draft</div>
-              <div className="text-lg sm:text-2xl font-bold mb-0.5">{draftInvoices.length}</div>
-              <div className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
-                ${totalDraft.toFixed(2)} · {sumDeliveries(draftInvoices)} del.
-              </div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="px-3 py-3">
-              <div className="text-[11px] sm:text-sm text-slate-600 dark:text-slate-400 mb-1">Approved</div>
-              <div className="text-lg sm:text-2xl font-bold mb-0.5">{approvedInvoices.length + pendingInvoices.length}</div>
-              <div className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
-                ${totalApproved.toFixed(2)} · {sumDeliveries(approvedInvoices) + sumDeliveries(pendingInvoices)} del.
-              </div>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="px-3 py-3">
-              <div className="text-[11px] sm:text-sm text-slate-600 dark:text-slate-400 mb-1">Sent</div>
-              <div className="text-lg sm:text-2xl font-bold mb-0.5">{sentInvoices.length}</div>
-              <div className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
-                ${totalSent.toFixed(2)} · {sumDeliveries(sentInvoices)} del.
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-
         {/* Folder-style filters: Year, Month, Company */}
         <Card className="shrink-0">
-          <CardContent className="py-3 space-y-2">
+          <CardContent className="px-4 py-2.5 flex flex-wrap items-center gap-x-6 gap-y-2">
             <div className="flex items-center gap-2">
-              <span className="w-16 shrink-0 text-[10px] font-bold uppercase tracking-wide text-slate-400">Year</span>
+              <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-slate-400">Year</span>
               <FilterTabs value={yearFilter} onChange={(value) => { setYearFilter(value); setMonthFilter('all'); }} options={yearOptions} />
             </div>
             <div className="flex items-center gap-2">
-              <span className="w-16 shrink-0 text-[10px] font-bold uppercase tracking-wide text-slate-400">Month</span>
+              <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-slate-400">Month</span>
               <FilterTabs value={monthFilter} onChange={setMonthFilter} options={monthOptions} />
             </div>
             <div className="flex items-center gap-2">
-              <span className="w-16 shrink-0 text-[10px] font-bold uppercase tracking-wide text-slate-400">Company</span>
+              <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-slate-400">Company</span>
               <FilterTabs value={companyFilter} onChange={setCompanyFilter} options={companyOptions} />
             </div>
           </CardContent>
@@ -512,11 +481,18 @@ export default function StoreInvoices() {
           </Card>
         ) : (
           <Tabs defaultValue="draft" className="w-full flex-1 min-h-[120px] flex flex-col">
-            <TabsList className="bg-amber-100/70 dark:bg-slate-800 shrink-0">
-              <TabsTrigger value="draft">Draft ({draftInvoices.length})</TabsTrigger>
-              <TabsTrigger value="approved">Approved ({approvedInvoices.length})</TabsTrigger>
-              <TabsTrigger value="sent">Sent ({sentInvoices.length})</TabsTrigger>
-            </TabsList>
+            <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <TabsList className="bg-amber-100/70 dark:bg-slate-800 shrink-0">
+                <TabsTrigger value="draft">Draft ({draftInvoices.length})</TabsTrigger>
+                <TabsTrigger value="approved">Approved ({approvedInvoices.length})</TabsTrigger>
+                <TabsTrigger value="sent">Sent ({sentInvoices.length})</TabsTrigger>
+              </TabsList>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                <span><span className="font-semibold text-slate-700 dark:text-slate-200">Draft</span> ${totalDraft.toFixed(2)} · {sumDeliveries(draftInvoices)} del.</span>
+                <span><span className="font-semibold text-slate-700 dark:text-slate-200">Approved</span> ${totalApproved.toFixed(2)} · {sumDeliveries(approvedInvoices) + sumDeliveries(pendingInvoices)} del.</span>
+                <span><span className="font-semibold text-slate-700 dark:text-slate-200">Sent</span> ${totalSent.toFixed(2)} · {sumDeliveries(sentInvoices)} del.</span>
+              </div>
+            </div>
 
             {/* Draft Invoices */}
             <TabsContent value="draft" className="flex-1 min-h-0 flex flex-col mt-2">
@@ -545,7 +521,7 @@ export default function StoreInvoices() {
                   )}
                 </div>
               )}
-              <div className={scrollBox}>
+              <div className={scrollBox} {...scrollBoxProps}>
                 {draftInvoices.length === 0 ? emptyState('draft') : (
                   draftInvoices.map((invoice) => (
                     <InvoiceCard
@@ -570,7 +546,7 @@ export default function StoreInvoices() {
 
             {/* Approved Invoices */}
             <TabsContent value="approved" className="flex-1 min-h-0 flex flex-col mt-2">
-              <div className={scrollBox}>
+              <div className={scrollBox} {...scrollBoxProps}>
                 {approvedInvoices.length === 0 ? emptyState('approved') : (
                   approvedInvoices.map((invoice) => (
                     <Card key={invoice.id}>
@@ -610,7 +586,7 @@ export default function StoreInvoices() {
 
             {/* Sent Invoices */}
             <TabsContent value="sent" className="flex-1 min-h-0 flex flex-col mt-2">
-              <div className={scrollBox}>
+              <div className={scrollBox} {...scrollBoxProps}>
                 {sentInvoices.length === 0 ? emptyState('sent') : (
                   sentInvoices.map((invoice) => (
                     <Card key={invoice.id}>
