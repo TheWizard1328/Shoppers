@@ -352,6 +352,9 @@ function DeliveryMap({
     let heldLoggedAt = 0;
     const goNorth = (duration = 340) => {
       const m = headingMapRef.current;
+      // A turn-rotation swing must never keep writing the bearing under the
+      // north-up swing (owner request Dec 14 2026 added the animated turn swing).
+      stopRotAnim();
       manualRotation = false;
       // OWNER REPORT (Dec 4 2026): "tapping the compass returns the map almost
       // north up". Clearing lockedKey made the very next 120 ms tick see a NEW
@@ -392,6 +395,54 @@ function DeliveryMap({
         }
       };
       requestAnimationFrame(frame);
+    };
+    // ── TURN ROTATION ANIMATION (owner request Dec 14 2026) ────────────────
+    // "the zoom in seems to have a fairly decent animation ... but what we don't
+    // have animation on is the rotate. If the map stays zoomed in at one corner
+    // and then rotates because the next turn is really close it snaps the map on
+    // the map rotate instead of animating it." Each heading latch used to be ONE
+    // absolute setBearing, so a chained corner jumped 30-90 degrees in a single
+    // frame. The swing now eases over ROTATE_MS along the SHORTEST arc, retargets
+    // from the live bearing when another corner arrives mid-swing, and refreshes
+    // programmaticAt every frame so the driver's own pinch is never mistaken for
+    // a programmatic rotation.
+    const ROTATE_MS = 420;
+    let rotFrame = null;
+    const stopRotAnim = () => {
+      if (rotFrame != null) {
+        try { cancelAnimationFrame(rotFrame); } catch { /* ignore */ }
+        rotFrame = null;
+      }
+    };
+    const animateBearingTo = (mapInst, target, duration = ROTATE_MS) => {
+      const nowMs = () => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
+      const from = wrap(Number(typeof mapInst.getBearing === 'function' ? mapInst.getBearing() : applied) || 0);
+      const delta = wrap(target - from);          // shortest signed arc, -180..180
+      stopRotAnim();
+      if (Math.abs(delta) < 0.5) {
+        applied = target;
+        programmaticAt = Date.now();
+        try { mapInst.setBearing(target); } catch { /* ignore */ }
+        window.__mapBearing = target;
+        return;
+      }
+      const t0 = nowMs();
+      const ease = (t) => 1 - Math.pow(1 - t, 3);
+      const frame = () => {
+        const p = Math.min(1, (nowMs() - t0) / duration);
+        const val = wrap(from + delta * ease(p));
+        programmaticAt = Date.now();
+        try { mapInst.setBearing(val); } catch { /* ignore */ }
+        window.__mapBearing = p < 1 ? val : target;
+        if (p < 1) {
+          rotFrame = requestAnimationFrame(frame);
+        } else {
+          rotFrame = null;
+          applied = target;
+        }
+      };
+      applied = target;                            // latch now: step() must not re-fire mid-swing
+      rotFrame = requestAnimationFrame(frame);
     };
     const step = () => {
       const map = headingMapRef.current;
@@ -484,11 +535,11 @@ function DeliveryMap({
       }
       if (target == null) return;          // latched: leave the map alone
       if (wrap(target - applied) === 0) return;
-      applied = target;
-      programmaticAt = Date.now();
-      map.setBearing(applied);
-      // getBearing() reports the normalised 0-360 value the plugin applied.
-      window.__mapBearing = typeof map.getBearing === "function" ? map.getBearing() : applied;
+      // Animated swing to the latched turn heading (owner request Dec 14 2026):
+      // the zoom already eases in, so the rotation does too instead of snapping
+      // when the next corner is close. animateBearingTo latches `applied`,
+      // refreshes programmaticAt and tracks window.__mapBearing per frame.
+      animateBearingTo(map, target);
     };
     // OWNER REQUEST (Nov 25 2026): the immersive north needle above the map-cycle
     // FAB reads the live rotation through this getter, so it always points at true
@@ -525,6 +576,7 @@ function DeliveryMap({
     const timer = setInterval(step, 120);
     return () => {
       clearInterval(timer);
+      stopRotAnim();
       try { delete window.__getMapBearing; } catch { /* ignore */ }
       try { delete window.__resetMapNorth; } catch { /* ignore */ }
       try { headingMapRef.current?.off?.('rotate'); } catch { /* ignore */ }
