@@ -7,6 +7,7 @@ import { Truck, Clock, AlertCircle, CheckCircle2, Radio, X, XCircle, Loader2, Ch
 import { base44 } from '@/api/base44Client';
 import { userHasRole } from '@/components/utils/userRoles';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
+import { globalFilters } from '@/components/utils/globalFilters';
 
 /**
  * DriverAvailabilityPanel
@@ -60,6 +61,17 @@ export default function DriverAvailabilityPanel({ currentUser, stores, appUsers,
   const isStoreOwnerViewer = currentUser && userHasRole(currentUser, 'store_owner') && !userHasRole(currentUser, 'admin');
   const canUse = isDispatcher || isStoreOwnerViewer;
   const [pickedStoreId, setPickedStoreId] = useState('');
+  // STORE LIST FILTER (owner request Dec 15 2026): this bottom-of-sidebar Store
+  // selector is the store owner's store list. "All Stores" sits at the top of it;
+  // All Stores shows every store's drivers, map markers, stop cards and stats
+  // card, and picking one store shows only that store. The choice is written to
+  // globalFilters.selectedStoreId (persisted per user), which the dashboard reads,
+  // and is kept separate from pickedStoreId so the driver-request flow below still
+  // acts on a real store when All Stores is chosen.
+  const [storeListFilter, setStoreListFilter] = useState(() => {
+    const raw = globalFilters.getSelectedStoreId?.();
+    return raw && raw !== 'all' ? String(raw) : 'all';
+  });
   const [guardPassed, setGuardPassed] = useState(true);
   const [guardLoading, setGuardLoading] = useState(false);
   const [showDialog, setShowDialog] = useState(false);
@@ -73,6 +85,21 @@ export default function DriverAvailabilityPanel({ currentUser, stores, appUsers,
   // Dialog form state
   const [extraInfo, setExtraInfo] = useState('');
   const [selectedDriverId, setSelectedDriverId] = useState('all');
+
+  // Mirror the shared store filter whenever it moves (city reset, another panel).
+  useEffect(() => {
+    const sync = () => {
+      const raw = globalFilters.getSelectedStoreId?.();
+      setStoreListFilter(raw && raw !== 'all' ? String(raw) : 'all');
+    };
+    window.addEventListener('storeFilterChanged', sync);
+    let unsub = null;
+    try { unsub = globalFilters.subscribe?.(sync); } catch { unsub = null; }
+    return () => {
+      window.removeEventListener('storeFilterChanged', sync);
+      try { unsub?.(); } catch { /* already gone */ }
+    };
+  }, []);
 
   // Dispatcher's store(s)
   const dispatcherStoreIds = useMemo(() => currentUser?.store_ids || [], [currentUser]);
@@ -516,11 +543,32 @@ export default function DriverAvailabilityPanel({ currentUser, stores, appUsers,
         {dispatcherStores.length > 1 &&
         <div className="flex flex-col gap-0.5 pb-1">
             <span className="text-[10px] font-semibold uppercase tracking-wide px-0.5" style={{ color: 'var(--text-slate-400)' }}>Store</span>
-            <Select value={activeStore?.id || ''} onValueChange={setPickedStoreId}>
-              <SelectTrigger className="h-7 text-[11px]">
+            {/* Owner request Dec 15 2026: All Stores sits at the TOP of the store
+                list for a store owner holding several stores. It scopes the
+                dashboard (drivers, map markers, stop cards, stats card); the
+                driver request below still targets a real store, so choosing All
+                Stores leaves the request on the store already picked. */}
+            <Select
+            value={isStoreOwnerViewer ? (storeListFilter || 'all') : (activeStore?.id || '')}
+            onValueChange={(v) => {
+              if (v === 'all') {
+                setStoreListFilter('all');
+                globalFilters.setSelectedStoreId?.('all');
+                window.dispatchEvent(new CustomEvent('storeFilterChanged', { detail: { storeId: 'all' } }));
+                return;
+              }
+              setStoreListFilter(v);
+              setPickedStoreId(v);
+              globalFilters.setSelectedStoreId?.(v);
+              window.dispatchEvent(new CustomEvent('storeFilterChanged', { detail: { storeId: v } }));
+            }}>
+              <SelectTrigger className="h-7 text-[11px]" data-store-filter-trigger>
                 <SelectValue placeholder="Select store" />
               </SelectTrigger>
               <SelectContent>
+                {isStoreOwnerViewer &&
+              <SelectItem value="all" className="text-[11px]">All Stores</SelectItem>
+              }
                 {dispatcherStores.map((s) =>
               <SelectItem key={s.id} value={s.id} className="text-[11px]">
                     {s.name || s.abbreviation || s.id}
