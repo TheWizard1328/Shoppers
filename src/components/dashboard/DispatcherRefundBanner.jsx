@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import ReactDOM from "react-dom";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
-import { AlertTriangle, X, Receipt, Pill, User } from "lucide-react";
+import { AlertTriangle, X, Receipt, Pill, User, Store } from "lucide-react";
 import BarcodeThumb from "@/components/deliveries/BarcodeThumb";
 import { generateDriverColor, getContrastColor } from "@/components/utils/colorGenerator";
 import { isAppOwner, userHasRole } from "@/components/utils/userRoles";
@@ -55,6 +55,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
   const appData = useAppData?.() || {};
   const patientsList = appData.patients || [];
   const driversList = appData.drivers || appData.appUsers || [];
+  const storesList = appData.stores || [];
   const [rows, setRows] = useState([]);
   const [open, setOpen] = useState(false);
   // OWNER REQUEST (Dec 14 2026): "clicking a barcode should enlarge it enough
@@ -174,17 +175,30 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
   }, [open]);
 
   useEffect(() => {
-    if (!zoom) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') setZoom(null); };
+    if (!open && !zoom) return undefined;
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      if (zoom) setZoom(null);
+      else if (open) setOpen(false);
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [zoom]);
+  }, [open, zoom]);
 
   const nameOf = (d) => {
     if (d._patientLabel) return d._patientLabel;
     if (d.patient_name) return d.patient_name;
     const p = patientsList.find((x) => x && (x.id === d.patient_id || x.patient_id === d.patient_id));
     return p?.full_name || [p?.first_name, p?.last_name].filter(Boolean).join(' ') || 'Patient';
+  };
+  // OWNER REQUEST (Dec 15 2026): "Add the Store badges next to the TR#'s" — the
+  // card names the store the failed COD belongs to, using the store's own colour
+  // and abbreviation like the stop cards do.
+  const storeOf = (d) => {
+    const id = String(d.store_id || '');
+    const st = storesList.find((x) => x && (String(x.id) === id || String(x.store_id) === id));
+    if (st) return st;
+    return d.store_name ? { name: d.store_name, abbreviation: d.store_abbreviation || d.store_name, color: null } : null;
   };
   const driverOf = (d) => {
     if (d.driver_name) return d.driver_name;
@@ -215,21 +229,26 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
           style={mapRect
             ? { left: mapRect.left, top: mapRect.top, width: mapRect.width, height: mapRect.height, background: 'rgba(0,0,0,0.45)', zIndex: 999999 }
             : { inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 999999 }}
+          onClick={() => setOpen(false)}
         >
+          {/* OWNER REQUEST (Dec 15 2026): no Close button and no footer, and the
+              title no longer scrolls. The dialog is a flex column with a fixed
+              header over one scrolling body, and it closes by tapping the dimmed
+              map area outside it or pressing Escape. */}
           <div
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="rounded-lg shadow-xl p-5 max-w-2xl overflow-y-auto bg-surface"
+            className="flex max-w-2xl flex-col overflow-hidden rounded-lg bg-surface shadow-xl"
             style={{ width: 'calc(100% - 1.5rem)', maxHeight: 'calc(100% - 1.5rem)' }}
           >
-            <div className="flex items-start justify-between mb-3">
+            <div className="shrink-0 border-b border-slate-200 px-5 py-3 dark:border-slate-700">
               <h3 className="text-lg font-semibold flex items-center gap-2">
                 <AlertTriangle className="w-5 h-5 text-red-600" />
                 Failed CODs needing a refund
               </h3>
-              <Button variant="ghost" size="sm" onClick={() => setOpen(false)}><X className="w-4 h-4" /></Button>
             </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
               Record the matching Return delivery, then mark the COD Refunded on the Square Balances page. The banner clears once it is refunded.
             </p>
@@ -246,9 +265,26 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                         <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                           Attempted on: {attemptedAt(d)}
                         </div>
-                        {d.tracking_number ? (
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400">TR# {d.tracking_number}</div>
-                        ) : null}
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                          {d.tracking_number ? (
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400">TR# {d.tracking_number}</span>
+                          ) : null}
+                          {(() => {
+                            const st = storeOf(d);
+                            if (!st) return null;
+                            const label = st.abbreviation || st.name || '';
+                            return (
+                              <span
+                                className="inline-flex max-w-[140px] items-center gap-1 truncate rounded-full px-1.5 py-0.5 text-[10px] font-semibold text-white"
+                                style={{ background: st.color || '#64748b' }}
+                                title={st.name || label}
+                              >
+                                <Store className="h-2.5 w-2.5 shrink-0" />
+                                <span className="truncate">{label}</span>
+                              </span>
+                            );
+                          })()}
+                        </div>
                       </div>
                       <div className="text-right shrink-0">
                         <div className="font-bold text-red-600">${amount.toFixed(2)}</div>
@@ -343,8 +379,6 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                 );
               })}
             </div>
-            <div className="flex justify-end mt-4">
-              <Button variant="outline" onClick={() => { setZoom(null); setOpen(false); }}>Close</Button>
             </div>
           </div>
         </div>,
