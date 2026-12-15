@@ -3,6 +3,7 @@ import { isRouteCompleted } from '@/components/utils/routeCompletionChecker';
 import { useOptimizationEngineMode } from '@/components/utils/serverOptimizationMode';
 import { getAppSettingRows } from '@/components/utils/appSettingsCache';
 import { toEdmontonWall } from '../utils/albertaTime';
+import { dropoffDayKey, resolveDropoffStartTime, buildPickupScheduledNote, buildDropoffPickedUpNote, appendNoteLine } from '../utils/interStoreDropoffScheduling';
 import { haversineKm } from '@/components/utils/geoUtils';
 import { setImmersiveUiBlocker, clearImmersiveUiBlocker } from '../dashboard/immersiveUiBlockers';
 import { sendPatientArrivalNotice } from '@/components/utils/patientDeliveryPushes';
@@ -1590,6 +1591,7 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
               && !!parseInterStoreDeliveryId(delivery?.delivery_id)?.assignedStorePhone}
             pickupPatientName={patient?.full_name || delivery?.patient_name}
             originatingStoreName={store?.name}
+            store={store}
             onSkip={() => {
               setShowInterStoreDialog(false);
               setInterStoreMatch(null);
@@ -1597,7 +1599,7 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
               // action continues without creating a drop-off.
               window.dispatchEvent(new CustomEvent('interStoreDropoffSkipped'));
             }}
-            onConfirm={async () => {
+            onConfirm={async (choice = 'today') => {
               // OWNER RULE (Dec 4 2026): a true store-to-store pickup is an ISP id
               // that carries the two store phone numbers, so its drop-off is the
               // same record shape — ISD, a fresh timestamp, the SAME two numbers in
@@ -1617,14 +1619,19 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
                 return;
               }
               const nextTrackingNumber = String((Number(delivery.tracking_number || 0) + 1)).padStart(2, '0');
-              const now = new Date();
-              const startInFiveMinutes = new Date(now.getTime() + 5 * 60 * 1000);
-              const deliveryTimeStart = `${String(startInFiveMinutes.getHours()).padStart(2, '0')}:${String(startInFiveMinutes.getMinutes()).padStart(2, '0')}`;
+              // OWNER SPEC (Dec 15 2026): the drop-off's start time matches the
+              // originating store's delivery start window plus one minute (the
+              // pickup's own window; the Store row carries none), and the chosen
+              // day decides whether it goes back today or on tomorrow's route.
+              const _dropoffKey = dropoffDayKey(choice);
+              const _pickupKey = String(delivery.delivery_date || _dropoffKey).slice(0, 10);
+              const _dropoffSameDay = _dropoffKey === _pickupKey;
+              const deliveryTimeStart = resolveDropoffStartTime({ pickup: delivery, store });
               const dropoffBase = {
                 store_id: delivery.store_id,
                 driver_id: delivery.driver_id,
                 driver_name: delivery.driver_name,
-                delivery_date: delivery.delivery_date,
+                delivery_date: _dropoffKey,
                 delivery_time_start: deliveryTimeStart,
                 delivery_time_end: delivery.delivery_time_end,
                 delivery_time_eta: delivery.delivery_time_eta,
@@ -1637,6 +1644,10 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
               const storePairLine = delivery._interstore_source_name && delivery._interstore_dest_name
                 ? `${delivery._interstore_source_name} -> ${delivery._interstore_dest_name}`
                 : null;
+              const _pickedUpNote = buildDropoffPickedUpNote(_dropoffKey, _pickupKey);
+              const _dropoffNoteBase = realInterStoreLeg
+                ? ['InterStore Drop-off', storePairLine].filter(Boolean).join('\n')
+                : 'InterStore Drop-off';
               const newDropoff = realInterStoreLeg
                 ? await createDeliveryLocal({
                     ...dropoffBase,
@@ -1646,20 +1657,35 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
                     _interstore_source_name: delivery._interstore_source_name || null,
                     _interstore_dest_id: delivery._interstore_dest_id || null,
                     _interstore_dest_name: delivery._interstore_dest_name || null,
-                    delivery_notes: ['InterStore Drop-off', storePairLine].filter(Boolean).join('\n'),
+                    delivery_notes: appendNoteLine(_dropoffNoteBase, _pickedUpNote),
                   })
                 : await createDeliveryLocal({
                     ...dropoffBase,
                     patient_id: interStoreMatch.id,
-                    delivery_notes: 'InterStore Drop-off'
+                    delivery_notes: appendNoteLine(_dropoffNoteBase, _pickedUpNote)
                   });
+              // OWNER SPEC (Dec 15 2026): the PICKUP's driver notes say when the
+              // bags go back. Written here, before the terminal action runs, so the
+              // note is on the pickup when the completion commits it.
+              try {
+                const { updateDeliveryLocal } = await import('../utils/offlineMutations');
+                const _pickupNote = buildPickupScheduledNote(_dropoffKey, _pickupKey);
+                await updateDeliveryLocal(delivery.id, {
+                  delivery_notes: appendNoteLine(delivery.delivery_notes, _pickupNote),
+                }, { skipSmartRefresh: true }).catch(() => {});
+              } catch (_) {}
               setShowInterStoreDialog(false);
               setInterStoreMatch(null);
               // Hand control back to useStopCardActions — the route optimizer now
               // runs with the ISP pickup still isNextDelivery=true (route origin)
               // before the terminal action flips the flag to the new drop-off.
               window.dispatchEvent(new CustomEvent('interStoreDropoffConfirmed', {
-                detail: { createdDeliveryId: newDropoff?.id || newDropoff?.data?.id || null },
+                detail: {
+                  createdDeliveryId: newDropoff?.id || newDropoff?.data?.id || null,
+                  dropoffDayKey: _dropoffKey,
+                  pickupDayKey: _pickupKey,
+                  sameDay: _dropoffSameDay,
+                },
               }));
             }}
           />

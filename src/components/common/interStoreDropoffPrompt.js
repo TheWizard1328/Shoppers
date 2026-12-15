@@ -69,7 +69,16 @@ export function promptInterStoreDropoff({
     };
     const onConfirm = (event) => {
       cleanup();
-      resolve({ confirmed: true, createdDeliveryId: event?.detail?.createdDeliveryId || null });
+      resolve({
+        confirmed: true,
+        createdDeliveryId: event?.detail?.createdDeliveryId || null,
+        // OWNER SPEC (Dec 15 2026): the dialog offers Today or Tomorrow, so the
+        // completion flow must know which day the drop-off landed on. A tomorrow
+        // drop-off must NOT keep today's route open.
+        dropoffDayKey: event?.detail?.dropoffDayKey || null,
+        pickupDayKey: event?.detail?.pickupDayKey || null,
+        sameDay: event?.detail?.sameDay !== false,
+      });
     };
     const onSkip = () => {
       cleanup();

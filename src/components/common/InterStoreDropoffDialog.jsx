@@ -1,9 +1,28 @@
 import React from "react";
 import ReactDOM from "react-dom";
 import { Button } from "@/components/ui/button";
+import {
+  dropoffDayKey,
+  resolveDropoffStartTime,
+  buildPickupScheduledNote,
+  buildDropoffPickedUpNote,
+  stampNoteDate,
+} from '../utils/interStoreDropoffScheduling';
 
-export default function InterStoreDropoffDialog({ open, delivery, match, onConfirm, onSkip, pickupPatientName, originatingStoreName, realInterStoreLeg }) {
+// OWNER SPEC (Dec 15 2026): this dialog offers the same three choices as the Retry
+// and Return dialogs — Cancel, Tomorrow (blue), Today (green) — instead of a single
+// "Yes, create". Today drops the bags back on today's route; Tomorrow dates the
+// drop-off tomorrow so it lands on tomorrow's route. The preview block shows the
+// date and start time each choice writes, plus the two driver-note lines, so the
+// driver sees exactly what the stop and the pickup will say.
+export default function InterStoreDropoffDialog({ open, delivery, match, onConfirm, onSkip, pickupPatientName, originatingStoreName, realInterStoreLeg, store }) {
   if (!open) return null;
+
+  const pickupKey = String(delivery?.delivery_date || '').slice(0, 10) || dropoffDayKey('today');
+  const todayKey = dropoffDayKey('today');
+  const tomorrowKey = dropoffDayKey('tomorrow');
+  const startTime = resolveDropoffStartTime({ pickup: delivery, store });
+  const canCreate = Boolean(match) || Boolean(realInterStoreLeg);
 
   return ReactDOM.createPortal(
     <div className="fixed inset-0 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.6)', zIndex: 999999 }} onClick={onSkip}>
@@ -40,9 +59,36 @@ export default function InterStoreDropoffDialog({ open, delivery, match, onConfi
           </div>
         )}
 
-        <div className="flex gap-3">
-          <Button variant="outline" className="flex-1" onClick={onSkip}>No</Button>
-          <Button className="flex-1" onClick={onConfirm} disabled={!match && !realInterStoreLeg}>Yes, create</Button>
+        <div className="rounded-lg bg-slate-50 dark:bg-slate-800 p-3 text-xs space-y-2">
+          <div className="font-semibold text-slate-700 dark:text-slate-300">What each choice writes</div>
+          <div>
+            <span className="inline-block min-w-[70px] font-semibold text-green-700 dark:text-green-400">Today:</span>
+            <span>drop-off {stampNoteDate(todayKey)} at {startTime}</span>
+            <div className="mt-1 pl-[70px] text-slate-600 dark:text-slate-400 whitespace-pre-line">{`Pickup notes: ${buildPickupScheduledNote(todayKey, pickupKey)}\nDrop-off notes: ${buildDropoffPickedUpNote(todayKey, pickupKey)}`}</div>
+          </div>
+          <div>
+            <span className="inline-block min-w-[70px] font-semibold text-blue-700 dark:text-blue-400">Tomorrow:</span>
+            <span>drop-off {stampNoteDate(tomorrowKey)} at {startTime}</span>
+            <div className="mt-1 pl-[70px] text-slate-600 dark:text-slate-400 whitespace-pre-line">{`Pickup notes: ${buildPickupScheduledNote(tomorrowKey, pickupKey)}\nDrop-off notes: ${buildDropoffPickedUpNote(tomorrowKey, pickupKey)}`}</div>
+          </div>
+        </div>
+
+        <div className="flex gap-2">
+          <Button variant="outline" className="flex-1" onClick={onSkip}>Cancel</Button>
+          <Button
+            className="flex-1 bg-blue-600 hover:bg-blue-700 text-white"
+            onClick={() => onConfirm('tomorrow')}
+            disabled={!canCreate}
+          >
+            Tomorrow
+          </Button>
+          <Button
+            className="flex-1 bg-green-600 hover:bg-green-700 text-white"
+            onClick={() => onConfirm('today')}
+            disabled={!canCreate}
+          >
+            Today
+          </Button>
         </div>
       </div>
     </div>,

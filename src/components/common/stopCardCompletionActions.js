@@ -1202,26 +1202,34 @@ export function useStopCardCompletionActions({
             base44,
           });
           if (ispPromptOutcome?.confirmed) {
-            ispCreatedDropoffId = ispPromptOutcome.createdDeliveryId || null;
+            // OWNER SPEC (Dec 15 2026): the driver can send the bags back today or
+            // tomorrow. Only a SAME-DAY drop-off belongs to today's route, so only
+            // then does it keep the route open (outstandingStopIds) and justify the
+            // immediate re-optimize. A tomorrow drop-off is created on tomorrow's
+            // route and today's route finishes normally.
+            const _dropoffIsSameDay = ispPromptOutcome.sameDay !== false;
+            ispCreatedDropoffId = _dropoffIsSameDay ? (ispPromptOutcome.createdDeliveryId || null) : null;
             // The dialog's onConfirm has just created the new in_transit drop-off.
             // Run the optimizer now while the ISP pickup still has isNextDelivery=true
             // — it becomes the optimizer's route origin. freshDeliveries from the
             // optimizer include the drop-off, so the terminal action below sees it.
-            try {
-              const ispOpt = await performRouteOptimization({
-                driverId: delivery.driver_id,
-                deliveryDate: delivery.delivery_date,
-                source: 'isp_dropoff_confirm',
-                bypassDriverStatus: true,
-              }).catch((optErr) => {
-                console.warn('[ISP] optimizer failed:', optErr?.message || optErr);
-                return null;
-              });
-              if (Array.isArray(ispOpt?.freshDeliveries) && ispOpt.freshDeliveries.length > 0) {
-                ispFreshDeliveriesOverride = ispOpt.freshDeliveries;
+            if (_dropoffIsSameDay) {
+              try {
+                const ispOpt = await performRouteOptimization({
+                  driverId: delivery.driver_id,
+                  deliveryDate: delivery.delivery_date,
+                  source: 'isp_dropoff_confirm',
+                  bypassDriverStatus: true,
+                }).catch((optErr) => {
+                  console.warn('[ISP] optimizer failed:', optErr?.message || optErr);
+                  return null;
+                });
+                if (Array.isArray(ispOpt?.freshDeliveries) && ispOpt.freshDeliveries.length > 0) {
+                  ispFreshDeliveriesOverride = ispOpt.freshDeliveries;
+                }
+              } catch (optErr) {
+                console.warn('[ISP] optimizer error:', optErr?.message || optErr);
               }
-            } catch (optErr) {
-              console.warn('[ISP] optimizer error:', optErr?.message || optErr);
             }
           }
         }
