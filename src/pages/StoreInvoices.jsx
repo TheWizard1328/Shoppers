@@ -1,23 +1,73 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { base44 } from '@/api/base44Client';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
-import { FileText, DollarSign, RefreshCw, Loader2, CheckCircle2, AlertCircle, Send, X } from 'lucide-react';
+import { FileText, RefreshCw, Loader2, CheckCircle2, Send } from 'lucide-react';
 import { format } from 'date-fns';
+
+/**
+ * Date-only fields ('YYYY-MM-DD') must never be read through `new Date(str)`:
+ * that parses them as UTC midnight, so every date west of Greenwich renders one
+ * day early (an invoice covering Dec 1 - Dec 31 showed "Nov 30 - Dec 30").
+ * This builds the date in local time from its parts instead.
+ */
+const parseDateOnly = (value) => {
+  if (!value) return null;
+  const match = String(value).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+};
+const formatDateOnly = (value, pattern = 'MMM d, yyyy') => {
+  const date = parseDateOnly(value);
+  return date ? format(date, pattern) : '—';
+};
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** Tabs styled like the yellow Draft / Approved / Sent row. */
+function FilterTabs({ value, onChange, options }) {
+  if (!options || options.length <= 1) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {options.map((option) => {
+        const active = String(value) === String(option.value);
+        return (
+          <button
+            key={String(option.value)}
+            type="button"
+            onClick={() => onChange(option.value)}
+            className={`px-3 h-8 rounded-md text-xs font-semibold transition-colors border ${
+              active
+                ? 'bg-amber-400 border-amber-500 text-slate-900 shadow-sm'
+                : 'bg-amber-50 dark:bg-slate-800 border-amber-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-amber-100 dark:hover:bg-slate-700'
+            }`}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 export default function StoreInvoices() {
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear().toString());
   const [selectedMonth, setSelectedMonth] = useState(String(new Date().getMonth() + 1).padStart(2, '0'));
-  const [invoices, setInvoices] = useState([]);
+  const [allInvoices, setAllInvoices] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [expandedInvoice, setExpandedInvoice] = useState(null);
   const [approvalNotes, setApprovalNotes] = useState('');
+  // Browsing filters (year / month / company), separate from the generate period.
+  const [yearFilter, setYearFilter] = useState('all');
+  const [monthFilter, setMonthFilter] = useState('all');
+  const [companyFilter, setCompanyFilter] = useState('all');
 
-  const availableYears = Array.from({ length: 3 }, (_, i) => 
+  const availableYears = Array.from({ length: 4 }, (_, i) =>
     (new Date().getFullYear() - i).toString()
   );
 
@@ -26,18 +76,16 @@ export default function StoreInvoices() {
     label: format(new Date(2024, i, 1), 'MMMM')
   }));
 
-  // Load invoices
+  // Load EVERY invoice once; the year / month / company tabs filter in place, so
+  // switching a tab is instant and never refetches.
   const loadInvoices = async () => {
     setIsLoading(true);
     try {
-      const results = await base44.entities.Invoice.filter({
-        billing_year: parseInt(selectedYear),
-        billing_month: parseInt(selectedMonth)
-      });
-      setInvoices(results || []);
+      const results = await base44.entities.Invoice.list('-billing_year', 1000);
+      setAllInvoices(Array.isArray(results) ? results : []);
     } catch (error) {
       console.error('Error loading invoices:', error);
-      setInvoices([]);
+      setAllInvoices([]);
     } finally {
       setIsLoading(false);
     }
@@ -45,7 +93,7 @@ export default function StoreInvoices() {
 
   useEffect(() => {
     loadInvoices();
-  }, [selectedYear, selectedMonth]);
+  }, []);
 
   // Generate invoices for the period
   const handleGenerateInvoices = async () => {
@@ -61,7 +109,7 @@ export default function StoreInvoices() {
       });
 
       const data = response?.data || response;
-      
+
       if (data.error) {
         if (data.error.includes('already exist')) {
           alert(`Invoices already exist for this period (${data.existingCount} invoices)`);
@@ -70,7 +118,9 @@ export default function StoreInvoices() {
         }
       } else {
         alert(`Successfully generated ${data.invoices.length} invoices`);
-        loadInvoices();
+        await loadInvoices();
+        setYearFilter(selectedYear);
+        setMonthFilter(String(parseInt(selectedMonth)));
       }
     } catch (error) {
       alert('Error generating invoices: ' + error.message);
@@ -136,14 +186,72 @@ export default function StoreInvoices() {
     overdue: 'bg-red-100 text-red-800'
   };
 
+  // ── TAB OPTIONS ────────────────────────────────────────────────────────────
+  const yearOptions = useMemo(() => {
+    const years = [...new Set(allInvoices.map((inv) => inv.billing_year).filter(Boolean))]
+      .sort((a, b) => b - a)
+      .map((year) => ({ value: String(year), label: String(year) }));
+    return [{ value: 'all', label: 'All Years' }, ...years];
+  }, [allInvoices]);
+
+  const monthOptions = useMemo(() => {
+    const scoped = yearFilter === 'all'
+      ? allInvoices
+      : allInvoices.filter((inv) => String(inv.billing_year) === String(yearFilter));
+    const monthsPresent = [...new Set(scoped.map((inv) => inv.billing_month).filter(Boolean))]
+      .sort((a, b) => a - b)
+      .map((month) => ({ value: String(month), label: MONTH_NAMES[month - 1] || `Month ${month}` }));
+    return [{ value: 'all', label: 'All Months' }, ...monthsPresent];
+  }, [allInvoices, yearFilter]);
+
+  const companyOptions = useMemo(() => {
+    const seen = new Map();
+    allInvoices.forEach((inv) => {
+      const name = (inv.company_name || '').trim();
+      if (!name) return;
+      const key = inv.company_id || name;
+      if (!seen.has(key)) seen.set(key, name);
+    });
+    const list = [...seen.entries()]
+      .sort((a, b) => a[1].localeCompare(b[1]))
+      .map(([key, name]) => ({ value: String(key), label: name }));
+    return [{ value: 'all', label: 'All Companies' }, ...list];
+  }, [allInvoices]);
+
+  // ── FILTERED SET ───────────────────────────────────────────────────────────
+  const invoices = useMemo(() => {
+    return allInvoices.filter((inv) => {
+      if (yearFilter !== 'all' && String(inv.billing_year) !== String(yearFilter)) return false;
+      if (monthFilter !== 'all' && String(inv.billing_month) !== String(monthFilter)) return false;
+      if (companyFilter !== 'all') {
+        const key = inv.company_id || (inv.company_name || '').trim();
+        if (String(key) !== String(companyFilter)) return false;
+      }
+      return true;
+    });
+  }, [allInvoices, yearFilter, monthFilter, companyFilter]);
+
   const draftInvoices = invoices.filter(inv => inv.status === 'draft');
   const pendingInvoices = invoices.filter(inv => inv.status === 'pending_approval');
   const approvedInvoices = invoices.filter(inv => inv.status === 'approved');
   const sentInvoices = invoices.filter(inv => inv.status === 'sent');
 
-  const totalDraft = draftInvoices.reduce((sum, inv) => sum + (inv.total_amount_due || 0), 0);
-  const totalApproved = approvedInvoices.reduce((sum, inv) => sum + (inv.total_amount_due || 0), 0);
-  const totalSent = sentInvoices.reduce((sum, inv) => sum + (inv.total_amount_due || 0), 0);
+  const sumDue = (list) => list.reduce((sum, inv) => sum + (inv.total_amount_due || 0), 0);
+  const sumDeliveries = (list) => list.reduce((sum, inv) => sum + (inv.total_billable_deliveries || 0), 0);
+  const totalDraft = sumDue(draftInvoices);
+  const totalApproved = sumDue(approvedInvoices);
+  const totalSent = sumDue(sentInvoices);
+
+  // The list scrolls inside its own box once there are more invoices than fit.
+  const scrollBox = 'max-h-[calc(100vh-420px)] min-h-[180px] overflow-y-auto pr-1 space-y-4';
+
+  const emptyState = (label) => (
+    <Card>
+      <CardContent className="py-8 text-center text-slate-500 dark:text-slate-400">
+        No {label} invoices for this selection
+      </CardContent>
+    </Card>
+  );
 
   return (
     <div className="min-h-screen p-6" style={{ background: 'var(--bg-slate-50)' }}>
@@ -167,9 +275,7 @@ export default function StoreInvoices() {
             <CardTitle>Generate Invoices</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            {/* OWNER REQUEST (Dec 14 2026): Year, Month and Generate Invoices sit
-                on ONE row at every width, so the period controls and the action
-                read as a single line instead of stacking on a phone. */}
+            {/* Year, Month and Generate Invoices sit on ONE row at every width. */}
             <div className="flex flex-row gap-2 items-end">
               <div className="w-[84px] shrink-0">
                 <label className="text-xs font-medium block mb-1.5">Year</label>
@@ -197,7 +303,7 @@ export default function StoreInvoices() {
                   </SelectContent>
                 </Select>
               </div>
-              <Button 
+              <Button
                 onClick={handleGenerateInvoices}
                 disabled={isGenerating}
                 className="gap-2 shrink-0 h-10 px-3"
@@ -225,24 +331,48 @@ export default function StoreInvoices() {
             <CardContent className="pt-6">
               <div className="text-sm text-slate-600 dark:text-slate-400 mb-2">Draft Invoices</div>
               <div className="text-2xl font-bold mb-1">{draftInvoices.length}</div>
-              <div className="text-sm text-slate-500 dark:text-slate-400">${totalDraft.toFixed(2)}</div>
+              <div className="text-sm text-slate-500 dark:text-slate-400">
+                ${totalDraft.toFixed(2)} · {sumDeliveries(draftInvoices)} deliveries
+              </div>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="pt-6">
-              <div className="text-sm text-slate-600 dark:text-slate-400 mb-2">Approved & Pending</div>
-              <div className="text-2xl font-bold mb-1">{approvedInvoices.length}</div>
-              <div className="text-sm text-slate-500 dark:text-slate-400">${totalApproved.toFixed(2)}</div>
+              <div className="text-sm text-slate-600 dark:text-slate-400 mb-2">Approved &amp; Pending</div>
+              <div className="text-2xl font-bold mb-1">{approvedInvoices.length + pendingInvoices.length}</div>
+              <div className="text-sm text-slate-500 dark:text-slate-400">
+                ${totalApproved.toFixed(2)} · {sumDeliveries(approvedInvoices) + sumDeliveries(pendingInvoices)} deliveries
+              </div>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="pt-6">
               <div className="text-sm text-slate-600 dark:text-slate-400 mb-2">Sent Invoices</div>
               <div className="text-2xl font-bold mb-1">{sentInvoices.length}</div>
-              <div className="text-sm text-slate-500 dark:text-slate-400">${totalSent.toFixed(2)}</div>
+              <div className="text-sm text-slate-500 dark:text-slate-400">
+                ${totalSent.toFixed(2)} · {sumDeliveries(sentInvoices)} deliveries
+              </div>
             </CardContent>
           </Card>
         </div>
+
+        {/* Folder-style filters: Year, Month, Company */}
+        <Card>
+          <CardContent className="pt-5 space-y-2.5">
+            <div className="flex items-center gap-2">
+              <span className="w-16 shrink-0 text-[10px] font-bold uppercase tracking-wide text-slate-400">Year</span>
+              <FilterTabs value={yearFilter} onChange={(value) => { setYearFilter(value); setMonthFilter('all'); }} options={yearOptions} />
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="w-16 shrink-0 text-[10px] font-bold uppercase tracking-wide text-slate-400">Month</span>
+              <FilterTabs value={monthFilter} onChange={setMonthFilter} options={monthOptions} />
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="w-16 shrink-0 text-[10px] font-bold uppercase tracking-wide text-slate-400">Company</span>
+              <FilterTabs value={companyFilter} onChange={setCompanyFilter} options={companyOptions} />
+            </div>
+          </CardContent>
+        </Card>
 
         {/* Invoices Tabs */}
         {isLoading ? (
@@ -254,112 +384,103 @@ export default function StoreInvoices() {
           </Card>
         ) : (
           <Tabs defaultValue="draft" className="w-full">
-            <TabsList>
+            <TabsList className="bg-amber-100/70 dark:bg-slate-800">
               <TabsTrigger value="draft">Draft ({draftInvoices.length})</TabsTrigger>
               <TabsTrigger value="approved">Approved ({approvedInvoices.length})</TabsTrigger>
               <TabsTrigger value="sent">Sent ({sentInvoices.length})</TabsTrigger>
             </TabsList>
 
             {/* Draft Invoices */}
-            <TabsContent value="draft" className="space-y-4">
-              {draftInvoices.length === 0 ? (
-                <Card>
-                  <CardContent className="py-8 text-center text-slate-500 dark:text-slate-400">
-                    No draft invoices for this period
-                  </CardContent>
-                </Card>
-              ) : (
-                draftInvoices.map((invoice) => (
-                  <InvoiceCard
-                    key={invoice.id}
-                    invoice={invoice}
-                    isExpanded={expandedInvoice === invoice.id}
-                    onToggleExpand={() => setExpandedInvoice(expandedInvoice === invoice.id ? null : invoice.id)}
-                    onApprove={() => handleApproveInvoice(invoice.id)}
-                    approvalNotes={approvalNotes}
-                    setApprovalNotes={setApprovalNotes}
-                    statusColors={statusColors}
-                  />
-                ))
-              )}
+            <TabsContent value="draft">
+              <div className={scrollBox}>
+                {draftInvoices.length === 0 ? emptyState('draft') : (
+                  draftInvoices.map((invoice) => (
+                    <InvoiceCard
+                      key={invoice.id}
+                      invoice={invoice}
+                      isExpanded={expandedInvoice === invoice.id}
+                      onToggleExpand={() => setExpandedInvoice(expandedInvoice === invoice.id ? null : invoice.id)}
+                      onApprove={() => handleApproveInvoice(invoice.id)}
+                      onReject={() => handleRejectInvoice(invoice.id)}
+                      approvalNotes={approvalNotes}
+                      setApprovalNotes={setApprovalNotes}
+                      statusColors={statusColors}
+                    />
+                  ))
+                )}
+              </div>
             </TabsContent>
 
             {/* Approved Invoices */}
-            <TabsContent value="approved" className="space-y-4">
-              {approvedInvoices.length === 0 ? (
-                <Card>
-                  <CardContent className="py-8 text-center text-slate-500 dark:text-slate-400">
-                    No approved invoices for this period
-                  </CardContent>
-                </Card>
-              ) : (
-                approvedInvoices.map((invoice) => (
-                  <Card key={invoice.id}>
-                    <CardContent className="pt-6">
-                      <div className="flex items-center justify-between gap-4">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-3 mb-2">
-                            <span className="font-semibold">{invoice.invoice_number}</span>
-                            <Badge className={statusColors[invoice.status]}>
-                              {invoice.status}
-                            </Badge>
+            <TabsContent value="approved">
+              <div className={scrollBox}>
+                {approvedInvoices.length === 0 ? emptyState('approved') : (
+                  approvedInvoices.map((invoice) => (
+                    <Card key={invoice.id}>
+                      <CardContent className="pt-6">
+                        <div className="flex items-center justify-between gap-4">
+                          <div className="flex-1">
+                            <div className="flex items-center gap-3 mb-2">
+                              <span className="font-semibold">{invoice.invoice_number}</span>
+                              <Badge className={statusColors[invoice.status]}>
+                                {invoice.status}
+                              </Badge>
+                            </div>
+                            <div className="text-sm text-slate-600 dark:text-slate-400">{invoice.store_name}</div>
+                            <div className="text-sm text-slate-500 dark:text-slate-400">
+                              {invoice.total_billable_deliveries} deliveries × ${(invoice.app_fee_per_delivery || 0).toFixed(2)}
+                            </div>
+                            <DeliveryBreakdown invoice={invoice} compact />
                           </div>
-                          <div className="text-sm text-slate-600 dark:text-slate-400">{invoice.store_name}</div>
-                          <div className="text-sm text-slate-500 dark:text-slate-400">
-                            {invoice.total_billable_deliveries} deliveries × ${invoice.app_fee_per_delivery.toFixed(2)}
+                          <div className="text-right">
+                            <div className="text-2xl font-bold">${(invoice.total_amount_due || 0).toFixed(2)}</div>
+                            <Button
+                              onClick={() => handleSendInvoice(invoice.id)}
+                              size="sm"
+                              className="mt-2 gap-2"
+                            >
+                              <Send className="w-4 h-4" />
+                              Send
+                            </Button>
                           </div>
                         </div>
-                        <div className="text-right">
-                          <div className="text-2xl font-bold">${invoice.total_amount_due.toFixed(2)}</div>
-                          <Button 
-                            onClick={() => handleSendInvoice(invoice.id)}
-                            size="sm"
-                            className="mt-2 gap-2"
-                          >
-                            <Send className="w-4 h-4" />
-                            Send
-                          </Button>
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))
-              )}
+                      </CardContent>
+                    </Card>
+                  ))
+                )}
+              </div>
             </TabsContent>
 
             {/* Sent Invoices */}
-            <TabsContent value="sent" className="space-y-4">
-              {sentInvoices.length === 0 ? (
-                <Card>
-                  <CardContent className="py-8 text-center text-slate-500 dark:text-slate-400">
-                    No sent invoices for this period
-                  </CardContent>
-                </Card>
-              ) : (
-                sentInvoices.map((invoice) => (
-                  <Card key={invoice.id}>
-                    <CardContent className="pt-6">
-                      <div className="flex items-center justify-between gap-4">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-3 mb-2">
-                            <span className="font-semibold">{invoice.invoice_number}</span>
-                            <Badge className={statusColors[invoice.status]}>
-                              {invoice.status}
-                            </Badge>
+            <TabsContent value="sent">
+              <div className={scrollBox}>
+                {sentInvoices.length === 0 ? emptyState('sent') : (
+                  sentInvoices.map((invoice) => (
+                    <Card key={invoice.id}>
+                      <CardContent className="pt-6">
+                        <div className="flex items-center justify-between gap-4">
+                          <div className="flex-1">
+                            <div className="flex items-center gap-3 mb-2">
+                              <span className="font-semibold">{invoice.invoice_number}</span>
+                              <Badge className={statusColors[invoice.status]}>
+                                {invoice.status}
+                              </Badge>
+                            </div>
+                            <div className="text-sm text-slate-600 dark:text-slate-400">{invoice.store_name}</div>
+                            <div className="text-sm text-slate-500 dark:text-slate-400">
+                              {invoice.total_billable_deliveries} deliveries · Sent: {formatDateOnly(invoice.sent_at)}
+                            </div>
+                            <DeliveryBreakdown invoice={invoice} compact />
                           </div>
-                          <div className="text-sm text-slate-600 dark:text-slate-400">{invoice.store_name}</div>
-                          <div className="text-sm text-slate-500 dark:text-slate-400">
-                            Sent: {format(new Date(invoice.sent_at), 'MMM dd, yyyy')}
+                          <div className="text-right">
+                            <div className="text-2xl font-bold">${(invoice.total_amount_due || 0).toFixed(2)}</div>
                           </div>
                         </div>
-                        <div className="text-right">
-                          <div className="text-2xl font-bold">${invoice.total_amount_due.toFixed(2)}</div>
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))
-              )}
+                      </CardContent>
+                    </Card>
+                  ))
+                )}
+              </div>
             </TabsContent>
           </Tabs>
         )}
@@ -368,20 +489,69 @@ export default function StoreInvoices() {
   );
 }
 
+/**
+ * The delivery counts behind an invoice. The total is always shown; the split
+ * (completed, failed, interstore, after-hours) appears when the invoice carries
+ * it, and returns are labelled as a subset of failed so nothing double-counts.
+ */
+function DeliveryBreakdown({ invoice, compact = false }) {
+  const completed = invoice.completed_deliveries || 0;
+  const failed = invoice.failed_deliveries || 0;
+  const interstore = invoice.interstore_deliveries || 0;
+  const returns = invoice.return_deliveries || 0;
+  const afterHours = invoice.after_hours_deliveries || 0;
+  const hasSplit = (completed + failed + interstore + afterHours) > 0;
+
+  if (!hasSplit) {
+    return (
+      <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+        {invoice.total_billable_deliveries || 0} billable deliveries
+      </div>
+    );
+  }
+
+  const parts = [
+    `Completed ${completed}`,
+    `Failed ${failed}`,
+    `Interstore ${interstore}`,
+    `After-hours ${afterHours}`
+  ];
+
+  if (compact) {
+    return (
+      <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+        {parts.join(' · ')}{returns > 0 ? ` · Returns ${returns} (in failed)` : ''}
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+      {parts.map((part) => (
+        <div key={part} className="text-slate-600 dark:text-slate-300">{part}</div>
+      ))}
+      {returns > 0 && (
+        <div className="col-span-2 text-slate-500 dark:text-slate-400">Returns {returns} (included in failed)</div>
+      )}
+    </div>
+  );
+}
+
 // Invoice Card Component for Draft invoices with approval form
-function InvoiceCard({ 
-  invoice, 
-  isExpanded, 
-  onToggleExpand, 
-  onApprove, 
-  approvalNotes, 
+function InvoiceCard({
+  invoice,
+  isExpanded,
+  onToggleExpand,
+  onApprove,
+  onReject,
+  approvalNotes,
   setApprovalNotes,
-  statusColors 
+  statusColors
 }) {
   return (
     <Card>
       <CardContent className="pt-6">
-        <div 
+        <div
           className="flex items-center justify-between gap-4 cursor-pointer"
           onClick={onToggleExpand}
         >
@@ -391,14 +561,18 @@ function InvoiceCard({
               <Badge className={statusColors[invoice.status]}>
                 {invoice.status}
               </Badge>
+              {invoice.company_name && (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">{invoice.company_name}</span>
+              )}
             </div>
             <div className="text-sm text-slate-600 dark:text-slate-400">{invoice.store_name}</div>
             <div className="text-sm text-slate-500 dark:text-slate-400">
-              {invoice.total_billable_deliveries} deliveries × ${invoice.app_fee_per_delivery.toFixed(2)}
+              {invoice.total_billable_deliveries} deliveries × ${(invoice.app_fee_per_delivery || 0).toFixed(2)}
             </div>
+            <DeliveryBreakdown invoice={invoice} compact />
           </div>
           <div className="text-right">
-            <div className="text-2xl font-bold">${invoice.total_amount_due.toFixed(2)}</div>
+            <div className="text-2xl font-bold">${(invoice.total_amount_due || 0).toFixed(2)}</div>
           </div>
         </div>
 
@@ -407,23 +581,28 @@ function InvoiceCard({
             <div className="grid grid-cols-2 gap-4 text-sm">
               <div>
                 <span className="text-slate-600 dark:text-slate-400">Subtotal:</span>
-                <div className="font-semibold">${invoice.subtotal.toFixed(2)}</div>
+                <div className="font-semibold">${(invoice.subtotal || 0).toFixed(2)}</div>
               </div>
               <div>
                 <span className="text-slate-600 dark:text-slate-400">Taxes:</span>
-                <div className="font-semibold">${invoice.taxes.toFixed(2)}</div>
+                <div className="font-semibold">${(invoice.taxes || 0).toFixed(2)}</div>
               </div>
               <div className="col-span-2">
                 <span className="text-slate-600 dark:text-slate-400">Billing Period:</span>
                 <div className="font-semibold">
-                  {format(new Date(invoice.billing_start_date), 'MMM dd, yyyy')} - {format(new Date(invoice.billing_end_date), 'MMM dd, yyyy')}
+                  {formatDateOnly(invoice.billing_start_date)} - {formatDateOnly(invoice.billing_end_date)}
                 </div>
+              </div>
+              <div className="col-span-2">
+                <span className="text-slate-600 dark:text-slate-400">Deliveries billed:</span>
+                <div className="font-semibold">{invoice.total_billable_deliveries || 0}</div>
+                <DeliveryBreakdown invoice={invoice} />
               </div>
             </div>
 
             <div>
               <label className="text-sm font-medium block mb-2">Review Notes</label>
-              <textarea 
+              <textarea
                 className="w-full border rounded-md p-2 text-sm"
                 rows={3}
                 value={approvalNotes}
@@ -433,13 +612,22 @@ function InvoiceCard({
             </div>
 
             <div className="flex gap-3">
-              <Button 
+              <Button
                 onClick={() => onApprove()}
                 className="flex-1 gap-2 bg-emerald-600 hover:bg-emerald-700"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 Approve
               </Button>
+              {onReject && (
+                <Button
+                  onClick={() => onReject()}
+                  variant="outline"
+                  className="gap-2"
+                >
+                  Reject
+                </Button>
+              )}
             </div>
           </div>
         )}

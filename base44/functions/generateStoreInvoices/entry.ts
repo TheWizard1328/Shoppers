@@ -154,8 +154,27 @@ Deno.serve(async (req) => {
     const storeIds = new Set(stores.map((store) => store.id));
     const storeById = new Map(stores.map((store) => [store.id, store]));
 
+    // Company names, so a shared store's invoice can name the company it bills.
+    const companiesRaw = await base44.asServiceRole.entities.Company.list('', 500).catch(() => []);
+    const companyNameById = new Map((Array.isArray(companiesRaw) ? companiesRaw : [])
+      .filter((c) => c && c.id)
+      .map((c) => [c.id, c.name || c.company_name || '']));
+
+    // Billable counts are grouped per store AND per company (owner decision
+    // Dec 14 2026: a store shared by two companies bills each of them for its
+    // own deliveries), with the delivery breakdown kept for the invoice rows.
+    const emptyBucket = () => ({
+      total: 0, completed: 0, failed: 0, interstore: 0, returns: 0, after_hours: 0
+    });
+    const buckets = new Map(); // `${storeId}::${companyId}` -> bucket
+    const bucketKey = (storeId, companyId) => `${storeId}::${companyId || ''}`;
+    const bucketFor = (storeId, companyId) => {
+      const key = bucketKey(storeId, companyId);
+      if (!buckets.has(key)) buckets.set(key, { store_id: storeId, company_id: companyId || null, ...emptyBucket() });
+      return buckets.get(key);
+    };
+
     const BATCH = 1000;
-    const billableByStore = new Map();
     let fetched = 0;
     let skip = 0;
     while (true) {
@@ -179,11 +198,25 @@ Deno.serve(async (req) => {
         const store = storeById.get(storeId);
         const storePaysFees = wasPayingFeesOnDate(store, delivery.delivery_date || periodStart);
         if (!isAppFeePayableDelivery(delivery, storePaysFees)) continue;
-        billableByStore.set(storeId, (billableByStore.get(storeId) || 0) + 1);
+        const bucket = bucketFor(storeId, delivery.company_id || null);
+        bucket.total += 1;
+        if (isAfterHoursPickupDelivery(delivery)) bucket.after_hours += 1;
+        else if (isInterStoreDelivery(delivery)) bucket.interstore += 1;
+        else if (isCompletedStatus(delivery)) bucket.completed += 1;
+        else if (isFailedStatus(delivery)) {
+          bucket.failed += 1;
+          if (/Return/i.test(String(delivery.patient_name || ''))) bucket.returns += 1;
+        }
       }
       if (batch.length < BATCH) break;
       skip += BATCH;
     }
+
+    // Keep a per-store total for the "was this store billed at all" test.
+    const billableByStore = new Map();
+    buckets.forEach((bucket) => {
+      billableByStore.set(bucket.store_id, (billableByStore.get(bucket.store_id) || 0) + bucket.total);
+    });
 
     // A store gets an invoice when it was paying fees at some point in the
     // month, so a store that stopped paying mid-month still gets its partial
@@ -215,8 +248,22 @@ Deno.serve(async (req) => {
     const today = new Date();
     const newInvoices = [];
 
+    const storeRows = [];
     for (const store of applicableStores) {
-      const totalBillable = billableByStore.get(store.id) || 0;
+      const storeBuckets = [];
+      buckets.forEach((bucket) => { if (bucket.store_id === store.id) storeBuckets.push(bucket); });
+      // A store that pays fees but ran nothing this month still gets its zero
+      // invoice, so the store list on the page never has a silent gap.
+      if (storeBuckets.length === 0) {
+        storeBuckets.push({ store_id: store.id, company_id: null, ...emptyBucket() });
+      }
+      storeBuckets
+        .sort((a, b) => String(a.company_id || '').localeCompare(String(b.company_id || '')))
+        .forEach((bucket) => storeRows.push({ store, bucket }));
+    }
+
+    for (const { store, bucket } of storeRows) {
+      const totalBillable = bucket.total;
       const subtotal = Math.round(totalBillable * appFeeRate * 100) / 100;
       const taxes = 0; // Tax follows the store's province in the invoicing build
       const totalDue = Math.round((subtotal + taxes) * 100) / 100;
@@ -229,11 +276,18 @@ Deno.serve(async (req) => {
         store_id: store.id,
         store_name: store.name,
         store_abbreviation: store.abbreviation,
+        company_id: bucket.company_id || null,
+        company_name: bucket.company_id ? (companyNameById.get(bucket.company_id) || '') : '',
         billing_year: year,
         billing_month: month,
         billing_start_date: periodStart,
         billing_end_date: periodEnd,
         total_billable_deliveries: totalBillable,
+        completed_deliveries: bucket.completed,
+        failed_deliveries: bucket.failed,
+        interstore_deliveries: bucket.interstore,
+        return_deliveries: bucket.returns,
+        after_hours_deliveries: bucket.after_hours,
         app_fee_per_delivery: appFeeRate,
         subtotal,
         taxes,

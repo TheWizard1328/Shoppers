@@ -48,7 +48,7 @@
     "subtotal": {
       "type": "number",
       "default": 0,
-      "description": "Subtotal (billable deliveries \u00d7 fee per delivery)"
+      "description": "Subtotal (billable deliveries × fee per delivery)"
     },
     "taxes": {
       "type": "number",
@@ -100,6 +100,39 @@
     "notes": {
       "type": "string",
       "description": "Admin notes about invoice"
+    },
+    "company_id": {
+      "type": "string",
+      "description": "Company this invoice is billed to (a shared store gets one invoice per company)"
+    },
+    "company_name": {
+      "type": "string",
+      "description": "Company name (denormalized for quick access)"
+    },
+    "completed_deliveries": {
+      "type": "number",
+      "default": 0,
+      "description": "Completed patient deliveries in the period"
+    },
+    "failed_deliveries": {
+      "type": "number",
+      "default": 0,
+      "description": "Failed patient deliveries in the period"
+    },
+    "interstore_deliveries": {
+      "type": "number",
+      "default": 0,
+      "description": "ISP/ISD inter-store legs in the period"
+    },
+    "return_deliveries": {
+      "type": "number",
+      "default": 0,
+      "description": "Returns in the period (a subset of failed)"
+    },
+    "after_hours_deliveries": {
+      "type": "number",
+      "default": 0,
+      "description": "After-hours pickups in the period"
     }
   },
   "required": [
