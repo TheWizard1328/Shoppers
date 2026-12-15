@@ -93,7 +93,11 @@ function DeliveryMarkers({
   // (nothing to compare against, so the names stay rather than hiding them).
   const _clusterViewerScope = React.useMemo(() => {
     try {
-      const au = _viewerAppUser;
+      // The AppUser record is the richest source (app_roles + store_ids), but the
+      // platform currentUser carries the same two fields and is what DeliveryMap
+      // already uses for its own other-store placeholder rule, so fall back to it
+      // rather than silently dropping the mask while AppUsers are still loading.
+      const au = _viewerAppUser || _markerViewer || null;
       if (!au) return null;
       if (isAppOwner(_markerViewer)) return null;
       if (userHasRole(au, 'admin')) return null;
