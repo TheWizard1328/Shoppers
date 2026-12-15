@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
-import { FileText, RefreshCw, Loader2, CheckCircle2, Send } from 'lucide-react';
+import { FileText, RefreshCw, Loader2, CheckCircle2, Send, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
 
 /**
@@ -62,6 +62,10 @@ export default function StoreInvoices() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [expandedInvoice, setExpandedInvoice] = useState(null);
   const [approvalNotes, setApprovalNotes] = useState('');
+  // Draft deletion: only draft invoices are ever deletable, one at a time or in
+  // bulk from the selection below.
+  const [selectedDraftIds, setSelectedDraftIds] = useState([]);
+  const [isDeleting, setIsDeleting] = useState(false);
   // Browsing filters (year / month / company), separate from the generate period.
   const [yearFilter, setYearFilter] = useState('all');
   const [monthFilter, setMonthFilter] = useState('all');
@@ -94,6 +98,12 @@ export default function StoreInvoices() {
   useEffect(() => {
     loadInvoices();
   }, []);
+
+  // A selection only ever applies to the drafts currently on screen, so changing
+  // a folder never leaves hidden invoices queued for deletion.
+  useEffect(() => {
+    setSelectedDraftIds([]);
+  }, [yearFilter, monthFilter, companyFilter]);
 
   // Generate invoices for the period
   const handleGenerateInvoices = async () => {
@@ -175,6 +185,38 @@ export default function StoreInvoices() {
     } catch (error) {
       alert('Error rejecting invoice: ' + error.message);
     }
+  };
+
+  // ── DRAFT DELETION ─────────────────────────────────────────────────────────
+  // Base44's delete moves a record to the entity's trash, so a mis-click is
+  // recoverable from Recently deleted in the dashboard.
+  const deleteDrafts = async (ids) => {
+    const drafts = allInvoices.filter((inv) => ids.includes(inv.id) && inv.status === 'draft');
+    if (drafts.length === 0) {
+      alert('Only draft invoices can be deleted.');
+      return;
+    }
+    const label = drafts.length === 1
+      ? `Delete draft invoice ${drafts[0].invoice_number} (${drafts[0].store_name})?`
+      : `Delete ${drafts.length} draft invoices?`;
+    if (!window.confirm(`${label}\n\nDrafts can be regenerated for the period afterwards.`)) return;
+
+    setIsDeleting(true);
+    const results = await Promise.allSettled(drafts.map((inv) => base44.entities.Invoice.delete(inv.id)));
+    const failed = results.filter((r) => r.status === 'rejected');
+    setIsDeleting(false);
+    setSelectedDraftIds([]);
+    setExpandedInvoice(null);
+    await loadInvoices();
+    if (failed.length > 0) {
+      alert(`${drafts.length - failed.length} deleted, ${failed.length} failed: ${failed[0].reason?.message || 'unknown error'}`);
+    }
+  };
+
+  const toggleDraftSelected = (invoiceId) => {
+    setSelectedDraftIds((prev) => prev.includes(invoiceId)
+      ? prev.filter((id) => id !== invoiceId)
+      : [...prev, invoiceId]);
   };
 
   const statusColors = {
@@ -392,6 +434,31 @@ export default function StoreInvoices() {
 
             {/* Draft Invoices */}
             <TabsContent value="draft">
+              {draftInvoices.length > 0 && (
+                <div className="flex items-center justify-between gap-3 mb-3 px-1">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      className="w-4 h-4 accent-red-600"
+                      checked={draftInvoices.every((inv) => selectedDraftIds.includes(inv.id))}
+                      onChange={(event) => setSelectedDraftIds(event.target.checked ? draftInvoices.map((inv) => inv.id) : [])}
+                    />
+                    Select all drafts ({draftInvoices.length})
+                  </label>
+                  {selectedDraftIds.length > 0 && (
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      disabled={isDeleting}
+                      onClick={() => deleteDrafts(selectedDraftIds)}
+                      className="gap-1.5 h-8"
+                    >
+                      {isDeleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                      Delete {selectedDraftIds.length}
+                    </Button>
+                  )}
+                </div>
+              )}
               <div className={scrollBox}>
                 {draftInvoices.length === 0 ? emptyState('draft') : (
                   draftInvoices.map((invoice) => (
@@ -402,6 +469,10 @@ export default function StoreInvoices() {
                       onToggleExpand={() => setExpandedInvoice(expandedInvoice === invoice.id ? null : invoice.id)}
                       onApprove={() => handleApproveInvoice(invoice.id)}
                       onReject={() => handleRejectInvoice(invoice.id)}
+                      onDelete={() => deleteDrafts([invoice.id])}
+                      isSelected={selectedDraftIds.includes(invoice.id)}
+                      onToggleSelect={() => toggleDraftSelected(invoice.id)}
+                      isDeleting={isDeleting}
                       approvalNotes={approvalNotes}
                       setApprovalNotes={setApprovalNotes}
                       statusColors={statusColors}
@@ -544,10 +615,15 @@ function InvoiceCard({
   onToggleExpand,
   onApprove,
   onReject,
+  onDelete,
+  isSelected = false,
+  onToggleSelect,
+  isDeleting = false,
   approvalNotes,
   setApprovalNotes,
   statusColors
 }) {
+  const canDelete = invoice.status === 'draft';
   return (
     <Card>
       <CardContent className="pt-6">
@@ -557,6 +633,15 @@ function InvoiceCard({
         >
           <div className="flex-1">
             <div className="flex items-center gap-3 mb-2">
+              {onToggleSelect && (
+                <input
+                  type="checkbox"
+                  className="w-4 h-4 accent-red-600"
+                  checked={isSelected}
+                  onClick={(event) => event.stopPropagation()}
+                  onChange={onToggleSelect}
+                />
+              )}
               <span className="font-semibold">{invoice.invoice_number}</span>
               <Badge className={statusColors[invoice.status]}>
                 {invoice.status}
@@ -573,6 +658,19 @@ function InvoiceCard({
           </div>
           <div className="text-right">
             <div className="text-2xl font-bold">${(invoice.total_amount_due || 0).toFixed(2)}</div>
+            {canDelete && onDelete && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={isDeleting}
+                onClick={(event) => { event.stopPropagation(); onDelete(); }}
+                className="mt-2 gap-1.5 h-8 text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/40"
+                title="Delete this draft invoice"
+              >
+                <Trash2 className="w-4 h-4" />
+                Delete
+              </Button>
+            )}
           </div>
         </div>
 
