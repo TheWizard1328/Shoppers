@@ -702,10 +702,46 @@ async function _performRouteOptimizationInner({
       // regenerator, deviation editor, breadcrumb edits) still call the standalone
       // generator directly and are untouched.
       const _enginePolyLegs = (optimizeData?.writeBatch || []).filter((w) => w?.data?.encoded_polyline != null).length;
-      const _engineDrewFullSet = engineResult?.polylinesDrawn === true && _enginePolyLegs > 0;
+      // ── THE ENGINE'S LEG COUNT MUST COVER THE ROUTE (owner report Dec 15 2026) ─
+      // "his current first stop was just clicked to start on and when the route
+      // optimizer ran everything ordered correctly but it only polylined that
+      // stop... all the remaining stops kept their original polylines." The old
+      // gate accepted ANY leg as proof of a full pass: polylinesDrawn is just
+      // sectionByStopId.size > 0, so a chain that covered the started stop and
+      // nothing else (the rest still pending, which the server never gives a leg)
+      // counted as complete, the repair pass below was skipped, and every other
+      // stop kept a leg stamped with a predecessor it no longer follows.
+      // Two rules now:
+      //   1. the engine's legs must reach every ACTIVE stop on the route
+      //      (en_route / in_transit — a pending stop never carries a leg, owner
+      //      rule Nov 24 2026, so it is not counted);
+      //   2. a START always repairs (owner directive Oct 27 2026: "Start ALWAYS
+      //      regenerates every active leg — the order-unchanged skip must never
+      //      keep stale pre-Start legs"), because a Start is the one action that
+      //      moves the chain's head and must never leave an old leg behind.
+      const _activeStopsNeedingLeg = (() => {
+        try {
+          const excluded = new Set((excludeStopIds || []).map((v) => String(v)));
+          return (resolvedDeliveries || []).filter((d) => {
+            if (!d || !d.id) return false;
+            const st = String(d.status || '').toLowerCase();
+            if (st === 'pending') return false;
+            if (TERMINAL_STATUSES.includes(st)) return false;
+            if (excluded.has(String(d.id))) return false;
+            return true;
+          }).length;
+        } catch (_) { return 0; }
+      })();
+      const _isStartRun = source === 'start_button' || source === 'terminal_out_of_order';
+      const _engineCoveredRoute = _enginePolyLegs >= _activeStopsNeedingLeg;
+      const _engineDrewFullSet = engineResult?.polylinesDrawn === true && _enginePolyLegs > 0
+        && _engineCoveredRoute && !_isStartRun;
       if (_engineDrewFullSet) {
         console.log(`[RouteOptimization] ${source} — SINGLE polyline pass: engine drew ${_enginePolyLegs} leg(s) in its own chain, full repolyline skipped (no duplicate Google call)`);
       } else {
+        if (_enginePolyLegs > 0 && (!_engineCoveredRoute || _isStartRun)) {
+          console.warn(`[RouteOptimization] ${source} — engine drew ${_enginePolyLegs} leg(s) for ${_activeStopsNeedingLeg} active stop(s)${_isStartRun ? ' on a START (always repaired)' : ' (partial chain)'} — running the full repolyline repair pass`);
+        }
         console.log(`[RouteOptimization] ${source} — engine produced no leg geometry (polylinesDrawn=${engineResult?.polylinesDrawn === true}), running the full repolyline repair pass`);
       try {
         const { repolylineActiveRoute } = await import('./repolylineActiveRoute');
