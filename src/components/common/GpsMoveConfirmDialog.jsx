@@ -6,7 +6,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogDescription,
-  AlertDialogFooter,
   AlertDialogCancel,
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
@@ -75,7 +74,14 @@ export default function GpsMoveConfirmDialog({ open, details, patientName, onCan
             </div>
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter>
+        {/* OWNER RULE (Dec 15 2026): the two buttons sit side by side with
+            Cancel on the left and Update anyway on the right, on a phone as
+            well. AlertDialogFooter's own classes are flex-col-reverse below the
+            sm breakpoint (stacked, Update on top), and a flex-row override would
+            fight it in the same utility layer, so this row is a plain div with
+            only the direction it needs. Both buttons share flex-1 so they split
+            the panel evenly. */}
+        <div className="mt-4 flex flex-row items-center justify-end gap-2">
           {/* The plain outline variant is built entirely from theme tokens
               (border-input / bg-background / hover:bg-accent), so it is correct
               in both themes without overrides. It replaces the hardcoded
@@ -84,18 +90,18 @@ export default function GpsMoveConfirmDialog({ open, details, patientName, onCan
           <AlertDialogCancel
             onClick={onCancel}
             disabled={busy}
-            className="min-w-[96px]"
+            className="flex-1"
           >
             Cancel
           </AlertDialogCancel>
           <AlertDialogAction
             onClick={(e) => { e.preventDefault(); onConfirm?.(); }}
             disabled={busy}
-            className="bg-amber-600 text-white hover:bg-amber-700 dark:bg-amber-500 dark:text-slate-900 dark:hover:bg-amber-400"
+            className="flex-1 bg-amber-600 text-white hover:bg-amber-700 dark:bg-amber-500 dark:text-slate-900 dark:hover:bg-amber-400"
           >
             {busy ? "Updating…" : "Update anyway"}
           </AlertDialogAction>
-        </AlertDialogFooter>
+        </div>
       </AlertDialogContent>
     </AlertDialog>
   );
