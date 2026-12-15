@@ -62,21 +62,70 @@ Deno.serve(async (req) => {
       return Response.json({ error: 'missing_key', message: 'BASE44_PERSONAL_API_KEY is not set on this app' }, { status: 500 });
     }
 
-    const res = await fetch(`https://app.base44.com/api/apps/${APP_ID}/embed-url`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, target: 'live_preview' }),
-    });
+    // OWNER REPORT (Dec 14 2026): "My store owner test account is still running the
+    // live version it will not load the preview. This test account for
+    // wizardworxx@gmail.com should load the app the exact same way my app owner
+    // account does."
+    //
+    // ROOT CAUSE (verified by calling the platform endpoint directly): minting an
+    // embed sign-in for an EDITOR needs "a workspace key or their own token". The
+    // store owner test account is an app editor (collaborator_role editor), so the
+    // shared PREVIEW_MINT_KEY (a service identity) is refused:
+    //   403 {"error":{"code":"privileged_user","message":"Service identities cannot
+    //   be signed in by embed. The owner and editors can, by a workspace key or
+    //   their own token only."}}
+    // The owner's own email mints fine with the same key, which is why only this
+    // account was stuck on live. So when a real signed-in caller asks for their own
+    // link we forward THEIR bearer token first (the documented route for editors)
+    // and only fall back to the shared key. The owner's path is unchanged: their own
+    // token works too, and if it ever did not, the key still does.
+    const callerToken = (() => {
+      const raw = req.headers.get('authorization') || req.headers.get('Authorization') || '';
+      const m = /^bearer\s+(.+)$/i.exec(raw.trim());
+      return m ? m[1].trim() : '';
+    })();
+    const bearers: { via: string; token: string }[] = [];
+    if (!serviceCall && callerToken) bearers.push({ via: 'caller_token', token: callerToken });
+    bearers.push({ via: 'mint_key', token: apiKey });
 
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.embed_url) {
+    let res: Response | null = null;
+    let data: any = {};
+    let via = '';
+    let lastStatus = 0;
+    for (const bearer of bearers) {
+      const attempt = await fetch(`https://app.base44.com/api/apps/${APP_ID}/embed-url`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${bearer.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, target: 'live_preview' }),
+      });
+      const body = await attempt.json().catch(() => ({}));
+      lastStatus = attempt.status;
+      console.log(`[previewEmbedUrl] mint email=${email} via=${bearer.via} status=${attempt.status}`);
+      if (attempt.ok && body?.embed_url) {
+        res = attempt;
+        data = body;
+        via = bearer.via;
+        break;
+      }
+      // Only a rejected identity is worth retrying with the other credential; a
+      // real outage should not be hammered twice.
+      if (attempt.status !== 401 && attempt.status !== 403) {
+        return Response.json(
+          { error: 'mint_failed', status: attempt.status, detail: body },
+          { status: 502 },
+        );
+      }
+      data = body;
+    }
+
+    if (!res || !data?.embed_url) {
       return Response.json(
-        { error: 'mint_failed', status: res.status, detail: data },
+        { error: 'mint_failed', status: lastStatus, detail: data },
         { status: 502 },
       );
     }
 
-    return Response.json({ embed_url: data.embed_url, expires_in: data.expires_in ?? null });
+    return Response.json({ embed_url: data.embed_url, expires_in: data.expires_in ?? null, via });
   } catch (err) {
     return Response.json({ error: 'unexpected', message: String(err?.message || err) }, { status: 500 });
   }
