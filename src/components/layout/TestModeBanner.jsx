@@ -62,7 +62,9 @@ export default function TestModeBanner() {
     >
       <UserRound className="w-3.5 h-3.5 flex-shrink-0" />
       <span className="truncate">
-        Acting as Dispatcher{cfg?.mirrored_from ? ` — ${cfg.mirrored_from}` : ''}
+        {cfg?.mode === 'app_owner'
+          ? `Acting as App Owner${cfg?.as_owner_name || cfg?.mirrored_from ? ` — ${cfg.as_owner_name || cfg.mirrored_from}` : ''}`
+          : `Acting as Dispatcher${cfg?.mirrored_from ? ` — ${cfg.mirrored_from}` : ''}`}
       </span>
       <button
         type="button"

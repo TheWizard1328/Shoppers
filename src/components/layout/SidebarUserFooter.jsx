@@ -627,7 +627,7 @@ export default function SidebarUserFooter({
                 setShowLogoutConfirm(true);
               }
             }}
-            title={canOpenTestDialog ? 'Test as Dispatcher' : (currentUser?.app_roles?.includes('dispatcher') && !currentUser?.app_roles?.includes('admin') ? 'Tap to log out' : undefined)}>
+            title={canOpenTestDialog ? 'Test as Dispatcher or App Owner' : (currentUser?.app_roles?.includes('dispatcher') && !currentUser?.app_roles?.includes('admin') ? 'Tap to log out' : undefined)}>
             
             <div className="w-9 h-9 rounded-full flex items-center justify-center relative flex-shrink-0" style={{ background: getUserAvatarGradient(currentUser) }}>
               <span className="text-white font-bold text-sm">{(getDriverDisplayName(currentUser) || 'U')?.charAt(0)}</span>
@@ -652,7 +652,7 @@ export default function SidebarUserFooter({
                   );
                 })()}
                 {currentUser?.__testModeActive && (
-                  <span className="text-[10px] font-bold px-1.5 py-0 rounded-full bg-red-600 text-white flex-shrink-0" title="Acting as dispatcher — tap avatar to exit">
+                  <span className="text-[10px] font-bold px-1.5 py-0 rounded-full bg-red-600 text-white flex-shrink-0" title={currentUser?.__testModeMode === 'app_owner' ? 'Acting as App Owner (owner-test account) — tap avatar to exit' : 'Acting as dispatcher — tap avatar to exit'}>
                     TEST
                   </span>
                 )}

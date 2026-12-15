@@ -149,6 +149,10 @@ const PINNED_APP_OWNER_PLATFORM_USER_ID = '68570f3cd01bfa2d2408a9d7';
 
 export const isPinnedAppOwnerViewer = (appUser) => {
   if (!appUser) return false;
+  // TEST MODE (owner request Dec 15 2026): while the app owner is testing AS the
+  // owner-TEST account, the pinned-owner exemption is off, so his views are
+  // store-scoped exactly like that account's own views.
+  if (appUser.__testModeAsAppOwner === true) return false;
   if (appUser.is_app_owner === true) return true;
   return [appUser.user_id, appUser.id]
     .filter(Boolean)

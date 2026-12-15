@@ -3,6 +3,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Button } from '@/components/ui/button';
 import { FlaskConical, DoorOpen, UserRound } from 'lucide-react';
 import { isTestModeActive, getTestModeConfig, activateTestMode, exitTestMode } from '@/components/utils/testMode';
+import { APP_OWNER_EMAILS, APP_OWNER_PLATFORM_USER_IDS, APP_OWNER_PLATFORM_USER_ID } from '@/components/utils/userRoles';
 import { getUserAvatarGradient } from '@/components/layout/sidebarUserUtils';
 import { formatPhoneNumber } from '@/components/utils/phoneFormatter';
 
@@ -49,6 +50,24 @@ export default function TestAsDispatcherDialog({ open, onOpenChange, appUsers, s
       });
   }, [appUsers, storeSortOrderById]);
 
+  // OWNER REQUEST (Dec 15 2026): the same dialog must also let the app owner
+  // test AS an app owner, using the owner-TEST account (wizardworxx@gmail.com).
+  // Those accounts are listed in userRoles APP_OWNER_PLATFORM_USER_IDS /
+  // APP_OWNER_EMAILS; the pinned owner's own record is skipped because testing
+  // as himself changes nothing.
+  const ownerTestAccounts = useMemo(() => {
+    return (appUsers || [])
+      .filter((u) => {
+        if (!u) return false;
+        const ids = [u.user_id, u.id].filter(Boolean).map(String);
+        if (ids.includes(APP_OWNER_PLATFORM_USER_ID)) return false;
+        if (ids.some((v) => APP_OWNER_PLATFORM_USER_IDS.includes(v))) return true;
+        const names = [u.email, u.user_name].filter(Boolean).map((v) => String(v).toLowerCase().trim());
+        return names.some((v) => APP_OWNER_EMAILS.includes(v));
+      })
+      .sort((a, b) => (a.user_name || '').localeCompare(b.user_name || ''));
+  }, [appUsers]);
+
   // OWNER SPEC (Nov 24 2026): picking a dispatcher (and so a store) must close
   // this dialog AND the sidebar behind it. activateTestMode reloads the page, but
   // closing first means the drawer never lingers over a half-reloaded app.
@@ -63,6 +82,20 @@ export default function TestAsDispatcherDialog({ open, onOpenChange, appUsers, s
       store_ids: Array.isArray(au?.store_ids) ? au.store_ids : [],
       city_ids: Array.isArray(au?.city_ids) ? au.city_ids : (au?.city_id ? [au.city_id] : []),
       mirrored_from: au?.user_name || null,
+    });
+  };
+
+  // Test AS an app owner: keep the owner designation, wear that account's roles
+  // and stores, so the app behaves exactly as it does for that login.
+  const activateAsAppOwner = (au) => {
+    closeAll();
+    activateTestMode({
+      mode: 'app_owner',
+      app_roles: Array.isArray(au?.app_roles) && au.app_roles.length ? au.app_roles : ['store_owner'],
+      store_ids: Array.isArray(au?.store_ids) ? au.store_ids : [],
+      city_ids: Array.isArray(au?.city_ids) ? au.city_ids : (au?.city_id ? [au.city_id] : []),
+      mirrored_from: au?.user_name || null,
+      as_owner_name: au?.user_name || null,
     });
   };
 
@@ -84,22 +117,25 @@ export default function TestAsDispatcherDialog({ open, onOpenChange, appUsers, s
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <FlaskConical className="w-5 h-5 text-red-600" />
-            Test as Dispatcher
+            {active && cfg?.mode === 'app_owner' ? 'Acting as App Owner' : 'Test as Dispatcher or App Owner'}
           </DialogTitle>
           <DialogDescription>
             {active
-              ? `You're currently acting as a dispatcher${cfg?.mirrored_from ? ` (mirroring ${cfg.mirrored_from})` : ''}. You have full dispatcher privileges and every action you take is real. Exit to return to App Owner.`
-              : 'Switch to a real dispatcher\u2019s role on this device \u2014 same privileges, same store and city assignments. Everything you do acts exactly as that dispatcher would. Exit anytime.'}
+              ? (cfg?.mode === 'app_owner'
+                ? `You're acting as an App Owner using ${cfg?.as_owner_name || cfg?.mirrored_from || 'the owner-test account'} \u2014 owner-level pages and the preview path are live, and the data views are scoped to that account's stores. Every action you take is real. Exit to return to your own App Owner account.`
+                : `You're currently acting as a dispatcher${cfg?.mirrored_from ? ` (mirroring ${cfg.mirrored_from})` : ''}. You have full dispatcher privileges and every action you take is real. Exit to return to App Owner.`)
+              : 'Test this device as an App Owner (the owner-test account) or as a real dispatcher. Owner mode keeps owner-level pages and the preview path while the data views follow that account\u2019s stores; dispatcher mode mirrors a real dispatcher\u2019s stores and cities. Exit anytime.'}
           </DialogDescription>
         </DialogHeader>
 
         {active ? (
           <div className="py-2 space-y-3">
             <div className="rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 p-3 text-sm">
-              <p className="font-semibold">ACTING AS DISPATCHER</p>
+              <p className="font-semibold">{cfg?.mode === 'app_owner' ? 'ACTING AS APP OWNER' : 'ACTING AS DISPATCHER'}</p>
               <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                {cfg?.mirrored_from ? `Mirroring store/city assignments from ${cfg.mirrored_from}.` : 'Generic dispatcher (no store filter).'}
-                {' '}Full dispatcher privileges are live. Auto-expires after 2 hours.
+                {cfg?.mode === 'app_owner'
+                  ? `Testing as ${cfg?.as_owner_name || cfg?.mirrored_from || 'the owner-test account'} — owner-level pages and the preview path are live, data is scoped to that account's stores. Auto-expires after 2 hours.`
+                  : `${cfg?.mirrored_from ? `Mirroring store/city assignments from ${cfg.mirrored_from}.` : 'Generic dispatcher (no store filter).'} Full dispatcher privileges are live. Auto-expires after 2 hours.`}
               </p>
             </div>
             <Button
@@ -113,7 +149,34 @@ export default function TestAsDispatcherDialog({ open, onOpenChange, appUsers, s
           </div>
         ) : (
           <div className="py-2 space-y-2">
-            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide">Mirror a dispatcher's store & city assignments</p>
+            {ownerTestAccounts.length > 0 && (
+              <>
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide">Test as an App Owner</p>
+                {ownerTestAccounts.map((au) => (
+                  <button
+                    key={au.id || au.user_id}
+                    type="button"
+                    className="w-full flex items-center gap-3 rounded-lg border border-purple-300 dark:border-purple-700 bg-purple-50 dark:bg-purple-950/30 p-2.5 text-left hover:bg-purple-100 dark:hover:bg-purple-900/40 transition-colors"
+                    onClick={() => activateAsAppOwner(au)}
+                  >
+                    <div className="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0" style={{ background: getUserAvatarGradient(au) }}>
+                      <span className="text-white font-bold text-sm">{(au.user_name || 'O')?.charAt(0)}</span>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-semibold truncate">{au.user_name}</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        App Owner UI · {storeLabel(au)}
+                      </p>
+                    </div>
+                    <UserRound className="w-4 h-4 text-purple-400 flex-shrink-0" />
+                  </button>
+                ))}
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide pt-2">Or mirror a dispatcher's store &amp; city assignments</p>
+              </>
+            )}
+            {ownerTestAccounts.length === 0 && (
+              <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide">Mirror a dispatcher's store &amp; city assignments</p>
+            )}
             {dispatchers.length === 0 && (
               <p className="text-sm text-slate-500">No active dispatcher accounts found.</p>
             )}
