@@ -6,6 +6,7 @@ import { AlertTriangle, X, Receipt, Pill, User, Store } from "lucide-react";
 import BarcodeThumb from "@/components/deliveries/BarcodeThumb";
 import { generateDriverColor, getContrastColor } from "@/components/utils/colorGenerator";
 import { isAppOwner, userHasRole } from "@/components/utils/userRoles";
+import { isPinnedAppOwnerViewer } from "@/components/utils/portalWatchers";
 import { useAppData } from "@/components/utils/AppDataContext";
 import { loadFailedRefundMarksMap } from "@/components/square/useSquareBalancesSummary";
 
@@ -81,7 +82,17 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
     owner || admin || isDispatcher ||
     userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')
   );
-  const myStoreIds = owner || admin ? null : (currentUser?.store_ids || []).map(String).filter(Boolean);
+  // OWNER REPORT (Dec 15 2026): "I have but 1 missing refund COD for Meadows that
+  // seems to be showing up for A store Owner not for Meadows. The Kingsway/beverly
+  // owner is seeing this missing COD refund notification." The see-every-store
+  // bypass used isAppOwner(), which is true for the owner-TEST logins
+  // (wizardworxx@gmail.com) as well as for the pinned owner — and that test login
+  // IS the Kingsway/Beverly store owner, so it was shown every store's failed COD,
+  // Meadows included. Store scoping is pinned-owner-only (the same rule
+  // portalWatchers uses), so a store account stays inside its own store_ids
+  // whatever else the account is treated as.
+  const seesEveryStore = isPinnedAppOwnerViewer(currentUser) || admin;
+  const myStoreIds = seesEveryStore ? null : (currentUser?.store_ids || []).map(String).filter(Boolean);
 
   useEffect(() => {
     if (!allowed) return;
