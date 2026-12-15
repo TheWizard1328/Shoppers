@@ -8,6 +8,7 @@ import MarkerInfoBalloon from './MarkerInfoBalloon';
 import { createSimpleCircleIcon, createDeliveryIcon, createCyclingStartIcon, createCyclingEndIcon, createCyclingSplitIcon, createCodBadgeIcon, resolveDeliveryPinSize } from './MapIcons';
 import { getStoreColor } from '../utils/colorGenerator';
 import { getMarkerStopLabel } from './markerStopLabel';
+import { userHasRole, isAppOwner } from '../utils/userRoles';
 import { formatCodAmount, clusterLocationAddress } from './mapBalloonHelpers';
 import { portalWatchersStore, usePortalWatcherVersion, isWatcherVisibleForDelivery } from '../utils/portalWatchers';
 import { getCodSymbolColor } from '../utils/SpecialSymbolsBadges';
@@ -81,6 +82,27 @@ function DeliveryMarkers({
     () => (_markerAppUsers || []).find((u) => u?.user_id === _markerViewer?.id) || null,
     [_markerAppUsers, _markerViewer?.id]
   );
+
+  // ── DISPATCHER CLUSTER-BALLOON SCOPE (owner request Dec 15 2026) ──────────
+  // "if there happens to be two deliveries the same location for different stores
+  // the dispatchers should just be seeing information in the info bubble for
+  // their patient, the other patients at the same location for other stores
+  // should just say '[Store name] delivery'".
+  // Only a plain dispatcher is scoped: the app owner, an admin and a store owner
+  // keep the full balloon, and a dispatcher with no store list gets no masking
+  // (nothing to compare against, so the names stay rather than hiding them).
+  const _clusterViewerScope = React.useMemo(() => {
+    try {
+      const au = _viewerAppUser;
+      if (!au) return null;
+      if (isAppOwner(_markerViewer)) return null;
+      if (userHasRole(au, 'admin')) return null;
+      if (!userHasRole(au, 'dispatcher')) return null;
+      const ids = Array.isArray(au.store_ids) ? au.store_ids.filter(Boolean).map(String) : [];
+      if (ids.length === 0) return null;
+      return { maskOtherStores: true, storeIds: new Set(ids) };
+    } catch (_) { return null; }
+  }, [_viewerAppUser, _markerViewer]);
 
   const [gpsOverrides, setGpsOverrides] = React.useState({});
 
@@ -551,7 +573,7 @@ function DeliveryMarkers({
                               {sg.stops.map((m) => {
                                 const isDone = DONE.includes(m.status);
                                 const stopNum = m.number || m.stop_order || '?';
-                                const name = getMarkerStopLabel(m);
+                                const name = getMarkerStopLabel(m, _clusterViewerScope);
                                 const timeLabel = isDone
                                    ? (m.actual_delivery_time ? new Date(m.actual_delivery_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : null)
                                   : (m.delivery_time_eta || null);
@@ -683,7 +705,7 @@ function DeliveryMarkers({
                                 {sg.stops.map((m) => {
                                   const isDone = DONE.includes(m.status);
                                   const stopNum = m.number || m.stop_order;
-                                  const name = getMarkerStopLabel(m);
+                                  const name = getMarkerStopLabel(m, _clusterViewerScope);
                                   const timeLabel = isDone
                                     ? (m.actual_delivery_time ? new Date(m.actual_delivery_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : null)
                                     : (m.delivery_time_eta || null);
