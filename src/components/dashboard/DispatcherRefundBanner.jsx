@@ -242,11 +242,24 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
             className="flex max-w-2xl flex-col overflow-hidden rounded-lg bg-surface shadow-xl"
             style={{ width: 'calc(100% - 1.5rem)', maxHeight: 'calc(100% - 1.5rem)' }}
           >
-            <div className="shrink-0 border-b border-slate-200 px-5 py-3 dark:border-slate-700">
+            {/* OWNER REQUEST (Dec 15 2026): "I still need an X at the top right
+                corner so close the refund panel." The X lives in the fixed
+                header (never scrolls) and only the footer stays retired. */}
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-5 py-3 dark:border-slate-700">
               <h3 className="text-lg font-semibold flex items-center gap-2">
                 <AlertTriangle className="w-5 h-5 text-red-600" />
                 Failed CODs needing a refund
               </h3>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label="Close"
+                title="Close"
+                onClick={() => { setZoom(null); setOpen(false); }}
+                className="-mr-2 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </Button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
