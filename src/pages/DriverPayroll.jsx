@@ -20,6 +20,7 @@ import { missingPayrollMonthsFor } from '@/components/utils/payrollPagedMerge';
 import MobilePayrollSummary from '@/components/payroll/MobilePayrollSummary';
 import { toDateOnlyStr } from '@/components/utils/dateOnly';
 import { countDeliveryUnits } from '@/components/payroll/payrollDeliveryUnits';
+import { getDeviceIdentifier } from '@/components/utils/userSettingsManager';
 import MobileBottomActions from '@/components/payroll/MobileBottomActions';
 
 // Local date helper (device timezone, no UTC offset)
@@ -431,6 +432,17 @@ export default function DriverPayroll() {
   const hasLoadedInitialDataRef = useRef(false);
   const triedPreviousPeriodRef = useRef(false);
   const summaryRef = useRef(null);
+  // ── PAYROLL LIVE SYNC (owner spec Dec 14 2026) ──────────────────────────
+  // "I need there to be a current pay cycle sync just moments after the page
+  // loads for any user and that finished sync should broadcast an update to all
+  // other users so that their offline snapshots update ... and if the payroll
+  // page is active and open we should ... automatically update the payroll
+  // while it's actively being viewed and stops are actively finished."
+  // The signal row is a tiny AppSettings record every payroll page subscribes
+  // to, written once per finished sync (never by a sync that was itself
+  // triggered by a signal, so devices cannot ping-pong).
+  const PAYROLL_SIGNAL_KEY = 'payroll_sync_signal';
+  const signalPullRef = useRef(false);
   const fetchPayrollInFlightRef = useRef(null);
   const lastFetchSignatureRef = useRef('');
   const lastFetchTimestampRef = useRef(0);
@@ -1332,6 +1344,32 @@ export default function DriverPayroll() {
     historyBackfillRef.current = run().finally(() => { historyBackfillRef.current = null; });
   }, [selectedYear, selectedCityId, isDriver, mergePagedPayrollData, persistPayrollCyclesToIdb, saveOfflinePayroll]);
 
+  // Broadcast "the payroll snapshot moved" to every other device. Best effort:
+  // a device without write access to AppSettings still syncs fresh on open, so
+  // a failed write is a warning, never an error the page shows.
+  const broadcastPayrollSync = useCallback(async (reason) => {
+    if (!selectedCityId) return;
+    try {
+      const value = {
+        at: new Date().toISOString(),
+        year: selectedYear,
+        city_id: selectedCityId,
+        device_id: (() => { try { return getDeviceIdentifier(); } catch (_) { return 'unknown'; } })(),
+        by: currentUser?.full_name || currentUser?.email || '',
+        reason: reason || 'sync'
+      };
+      const rows = await base44.entities.AppSettings.filter({ setting_key: PAYROLL_SIGNAL_KEY }, '-updated_date', 1).catch(() => []);
+      if (rows?.[0]?.id) await base44.entities.AppSettings.update(rows[0].id, { setting_value: value });
+      else await base44.entities.AppSettings.create({
+        setting_key: PAYROLL_SIGNAL_KEY,
+        setting_value: value,
+        description: 'Payroll snapshot change signal, written by the payroll page after a finished sync'
+      });
+    } catch (e) {
+      console.warn('[DriverPayroll] payroll sync signal write failed (non-fatal):', e?.message || e);
+    }
+  }, [selectedCityId, selectedYear, currentUser?.full_name, currentUser?.email]);
+
   const fetchPayroll = useCallback(async (isAutoRefresh = false, forceFresh = false, { bypassSummary = false, refreshMonths = 0, baseData = null } = {}) => {
     if (!currentUser || !isPayrollPageActive || !selectedCityId) {
       // Oct 15: this guard silently killed the page for users whose city never
@@ -1396,7 +1434,13 @@ export default function DriverPayroll() {
           payrollCityId: selectedCityId,
           payrollPaginationMode: 'paged',
           payrollPageMonths: pageMonths,
-          forceRefreshCurrentYear: bypassSummary
+          forceRefreshCurrentYear: bypassSummary,
+          // Forced-fresh current-cycle gather: without this the server serves a
+          // warm-instance payload cached for up to 3 hours (that is why a page
+          // load and even the refresh button could show a snapshot from earlier
+          // in the afternoon). The server still reuses anything younger than 45
+          // seconds, so several devices opening together cost one gather.
+          payrollForceFresh: true
         });
         const rawData = response?.data?.payrollData || response?.payrollData;
         const priorYearData = baseData || fullYearPayrollDataRef.current || payrollDataRef.current || null;
@@ -1441,6 +1485,9 @@ export default function DriverPayroll() {
         // at a time, so the offline DB holds the current cycle for this city.
         persistPayrollCyclesToIdb(selectedYear, data?.payrollRecords).catch(() => {});
         saveOfflinePayroll(selectedYear, selectedCityId, data);
+        // Tell every other device the snapshot moved so their offline copy
+        // refreshes on the next open and an open payroll page re-pulls now.
+        if (!signalPullRef.current) broadcastPayrollSync(isAutoRefresh ? 'quiet-sync' : 'load-sync');
         return data;
       } catch (error) {
         // Log the server's error body too — the Oct 15 outage showed only
@@ -1461,7 +1508,7 @@ export default function DriverPayroll() {
     fetchPayrollInFlightRef.bypass = !!bypassSummary;
     fetchPayrollInFlightRef.current = runFetch();
     return fetchPayrollInFlightRef.current;
-  }, [selectedYear, selectedCityId, currentUser, isPayrollPageActive, saveOfflinePayroll]);
+  }, [selectedYear, selectedCityId, currentUser, isPayrollPageActive, saveOfflinePayroll, broadcastPayrollSync]);
 
   // Authoritative payroll re-gather (owner directive Oct 31 2026): the spinner
   // must re-check the SELECTED cycle's real records every time, finalized or
@@ -1678,6 +1725,7 @@ export default function DriverPayroll() {
       if (refreshPayrollRecords) await refreshPayrollRecords();
       setLiveKmToken((n) => n + 1); // re-read the entity overrides
       setForceFinalizedSyncToken((n) => n + 1);
+      broadcastPayrollSync('table-refresh').catch(() => {});
       toast.success('Payroll data refreshed');
     } catch (error) {
       console.error('❌ [DriverPayroll] Payroll data refresh failed:', error);
@@ -1685,7 +1733,7 @@ export default function DriverPayroll() {
     } finally {
       setIsRefreshing(false);
     }
-  }, [deepRefreshPayrollCycle, refreshSelectedPeriodFromDeliveries, refreshPayrollRecords, selectedCityId]);
+  }, [deepRefreshPayrollCycle, refreshSelectedPeriodFromDeliveries, refreshPayrollRecords, selectedCityId, broadcastPayrollSync]);
 
 
   const handleManualRefresh = useCallback(async () => {
@@ -1711,6 +1759,9 @@ export default function DriverPayroll() {
       // Push the recalculated totals onto the stored records — even when the
       // selected pay period is already driver-confirmed / admin-finalized.
       setForceFinalizedSyncToken((n) => n + 1);
+      // A manual refresh re-gathered the cycle, so other devices need the nudge
+      // just like after a load or quiet sync.
+      broadcastPayrollSync('manual-refresh').catch(() => {});
       toast.success('Payroll data refreshed');
     } catch (error) {
       console.error('❌ [DriverPayroll] Refresh failed:', error);
@@ -1718,7 +1769,7 @@ export default function DriverPayroll() {
     } finally {
       setIsRefreshing(false);
     }
-  }, [deepRefreshPayrollCycle, refreshPayrollRecords, selectedCityId, selectedYear, payPeriod, currentPeriod]);
+  }, [deepRefreshPayrollCycle, refreshPayrollRecords, selectedCityId, selectedYear, payPeriod, currentPeriod, broadcastPayrollSync]);
 
   // ON-DEMAND PERIOD SYNC (owner report Oct 23 2026: selecting an older
   // payroll cycle showed empty data). Page load gathers only the CURRENT
@@ -1841,6 +1892,74 @@ export default function DriverPayroll() {
       clearInterval(interval);
       document.removeEventListener('visibilitychange', onReturn);
       window.removeEventListener('focus', onReturn);
+    };
+  }, [hasInitialized, isPayrollPageActive, selectedCityId, selectedYear, payPeriod, fetchPayroll]);
+
+  // ── LIVE PAYROLL WHILE THE PAGE IS OPEN (owner spec Dec 14 2026) ───────────
+  // "if the payroll page is active and open we should ... automatically update
+  // the payroll while it's actively being viewed and stops are actively
+  // finished." Two triggers, one debounced forced re-pull:
+  //   1. a Delivery write anywhere in the city (a stop finishing is the thing
+  //      that actually moves the numbers), and
+  //   2. the payroll signal row another device wrote after its own sync.
+  // The pull is debounced 8s so an Accept All burst (or a nine-stop completion
+  // run) costs one gather, skipped while the tab is hidden or offline, and it
+  // bypasses the client-side 90s payload TTL because freshness is the point.
+  useEffect(() => {
+    if (!hasInitialized || !isPayrollPageActive || !selectedCityId) return undefined;
+    const cycleMonths = new Set(
+      (getCurrentPayrollCycleMonths(selectedYear, payPeriod) || []).map((m) => Number(m))
+    );
+    let timer = null;
+    const schedulePull = (why) => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        // A pull caused by another device's signal must NOT broadcast its own
+        // signal, otherwise two open payroll pages would ping-pong forever.
+        signalPullRef.current = why === 'signal';
+        const pull = fetchPayroll(true, true, { refreshMonths: getCurrentPayrollCycleMonths(selectedYear, payPeriod) });
+        Promise.resolve(pull)
+          .catch(() => {})
+          .finally(() => { signalPullRef.current = false; });
+      }, 8000);
+    };
+
+    let unsubDelivery = null;
+    try {
+      unsubDelivery = base44.entities.Delivery.subscribe((event) => {
+        const row = event?.data || {};
+        // Only stops inside the pay cycle on screen can move these numbers.
+        const month = Number(String(row.delivery_date || '').slice(5, 7));
+        if (!month || (cycleMonths.size > 0 && !cycleMonths.has(month))) return;
+        schedulePull('delivery');
+      });
+    } catch (e) {
+      console.warn('[DriverPayroll] delivery live-sync subscribe failed:', e?.message || e);
+    }
+
+    let unsubSignal = null;
+    try {
+      unsubSignal = base44.entities.AppSettings.subscribe((event) => {
+        const row = event?.data || {};
+        if (row.setting_key !== PAYROLL_SIGNAL_KEY) return;
+        const value = row.setting_value || {};
+        let ownDevice = '';
+        try { ownDevice = getDeviceIdentifier(); } catch (_) {}
+        if (ownDevice && value.device_id === ownDevice) return;
+        if (value.city_id && value.city_id !== selectedCityId) return;
+        schedulePull('signal');
+      });
+    } catch (e) {
+      console.warn('[DriverPayroll] payroll signal subscribe failed:', e?.message || e);
+    }
+
+    return () => {
+      if (timer) clearTimeout(timer);
+      try { unsubDelivery?.(); } catch (_) {}
+      try { unsubSignal?.(); } catch (_) {}
     };
   }, [hasInitialized, isPayrollPageActive, selectedCityId, selectedYear, payPeriod, fetchPayroll]);
 

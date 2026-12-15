@@ -578,6 +578,13 @@ Deno.serve(async (req) => {
       payrollPageMonths = [],
       payrollPaginationMode = 'full_year',
       forceRefreshCurrentYear = false,
+      // OWNER SPEC (Dec 14 2026): "I need there to be a current pay cycle sync
+      // just moments after the page loads for any user". The payroll page sends
+      // this on every load, quiet sync and manual refresh, so the paged gather
+      // below skips the warm-instance payload cache instead of serving a copy
+      // built up to 3 hours earlier (that cache is why Robert watched Sharuk's
+      // day sit at 26, then 27, then 30 with the refresh button doing nothing).
+      payrollForceFresh = false,
       refreshCurrentMonthSummary = false,
       payrollRefreshMonths = []
     } = body;
@@ -1116,8 +1123,16 @@ Deno.serve(async (req) => {
       const cached = statsCache.get(cacheKey);
       const yearIsCurrent = Number(year) === new Date().getFullYear();
       const serverCacheTtl = yearIsCurrent ? CURRENT_MONTH_CACHE_TTL_MS : Number.POSITIVE_INFINITY;
+      // STAMPEDE FLOOR: a forced gather still reuses a copy built in the last
+      // 45 seconds, so several devices opening payroll together cannot each pay
+      // for a full cycle read. Anything older is re-gathered and the fresh
+      // payload overwrites this cache entry for everyone else.
+      const FORCED_GATHER_FLOOR_MS = 45 * 1000;
       if (!CACHE_DISABLED && cached && (Date.now() - cached.timestamp < serverCacheTtl)) {
-        return cached.data;
+        const cachedAgeMs = Date.now() - cached.timestamp;
+        if (!options.bypassCache || cachedAgeMs < FORCED_GATHER_FLOOR_MS) {
+          return cached.data;
+        }
       }
 
       let cityStoreIds = null;
@@ -1491,7 +1506,8 @@ Deno.serve(async (req) => {
         yearData = await fetchYearData(payrollYear, normalizedPayrollCityId, {
           includePayroll: true,
           startDate: pageRange?.start,
-          endDate: pageRange?.end
+          endDate: pageRange?.end,
+          bypassCache: payrollForceFresh === true || forceRefreshCurrentYear === true
         });
         if (summaryEligible) {
           try {
@@ -1517,7 +1533,8 @@ Deno.serve(async (req) => {
               const refreshed = await fetchYearData(payrollYear, normalizedPayrollCityId, {
                 includePayroll: true,
                 startDate: range.start,
-                endDate: range.end
+                endDate: range.end,
+                bypassCache: payrollForceFresh === true || forceRefreshCurrentYear === true
               });
               const inRefreshedMonth = (dateStr) => refreshMonths.includes(Number(String(dateStr || '').slice(5, 7)));
               const mergedById = (existingArr, freshArr) => {
