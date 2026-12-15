@@ -329,9 +329,28 @@ export default function StopPolylineDeviationMap({ delivery, onChanged, mapHeigh
     };
   }, [delivery?.driver_id]);
 
+  // ── Which point does THIS stop's leg start from? (owner report Dec 14 2026) ──
+  // "Stop #16 seems to be originating from stop 14 instead of stop 15. And stop
+  // #15 is originating from #17 instead of 14. This seems to be an issue with
+  // the cycling route markers."
+  //
+  // Two defects in the old resolver:
+  //   1. It threw cycling markers out of the candidate list, so a stop inside a
+  //      loop skipped its own start marker and re-anchored on the last DRIVING
+  //      stop before the loop (#16 drawn from #14 instead of #15).
+  //   2. When the target stop had no usable stop_order, `before()` returned true
+  //      for EVERY delivery, so the "most recent finished stop" rule could pick
+  //      a stop that comes AFTER it (#15 drawn from #17).
+  //
+  // The leg into a stop always starts where the stop immediately before it in
+  // the committed route ends, whether that predecessor is finished, pending or
+  // a cycling marker. So: sort the route by committed stop_order, find this
+  // stop's position in that order, and walk BACKWARDS from it to the first
+  // predecessor whose coordinates resolve. Cycling markers resolve through
+  // cycling_latitude/cycling_longitude (getDeliveryCoords handles them). Only
+  // when nothing precedes it (it is first, or it is not in the list at all) do
+  // home and then the driver's live position come into play.
   const resolveOriginForStop = useCallback(async (deliveries, ctx) => {
-    const order = Number(delivery?.stop_order);
-    const hasOrder = Number.isFinite(order);
     const coordsOf = (d) => {
       const direct = {
         lat: Number(d?.latitude ?? d?.patient_latitude),
@@ -347,25 +366,47 @@ export default function StopPolylineDeviationMap({ delivery, onChanged, mapHeigh
       return null;
     };
     const statusOf = (d) => String(d?.status || '').toLowerCase();
-    const before = (d) => !hasOrder || !Number.isFinite(Number(d?.stop_order)) || Number(d.stop_order) < order || d?.id === delivery?.id;
+    const orderOf = (d) => {
+      const n = Number(d?.stop_order);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    };
 
-    const finished = (deliveries || []).filter((d) => d?.id !== delivery?.id && before(d) && ['completed', 'failed'].includes(statusOf(d)) && !d?.is_cycling_marker);
-    const finishedCoords = finished
-      .map((d) => ({ d, c: coordsOf(d) }))
-      .filter((x) => x.c)
-      .sort((a, b) => {
-        const ta = a.d?.actual_delivery_time ? new Date(a.d.actual_delivery_time).getTime() : 0;
-        const tb = b.d?.actual_delivery_time ? new Date(b.d.actual_delivery_time).getTime() : 0;
-        if (ta !== tb) return tb - ta;
-        return (Number(b.d?.stop_order) || 0) - (Number(a.d?.stop_order) || 0);
-      });
-    if (finishedCoords.length) return { origin: finishedCoords[0].c, source: 'finished_stop' };
+    // Committed route order. Stops with a real stop_order first, in that order;
+    // anything without one trails in creation order so it can still be a
+    // predecessor for a stop that also has no order.
+    const orderedAll = [...(deliveries || [])].filter(Boolean).sort((a, b) => {
+      const oa = orderOf(a);
+      const ob = orderOf(b);
+      if (oa != null && ob != null) return oa - ob;
+      if (oa != null) return -1;
+      if (ob != null) return 1;
+      return String(a.created_date || '').localeCompare(String(b.created_date || ''));
+    });
 
-    const predecessor = (deliveries || [])
-      .filter((d) => d?.id !== delivery?.id && Number.isFinite(Number(d?.stop_order)) && Number(d.stop_order) < order && !d?.is_cycling_marker)
-      .sort((a, b) => (Number(b.stop_order) || 0) - (Number(a.stop_order) || 0))[0];
-    const predCoords = predecessor ? coordsOf(predecessor) : null;
-    if (predCoords) return { origin: predCoords, source: 'previous_stop' };
+    const idx = orderedAll.findIndex((d) => d?.id === delivery?.id);
+    let predecessors = [];
+    if (idx > 0) {
+      predecessors = orderedAll.slice(0, idx).reverse();
+    } else if (idx === 0) {
+      predecessors = [];
+    } else {
+      // Target not in the list handed in — fall back to its own stop_order.
+      const order = orderOf(delivery);
+      if (order != null) {
+        predecessors = orderedAll.
+        filter((d) => { const o = orderOf(d); return o != null && o < order; }).
+        reverse();
+      }
+    }
+
+    for (const cand of predecessors) {
+      const c = coordsOf(cand);
+      if (!c) continue;
+      const source = cand?.is_cycling_marker
+        ? 'cycling_marker'
+        : (['completed', 'failed', 'cancelled'].includes(statusOf(cand)) ? 'finished_stop' : 'previous_stop');
+      return { origin: c, source, originStopOrder: orderOf(cand), originId: cand.id };
+    }
 
     const rowHome = (ctx?.driverRow && ctx.driverRow.home_latitude != null && ctx.driverRow.home_longitude != null)
       ? { lat: Number(ctx.driverRow.home_latitude), lon: Number(ctx.driverRow.home_longitude) }
@@ -406,7 +447,7 @@ export default function StopPolylineDeviationMap({ delivery, onChanged, mapHeigh
     }
 
     const ctx = await loadRouteContext();
-    const { origin, source: originSource } = await resolveOriginForStop(deliveries, ctx);
+    const { origin, source: originSource, originStopOrder } = await resolveOriginForStop(deliveries, ctx);
     if (!origin) return { success: false, error: 'no usable origin (no finished stop, predecessor, home or GPS)' };
 
     const stopResolved = getDeliveryCoords(delivery, ctx.patientMap, ctx.storeMap);
@@ -459,7 +500,7 @@ export default function StopPolylineDeviationMap({ delivery, onChanged, mapHeigh
     }, { skipSmartRefresh: true });
     localPolylineRef.current = { id: delivery.id, encoded, at: Date.now() };
     setEncoded(encoded);
-    return { success: true, originSource, points: decodePolyline(encoded).length };
+    return { success: true, originSource, originStopOrder, points: decodePolyline(encoded).length };
   }, [delivery, resolveOriginForStop]);
 
   const persist = useCallback(
@@ -552,7 +593,11 @@ export default function StopPolylineDeviationMap({ delivery, onChanged, mapHeigh
                   toast.warning(`Redraw failed (${why})`);
                 } else {
                   const src = String(res?.originSource || 'selected stop').replace(/_/g, ' ');
-                  setRedrawMsg({ ok: true, text: `Redrawn from ${src} — ${res?.points ?? '?'} points` });
+                  // Name the predecessor by its stop number so the origin is
+                  // verifiable at a glance (owner report Dec 14 2026: #16 was
+                  // drawing from #14 and #15 from #17).
+                  const from = res?.originStopOrder != null ? `stop #${res.originStopOrder}` : src;
+                  setRedrawMsg({ ok: true, text: `Redrawn from ${from} (${src}) — ${res?.points ?? '?'} points` });
                   toast.success(`Polyline redrawn — origin: ${src}`);
                 }
               } catch (err) {

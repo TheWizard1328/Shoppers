@@ -510,10 +510,22 @@ export default function ResetPolylinesButton({
       throw new Error('No route stops found for this driver and date');
     }
 
-    // Sort deliveries by stop_order (already fetched sorted, but be explicit)
-    let sorted = [...deliveries].sort((a, b) =>
-      (Number(a.stop_order) || 0) - (Number(b.stop_order) || 0)
-    );
+    // Sort deliveries by committed stop_order. `Number(a.stop_order) || 0` used
+    // to send a stop with NO order (a freshly created cycling marker) to the
+    // FRONT of the chain, which drew every leg from the wrong neighbour. A stop
+    // without a usable order now trails in creation order instead, and Step 0's
+    // repair pass gives it a real position before anything is drawn.
+    const orderKey = (d) => {
+      const n = Number(d?.stop_order);
+      return Number.isFinite(n) && n > 0 ? n : Number.MAX_SAFE_INTEGER;
+    };
+    const sortByRoute = (list) => [...list].sort((a, b) => {
+      const oa = orderKey(a);
+      const ob = orderKey(b);
+      if (oa !== ob) return oa - ob;
+      return String(a?.created_date || '').localeCompare(String(b?.created_date || ''));
+    });
+    let sorted = sortByRoute(deliveries);
 
     // ── Breadcrumb coverage check ──────────────────────────────────────────
     // Fetch breadcrumb segments FIRST. If EVERY stop on this driver's route
@@ -604,8 +616,20 @@ export default function ResetPolylinesButton({
         const repaired = repair.repairedDeliveries.filter(Boolean);
         if (repaired.length) {
           deliveries = repaired;
-          sorted = [...repaired].sort((a, b) => (Number(a.stop_order) || 0) - (Number(b.stop_order) || 0));
+          sorted = sortByRoute(repaired);
+        } else {
+          // Repair wrote new orders but returned no list — re-read so the chain
+          // is built on the committed order, not the pre-repair one. This is
+          // why a second run used to "somehow" draw the legs correctly.
+          const fresh = await base44.entities.Delivery.filter(
+            { driver_id: driverId, delivery_date: selectedDate }, 'stop_order', 5000
+          ).catch(() => null);
+          if (fresh && fresh.length) {
+            deliveries = fresh.filter(Boolean);
+            sorted = sortByRoute(deliveries);
+          }
         }
+        console.log(`[ResetPolylinesButton] Step 0 — order now ${sorted.map(d => orderKey(d) === Number.MAX_SAFE_INTEGER ? '?' : orderKey(d)).join(',')}`);
       }
     } catch (err) {
       console.warn('[ResetPolylinesButton] Step 0 stop_order repair failed:', err?.message || err);
@@ -731,68 +755,29 @@ export default function ResetPolylinesButton({
       console.log(`[ResetPolylinesButton] PASS 1 — driving baseline, ${sorted.length} stops (1 API call)`);
     }
 
-    // ── ENGINE SWITCH (owner directive Oct 16 2026): the regen button follows
-    // the SAME client/server switch as the optimize FAB. In SERVER mode the
-    // driving baseline for the ACTIVE route comes from rxServerRouteOptimizer
-    // (stateless, preserveExistingOrder — the same call the FAB uses), while
-    // the COMPLETED portion of the chain (home → finished stops, which the
-    // server engine does not polyline) is patched by the client HERE call with
-    // deviation vias intact. Cycling loops (Pass 2) and breadcrumb overrides
-    // (Pass 3) always stay client-side — they own client-only data the server
-    // engine has no part of. Any server failure falls back to the full client
-    // chain.
+    // ── ONE DRIVING CALL FOR THE WHOLE ROUTE (owner directive Dec 14 2026):
+    // "The repolyline FAB should be calling the entire route via Driving mode,
+    // then call each cycling loop. So for Robert with 2 cycling loops it should
+    // have just been 3 calls not 5."
+    //
+    // This button REPOLYLINES, it does not optimize. It used to hand the active
+    // route to rxServerRouteOptimizer first and then patch the completed legs
+    // client-side, which spent the server engine's own Google calls (one per
+    // mode group: driving plus each cycling loop) ON TOP of this button's own
+    // calls, so a two-loop route cost 5 instead of 3. The server call is gone:
+    // Pass 1 draws every stop in committed order with ONE driving call and
+    // Pass 2 overwrites each cycling loop with ONE cycling call, which is the
+    // whole API budget for a completed route. Nothing here sequences, renumbers
+    // or rewrites stop_order, eta or isNextDelivery.
     const deviationMisses = [];  // legs the router drew without their deviation (report only)
+    const originMisses = [];      // legs whose first point is not their predecessor (report only)
     let deviationViasTotal = 0;   // deviation via points handed to the router
-    let serverBaseline = null;
-    if (!allStopsSealed) {
-      try {
-        const { getActiveOptimizationEngine, runServerSideOptimization } = await import('@/components/utils/serverOptimizationMode');
-        if (await getActiveOptimizationEngine() === 'server') {
-          const _srv = await runServerSideOptimization({
-            deliveries: routeStops,
-            patients,
-            stores,
-            appUsers: driverAppUsers || [],
-            driverId,
-            deliveryDate: selectedDate,
-            preserveExistingOrder: true,
-          });
-          if (_srv?.supported && _srv?.success && (_srv.writeBatch || []).some(w => w?.data?.encoded_polyline != null)) {
-            serverBaseline = _srv;
-            let _srvLegs = 0;
-            for (const w of _srv.writeBatch) {
-              const d = w?.data || {};
-              if (d.encoded_polyline == null) continue;
-              _srvLegs++;
-              // POLYLINE-ONLY patch: a regen never rewrites stop_order / eta /
-              // isNextDelivery — only the geometry fields (owner ETA rules).
-              mergeUpdate(w.id, {
-                encoded_polyline: d.encoded_polyline,
-                ...(d.polyline_from_order != null ? { polyline_from_order: d.polyline_from_order } : {}),
-                ...(d.transport_mode != null ? { transport_mode: d.transport_mode } : {}),
-                ...(d.estimated_distance_km != null ? { estimated_distance_km: d.estimated_distance_km } : {}),
-                ...(d.estimated_duration_minutes != null ? { estimated_duration_minutes: d.estimated_duration_minutes } : {}),
-              });
-            }
-            console.log(`[ResetPolylinesButton] PASS 1 (SERVER engine) — baseline polylines for ${_srvLegs} active stop(s); client patches the completed legs`);
-          } else {
-            console.warn(`[ResetPolylinesButton] server engine not used (${_srv?.reason || 'no polylines'}) — full client chain`);
-          }
-        }
-      } catch (_srvErr) {
-        serverBaseline = null;
-        console.warn(`[ResetPolylinesButton] server engine failed (${_srvErr?.message || _srvErr}) — full client chain`);
-      }
-    }
 
-    // In server mode the client call only patches the COMPLETED portion of the
-    // chain (terminal stops); otherwise it regenerates the whole route.
-    const TERMINAL_FOR_CHAIN = ['completed', 'failed', 'cancelled'];
-    const _clientChainStops = serverBaseline
-      ? routeStops.filter(d => TERMINAL_FOR_CHAIN.includes(String(d.status || '').toLowerCase()))
-      : sorted;
+    // The chain covers EVERY stop in committed order (finished stops included,
+    // so their legs are redrawn too), from home when the driver has one.
+    const _clientChainStops = sorted;
 
-    if (!allStopsSealed && _polyAvailable && (!serverBaseline || _clientChainStops.length >= 1)) {
+    if (!allStopsSealed && _polyAvailable) {
       // Build waypoint list: origin first, then each stop in order
       const originPoint = homePosition
         ? { lat: homePosition.latitude, lon: homePosition.longitude }
@@ -825,6 +810,36 @@ export default function ResetPolylinesButton({
               ...(r.estimated_duration_minutes != null ? { estimated_duration_minutes: r.estimated_duration_minutes } : {}),
             });
           });
+
+          // ── LEG ORIGIN VERIFICATION (no extra API calls) ──────────────────
+          // Owner report Dec 14 2026: after a repolyline, stop #16 originated
+          // from #14 instead of #15 and #15 from #17 instead of #14, and a
+          // SECOND run drew them correctly. That is a chain-order defect, so
+          // every drawn leg is now measured against the point it should start
+          // from (its predecessor in the chain, or home for the first leg).
+          // Measurement only — nothing is re-requested, the button stays at one
+          // driving call plus one per cycling loop.
+          const originMismatches = [];
+          stopPoints.forEach((sp, j) => {
+            const drawn = drawnByStop[j];
+            if (!drawn?.polyline) return;
+            const pts = decodeGooglePolyline(drawn.polyline);
+            if (pts.length < 2) return;
+            const prev = j === 0 ? originPoint : stopPoints[j - 1];
+            if (!prev || !Number.isFinite(Number(prev.lat)) || !Number.isFinite(Number(prev.lon))) return;
+            const km = Math.hypot(Number(pts[0][0]) - Number(prev.lat), Number(pts[0][1]) - Number(prev.lon)) * 111;
+            if (km > 0.3) {
+              originMismatches.push({
+                stopOrder: Number(sp.delivery?.stop_order) || null,
+                prevOrder: j === 0 ? 'home' : (Number(stopPoints[j - 1]?.delivery?.stop_order) || null),
+                km: Number(km.toFixed(2)),
+              });
+            }
+          });
+          if (originMismatches.length) {
+            console.warn(`[ResetPolylinesButton] ${originMismatches.length} leg(s) drawn from the wrong origin:`, originMismatches);
+            originMisses.push(...originMismatches);
+          }
 
           // ── DEVIATION VIA VERIFICATION (no extra API calls) ───────────────
           // The vias ride the SAME single chain call that draws the route. This
@@ -887,20 +902,14 @@ export default function ResetPolylinesButton({
         );
         if (!matchingEnd) continue;
 
-        // ENGINE SWITCH (owner directive Oct 16 2026): in SERVER mode the ACTIVE
-        // cycling legs already came from rxServerRouteOptimizer (mixed-mode
-        // pipeline) — this client pass only patches the COMPLETED legs of the
-        // loop (historical bicycle geometry the server engine does not
-        // polyline), keeping transport modes correct.
-        const TERMINAL_FOR_LOOP = ['completed', 'failed', 'cancelled'];
-        const loopStops = (serverBaseline ? sorted.filter(d =>
-          TERMINAL_FOR_LOOP.includes(String(d.status || '').toLowerCase())) : sorted).filter(d =>
+        // Every stop of the loop, start marker through end marker, in one call.
+        const loopStops = sorted.filter(d =>
           Number(d.stop_order) >= Number(startMarker.stop_order) &&
           Number(d.stop_order) <= Number(matchingEnd.stop_order)
         );
         if (loopStops.length < 2) continue;
 
-        console.log(`[ResetPolylinesButton] Pass 2 — cycling loop: ${loopStops.length} stops → 1 HERE call${serverBaseline ? ' (completed legs only — server covered active)' : ''}`);
+        console.log(`[ResetPolylinesButton] Pass 2 — cycling loop: ${loopStops.length} stops → 1 HERE call`);
 
         // Build waypoints for this loop: stop[0] → stop[1] → ... → stop[N-1]
         const loopPoints = (await Promise.all(loopStops.map(async d => {
@@ -1020,6 +1029,8 @@ export default function ResetPolylinesButton({
       breadcrumbsSealed: breadcrumbsToSeal.length,
       deviationVias: deviationViasTotal,
       deviationMisses: deviationMisses.length,
+      originMisses: originMisses.length,
+      originMissDetail: originMisses.slice(0, 5),
     };
   };
 
@@ -1083,12 +1094,14 @@ export default function ResetPolylinesButton({
         // silently swallowing the count.
         const viasUsed = polylineResults.reduce((sum, r) => sum + (Number(r?.deviationVias) || 0), 0);
         const missed = polylineResults.reduce((sum, r) => sum + (Number(r?.deviationMisses) || 0), 0);
+        const badOrigin = polylineResults.reduce((sum, r) => sum + (Number(r?.originMisses) || 0), 0);
         const legs = polylineResults.reduce((sum, r) => sum + (Number(r?.deliveriesUpdated) || 0), 0);
         toast({
           title: 'Polylines regenerated',
           description: `${legs} leg${legs === 1 ? '' : 's'} updated`
             + (viasUsed ? ` • ${viasUsed} deviation waypoint${viasUsed === 1 ? '' : 's'} routed` : ' • no deviation points recorded')
-            + (missed ? ` • ${missed} leg${missed === 1 ? '' : 's'} did not follow its deviation` : ''),
+            + (missed ? ` • ${missed} leg${missed === 1 ? '' : 's'} did not follow its deviation` : '')
+            + (badOrigin ? ` • ${badOrigin} leg${badOrigin === 1 ? '' : 's'} started from the wrong stop (run it again to confirm)` : ''),
         });
       }
     } finally {
