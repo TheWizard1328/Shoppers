@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useMemo } from '
 import { applyTestModeOverlay } from './testMode';
 import { getEffectiveUser } from './auth';
 import { base44 } from '@/api/base44Client';
+import { APP_OWNER_EMAILS } from './userRoles';
 
 // Shared on globalThis for the same reason as AuthContext: a hot reload / stale
 // chunk can load two copies of this module, and then useUser reads copy B's
@@ -81,8 +82,7 @@ export const UserProvider = ({ children, initialUser = null }) => {
         // OWNER DIRECTIVE (Dec 14 2026): the store owner test account
         // (wizardworxx@gmail.com, AppUser 'Store Owners') gets the same preview
         // path privileges as the app owner, so it is in this list too.
-        const _isAppOwner = _email === 'tauberr1328@gmail.com' || _email === 'the.wizard@live.ca' ||
-          _email === 'wizardworxx@gmail.com';
+        const _isAppOwner = APP_OWNER_EMAILS.includes(_email);
         // OWNER RULE (restored Nov 29 2026): the AppOwner ALWAYS boots the preview
         // host in the APK so fixes and additions can be tested in the same form
         // other users see, before publishing. Everyone else stays on LIVE.

@@ -17,6 +17,11 @@ const PREVIEW_HOST = 'preview--rx-deliver-2408a9d6.base44.app';
 // owner test account is AppUser 'Store Owners' (user_id 6858c6e23c5db36f32c5f278)
 // whose login is wizardworxx@gmail.com, so it is treated exactly like the owner
 // emails here: live-first boot, then the preview hop.
+// Mirrors APP_OWNER_EMAILS in src/components/utils/userRoles.jsx (same three
+// addresses, same order). It stays a literal here on purpose: importing that
+// module pulls code this boot-critical screen must not depend on. If the
+// owner-test list changes, change both; ownerPreviewHop's copy is the one that
+// decides whether the hop actually runs.
 const OWNER_EMAILS = new Set(['tauberr1328@gmail.com', 'the.wizard@live.ca', 'wizardworxx@gmail.com']);
 
 // OWNER REQUEST (Dec 8 2026): the loading screen must say which path is loading,

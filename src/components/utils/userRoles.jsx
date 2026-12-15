@@ -50,6 +50,31 @@ export const userHasRole = (user, role) => {
 export const APP_OWNER_PLATFORM_USER_ID = '68570f3cd01bfa2d2408a9d7';
 
 /**
+ * OWNER-TEST ACCOUNTS (owner directive Dec 14 2026): "I need to be able to test
+ * the app owner with the preview path the same way I test the app owners account
+ * on the preview path. This means that wizardworxx@gmail.com is considered an
+ * appowner account too."
+ *
+ * So the app-owner designation is no longer one id: it is the pinned platform
+ * account PLUS these identities. Keep the list in one place and have the preview
+ * gates (ownerPreviewHop, AppLoadingScreen, UserContext, previewEmbedUrl) read it
+ * from here, so adding an owner-test login never again needs four separate edits.
+ * An entry here only grants OWNER-LEVEL UI and the preview path; it does NOT
+ * exempt the account from store scoping (that stays pinned-only, see
+ * isPinnedAppOwnerViewer in portalWatchers.js) and it grants no data visibility
+ * beyond what the account's own roles and store_ids already give it.
+ */
+export const APP_OWNER_EMAILS = [
+  'tauberr1328@gmail.com',   // Robert, the pinned app owner
+  'the.wizard@live.ca',      // second owner login
+  'wizardworxx@gmail.com',   // owner-test account (AppUser "Store Owners")
+];
+/** Platform user ids that carry the app-owner designation besides the pinned id. */
+export const APP_OWNER_PLATFORM_USER_IDS = [
+  '6858c6e23c5db36f32c5f278', // wizardworxx@gmail.com
+];
+
+/**
  * Check if user is the App Owner.
  * Requires BOTH platform admin role and the pinned owner account id, so a
  * platform administrator who is not the owner no longer gets owner-only UI.
@@ -58,8 +83,11 @@ export const isAppOwner = (user) => {
   if (!user) return false;
   if (user.role !== 'admin') return false;
   const id = user.id || user.user_id || null;
+  const email = String(user.email || '').toLowerCase();
+  if (email && APP_OWNER_EMAILS.includes(email)) return true;
   if (!id) return false;
-  return id === APP_OWNER_PLATFORM_USER_ID;
+  if (id === APP_OWNER_PLATFORM_USER_ID) return true;
+  return APP_OWNER_PLATFORM_USER_IDS.includes(id);
 };
 
 /**

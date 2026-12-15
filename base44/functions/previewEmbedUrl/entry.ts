@@ -39,10 +39,12 @@ Deno.serve(async (req) => {
     // trusted to mint the OWNER's link — it can only ever produce a preview link
     // for the owner's own app, never access to anyone else's data.
     let email = '';
+    let callerId = '';
     let serviceCall = false;
     try {
       const me = await base44.auth.me();
       email = String(me?.email || '').toLowerCase();
+      callerId = String(me?.id || '');
     } catch (_) {
       serviceCall = true;
     }
@@ -50,6 +52,32 @@ Deno.serve(async (req) => {
       email = [...OWNER_EMAILS][0];
     } else if (!OWNER_EMAILS.has(email)) {
       return Response.json({ error: 'forbidden', message: 'Preview links are owner-only' }, { status: 403 });
+    }
+
+    // OWNER REQUEST (Dec 14 2026): "I don't want to publish until I know the
+    // changes work. I need to be able to test the app owner with the preview path
+    // the same way I test the app owners account on the preview path. This means
+    // that wizardworxx@gmail.com is considered an appowner account too."
+    //
+    // The preview host is behind a preview session, and the only door is a minted
+    // embed link. The owner's own device mints one for itself from the live bundle,
+    // but the owner-test account cannot: the LIVE deployment is still w151, which
+    // has never heard of that address, so it boots live and never asks for a link.
+    // Until the app is published, the owner needs a way to hand that account a
+    // preview link. So an owner-designated caller (or a service call) may ask for a
+    // specific app-user email; anyone else still only ever gets their own link.
+    // The platform still refuses a target it does not allow, and its refusal is
+    // passed straight back, so this opens no door the platform keeps shut.
+    const PINNED_OWNER_ID = '68570f3cd01bfa2d2408a9d7';
+    const ownerCaller = serviceCall || callerId === PINNED_OWNER_ID || OWNER_EMAILS.has(email);
+    let requestedEmail = '';
+    try {
+      const body = await req.json();
+      requestedEmail = String(body?.email || '').toLowerCase().trim();
+    } catch (_) { /* no body, mint for the caller */ }
+    if (requestedEmail && ownerCaller && requestedEmail !== email) {
+      console.log(`[previewEmbedUrl] owner asked for a link for ${requestedEmail} (caller ${email || 'service'})`);
+      email = requestedEmail;
     }
 
     // The platform does NOT forward secrets whose names start with BASE44_ into

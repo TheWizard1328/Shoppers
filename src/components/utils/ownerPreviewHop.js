@@ -1,4 +1,5 @@
 import { base44 } from '@/api/base44Client';
+import { APP_OWNER_EMAILS } from '@/components/utils/userRoles';
 
 /**
  * ownerPreviewHop — send the App Owner to the preview host the moment we know
@@ -27,7 +28,9 @@ const PREVIEW_HOST = 'preview--rx-deliver-2408a9d6.base44.app';
 // owner test account is AppUser 'Store Owners' (user_id 6858c6e23c5db36f32c5f278)
 // whose login is wizardworxx@gmail.com, so it is treated exactly like the owner
 // emails here: live-first boot, then the preview hop.
-const OWNER_EMAILS = new Set(['tauberr1328@gmail.com', 'the.wizard@live.ca', 'wizardworxx@gmail.com']);
+// Single source of truth lives in userRoles.jsx (APP_OWNER_EMAILS) so an
+// owner-test login is added once, not in four files.
+const OWNER_EMAILS = new Set(APP_OWNER_EMAILS);
 const REDIRECT_FLAG = 'rxdeliver_env_redirect_done';
 
 let inFlight = false;
