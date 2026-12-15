@@ -384,10 +384,13 @@ export default function DriverSettings() {
               // Company names shown under the status badges (owner request Dec 13 2026).
               const driverCompanyNames = companyNamesForAppUser(latestAppUser);
               const dutyStatus = getDriverDutyStatus(driver);
+              // Store owner purple matches the header/sidebar avatar (owner request Dec 14 2026).
               const avatarColor = driver.app_roles?.includes('admin') ?
               'bg-gradient-to-br from-blue-500 to-blue-600' :
               driver.app_roles?.includes('dispatcher') ?
               'bg-gradient-to-br from-red-500 to-red-600' :
+              driver.app_roles?.includes('store_owner') ?
+              'bg-gradient-to-br from-purple-500 to-purple-600' :
               'bg-gradient-to-br from-emerald-500 to-emerald-600';
 
               const gpsLabel = (() => {

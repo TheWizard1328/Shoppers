@@ -241,32 +241,18 @@ export default function MobileHeader({
               </button>
             }
           </div>
-
-          {/* Menu button for dispatchers — left-aligned next to logo */}
-          {currentUser && ((userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'driver')) || isStoreOwnerViewer) &&
-          <DropdownMenu open={headerMenuOpen} onOpenChange={setHeaderMenuOpen}>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-11 w-11 min-h-[44px] min-w-[44px] p-0 touch-manipulation relative" aria-label="Open header menu" data-update-menu-btn>
-                  <MoreVertical className="w-5 h-5 text-slate-500 dark:text-slate-400" />
-                  {hasWebUpdate && <UpdateArrow type="web" />}
-                </Button>
-              </DropdownMenuTrigger>
-              <SettingsMenu
-              currentUser={currentUser}
-              realUser={realUser}
-              isAppOwner={isAppOwner(currentUser)}
-              hasWebUpdate={hasWebUpdate}
-              themePreference={themePreference}
-              onThemeChange={onThemeChange}
-              cities={cities}
-              isMobile={true} />
-            
-            </DropdownMenu>
-          }
         </div>
 
-        {/* Centered Controls - drivers and admins only */}
-        {currentUser && (userHasRole(currentUser, 'driver') || userHasRole(currentUser, 'admin')) &&
+        {/* ONE centre group for every role (owner request Dec 14 2026): "on the
+            mobile header let's make sure that the drop-down menu and the QR code
+            button are spaced the same space apart as though the driver status
+            toggle was still there so that the entire mobile header aligns the
+            same no matter what users there without the driver status toggle".
+            Menu, then the status toggle OR an invisible 96px spacer of exactly the
+            toggle's footprint (h-8 w-24 in DriverStatusToggle), then the QR
+            button, so menu and QR sit at identical x for drivers, admins,
+            dispatchers and store owners alike. */}
+        {currentUser && hasHeaderMenu &&
         <div className="flex-none flex items-center justify-center gap-1.5">
             {/* Menu */}
             <DropdownMenu open={headerMenuOpen} onOpenChange={setHeaderMenuOpen}>
@@ -288,14 +274,18 @@ export default function MobileHeader({
             
             </DropdownMenu>
 
-            {/* Status Toggle - drivers only */}
-            {userHasRole(currentUser, 'driver') &&
+            {/* Status Toggle - drivers only. Everyone else gets an identical
+                invisible block so the menu and QR never close the gap the toggle
+                would have occupied (owner request Dec 14 2026). */}
+            {userHasRole(currentUser, 'driver') ?
           <div style={{ width: 'auto', overflow: 'hidden' }}>
                 <DriverStatusToggle
               currentUser={currentUser}
               onStatusChange={onCurrentUserUpdate} />
             
-              </div>
+              </div> :
+
+          <div aria-hidden="true" data-header-toggle-spacer className="h-8 w-24 flex-shrink-0" />
           }
 
             {/* QR Code */}
@@ -310,20 +300,10 @@ export default function MobileHeader({
           </div>
         }
 
-        {/* RIGHT: Battery + Avatar (+ QR for dispatchers) */}
+        {/* RIGHT: Battery + Avatar. The QR button moved into the centre group so
+            every role shares one header geometry (owner request Dec 14 2026). */}
         {currentUser &&
         <div className="flex-1 min-w-0 flex items-center justify-end gap-2">
-            {/* QR Code for dispatchers — far right next to battery */}
-            {(userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'driver') || isStoreOwnerViewer) &&
-          <button
-            type="button"
-            onClick={onInviteQRClick}
-            aria-label="Generate invite QR code"
-            className="h-11 w-11 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg transition-colors hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 touch-manipulation"
-            title="Generate Invite QR Code">
-                <QrCode className="w-6 h-6 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-300" />
-              </button>
-          }
             <BatteryIndicator vertical={true} />
             <div
             onClick={handleAvatarClick}
