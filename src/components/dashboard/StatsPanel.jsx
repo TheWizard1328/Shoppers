@@ -132,7 +132,7 @@ export default function StatsPanel({
     const mine = new Set((currentUser?.store_ids || []).map(String));
     return (stores || [])
       .filter((st) => st && mine.has(String(st.id)))
-      .map((st) => ({ id: String(st.id), label: st.abbreviation || st.name || 'Store', color: st.color || '#64748b' }))
+      .map((st) => ({ id: String(st.id), label: st.name || st.abbreviation || 'Store', color: st.color || '#64748b' }))
       .sort((a, b) => String(a.label).localeCompare(String(b.label)));
   }, [isStoreOwnerViewer, stores, (currentUser?.store_ids || []).join(',')]);
   const [soStoreValue, setSoStoreValue] = useState(() => {
@@ -1196,23 +1196,17 @@ export default function StatsPanel({
                 {isStoreOwnerViewer && storeOwnerStores.length > 1 ?
                   <Select value={soStoreTriggerValue} onValueChange={handleSoStoreChange}>
                     <SelectTrigger
-                      className="h-9 w-[132px] flex-shrink-0 gap-1.5 text-xs"
+                      className="h-9 w-[152px] flex-shrink-0 text-xs"
                       style={{ borderColor: 'var(--border-slate-300)' }}
                       data-store-filter-trigger
                       title="Store filter">
-                      <span
-                        className="inline-block w-2.5 h-2.5 rounded-sm shrink-0"
-                        style={{ background: soStoreSelected?.color || 'var(--text-slate-400)' }} />
                       <SelectValue placeholder="All Stores" className="truncate" />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="all">All Stores</SelectItem>
                       {storeOwnerStores.map((st) =>
                         <SelectItem key={st.id} value={st.id}>
-                          <span className="inline-flex items-center gap-1.5">
-                            <span className="inline-block w-2 h-2 rounded-sm" style={{ background: st.color }} />
-                            {st.label}
-                          </span>
+                          {st.label}
                         </SelectItem>
                       )}
                     </SelectContent>
