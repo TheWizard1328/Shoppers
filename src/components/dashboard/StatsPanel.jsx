@@ -37,7 +37,7 @@ import { getDriverColor } from "@/components/utils/driverUtils";
 import { loadBreadcrumbsForDriver } from "@/components/utils/breadcrumbsManager";
 import { sortUsers } from "@/components/utils/sorting";
 import { countLegendStops } from "@/components/dashboard/legendStopCounter";
-import { getInterStoreMode, subscribeInterStore, setInterStorePickup, setInterStoreDropoff } from "@/components/dashboard/interStoreToggleStore";
+import { getInterStoreMode, subscribeInterStore, setInterStoreMode, setInterStorePickup, setInterStoreDropoff } from "@/components/dashboard/interStoreToggleStore";
 import { isAppOwner, userHasRole } from "@/components/utils/userRoles";
 import { getPastDateAddGuard } from "@/components/utils/pastDateAddGuard";
 import {
@@ -118,6 +118,57 @@ export default function StatsPanel({
   // 'dropoff' (green, down arrow) → click a marker to add a dropoff TO that store.
   // Both halves begin neutral; the active half is colored, clicking it again turns off.
   const isPureDispatcher = isDispatcher && !isAdmin;
+  // STORE FILTER IN PLACE OF THE INTERSTORE BUTTON (owner request Dec 15 2026):
+  // "for Store owners, lets remove the InterStore button on the StatsCard and
+  // move the Stores filter to the StatsCard where the InterStore button was."
+  // A store owner never gets the InterStore pickup/dropoff pair; a store owner
+  // holding more than one store gets the Stores filter there instead, All Stores
+  // first and then each store with its colour dot. It writes the same shared
+  // globalFilters.selectedStoreId the dashboard already reads, so drivers, map
+  // markers, stop cards and this card all follow the pick.
+  const showInterStoreToggle = isPureDispatcher && !isStoreOwnerViewer;
+  const storeOwnerStores = useMemo(() => {
+    if (!isStoreOwnerViewer) return [];
+    const mine = new Set((currentUser?.store_ids || []).map(String));
+    return (stores || [])
+      .filter((st) => st && mine.has(String(st.id)))
+      .map((st) => ({ id: String(st.id), label: st.abbreviation || st.name || 'Store', color: st.color || '#64748b' }))
+      .sort((a, b) => String(a.label).localeCompare(String(b.label)));
+  }, [isStoreOwnerViewer, stores, (currentUser?.store_ids || []).join(',')]);
+  const [soStoreValue, setSoStoreValue] = useState(() => {
+    const raw = globalFilters.getSelectedStoreId?.();
+    return raw && raw !== 'all' ? String(raw) : 'all';
+  });
+  useEffect(() => {
+    if (!isStoreOwnerViewer) return undefined;
+    const sync = () => {
+      const raw = globalFilters.getSelectedStoreId?.();
+      setSoStoreValue(raw && raw !== 'all' ? String(raw) : 'all');
+    };
+    sync();
+    window.addEventListener('storeFilterChanged', sync);
+    let unsub = null;
+    try { unsub = globalFilters.subscribe?.(sync); } catch { unsub = null; }
+    return () => {
+      window.removeEventListener('storeFilterChanged', sync);
+      try { unsub?.(); } catch { /* already gone */ }
+    };
+  }, [isStoreOwnerViewer]);
+  const soStoreSelected = storeOwnerStores.find((st) => st.id === String(soStoreValue));
+  const soStoreTriggerValue = soStoreSelected ? soStoreSelected.id : 'all';
+  // A store owner no longer has the InterStore buttons, so an InterStore mode left
+  // on by an earlier session (it is persisted) must not keep drawing markers they
+  // cannot switch off.
+  useEffect(() => {
+    if (!isStoreOwnerViewer) return;
+    if (getInterStoreMode() !== 'none') setInterStoreMode('none');
+  }, [isStoreOwnerViewer]);
+  const handleSoStoreChange = (v) => {
+    const next = v || 'all';
+    setSoStoreValue(next);
+    globalFilters.setSelectedStoreId?.(next);
+    window.dispatchEvent(new CustomEvent('storeFilterChanged', { detail: { storeId: next } }));
+  };
   const [interStoreMode, setInterStoreModeLocal] = useState(getInterStoreMode());
   useEffect(() => {
     if (!isCalendarOpen || !calendarMonth) return;
@@ -1142,7 +1193,31 @@ export default function StatsPanel({
                   </Button>
                   }
 
-                {isPureDispatcher ?
+                {isStoreOwnerViewer && storeOwnerStores.length > 1 ?
+                  <Select value={soStoreTriggerValue} onValueChange={handleSoStoreChange}>
+                    <SelectTrigger
+                      className="h-9 w-[132px] flex-shrink-0 gap-1.5 text-xs"
+                      style={{ borderColor: 'var(--border-slate-300)' }}
+                      data-store-filter-trigger
+                      title="Store filter">
+                      <span
+                        className="inline-block w-2.5 h-2.5 rounded-sm shrink-0"
+                        style={{ background: soStoreSelected?.color || 'var(--text-slate-400)' }} />
+                      <SelectValue placeholder="All Stores" className="truncate" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Stores</SelectItem>
+                      {storeOwnerStores.map((st) =>
+                        <SelectItem key={st.id} value={st.id}>
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="inline-block w-2 h-2 rounded-sm" style={{ background: st.color }} />
+                            {st.label}
+                          </span>
+                        </SelectItem>
+                      )}
+                    </SelectContent>
+                  </Select> :
+                showInterStoreToggle ?
                   <div className="flex items-stretch rounded-md overflow-hidden border flex-shrink-0 select-none h-11" style={{ borderColor: 'var(--border-slate-300)' }}>
                     <button
                       type="button"
