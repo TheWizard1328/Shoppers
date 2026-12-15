@@ -123,6 +123,37 @@ export default function AppSidebar({
   // normal sidebar link.
   const isDispatcherOnly = userHasRole(currentUser, 'dispatcher') &&
   !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'driver');
+  // ── Store selection filter (owner request Dec 15 2026) ────────────────────
+  // "store owners with multiple stores should have an option at the top of the
+  // store list for 'All Stores'. All Stores will show drivers, map markers, Stop
+  // Cards and StatsCard data for all stores for the Store Owner. Choosing a
+  // store will display only data for that store for that owner."
+  // Owner correction the same night: "that request was meant for the Store
+  // selection filter on the side bar, not for the Driver legend." So the control
+  // lives here, above the navigation, and writes globalFilters.selectedStoreId
+  // (already persisted per user). The dashboard reads that value and narrows its
+  // drivers, map markers, stop cards and stats card to the chosen store.
+  const isStoreOwnerOnly = userHasRole(currentUser, 'store_owner') &&
+  !userHasRole(currentUser, 'admin');
+  const storeOwnerStoreList = (() => {
+    if (!isStoreOwnerOnly) return [];
+    const mine = new Set((currentUser?.store_ids || []).map(String));
+    return (stores || [])
+      .filter((st) => st && mine.has(String(st.id)))
+      .map((st) => ({ id: String(st.id), label: st.abbreviation || st.name || 'Store' }))
+      .sort((a, b) => String(a.label).localeCompare(String(b.label)));
+  })();
+  const showStoreFilter = isStoreOwnerOnly && storeOwnerStoreList.length > 1;
+  // filterRevision above re-reads on every globalFilters notify, so the select
+  // always mirrors the live value (including a reset from the city filter).
+  const storeFilterValue = (() => {
+    const raw = globalFilters.getSelectedStoreId?.();
+    return raw && raw !== 'all' && storeOwnerStoreList.some((st) => st.id === String(raw)) ? String(raw) : 'all';
+  })();
+  const handleStoreFilterChange = (storeId) => {
+    globalFilters.setSelectedStoreId(storeId || 'all');
+    window.dispatchEvent(new CustomEvent('storeFilterChanged', { detail: { storeId: storeId || 'all' } }));
+  };
   // The ⋮ menu button (navigation panel) is visible on tablet landscape OR for
   // desktop admins/drivers with cities. When visible, the web update arrow +
   // info balloon prefer the MENU BUTTON over the app icon.
@@ -516,6 +547,29 @@ export default function AppSidebar({
         <LayoutDashboard className="w-5 h-5" />
         <span className="font-semibold">Dashboard</span>
       </Link>
+
+      {/* Store selection filter — All Stores sits at the top of the list, then
+          each store this owner holds. Only a store owner with more than one store
+          sees it; admins, dispatchers and drivers never do. */}
+      {showStoreFilter &&
+      <div className="px-2 pt-1 pb-1">
+        <div className="flex items-center gap-1.5 px-2 pb-1 text-[10px] uppercase tracking-wide text-slate-400">
+          <Building className="w-3 h-3" />
+          Store
+        </div>
+        <Select value={storeFilterValue} onValueChange={handleStoreFilterChange}>
+          <SelectTrigger className="h-9 w-full text-sm" data-store-filter-trigger>
+            <SelectValue placeholder="All Stores" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All Stores</SelectItem>
+            {storeOwnerStoreList.map((st) =>
+              <SelectItem key={st.id} value={st.id}>{st.label}</SelectItem>
+            )}
+          </SelectContent>
+        </Select>
+      </div>
+      }
 
       {/* OWNER REQUEST (Dec 14 2026): store owners get the same navigation a
           dispatcher gets — Routes, Route Metrics, Patients, Stores, Drivers and

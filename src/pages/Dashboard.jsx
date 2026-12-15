@@ -84,23 +84,41 @@ function Dashboard() {
   // 'all' is the default and reproduces today's behaviour (every store the owner
   // holds). A picked store narrows drivers, map markers, stop cards and the stats
   // card to that store only. The pick is remembered per user so a reload keeps it.
-  const [soStoreFilter, setSoStoreFilter] = useState('all');
+  // OWNER CORRECTION (Dec 15 2026): "that request was meant for the Store
+  // selection filter on the side bar, not for the Driver legend." The picker
+  // itself lives in AppSidebar and writes globalFilters.selectedStoreId, which is
+  // already persisted per user; the dashboard only reads it here so the sidebar
+  // control stays the single source of truth.
   const soStoreIdsKey = Array.isArray(currentUser?.store_ids) ? currentUser.store_ids.join(',') : '';
+  const readSoStoreFilter = useCallback(() => {
+    const raw = globalFilters.getSelectedStoreId?.();
+    if (!raw || raw === 'all') return 'all';
+    return (Array.isArray(currentUser?.store_ids) && currentUser.store_ids.includes(raw)) ? raw : 'all';
+  }, [currentUser?.store_ids]);
+  const [soStoreFilter, setSoStoreFilter] = useState(() => {
+    const raw = globalFilters.getSelectedStoreId?.();
+    return raw && raw !== 'all' ? raw : 'all';
+  });
   useEffect(() => {
-    if (!currentUser?.id) return;
-    let saved = 'all';
-    try { saved = localStorage.getItem(`rxdeliver_so_store_${currentUser.id}`) || 'all'; } catch { saved = 'all'; }
-    const valid = saved === 'all' || (Array.isArray(currentUser.store_ids) && currentUser.store_ids.includes(saved));
-    setSoStoreFilter(valid ? saved : 'all');
-  }, [currentUser?.id, soStoreIdsKey]);
-  const handleSoStoreFilterChange = useCallback((storeId) => {
-    const next = storeId || 'all';
-    setSoStoreFilter(next);
-    try { if (currentUser?.id) localStorage.setItem(`rxdeliver_so_store_${currentUser.id}`, next); } catch { /* private mode */ }
-    // A driver picked from the previous store's legend may carry no stops in the
-    // store just chosen, so the driver selection falls back to All Drivers.
+    if (!currentUser?.id) return undefined;
+    const sync = () => setSoStoreFilter(readSoStoreFilter());
+    sync();
+    let unsub = null;
+    try { unsub = globalFilters.subscribe?.(sync); } catch { unsub = null; }
+    window.addEventListener('storeFilterChanged', sync);
+    return () => {
+      try { unsub?.(); } catch { /* already gone */ }
+      window.removeEventListener('storeFilterChanged', sync);
+    };
+  }, [currentUser?.id, soStoreIdsKey, readSoStoreFilter]);
+  // A driver picked for the previous store may carry no stops in the store just
+  // chosen, so the driver selection falls back to All Drivers when the store moves.
+  const prevSoStoreRef = useRef(soStoreFilter);
+  useEffect(() => {
+    if (prevSoStoreRef.current === soStoreFilter) return;
+    prevSoStoreRef.current = soStoreFilter;
     setSelectedDriverId('all');
-  }, [currentUser?.id]);
+  }, [soStoreFilter]);
   // null for anyone who is not a store owner: their scoping is untouched.
   const soStoreScopeIds = !isStoreOwnerViewer
     ? null
@@ -3569,7 +3587,7 @@ function Dashboard() {
 
   const dashboardProps = {
     currentUser, selectedDate, selectedDateStr, selectedDriverId, deliveriesWithStopOrder, filteredDeliveries,
-    soStoreFilter, handleSoStoreFilterChange, soStoreScopeIds,
+    soStoreScopeIds,
     deliveries, patients, stores, drivers, driversList, users, appUsers, cities, stats,
     isDataLoaded, isEntityUpdating, isDateFinished, isRouteComplete, completedRouteCity, isDriver, isAdmin,
     isDispatcher, isDriverDropdownDisabled, isAllDriversMode, mapCenter, mapZoom,
