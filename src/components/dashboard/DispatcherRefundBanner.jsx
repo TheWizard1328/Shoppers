@@ -240,9 +240,9 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                         (BarcodeThumb isRx) because the raw label is a 36-digit
                         wall of bars; the printed code underneath is the same 8
                         digits. Receipts keep their full value. */}
-                    <div className="grid grid-cols-2 gap-2 items-start">
+                    <div className="grid grid-cols-2 gap-2 items-stretch">
                       {/* Receipts — left */}
-                      <div className="min-w-0 rounded border border-slate-200 dark:border-slate-700 p-1.5">
+                      <div className="flex h-full min-w-0 flex-col rounded border border-slate-200 dark:border-slate-700 p-1.5">
                         <div className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1"><Receipt className="w-3 h-3" /> Receipt barcodes</div>
                         {receipt.length > 0 ? (
                           <div className="flex gap-2 overflow-x-auto pb-1">
@@ -254,11 +254,11 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                             ))}
                           </div>
                         ) : (
-                          <div className="text-[11px] italic leading-tight text-slate-400">No receipt barcode scanned on this delivery.</div>
+                          <div className="flex-1 text-[11px] italic leading-tight text-slate-400">No receipt barcode scanned on this delivery.</div>
                         )}
                       </div>
                       {/* Rx — right */}
-                      <div className="min-w-0 rounded border border-slate-200 dark:border-slate-700 p-1.5">
+                      <div className="flex h-full min-w-0 flex-col rounded border border-slate-200 dark:border-slate-700 p-1.5">
                         <div className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1"><Pill className="w-3 h-3" /> Rx barcodes</div>
                         {rx.length > 0 ? (
                           <div className="flex gap-2 overflow-x-auto pb-1">
@@ -270,7 +270,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                             ))}
                           </div>
                         ) : (
-                          <div className="text-[11px] italic leading-tight text-slate-400">No Rx barcode scanned on this delivery.</div>
+                          <div className="flex-1 text-[11px] italic leading-tight text-slate-400">No Rx barcode scanned on this delivery.</div>
                         )}
                       </div>
                     </div>
