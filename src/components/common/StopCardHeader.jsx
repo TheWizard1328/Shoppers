@@ -5,7 +5,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import SpecialSymbolsBadges from "../utils/SpecialSymbolsBadges";
 import { getDriverDisplayName } from "../utils/driverUtils";
 import { calculateDeliveryPay, formatPay } from "../utils/payCalculator";
-import { userHasRole } from "../utils/userRoles";
+import { userHasRole, isDispatcherLike } from "../utils/userRoles";
 import { useAppData } from "../utils/AppDataContext";
 import { useIsDeliveryPatientWatching } from "../utils/portalWatchers";
 import { format } from "date-fns";
@@ -336,7 +336,7 @@ export default function StopCardHeader({
 
         {/* Fridge item marker — icon only, sitting to the right of the stop number.
             Same store-visibility guard the full badge used. */}
-        {delivery?.fridge_item && !isPickup && !(userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin') && !((currentUser?.store_ids || []).includes(delivery?.store_id))) && (
+        {delivery?.fridge_item && !isPickup && !(isDispatcherLike(currentUser) && !userHasRole(currentUser, 'admin') && !((currentUser?.store_ids || []).includes(delivery?.store_id))) && (
           <Badge
             className="px-1 py-0 h-6 rounded-full bg-cyan-100 text-cyan-700 border border-cyan-300 font-bold inline-flex items-center"
             title="Fridge item"
@@ -364,7 +364,7 @@ export default function StopCardHeader({
             isInterStore={isInterStore}
             size="card"
             className="mt-1"
-            hidden={userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin') && !((currentUser?.store_ids || []).includes(delivery?.store_id))}
+            hidden={isDispatcherLike(currentUser) && !userHasRole(currentUser, 'admin') && !((currentUser?.store_ids || []).includes(delivery?.store_id))}
             fridgeTemp={!TEMP_MONITORING_DISABLED && delivery?.fridge_item ? (() => {
               const isFinished = FINISHED_STATUSES.includes(delivery?.status);
               // Average over the precise fridge-carry window (uses delivery's own date readings)
@@ -385,7 +385,7 @@ export default function StopCardHeader({
           {/* Fridge temperature badge - uses same source as LiveTempBadge above stop cards */}
           {/* TEMP MONITORING KILL SWITCH (Oct 19 2026): while disabled this badge is a
               STATIC blue-green fridge-item indicator only — no live/stored temps. */}
-          {delivery?.fridge_item && !TEMP_MONITORING_DISABLED && !isPickup && !(userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin') && !((currentUser?.store_ids || []).includes(delivery?.store_id))) && (() => {
+          {delivery?.fridge_item && !TEMP_MONITORING_DISABLED && !isPickup && !(isDispatcherLike(currentUser) && !userHasRole(currentUser, 'admin') && !((currentUser?.store_ids || []).includes(delivery?.store_id))) && (() => {
             const deliveryTemp = getLatestTempReading(delivery);
             const today = edmontonTodayKey();
             const isToday = delivery?.delivery_date === today;
@@ -424,7 +424,7 @@ export default function StopCardHeader({
         <div className="flex flex-col items-center min-h-[43px]">
           <div className="text-lg flex items-center justify-center gap-2" style={{ color: timeColor }}>
             {timeDisplay}
-            {showDriverName && userHasRole(currentUser, 'dispatcher') && safeDriver && (
+            {showDriverName && isDispatcherLike(currentUser) && safeDriver && (
               <Badge
                 variant="secondary"
                 className="px-2 py-0.5 text-xs font-bold rounded-full inline-flex items-center border transition-colors justify-center !text-white"

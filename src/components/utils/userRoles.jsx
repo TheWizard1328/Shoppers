@@ -32,6 +32,25 @@ export const userHasRole = (user, role) => {
 };
 
 /**
+ * Stop-card access parity (owner directive Dec 15 2026): "store owners should
+ * have the same stop card access as dispatchers not drivers or Admins." A store
+ * owner runs the same store-scoped dashboard as a dispatcher, so every stop-card
+ * gate that used to test the dispatcher role now tests this: dispatcher OR
+ * store_owner. It never grants driver-only or admin-only behaviour, because a
+ * store owner holds neither role.
+ */
+export const isDispatcherLike = (user) => {
+  if (!user) return false;
+  // An account carrying the app admin role keeps its admin behaviour, so the
+  // app owner's own dashboard (admin + driver + store_owner during testing) is
+  // untouched. The owner-TEST login (wizardworxx@gmail.com, app_roles
+  // ['store_owner'] only) still counts, which is the account being tested here.
+  if (userHasRole(user, 'admin')) return false;
+  return userHasRole(user, 'dispatcher') || userHasRole(user, 'store_owner');
+};
+
+
+/**
  * Check if user can access imports (Admin Utilities)
  * This checks PLATFORM admin role (App Owner) via User.role
  */

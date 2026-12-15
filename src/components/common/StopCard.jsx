@@ -17,7 +17,7 @@ import { GripVertical, Loader2, Navigation, LocateFixed } from "lucide-react";
 import CallButtonWithText from "./CallButtonWithText";
 import { getStoreColor, getContrastColor } from "../utils/colorGenerator";
 import { format } from "date-fns";
-import { userHasRole, shouldShowStoreBadges, isAppOwner } from '../utils/userRoles';
+import { userHasRole, shouldShowStoreBadges, isAppOwner, isDispatcherLike } from '../utils/userRoles';
 import { isMobileDevice } from '../utils/deviceUtils';
 import { getCurrentDevice } from '../utils/deviceManager';
 import { formatAddressWithUnit } from '../utils/addressCleaner';
@@ -214,7 +214,7 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
 
   const isStrippedForDispatcher = useMemo(() => {
     if (!currentUser || !delivery) return false;
-    if (!userHasRole(currentUser, 'dispatcher')) return false;
+    if (!isDispatcherLike(currentUser)) return false;
     if (userHasRole(currentUser, 'admin')) return false;
     const dispatcherStoreIds = currentUser.store_ids || [];
     return !dispatcherStoreIds.includes(delivery.store_id);
@@ -472,7 +472,7 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
     comparisonRouteDateStr <= liveTodayStr &&
     (liveAssignedDriverAppUser?.driver_status === 'on_duty' || liveAssignedDriverAppUser?.driver_status === 'on_break')
   );
-  const isDispatcherCenteredCard = userHasRole(currentUser, 'dispatcher') && isRailCentered;
+  const isDispatcherCenteredCard = isDispatcherLike(currentUser) && isRailCentered;
   const hideBodyForDispatcherCenteredCard = isDispatcherCenteredCard && !isStrippedForDispatcher && !isExpanded;
   const forceCompactCollapsed = compact && !isExpanded;
   const showMiddleSection = !forceCompactCollapsed && !isStrippedForDriver && !isStrippedForDispatcher && !showIncompleteRouteSideCondensed && (!isFinishedDelivery || isExpanded || isRailCentered) && !showCompletedRouteCenteredCondensed;
@@ -617,7 +617,7 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
 
   const isAssignedDispatcher = useMemo(() => {
     if (!currentUser || !delivery) return false;
-    if (!userHasRole(currentUser, 'dispatcher')) return false;
+    if (!isDispatcherLike(currentUser)) return false;
     const dispatcherStoreIds = currentUser.store_ids || [];
     return dispatcherStoreIds.includes(delivery.store_id);
   }, [currentUser, delivery]);

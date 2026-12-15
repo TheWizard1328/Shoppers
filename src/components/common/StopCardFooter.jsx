@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Loader2, XCircle } from "lucide-react";
 import StopCardActionButtons from "./StopCardActionButtons";
 import { cancelPickupForDispatcher } from "./cancelPickupForDispatcher";
+import { isDispatcherLike } from "../utils/userRoles";
 
 export default function StopCardFooter(props) {
   const {
@@ -29,7 +30,7 @@ export default function StopCardFooter(props) {
   const selectedDriverId = delivery?.driver_id;
   const selectedDate = delivery?.delivery_date;
   const allDeliveries = Array.isArray(props?.allDeliveries) ? props.allDeliveries : [];
-  const isDispatcherOnly = userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin') && !isAppOwner(currentUser);
+  const isDispatcherOnly = isDispatcherLike(currentUser) && !userHasRole(currentUser, 'admin') && !isAppOwner(currentUser);
   const dispatcherRouteStops = isDispatcherOnly ?
     allDeliveries.filter((item) => item && item.driver_id === selectedDriverId && item.delivery_date === selectedDate && dispatcherStoreIds.includes(item.store_id)) :
     [];

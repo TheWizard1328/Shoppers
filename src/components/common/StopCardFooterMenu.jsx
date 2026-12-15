@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { CheckCircle, Edit, History, Locate, MoreVertical, RotateCcw, Trash2, User, XCircle, ExternalLink } from "lucide-react";
 import { isInterStoreDelivery } from '../utils/interStoreDisplayName';
+import { isDispatcherLike } from '../utils/userRoles';
 import { shouldUseRegularTiming, useRetroTiming } from '../utils/timeRoundingHelper';
 import { activatePatientViewOverlay } from '../patient-portal/PatientViewOverlay';
 
@@ -54,12 +55,12 @@ export default function StopCardFooterMenu(props) {
   const canManageStop = !!(!isStrippedForDispatcher && (
     isAppOwner?.(currentUser) ||
     userHasRole?.(currentUser, 'admin') ||
-    userHasRole?.(currentUser, 'dispatcher') ||
+    isDispatcherLike(currentUser) ||
     (userHasRole?.(currentUser, 'driver') && delivery?.driver_id === currentUser?.id) ||
     canEdit
   ));
 
-  const isDispatcherOnly = !!(userHasRole?.(currentUser, 'dispatcher') && !userHasRole?.(currentUser, 'admin') && !isAppOwner?.(currentUser));
+  const isDispatcherOnly = !!(isDispatcherLike(currentUser) && !userHasRole?.(currentUser, 'admin') && !isAppOwner?.(currentUser));
   // Inter-store deliveries are classified as pickups for layout but should show delivery menu options
   const isInterStore = isInterStoreDelivery(delivery?.delivery_id);
   const isPickupForMenu = isPickup && !isInterStore;
