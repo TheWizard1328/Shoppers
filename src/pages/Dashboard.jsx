@@ -120,9 +120,18 @@ function Dashboard() {
     setSelectedDriverId('all');
   }, [soStoreFilter]);
   // null for anyone who is not a store owner: their scoping is untouched.
-  const soStoreScopeIds = !isStoreOwnerViewer
-    ? null
-    : (soStoreFilter === 'all' ? (currentUser?.store_ids || []) : [soStoreFilter]);
+  // CRITICAL (freeze fix Dec 15 2026): this MUST keep a stable identity. Built as a
+  // bare `[soStoreFilter]` it produced a brand-new array on every Dashboard render,
+  // and because it is a dependency of the store-scoped driversList memo, the
+  // filteredDeliveries memo and the stats card props, picking one store made every
+  // one of those recompute on every render (deliveries + appUsers scans per tick).
+  // That is the freeze a store owner hit the moment they selected a store. The memo
+  // now only produces a new array when the pick or the owner's store list changes.
+  const soStoreScopeIds = useMemo(() => {
+    if (!isStoreOwnerViewer) return null;
+    return soStoreFilter === 'all' ? (currentUser?.store_ids || []) : [soStoreFilter];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isStoreOwnerViewer, soStoreFilter, soStoreIdsKey]);
   const [selectedDate, setSelectedDate] = useState(() => { const urlParams = new URLSearchParams(window.location.search); const dateParam = urlParams.get('date'); if (dateParam) return new Date(dateParam + 'T00:00:00'); const saved = globalFilters.getSelectedDate(); const savedDate = typeof saved === 'string' && saved ? new Date(saved + 'T00:00:00') : null; return savedDate || new Date(); });
   const [selectedDriverId, setSelectedDriverId] = useState(() => new URLSearchParams(window.location.search).get('driver') || globalFilters.getSelectedDriverId() || 'all');
 
