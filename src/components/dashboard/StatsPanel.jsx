@@ -322,7 +322,11 @@ export default function StatsPanel({
     // extra deliveries or an interstore run. Those extra drivers show a count
     // of 0 for this store and stay clickable.
     let cityDriverIds = [];
-    if (isDispatcher) {
+    // OWNER RULE (Dec 14 2026, kept through the Dec 15 dispatcher-parity change):
+    // a store owner's legend only lists drivers tied to THEIR stores. The
+    // city-wide "any active driver" expansion below is a dispatcher tool for
+    // after-hours work and must never widen a store owner's view to other stores.
+    if (isDispatcher && !isStoreOwnerViewer) {
       const selectedCityId = globalFilters.getSelectedCityId();
       const dispatcherStoreIds = new Set(currentUser?.store_ids || []);
       cityDriverIds = (appUsers || [])

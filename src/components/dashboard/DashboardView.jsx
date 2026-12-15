@@ -4,7 +4,7 @@ import { haversineKm } from '@/components/utils/geoUtils';
 import { format } from 'date-fns';
 import { base44 } from "@/api/base44Client";
 import { fetchDriverDailyActivityCached } from '@/components/utils/driverDailyActivityCache';
-import { isAppOwner } from '@/components/utils/userRoles';
+import { isAppOwner, userHasRole } from '@/components/utils/userRoles';
 import { useInterStoreLocation, useInterStoreDisplayName, isInterStoreDelivery } from '@/components/utils/interStoreDisplayName';
 import { useCyclingLocationName } from '@/components/utils/cyclingLocationCache';
 import SnapshotTimeline from "@/components/snapshot/SnapshotTimeline";
@@ -89,6 +89,13 @@ function DashboardView({
   // Misc
   refreshUser, refreshData, dataSource,
 }) {
+  // OWNER REQUEST (Dec 15 2026): "i need the Store owners Stats Card to function
+  // just like the Dispatchers Stats cards." A store-owner-only viewer (never the
+  // pinned app owner, who also carries store_owner) drives the stats card through
+  // the same dispatcher path: locked-open card, driver select, store-scoped
+  // calendar flags, store-default-driver ordering. Their data is already scoped
+  // to their own stores.
+  const isStoreOwnerViewer = !!currentUser && userHasRole(currentUser, 'store_owner') && !isAdmin;
   const mapAreaRef = useRef(null);
   const heyDoc = useHeyDoc({
     currentUser, filteredDeliveries, patients, stores, appUsers,
@@ -451,7 +458,7 @@ function DashboardView({
           }}
         >
         <DashboardStatsPanel
-          currentUser={currentUser} isDriver={isDriver} isAdmin={isAdmin} isDispatcher={isDispatcher}
+          currentUser={currentUser} isDriver={isDriver} isAdmin={isAdmin} isDispatcher={isDispatcher || isStoreOwnerViewer}
           heyDocAvailable={heyDoc.available} heyDocArmed={heyDoc.armed} onToggleHeyDoc={heyDoc.toggle}
           deliveries={deliveries} filteredDeliveries={filteredDeliveries} drivers={drivers} stores={stores} appUsers={appUsers} driversList={driversList}
           selectedDate={selectedDate} selectedDateStr={selectedDateStr} selectedDriverId={selectedDriverId}

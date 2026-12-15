@@ -457,6 +457,27 @@ function Dashboard() {
       (window.__dispatcherOverrideDriverIds?.[_ds] || []).forEach((id) => aids.add(id));
       return src.filter((d) => aids.has(d.id) || aids.has(d.user_id));
     }
+    // OWNER REQUEST (Dec 15 2026): a store owner's stats card works like a
+    // dispatcher's, so its driver list is every driver attached to ANY of their
+    // stores for this date (store default drivers plus drivers carrying stops
+    // there), never the whole company.
+    const _soStoreIds = (currentUser?.app_roles || []).includes('store_owner') ? (currentUser?.store_ids || []) : [];
+    if (_soStoreIds.length > 0) {
+      const aids = new Set();
+      const di = new Date(_ds + 'T00:00:00').getDay();
+      const keys = di === 6
+        ? ['saturday_am_driver_id', 'saturday_pm_driver_id']
+        : di === 0
+          ? ['sunday_am_driver_id', 'sunday_pm_driver_id']
+          : ['weekday_am_driver_id', 'weekday_pm_driver_id'];
+      _soStoreIds.forEach((sid) => {
+        const st = stores?.find((s) => s && String(s.id) === String(sid));
+        if (st) keys.forEach((k) => { if (st[k]) aids.add(st[k]); });
+        (deliveries || []).filter((d) => d && d.delivery_date === _ds && String(d.store_id) === String(sid)).forEach((d) => { if (d.driver_id) aids.add(d.driver_id); });
+      });
+      (window.__dispatcherOverrideDriverIds?.[_ds] || []).forEach((id) => aids.add(id));
+      return src.filter((d) => aids.has(d.id) || aids.has(d.user_id));
+    }
     return src;
   }, [appUsers, currentUser, stores, deliveries, selectedDate]);
 
