@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import DeliveryForm from "@/components/deliveries/DeliveryForm";
 import PatientForm from "@/components/patients/PatientForm";
 import RouteOptimizationSettings from "@/components/dashboard/RouteOptimizationSettings";
+import { userHasRole } from "@/components/utils/userRoles";
 import RouteNotification from "@/components/dashboard/RouteNotification";
 import ProactiveAlertSystem from "@/components/dashboard/ProactiveAlertSystem";
 import DispatcherPickupNotification from '@/components/dashboard/DispatcherPickupNotification';
@@ -59,6 +60,11 @@ export default function DashboardDialogs({
   // like the edit forms do with window.visualViewport.height. Measured only while
   // the panel is open, re-measured on resize / orientation / visualViewport and by
   // a slow poll so late chrome layout cannot leave a gap.
+  // OWNER DIRECTIVE (Dec 14 2026): dispatchers and store owners have no route
+  // optimization settings. Admins (including the app owner) keep them.
+  const _roleIsAdmin = !!currentUser && userHasRole(currentUser, 'admin');
+  const optimizationSettingsBlocked = !!currentUser && !_roleIsAdmin &&
+    (!!isDispatcher || userHasRole(currentUser, 'store_owner'));
   const [_panelBox, setPanelBox] = useState(null);
   const [_panelHasNav, setPanelHasNav] = useState(false);
   const [_panelFill, setPanelFill] = useState(false);
@@ -192,7 +198,11 @@ export default function DashboardDialogs({
         {showPatientForm && <PatientForm patient={editingPatient} stores={stores} cities={[]} currentUser={currentUser} allPatients={patients} duplicateMode={patientFormMode} onSave={handleSavePatient} onCancel={() => { setShowPatientForm(false); setEditingPatient(null); setPatientFormCallback(null); setPatientFormMode(null); }} returnPatientOnSave={!!patientFormCallback} onCreateDuplicate={(p) => { setPatientFormMode('newAddress'); setEditingPatient(p); }} />}
       </AnimatePresence>
 
-      <Dialog open={showOptimizationSettings} onOpenChange={setShowOptimizationSettings}>
+      {/* OWNER DIRECTIVE (Dec 14 2026): dispatchers and store owners must not have
+          access to the route optimization settings. The gear that opens this is
+          gone for them, and this second gate means a stale open flag (or any
+          future entry point) cannot show it either. Admins keep it. */}
+      <Dialog open={showOptimizationSettings && !optimizationSettingsBlocked} onOpenChange={setShowOptimizationSettings}>
         <DialogContent
           // OWNER REQUEST (Dec 1 2026): the X is gone from this panel - the
           // static footer's Cancel button is the way out. [&>button.absolute]

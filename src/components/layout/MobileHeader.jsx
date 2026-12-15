@@ -61,8 +61,17 @@ export default function MobileHeader({
   // Neither menu branch renders for a user with no dispatcher/driver/admin role,
   // so the logo keeps its old messaging shortcut in that case instead of being
   // a dead tap.
+  // OWNER DIRECTIVE (Dec 14 2026): "they also need access to the mobile headers
+  // drop down menu and update notifications as well as the QR code generator
+  // button." A store_owner-only account matched neither menu branch, so the logo
+  // and ellipsis were dead taps and the green web-update arrow (which lives
+  // inside those menu buttons) never appeared. Store owners are treated as
+  // dispatcher-like here: same dropdown, same update arrow and balloon, same QR.
+  const isStoreOwnerViewer = !!currentUser && userHasRole(currentUser, 'store_owner') &&
+    !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'driver');
   const hasHeaderMenu = !!currentUser && (
     (!userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'driver') && userHasRole(currentUser, 'dispatcher'))
+    || isStoreOwnerViewer
     || userHasRole(currentUser, 'driver') || userHasRole(currentUser, 'admin')
   );
   const openHeaderMenuOrMessaging = () => {
@@ -234,7 +243,7 @@ export default function MobileHeader({
           </div>
 
           {/* Menu button for dispatchers — left-aligned next to logo */}
-          {currentUser && userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'driver') &&
+          {currentUser && ((userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'driver')) || isStoreOwnerViewer) &&
           <DropdownMenu open={headerMenuOpen} onOpenChange={setHeaderMenuOpen}>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="sm" className="h-11 w-11 min-h-[44px] min-w-[44px] p-0 touch-manipulation relative" aria-label="Open header menu" data-update-menu-btn>
@@ -305,7 +314,7 @@ export default function MobileHeader({
         {currentUser &&
         <div className="flex-1 min-w-0 flex items-center justify-end gap-2">
             {/* QR Code for dispatchers — far right next to battery */}
-            {userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'driver') &&
+            {(userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'driver') || isStoreOwnerViewer) &&
           <button
             type="button"
             onClick={onInviteQRClick}

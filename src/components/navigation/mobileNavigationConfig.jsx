@@ -37,6 +37,13 @@ export const MOBILE_TAB_CONFIG = {
     rootPath: '/settings',
     matches: ['/settings', '/devicesettings'],
   },
+  // OWNER DIRECTIVE (Dec 14 2026): store owners get a dispatcher-like mobile nav
+  // that includes their invoices, so the tab needs a real key or the highlight
+  // never lands on it.
+  invoices: {
+    rootPath: '/storeinvoices',
+    matches: ['/storeinvoices'],
+  },
 };
 
 export function getTabKeyForPath(path = '') {

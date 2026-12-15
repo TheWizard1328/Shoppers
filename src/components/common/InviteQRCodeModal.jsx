@@ -30,9 +30,14 @@ export default function InviteQRCodeModal({ isOpen, onClose, currentUser, stores
   const isAdmin = userHasRole(currentUser, 'admin');
   const isDispatcher = userHasRole(currentUser, 'dispatcher');
   const isDriver = userHasRole(currentUser, 'driver');
+  // OWNER DIRECTIVE (Dec 14 2026): store owners get the QR code generator button
+  // on the mobile header. Their interface is dispatcher-like, so they get the
+  // same QR a dispatcher gets: "log in on another device", not an invite generator
+  // (an invite would mint accounts for a store they only operate).
+  const isStoreOwner = userHasRole(currentUser, 'store_owner');
 
-  // Drivers and dispatchers (non-admin) just get a "login on another device" QR — no invite needed
-  const isExistingUserOnly = (isDriver || isDispatcher) && !isAdmin;
+  // Drivers, dispatchers and store owners (non-admin) just get a "login on another device" QR — no invite needed
+  const isExistingUserOnly = (isDriver || isDispatcher || isStoreOwner) && !isAdmin;
 
   // Set initial role based on user type
   useEffect(() => {
@@ -43,6 +48,9 @@ export default function InviteQRCodeModal({ isOpen, onClose, currentUser, stores
     setSelectedPlatform('android');
 
     if (isDispatcher && !isAdmin) {
+      setSelectedRole('dispatcher');
+    } else if (isStoreOwner && !isAdmin) {
+      // Store owner: dispatcher-style login QR.
       setSelectedRole('dispatcher');
     } else if (isDriver && !isAdmin && !isDispatcher) {
       setSelectedRole('driver');

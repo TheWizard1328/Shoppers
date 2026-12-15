@@ -23,6 +23,7 @@ import {
   Menu,
   CalendarDays,
   Banknote,
+  ReceiptText,
 } from 'lucide-react';
 
 const MobileBottomNav = React.forwardRef(function MobileBottomNav({ currentUser, currentPageName, onSidebarToggle, hasApkUpdate }, ref) {
@@ -132,6 +133,7 @@ const MobileBottomNav = React.forwardRef(function MobileBottomNav({ currentUser,
   const isDriver = userHasRole(currentUser, 'driver');
   const isDispatcher = userHasRole(currentUser, 'dispatcher');
   const isAdmin = userHasRole(currentUser, 'admin');
+  const isStoreOwner = userHasRole(currentUser, 'store_owner');
 
   let navItems = [];
 
@@ -144,6 +146,22 @@ const MobileBottomNav = React.forwardRef(function MobileBottomNav({ currentUser,
       { name: 'Payroll', page: 'DriverPayroll', icon: DollarSign, tabKey: 'payroll' },
       { name: 'Messages', action: 'messaging', icon: MessageCircle },
       { name: 'Square COD', page: 'SquareManagement', icon: CreditCard, tabKey: 'square' },
+      { name: 'Settings', page: 'Settings', icon: Settings, tabKey: 'settings' },
+    ];
+  } else if (isStoreOwner && !isAdmin) {
+    // OWNER DIRECTIVE (Dec 14 2026): "Store owners still need to have access to
+    // some of the bottom nav button options on the mobile platform." A store
+    // owner matched none of the three branches, so the bar rendered with only the
+    // side-panel button. They get the dispatcher set plus Invoices, because their
+    // dispatcher-like interface carries invoice access. Checked BEFORE the
+    // dispatcher branch so an account holding both roles keeps the invoice tab.
+    navItems = [
+      { name: 'Dashboard', page: 'Dashboard', icon: LayoutDashboard, tabKey: 'dashboard' },
+      { name: 'Balances', page: 'SquareBalances', icon: Banknote, tabKey: 'squarebalances', showAmount: true },
+      { name: 'Patients', page: 'Patients', icon: Users, tabKey: 'patients' },
+      { name: 'Routes', page: 'Deliveries', icon: Package, tabKey: 'routes' },
+      { name: 'Invoices', page: 'StoreInvoices', icon: ReceiptText, tabKey: 'invoices' },
+      { name: 'Messages', action: 'messaging', icon: MessageCircle },
       { name: 'Settings', page: 'Settings', icon: Settings, tabKey: 'settings' },
     ];
   } else if (isDispatcher && !isAdmin) {

@@ -38,7 +38,7 @@ import { loadBreadcrumbsForDriver } from "@/components/utils/breadcrumbsManager"
 import { sortUsers } from "@/components/utils/sorting";
 import { countLegendStops } from "@/components/dashboard/legendStopCounter";
 import { getInterStoreMode, subscribeInterStore, setInterStorePickup, setInterStoreDropoff } from "@/components/dashboard/interStoreToggleStore";
-import { isAppOwner } from "@/components/utils/userRoles";
+import { isAppOwner, userHasRole } from "@/components/utils/userRoles";
 import { getPastDateAddGuard } from "@/components/utils/pastDateAddGuard";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -548,6 +548,13 @@ export default function StatsPanel({
   [];
 
   const isDispatcherLockedExpanded = isDispatcher;
+  // OWNER DIRECTIVE (Dec 14 2026): "dispatchers and store owners should not have
+  // access to the route optimization settings or its button on the expanded
+  // section of the stats card." Dispatchers were already covered (their expanded
+  // row is locked and the gear hidden); store owners were not, and they inherited
+  // the admin gear. Admins keep it.
+  const isStoreOwnerViewer = !!currentUser && userHasRole(currentUser, 'store_owner') && !isAdmin;
+  const hideOptimizationSettingsButton = isDispatcherLockedExpanded || isStoreOwnerViewer;
   const showExpandedContent = isDispatcherLockedExpanded || isExpanded;
 
   // OWNER REQUEST Dec 2 2026: while winter mode is on the stats card carries a
@@ -1114,7 +1121,7 @@ export default function StatsPanel({
 
                 {isDispatcherLockedExpanded && <div className="flex-1" />}
 
-                {!isDispatcherLockedExpanded &&
+                {!hideOptimizationSettingsButton &&
                   <Button variant="outline" size="sm" onClick={() => setShowOptimizationSettings(true)} className="h-8 w-8 p-0 flex-shrink-0" title="Route Optimization Settings" style={{ borderColor: 'var(--border-slate-300)' }} className="text-body bg-surface">
                     <Settings className="w-3.5 h-3.5" />
                   </Button>
