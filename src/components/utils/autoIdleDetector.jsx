@@ -819,6 +819,26 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
         return;
       }
 
+      // OWNER ROOT CAUSE (Dec 15 2026): "I finished the stop I'm sitting at at 3:48
+      // and it only waited 2 minutes before saying hey you've been idle for five."
+      // The park window opened while he was still WORKING the stop (he had been
+      // parked at the marker since 15:45), so by the time he completed it at
+      // 15:48:59 the clock was already full and the prompt fired two minutes
+      // later claiming five. For a park at a finished stop the clock cannot start
+      // before the stop was finished: whenever the window opened earlier than the
+      // last stop's own finish, re-anchor it to that finish so the 5-minute wait
+      // is measured from the moment he actually stopped working.
+      const lastFinishMs = (() => {
+        if (!lastFinished) return null;
+        const ft = parseAnyTimestamp(lastFinished.actual_delivery_time);
+        return ft ? ft.getTime() : null;
+      })();
+      if (lastFinishMs != null && s.window.startedAt < lastFinishMs) {
+        log('window opened before the last stop finished — idle clock re-anchored to', hhmm(lastFinishMs));
+        s.window.startedAt = lastFinishMs;
+        persist();
+      }
+
       const parkedFor = t - s.window.startedAt;
 
       // 8. left the finished last stop while still on duty -> off duty, informational push
@@ -862,17 +882,15 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
       // A stop's own time is NEVER rewritten with the backdated break time, and
       // the break can never start before the last stop finished: clamp to the
       // stop's own stamp when one exists.
-      // OWNER FIX (Dec 15 2026): "it says I've been idle for 5 minutes which means
-      // it should have backlogged it to 3:45" — the clamp used to round the stop's
-      // finish UP to the next 5-minute mark, so a stop completed at 15:48:59 turned
-      // a 15:45 backdated break into 15:50, i.e. the prompt read the clock at the
-      // moment it popped up instead of the moment movement stopped. Rounding DOWN
-      // to the mark at or before the stop's own finish keeps the idle window's
-      // credit while still refusing to start the break in an earlier bucket.
+      // The clamp rounds the stop's finish UP to the next 5-minute mark, which is
+      // the first mark at or after the stop was actually delivered. It matters
+      // because the idle clock is re-anchored to that finish above: a stop
+      // completed at 15:48:59 asks at 15:53:59 and starts the break at 15:50, so
+      // the break never overlaps the delivery that was completed at 15:48:59.
       const stopStamp = lastFinished
         ? (() => {
           const stopTime = parseAnyTimestamp(lastFinished.actual_delivery_time);
-          return stopTime ? roundInstantToFiveMin(stopTime.getTime(), 'floor') : null;
+          return stopTime ? roundInstantToFiveMin(stopTime.getTime(), 'ceil') : null;
         })()
         : null;
       if (stopStamp != null && mark < stopStamp) mark = stopStamp;
