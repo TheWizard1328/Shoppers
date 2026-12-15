@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -174,6 +174,30 @@ export default function AppUserForm({ appUser, authUsers, stores, cities, compan
     setFormData({ ...formData, app_roles: newRoles, driver_status: nextDriverStatus });
   };
 
+  // Stores narrowed by the companies and cities picked above (owner request
+  // Dec 14 2026). A store carries a single company_id and one city_id, so a
+  // company selection matches on company_id and a city selection on city_id.
+  // Anything already assigned to this user is always kept in the list, even if
+  // the filters no longer cover it, so an existing assignment can never be
+  // silently hidden from the panel (it would look like it had been removed).
+  const storeFilterActive = (formData.company_ids?.length || 0) > 0 || (formData.city_ids?.length || 0) > 0;
+  const storeOptions = useMemo(() => {
+    const all = [...(stores || [])].filter(Boolean);
+    const citySet = new Set(formData.city_ids || []);
+    const companySet = new Set(formData.company_ids || []);
+    const assigned = new Set(formData.store_ids || []);
+    const matches = (store) => {
+      if (citySet.size > 0 && !citySet.has(store.city_id)) return false;
+      if (companySet.size > 0 && !companySet.has(store.company_id)) return false;
+      return true;
+    };
+    return all.
+    filter((store) => matches(store) || assigned.has(store.id)).
+    sort((a, b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity) ||
+      String(a.name || '').localeCompare(String(b.name || ''))).
+    map((store) => ({ label: store.name, value: store.id }));
+  }, [stores, formData.city_ids, formData.company_ids, formData.store_ids]);
+
   return (
     <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[10002] flex items-center justify-center p-4">
       <Card className="w-full max-w-md max-h-[90vh] overflow-y-auto">
@@ -262,7 +286,28 @@ export default function AppUserForm({ appUser, authUsers, stores, cities, compan
               </div>
             </div>
 
-            {/* Cities Assignment */}
+            {/* ── Owner request (Dec 14 2026, 9:43 PM): "the App User - Edit User
+                panel shows a multi select Stores list for the Store Owner + City +
+                Company combo", with Companies, then Cities, then Stores all listed
+                right below the App Roles buttons. So the three scoping selectors
+                now sit together directly under App Roles, in that order, and the
+                store list is narrowed by whichever companies and cities are
+                picked above it. ── */}
+
+            {/* Companies — first, because it decides which stores exist at all */}
+            <div>
+              <Label>Assigned Companies</Label>
+              <MultiSelect
+                options={[...companies].map((c) => ({ label: c.name, value: c.id }))}
+                value={formData.company_ids || []}
+                onChange={(values) => setFormData((prev) => ({ ...prev, company_ids: values }))}
+                placeholder="Select companies..." />
+              <p className="text-xs text-muted-foreground mt-1">
+                The first one picked is the primary company. Drives payroll and which stores this user can dispatch for.
+              </p>
+            </div>
+
+            {/* Cities — second, narrows the store list below */}
             <div>
               <Label>Assigned Cities</Label>
               <MultiSelect
@@ -272,8 +317,26 @@ export default function AppUserForm({ appUser, authUsers, stores, cities, compan
                 value={formData.city_ids || []}
                 onChange={(values) => setFormData((prev) => ({ ...prev, city_ids: values }))}
                 placeholder="Select cities..." />
-
             </div>
+
+            {/* Stores — third. Store owners need this as much as dispatchers do:
+                it is what scopes them to their stores (owner portals, invoices,
+                metrics). Options follow the companies and cities picked above. */}
+            {(formData.app_roles?.includes('store_owner') || formData.app_roles?.includes('dispatcher')) &&
+            <div>
+                <Label>Assigned Stores</Label>
+                <MultiSelect
+                options={storeOptions}
+                value={formData.store_ids || []}
+                onChange={(values) => setFormData((prev) => ({ ...prev, store_ids: values }))}
+                placeholder={storeOptions.length === 0 ? 'No stores match those companies and cities' : 'Select stores...'} />
+                <p className="text-xs text-muted-foreground mt-1">
+                  {storeFilterActive
+                    ? 'Narrowed to the stores that match the companies and cities picked above. A store that is already assigned stays listed even if the filters no longer cover it.'
+                    : 'Every store is listed. Pick companies or cities above to narrow the list.'}
+                </p>
+              </div>
+            }
 
             {/* Sort Order and User Status on same row */}
             <div className="grid grid-cols-2 gap-4">
@@ -327,35 +390,6 @@ export default function AppUserForm({ appUser, authUsers, stores, cities, compan
 
               </div>
             </div>
-
-            {/* Companies (owner request Dec 14 2026, multi select same day) */}
-            <div>
-                <Label>Assigned Companies</Label>
-                <MultiSelect
-                options={[...companies].
-                map((c) => ({ label: c.name, value: c.id }))}
-                value={formData.company_ids || []}
-                onChange={(values) => setFormData((prev) => ({ ...prev, company_ids: values }))}
-                placeholder="Select companies..." />
-                <p className="text-xs text-muted-foreground mt-1">
-                    The first one picked is the primary company. Drives payroll and which stores this user can dispatch for.
-                </p>
-              </div>
-
-            {/* Assigned Stores for Dispatchers */}
-            {formData.app_roles?.includes('dispatcher') &&
-            <div>
-                <Label>Assigned Stores (for Dispatchers)</Label>
-                <MultiSelect
-                options={[...stores].
-                sort((a, b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity)).
-                map((s) => ({ label: s.name, value: s.id }))}
-                value={formData.store_ids || []}
-                onChange={(values) => setFormData((prev) => ({ ...prev, store_ids: values }))}
-                placeholder="Select stores..." />
-
-              </div>
-            }
 
             {/* Pay Rate History */}
             {formData.pay_rate_history && formData.pay_rate_history.length > 0 && (
