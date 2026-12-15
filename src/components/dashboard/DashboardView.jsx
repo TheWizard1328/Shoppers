@@ -9,6 +9,7 @@ import { useInterStoreLocation, useInterStoreDisplayName, isInterStoreDelivery }
 import { useCyclingLocationName } from '@/components/utils/cyclingLocationCache';
 import SnapshotTimeline from "@/components/snapshot/SnapshotTimeline";
 import WinterModeBanner from "@/components/dashboard/WinterModeBanner";
+import DispatcherRefundBanner from "@/components/dashboard/DispatcherRefundBanner";
 import PayrollConfirmBanner from "@/components/payroll/PayrollConfirmBanner";
 import DashboardWeatherBar from "@/components/dashboard/DashboardWeatherBar";
 import DashboardStatsPanel from "@/features/dashboard/components/DashboardStatsPanel";
@@ -412,6 +413,14 @@ function DashboardView({
         {/* Payroll confirmation — persistent until the driver confirms, the paid
             amount reaches the amount owed, or an admin finalizes (owner Dec 1 2026) */}
         <PayrollConfirmBanner currentUser={currentUser} />
+
+        {/* Failed COD refunds — OWNER REQUEST Dec 14 2026: the dispatcher sees
+            the red refund badge on the dashboard, centred over the map. */}
+        <DispatcherRefundBanner
+          currentUser={currentUser}
+          isDispatcher={isDispatcher}
+          isAdmin={isAdmin}
+          inline />
       </>
       }
 
@@ -503,6 +512,15 @@ function DashboardView({
         >
           <div style={{ pointerEvents: 'auto', display: 'flex', justifyContent: 'center' }}><WinterModeBanner currentUser={currentUser} fluid /></div>
           <div style={{ pointerEvents: 'auto', display: 'flex', justifyContent: 'center' }}><PayrollConfirmBanner currentUser={currentUser} fluid /></div>
+          {/* OWNER REQUEST Dec 14 2026: the red failed-COD refund badge, centred
+              at the top of the map for the dispatcher (and store owner). */}
+          <div style={{ pointerEvents: 'auto', display: 'flex', justifyContent: 'center', alignSelf: 'center' }}>
+            <DispatcherRefundBanner
+              currentUser={currentUser}
+              isDispatcher={isDispatcher}
+              isAdmin={isAdmin}
+              fluid />
+          </div>
         </div>
         }
 

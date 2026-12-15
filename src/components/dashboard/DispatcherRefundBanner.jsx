@@ -48,7 +48,7 @@ function attemptedAt(delivery) {
   return time ? `${datePart} - ${time}` : datePart;
 }
 
-export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAdmin, inline = false }) {
+export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAdmin, inline = false, fluid = false }) {
   const appData = useAppData?.() || {};
   const patientsList = appData.patients || [];
   const driversList = appData.drivers || appData.appUsers || [];
@@ -59,7 +59,13 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
   const owner = isAppOwner(currentUser);
   const admin = Boolean(isAdmin) || userHasRole(currentUser, 'admin');
   const driver = userHasRole(currentUser, 'driver');
-  const allowed = !driver && Boolean(owner || admin || isDispatcher || userHasRole(currentUser, 'dispatcher'));
+  // OWNER REQUEST (Dec 14 2026): "i need the dispatchers to see this red COD
+  // refund badge on the dashboard centered at the top of the map." Store owners
+  // run the same store-scoped interface, so they get it too.
+  const allowed = !driver && Boolean(
+    owner || admin || isDispatcher ||
+    userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')
+  );
   const myStoreIds = owner || admin ? null : (currentUser?.store_ids || []).map(String).filter(Boolean);
 
   useEffect(() => {
@@ -149,7 +155,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
   return (
     <>
       <div
-        className={`${inline ? 'mx-auto w-fit my-2' : 'fixed top-2 left-1/2 -translate-x-1/2 z-[9000]'} flex items-center gap-2 px-4 py-1.5 text-sm font-semibold text-white bg-red-600 rounded-full cursor-pointer shadow-lg whitespace-nowrap`}
+        className={`${inline ? 'mx-auto w-fit my-2' : fluid ? 'mx-auto w-fit' : 'fixed top-2 left-1/2 -translate-x-1/2 z-[9000]'} flex items-center justify-center gap-2 px-4 py-1.5 text-sm font-semibold text-white bg-red-600 rounded-full cursor-pointer shadow-lg ${inline || fluid ? 'flex-wrap text-center max-w-[min(92vw,520px)]' : 'whitespace-nowrap'}`}
         onClick={() => setOpen(true)}
         role="button"
         aria-label="Failed COD refunds needed"
