@@ -106,6 +106,62 @@ Deno.serve(async (req) => {
       return ok({ error: 'Invalid year or month' });
     }
 
+    // ── RENUMBER AN EXISTING PERIOD ───────────────────────────────────────────
+    // OWNER REQUEST (Dec 15 2026): invoice numbers must follow store sort order
+    // ("the invoices should be created in the order of the store orders so the
+    // invoice numbering flows 001-..."). Generation now does that, but invoices
+    // generated before the change kept their old numbers, so this action rewrites
+    // a period's numbers into store order. Drafts only: an approved, sent, paid
+    // or overdue invoice number must never move.
+    if (body?.renumber === true) {
+      const periodInvoices = await base44.asServiceRole.entities.Invoice.filter({
+        billing_year: year,
+        billing_month: month
+      });
+      if (!Array.isArray(periodInvoices) || periodInvoices.length === 0) {
+        return ok({ error: 'No invoices found for this period' });
+      }
+      const locked = periodInvoices.filter((inv) => !['draft', 'pending_approval'].includes(String(inv?.status || 'draft')));
+      if (locked.length > 0) {
+        return ok({
+          error: 'Only draft invoices can be renumbered',
+          lockedInvoices: locked.map((inv) => ({ invoice_number: inv.invoice_number, status: inv.status }))
+        });
+      }
+
+      const storesForOrder = await base44.asServiceRole.entities.Store.list('', 5000).catch(() => []);
+      const orderByStoreId = new Map((Array.isArray(storesForOrder) ? storesForOrder : []).map((store) => {
+        const raw = store?.sort_order;
+        const num = typeof raw === 'number' ? raw : parseFloat(raw);
+        return [store.id, Number.isFinite(num) ? num : Number.MAX_SAFE_INTEGER];
+      }));
+
+      const ordered = [...periodInvoices].sort((a, b) => {
+        const diff = (orderByStoreId.get(a.store_id) ?? Number.MAX_SAFE_INTEGER)
+          - (orderByStoreId.get(b.store_id) ?? Number.MAX_SAFE_INTEGER);
+        if (diff !== 0) return diff;
+        const companyDiff = String(a.company_name || '').localeCompare(String(b.company_name || ''));
+        if (companyDiff !== 0) return companyDiff;
+        return String(a.store_name || '').localeCompare(String(b.store_name || ''));
+      });
+
+      const updates = [];
+      const numbers = [];
+      ordered.forEach((inv, index) => {
+        const nextNumber = `INV-${year}-${pad2(month)}-${String(index + 1).padStart(3, '0')}`;
+        numbers.push({ store_name: inv.store_name, company_name: inv.company_name || '', from: inv.invoice_number, to: nextNumber });
+        if (inv.invoice_number !== nextNumber) {
+          updates.push({ id: inv.id, invoice_number: nextNumber });
+        }
+      });
+
+      for (const update of updates) {
+        await base44.asServiceRole.entities.Invoice.update(update.id, { invoice_number: update.invoice_number });
+      }
+
+      return ok({ renumbered: updates.length, total: ordered.length, numbers });
+    }
+
     // Check for existing invoices for this period
     const existingInvoices = await base44.asServiceRole.entities.Invoice.filter({
       billing_year: year,
@@ -235,9 +291,17 @@ Deno.serve(async (req) => {
       return ok({ error: 'No stores with fee payments enabled' });
     }
 
-    // Invoice numbers continue this year's sequence.
-    const allInvoices = await base44.asServiceRole.entities.Invoice.filter({ billing_year: year }).catch(() => []);
-    const maxInvoiceNum = (Array.isArray(allInvoices) ? allInvoices : [])
+    // Invoice numbers are per billing month and run in store sort order, so
+    // December reads 001, 002, 003... down the store list the page shows.
+    // OWNER REQUEST (Dec 15 2026): "the invoices should be created in the order
+    // of the store orders so the invoice numbering flows 001-..." The sequence
+    // used to follow whatever order Store.list returned, which is why Kingsway
+    // was -008 while sitting fifth on the page.
+    const monthInvoices = await base44.asServiceRole.entities.Invoice.filter({
+      billing_year: year,
+      billing_month: month
+    }).catch(() => []);
+    const maxInvoiceNum = (Array.isArray(monthInvoices) ? monthInvoices : [])
       .map(inv => {
         const match = String(inv?.invoice_number || '').match(/-(\d+)$/);
         return match ? parseInt(match[1], 10) : 0;
@@ -248,8 +312,22 @@ Deno.serve(async (req) => {
     const today = new Date();
     const newInvoices = [];
 
+    // Stores are numbered in their own sort_order (the same order the stats
+    // card, store pickers and the invoices page use), with a store that has no
+    // sort_order last and the store name as the tie-break.
+    const sortOrderOf = (store) => {
+      const value = store?.sort_order;
+      const num = typeof value === 'number' ? value : parseFloat(value);
+      return Number.isFinite(num) ? num : Number.MAX_SAFE_INTEGER;
+    };
+    const orderedStores = [...applicableStores].sort((a, b) => {
+      const diff = sortOrderOf(a) - sortOrderOf(b);
+      if (diff !== 0) return diff;
+      return String(a?.name || '').localeCompare(String(b?.name || ''));
+    });
+
     const storeRows = [];
-    for (const store of applicableStores) {
+    for (const store of orderedStores) {
       const storeBuckets = [];
       buckets.forEach((bucket) => { if (bucket.store_id === store.id) storeBuckets.push(bucket); });
       // A store that pays fees but ran nothing this month still gets its zero
