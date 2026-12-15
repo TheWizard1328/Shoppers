@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Loader2, XCircle } from "lucide-react";
 import StopCardActionButtons from "./StopCardActionButtons";
 import { cancelPickupForDispatcher } from "./cancelPickupForDispatcher";
-import { isDispatcherLike } from "../utils/userRoles";
+import { userHasRole as hasRole } from "../utils/userRoles";
 
 export default function StopCardFooter(props) {
   const {
@@ -30,7 +30,15 @@ export default function StopCardFooter(props) {
   const selectedDriverId = delivery?.driver_id;
   const selectedDate = delivery?.delivery_date;
   const allDeliveries = Array.isArray(props?.allDeliveries) ? props.allDeliveries : [];
-  const isDispatcherOnly = isDispatcherLike(currentUser) && !userHasRole(currentUser, 'admin') && !isAppOwner(currentUser);
+  const isDispatcherOnly = userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin') && !isAppOwner(currentUser);
+  // OWNER DIRECTIVE (Dec 15 2026): "The stop card footers should not be accessable
+  // by Store owners." Store owners keep the dispatcher-level card ACCESS added in
+  // w186 (condensation, out-of-store strip, driver badges), but the footer action
+  // cluster and its menu are off their cards entirely. An account that also holds
+  // admin or driver keeps its own footer.
+  const isStoreOwnerViewer = hasRole(currentUser, 'store_owner')
+    && !hasRole(currentUser, 'admin')
+    && !hasRole(currentUser, 'driver');
   const dispatcherRouteStops = isDispatcherOnly ?
     allDeliveries.filter((item) => item && item.driver_id === selectedDriverId && item.delivery_date === selectedDate && dispatcherStoreIds.includes(item.store_id)) :
     [];
@@ -63,6 +71,7 @@ export default function StopCardFooter(props) {
   const showCancelPickupButton = isDispatcherOnly && isActivePickup && !hasActiveLinkedDeliveries && !hasPendingStoreDeliveries;
 
   const shouldShowFooter = (() => {
+    if (isStoreOwnerViewer) return false;
     if (shouldCondenseCompletedRouteForDriver) return false;
     if (!isAppOwner(currentUser) && !userHasRole(currentUser, 'admin') && isStrippedForDispatcher) return false;
     if (isDispatcherOnly) return showCancelPickupButton; // show footer only for the Cancel Pickup button
