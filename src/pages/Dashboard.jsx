@@ -751,7 +751,17 @@ function Dashboard() {
     if (!Array.isArray(sd)) return {total:0,inTransit:0,pending:0,enRoute:0,completed:0,failed:0,returned:0,totalDrivers:0,inTransitDrivers:0,completedDrivers:0,totalPickups:0,completedPickups:0};
     const pm=new Map((patients||[]).filter((p)=>p&&p.id).map((p)=>[p.id,p]));
     const isRtn=(d)=>d&&d.status==='completed'&&(pm.get(d.patient_id)?.address||'').toUpperCase().includes('(RTN)');
-    const total=sd.length+ap.filter((d)=>d&&isISP(d)&&!d.after_hours_pickup).length; /* excl AH pickups, keep AH deliveries 1x */
+    // OWNER REPORT (Dec 14 2026): "total stops on the stats card shows 29 but the
+    // number of stops I see for him on the driver legend shows 30 ... the stats on
+    // the stats card is missing the canceled paid pickup at Lakeland ridge today."
+    // An AFTER-HOURS store pickup is paid 1x base (owner rule Nov 7 2026) and the
+    // driver legend already counts it, but the card's total only ever added ISP
+    // pickups, so a cancelled after-hours pickup (no patient_id, not ISP/ISD) fell
+    // through every bucket: not total, not completed, not failed. It now counts
+    // exactly like an ISP pickup in every formula below, so the card and the legend
+    // agree again.
+    const isAH=(d)=>d&&!d.is_cycling_marker&&!d.patient_id&&!isISD(d)&&!isISP(d)&&d.after_hours_pickup===true;
+    const total=sd.length+ap.filter((d)=>d&&isISP(d)&&!d.after_hours_pickup).length+ap.filter(isAH).length; /* AH pickups 1x, keep AH deliveries 1x */
     const inTransitIsdIsp=rd.filter((d)=>d&&!d.is_cycling_marker&&(isISD(d)||isISP(d))&&(d.status==='in_transit'||d.status==='en_route')).length;
     const completedIsdIsp=rd.filter((d)=>d&&!d.is_cycling_marker&&(isISD(d)||isISP(d))&&d.status==='completed').length;
     // Fix (Sep 18 2026): ISD stops are ALREADY inside sd (sd = patient_id || ISD), so the
@@ -763,8 +773,8 @@ function Dashboard() {
     // not part of the arithmetic.
     const activeIsp=rd.filter((d)=>d&&!d.is_cycling_marker&&isISP(d)&&(d.status==='in_transit'||d.status==='en_route')).length;
     const inTransit=sd.filter((d)=>d&&d.status==='in_transit').length+sd.filter((d)=>d&&isISD(d)&&d.status==='en_route').length+activeIsp; const enRoute=ap.filter((d)=>d&&!isISP(d)&&d.status==='en_route').length;
-    const completed=sd.filter((d)=>d&&d.status==='completed'&&!isRtn(d)).length+rd.filter((d)=>d&&!d.patient_id&&isISP(d)&&!d.after_hours_pickup&&(d.status==='completed'||d.status==='cancelled')).length; /* excl AH pickups, keep AH deliveries 1x */
-    const returned=sd.filter(isRtn).length; const failed=sd.filter((d)=>d&&((d.status==='failed'&&!isRtn(d))||(d.status==='cancelled'&&!d.patient_id))).length+ap.filter((d)=>d&&isISP(d)&&d.status==='failed').length;
+    const completed=sd.filter((d)=>d&&d.status==='completed'&&!isRtn(d)).length+rd.filter((d)=>d&&!d.patient_id&&isISP(d)&&!d.after_hours_pickup&&(d.status==='completed'||d.status==='cancelled')).length+ap.filter((d)=>isAH(d)&&(d.status==='completed'||d.status==='cancelled')).length; /* AH pickups count like ISP */
+    const returned=sd.filter(isRtn).length; const failed=sd.filter((d)=>d&&((d.status==='failed'&&!isRtn(d))||(d.status==='cancelled'&&!d.patient_id))).length+ap.filter((d)=>d&&isISP(d)&&d.status==='failed').length+ap.filter((d)=>isAH(d)&&d.status==='failed').length;
     const completedPickups=ap.filter((d)=>d&&!isISP(d)&&(d.status==='completed'||d.status==='cancelled')).length;
     const totalPickups=ap.filter((d)=>d&&!isISP(d)).length;
     const isdIspCount=rd.filter((d)=>d&&!d.is_cycling_marker&&(isISD(d)||isISP(d))).length;
@@ -772,7 +782,7 @@ function Dashboard() {
     // the card needs the pending count too. Same stop population as total: pending
     // patient deliveries (ISD included) plus pending ISP pickups, never cycling
     // markers, and AH pickups excluded the same way total excludes them.
-    const pending=sd.filter((d)=>d&&d.status==='pending').length+rd.filter((d)=>d&&!d.is_cycling_marker&&isISP(d)&&d.status==='pending').length;
+    const pending=sd.filter((d)=>d&&d.status==='pending').length+rd.filter((d)=>d&&!d.is_cycling_marker&&isISP(d)&&d.status==='pending').length+ap.filter((d)=>isAH(d)&&d.status==='pending').length;
     let totalDrivers=0,inTransitDrivers=0,completedDrivers=0;
     if(isDispatcher||isAdmin){const aids=new Set(rd.map((d)=>d?.driver_id).filter(Boolean));totalDrivers=aids.size;inTransitDrivers=new Set(rd.filter((d)=>d&&(d.status==='in_transit'||d.status==='en_route')).map((d)=>d?.driver_id).filter(Boolean)).size;aids.forEach((did)=>{const ds=rd.filter((d)=>d?.driver_id===did);if(ds.some((d)=>d&&d.status==='completed')&&ds.every((d)=>d&&['completed','failed','cancelled'].includes(d.status)))completedDrivers++;});}
     return {total,inTransit,pending,enRoute,activePickupsEnRoute:enRoute,completed,failed,returned,totalDrivers,inTransitDrivers,completedDrivers,totalPickups,completedPickups,isdIspCount,inTransitIsdIsp,completedIsdIsp};
