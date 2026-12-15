@@ -345,7 +345,7 @@ export default function StoreInvoices() {
   const totalSent = sumDue(sentInvoices);
 
   // The list scrolls inside its own box once there are more invoices than fit.
-  const scrollBox = 'max-h-[calc(100vh-420px)] min-h-[180px] overflow-y-auto pr-1 space-y-4';
+  const scrollBox = 'flex-1 min-h-0 overflow-y-auto pr-1 space-y-3 pb-1';
 
   const emptyState = (label) => (
     <Card>
@@ -356,13 +356,13 @@ export default function StoreInvoices() {
   );
 
   return (
-    <div className="min-h-screen p-6" style={{ background: 'var(--bg-slate-50)' }}>
-      <div className="max-w-6xl mx-auto space-y-6">
+    <div className="h-full flex flex-col overflow-y-auto p-4 sm:p-6" style={{ background: 'var(--bg-slate-50)' }}>
+      <div className="w-full max-w-6xl mx-auto flex flex-1 min-h-0 flex-col gap-3 sm:gap-4">
         {/* Header */}
-        <div className="flex items-center gap-3 mb-8">
+        <div className="flex items-center gap-3 shrink-0">
           <FileText className="w-8 h-8 text-slate-700 dark:text-slate-300" />
           <div>
-            <h1 className="text-3xl font-bold text-body">
+            <h1 className="text-2xl sm:text-3xl font-bold text-body">
               Store Invoices
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400">
@@ -374,7 +374,7 @@ export default function StoreInvoices() {
         {/* Inline result banner: replaces the browser alert boxes */}
         {notice && (
           <div
-            className={`flex items-start gap-3 rounded-lg border px-4 py-3 text-sm ${
+            className={`flex items-start gap-3 rounded-lg border px-4 py-3 text-sm shrink-0 ${
               notice.type === 'success'
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-200'
                 : notice.type === 'error'
@@ -398,7 +398,7 @@ export default function StoreInvoices() {
         )}
 
         {/* Period Selection & Actions */}
-        <Card>
+        <Card className="shrink-0">
           <CardHeader>
             <CardTitle>Generate Invoices</CardTitle>
           </CardHeader>
@@ -454,39 +454,39 @@ export default function StoreInvoices() {
         </Card>
 
         {/* Summary Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-3 gap-2 shrink-0">
           <Card>
-            <CardContent className="pt-6">
-              <div className="text-sm text-slate-600 dark:text-slate-400 mb-2">Draft Invoices</div>
-              <div className="text-2xl font-bold mb-1">{draftInvoices.length}</div>
-              <div className="text-sm text-slate-500 dark:text-slate-400">
-                ${totalDraft.toFixed(2)} · {sumDeliveries(draftInvoices)} deliveries
+            <CardContent className="px-3 py-3">
+              <div className="text-[11px] sm:text-sm text-slate-600 dark:text-slate-400 mb-1">Draft</div>
+              <div className="text-lg sm:text-2xl font-bold mb-0.5">{draftInvoices.length}</div>
+              <div className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+                ${totalDraft.toFixed(2)} · {sumDeliveries(draftInvoices)} del.
               </div>
             </CardContent>
           </Card>
           <Card>
-            <CardContent className="pt-6">
-              <div className="text-sm text-slate-600 dark:text-slate-400 mb-2">Approved &amp; Pending</div>
-              <div className="text-2xl font-bold mb-1">{approvedInvoices.length + pendingInvoices.length}</div>
-              <div className="text-sm text-slate-500 dark:text-slate-400">
-                ${totalApproved.toFixed(2)} · {sumDeliveries(approvedInvoices) + sumDeliveries(pendingInvoices)} deliveries
+            <CardContent className="px-3 py-3">
+              <div className="text-[11px] sm:text-sm text-slate-600 dark:text-slate-400 mb-1">Approved</div>
+              <div className="text-lg sm:text-2xl font-bold mb-0.5">{approvedInvoices.length + pendingInvoices.length}</div>
+              <div className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+                ${totalApproved.toFixed(2)} · {sumDeliveries(approvedInvoices) + sumDeliveries(pendingInvoices)} del.
               </div>
             </CardContent>
           </Card>
           <Card>
-            <CardContent className="pt-6">
-              <div className="text-sm text-slate-600 dark:text-slate-400 mb-2">Sent Invoices</div>
-              <div className="text-2xl font-bold mb-1">{sentInvoices.length}</div>
-              <div className="text-sm text-slate-500 dark:text-slate-400">
-                ${totalSent.toFixed(2)} · {sumDeliveries(sentInvoices)} deliveries
+            <CardContent className="px-3 py-3">
+              <div className="text-[11px] sm:text-sm text-slate-600 dark:text-slate-400 mb-1">Sent</div>
+              <div className="text-lg sm:text-2xl font-bold mb-0.5">{sentInvoices.length}</div>
+              <div className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+                ${totalSent.toFixed(2)} · {sumDeliveries(sentInvoices)} del.
               </div>
             </CardContent>
           </Card>
         </div>
 
         {/* Folder-style filters: Year, Month, Company */}
-        <Card>
-          <CardContent className="pt-5 space-y-2.5">
+        <Card className="shrink-0">
+          <CardContent className="py-3 space-y-2">
             <div className="flex items-center gap-2">
               <span className="w-16 shrink-0 text-[10px] font-bold uppercase tracking-wide text-slate-400">Year</span>
               <FilterTabs value={yearFilter} onChange={(value) => { setYearFilter(value); setMonthFilter('all'); }} options={yearOptions} />
@@ -504,22 +504,22 @@ export default function StoreInvoices() {
 
         {/* Invoices Tabs */}
         {isLoading ? (
-          <Card>
-            <CardContent className="flex items-center justify-center py-12">
+          <Card className="flex-1 min-h-0">
+            <CardContent className="flex items-center justify-center h-full">
               <Loader2 className="w-6 h-6 animate-spin text-emerald-500 mr-2" />
               <span>Loading invoices...</span>
             </CardContent>
           </Card>
         ) : (
-          <Tabs defaultValue="draft" className="w-full">
-            <TabsList className="bg-amber-100/70 dark:bg-slate-800">
+          <Tabs defaultValue="draft" className="w-full flex-1 min-h-[120px] flex flex-col">
+            <TabsList className="bg-amber-100/70 dark:bg-slate-800 shrink-0">
               <TabsTrigger value="draft">Draft ({draftInvoices.length})</TabsTrigger>
               <TabsTrigger value="approved">Approved ({approvedInvoices.length})</TabsTrigger>
               <TabsTrigger value="sent">Sent ({sentInvoices.length})</TabsTrigger>
             </TabsList>
 
             {/* Draft Invoices */}
-            <TabsContent value="draft">
+            <TabsContent value="draft" className="flex-1 min-h-0 flex flex-col mt-2">
               {draftInvoices.length > 0 && (
                 <div className="flex items-center justify-between gap-3 mb-3 px-1">
                   <label className="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer select-none">
@@ -569,7 +569,7 @@ export default function StoreInvoices() {
             </TabsContent>
 
             {/* Approved Invoices */}
-            <TabsContent value="approved">
+            <TabsContent value="approved" className="flex-1 min-h-0 flex flex-col mt-2">
               <div className={scrollBox}>
                 {approvedInvoices.length === 0 ? emptyState('approved') : (
                   approvedInvoices.map((invoice) => (
@@ -609,7 +609,7 @@ export default function StoreInvoices() {
             </TabsContent>
 
             {/* Sent Invoices */}
-            <TabsContent value="sent">
+            <TabsContent value="sent" className="flex-1 min-h-0 flex flex-col mt-2">
               <div className={scrollBox}>
                 {sentInvoices.length === 0 ? emptyState('sent') : (
                   sentInvoices.map((invoice) => (
