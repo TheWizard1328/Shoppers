@@ -262,7 +262,7 @@ const DeliveryRow = memo(({
               {barcodeList.length > 0 && (
                 <button className="flex items-center gap-1 cursor-zoom-in" onClick={(e) => { e.stopPropagation(); onOpenMedia({ type: 'barcode', value: barcodeList[0], title: isPickup ? 'Receipt Barcode' : 'Rx Barcode' }); }}>
                   <div className="w-10 h-6 bg-white dark:bg-slate-900 border rounded-sm overflow-hidden flex items-center border-surface">
-                    <BarcodeThumb value={barcodeList[0]} height={24} className="w-full h-6" />
+                    <BarcodeThumb value={barcodeList[0]} height={24} className="w-full h-6" isRx={!isPickup} />
                   </div>
                   <span className="text-xs text-slate-600 dark:text-slate-400">x{barcodeList.length}</span>
                 </button>
@@ -370,7 +370,7 @@ const DeliveryRow = memo(({
           onClick={(e) => {e.stopPropagation();onOpenMedia({ type: 'barcode', value: delivery.barcode_values[0], title: 'Rx Barcode' });}}>
           
               <div className="w-[72px] h-7 bg-white dark:bg-slate-900 border rounded-sm overflow-hidden flex items-center" style={{ borderColor: 'var(--border-slate-200 dark:border-slate-700)' }}>
-                <BarcodeThumb value={delivery.barcode_values[0]} height={28} className="w-full h-7" />
+                <BarcodeThumb value={delivery.barcode_values[0]} height={28} className="w-full h-7" isRx />
               </div>
               <span className="text-[11px] text-slate-600 dark:text-slate-400">x{delivery.barcode_values.length}</span>
             </button> :

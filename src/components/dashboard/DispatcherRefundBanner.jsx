@@ -231,32 +231,46 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                         </div>
                       );
                     })()}
+                    {/* OWNER REQUEST (Dec 14 2026): "I need the 'Failed CODs
+                        needing a refund' panel to show Receipt barcodes and the
+                        Rx bar codes should only be generating bar codes for the
+                        first 8 digits of the barcode data." The Rx scan carries
+                        the full 36-character label, which renders as an
+                        unreadable wall of bars, so its barcode is built from the
+                        first 8 digits (BarcodeThumb isRx) while the full value
+                        stays readable underneath. The Receipt block is always
+                        present, so a dispatcher can see at a glance whether the
+                        stop even has a receipt scan. */}
                     {rx.length > 0 && (
                       <div>
                         <div className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1"><Pill className="w-3 h-3" /> Rx barcodes</div>
                         <div className="flex flex-wrap gap-2">
                           {rx.map((v, i) => (
                             <div key={`rx-${i}`} className="rounded border border-slate-200 dark:border-slate-700 bg-white p-1">
-                              <BarcodeThumb value={v} height={32} />
+                              <BarcodeThumb value={v} height={32} isRx />
+                              <div className="mt-0.5 text-center font-mono text-[10px] leading-tight text-slate-600">{String(v).slice(0, 8)}</div>
                             </div>
                           ))}
                         </div>
                       </div>
                     )}
-                    {receipt.length > 0 && (
-                      <div>
-                        <div className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1"><Receipt className="w-3 h-3" /> Receipt barcodes</div>
+                    <div>
+                      <div className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1"><Receipt className="w-3 h-3" /> Receipt barcodes</div>
+                      {receipt.length > 0 ? (
                         <div className="flex flex-wrap gap-2">
                           {receipt.map((v, i) => (
                             <div key={`rc-${i}`} className="rounded border border-slate-200 dark:border-slate-700 bg-white p-1">
                               <BarcodeThumb value={v} height={32} />
+                              <div className="mt-0.5 text-center font-mono text-[10px] leading-tight text-slate-600">{String(v)}</div>
                             </div>
                           ))}
                         </div>
-                      </div>
-                    )}
-                    {rx.length === 0 && receipt.length === 0 && (
-                      <div className="text-xs italic text-slate-400">No barcode images on this delivery.</div>
+                      ) : (
+                        <div className="text-xs italic text-slate-400">No receipt barcode scanned on this delivery.</div>
+                      )}
+                    </div>
+                    {rx.length === 0 && (
+                      <div className="text-xs italic text-slate-400">No Rx barcode scanned on this delivery.</div>
                     )}
                   </div>
                 );
