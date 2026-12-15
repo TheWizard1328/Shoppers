@@ -1145,12 +1145,55 @@ export function useStopCardCompletionActions({
         // own "InterStore PickUp" label, or the explicit pickup stop type. A
         // drop-off label and a patient delivery's incidental notes never match.
         const _ispIdUpper = String(delivery?.delivery_id || '').toUpperCase();
-        const _ispNotesLower = String(delivery?.delivery_notes || '').trim().toLowerCase();
-        const pickupDeliveryIsISP = !_ispIdUpper.startsWith('ISD') && (
+        // OWNER RULE (Dec 15 2026): "this stop contains interstore pickup in the
+        // patient notes which should qualify under that interstore rule. Should be
+        // patient or driver notes that interstore pickup exists or in the patient
+        // name contains (ISP)". The gate above read delivery_notes only and needed
+        // it to START with "interstore", so a real Rexall pickup whose identity
+        // lives in the instructions line and on the patient row completed with no
+        // prompt: DID-1797344986770-o94qodbjk carries delivery_instructions
+        // "InterStore PickUp\nFor: Sugg,Ray", no delivery_notes at all, and its
+        // patient is "Rexal U Of A(ISP)" with those same notes. The backend matcher
+        // (findInterStoreDropoff) already recognised that patient by its (ISP) name,
+        // so the client gate was the only thing standing in the way.
+        // Read the patient row from IDB only when the delivery itself does not
+        // already settle it, so the common path stays free of extra reads.
+        let _ispPatient = null;
+        try {
+          if (delivery?.patient_id) {
+            const { offlineDB } = await import('../utils/offlineDatabase');
+            _ispPatient = await offlineDB.getById(offlineDB.STORES.PATIENTS, delivery.patient_id).catch(() => null);
+          }
+        } catch (_) {}
+        // Every field an interstore label can hide in: driver/delivery notes, the
+        // instructions line, and the patient's own notes.
+        const _ispNoteText = [
+          delivery?.delivery_notes,
+          delivery?.delivery_instructions,
+          delivery?.notes,
+          _ispPatient?.notes,
+        ].filter(Boolean).join('\n');
+        // Every field a (ISP)/(ISD) tag can hide in.
+        const _ispNameText = [
+          delivery?.patient_name,
+          _ispPatient?.full_name,
+          _ispPatient?.patient_name,
+          _ispPatient?.name,
+        ].filter(Boolean).join('\n');
+        const _ispSaysPickup = /interstore\s*pick\s*-?\s*up/i.test(_ispNoteText)
+          || (/interstore/i.test(_ispNoteText) && /pick/i.test(_ispNoteText) && !/drop\s*-?\s*off/i.test(_ispNoteText));
+        const _ispSaysDropoff = /interstore\s*drop\s*-?\s*off/i.test(_ispNoteText)
+          || /\(\s*ISD\s*\)/i.test(_ispNameText);
+        const pickupDeliveryIsISP = !_ispIdUpper.startsWith('ISD') && !_ispSaysDropoff && (
           _ispIdUpper.startsWith('ISP')
-          || (_ispNotesLower.startsWith('interstore') && _ispNotesLower.includes('pick'))
+          || _ispSaysPickup
+          || /\(\s*ISP\s*\)/i.test(_ispNameText)
           || String(delivery?._interstore_stop_type || '').toLowerCase() === 'pickup'
+          || !!delivery?._interstore_source_id
         );
+        if (pickupDeliveryIsISP) {
+          console.warn(`[ISP] completion prompt armed for ${String(delivery?.delivery_id || delivery?.id)} (id=${_ispIdUpper.startsWith('ISP') ? 'ISP' : 'no'} notes=${_ispSaysPickup ? 'yes' : 'no'} nameTag=${/\(\s*ISP\s*\)/i.test(_ispNameText) ? 'yes' : 'no'} patient=${_ispPatient?.full_name || 'none'})`);
+        }
         if (pickupDeliveryIsISP) {
           const ispPromptOutcome = await promptInterStoreDropoff({
             delivery,
