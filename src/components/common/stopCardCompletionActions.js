@@ -1208,28 +1208,39 @@ export function useStopCardCompletionActions({
             // immediate re-optimize. A tomorrow drop-off is created on tomorrow's
             // route and today's route finishes normally.
             const _dropoffIsSameDay = ispPromptOutcome.sameDay !== false;
+            // OWNER RULE (Dec 15 2026): "once the interstore drop off has been
+            // created there needs to be a road optimization done on the today's
+            // route or on the tomorrow's route." So the re-optimize ALWAYS runs,
+            // on the route the drop-off landed on: today's when Today was chosen,
+            // tomorrow's when Tomorrow was chosen. Only a same-day drop-off keeps
+            // today's route open (outstandingStopIds), and only a same-day run may
+            // hand its freshDeliveries to the terminal action below — those are
+            // today's stops and must never be replaced by tomorrow's route.
             ispCreatedDropoffId = _dropoffIsSameDay ? (ispPromptOutcome.createdDeliveryId || null) : null;
+            const _dropoffOptimizeDate = String(ispPromptOutcome.dropoffDayKey || delivery.delivery_date || '').slice(0, 10)
+              || delivery.delivery_date;
             // The dialog's onConfirm has just created the new in_transit drop-off.
-            // Run the optimizer now while the ISP pickup still has isNextDelivery=true
-            // — it becomes the optimizer's route origin. freshDeliveries from the
-            // optimizer include the drop-off, so the terminal action below sees it.
-            if (_dropoffIsSameDay) {
-              try {
-                const ispOpt = await performRouteOptimization({
-                  driverId: delivery.driver_id,
-                  deliveryDate: delivery.delivery_date,
-                  source: 'isp_dropoff_confirm',
-                  bypassDriverStatus: true,
-                }).catch((optErr) => {
-                  console.warn('[ISP] optimizer failed:', optErr?.message || optErr);
-                  return null;
-                });
-                if (Array.isArray(ispOpt?.freshDeliveries) && ispOpt.freshDeliveries.length > 0) {
-                  ispFreshDeliveriesOverride = ispOpt.freshDeliveries;
-                }
-              } catch (optErr) {
-                console.warn('[ISP] optimizer error:', optErr?.message || optErr);
+            // On a same-day drop-off the ISP pickup still has isNextDelivery=true, so
+            // it becomes the optimizer's route origin. freshDeliveries from that run
+            // include the drop-off, so the terminal action below sees it.
+            try {
+              const ispOpt = await performRouteOptimization({
+                driverId: delivery.driver_id,
+                deliveryDate: _dropoffOptimizeDate,
+                source: 'isp_dropoff_confirm',
+                bypassDriverStatus: true,
+              }).catch((optErr) => {
+                console.warn('[ISP] optimizer failed:', optErr?.message || optErr);
+                return null;
+              });
+              if (_dropoffIsSameDay && Array.isArray(ispOpt?.freshDeliveries) && ispOpt.freshDeliveries.length > 0) {
+                ispFreshDeliveriesOverride = ispOpt.freshDeliveries;
               }
+              if (!ispOpt?.success) {
+                console.warn(`[ISP] drop-off optimization for ${_dropoffOptimizeDate} did not succeed: ${ispOpt?.error || 'unknown'}`);
+              }
+            } catch (optErr) {
+              console.warn('[ISP] optimizer error:', optErr?.message || optErr);
             }
           }
         }
