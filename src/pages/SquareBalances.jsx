@@ -1,4 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { isPinnedAppOwnerViewer } from "@/components/utils/portalWatchers";
 import SquareBalancesView from "@/components/square/SquareBalancesView";
 import DispatcherRefundBanner from "@/components/dashboard/DispatcherRefundBanner";
 import { useUser } from "@/components/utils/UserContext";
@@ -22,6 +24,18 @@ export default function SquareBalances() {
   const { currentUser } = useUser();
   // null = all cards, array = subset, undefined = still resolving
   const [visibleLocationIds, setVisibleLocationIds] = useState(undefined);
+  // OWNER REQUEST (Dec 14 2026): "The Card balances for the Store owners should
+  // be the same as the dispatchers but based on the Store selection. The Store
+  // Owner should also see an All Stores option if the Store owner has more then
+  // 1 store, if only 1 store then disable the Store selection with the single
+  // store selected." So a store owner gets a store picker above the cards:
+  // All Stores when they hold more than one, a locked single store when they
+  // hold exactly one. The pinned app owner is never store-scoped.
+  const isStoreOwnerScope = !!currentUser &&
+    userHasRole(currentUser, "store_owner") &&
+    !isPinnedAppOwnerViewer(currentUser);
+  const [ownerStores, setOwnerStores] = useState([]); // [{ id, name, locId }]
+  const [selectedStoreId, setSelectedStoreId] = useState("all");
 
   useEffect(() => {
     let cancelled = false;
@@ -78,10 +92,35 @@ export default function SquareBalances() {
       const locIds = [...new Set(
         storeIds.map((sid) => storeToLoc.get(String(sid))).filter(Boolean)
       )];
+      if (isStoreOwnerScope) {
+        const allStores = await base44.entities.Store.list().catch(() => []);
+        const mine = (allStores || []).
+        filter((st) => st && storeIds.includes(String(st.id))).
+        sort((a, b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity) ||
+          String(a.name || "").localeCompare(String(b.name || "")));
+        if (!cancelled) {
+          setOwnerStores(mine.map((st) => ({
+            id: String(st.id),
+            name: st.name || "Store",
+            locId: storeToLoc.get(String(st.id)) || null,
+          })));
+        }
+      }
       if (!cancelled) setVisibleLocationIds(locIds);
     })();
     return () => {cancelled = true;};
-  }, [currentUser]);
+  }, [currentUser, isStoreOwnerScope]);
+
+  // The picker narrows what the view renders. All Stores = everything this
+  // account can already see (their own stores), never another store's card.
+  const scopedLocationIds = useMemo(() => {
+    if (!isStoreOwnerScope) return visibleLocationIds;
+    if (visibleLocationIds === undefined) return undefined;
+    if (selectedStoreId === "all") return visibleLocationIds;
+    const picked = ownerStores.find((st) => st.id === selectedStoreId);
+    if (picked?.locId) return [picked.locId];
+    return visibleLocationIds;
+  }, [visibleLocationIds, isStoreOwnerScope, selectedStoreId, ownerStores]);
 
   return (
     <div className="h-full flex flex-col">
@@ -102,9 +141,30 @@ export default function SquareBalances() {
               isAdmin={userHasRole(currentUser, 'admin')} />
           </div>
         </div>
-        {visibleLocationIds === undefined ?
+        {isStoreOwnerScope && ownerStores.length > 0 &&
+        <div className="flex items-center gap-2 mb-4">
+          <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Store</span>
+          <Select
+            value={ownerStores.length === 1 ? ownerStores[0].id : selectedStoreId}
+            onValueChange={setSelectedStoreId}
+            disabled={ownerStores.length === 1}>
+            <SelectTrigger className="h-9 w-[220px]" aria-label="Store">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="z-[10003]">
+              {ownerStores.length > 1 &&
+              <SelectItem value="all">All Stores</SelectItem>
+              }
+              {ownerStores.map((st) =>
+              <SelectItem key={st.id} value={st.id}>{st.name}</SelectItem>
+              )}
+            </SelectContent>
+          </Select>
+        </div>
+        }
+        {scopedLocationIds === undefined ?
         <div className="text-sm text-slate-500 dark:text-slate-400 p-4">Loading balances…</div> :
-        <SquareBalancesView currentUser={currentUser} visibleLocationIds={visibleLocationIds} />}
+        <SquareBalancesView currentUser={currentUser} visibleLocationIds={scopedLocationIds} />}
       </div>
     </div>);
 

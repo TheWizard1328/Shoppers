@@ -99,7 +99,7 @@ export default function Documents() {
   const [savingRotation, setSavingRotation] = useState(false);
 
   const isAdmin = currentUser?.app_roles?.includes('admin');
-  const isDispatcher = currentUser?.app_roles?.includes('dispatcher');
+  const isDispatcher = currentUser?.app_roles?.includes('dispatcher') || currentUser?.app_roles?.includes('store_owner');
   const isDriver = currentUser?.app_roles?.includes('driver');
 
   // Build driver list

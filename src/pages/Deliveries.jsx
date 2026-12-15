@@ -178,7 +178,7 @@ export default function DeliveriesPage() {
 
   // Count unique drivers with deliveries for dispatchers
   const uniqueDriversForDispatcher = useMemo(() => {
-    if (!currentUser || !userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'admin')) {
+    if (!currentUser || (!userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'store_owner')) || userHasRole(currentUser, 'admin')) {
       return null; // Not applicable
     }
 
@@ -207,12 +207,12 @@ export default function DeliveriesPage() {
     if (driverFilter !== 'all') return false;
 
     // Drivers always bypass Driver Overview
-    if (userHasRole(currentUser, 'driver') && !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'dispatcher')) {
+    if (userHasRole(currentUser, 'driver') && !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'store_owner')) {
       return false;
     }
 
     // Dispatchers never use Driver Overview in Route Management
-    if (userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin')) {
+    if ((userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin')) {
       return false;
     }
 
@@ -512,7 +512,7 @@ export default function DeliveriesPage() {
       // session unless a force refresh asks for it again.
       if (forceRefresh || !patientsLoadedRef.current) {
         const roleIsAdmin = userHasRole(user, 'admin');
-        const roleIsDispatcher = !roleIsAdmin && userHasRole(user, 'dispatcher');
+        const roleIsDispatcher = !roleIsAdmin && (userHasRole(user, 'dispatcher') || userHasRole(user, 'store_owner'));
         const roleIsDriver = !roleIsAdmin && !roleIsDispatcher && userHasRole(user, 'driver');
         const dispatcherStoreIds = (user && user.store_ids) || [];
         const runPatientLoad = async () => {
@@ -686,7 +686,7 @@ export default function DeliveriesPage() {
     if (!currentUser || !hasAccess) return;
 
     // Driver-only users: auto-select themselves
-    if (userHasRole(currentUser, 'driver') && !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'dispatcher')) {
+    if (userHasRole(currentUser, 'driver') && !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'store_owner')) {
       if (driverFilter === 'all') {
         setDriverFilter(currentUser.id);
       }
@@ -878,7 +878,7 @@ export default function DeliveriesPage() {
     if (!currentUser || !allDeliveries || !Array.isArray(allDeliveries)) return [];
     if (userHasRole(currentUser, 'admin')) return allDeliveries.filter((d) => d);
 
-    if (userHasRole(currentUser, 'dispatcher')) {
+    if (userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) {
       const dispatcherStoreIds = currentUser.store_ids || [];
       return allDeliveries.filter((d) => d).filter((d) => {
         if (!d) return false;
@@ -910,7 +910,7 @@ export default function DeliveriesPage() {
     if (!currentUser || !allPatients || !Array.isArray(allPatients)) return [];
     if (userHasRole(currentUser, 'admin')) return allPatients;
 
-    if (userHasRole(currentUser, 'dispatcher')) {
+    if (userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) {
       const dispatcherStoreIds = currentUser.store_ids || [];
       return allPatients.filter((p) => p && dispatcherStoreIds.includes(p.store_id));
     }
@@ -1054,7 +1054,7 @@ export default function DeliveriesPage() {
     let filtered = source;
 
     // CRITICAL: For dispatchers, filter to only their assigned stores
-    if (userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin')) {
+    if ((userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin')) {
       const dispatcherStoreIds = new Set(currentUser.store_ids || []);
       filtered = source.filter((d) => d && d.store_id && dispatcherStoreIds.has(d.store_id));
     }
@@ -1080,7 +1080,7 @@ export default function DeliveriesPage() {
 
     // CRITICAL: For dispatchers, filter to only their assigned stores BEFORE grouping
     let deliveriesToGroup = driverFilteredDeliveries;
-    if (userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin')) {
+    if ((userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin')) {
       const dispatcherStoreIds = new Set(currentUser.store_ids || []);
       deliveriesToGroup = driverFilteredDeliveries.filter((d) =>
       d && d.store_id && dispatcherStoreIds.has(d.store_id)
@@ -2188,7 +2188,7 @@ export default function DeliveriesPage() {
 
         // Build storeIds filter for dispatchers
         let storeIdsFilter = null;
-        if (userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin')) {
+        if ((userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin')) {
           storeIdsFilter = currentUser.store_ids || [];
         }
 
@@ -2380,7 +2380,7 @@ export default function DeliveriesPage() {
     const todayStr = format(new Date(), 'yyyy-MM-dd');
 
     // CRITICAL: For dispatchers, only count deliveries for their assigned stores
-    const dispatcherStoreIds = userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin') ?
+    const dispatcherStoreIds = (userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin') ?
     new Set(currentUser.store_ids || []) :
     null;
 
@@ -2945,7 +2945,7 @@ export default function DeliveriesPage() {
             </div>
             <div className="flex-1 p-1 sm:p-2 overflow-y-auto">
               <DateListPanel
-              deliveries={userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin') ? allDeliveries.filter((d) => d && (currentUser.store_ids || []).includes(d.store_id)) : driverFilteredDeliveries}
+              deliveries={(userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin') ? allDeliveries.filter((d) => d && (currentUser.store_ids || []).includes(d.store_id)) : driverFilteredDeliveries}
               selectedDate={selectedDate ? format(selectedDate, 'yyyy-MM-dd') : null}
               dateListWithStats={filteredDatesBySearch}
               visibleDates={searchVisibleDates}
@@ -3046,7 +3046,7 @@ export default function DeliveriesPage() {
               </div>
               <div className="flex-1 p-2 sm:p-4 overflow-y-auto">
                 <DateListPanel
-                deliveries={userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin') ? allDeliveries.filter((d) => d && (currentUser.store_ids || []).includes(d.store_id)) : driverFilteredDeliveries}
+                deliveries={(userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin') ? allDeliveries.filter((d) => d && (currentUser.store_ids || []).includes(d.store_id)) : driverFilteredDeliveries}
                 selectedDate={selectedDate ? format(selectedDate, 'yyyy-MM-dd') : null}
                 dateListWithStats={filteredDatesBySearch}
                 visibleDates={searchVisibleDates}

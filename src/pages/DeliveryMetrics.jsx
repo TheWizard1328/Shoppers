@@ -370,7 +370,7 @@ function DeliveryMetricsInner() {
       const foundAppUser = (appUsersData || []).find((au) => au.user_id === currentUser.id);
       setCurrentAppUser(foundAppUser || null);
       const isAdmin = currentUser?.role === 'admin' || foundAppUser?.app_roles?.includes('admin');
-      const isDispatcher = foundAppUser?.app_roles?.includes('dispatcher') && !isAdmin;
+      const isDispatcher = (foundAppUser?.app_roles?.includes('dispatcher') || foundAppUser?.app_roles?.includes('store_owner')) && !isAdmin;
 
       // Dispatchers start with all stores selected (no auto-select)
       console.log('👤 [DeliveryMetrics] Current user:', currentUser?.full_name, 'isAdmin:', isAdmin, 'platform role:', currentUser?.role, 'app_roles:', currentAppUser?.app_roles);
@@ -519,7 +519,7 @@ function DeliveryMetricsInner() {
   // Compute effective store IDs for filtering — dispatchers are always scoped to their stores
   const dispatcherStoreIds = useMemo(() => {
     const isAdmin = currentUser?.role === 'admin' || currentAppUser?.app_roles?.includes('admin');
-    const isDispatcher = currentAppUser?.app_roles?.includes('dispatcher') && !isAdmin;
+    const isDispatcher = (currentAppUser?.app_roles?.includes('dispatcher') || currentAppUser?.app_roles?.includes('store_owner')) && !isAdmin;
     if (isDispatcher && currentAppUser?.store_ids?.length > 0) {
       return new Set(currentAppUser.store_ids);
     }
@@ -548,7 +548,7 @@ function DeliveryMetricsInner() {
   // Declared BEFORE the filter lists below, which read scopedDeliveries.
   const driverSelfScope = useMemo(() => {
     const isAdmin = currentUser?.role === 'admin' || currentAppUser?.app_roles?.includes('admin');
-    const isDispatcher = currentAppUser?.app_roles?.includes('dispatcher') && !isAdmin;
+    const isDispatcher = (currentAppUser?.app_roles?.includes('dispatcher') || currentAppUser?.app_roles?.includes('store_owner')) && !isAdmin;
     if (isAdmin || isDispatcher) return null;
     const ids = new Set();
     [currentAppUser?.user_id, currentAppUser?.id, currentUser?.id, currentUser?.user_id]
@@ -1462,7 +1462,7 @@ function DeliveryMetricsInner() {
             {/* Store filter - for dispatchers scoped to assigned stores, for admins all stores */}
             {(() => {
               const isAdmin = currentUser?.role === 'admin' || currentAppUser?.app_roles?.includes('admin');
-              const isDispatcher = currentAppUser?.app_roles?.includes('dispatcher') && !isAdmin;
+              const isDispatcher = (currentAppUser?.app_roles?.includes('dispatcher') || currentAppUser?.app_roles?.includes('store_owner')) && !isAdmin;
               // OWNER RULE (Dec 4 2026): a driver's page is locked to All Stores,
               // so the control is not shown to him at all. Admins and dispatchers
               // keep it.
@@ -1810,7 +1810,7 @@ function DeliveryMetricsInner() {
               <CardContent>
                 {(() => {
                   const isAdmin = currentUser?.role === 'admin' || currentAppUser?.app_roles?.includes('admin');
-                  const isDispatcher = currentAppUser?.app_roles?.includes('dispatcher') && !isAdmin;
+                  const isDispatcher = (currentAppUser?.app_roles?.includes('dispatcher') || currentAppUser?.app_roles?.includes('store_owner')) && !isAdmin;
                   const counts = metrics.statusRows || {};
                   const rows = [
                     { key: 'completed', name: 'Completed', value: counts.completed || 0, color: '#10b981' },

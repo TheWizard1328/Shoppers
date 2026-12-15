@@ -177,7 +177,7 @@ export default function DriverSettings() {
     let result = drivers;
 
     // Non-admins (drivers + dispatchers) only see active drivers
-    const isDispatcher = currentUser?.app_roles?.includes('dispatcher') && !currentUser?.app_roles?.includes('admin');
+    const isDispatcher = (currentUser?.app_roles?.includes('dispatcher') || currentUser?.app_roles?.includes('store_owner')) && !currentUser?.app_roles?.includes('admin');
     if (!currentUser?.app_roles?.includes('admin') || isDispatcher) {
       result = result.filter((driver) => {
         const appUser = mergedAppUsers.find((au) => au?.user_id === driver.id);

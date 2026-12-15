@@ -90,7 +90,7 @@ export default function StoresPage() {
   // stores aren't stops they get assigned to, so showing them was just
   // clutter/confusion. Admins and dispatchers still see every store
   // (active + inactive) since they manage store status here.
-  const isPureDriverViewer = !!(currentUser && userHasRole(currentUser, 'driver') && !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'dispatcher'));
+  const isPureDriverViewer = !!(currentUser && userHasRole(currentUser, 'driver') && !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'store_owner'));
   const visibleStores = React.useMemo(() => {
     let list = isPureDriverViewer ? stores.filter((store) => store.status !== 'inactive') : stores;
     if (companyFilter !== 'all') {
@@ -105,7 +105,7 @@ export default function StoresPage() {
   // info, who is on duty for the selected date, the projected pickup window
   // (or actual pickup time once picked up), and a call button only (no
   // navigate). Applies to their own stores too (owner directive Sep 27).
-  const isDispatcherViewer = !!(currentUser && userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin'));
+  const isDispatcherViewer = !!(currentUser && (userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin'));
 
   const dispatcherSummaries = React.useMemo(() => {
     if (!isDispatcherViewer) return {};

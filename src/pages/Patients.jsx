@@ -615,7 +615,7 @@ export default function Patients() {
     }
 
     // Filter stores by dispatcher's assigned stores (non-admins only)
-    if (currentUser && userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin')) {
+    if (currentUser && (userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin')) {
       const dispatcherStoreIds = currentUser.store_ids || [];
       cityStores = cityStores.filter((store) => dispatcherStoreIds.includes(store.id));
     }
@@ -853,7 +853,7 @@ export default function Patients() {
     }
 
     // Auto-select store for dispatchers when no store is in URL
-    if (!storeIdFromQuery && currentUser && userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin')) {
+    if (!storeIdFromQuery && currentUser && (userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin')) {
       const dispatcherStoreIds = currentUser.store_ids || [];
       if (dispatcherStoreIds.length > 0) {
         // Pick the first assigned store and navigate directly to it
@@ -918,7 +918,7 @@ export default function Patients() {
     let availablePatients = allPatients || [];
 
     // SIMPLIFIED: Dispatcher filtering by store_id only
-    if (currentUser && userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin')) {
+    if (currentUser && (userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin')) {
       const dispatcherStoreIds = currentUser.store_ids || [];
       if (dispatcherStoreIds.length > 0) {
         availablePatients = availablePatients.filter((p) => {
@@ -1814,7 +1814,7 @@ export default function Patients() {
                     </div>
 
                     {/* Store Filter - Hide if dispatcher with only one store */}
-                    {!(userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin') && currentUser.store_ids?.length === 1) &&
+                    {!((userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin') && currentUser.store_ids?.length === 1) &&
                 <div className="space-y-1 flex-1">
                         <span className="text-xs font-medium text-body-2">Store</span>
                         <Select
@@ -1849,7 +1849,7 @@ export default function Patients() {
                         // Filter by selected city
                         if (selectedCityId !== "all" && store.city_id !== selectedCityId) return false;
                         // Filter by dispatcher's assigned stores
-                        if (userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin')) {
+                        if ((userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin')) {
                           return currentUser.store_ids?.includes(store.id);
                         }
                         return true;
@@ -2011,7 +2011,7 @@ export default function Patients() {
                     </div>
 
                     {/* Store Filter - Hide if dispatcher with only one store */}
-                    {!(userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin') && currentUser.store_ids?.length === 1) &&
+                    {!((userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin') && currentUser.store_ids?.length === 1) &&
                 <div className="space-y-1 w-40 flex-shrink-0">
                         <span className="text-sm font-medium text-body-2">Store</span>
                         <Select
@@ -2046,7 +2046,7 @@ export default function Patients() {
                         // Filter by selected city
                         if (selectedCityId !== "all" && store.city_id !== selectedCityId) return false;
                         // Filter by dispatcher's assigned stores
-                        if (userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin')) {
+                        if ((userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin')) {
                           return currentUser.store_ids?.includes(store.id);
                         }
                         return true;

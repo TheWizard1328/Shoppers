@@ -239,6 +239,11 @@ export default function AppSidebar({
   const sqIsAdmin = userHasRole(currentUser, 'admin') || isAppOwner(currentUser);
   const sqIsDriver = !sqIsAdmin && userHasRole(currentUser, 'driver');
   const sqIsDispatcher = !sqIsAdmin && !sqIsDriver && userHasRole(currentUser, 'dispatcher');
+  // Store owner: dispatcher-like card balances, scoped to their own stores.
+  const sqIsStoreOwner = !sqIsAdmin && !sqIsDriver && !sqIsDispatcher && userHasRole(currentUser, 'store_owner');
+  // A store-owner-only account (no admin role) — the interface that must not
+  // carry Card Locations or Finance Audit.
+  const isStoreOwnerOnlyViewer = userHasRole(currentUser, 'store_owner') && !userHasRole(currentUser, 'admin');
 
   // ── Dispatcher card top-up request dialog ──
   // Dispatchers can't open the balances page — clicking the Square Balances
@@ -512,7 +517,10 @@ export default function AppSidebar({
         <span className="font-semibold">Dashboard</span>
       </Link>
 
-      {(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'driver')) &&
+      {/* OWNER REQUEST (Dec 14 2026): store owners get the same navigation a
+          dispatcher gets — Routes, Route Metrics, Patients, Stores, Drivers and
+          Documents — with their own stores as the scope. */}
+      {(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'driver') || userHasRole(currentUser, 'store_owner')) &&
             <Link
               to={getRouteNavigationUrl('Deliveries')}
               onClick={() => setSidebarOpen(false)}
@@ -586,7 +594,7 @@ export default function AppSidebar({
             </Link>
             }
 
-      {(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'driver')) &&
+      {(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'driver') || userHasRole(currentUser, 'store_owner')) &&
             <Link
               to={constructUrlWithParams(createPageUrl("DeliveryMetrics"))}
               onClick={() => setSidebarOpen(false)}
@@ -610,7 +618,7 @@ export default function AppSidebar({
 
 
 
-      {(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher')) &&
+      {(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) &&
             <Link
               to={createPageUrl('Patients')}
               onClick={() => setSidebarOpen(false)}
@@ -632,7 +640,7 @@ export default function AppSidebar({
             }
 
 
-            {(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'driver')) &&
+            {(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'driver') || userHasRole(currentUser, 'store_owner')) &&
             <Link
               to={constructUrlWithParams(createPageUrl('Stores'))}
               onClick={() => {if (currentUser?.status !== 'inactive') setSidebarOpen(false);else {/* prevent navigation */}}}
@@ -651,7 +659,7 @@ export default function AppSidebar({
              </Link>
             }
 
-            {(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'driver')) &&
+            {(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'driver') || userHasRole(currentUser, 'store_owner')) &&
             <div>
               <Link
                 to={constructUrlWithParams('DriverSettings')}
@@ -724,7 +732,7 @@ export default function AppSidebar({
       {/* ── Square section (owner request Oct 4 2026): COD, Balances,
                                Locations and Finance Audit grouped under one header below the
                                Drivers divider, with its own divider above Driver Activity. */}
-      {(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'driver') || userHasRole(currentUser, 'dispatcher') || isAppOwner(currentUser)) &&
+      {(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'driver') || userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner') || isAppOwner(currentUser)) &&
             <SidebarSectionLabel>Square</SidebarSectionLabel>
             }
       <div className="space-y-1">
@@ -754,7 +762,7 @@ export default function AppSidebar({
             {/* Square Balances — everyone sees it; badge = combined card balance for the
                       user's cards. Clickable for admins/owners (all cards) and drivers (their
                       route's cards); dispatchers get a read-only badge (single card at their store). */}
-      {(sqIsAdmin || sqIsDriver || sqIsDispatcher || userHasRole(currentUser, 'driver')) && (() => {
+      {(sqIsAdmin || sqIsDriver || sqIsDispatcher || sqIsStoreOwner || userHasRole(currentUser, 'driver')) && (() => {
                 const sqActive = currentPageName === 'SquareBalances';
                 const dispatcherExtra = sqIsDispatcher && sqBadge &&
                 <>
@@ -836,7 +844,7 @@ export default function AppSidebar({
           selectedDate={sqSelectedDate}
           isAdmin={sqIsAdmin}
           isDriver={sqIsDriver}
-          isDispatcher={sqIsDispatcher}
+          isDispatcher={sqIsDispatcher || sqIsStoreOwner}
           onData={handleSqData} />
       </React.Suspense>
 
@@ -850,7 +858,10 @@ export default function AppSidebar({
       </React.Suspense>
               
 
-      {isAppOwner(currentUser) &&
+      {/* OWNER RULE (Dec 14 2026): Card Locations and Finance Audit are not part
+          of a store owner's interface. A store-owner-only account never sees
+          them; a full app owner/admin keeps them. */}
+      {isAppOwner(currentUser) && !isStoreOwnerOnlyViewer &&
               <Link
                 to={createPageUrl('SquareLocationConfigs')}
                 onClick={() => setSidebarOpen(false)}
@@ -870,7 +881,7 @@ export default function AppSidebar({
         </Link>
               }
 
-      {isAppOwner(currentUser) &&
+      {isAppOwner(currentUser) && !isStoreOwnerOnlyViewer &&
               <Link
                 to={createPageUrl('SquareSyncAudit')}
                 onClick={() => setSidebarOpen(false)}
@@ -917,7 +928,7 @@ export default function AppSidebar({
 
 
       {/* Documents — visible to all roles */}
-      {(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'driver')) &&
+      {(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'driver') || userHasRole(currentUser, 'store_owner')) &&
             <Link
               to={createPageUrl('Documents')}
               onClick={() => setSidebarOpen(false)}
@@ -957,7 +968,7 @@ export default function AppSidebar({
 
       {/* Store Invoices — OWNER REQUEST (Dec 9 2026): moved out of the Admin
           section and placed here, below Documents and above User Settings. */}
-      {(userHasRole(currentUser, 'admin') || isAppOwner(currentUser)) &&
+      {(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'store_owner') || isAppOwner(currentUser)) &&
             <Link
               to={createPageUrl('StoreInvoices')}
               onClick={() => setSidebarOpen(false)}
