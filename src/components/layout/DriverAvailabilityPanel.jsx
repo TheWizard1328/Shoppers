@@ -5,7 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { Truck, Clock, AlertCircle, CheckCircle2, Radio, X, XCircle, Loader2, ChevronUp } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
-import { userHasRole } from '@/components/utils/userRoles';
+import { userHasRole, isAppOwner } from '@/components/utils/userRoles';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
 
 /**
@@ -41,19 +41,20 @@ export default function DriverAvailabilityPanel({ currentUser, stores, appUsers,
   const deliveriesRef = useRef(deliveries);
   useEffect(() => {deliveriesRef.current = deliveries;}, [deliveries]);
 
-  // Dispatcher-like accounts only.
-  // OWNER REPORT (Dec 14 2026): "now for me the app owner and administrator I am
-  // seeing the request a driver button on my sidebar when I should not be because
-  // that is for dispatchers." The old gate was `isDispatcher || isAdmin`, and the
-  // panel only renders when the viewer has store_ids, so the app owner never saw it
-  // until he was assigned every store for store-owner testing (w135). Requesting a
-  // driver is a dispatcher job: an account that is only an admin (or admin plus
-  // store_owner, like the owner) must never see it, whatever store assignments it
-  // carries. Store owners keep it, because they run a dispatcher-like interface for
-  // their own stores.
+  // Dispatcher-like accounts: dispatchers, store owners, and the app owner.
+  // OWNER DIRECTIVE (Dec 14 2026, supersedes the same-day w138 gate): "The app
+  // owners need to have all the same items on the sidebar as the dispatchers do;
+  // the differences are what they can see when they go into each of the pages."
+  // So the ITEM is now side-by-side for the app owner too; what differs is what
+  // the panel does. A dispatcher holds one store, so the panel acts on that store
+  // exactly as before. The app owner holds every store, so he gets a store picker
+  // and the request and the en-route guard both scope to the store he picks
+  // (otherwise one driver en route to any of 15 stores would grey out his button).
   const isDispatcher = currentUser && userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin');
   const isStoreOwnerViewer = currentUser && userHasRole(currentUser, 'store_owner') && !userHasRole(currentUser, 'admin');
-  const canUse = isDispatcher || isStoreOwnerViewer;
+  const isAppOwnerViewer = !!currentUser && isAppOwner(currentUser);
+  const canUse = isDispatcher || isStoreOwnerViewer || isAppOwnerViewer;
+  const [pickedStoreId, setPickedStoreId] = useState('');
   const [guardPassed, setGuardPassed] = useState(true);
   const [guardLoading, setGuardLoading] = useState(false);
   const [showDialog, setShowDialog] = useState(false);
@@ -75,9 +76,25 @@ export default function DriverAvailabilityPanel({ currentUser, stores, appUsers,
   [stores, dispatcherStoreIds]
   );
 
-  // City + company info from dispatcher's stores
-  const cityId = dispatcherStores[0]?.city_id || '';
-  const companyId = dispatcherStores[0]?.company_id || '';
+  // The store this request is for. A one-store dispatcher never picks anything;
+  // a multi-store viewer (the app owner with all 15, or a multi-store owner) does.
+  const activeStore = useMemo(() => {
+    if (pickedStoreId) {
+      const found = dispatcherStores.find((s) => s?.id === pickedStoreId);
+      if (found) return found;
+    }
+    return dispatcherStores[0] || null;
+  }, [dispatcherStores, pickedStoreId]);
+  // Guard scope: the picked store for a multi-store viewer, all their stores
+  // otherwise (unchanged dispatcher behaviour).
+  const guardStoreIds = useMemo(
+    () => (dispatcherStores.length > 1 && activeStore?.id ? [activeStore.id] : dispatcherStoreIds),
+    [dispatcherStores.length, activeStore?.id, dispatcherStoreIds]
+  );
+
+  // City + company info from the store in play
+  const cityId = activeStore?.city_id || '';
+  const companyId = activeStore?.company_id || '';
   const cityName = (() => {
     const cid = cityId;
     // Try to find city name from stores
@@ -99,7 +116,7 @@ export default function DriverAvailabilityPanel({ currentUser, stores, appUsers,
 
   // ── Guard check: any driver with isNextDelivery=true for dispatcher's store? ──
   const checkGuard = useCallback(async () => {
-    if (!canUse || dispatcherStoreIds.length === 0) return;
+    if (!canUse || guardStoreIds.length === 0) return;
     setGuardLoading(true);
     try {
       // Check locally first — faster than backend call
@@ -107,7 +124,7 @@ export default function DriverAvailabilityPanel({ currentUser, stores, appUsers,
       const TERMINAL = ['completed', 'failed', 'cancelled'];
       const todayDeliveries = (deliveriesRef.current || []).filter((d) =>
       d?.delivery_date === today &&
-      dispatcherStoreIds.includes(d?.store_id)
+      guardStoreIds.includes(d?.store_id)
       );
       const blocking = todayDeliveries.filter((d) =>
       d?.isNextDelivery === true && !TERMINAL.includes(d?.status)
@@ -115,7 +132,7 @@ export default function DriverAvailabilityPanel({ currentUser, stores, appUsers,
       setGuardPassed(blocking.length === 0);
     } catch (e) {
       // Fallback to backend
-      for (const storeId of dispatcherStoreIds) {
+      for (const storeId of guardStoreIds) {
         try {
           const result = await base44.functions.invoke('driverAvailabilityManager', {
             action: 'check_guard',
@@ -132,7 +149,7 @@ export default function DriverAvailabilityPanel({ currentUser, stores, appUsers,
     } finally {
       setGuardLoading(false);
     }
-  }, [canUse, dispatcherStoreIds]);
+  }, [canUse, guardStoreIds]);
 
   // ── Check for active request on mount ──
   const lastActiveCheckRef = useRef(0);
@@ -202,16 +219,16 @@ export default function DriverAvailabilityPanel({ currentUser, stores, appUsers,
   // WS-tick guard refresh: pure local recompute, ZERO backend calls. Only blocks
   // (conservative) — re-enabling the button is owned by the full backend check.
   useEffect(() => {
-    if (!canUse || dispatcherStoreIds.length === 0) return;
+    if (!canUse || guardStoreIds.length === 0) return;
     const today = edmontonTodayKey();
     const TERMINAL = ['completed', 'failed', 'cancelled'];
     const blocking = (deliveries || []).filter((d) =>
     d?.delivery_date === today &&
-    dispatcherStoreIds.includes(d?.store_id) &&
+    guardStoreIds.includes(d?.store_id) &&
     d?.isNextDelivery === true && !TERMINAL.includes(d?.status)
     );
     if (blocking.length > 0) setGuardPassed(false);
-  }, [deliveries, canUse, dispatcherStoreIds]);
+  }, [deliveries, canUse, guardStoreIds]);
 
   // ── Poll for timeout/status when in waiting phase ──
   useEffect(() => {
@@ -329,11 +346,11 @@ export default function DriverAvailabilityPanel({ currentUser, stores, appUsers,
   // stale request and retry once — the dispatcher shouldn't have to manually
   // clear dead state just to send a new request.
   const handleSubmit = useCallback(async () => {
-    if (dispatcherStoreIds.length === 0) return;
+    if (!activeStore?.id) return;
     setSubmitting(true);
     setError(null);
     try {
-      const store = dispatcherStores[0];
+      const store = activeStore;
       const payload = {
         action: 'create_request',
         store_id: store.id,
@@ -395,7 +412,7 @@ export default function DriverAvailabilityPanel({ currentUser, stores, appUsers,
               request_id: ard.active_request.id
             });
             // Retry
-            const store = dispatcherStores[0];
+            const store = activeStore;
             const retryResult = await base44.functions.invoke('driverAvailabilityManager', {
               action: 'create_request',
               store_id: store.id,
@@ -424,7 +441,7 @@ export default function DriverAvailabilityPanel({ currentUser, stores, appUsers,
     } finally {
       setSubmitting(false);
     }
-  }, [dispatcherStoreIds, dispatcherStores, cityId, companyId, extraInfo, selectedDriverId, currentUser]);
+  }, [activeStore, cityId, companyId, extraInfo, selectedDriverId, currentUser]);
 
   // ── Escalate Now ──
   const handleEscalate = useCallback(async () => {
@@ -482,12 +499,33 @@ export default function DriverAvailabilityPanel({ currentUser, stores, appUsers,
   }, [phase, activeRequest?.broadcast_sent_at]);
 
   // ── Render ──
-  if (!canUse || dispatcherStoreIds.length === 0) return null;
+  if (!canUse || !activeStore) return null;
 
   return (
     <>
       {/* Panel container — sits above driver info cards */}
       <div className="px-2 pt-1 pb-1 border-t bg-surface border-surface">
+        {/* STORE PICKER — only when this viewer holds more than one store (the
+            app owner holds all of them, a multi-store owner holds their group).
+            A normal dispatcher never sees it and keeps the one-store panel. */}
+        {dispatcherStores.length > 1 &&
+        <div className="flex flex-col gap-0.5 pb-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wide px-0.5" style={{ color: 'var(--text-slate-400)' }}>Store</span>
+            <Select value={activeStore?.id || ''} onValueChange={setPickedStoreId}>
+              <SelectTrigger className="h-7 text-[11px]">
+                <SelectValue placeholder="Select store" />
+              </SelectTrigger>
+              <SelectContent>
+                {dispatcherStores.map((s) =>
+              <SelectItem key={s.id} value={s.id} className="text-[11px]">
+                    {s.name || s.abbreviation || s.id}
+                  </SelectItem>
+              )}
+              </SelectContent>
+            </Select>
+          </div>
+        }
+
         {/* IDLE STATE */}
         {phase === 'idle' &&
         <div className="flex flex-col gap-1">
