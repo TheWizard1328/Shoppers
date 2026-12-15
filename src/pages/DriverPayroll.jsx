@@ -1911,20 +1911,35 @@ export default function DriverPayroll() {
       (getCurrentPayrollCycleMonths(selectedYear, payPeriod) || []).map((m) => Number(m))
     );
     let timer = null;
+    let lastPullAt = 0;
+    // Two limits, not one: the 8s debounce collapses an Accept All burst into a
+    // single pull, and the 60s cooldown keeps a busy city from re-gathering the
+    // cycle every few seconds all evening. A pull that arrives inside the
+    // cooldown is not dropped, it runs when the cooldown clears, so the last
+    // stop of a run is still reflected.
+    const LIVE_PULL_DEBOUNCE_MS = 8000;
+    const LIVE_PULL_MIN_INTERVAL_MS = 60 * 1000;
+    const runPull = (why) => {
+      const wait = LIVE_PULL_MIN_INTERVAL_MS - (Date.now() - lastPullAt);
+      if (wait > 0) {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => { timer = null; runPull(why); }, wait);
+        return;
+      }
+      lastPullAt = Date.now();
+      // A pull caused by another device's signal must NOT broadcast its own
+      // signal, otherwise two open payroll pages would ping-pong forever.
+      signalPullRef.current = why === 'signal';
+      const pull = fetchPayroll(true, true, { refreshMonths: getCurrentPayrollCycleMonths(selectedYear, payPeriod) });
+      Promise.resolve(pull)
+        .catch(() => {})
+        .finally(() => { signalPullRef.current = false; });
+    };
     const schedulePull = (why) => {
       if (typeof document !== 'undefined' && document.hidden) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
-        // A pull caused by another device's signal must NOT broadcast its own
-        // signal, otherwise two open payroll pages would ping-pong forever.
-        signalPullRef.current = why === 'signal';
-        const pull = fetchPayroll(true, true, { refreshMonths: getCurrentPayrollCycleMonths(selectedYear, payPeriod) });
-        Promise.resolve(pull)
-          .catch(() => {})
-          .finally(() => { signalPullRef.current = false; });
-      }, 8000);
+      timer = setTimeout(() => { timer = null; runPull(why); }, LIVE_PULL_DEBOUNCE_MS);
     };
 
     let unsubDelivery = null;
