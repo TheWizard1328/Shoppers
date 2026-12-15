@@ -121,7 +121,14 @@ function StopCardsSection({
       if (!d || d.patient_id) return false;
       // Cycling start/end markers keep their cards even without a stop_id.
       if (d.is_cycling_marker || d.is_cycling_start_marker) return true;
-      if (!d.stop_id) return false;
+      // OWNER REPORT (Dec 15 2026, Sharuk): the duplicate ISD drop-off was created
+      // without a stop_id, so this filter hid it and the card that would have let
+      // him complete or delete it never appeared, while it kept a stop number and
+      // stayed in the sequence. An interstore leg is identified by its ISP-/ISD-
+      // id prefix and its _interstore_* fields, never by stop_id.
+      const _isInterStoreLeg = /^IS[PD]-/i.test(String(d.delivery_id || ''))
+        || !!(d._interstore_source_id || d._interstore_dest_id);
+      if (!d.stop_id && !_isInterStoreLeg) return false;
       if (d.status !== 'pending') return true;
       // Pending pickup: keep it visible only when it actually owns stops.
       return (pendingChildrenByPuid.get(d.stop_id) || []).length > 0;

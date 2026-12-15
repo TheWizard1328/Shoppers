@@ -1645,6 +1645,39 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
                 ? `${delivery._interstore_source_name} -> ${delivery._interstore_dest_name}`
                 : null;
               const _pickedUpNote = buildDropoffPickedUpNote(_dropoffKey, _pickupKey);
+              const _pickupNote = buildPickupScheduledNote(_dropoffKey, _pickupKey);
+              // OWNER REPORT (Dec 15 2026, Sharuk): stops 41 and 42 were the SAME
+              // Summerwood -> Lakeland Ridge drop-off created twice, 3 minutes
+              // apart, and the copy that never rendered could not be deleted. The
+              // confirm is idempotent per pickup leg: the pickup's own notes carry
+              // the "to be dropped off" marker written by the first confirm, so a
+              // second confirm on that pickup reuses the existing drop-off instead
+              // of creating a twin.
+              const _pickupLive = (Array.isArray(window.__appDeliveries)
+                ? window.__appDeliveries.find((d) => d && d.id === delivery.id)
+                : null) || delivery;
+              if (String(_pickupLive.delivery_notes || '').includes(_pickupNote)) {
+                const _existingDropoff = (Array.isArray(window.__appDeliveries) ? window.__appDeliveries : []).find((d) => {
+                  const _did = String(d?.delivery_id || '').toUpperCase();
+                  return _did.startsWith('ISD-')
+                    && d?.driver_id === delivery.driver_id
+                    && String(d?.delivery_date || '').slice(0, 10) === _dropoffKey
+                    && (d?._interstore_source_id || null) === (delivery._interstore_source_id || null)
+                    && (d?._interstore_dest_id || null) === (delivery._interstore_dest_id || null);
+                });
+                setShowInterStoreDialog(false);
+                setInterStoreMatch(null);
+                window.dispatchEvent(new CustomEvent('interStoreDropoffConfirmed', {
+                  detail: {
+                    createdDeliveryId: _existingDropoff?.id || null,
+                    dropoffDayKey: _dropoffKey,
+                    pickupDayKey: _pickupKey,
+                    sameDay: _dropoffSameDay,
+                    reusedExisting: true,
+                  },
+                }));
+                return;
+              }
               const _dropoffNoteBase = realInterStoreLeg
                 ? ['InterStore Drop-off', storePairLine].filter(Boolean).join('\n')
                 : 'InterStore Drop-off';
@@ -1669,7 +1702,6 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
               // note is on the pickup when the completion commits it.
               try {
                 const { updateDeliveryLocal } = await import('../utils/offlineMutations');
-                const _pickupNote = buildPickupScheduledNote(_dropoffKey, _pickupKey);
                 await updateDeliveryLocal(delivery.id, {
                   delivery_notes: appendNoteLine(delivery.delivery_notes, _pickupNote),
                 }, { skipSmartRefresh: true }).catch(() => {});
