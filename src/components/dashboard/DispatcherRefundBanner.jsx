@@ -352,8 +352,10 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
           (or Escape) to close. */}
       {zoom && ReactDOM.createPortal(
         <div
-          className="fixed inset-0 flex flex-col items-center justify-center p-3"
-          style={{ background: 'rgba(0,0,0,0.9)', zIndex: 1000001 }}
+          className="fixed flex flex-col items-center justify-center p-3"
+          style={mapRect
+            ? { left: mapRect.left, top: mapRect.top, width: mapRect.width, height: mapRect.height, background: 'rgba(0,0,0,0.9)', zIndex: 1000001 }
+            : { inset: 0, background: 'rgba(0,0,0,0.9)', zIndex: 1000001 }}
           role="dialog"
           aria-modal="true"
           aria-label="Enlarged barcode"
