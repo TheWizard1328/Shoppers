@@ -136,14 +136,20 @@ export default function StoreInvoices() {
     try {
       const response = await base44.functions.invoke('generateStoreInvoices', {
         year: parseInt(selectedYear),
-        month: parseInt(selectedMonth)
+        month: parseInt(selectedMonth),
+        // The selected company folder scopes the run to that company's stores.
+        company_id: companyFilter !== 'all' ? companyFilter : undefined,
+        // Regenerating a month whose invoices are all still drafts replaces
+        // them, so a store missing from an earlier run gets picked up. Approved
+        // or sent invoices are never touched and the run refuses instead.
+        replace_drafts: true
       });
 
       const data = response?.data || response;
 
       if (data.error) {
         if (data.error.includes('already exist')) {
-          showNotice('warning', `Invoices already exist for this period (${data.existingCount} invoices). Delete the drafts to regenerate.`);
+          showNotice('warning', `Invoices for this period are already approved or sent (${data.existingCount}), so they cannot be regenerated.`);
         } else {
           showNotice('error', data.error);
         }
@@ -163,9 +169,12 @@ export default function StoreInvoices() {
 
   const handleGenerateInvoices = () => {
     const period = format(new Date(parseInt(selectedYear), parseInt(selectedMonth) - 1, 1), 'MMMM yyyy');
+    const company = companyFilter !== 'all'
+      ? (companyOptions.find((option) => String(option.value) === String(companyFilter))?.label || 'this company')
+      : 'every company';
     askConfirm({
       title: 'Generate invoices',
-      message: `Create invoices for every fee-paying store for ${period}?`,
+      message: `Create one invoice for every active store of ${company} for ${period}? Any drafts already in that month are replaced.`,
       confirmLabel: 'Generate',
       onConfirm: runGenerateInvoices
     });

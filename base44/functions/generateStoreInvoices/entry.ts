@@ -34,32 +34,6 @@ const isAppFeePayableDelivery = (delivery, storePaysFees) => {
   return isDriverPayableDelivery(delivery);
 };
 
-/** Did this store pay app fees on a given date, honouring its fee history? */
-const buildStoreFeeResolver = (stores) => {
-  const historyCache = new Map();
-  const sortedHistory = (store) => {
-    if (!historyCache.has(store.id)) {
-      historyCache.set(store.id, Array.isArray(store.app_fee_history)
-        ? [...store.app_fee_history]
-          .filter((entry) => entry && entry.effective_date)
-          .sort((a, b) => String(a.effective_date).localeCompare(String(b.effective_date)))
-        : []);
-    }
-    return historyCache.get(store.id);
-  };
-  return (store, dateStr) => {
-    if (!store) return false;
-    const history = sortedHistory(store);
-    if (history.length === 0) return store.pays_app_fees === true;
-    let payingFees = false;
-    for (const entry of history) {
-      if (String(entry.effective_date) <= String(dateStr)) payingFees = entry.pays_app_fees === true;
-      else break;
-    }
-    return payingFees;
-  };
-};
-
 const pad2 = (value) => String(value).padStart(2, '0');
 const ok = (payload) => Response.json(payload);
 
@@ -169,15 +143,26 @@ Deno.serve(async (req) => {
     });
 
     if (existingInvoices && existingInvoices.length > 0) {
-      return ok({
-        error: 'Invoices already exist for this period',
-        existingCount: existingInvoices.length,
-        existingInvoices: existingInvoices.map(inv => ({
-          id: inv.id,
-          store_name: inv.store_name,
-          status: inv.status
-        }))
-      });
+      // Regenerating a month the admin has not approved yet: the drafts are
+      // replaced instead of being refused, so a store that was missing from an
+      // earlier run can be added. Anything past draft (approved, sent, paid,
+      // overdue) is never deleted, and then the run refuses as before.
+      const replaceable = body?.replace_drafts === true
+        && existingInvoices.every((inv) => String(inv?.status || 'draft') === 'draft');
+      if (!replaceable) {
+        return ok({
+          error: 'Invoices already exist for this period',
+          existingCount: existingInvoices.length,
+          existingInvoices: existingInvoices.map(inv => ({
+            id: inv.id,
+            store_name: inv.store_name,
+            status: inv.status
+          }))
+        });
+      }
+      for (const inv of existingInvoices) {
+        await base44.asServiceRole.entities.Invoice.delete(inv.id);
+      }
     }
 
     const lastDayNumber = new Date(year, month, 0).getDate();
@@ -206,9 +191,7 @@ Deno.serve(async (req) => {
     // deliveries each store ran in the month — so it is now counted straight
     // from the Delivery entity with the same billable rule payroll uses, and the
     // fragile cross-function call is gone.
-    const wasPayingFeesOnDate = buildStoreFeeResolver(stores);
     const storeIds = new Set(stores.map((store) => store.id));
-    const storeById = new Map(stores.map((store) => [store.id, store]));
 
     // Company names, so a shared store's invoice can name the company it bills.
     const companiesRaw = await base44.asServiceRole.entities.Company.list('', 500).catch(() => []);
@@ -251,9 +234,10 @@ Deno.serve(async (req) => {
       for (const delivery of batch) {
         const storeId = delivery?.store_id;
         if (!storeId || !storeIds.has(storeId)) continue;
-        const store = storeById.get(storeId);
-        const storePaysFees = wasPayingFeesOnDate(store, delivery.delivery_date || periodStart);
-        if (!isAppFeePayableDelivery(delivery, storePaysFees)) continue;
+        // Counts are classified exactly as before, but no longer gated on the
+        // store's own fee switch: a store that is not set up to pay app fees is
+        // still invoiced and still shows what it ran that month.
+        if (!isAppFeePayableDelivery(delivery, true)) continue;
         const bucket = bucketFor(storeId, delivery.company_id || null);
         bucket.total += 1;
         if (isAfterHoursPickupDelivery(delivery)) bucket.after_hours += 1;
@@ -274,21 +258,33 @@ Deno.serve(async (req) => {
       billableByStore.set(bucket.store_id, (billableByStore.get(bucket.store_id) || 0) + bucket.total);
     });
 
-    // A store gets an invoice when it was paying fees at some point in the
-    // month, so a store that stopped paying mid-month still gets its partial
-    // month instead of vanishing from the run.
-    const applicableStores = stores.filter((store) => {
-      if (!store) return false;
-      if (store.pays_app_fees === true) return true;
-      if (billableByStore.has(store.id)) return true;
-      const history = Array.isArray(store.app_fee_history) ? store.app_fee_history : [];
+    // OWNER REPORT (Dec 15 2026): "when a company admin generates invoices it
+    // should be for all the stores for that admins company. ie: Riyaz and Robert
+    // should get invoices for all 12 active stores. I am only seeing the 8 that
+    // are paying App Fees." Coverage is therefore every ACTIVE store of the
+    // company being invoiced, fee payer or not, instead of only the stores with
+    // pays_app_fees switched on. A store with no fee switch and nothing delivered
+    // is the one exception, since it has nothing to invoice.
+    const companyFilter = body?.company_id ? String(body.company_id) : null;
+    const storeCompanyId = (store) => store?.company_id
+      || (Array.isArray(store?.company_ids) ? store.company_ids[0] : null);
+    const paysFeesInPeriod = (store) => {
+      if (store?.pays_app_fees === true) return true;
+      const history = Array.isArray(store?.app_fee_history) ? store.app_fee_history : [];
       return history.some((entry) => entry?.pays_app_fees === true
         && String(entry.effective_date || '') >= periodStart
         && String(entry.effective_date || '') <= periodEnd);
+    };
+    const applicableStores = stores.filter((store) => {
+      if (!store) return false;
+      if (String(store.status || 'active') !== 'active') return false;
+      if (companyFilter && String(storeCompanyId(store) || '') !== companyFilter) return false;
+      if (paysFeesInPeriod(store)) return true;
+      return billableByStore.has(store.id);
     });
 
     if (applicableStores.length === 0) {
-      return ok({ error: 'No stores with fee payments enabled' });
+      return ok({ error: 'No active stores to invoice for this period' });
     }
 
     // Invoice numbers are per billing month and run in store sort order, so
@@ -342,7 +338,10 @@ Deno.serve(async (req) => {
 
     for (const { store, bucket } of storeRows) {
       const totalBillable = bucket.total;
-      const subtotal = Math.round(totalBillable * appFeeRate * 100) / 100;
+      // A store that does not pay app fees still gets its invoice, at a zero
+      // rate, so the invoice never disagrees with what payroll charges.
+      const storeRate = paysFeesInPeriod(store) ? appFeeRate : 0;
+      const subtotal = Math.round(totalBillable * storeRate * 100) / 100;
       const taxes = 0; // Tax follows the store's province in the invoicing build
       const totalDue = Math.round((subtotal + taxes) * 100) / 100;
 
@@ -366,7 +365,7 @@ Deno.serve(async (req) => {
         interstore_deliveries: bucket.interstore,
         return_deliveries: bucket.returns,
         after_hours_deliveries: bucket.after_hours,
-        app_fee_per_delivery: appFeeRate,
+        app_fee_per_delivery: storeRate,
         subtotal,
         taxes,
         total_amount_due: totalDue,
