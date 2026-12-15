@@ -54,6 +54,17 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
   const driversList = appData.drivers || appData.appUsers || [];
   const [rows, setRows] = useState([]);
   const [open, setOpen] = useState(false);
+  // OWNER REQUEST (Dec 14 2026): "clicking a barcode should enlarge it enough
+  // centered on the screen so it can be scanned with a bar code scanner."
+  // zoom holds the tapped barcode; the lightbox renders it at full width with
+  // fit so every bar survives the scale-up.
+  const [zoom, setZoom] = useState(null);
+  // OWNER REQUEST (Dec 14 2026): "the 'Failed CODs needing a refund' panel
+  // should be centered on the map area of the screen not the entire viewport
+  // area." The dashboard map is the Leaflet container, so the overlay is sized
+  // to that element's rectangle and its dialog centres inside it. Falls back to
+  // the whole viewport when no map is mounted (banner on another page).
+  const [mapRect, setMapRect] = useState(null);
   // OWNER RULE (Nov 29 2026): drivers never see this, the App Owner sees every
   // store, and a store dispatcher only sees failed deliveries for their stores.
   const owner = isAppOwner(currentUser);
@@ -136,6 +147,36 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
     };
   }, [allowed, (myStoreIds || []).join(',')]);
 
+  useEffect(() => {
+    if (!open) { setMapRect(null); return undefined; }
+    const measure = () => {
+      // Pick the biggest visible Leaflet container: the dashboard map, never a
+      // small hidden helper map that happens to sit earlier in the DOM.
+      const rects = Array.from(document.querySelectorAll('.leaflet-container'))
+        .map((el) => el.getBoundingClientRect())
+        .filter((r) => r.width > 120 && r.height > 120)
+        .sort((a, b) => (b.width * b.height) - (a.width * a.height));
+      const r = rects[0];
+      setMapRect(r ? { left: r.left, top: r.top, width: r.width, height: r.height } : null);
+    };
+    measure();
+    const t = setTimeout(measure, 120);
+    window.addEventListener('resize', measure);
+    window.addEventListener('orientationchange', measure);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('orientationchange', measure);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!zoom) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setZoom(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [zoom]);
+
   const nameOf = (d) => {
     if (d._patientLabel) return d._patientLabel;
     if (d.patient_name) return d.patient_name;
@@ -166,12 +207,18 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
       </div>
 
       {open && ReactDOM.createPortal(
-        <div className="fixed inset-0 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.6)', zIndex: 999999 }}>
+        <div
+          className="fixed flex items-center justify-center"
+          style={mapRect
+            ? { left: mapRect.left, top: mapRect.top, width: mapRect.width, height: mapRect.height, background: 'rgba(0,0,0,0.45)', zIndex: 999999 }
+            : { inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 999999 }}
+        >
           <div
             role="dialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            className="rounded-lg shadow-xl p-5 max-w-2xl w-full mx-4 max-h-[86vh] overflow-y-auto bg-surface"
+            className="rounded-lg shadow-xl p-5 max-w-2xl overflow-y-auto bg-surface"
+            style={{ width: 'calc(100% - 1.5rem)', maxHeight: 'calc(100% - 1.5rem)' }}
           >
             <div className="flex items-start justify-between mb-3">
               <h3 className="text-lg font-semibold flex items-center gap-2">
@@ -247,10 +294,16 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                         {receipt.length > 0 ? (
                           <div className="flex gap-2 overflow-x-auto pb-1">
                             {receipt.map((v, i) => (
-                              <div key={`rc-${i}`} className="shrink-0 rounded border border-slate-200 dark:border-slate-700 bg-white p-1">
+                              <button
+                                key={`rc-${i}`}
+                                type="button"
+                                onClick={() => setZoom({ value: v, isRx: false, label: String(v) })}
+                                className="shrink-0 cursor-zoom-in rounded border border-slate-200 dark:border-slate-700 bg-white p-1 transition hover:border-blue-400 hover:shadow"
+                                title="Tap to enlarge for scanning"
+                              >
                                 <BarcodeThumb value={v} height={32} barWidth={1.2} className="h-8" />
                                 <div className="mt-0.5 whitespace-nowrap text-center font-mono text-[10px] leading-tight text-slate-600">{String(v)}</div>
-                              </div>
+                              </button>
                             ))}
                           </div>
                         ) : (
@@ -263,10 +316,16 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                         {rx.length > 0 ? (
                           <div className="flex gap-2 overflow-x-auto pb-1">
                             {rx.map((v, i) => (
-                              <div key={`rx-${i}`} className="shrink-0 rounded border border-slate-200 dark:border-slate-700 bg-white p-1">
+                              <button
+                                key={`rx-${i}`}
+                                type="button"
+                                onClick={() => setZoom({ value: v, isRx: true, label: String(v).slice(0, 8) })}
+                                className="shrink-0 cursor-zoom-in rounded border border-slate-200 dark:border-slate-700 bg-white p-1 transition hover:border-blue-400 hover:shadow"
+                                title="Tap to enlarge for scanning"
+                              >
                                 <BarcodeThumb value={v} height={32} isRx barWidth={0.9} className="h-8" />
                                 <div className="mt-0.5 whitespace-nowrap text-center font-mono text-[10px] leading-tight text-slate-600">{String(v).slice(0, 8)}</div>
-                              </div>
+                              </button>
                             ))}
                           </div>
                         ) : (
@@ -279,9 +338,47 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
               })}
             </div>
             <div className="flex justify-end mt-4">
-              <Button variant="outline" onClick={() => setOpen(false)}>Close</Button>
+              <Button variant="outline" onClick={() => { setZoom(null); setOpen(false); }}>Close</Button>
             </div>
           </div>
+        </div>,
+        document.body
+      )}
+
+      {/* OWNER REQUEST (Dec 14 2026): tapping a barcode opens it centred on the
+          screen, as wide as the viewport allows and drawn with `fit`, so the
+          bars scale up instead of being clipped. The value sits underneath in
+          large monospace type so it can also be keyed in by hand. Tap anywhere
+          (or Escape) to close. */}
+      {zoom && ReactDOM.createPortal(
+        <div
+          className="fixed inset-0 flex flex-col items-center justify-center p-3"
+          style={{ background: 'rgba(0,0,0,0.9)', zIndex: 1000001 }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Enlarged barcode"
+          onClick={() => setZoom(null)}
+        >
+          <div className="w-[min(94vw,760px)] rounded-xl bg-white p-3 shadow-2xl">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                {zoom.isRx ? 'Rx barcode' : 'Receipt barcode'}
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => setZoom(null)}><X className="w-4 h-4" /></Button>
+            </div>
+            <BarcodeThumb
+              value={zoom.value}
+              height={110}
+              barWidth={zoom.isRx ? 3.2 : 2.4}
+              isRx={zoom.isRx}
+              fit
+              className="w-full h-auto"
+            />
+            <div className="mt-2 break-all text-center font-mono text-base font-semibold tracking-wider text-slate-800">
+              {zoom.label}
+            </div>
+          </div>
+          <div className="mt-3 text-[11px] text-white/70">Tap anywhere to close</div>
         </div>,
         document.body
       )}
