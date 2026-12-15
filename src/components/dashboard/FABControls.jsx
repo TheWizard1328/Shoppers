@@ -6,6 +6,7 @@ import { AnimatePresence } from 'framer-motion';
 import { useDevice } from '@/components/utils/DeviceContext';
 import MapViewCycleFAB from '@/components/dashboard/MapViewCycleFAB';
 import MapNorthCompass from '@/components/dashboard/MapNorthCompass';
+import DispatcherRefundBanner from '@/components/dashboard/DispatcherRefundBanner';
 import RouteActionButtons from '@/components/dashboard/RouteActionButtons';
 import TorchFAB from '@/components/dashboard/TorchFAB';
 import { Navigation } from 'lucide-react';
@@ -16,6 +17,7 @@ export default function FABControls({
   currentUser,
   isDriver,
   isDispatcher,
+  showMobileRefundBadge = false,
   patients,
   stores,
   deliveriesWithStopOrder,
@@ -242,6 +244,11 @@ export default function FABControls({
           map-cycle FAB and only while immersive mode is active AND the FAB is in
           Phase 2 (the turn-zoom phase, where the map can be rotated). TorchFAB
           shares this slot but is hidden in immersive mode, so they never clash. */}
+      {/* OWNER REQUEST (Dec 15 2026): "The compass should not be shown for
+          Dispatchers or Store Owners or Admins that are not drivers." The needle
+          is a driver's tool, so it only mounts for the driver role — an admin who
+          also drives (the owner's own account) keeps it. */}
+      {isDriver === true &&
       <MapNorthCompass
         key="map-north-compass"
         /* OWNER REQUEST (Nov 26 2026): always visible above the FAB, every phase
@@ -253,6 +260,22 @@ export default function FABControls({
         bottomPx={compassBottom}
         leftPx={compassLeft}
       />
+      }
+
+      {/* OWNER REQUEST (Dec 15 2026): on a phone the red failed-COD refund badge
+          rides on the map-cycle FAB's own row, just above the stop cards, instead
+          of sitting in the in-flow strip that pushed the map down. Same bottom
+          anchor as the FAB, offset left of it by the FAB width (44) plus an 8px
+          gap, at the shared FAB z (120) so stop cards still paint over it. */}
+      {showMobileRefundBadge &&
+      <div
+        key="refund-badge-fab-row"
+        className="absolute z-[120]"
+        style={{ bottom: `${mapCycleFabBottom + 9}px`, right: '68px', pointerEvents: 'auto' }}
+      >
+        <DispatcherRefundBanner currentUser={currentUser} isDispatcher={isDispatcher} fluid />
+      </div>
+      }
       <RouteActionButtons
         key="route-action-buttons"
         currentUser={currentUser}

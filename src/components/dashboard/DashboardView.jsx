@@ -414,13 +414,10 @@ function DashboardView({
             amount reaches the amount owed, or an admin finalizes (owner Dec 1 2026) */}
         <PayrollConfirmBanner currentUser={currentUser} />
 
-        {/* Failed COD refunds — OWNER REQUEST Dec 14 2026: the dispatcher sees
-            the red refund badge on the dashboard, centred over the map. */}
-        <DispatcherRefundBanner
-          currentUser={currentUser}
-          isDispatcher={isDispatcher}
-          isAdmin={isAdmin}
-          inline />
+        {/* Failed COD refunds — OWNER REQUEST Dec 15 2026: on a phone the badge
+            moved out of this in-flow strip and onto the map-cycle FAB's row
+            (FABControls), so it no longer pushes the map down. Wide screens keep
+            it in the centred column over the map below. */}
       </>
       }
 
@@ -687,6 +684,7 @@ function DashboardView({
       {currentUser &&
         <FABControls
           currentUser={currentUser} isDriver={isDriver} isDispatcher={isDispatcher}
+          showMobileRefundBadge={isMobile}
           patients={patients} stores={stores} deliveriesWithStopOrder={deliveriesWithStopOrder} filteredDeliveries={filteredDeliveries}
           selectedDate={selectedDate} selectedDriverId={selectedDriverId} isDateFinished={isDateFinished}
           mapViewPhase={mapViewPhase} isMapViewLocked={isMapViewLocked} setIsMapViewLocked={setIsMapViewLocked}
