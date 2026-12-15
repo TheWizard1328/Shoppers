@@ -14,7 +14,10 @@ import { loadFailedRefundMarksMap } from "@/components/square/useSquareBalancesS
 // recorded) puts a banner at the top of the assigned dispatcher's screen.
 // Clicking it opens the patient details, the delivery date and the receipt /
 // Rx barcode images so the refund can be sorted out.
-const LOOKBACK_DAYS = 14;
+// OWNER REQUEST (Dec 15 2026): "i need this 14 day look back to be 30 days so I
+// can still use it for testing and fixing this feature." A failed COD ages out
+// of the badge when the window rolls past it, so the window is 30 days.
+const LOOKBACK_DAYS = 30;
 
 function dayKey(value) {
   const d = value instanceof Date ? value : new Date(value);
