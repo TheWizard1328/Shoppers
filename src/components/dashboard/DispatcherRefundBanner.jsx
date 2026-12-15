@@ -289,7 +289,11 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                         panel taller. Rx barcodes encode only the first 8 digits
                         (BarcodeThumb isRx) because the raw label is a 36-digit
                         wall of bars; the printed code underneath is the same 8
-                        digits. Receipts keep their full value. */}
+                        digits. Receipts encode their FULL value and no longer
+                        print it. OWNER REQUEST (Dec 15 2026): each card shows
+                        two barcodes at once on wider screens and one on a
+                        phone, every tile exactly half the card's width, the
+                        strip scrolling for the rest. */}
                     <div className="grid grid-cols-2 gap-2 items-stretch">
                       {/* Receipts — left */}
                       <div className="flex h-full min-w-0 flex-col rounded border border-slate-200 dark:border-slate-700 p-1.5">
@@ -301,11 +305,10 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                                 key={`rc-${i}`}
                                 type="button"
                                 onClick={() => setZoom({ value: v, isRx: false, label: String(v) })}
-                                className="shrink-0 cursor-zoom-in rounded border border-slate-200 dark:border-slate-700 bg-white p-1 transition hover:border-blue-400 hover:shadow"
+                                className="shrink-0 basis-full cursor-zoom-in rounded border border-slate-200 dark:border-slate-700 bg-white p-1 transition hover:border-blue-400 hover:shadow sm:basis-[calc(50%-0.25rem)]"
                                 title="Tap to enlarge for scanning"
                               >
-                                <BarcodeThumb value={v} height={32} barWidth={1.2} className="h-8" />
-                                <div className="mt-0.5 whitespace-nowrap text-center font-mono text-[10px] leading-tight text-slate-600">{String(v)}</div>
+                                <BarcodeThumb value={v} height={48} barWidth={1.6} fit className="h-12 w-full" />
                               </button>
                             ))}
                           </div>
@@ -323,10 +326,10 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                                 key={`rx-${i}`}
                                 type="button"
                                 onClick={() => setZoom({ value: v, isRx: true, label: String(v).slice(0, 8) })}
-                                className="shrink-0 cursor-zoom-in rounded border border-slate-200 dark:border-slate-700 bg-white p-1 transition hover:border-blue-400 hover:shadow"
+                                className="shrink-0 basis-full cursor-zoom-in rounded border border-slate-200 dark:border-slate-700 bg-white p-1 transition hover:border-blue-400 hover:shadow sm:basis-[calc(50%-0.25rem)]"
                                 title="Tap to enlarge for scanning"
                               >
-                                <BarcodeThumb value={v} height={32} isRx barWidth={0.9} className="h-8" />
+                                <BarcodeThumb value={v} height={48} isRx barWidth={2} fit className="h-12 w-full" />
                                 <div className="mt-0.5 whitespace-nowrap text-center font-mono text-[10px] leading-tight text-slate-600">{String(v).slice(0, 8)}</div>
                               </button>
                             ))}
