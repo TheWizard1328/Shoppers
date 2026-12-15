@@ -66,7 +66,13 @@ export default function MapSection({
   const stableOnDoubleTap = useCallback(() => {
     window._lastMapDoubleTapAt = Date.now();
     onImmersiveMapTap?.();
-    if ((isDispatcher || isAdmin) && !isDriver) { handleMapViewCycle?.(); return; }
+    // OWNER REQUEST (Dec 15 2026): "Store Owners should have the same map double
+    // clicking rules too." A store owner runs the dispatcher dashboard, so a map
+    // double tap now cycles the map view for them exactly as it does for a
+    // dispatcher or admin. Drivers (and accounts carrying the driver role, such as
+    // the app owner) keep the north-up / zoom double-tap behaviour.
+    const storeOwner = userHasRole(currentUser, 'store_owner');
+    if ((isDispatcher || isAdmin || storeOwner) && !isDriver) { handleMapViewCycle?.(); return; }
     if (!immersiveHidden) {
       // OWNER RULE (Dec 4 2026): "the double tap should just reset to North up if
       // it's not already North up without doing any one step in zoom until the
@@ -91,7 +97,7 @@ export default function MapSection({
       fabControlEvents.notifyUserMapInteraction();
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onImmersiveMapTap, isDispatcher, isAdmin, isDriver, handleMapViewCycle, immersiveHidden]);
+  }, [onImmersiveMapTap, isDispatcher, isAdmin, isDriver, handleMapViewCycle, immersiveHidden, currentUser]);
 
   // Owner directive Oct 15 2026: tapping a map marker temporarily disables
   // immersive mode — same forceShowUI override (MAP_TAP_OVERRIDE_MS) as the

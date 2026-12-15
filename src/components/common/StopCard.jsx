@@ -624,6 +624,15 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
 
   const canAccessAcceptButtons = useMemo(() => {
     if (!currentUser || !delivery) return false;
+    // OWNER DIRECTIVE (Dec 15 2026): "The Accept all button is for drivers only
+    // not for Store Owners." A store-owner account never gets Accept All / Accept
+    // single, even though the owner-TEST login (wizardworxx@gmail.com) counts as
+    // an app owner elsewhere — that is the account this was reported on. An
+    // account that also holds driver or admin keeps its own access.
+    const storeOwnerOnly = userHasRole(currentUser, 'store_owner')
+      && !userHasRole(currentUser, 'driver')
+      && !userHasRole(currentUser, 'admin');
+    if (storeOwnerOnly) return false;
     // The assigned driver can always accept their own pending stops.
     if (userHasRole(currentUser, 'driver') && delivery.driver_id === currentUser.id) return true;
     // Admins and the App Owner can accept on behalf of any driver (restored
