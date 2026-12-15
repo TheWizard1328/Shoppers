@@ -111,14 +111,6 @@ function Dashboard() {
       window.removeEventListener('storeFilterChanged', sync);
     };
   }, [currentUser?.id, soStoreIdsKey, readSoStoreFilter]);
-  // A driver picked for the previous store may carry no stops in the store just
-  // chosen, so the driver selection falls back to All Drivers when the store moves.
-  const prevSoStoreRef = useRef(soStoreFilter);
-  useEffect(() => {
-    if (prevSoStoreRef.current === soStoreFilter) return;
-    prevSoStoreRef.current = soStoreFilter;
-    setSelectedDriverId('all');
-  }, [soStoreFilter]);
   // null for anyone who is not a store owner: their scoping is untouched.
   // CRITICAL (freeze fix Dec 15 2026): this MUST keep a stable identity. Built as a
   // bare `[soStoreFilter]` it produced a brand-new array on every Dashboard render,
@@ -538,6 +530,33 @@ function Dashboard() {
     }
     return src;
   }, [appUsers, currentUser, stores, deliveries, selectedDate, soStoreScopeIds]);
+
+  // ── STORE PICK → DRIVER SELECTION (owner rule Dec 15 2026) ────────────────
+  // "if a store owner selects a single store that if there is only 1 driver for
+  // that store, that that driver is also selected, if there are multiple drivers
+  // for that store then select All Drivers."
+  // driversList is already the store-scoped list (this store's scheduled drivers
+  // plus anyone carrying stops there that date), so one entry means the store runs
+  // on a single driver: open straight onto their route. Two or more, or All
+  // Stores, opens on All Drivers. The ref keeps this to once per store pick so a
+  // driver the owner taps afterwards is never overridden.
+  const _soStoreDriverPickRef = useRef(null);
+  useEffect(() => {
+    if (!isStoreOwnerViewer) return;
+    const _key = soStoreFilter || 'all';
+    if (_soStoreDriverPickRef.current === _key) return;
+    if (_key === 'all') {
+      _soStoreDriverPickRef.current = _key;
+      setSelectedDriverId('all');
+      return;
+    }
+    const _ids = Array.from(new Set((driversList || []).map((d) => d?.id || d?.user_id).filter(Boolean)));
+    // Data not loaded yet (cold boot, IDB still warming): leave the ref unset so
+    // the pick is applied as soon as the store's drivers arrive.
+    if (_ids.length === 0) return;
+    _soStoreDriverPickRef.current = _key;
+    setSelectedDriverId(_ids.length === 1 ? _ids[0] : 'all');
+  }, [isStoreOwnerViewer, soStoreFilter, driversList]);
 
   const filteredDeliveries = useMemo(() => {
     if (isSnapshotModeActive && snapshotData?.deliveries) { const dateStr = format(selectedDate, 'yyyy-MM-dd'); let result = snapshotData.deliveries.filter((d) => d && d.delivery_date === dateStr); if (selectedDriverId && selectedDriverId !== 'all') { result = result.filter((d) => d.driver_id === selectedDriverId); } return result; }

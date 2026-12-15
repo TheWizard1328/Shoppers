@@ -466,11 +466,15 @@ export default function StatsPanel({
       if (!Number.isNaN(d.getTime())) dow = d.getDay();
     }
     const prefix = dow === 0 ? 'sunday' : dow === 6 ? 'saturday' : 'weekday';
-    const storeIds = currentUser.store_ids || [];
+    // A store owner who picked one store must get THAT store's scheduled driver as
+    // the default, not the first store they happen to hold.
+    const storeIds = (Array.isArray(storeScopeIds) && storeScopeIds.length)
+      ? storeScopeIds
+      : (currentUser.store_ids || []);
     const store = stores.find((st) => st && storeIds.includes(st.id)) || stores[0];
     if (!store) return null;
     return store[`${prefix}_pm_driver_id`] || store[`${prefix}_am_driver_id`] || null;
-  }, [isDispatcher, currentUser, stores, selectedDate, selectedDateStr]);
+  }, [isDispatcher, currentUser, stores, selectedDate, selectedDateStr, (storeScopeIds || []).join(',')]);
   const defaultDispatcherDriverId = useMemo(() => {
     if (!isDispatcher || legendData.length === 0) return null;
     // The store's own default driver wins; the busiest driver is the fallback
