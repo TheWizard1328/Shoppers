@@ -239,8 +239,12 @@ export default function DeliveriesPage() {
 
       setCurrentUser(user);
 
-      // Allow access for admin, dispatcher, and driver roles
-      if (userHasRole(user, 'admin') || userHasRole(user, 'dispatcher') || userHasRole(user, 'driver')) {
+      // Allow access for admin, dispatcher, driver and store owner roles.
+      // OWNER DIRECTIVE (Dec 15 2026): the Routes page is gated for a store owner
+      // to THEIR stores only, so they must be able to reach it (they used to be
+      // refused here even though the sidebar showed them Routes) and every list
+      // below is store-scoped for them.
+      if (userHasRole(user, 'admin') || userHasRole(user, 'dispatcher') || userHasRole(user, 'driver') || userHasRole(user, 'store_owner')) {
         setHasAccess(true);
         return true;
       }
@@ -959,6 +963,29 @@ export default function DeliveriesPage() {
       return filteredDrivers;
     }
 
+    // OWNER DIRECTIVE (Dec 15 2026): a store owner's Routes page is gated to their
+    // own stores, so the driver picker lists only drivers who have deliveries at
+    // those stores (driver AppUser records often carry no store_ids, so the
+    // delivery history is the reliable link) plus anyone assigned to the store.
+    if (userHasRole(currentUser, 'store_owner') && !userHasRole(currentUser, 'admin')) {
+      const ownerStoreIds = new Set(currentUser.store_ids || []);
+      const deliveriesToCheck = allDeliveries?.length > 0 ? allDeliveries : contextDeliveries;
+      const driverKeys = new Set();
+      (deliveriesToCheck || []).forEach((del) => {
+        if (!del || !del.store_id || !ownerStoreIds.has(del.store_id)) return;
+        if (del.driver_id) driverKeys.add(del.driver_id);
+        if (del.driver_name) driverKeys.add(String(del.driver_name).toLowerCase().trim());
+      });
+      const filteredDrivers = driversOnly.filter((u) => {
+        if (!u || (u.status !== 'active' && u.id !== driverFilter)) return false;
+        if (driverKeys.has(u.id) || driverKeys.has(u.user_id) || driverKeys.has(u.appUserId)) return true;
+        if (driverKeys.has(String(u.full_name || '').toLowerCase().trim())) return true;
+        if (driverKeys.has(String(u.user_name || '').toLowerCase().trim())) return true;
+        return (u.store_ids || []).some((sid) => ownerStoreIds.has(sid));
+      });
+      return filteredDrivers;
+    }
+
     if (userHasRole(currentUser, 'driver') && !userHasRole(currentUser, 'admin')) {
       const filtered = driversOnly.filter((d) => d.id === currentUser.id);
       return filtered;
@@ -1000,7 +1027,7 @@ export default function DeliveriesPage() {
     let initialSelectedCityId = 'all';
     if (userHasRole(currentUser, 'admin')) {
       initialSelectedCityId = cityParam || 'all';
-    } else if (userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'driver')) {
+    } else if (userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'driver') || userHasRole(currentUser, 'store_owner')) {
       if (currentUser.city_id) {
         initialSelectedCityId = currentUser.city_id;
       }
@@ -2309,8 +2336,9 @@ export default function DeliveriesPage() {
         cityFilteredDrivers = driversWithRoles.filter((d) => d.city_id === selectedCityId);
       } else {
       }
-    } else if (userHasRole(currentUser, 'dispatcher')) {
-      // CRITICAL: Dispatchers should only see drivers who have deliveries for their assigned stores
+    } else if (userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) {
+      // CRITICAL: Dispatchers (and store owners, same rule) should only see drivers
+      // who have deliveries for their assigned stores.
       const dispatcherStoreIds = new Set(currentUser.store_ids || []);
 
       // Find all driver IDs that have deliveries for the dispatcher's stores

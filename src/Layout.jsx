@@ -1723,7 +1723,8 @@ export default function Layout({ children, currentPageName }) {
         if (userHasRole(currentUser, 'driver') && !userHasRole(currentUser, 'admin')) {
           return yearRoutesByDriver[currentUser.id] || 0;
         }
-        if (userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin')) {
+        if ((userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin')) {
+          // A store owner's Routes badge counts the dates their own stores ran.
           return yearTotalRoutes;
         }
         if (badgeSelectedDriverId && badgeSelectedDriverId !== 'all') {
@@ -1742,8 +1743,9 @@ export default function Layout({ children, currentPageName }) {
       // CRITICAL: Filter deliveries based on user role
       let relevantDeliveries = deliveries;
 
-      if (userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin')) {
-        // DISPATCHERS: Count unique dates with at least 1 delivery in their stores (YTD)
+      if ((userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin')) {
+        // DISPATCHERS (and store owners, same rule): count unique dates with at
+        // least 1 delivery in their own stores (YTD)
         const dispatcherStoreIds = new Set(currentUser.store_ids || []);
 
         // Filter to deliveries from dispatcher's stores only

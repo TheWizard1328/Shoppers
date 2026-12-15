@@ -54,8 +54,10 @@ export function useDriverRouteTotals(currentUser) {
       const rows = await getYearDeliverySlice(yearStr);
 
       // Dispatcher scope: only their stores count (any driver's stops).
-      const isDispatcherOnly = userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin');
-      const storeScope = isDispatcherOnly ? new Set(currentUser.store_ids || []) : null;
+      // OWNER DIRECTIVE (Dec 15 2026): a store owner's Routes badge is gated to
+      // their own stores too, so it uses the same store scope as a dispatcher.
+      const isStoreScopedViewer = (userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin');
+      const storeScope = isStoreScopedViewer ? new Set(currentUser.store_ids || []) : null;
 
       const datesByDriver = new Map(); // driverId → Set(delivery_date)
       const allDates = new Set();      // union of dates with >=1 stop in scope

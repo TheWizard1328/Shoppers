@@ -27,6 +27,12 @@ export default function RouteDatesDrawer({
   patients = [],
   onDateSelect,
 }) {
+  // OWNER DIRECTIVE (Dec 15 2026): "the Route dates side bar and routes page
+  // should be gated for the Store owners Stores only." A store_owner viewer loads
+  // per store exactly like a dispatcher, never the whole company (it used to fall
+  // through to the admin branch and fetch every store's deliveries for 120 days).
+  // An admin/app-owner account that also carries store_owner keeps the admin view.
+  const isStoreOwnerViewer = userHasRole(currentUser, 'store_owner') && !userHasRole(currentUser, 'admin');
   const isDispatcherOnly = userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin');
   // OWNER REVISION (Dec 7 2026): drivers can open this drawer too, but a driver
   // must only ever see HIS OWN days. Without this branch a driver-only account
@@ -37,11 +43,13 @@ export default function RouteDatesDrawer({
   const driverScopeId = selectedDriverId && selectedDriverId !== 'all' ? selectedDriverId : currentUser?.id;
   // Anything that changes the scope re-fetches once; reopening with the same
   // scope reuses what is already loaded.
-  const loadKey = isDispatcherOnly
-    ? `dispatcher|${storeIds.join(',')}`
-    : isDriverOnly
-      ? `driver|${driverScopeId || ''}`
-      : `admin|${selectedDriverId || 'all'}`;
+  const loadKey = isStoreOwnerViewer
+    ? `storeowner|${storeIds.join(',')}`
+    : isDispatcherOnly
+      ? `dispatcher|${storeIds.join(',')}`
+      : isDriverOnly
+        ? `driver|${driverScopeId || ''}`
+        : `admin|${selectedDriverId || 'all'}`;
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -59,7 +67,7 @@ export default function RouteDatesDrawer({
         start.setDate(start.getDate() - LOOKBACK_DAYS);
         const startStr = format(start, 'yyyy-MM-dd');
         let out = [];
-        if (isDispatcherOnly) {
+        if (isStoreOwnerViewer || isDispatcherOnly) {
           for (const sid of storeIds) {
             const part = await base44.entities.Delivery.filter(
               { store_id: sid, delivery_date: { $gte: startStr } }, '-delivery_date', FETCH_LIMIT);
@@ -89,7 +97,7 @@ export default function RouteDatesDrawer({
       }
     })();
     return () => { cancelled = true; };
-  }, [open, loadKey, isDispatcherOnly, isDriverOnly, driverScopeId, storeIds, selectedDriverId]);
+  }, [open, loadKey, isStoreOwnerViewer, isDispatcherOnly, isDriverOnly, driverScopeId, storeIds, selectedDriverId]);
 
   useEffect(() => {
     if (!open) return;
