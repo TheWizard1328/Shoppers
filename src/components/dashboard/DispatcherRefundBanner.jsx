@@ -359,22 +359,29 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
           aria-label="Enlarged barcode"
           onClick={() => setZoom(null)}
         >
-          <div className="w-[min(94vw,760px)] rounded-xl bg-white p-3 shadow-2xl">
+          {/* OWNER REPORT (Dec 14 2026): "the enlarged barcodes are too big to
+              scan." Stretching the bars across the whole overlay pushed the
+              module width past what a scanner wants, so the barcode now draws
+              at its natural size — 2px bars for the 8-digit Rx, 1.6px for a
+              receipt — and the card hugs it instead of scaling it up. Anything
+              wider than the phone scrolls rather than clipping. */}
+          <div className="max-w-[94vw] rounded-xl bg-white p-3 shadow-2xl">
             <div className="mb-2 flex items-center justify-between gap-2">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 {zoom.isRx ? 'Rx barcode' : 'Receipt barcode'}
               </div>
               <Button variant="ghost" size="sm" onClick={() => setZoom(null)}><X className="w-4 h-4" /></Button>
             </div>
-            <BarcodeThumb
-              value={zoom.value}
-              height={110}
-              barWidth={zoom.isRx ? 3.2 : 2.4}
-              isRx={zoom.isRx}
-              fit
-              className="w-full h-auto"
-            />
-            <div className="mt-2 break-all text-center font-mono text-base font-semibold tracking-wider text-slate-800">
+            <div className="overflow-x-auto">
+              <BarcodeThumb
+                value={zoom.value}
+                height={90}
+                barWidth={zoom.isRx ? 2 : 1.6}
+                isRx={zoom.isRx}
+                className="mx-auto block h-[90px]"
+              />
+            </div>
+            <div className="mt-2 break-all text-center font-mono text-sm font-semibold tracking-wide text-slate-800">
               {zoom.label}
             </div>
           </div>
