@@ -59,6 +59,9 @@ export default function StoreInvoices() {
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear().toString());
   const [selectedMonth, setSelectedMonth] = useState(String(new Date().getMonth() + 1).padStart(2, '0'));
   const [allInvoices, setAllInvoices] = useState([]);
+  // Invoices follow each store's own sort_order, the same ordering the stats
+  // card, store pickers and route lists use.
+  const [storeSortMap, setStoreSortMap] = useState(new Map());
   const [isLoading, setIsLoading] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [expandedInvoice, setExpandedInvoice] = useState(null);
@@ -99,8 +102,16 @@ export default function StoreInvoices() {
   const loadInvoices = async () => {
     setIsLoading(true);
     try {
-      const results = await base44.entities.Invoice.list('-billing_year', 1000);
+      const [results, stores] = await Promise.all([
+        base44.entities.Invoice.list('-billing_year', 1000),
+        base44.entities.Store.list('sort_order', 500).catch(() => [])
+      ]);
       setAllInvoices(Array.isArray(results) ? results : []);
+      const orders = new Map();
+      (Array.isArray(stores) ? stores : []).forEach((store) => {
+        if (store?.id) orders.set(store.id, store.sort_order ?? Infinity);
+      });
+      setStoreSortMap(orders);
     } catch (error) {
       console.error('Error loading invoices:', error);
       setAllInvoices([]);
@@ -292,7 +303,7 @@ export default function StoreInvoices() {
 
   // ── FILTERED SET ───────────────────────────────────────────────────────────
   const invoices = useMemo(() => {
-    return allInvoices.filter((inv) => {
+    const filtered = allInvoices.filter((inv) => {
       if (yearFilter !== 'all' && String(inv.billing_year) !== String(yearFilter)) return false;
       if (monthFilter !== 'all' && String(inv.billing_month) !== String(monthFilter)) return false;
       if (companyFilter !== 'all') {
@@ -301,7 +312,26 @@ export default function StoreInvoices() {
       }
       return true;
     });
-  }, [allInvoices, yearFilter, monthFilter, companyFilter]);
+
+    // Store sort_order first (the app-wide store ordering), then company, then
+    // invoice number; a store with no sort_order falls back to its name rather
+    // than being dumped at the end in whatever order the query returned.
+    return filtered.sort((a, b) => {
+      const aOrder = storeSortMap.get(a.store_id);
+      const bOrder = storeSortMap.get(b.store_id);
+      const aKnown = typeof aOrder === 'number';
+      const bKnown = typeof bOrder === 'number';
+      if (aKnown && bKnown && aOrder !== bOrder) return aOrder - bOrder;
+      if (aKnown !== bKnown) return aKnown ? -1 : 1;
+      if (!aKnown && !bKnown) {
+        const byStore = String(a.store_name || '').localeCompare(String(b.store_name || ''));
+        if (byStore !== 0) return byStore;
+      }
+      const byCompany = String(a.company_name || '').localeCompare(String(b.company_name || ''));
+      if (byCompany !== 0) return byCompany;
+      return String(a.invoice_number || '').localeCompare(String(b.invoice_number || ''));
+    });
+  }, [allInvoices, yearFilter, monthFilter, companyFilter, storeSortMap]);
 
   const draftInvoices = invoices.filter(inv => inv.status === 'draft');
   const pendingInvoices = invoices.filter(inv => inv.status === 'pending_approval');
