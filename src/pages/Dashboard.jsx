@@ -71,6 +71,11 @@ function Dashboard() {
   const [isEntityUpdating, setIsEntityUpdating] = useState(false);
   const _setIsEntityUpdatingBoth = (v) => { setIsEntityUpdating(v); _setIsEntityUpdatingCtx?.(v); };
   const isDispatcher = currentUser ? userHasRole(currentUser, 'dispatcher') : false;
+  // OWNER REQUEST (Dec 14 2026): store owners pick ONE driver from the Driver
+  // legend (tap again for Show all), so the dashboard's store gate must treat
+  // them like a dispatcher — Show all means every driver at THEIR stores, not
+  // every store in the city.
+  const isStoreOwnerViewer = currentUser ? (userHasRole(currentUser, 'store_owner') && !userHasRole(currentUser, 'admin')) : false;
   const [selectedDate, setSelectedDate] = useState(() => { const urlParams = new URLSearchParams(window.location.search); const dateParam = urlParams.get('date'); if (dateParam) return new Date(dateParam + 'T00:00:00'); const saved = globalFilters.getSelectedDate(); const savedDate = typeof saved === 'string' && saved ? new Date(saved + 'T00:00:00') : null; return savedDate || new Date(); });
   const [selectedDriverId, setSelectedDriverId] = useState(() => new URLSearchParams(window.location.search).get('driver') || globalFilters.getSelectedDriverId() || 'all');
 
@@ -473,7 +478,7 @@ function Dashboard() {
     // dispatcher's own choice, so the store gate now applies to the All Drivers
     // view only.
     const _dispatcherPickedDriver = !!(selectedDriverId && selectedDriverId !== 'all');
-    if (isDispatcher && !isAdmin && !_dispatcherPickedDriver) {
+    if ((isDispatcher || isStoreOwnerViewer) && !isAdmin && !_dispatcherPickedDriver) {
       // ALWAYS filter to only stops that belong to this dispatcher's stores
       const _storeIds = new Set(currentUser?.store_ids || []);
       const _allowedDriverIds = new Set(result.filter((x) => x && _storeIds.has(x.store_id)).map((x) => x.driver_id).filter(Boolean));
@@ -485,7 +490,7 @@ function Dashboard() {
       result = result.filter((d) => d && (d.is_cycling_marker || _allowedDriverIds.has(d.driver_id)));
     }
     return result;
-  }, [deliveries, selectedDate, selectedDriverId, isDispatcher, currentUser, isSnapshotModeActive, snapshotData, driversList]);
+  }, [deliveries, selectedDate, selectedDriverId, isDispatcher, isStoreOwnerViewer, currentUser, isSnapshotModeActive, snapshotData, driversList]);
 
   // ── Next-delivery flag self-heal (owner report Oct 30 2026) ────────────────
   // The owner's route lost its next stop after switching to another driver and
@@ -741,7 +746,7 @@ function Dashboard() {
 
   const stats = useMemo(() => {
     let rd = filteredDeliveries || [];
-    if (isDispatcher && !isAdmin && currentUser?.store_ids) { const ds = new Set(currentUser.store_ids); rd = rd.filter((d) => d && ds.has(d.store_id)); }
+    if ((isDispatcher || isStoreOwnerViewer) && !isAdmin && currentUser?.store_ids) { const ds = new Set(currentUser.store_ids); rd = rd.filter((d) => d && ds.has(d.store_id)); }
     // ISD/ISP detection goes through getDeliveryTypeFlags so an inter-store leg
     // whose delivery_id was rewritten still counts as a delivery, not a pickup.
     const isISD=(d)=>getDeliveryTypeFlags(d).isISD;

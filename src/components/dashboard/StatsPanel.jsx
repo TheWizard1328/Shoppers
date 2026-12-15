@@ -75,6 +75,12 @@ export default function StatsPanel({
   mapStyle,
   setMapStyle
 }) {
+  // OWNER REQUEST (Dec 14 2026): "store owners should also be able to click the
+  // driver names on the Driver legend and should not see the store legend."
+  // A store-owner-only viewer gets the admin/dispatcher legend click — one
+  // driver at a time, tapping the same driver again (or nothing selected) is
+  // Show all — and never the app owner's store online-status legend.
+  const isStoreOwnerViewer = !!currentUser && userHasRole(currentUser, 'store_owner') && !isAdmin;
   const [legendDeliveries, setLegendDeliveries] = useState([]);
   // Emergency impact flag (owner request Nov 14 2026): while a detected hit is
   // in its stillness window the driver legend fills red and an "Impact detected"
@@ -270,7 +276,7 @@ export default function StatsPanel({
       const cityStoreIds = new Set(
         (stores || []).filter((store) => store?.city_id === selectedCityId).map((store) => store.id)
       );
-      const dispatcherStoreIds = new Set(isDispatcher ? currentUser?.store_ids || [] : []);
+      const dispatcherStoreIds = new Set((isDispatcher || isStoreOwnerViewer) ? currentUser?.store_ids || [] : []);
 
       const offlineDateDeliveries = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDateStr).catch(() => []);
       // LEGEND COUNT FIX (owner report Dec 13 2026): "it is also not properly
@@ -286,7 +292,7 @@ export default function StatsPanel({
       const sourceDeliveries = Array.from(_legendById.values());
       const nextLegendDeliveries = sourceDeliveries.filter((delivery) => {
         if (!delivery || delivery.delivery_date !== selectedDateStr || !delivery.driver_id) return false;
-        if (isDispatcher) return dispatcherStoreIds.has(delivery.store_id);
+        if (isDispatcher || isStoreOwnerViewer) return dispatcherStoreIds.has(delivery.store_id);
         return cityStoreIds.size === 0 || cityStoreIds.has(delivery.store_id);
       });
 
@@ -304,7 +310,7 @@ export default function StatsPanel({
       active = false;
       legendEvents.forEach((evt) => window.removeEventListener(evt, loadLegendDeliveries));
     };
-  }, [selectedDateStr, stores, deliveries]);
+  }, [selectedDateStr, stores, deliveries, isDispatcher, isStoreOwnerViewer, (currentUser?.store_ids || []).join(',')]);
 
   const legendData = (() => {
     const routeMap = new Map((driverRoutes || []).map((route) => [route.driverId, route]));
@@ -510,7 +516,7 @@ export default function StatsPanel({
   // lag behind the actual heartbeat — the server-side monitor updates it asynchronously.
   // Green = at least one dispatcher with a fresh heartbeat; orange = dispatcher marked
   // 'online' but heartbeat is stale/missing; grey = no sign of activity.
-  const showStoreStatusRow = !isMobile && isAppOwner(currentUser);
+  const showStoreStatusRow = !isMobile && isAppOwner(currentUser) && !isStoreOwnerViewer;
   const ONLINE_THRESHOLD_MS = 5 * 60 * 1000;
   const storeStatusData = showStoreStatusRow ?
   (stores || [])
@@ -553,7 +559,6 @@ export default function StatsPanel({
   // section of the stats card." Dispatchers were already covered (their expanded
   // row is locked and the gear hidden); store owners were not, and they inherited
   // the admin gear. Admins keep it.
-  const isStoreOwnerViewer = !!currentUser && userHasRole(currentUser, 'store_owner') && !isAdmin;
   const hideOptimizationSettingsButton = isDispatcherLockedExpanded || isStoreOwnerViewer;
   const showExpandedContent = isDispatcherLockedExpanded || isExpanded;
 
@@ -1266,7 +1271,10 @@ export default function StatsPanel({
                       // Underline BOTH the active (selected) driver AND the overlaid (extra) driver — only 1 extra at a time.
                       const isOverlaidDriver = !!(overlayDriverId === route.driverId && showAllDriverMarkers && isDriver && !isAdmin);
                       const shouldUnderline = isActiveDriver || isOverlaidDriver;
-                      const useLegacyClick = isAdmin || isDispatcher;
+                      // Store owners select ONE driver's route (tap again = Show
+                      // all) exactly like admins and dispatchers; the driver-side
+                      // overlay state machine stays for drivers.
+                      const useLegacyClick = isAdmin || isDispatcher || isStoreOwnerViewer;
                       return (
                         <button
                           key={route.driverId}
