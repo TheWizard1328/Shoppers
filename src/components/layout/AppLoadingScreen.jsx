@@ -12,7 +12,12 @@ const PREVIEW_HOST = 'preview--rx-deliver-2408a9d6.base44.app';
 // Kept local on purpose: importing ownerPreviewHop here would pull the Base44 SDK
 // into the boot-critical loading screen, and a module cycle there can leave the
 // spinner up forever. This screen must stay dependency-free.
-const OWNER_EMAILS = new Set(['tauberr1328@gmail.com', 'the.wizard@live.ca']);
+// OWNER DIRECTIVE (Dec 14 2026): "I also need to make sure that my store owners
+// test user has the same preview path privileges as the app owner." The store
+// owner test account is AppUser 'Store Owners' (user_id 6858c6e23c5db36f32c5f278)
+// whose login is wizardworxx@gmail.com, so it is treated exactly like the owner
+// emails here: live-first boot, then the preview hop.
+const OWNER_EMAILS = new Set(['tauberr1328@gmail.com', 'the.wizard@live.ca', 'wizardworxx@gmail.com']);
 
 // OWNER REQUEST (Dec 8 2026): the loading screen must say which path is loading,
 // Live or Preview, so the live-first boot is visible while it happens (the shell

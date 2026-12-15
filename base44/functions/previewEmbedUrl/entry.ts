@@ -23,7 +23,12 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.25';
  * minted, short-lived link is handed back to the owner's device.
  */
 
-const OWNER_EMAILS = new Set(['tauberr1328@gmail.com', 'the.wizard@live.ca']);
+// OWNER DIRECTIVE (Dec 14 2026): "I also need to make sure that my store owners
+// test user has the same preview path privileges as the app owner." The store
+// owner test account is AppUser 'Store Owners' (user_id 6858c6e23c5db36f32c5f278)
+// whose login is wizardworxx@gmail.com, so it is treated exactly like the owner
+// emails here: live-first boot, then the preview hop.
+const OWNER_EMAILS = new Set(['tauberr1328@gmail.com', 'the.wizard@live.ca', 'wizardworxx@gmail.com']);
 const APP_ID = Deno.env.get('BASE44_APP_ID') || '68570f3cd01bfa2d2408a9d6';
 
 Deno.serve(async (req) => {

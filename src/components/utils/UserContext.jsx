@@ -78,7 +78,11 @@ export const UserProvider = ({ children, initialUser = null }) => {
 
         const { Preferences } = await import('@capacitor/preferences');
         const _email = String(currentUser?.email || '').toLowerCase();
-        const _isAppOwner = _email === 'tauberr1328@gmail.com' || _email === 'the.wizard@live.ca';
+        // OWNER DIRECTIVE (Dec 14 2026): the store owner test account
+        // (wizardworxx@gmail.com, AppUser 'Store Owners') gets the same preview
+        // path privileges as the app owner, so it is in this list too.
+        const _isAppOwner = _email === 'tauberr1328@gmail.com' || _email === 'the.wizard@live.ca' ||
+          _email === 'wizardworxx@gmail.com';
         // OWNER RULE (restored Nov 29 2026): the AppOwner ALWAYS boots the preview
         // host in the APK so fixes and additions can be tested in the same form
         // other users see, before publishing. Everyone else stays on LIVE.
