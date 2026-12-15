@@ -21,6 +21,18 @@ import {
  *
  * Nothing is written until "Update anyway" is pressed; Cancel leaves the
  * patient's coordinates untouched.
+ *
+ * THEMING (owner request Dec 15 2026): "make sure that this update GPS
+ * confirmation panel has proper dark and light mode settings for the buttons
+ * and the panel and text." The panel sits in a portal on document.body, so it
+ * cannot rely on the page it covers: every surface, text and button colour is
+ * now explicit and theme-aware. The panel and body text use the app's semantic
+ * tokens (bg-surface / border-surface / text-body / text-soft, which flip with
+ * html.dark-theme and html.auto-theme.dark); the Cancel button was a hardcoded
+ * slate-800 slab in BOTH themes and is now the app's standard outline button,
+ * which themes itself; the amber confirm keeps its identity with a tuned
+ * dark-mode pair; and the title/patient name no longer use the undefined
+ * `text-body-1` class (it was never declared, so they silently inherited).
  */
 const formatKm = (km) => {
   if (!Number.isFinite(km)) return null;
@@ -39,15 +51,15 @@ export default function GpsMoveConfirmDialog({ open, details, patientName, onCan
 
   return (
     <AlertDialog open={!!open} onOpenChange={(next) => { if (!next) onCancel?.(); }}>
-      <AlertDialogContent className="bg-surface border-surface max-w-[95vw] sm:max-w-md">
+      <AlertDialogContent className="bg-surface border-surface text-body max-w-[95vw] sm:max-w-md">
         <AlertDialogHeader>
-          <AlertDialogTitle className="flex items-center gap-2 text-body-1">
-            <AlertTriangle className="w-5 h-5 text-amber-500 flex-shrink-0" />
+          <AlertDialogTitle className="flex items-center gap-2 text-body">
+            <AlertTriangle className="w-5 h-5 text-amber-500 dark:text-amber-400 flex-shrink-0" />
             Move this patient's marker?
           </AlertDialogTitle>
           <AlertDialogDescription asChild>
-            <div className="space-y-2 text-body-2 text-soft">
-              <p className="font-medium text-body-1">
+            <div className="space-y-2 text-soft">
+              <p className="font-medium text-body">
                 {patientName || "This patient"}
               </p>
               <p>
@@ -57,23 +69,29 @@ export default function GpsMoveConfirmDialog({ open, details, patientName, onCan
               {lines.map((line) => (
                 <p key={line}>{line}</p>
               ))}
-              <p className="text-amber-600 dark:text-amber-400">
+              <p className="font-medium text-amber-600 dark:text-amber-400">
                 Only continue if you are standing at this patient's address.
               </p>
             </div>
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
+          {/* The plain outline variant is built entirely from theme tokens
+              (border-input / bg-background / hover:bg-accent), so it is correct
+              in both themes without overrides. It replaces the hardcoded
+              slate-800 slab that read as a heavy black button in light mode and
+              a muddy dark-on-dark control in dark mode. */}
           <AlertDialogCancel
             onClick={onCancel}
-            className="bg-slate-800 text-slate-100 border-slate-600 hover:bg-slate-700"
+            disabled={busy}
+            className="min-w-[96px]"
           >
             Cancel
           </AlertDialogCancel>
           <AlertDialogAction
             onClick={(e) => { e.preventDefault(); onConfirm?.(); }}
             disabled={busy}
-            className="bg-amber-600 text-white hover:bg-amber-700"
+            className="bg-amber-600 text-white hover:bg-amber-700 dark:bg-amber-500 dark:text-slate-900 dark:hover:bg-amber-400"
           >
             {busy ? "Updating…" : "Update anyway"}
           </AlertDialogAction>
