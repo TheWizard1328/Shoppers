@@ -13,6 +13,7 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { MobileSelect } from '@/components/ui/mobile-select';
 import { getDemoSettings } from '@/components/utils/configCache';
+import { userHasRole } from '@/components/utils/userRoles';
 
 import { globalFilters } from '../utils/globalFilters';
 import { clearUserCache, getEffectiveUser } from '../utils/auth';
@@ -42,6 +43,55 @@ export default function SettingsMenu({
   const [isDemoActive, setIsDemoActive] = useState(false);
   const demoStateLoadedRef = useRef(false);
   const demoStateLoadingRef = useRef(false);
+
+  // OWNER REQUEST (Dec 14 2026): "Store owners also need access in the drop-down
+  // menu to the theme settings as well as the city filter if they have stores in
+  // other cities." A store owner only ever works inside their own stores, so the
+  // filter offers the cities those stores sit in, and it only appears when they
+  // span more than one city (a single-city owner has nothing to filter).
+  const isStoreOwnerViewer = userHasRole(currentUser, 'store_owner') && !userHasRole(currentUser, 'admin');
+  const [storeOwnerCityIds, setStoreOwnerCityIds] = useState(null); // null = still resolving
+  useEffect(() => {
+    let cancelled = false;
+    if (!isStoreOwnerViewer) {
+      setStoreOwnerCityIds(null);
+      return () => { cancelled = true; };
+    }
+    const ids = Array.isArray(currentUser?.store_ids) ? currentUser.store_ids.filter(Boolean) : [];
+    if (ids.length === 0) {
+      setStoreOwnerCityIds([]);
+      return () => { cancelled = true; };
+    }
+    (async () => {
+      try {
+        const rows = await base44.entities.Store.list();
+        const set = new Set();
+        (rows || []).forEach((store) => {
+          if (ids.includes(store.id) && store.city_id) set.add(store.city_id);
+        });
+        if (!cancelled) setStoreOwnerCityIds([...set]);
+      } catch (_) {
+        if (!cancelled) setStoreOwnerCityIds([]);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [isStoreOwnerViewer, currentUser?.id, Array.isArray(currentUser?.store_ids) ? currentUser.store_ids.join(',') : '']);
+
+  const allCities = cities || [];
+  const storeOwnerCities = isStoreOwnerViewer && storeOwnerCityIds
+    ? allCities.filter((city) => storeOwnerCityIds.includes(city.id))
+    : [];
+  const cityOptions = isStoreOwnerViewer ? storeOwnerCities : allCities;
+  // Admins keep the old rule (any city). Store owners only when their stores sit
+  // in more than one city.
+  const showCityFilter = isStoreOwnerViewer
+    ? storeOwnerCities.length > 1
+    : userHasRole(currentUser, 'admin') && allCities.length > 0;
+  // A store owner must be able to go back to seeing all of their cities; the
+  // admin list never had an All option, and that stays as it was.
+  const citySelectOptions = isStoreOwnerViewer
+    ? [{ value: 'all', label: 'All Cities' }, ...cityOptions.map((city) => ({ value: city.id, label: city.name }))]
+    : cityOptions.map((city) => ({ value: city.id, label: city.name }));
 
   const handleCityFilterChange = async (cityId) => {
     if (!cityId || cityId === globalFilters.getSelectedCityId()) return;
@@ -127,7 +177,7 @@ export default function SettingsMenu({
       {/* Settings header and Admin Import toggle - only for admins/app owners */}
 
       {/* Display Settings - Admin/Dispatcher/Driver */}
-      {currentUser?.app_roles?.includes('admin') || currentUser?.app_roles?.includes('dispatcher') || currentUser?.app_roles?.includes('driver') ? (
+      {currentUser?.app_roles?.includes('admin') || currentUser?.app_roles?.includes('dispatcher') || currentUser?.app_roles?.includes('driver') || currentUser?.app_roles?.includes('store_owner') ? (
         <>
           <DropdownMenuLabel 
             className="px-2 font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400" 
@@ -180,8 +230,9 @@ export default function SettingsMenu({
 
       {/* Import Buttons */}
 
-      {/* City Filter - Admin Only */}
-      {currentUser?.app_roles?.includes('admin') && cities && cities.length > 0 && (
+      {/* City Filter - admins (any city) and store owners (their stores' cities,
+          only when they span more than one city) */}
+      {showCityFilter && (
         <div className="px-2 py-2">
           <label 
             className="font-medium mb-1.5 block text-body-2" style={{ fontSize: isMobileDeviceForUI ? '14px' : '13px' }}
@@ -192,7 +243,7 @@ export default function SettingsMenu({
             <MobileSelect 
               value={globalFilters.getSelectedCityId()}
               onValueChange={handleCityFilterChange}
-              options={cities.map((city) => ({ value: city.id, label: city.name }))}
+              options={citySelectOptions}
             />
           ) : (
             <Select
@@ -207,9 +258,9 @@ export default function SettingsMenu({
               <SelectContent 
                 className="max-h-[300px] overflow-y-auto bg-surface" style={{ borderColor: '#ffffff', fontSize: isMobileDeviceForUI ? '16px' : '15px' }}
               >
-                {cities.map((city) => (
-                  <SelectItem key={city.id} value={city.id} className="text-body">
-                    {city.name}
+                {citySelectOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value} className="text-body">
+                    {option.label}
                   </SelectItem>
                 ))}
               </SelectContent>
