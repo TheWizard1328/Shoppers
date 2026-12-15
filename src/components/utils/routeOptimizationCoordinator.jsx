@@ -643,7 +643,53 @@ async function _performRouteOptimizationInner({
               return a.i - b.i;
             })
             .map(({ w }) => w);
+          // ── RESERVE THE SLOTS OF ACTIVE STOPS THIS RUN DID NOT SEQUENCE ─────
+          // OWNER REPORT (Dec 15 2026): "after I just accepted my stops at
+          // Callingwood there seems to be a numbering issue with the stop order
+          // numbers, there is two stop order number sixes. Apparently the
+          // Callingwood pickup which is a cycling stop along with Tammy Lyons
+          // seems to have gotten the identical stop order number" and then "every
+          // stop from that stop is all off by one stop order number now".
+          // On a cycling route serverOptimizationMode deliberately keeps the
+          // locked next DRIVING stop out of the payload (the bicycle pass has no
+          // pin step) and reserves that stop's own stop_order in its startOrder,
+          // so the order it returns already leaves the head slot free. This
+          // anchor recomputed the start from the FINISHED stops alone, so it
+          // stamped the sequenced stops 6..19 straight over the reserved 6: the
+          // pickup (head of the route, still #6) shared #6 with Tammy Lyon and
+          // every stop after them read one number low.
+          // Rule: any active stop that is not in this batch keeps its place at the
+          // head of the sequence (the pinned next stop first, then the rest by
+          // their current number), and the sequenced stops are stamped after it.
+          const _sequencedIds = new Set(_sequenced.map((w) => String(w.id)));
+          const _offBatchActive = [];
+          for (const d of (resolvedDeliveries || [])) {
+            if (!d?.id) continue;
+            if (driverId && d.driver_id && String(d.driver_id) !== String(driverId)) continue;
+            if (deliveryDate && d.delivery_date && String(d.delivery_date) !== String(deliveryDate)) continue;
+            if (_isTerminal(d, d.id)) continue;
+            if (_sequencedIds.has(String(d.id))) continue;
+            _offBatchActive.push(d);
+          }
+          _offBatchActive.sort((a, b) => {
+            const ap = a?.isNextDelivery === true ? 0 : 1;
+            const bp = b?.isNextDelivery === true ? 0 : 1;
+            if (ap !== bp) return ap - bp;
+            return (Number(a?.stop_order) || 0) - (Number(b?.stop_order) || 0);
+          });
           let _next = Math.floor(_lastFinished) + 1;
+          let _reserved = 0;
+          for (const d of _offBatchActive) {
+            const target = _next++;
+            if (Number(d.stop_order) !== target) {
+              d.stop_order = target;
+              optimizeData.writeBatch.push({ id: d.id, data: { stop_order: target } });
+              _reserved++;
+            }
+          }
+          if (_offBatchActive.length > 0) {
+            console.warn(`[RouteOptimization] ${source} — reserved ${_offBatchActive.length} head slot(s) for active stop(s) outside the batch (${_reserved} renumbered, ${_offBatchActive.map((d) => `${String(d.id).slice(-4)}=${d.stop_order}`).join(',')}), sequenced stops follow from ${_next}`);
+          }
           let _moved = 0;
           for (const w of _sequenced) {
             const target = _next++;
@@ -728,6 +774,11 @@ async function _performRouteOptimizationInner({
             if (st === 'pending') return false;
             if (TERMINAL_STATUSES.includes(st)) return false;
             if (excluded.has(String(d.id))) return false;
+            // The pinned next stop is the chain ORIGIN: the engine never draws
+            // its inbound leg (that is the current leg), so counting it here made
+            // every accept with a pinned head report a 'partial chain' and pay for
+            // an extra repair pass.
+            if (d.isNextDelivery === true) return false;
             return true;
           }).length;
         } catch (_) { return 0; }
