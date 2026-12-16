@@ -31,6 +31,49 @@ const lastSeen = new Map();
 const lastLogged = new Map();
 const API_ISSUE_LOG_INTERVAL_MS = 5 * 60 * 1000;
 
+// ── NETWORK-STALL GROUPING (owner report Dec 16 2026 12:58) ────────────────
+// "I'm talking about a bunch of these get, put, post errors in the last 10
+// minutes." His phone's log shows what that looks like: at 12:52:30-32 local SIX
+// unrelated calls failed inside two seconds — version lookup, emergency alerts,
+// patient upload, background sync, owner resolver, COD badge — because the link
+// was gone, not because any of them was refused. Six balloon lines for one
+// dropped connection is noise, so failures that carry NO HTTP status (timeout /
+// offline) are held for a moment: three or more distinct targets in the same
+// window collapse into a single 'network stall' line, one or two still show
+// individually.
+const STALL_WINDOW_MS = 1200;
+const STALL_MIN_CALLS = 3;
+let stallBuffer = [];
+let stallTimer = null;
+
+const emit = (detail) => {
+  try { window.dispatchEvent(new CustomEvent('apiIssueDetected', { detail })); } catch (_) {}
+};
+
+const flushStall = () => {
+  stallTimer = null;
+  const batch = stallBuffer;
+  stallBuffer = [];
+  if (batch.length === 0) return;
+  if (batch.length < STALL_MIN_CALLS) { batch.forEach(emit); return; }
+  const targets = [...new Set(batch.map((b) => `${String(b.target.method || '').toUpperCase()} ${b.target.name}`))];
+  emit({
+    at: Date.now(), kind: 'error', status: null,
+    target: { type: 'network', name: 'network stall', method: '' },
+    reason: `${batch.length} calls timed out at once: ${targets.slice(0, 4).join(', ')}${targets.length > 4 ? ` +${targets.length - 4}` : ''}`,
+    source: 'local',
+    burst: batch.length,
+  });
+};
+
+const queueIssue = (detail) => {
+  // Only status-less failures (no response at all) are grouped; a real 4xx/5xx
+  // names one call and keeps its own line.
+  if (detail.status || detail.kind === 'rate_limit') { emit(detail); return; }
+  stallBuffer.push(detail);
+  if (!stallTimer) stallTimer = setTimeout(flushStall, STALL_WINDOW_MS);
+};
+
 export const publishApiIssue = (error) => {
   try {
     if (typeof window === 'undefined') return;
@@ -54,6 +97,14 @@ export const publishApiIssue = (error) => {
     // whatever happens: a stale (+N) is never worth an on-screen error.
     const SILENT_BACKGROUND_FNS = new Set(['getRepoPushCount', 'getPublishedBuildInfo']);
     if (target.type === 'function' && SILENT_BACKGROUND_FNS.has(target.name)) return;
+    // COSMETIC READS (owner report Dec 16 2026 12:58: "a bunch of these get, put,
+    // post errors"). ApiUsageBadge's day-window scan of GoogleAPILog is the most
+    // frequent timed-out read in the whole log (it fired twice in the ten minutes
+    // he was looking at), and a stale usage number is never worth an on-screen
+    // error — the same reasoning that already silences getRepoPushCount. The
+    // badge keeps its own retry and backoff; only the balloon line is dropped.
+    const SILENT_BACKGROUND_ENTITIES = new Set(['GoogleAPILog']);
+    if (target.type === 'entity' && target.method === 'GET' && SILENT_BACKGROUND_ENTITIES.has(target.name)) return;
     const kind = isRate ? 'rate_limit' : 'error';
     const key = `${kind}:${target.type}:${target.name}:${target.method}`;
     const now = Date.now();
@@ -84,12 +135,10 @@ export const publishApiIssue = (error) => {
         }
       }
     } catch (_) { /* logging must never break the request path */ }
-    window.dispatchEvent(new CustomEvent('apiIssueDetected', {
-      detail: {
-        at: now, kind, status: status || null, target,
-        reason: isRate ? 'Rate limit exceeded' : briefReason(error),
-        source: 'local'
-      }
-    }));
+    queueIssue({
+      at: now, kind, status: status || null, target,
+      reason: isRate ? 'Rate limit exceeded' : briefReason(error),
+      source: 'local'
+    });
   } catch (_) { /* never break a request path */ }
 };
