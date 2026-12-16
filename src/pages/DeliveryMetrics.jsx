@@ -26,6 +26,7 @@ import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, L
 import { getEffectiveUser } from "../components/utils/auth";
 import { getDriverDisplayName, getDriverNameForComparison } from '../components/utils/driverUtils';
 import { sortUsers } from '../components/utils/sorting';
+import { filterRowsByCompany, getEffectiveCompanyIds } from '../components/utils/companyScope';
 import SmartRefreshIndicator from '../components/layout/SmartRefreshIndicator';
 import { getReturnCountFromPatientId } from '../components/utils/returnDeliveryUtils';
 import { calculateDistanceKmSafe } from '@/components/utils/geoUtils';
@@ -378,43 +379,70 @@ function DeliveryMetricsInner() {
       let allDrivers = [];
 
       if (isAdmin) {
-        // Admin can see all drivers - use getData which uses caching
+        // OWNER REPORT (Dec 16 2026): "On the Route metrics for a company owner the
+        // drivers filter is not loading correctly. Showing 0 drivers." The admin
+        // branch built its list from the platform User entity, and only a platform
+        // administrator can read that in full: a company owner carries the app admin
+        // role but a plain platform role, so the read came back with just themselves
+        // (or threw), and the Drivers filter then narrowed to nothing. AppUser
+        // records are readable by any signed-in user and carry every driver, so they
+        // seed the list and the platform users merge on top when that read works.
+        const appUserDrivers = (appUsersData || [])
+          .filter((au) => au && (au.app_roles?.includes('driver') || au.app_roles?.includes('admin')))
+          .map((au) => ({
+            id: au.user_id || au.id,
+            user_id: au.user_id,
+            appUserId: au.id,
+            user_name: au.user_name,
+            full_name: au.full_name,
+            display_name: au.user_name || au.full_name,
+            app_role: au.app_roles?.[0] || 'driver',
+            app_roles: au.app_roles,
+            store_ids: au.store_ids || [],
+            company_id: au.company_id,
+            company_ids: au.company_ids,
+          }));
+
+        let platformDrivers = [];
         try {
           const usersData = await getData('User');
-          console.log('👥 [DeliveryMetrics] Fetched users:', usersData?.length);
-          const allAuthUsers = (usersData || []).filter((u) => u.role === 'admin' || u.role === 'user');
-          allDrivers = allAuthUsers.map((authUser) => {
-            const appUser = (appUsersData || []).find((au) => au.user_id === authUser.id);
-            if (appUser) {
-              return {
-                ...authUser,
-                ...appUser,
-                user_name: appUser.user_name || authUser.full_name,
-                app_role: appUser.app_roles?.[0] || 'driver',
-                display_name: appUser.user_name || authUser.full_name
-              };
-            }
-            return authUser;
-          }).filter((u) => {
-            const appRole = u.app_role || u.app_roles?.[0];
-            return appRole === 'driver' || appRole === 'admin';
-          });
-          console.log('👥 [DeliveryMetrics] Filtered drivers:', allDrivers.length, allDrivers.map(d => d.user_name || d.full_name));
+          platformDrivers = (usersData || [])
+            .filter((u) => u && (u.role === 'admin' || u.role === 'user'))
+            .map((authUser) => {
+              const appUser = (appUsersData || []).find((au) => au.user_id === authUser.id);
+              if (appUser) {
+                return {
+                  ...authUser,
+                  ...appUser,
+                  user_name: appUser.user_name || authUser.full_name,
+                  app_role: appUser.app_roles?.[0] || 'driver',
+                  display_name: appUser.user_name || authUser.full_name,
+                };
+              }
+              return authUser;
+            })
+            .filter((u) => {
+              const appRole = u.app_role || u.app_roles?.[0];
+              return appRole === 'driver' || appRole === 'admin';
+            });
         } catch (userListError) {
-          console.error('❌ [DeliveryMetrics] Error fetching users:', userListError);
-          // Fallback: Build drivers from AppUser data
-          allDrivers = (appUsersData || [])
-            .filter(au => au.app_roles?.includes('driver') || au.app_roles?.includes('admin'))
-            .map(au => ({
-              id: au.user_id,
-              user_id: au.user_id,
-              user_name: au.user_name,
-              display_name: au.user_name,
-              app_role: au.app_roles?.[0] || 'driver',
-              app_roles: au.app_roles
-            }));
-          console.log('👥 [DeliveryMetrics] Fallback drivers from AppUser:', allDrivers.length);
+          console.warn('[DeliveryMetrics] Platform user list unavailable, using AppUser drivers:', userListError?.message || userListError);
+          platformDrivers = [];
         }
+
+        // Union the two sources by account id: AppUser first so nobody is lost, the
+        // merged platform row overwriting its own entry when both exist.
+        const byAccount = new Map();
+        [...appUserDrivers, ...platformDrivers].forEach((dr) => {
+          const key = String(dr?.user_id || dr?.id || '').trim();
+          if (!key) return;
+          byAccount.set(key, { ...(byAccount.get(key) || {}), ...dr });
+        });
+        allDrivers = [...byAccount.values()];
+
+        // Company scope: a company owner sees their own company's drivers only.
+        allDrivers = filterRowsByCompany(allDrivers, getEffectiveCompanyIds());
+        console.log('👥 [DeliveryMetrics] Admin drivers:', allDrivers.length, allDrivers.map(d => d.user_name || d.full_name));
       } else if (isDispatcher) {
         // Dispatchers: show all drivers (active AND inactive) for their city's stores.
         // This Month is the default view, applied ONCE per session — never on a

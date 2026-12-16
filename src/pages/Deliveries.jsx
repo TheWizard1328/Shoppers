@@ -76,6 +76,7 @@ import RouteMapView from "../components/deliveries/RouteMapView";
 const debounce = (fn, delay) => { let t; return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), delay); }; };
 import { globalFilters } from "../components/utils/globalFilters";
 import { userHasRole, isAppOwner } from '../components/utils/userRoles';
+import { filterRowsByCompany, getEffectiveCompanyIds } from '../components/utils/companyScope';
 import { formatPhoneNumber } from "../components/utils/phoneFormatter";
 import { useUser } from '../components/utils/UserContext';
 
@@ -946,6 +947,10 @@ export default function DeliveriesPage() {
       return true;
     });
 
+    // COMPANY SCOPE (owner rule): a company owner's driver list is their own
+    // company's drivers, never another company's. Rows with no company stamp are
+    // kept rather than hidden on a guess.
+    driversOnly = filterRowsByCompany(driversOnly, getEffectiveCompanyIds());
 
     if (userHasRole(currentUser, 'admin')) {
       // CRITICAL: Include specific driver from URL even if inactive (for history viewing or cleanup)
