@@ -15,6 +15,7 @@
  * store_ids list (the two records are maintained separately), so either counts.
  */
 import { base44 } from '@/api/base44Client';
+import React from 'react';
 import { globalFilters } from './globalFilters';
 
 const SCOPE_TTL_MS = 5 * 60 * 1000;
@@ -82,3 +83,65 @@ export async function ensureCompanyStoreScope() {
 export const invalidateCompanyStoreScope = () => {
   _cache = { companyId: 'all', storeIds: null, at: 0 };
 };
+
+/**
+ * React hook for the picked company's store set.
+ *
+ * OWNER REPORT (Dec 15 2026): "the dashboard map and stops cards should only be
+ * showing markers and cards for the selected company." Scoping the rows the sync
+ * hands the UI is not enough on its own: the map's Show-All list, realtime
+ * inserts and per-driver refreshes each add rows straight into state afterwards,
+ * so the filter has to exist at render time too. This hook resolves the company's
+ * store ids for that, and re-resolves when the pick changes.
+ */
+export function useCompanyStoreScope() {
+  const [state, setState] = React.useState(() => ({
+    companyId: getSelectedCompanyId(),
+    storeIds: _cache.companyId === getSelectedCompanyId() ? _cache.storeIds : null,
+  }));
+
+  React.useEffect(() => {
+    let alive = true;
+    const resolve = async () => {
+      const companyId = getSelectedCompanyId();
+      if (companyId === 'all') {
+        if (alive) setState({ companyId: 'all', storeIds: null });
+        return;
+      }
+      let ids = null;
+      try { ids = await ensureCompanyStoreScope(); } catch (_) { ids = null; }
+      if (alive) setState({ companyId, storeIds: ids });
+    };
+    resolve();
+    const onChange = () => {
+      // Drop the old set immediately so the previous company's rows never paint
+      // while the new company's stores are being resolved.
+      setState({ companyId: getSelectedCompanyId(), storeIds: null });
+      resolve();
+    };
+    window.addEventListener('companyChanged', onChange);
+    return () => {
+      alive = false;
+      window.removeEventListener('companyChanged', onChange);
+    };
+  }, []);
+
+  return state;
+}
+
+/**
+ * Render-time company gate. Keeps a cycling marker (it belongs to the route, not
+ * a store) and any row with no store at all (unattributable, so hiding it would
+ * be a guess), and drops rows that belong to another company's store.
+ */
+export function filterDeliveriesByCompanyScope(rows, storeIds) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!storeIds || storeIds.size === 0) return list;
+  return list.filter((delivery) => {
+    if (!delivery) return false;
+    if (delivery.is_cycling_marker) return true;
+    const storeId = delivery.store_id;
+    if (!storeId) return true;
+    return storeIds.has(String(storeId));
+  });
+}

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import RouteDatesDrawer from '@/components/dashboard/RouteDatesDrawer';
+import { useCompanyStoreScope, filterDeliveriesByCompanyScope } from '@/components/utils/companyScope';
 import { useDevice } from '@/components/utils/DeviceContext'; import { base44 } from "@/api/base44Client";
 import { useDashboardPolylineMaintenance } from "@/components/dashboard/useDashboardPolylineMaintenance";
 import { format, startOfDay } from 'date-fns';
@@ -558,8 +559,11 @@ function Dashboard() {
     setSelectedDriverId(_ids.length === 1 ? _ids[0] : 'all');
   }, [isStoreOwnerViewer, soStoreFilter, driversList]);
 
+  // Selected company's stores (app owner only; null = every company).
+  const { storeIds: companyStoreIds } = useCompanyStoreScope();
+
   const filteredDeliveries = useMemo(() => {
-    if (isSnapshotModeActive && snapshotData?.deliveries) { const dateStr = format(selectedDate, 'yyyy-MM-dd'); let result = snapshotData.deliveries.filter((d) => d && d.delivery_date === dateStr); if (selectedDriverId && selectedDriverId !== 'all') { result = result.filter((d) => d.driver_id === selectedDriverId); } return result; }
+    if (isSnapshotModeActive && snapshotData?.deliveries) { const dateStr = format(selectedDate, 'yyyy-MM-dd'); let result = snapshotData.deliveries.filter((d) => d && d.delivery_date === dateStr); if (selectedDriverId && selectedDriverId !== 'all') { result = result.filter((d) => d.driver_id === selectedDriverId); } return filterDeliveriesByCompanyScope(result, companyStoreIds); }
     if (!deliveries || !Array.isArray(deliveries)) return [];
     const dateStr = format(selectedDate, 'yyyy-MM-dd');
     let result = deliveries.filter((d) => { if (!d || d.delivery_date !== dateStr) return false; if (selectedDriverId && selectedDriverId !== 'all' && d.driver_id !== selectedDriverId) return false; return true; });
@@ -588,8 +592,12 @@ function Dashboard() {
       if (_allowedDriverIds.size === 0) return [];
       result = result.filter((d) => d && (d.is_cycling_marker || _allowedDriverIds.has(d.driver_id)));
     }
-    return result;
-  }, [deliveries, selectedDate, selectedDriverId, isDispatcher, isStoreOwnerViewer, currentUser, isSnapshotModeActive, snapshotData, driversList, soStoreScopeIds]);
+    // COMPANY GATE (owner report Dec 15 2026): "the dashboard map and stops cards
+    // should only be showing markers and cards for the selected company." Applied
+    // here, on the list every stop card and marker derives from, so a row that
+    // arrived through a realtime echo or a Show-All merge cannot slip past it.
+    return filterDeliveriesByCompanyScope(result, companyStoreIds);
+  }, [deliveries, selectedDate, selectedDriverId, isDispatcher, isStoreOwnerViewer, currentUser, isSnapshotModeActive, snapshotData, driversList, soStoreScopeIds, companyStoreIds]);
 
   // ── Next-delivery flag self-heal (owner report Oct 30 2026) ────────────────
   // The owner's route lost its next stop after switching to another driver and

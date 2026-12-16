@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCompanyStoreScope, filterDeliveriesByCompanyScope } from '@/components/utils/companyScope';
 import { isFirstDeliveryForDisplay } from '../utils/SpecialSymbolsBadges';
 import { haversineMeters } from '@/components/utils/geoUtils';
 import { isAppDarkTheme } from '@/lib/utils';
@@ -972,18 +973,26 @@ function DeliveryMap({
     return map;
   }, [safeUsers]);
 
+  // Selected company's stores (app owner only; null = every company).
+  const { storeIds: companyStoreIds } = useCompanyStoreScope();
+
   const deliveriesToShow = useMemo(() => {
+    // COMPANY GATE (owner report Dec 15 2026): the Show-All path below merges
+    // otherDriverDeliveries and the whole date slice, both of which ignore the
+    // dashboard's own filter, so the map kept pinning another company's stops.
+    // Every row the map draws passes through the company scope last.
+    const _scope = (rows) => filterDeliveriesByCompanyScope(rows, companyStoreIds);
     if (!showOtherDriverDeliveries) {
-      return safeDeliveries;
+      return _scope(safeDeliveries);
     }
 
     const fallbackDeliveriesForSelectedDate = selectedDate
       ? safeAllDeliveriesForDate.filter((delivery) => delivery?.delivery_date === selectedDate)
       : safeAllDeliveriesForDate;
     const baseDeliveries = safeDeliveries.length > 0 ? safeDeliveries : fallbackDeliveriesForSelectedDate;
-    if (otherDriverDeliveries.length === 0) return baseDeliveries;
-    return dedupeById([...baseDeliveries, ...otherDriverDeliveries]);
-  }, [safeDeliveries, safeAllDeliveriesForDate, otherDriverDeliveries, showOtherDriverDeliveries, selectedDate]);
+    if (otherDriverDeliveries.length === 0) return _scope(baseDeliveries);
+    return _scope(dedupeById([...baseDeliveries, ...otherDriverDeliveries]));
+  }, [safeDeliveries, safeAllDeliveriesForDate, otherDriverDeliveries, showOtherDriverDeliveries, selectedDate, companyStoreIds]);
 
   const driverNameLookupMap = useMemo(() => {
     const map = new Map();
