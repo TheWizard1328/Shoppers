@@ -16,6 +16,21 @@ import {
 // date and start time each choice writes, plus the two driver-note lines, so the
 // driver sees exactly what the stop and the pickup will say.
 export default function InterStoreDropoffDialog({ open, delivery, match, onConfirm, onSkip, pickupPatientName, originatingStoreName, realInterStoreLeg, store }) {
+  // OWNER REPORT (Dec 16 2026): completing an InterStore pickup from the stop card's
+  // popup menu was also CONFIRMING the drop-off. The menu's Complete item fires on
+  // pointer-down, and this dialog mounts instantly underneath that same finger, so
+  // the finger's lift landed on Today/Tomorrow (or the backdrop, which skips). The
+  // dialog is now armed a moment after it opens: until then no choice can be made,
+  // so the gesture that opened it can never answer it. Hooks run before the early
+  // return so the arming state is always consistent.
+  const [armed, setArmed] = React.useState(false);
+  React.useEffect(() => {
+    if (!open) { setArmed(false); return undefined; }
+    setArmed(false);
+    const timer = setTimeout(() => setArmed(true), 450);
+    return () => clearTimeout(timer);
+  }, [open, delivery?.id]);
+
   if (!open) return null;
 
   const pickupKey = String(delivery?.delivery_date || '').slice(0, 10) || dropoffDayKey('today');
@@ -25,7 +40,7 @@ export default function InterStoreDropoffDialog({ open, delivery, match, onConfi
   const canCreate = Boolean(match) || Boolean(realInterStoreLeg);
 
   return ReactDOM.createPortal(
-    <div className="fixed inset-0 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.6)', zIndex: 999999 }} onClick={onSkip}>
+    <div className="fixed inset-0 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.6)', zIndex: 999999 }} onClick={() => { if (armed) onSkip(); }}>
       <div onClick={(e) => e.stopPropagation()} className="bg-white dark:bg-slate-900 rounded-lg shadow-xl p-6 max-w-md w-full mx-4 space-y-4">
         <div>
           <h3 className="text-lg font-semibold">Create InterStore Drop-off?</h3>
@@ -74,18 +89,18 @@ export default function InterStoreDropoffDialog({ open, delivery, match, onConfi
         </div>
 
         <div className="flex gap-2">
-          <Button variant="outline" className="flex-1" onClick={onSkip}>Cancel</Button>
+          <Button variant="outline" className="flex-1" onClick={() => { if (armed) onSkip(); }}>Cancel</Button>
           <Button
             className="flex-1 bg-blue-600 hover:bg-blue-700 text-white"
-            onClick={() => onConfirm('tomorrow')}
-            disabled={!canCreate}
+            onClick={() => { if (armed) onConfirm('tomorrow'); }}
+            disabled={!canCreate || !armed}
           >
             Tomorrow
           </Button>
           <Button
             className="flex-1 bg-green-600 hover:bg-green-700 text-white"
-            onClick={() => onConfirm('today')}
-            disabled={!canCreate}
+            onClick={() => { if (armed) onConfirm('today'); }}
+            disabled={!canCreate || !armed}
           >
             Today
           </Button>

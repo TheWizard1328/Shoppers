@@ -544,13 +544,16 @@ export function useStopCardStartActions({
             restartedRouteDeliveries = driverDeliveries.map((item) => {
               if (!item) return item;
               if (item.id === delivery.id) {
-                return { ...item, status: newStatus, isNextDelivery: true, actual_delivery_time: null, delivery_notes: '', finished_leg_encoded_polyline: null, travel_dist: 0, PolylineUpdated: false };
+                // OWNER REPORT (Dec 16 2026): restarting a finished stop left its
+                // arrival time on the record, so the card still looked arrived. A
+                // restart clears BOTH the arrival and the completion time.
+                return { ...item, status: newStatus, isNextDelivery: true, arrival_time: null, actual_delivery_time: null, delivery_notes: '', finished_leg_encoded_polyline: null, travel_dist: 0, PolylineUpdated: false };
               }
               if (item.isNextDelivery) return { ...item, isNextDelivery: false };
               return item; // untouched — the diff writer produces zero updates for it
             });
           } else {
-            restartedRouteDeliveries = reorderActiveRouteLocally(driverDeliveries.map((item) => item?.id === delivery.id ? { ...item, status: newStatus, isNextDelivery: true, actual_delivery_time: null, delivery_notes: '', finished_leg_encoded_polyline: null, travel_dist: 0, PolylineUpdated: false } : { ...item, isNextDelivery: false }), delivery.id);
+            restartedRouteDeliveries = reorderActiveRouteLocally(driverDeliveries.map((item) => item?.id === delivery.id ? { ...item, status: newStatus, isNextDelivery: true, arrival_time: null, actual_delivery_time: null, delivery_notes: '', finished_leg_encoded_polyline: null, travel_dist: 0, PolylineUpdated: false } : { ...item, isNextDelivery: false }), delivery.id);
           }
           // Merge any fresh server fields into the restarted record before it
           // is persisted/broadcast (patient name, windows, polylines etc).
@@ -610,6 +613,8 @@ export function useStopCardStartActions({
             if (existingRouteItem.status !== item.status) updates.status = item.status;
             if ((existingRouteItem.isNextDelivery || false) !== (item.isNextDelivery || false)) updates.isNextDelivery = item.isNextDelivery || false;
             if ((existingRouteItem.actual_delivery_time || null) !== (item.actual_delivery_time || null)) updates.actual_delivery_time = item.actual_delivery_time ?? null;
+            // OWNER REPORT (Dec 16 2026): clear the arrival time on a restart too.
+            if ((existingRouteItem.arrival_time || null) !== (item.arrival_time || null)) updates.arrival_time = item.arrival_time ?? null;
             if ((existingRouteItem.delivery_notes || '') !== (item.delivery_notes || '')) updates.delivery_notes = item.delivery_notes || '';
             if ((existingRouteItem.finished_leg_encoded_polyline || null) !== (item.finished_leg_encoded_polyline || null)) updates.finished_leg_encoded_polyline = item.finished_leg_encoded_polyline || null;
             if ((existingRouteItem.PolylineUpdated || false) !== (item.PolylineUpdated || false)) updates.PolylineUpdated = item.PolylineUpdated || false;

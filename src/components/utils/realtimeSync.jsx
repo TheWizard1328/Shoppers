@@ -1474,6 +1474,15 @@ const subscribeToEntity = (entityName) => {
                     // the field is in STRICT_PRESERVE_FIELDS, keep the existing value.
                     // This handles the race where a WS echo from a pre-optimization write
                     // arrives after the optimized data is already in IDB.
+                    // OWNER REPORT (Dec 16 2026): a restart DOES clear arrival_time, so
+                    // the ratchet above must not put it straight back. A payload is an
+                    // explicit restart when it clears actual_delivery_time while the
+                    // incoming status is still active (in_transit / en_route).
+                    const _clearsCompletion =
+                      ('actual_delivery_time' in data && (data.actual_delivery_time == null || data.actual_delivery_time === '')) ||
+                      (mergeSource && 'actual_delivery_time' in mergeSource && (mergeSource.actual_delivery_time == null || mergeSource.actual_delivery_time === ''));
+                    const _activeIncoming = !!merged.status && !TERMINAL_STATUS_SET.has(String(merged.status));
+                    if (field === 'arrival_time' && _clearsCompletion && _activeIncoming) continue;
                     if (STRICT_PRESERVE_FIELDS.has(field) && existing[field] != null && existing[field] !== '') {
                       const incomingVal = merged[field];
                       if (incomingVal == null || incomingVal === '' || incomingVal === 0 && field === 'stop_order') {

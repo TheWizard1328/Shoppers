@@ -332,7 +332,23 @@ export default function DeliveryFormView({
   // it becomes 'Done' so the user can close/commit. Editing an existing interstore
   // delivery keeps the default buttonState. In pickup mode with stores checked,
   // keep 'add' active so user can add more pickups.
-  const hasInterStoreFormInput = !!(formData._interstore_source_id || formData._interstore_dest_id || formData.driver_id);
+  // A driver alone is not an InterStore entry: the Add button also needs both stores
+  // (its own rule). Counting a leftover driver here kept the button on 'add' after a
+  // transfer was created, so Done never appeared (owner report Dec 16 2026).
+  const hasInterStoreFormInput = !!(formData._interstore_source_id || formData._interstore_dest_id);
+  // OWNER REPORT (Dec 16 2026): "when an interstore pickup or drop off is created and
+  // no other pickups or regular deliveries are in the stage list or pending list
+  // adding the interstore does not activate the done button." The ready flag below is
+  // reported by InterStoreFormContent while it is mounted; if it unmounts or the form
+  // resets while both stores are still flagged, nothing ever reports false again and
+  // the Done button stays disabled for the rest of the session. Force it down whenever
+  // the interstore form has no stores picked, and never let it gate Done: Done's only
+  // job here is to close the form and run the deferred optimization for the stops the
+  // InterStore form already created.
+  React.useEffect(() => {
+    if (!isInterStoreMode) { setInterStoreReady(false); return; }
+    if (!formData._interstore_source_id || !formData._interstore_dest_id) setInterStoreReady(false);
+  }, [isInterStoreMode, formData._interstore_source_id, formData._interstore_dest_id]);
   const effectiveButtonState = isInterStoreMode && !delivery ?
   hasInterStoreFormInput ? 'add' : 'done' :
   isPickupMode && !delivery && selectedPickupStoreIds.size > 0 ? 'add' :
@@ -2523,7 +2539,7 @@ export default function DeliveryFormView({
                   } else {
                     runLockedAction('batch_save', async () => {await handleBatchSave();fabControlEvents.resetToPhaseOneAfterDone(500);});
                   }
-                }} className="inline-flex items-center justify-center whitespace-nowrap font-medium h-8 rounded-md px-3 text-xs !text-white bg-emerald-600 hover:bg-emerald-700 gap-2" disabled={isSaving || effectiveDeliveryActionBusy || pastDateAddBlocked || isInterStoreMode && interStoreReady || !isInterStoreMode && openMode !== 'add_to_route' && !hasChanges && pickupsAddedCount === 0}>
+                }} className="inline-flex items-center justify-center whitespace-nowrap font-medium h-8 rounded-md px-3 text-xs !text-white bg-emerald-600 hover:bg-emerald-700 gap-2" disabled={isSaving || effectiveDeliveryActionBusy || pastDateAddBlocked || (isInterStoreMode ? hasInterStoreFormInput : openMode !== 'add_to_route' && !hasChanges && pickupsAddedCount === 0)}>
                     {isSaving ? <><div className="animate-spin w-4 h-4 border-2 border-white border-t-transparent rounded-full" />Saving...</> : <><CheckCircle className="w-4 h-4" />Done</>}
                   </Button> :
                 effectiveButtonState === 'updateStaged' ?
