@@ -19,7 +19,7 @@ let _sidebarFridgeCfg = { safe_min: 2, safe_max: 6, danger_buffer: 2 };
     if (typeof ft?.danger_buffer === 'number') _sidebarFridgeCfg.danger_buffer = ft.danger_buffer;
   } catch (_) {}
 })();
-import { userHasRole, isAppOwner, isSquareBalancesBlocked } from '../utils/userRoles';
+import { userHasRole, isAppOwner, isSquareBlocked } from '../utils/userRoles';
 // CODE SCAN (Nov 24 2026, #2 follow-up): the 158KB balances module used to be imported
 // statically here, which kept it in the boot bundle. Only the colour scale is needed
 // eagerly; the loader and the two dialogs are lazy chunks now.
@@ -242,11 +242,13 @@ export default function AppSidebar({
   // Store owner: dispatcher-like card balances, scoped to their own stores.
   const sqIsStoreOwner = !sqIsAdmin && !sqIsDriver && !sqIsDispatcher && userHasRole(currentUser, 'store_owner');
   // OWNER DIRECTIVE (Dec 15 2026): "need to fix it so that Riyaz does not see the
-  // Square Card Balances link or page." Riyaz holds app_roles ['admin','driver'],
-  // so every role gate below would open balances for him; the exclusion is by
-  // account, not by role. It closes the sidebar row, its badge/balloon data feed
-  // and the low-balance alert, and SquareBalances.jsx refuses the page itself.
-  const squareBalancesBlocked = isSquareBalancesBlocked(currentUser);
+  // Square Card Balances link or page", then "Actually Riyaz Should not see any of
+  // the Square links or pages." Riyaz holds app_roles ['admin','driver'], so every
+  // role gate below would open the whole Square section for him; the exclusion is
+  // by account, not by role. It removes the Square section label, COD's to Collect,
+  // Card Balances, Card Locations and Finance Audit, plus the badge data feed and
+  // the low-balance alert. The pages themselves are refused in SquareAccessGate.
+  const squareBlocked = isSquareBlocked(currentUser);
   // A store-owner-only account (no admin role) — the interface that must not
   // carry Card Locations or Finance Audit.
   const isStoreOwnerOnlyViewer = userHasRole(currentUser, 'store_owner') && !userHasRole(currentUser, 'admin');
@@ -738,12 +740,12 @@ export default function AppSidebar({
       {/* ── Square section (owner request Oct 4 2026): COD, Balances,
                                Locations and Finance Audit grouped under one header below the
                                Drivers divider, with its own divider above Driver Activity. */}
-      {(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'driver') || userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner') || isAppOwner(currentUser)) &&
+      {!squareBlocked && (userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'driver') || userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner') || isAppOwner(currentUser)) &&
             <SidebarSectionLabel>Square</SidebarSectionLabel>
             }
       <div className="space-y-1">
             {/* Square COD - Admins and Drivers only, clickable only if active */}
-      {(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'driver')) &&
+      {!squareBlocked && (userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'driver')) &&
               <Link
                 to={createPageUrl('SquareManagement')}
                 onClick={() => {if (currentUser?.status !== 'inactive') setSidebarOpen(false);}}
@@ -768,7 +770,7 @@ export default function AppSidebar({
             {/* Square Balances — everyone sees it; badge = combined card balance for the
                       user's cards. Clickable for admins/owners (all cards) and drivers (their
                       route's cards); dispatchers get a read-only badge (single card at their store). */}
-      {!squareBalancesBlocked && (sqIsAdmin || sqIsDriver || sqIsDispatcher || sqIsStoreOwner || userHasRole(currentUser, 'driver')) && (() => {
+      {!squareBlocked && (sqIsAdmin || sqIsDriver || sqIsDispatcher || sqIsStoreOwner || userHasRole(currentUser, 'driver')) && (() => {
                 const sqActive = currentPageName === 'SquareBalances';
                 const dispatcherExtra = sqIsDispatcher && sqBadge &&
                 <>
@@ -843,7 +845,7 @@ export default function AppSidebar({
       {/* Owner-only: low-balance alert balloon (mobile: pops above the side
                                      panel button; desktop: pops out from the Square Balances link while
                                      the sidebar is open) + one deduped push per low-state change. */}
-      {!squareBalancesBlocked &&
+      {!squareBlocked &&
       <React.Suspense fallback={null}>
         <SidebarSquareData
           currentUser={currentUser}
@@ -858,7 +860,7 @@ export default function AppSidebar({
 
       {/* A blocked account gets no low-balance alert either: the balloon and its
           deduped push both quote a card balance. */}
-      {!squareBalancesBlocked &&
+      {!squareBlocked &&
       <React.Suspense fallback={null}>
         <SquareLowBalanceAlert
                   ready={sqReady}
@@ -873,7 +875,7 @@ export default function AppSidebar({
       {/* OWNER RULE (Dec 14 2026): Card Locations and Finance Audit are not part
           of a store owner's interface. A store-owner-only account never sees
           them; a full app owner/admin keeps them. */}
-      {isAppOwner(currentUser) && !isStoreOwnerOnlyViewer &&
+      {!squareBlocked && isAppOwner(currentUser) && !isStoreOwnerOnlyViewer &&
               <Link
                 to={createPageUrl('SquareLocationConfigs')}
                 onClick={() => setSidebarOpen(false)}
@@ -893,7 +895,7 @@ export default function AppSidebar({
         </Link>
               }
 
-      {isAppOwner(currentUser) && !isStoreOwnerOnlyViewer &&
+      {!squareBlocked && isAppOwner(currentUser) && !isStoreOwnerOnlyViewer &&
               <Link
                 to={createPageUrl('SquareSyncAudit')}
                 onClick={() => setSidebarOpen(false)}

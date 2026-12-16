@@ -17,6 +17,9 @@ import MobileTabScrollManager from '@/components/navigation/MobileTabScrollManag
 import UserNotRegisteredError from '@/components/UserNotRegisteredError';
 import { DeviceProvider } from '@/components/utils/DeviceContext';
 import ProtectedRoute from '@/components/ProtectedRoute';
+// OWNER DIRECTIVE (Dec 15 2026): Riyaz must not see any Square link or page.
+// Every Square route renders through this gate, so a bookmark or typed URL is refused.
+import SquareAccessGate from '@/components/square/SquareAccessGate';
 import { Navigate } from 'react-router-dom';
 import { lazy, Suspense } from 'react';
 import { lazy as lazyReact, Suspense as SuspenseReact } from 'react';
@@ -134,7 +137,11 @@ const AuthenticatedApp = () => {
             path={`/${path}`}
             element={
               <LayoutWrapper currentPageName={path}>
-                <LazyPageWrapper><Page /></LazyPageWrapper>
+                <LazyPageWrapper>
+                  {SQUARE_PAGE_PATHS.has(path) ?
+                  <SquareAccessGate><Page /></SquareAccessGate> :
+                  <Page />}
+                </LazyPageWrapper>
               </LayoutWrapper>
             }
           />
@@ -200,6 +207,14 @@ const AuthenticatedApp = () => {
   );
 };
 
+
+// Every Square page. Kept beside the route loop so a new Square page is one edit away.
+const SQUARE_PAGE_PATHS = new Set([
+  'SquareBalances',
+  'SquareManagement',
+  'SquareLocationConfigs',
+  'SquareSyncAudit',
+]);
 
 function App() {
 
