@@ -1707,7 +1707,7 @@ export default function Layout({ children, currentPageName }) {
   // for others: count driver-routes (each driver-date combination) for the selected month
   // Yearly routes badge source (owner spec Oct 26 2026) — server-cached year stats.
   // MUST be declared before totalRoutesCount useMemo (which reads yearRoutesByDriver).
-  const { routesByDriver: yearRoutesByDriver, totalRoutes: yearTotalRoutes, selectedDriverId: badgeSelectedDriverId } = useDriverRouteTotals(currentUser);
+  const { routesByDriver: yearRoutesByDriver, totalRoutes: yearTotalRoutes, selectedDriverId: badgeSelectedDriverId, companyWide: yearRoutesCompanyWide } = useDriverRouteTotals(currentUser);
 
   const totalRoutesCount = useMemo(() => {
       // YEARLY ROUTES BADGE (owner spec Oct 26 2026): the Layout `deliveries` array
@@ -1727,6 +1727,10 @@ export default function Layout({ children, currentPageName }) {
           // A store owner's Routes badge counts the dates their own stores ran.
           return yearTotalRoutes;
         }
+        // COMPANY PRIMARY CONTACT (owner directive Dec 15 2026): an admin who is
+        // their company's primary contact always sees the whole company's route
+        // count, never one selected driver's.
+        if (yearRoutesCompanyWide) return yearTotalRoutes;
         if (badgeSelectedDriverId && badgeSelectedDriverId !== 'all') {
           return yearRoutesByDriver[badgeSelectedDriverId] || 0;
         }

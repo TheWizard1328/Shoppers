@@ -167,6 +167,88 @@ export const invalidateCompanyStoreScope = () => {
  * app users, payroll). Unattributable rows are KEPT — hiding a record on a guess
  * is worse than showing it — so this never empties a page that has no company data.
  */
+// ── COMPANY PRIMARY CONTACT (owner directive Dec 15 2026) ────────────────────
+// "If an Admin is also the Company Primary contact then that user should be
+// seeing the total payroll for all of that companies drivers on the Sidebar
+// Payroll link badge. This should also be used for the Routes link badge too."
+//
+// The primary contact is whoever the Company record names: contact_email (or
+// support_email) matching the signed-in account's email, or contact_name matching
+// their full name. Emails are compared case-insensitively, and a field that has the
+// phone number glued onto the address ("the.wizard@live.ca7802361542") still matches
+// the clean address because the company value is checked as a prefix too.
+const _normEmail = (value) => String(value || '').trim().toLowerCase();
+const _normName = (value) => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+export const isCompanyPrimaryContactUser = (user, company) => {
+  if (!user || !company) return false;
+  const userEmail = _normEmail(user.email);
+  const userName = _normName(user.full_name || user.user_name || user.name);
+  const companyEmails = [_normEmail(company.contact_email), _normEmail(company.support_email)].filter(Boolean);
+  if (userEmail.includes('@')) {
+    if (companyEmails.some((email) => email === userEmail)) return true;
+    if (companyEmails.some((email) => email.startsWith(userEmail))) return true;
+  }
+  const contactName = _normName(company.contact_name);
+  if (userName && contactName && userName === contactName) return true;
+  return false;
+};
+
+let _primaryContactCache = { userId: null, ids: null, at: 0 };
+
+/**
+ * The companies this user is the PRIMARY CONTACT of (and only companies they are
+ * attached to). Returns null when they are not a primary contact anywhere, which
+ * keeps every existing badge behaviour untouched.
+ */
+export async function ensurePrimaryContactCompanyIds(user) {
+  if (!user || !user.id) return null;
+  const now = Date.now();
+  if (_primaryContactCache.userId === user.id && now - _primaryContactCache.at < SCOPE_TTL_MS) {
+    return _primaryContactCache.ids;
+  }
+  let ids = null;
+  try {
+    const [companies, assigned] = await Promise.all([loadCompanies(), Promise.resolve(getEffectiveCompanyIds())]);
+    const found = new Set();
+    (companies || []).forEach((company) => {
+      if (!company) return;
+      if (assigned && assigned.size > 0 && !assigned.has(String(company.id))) return;
+      if (isCompanyPrimaryContactUser(user, company)) found.add(String(company.id));
+    });
+    ids = found.size > 0 ? found : null;
+  } catch (_) {
+    ids = null;
+  }
+  _primaryContactCache = { userId: user.id, ids, at: now };
+  return ids;
+}
+
+/** React wrapper for the two sidebar badges. */
+export function usePrimaryContactCompanies(user) {
+  const [companyIds, setCompanyIds] = React.useState(() => null);
+  React.useEffect(() => {
+    let alive = true;
+    if (!user?.id) {
+      setCompanyIds(null);
+      return () => { alive = false; };
+    }
+    ensurePrimaryContactCompanyIds(user).then((ids) => { if (alive) setCompanyIds(ids); }).catch(() => {});
+    const onChange = () => {
+      _primaryContactCache = { userId: null, ids: null, at: 0 };
+      ensurePrimaryContactCompanyIds(user).then((ids) => { if (alive) setCompanyIds(ids); }).catch(() => {});
+    };
+    window.addEventListener('companyChanged', onChange);
+    window.addEventListener('companyScopeChanged', onChange);
+    return () => {
+      alive = false;
+      window.removeEventListener('companyChanged', onChange);
+      window.removeEventListener('companyScopeChanged', onChange);
+    };
+  }, [user?.id, user?.email, user?.company_id, JSON.stringify(user?.company_ids || [])]);
+  return companyIds;
+}
+
 export function rowMatchesCompany(row, companyIds, field = 'company_id') {
   if (!companyIds || companyIds.size === 0) return true;
   if (!row) return false;

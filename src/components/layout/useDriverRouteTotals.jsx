@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { globalFilters } from '@/components/utils/globalFilters';
 import { userHasRole } from '@/components/utils/userRoles';
 import { offlineDB } from '@/components/utils/offlineDatabase';
+import { ensurePrimaryContactCompanyIds } from '@/components/utils/companyScope';
 
 /**
  * Yearly Routes badge source (owner spec Oct 26 2026, v2):
@@ -43,6 +44,7 @@ export function useDriverRouteTotals(currentUser) {
   const [routesByDriver, setRoutesByDriver] = useState(null); // driverId → date count
   const [totalRoutes, setTotalRoutes] = useState(0);          // union of dates in scope
   const [selectedDriverId, setSelectedDriverId] = useState('all');
+  const [companyWide, setCompanyWide] = useState(false); // primary-contact admin badge
 
   const compute = useCallback(async () => {
     if (!currentUser) return;
@@ -52,6 +54,16 @@ export function useDriverRouteTotals(currentUser) {
       const yearStr = Number.isFinite(parsedYear) ? String(parsedYear) : String(new Date().getFullYear());
 
       const rows = await getYearDeliverySlice(yearStr);
+
+      // ── COMPANY PRIMARY CONTACT (owner directive Dec 15 2026) ──────────────
+      // "This should also be used for the Routes link badge too." An admin who is
+      // the company's primary contact counts every date the WHOLE company ran,
+      // instead of following the selected driver.
+      let companyWideIds = null;
+      if (userHasRole(currentUser, 'admin')) {
+        try { companyWideIds = await ensurePrimaryContactCompanyIds(currentUser); } catch (_) { companyWideIds = null; }
+      }
+      setCompanyWide(!!(companyWideIds && companyWideIds.size > 0));
 
       // Dispatcher scope: only their stores count (any driver's stops).
       // OWNER DIRECTIVE (Dec 15 2026): a store owner's Routes badge is gated to
@@ -63,7 +75,10 @@ export function useDriverRouteTotals(currentUser) {
       const allDates = new Set();      // union of dates with >=1 stop in scope
       rows.forEach((d) => {
         if (!d || !d.delivery_date) return;
-        if (storeScope && !storeScope.has(d.store_id)) return;
+        if (companyWideIds && companyWideIds.size > 0) {
+          // Company-wide: only this company's stops count, whatever driver ran them.
+          if (!companyWideIds.has(String(d.company_id || ''))) return;
+        } else if (storeScope && !storeScope.has(d.store_id)) return;
         allDates.add(d.delivery_date);
         if (d.driver_id) {
           let set = datesByDriver.get(d.driver_id);
@@ -96,5 +111,5 @@ export function useDriverRouteTotals(currentUser) {
     };
   }, [currentUser, compute]);
 
-  return { routesByDriver, totalRoutes, selectedDriverId };
+  return { routesByDriver, totalRoutes, selectedDriverId, companyWide };
 }

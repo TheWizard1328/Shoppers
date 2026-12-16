@@ -3,6 +3,7 @@ import { offlineDB } from '@/components/utils/offlineDatabase';
 import { base44 } from '@/api/base44Client';
 import { globalFilters } from '@/components/utils/globalFilters';
 import { userHasRole } from '@/components/utils/userRoles';
+import { ensurePrimaryContactCompanyIds } from '@/components/utils/companyScope';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
 
 /**
@@ -25,6 +26,42 @@ export function usePayrollBadge(currentUser, appUsers, dataLoaded) {
     if (!currentUser || !dataLoaded) return;
 
     const fetchPayroll = async (forceFresh = false) => {
+      // Use the dashboard's selected date (not today) to find the correct pay period
+      const selectedDate = globalFilters.getSelectedDate() || edmontonTodayKey();
+
+      // ── COMPANY PRIMARY CONTACT (owner directive Dec 15 2026) ──────────────
+      // "If an Admin is also the Company Primary contact then that user should be
+      // seeing the total payroll for all of that companies drivers on the Sidebar
+      // Payroll link badge." An admin who is the company's primary contact gets the
+      // WHOLE company's current pay period, never one driver's slice.
+      const isAdminViewer = userHasRole(currentUser, 'admin');
+      if (isAdminViewer) {
+        let primaryCompanyIds = null;
+        try { primaryCompanyIds = await ensurePrimaryContactCompanyIds(currentUser); } catch (_) { primaryCompanyIds = null; }
+        if (primaryCompanyIds && primaryCompanyIds.size > 0) {
+          const sumRow = (p) => (Number(p?.gross_pay) || 0) + (Number(p?.app_fee_amount) || 0) + (Number(p?.bonus_pay) || 0);
+          const inPeriod = (p) => p && primaryCompanyIds.has(String(p.company_id || '')) &&
+            p.pay_period_start <= selectedDate && p.pay_period_end >= selectedDate;
+          let rows = [];
+          try {
+            const cached = await offlineDB.getAll(offlineDB.STORES.PAYROLL).catch(() => []);
+            rows = (cached || []).filter(inPeriod);
+          } catch (_) { rows = []; }
+          if (rows.length === 0 && forceFresh) {
+            const fetched = await Promise.all(
+              [...primaryCompanyIds].map((id) => base44.entities.Payroll.filter({ company_id: id }).catch(() => []))
+            );
+            const flat = fetched.flat().filter(Boolean);
+            if (flat.length > 0) await offlineDB.bulkSave(offlineDB.STORES.PAYROLL, flat).catch(() => {});
+            rows = flat.filter(inPeriod);
+          }
+          // A company with no payroll rows for the period shows no badge at all,
+          // exactly like a single driver with no record.
+          setCurrentPayrollGrossPay(rows.length > 0 ? rows.reduce((sum, p) => sum + sumRow(p), 0) : null);
+          return;
+        }
+      }
+
       // Determine which driver to show payroll for
       const did = userHasRole(currentUser, 'driver') && !userHasRole(currentUser, 'admin')
         ? currentUser.id
@@ -34,9 +71,6 @@ export function usePayrollBadge(currentUser, appUsers, dataLoaded) {
         setCurrentPayrollGrossPay(null);
         return;
       }
-
-      // Use the dashboard's selected date (not today) to find the correct pay period
-      const selectedDate = globalFilters.getSelectedDate() || edmontonTodayKey();
 
       try {
         if (!forceFresh) {
