@@ -60,7 +60,8 @@ Deno.serve(async (req) => {
           // model answered from the app user's context instead of the image. The
           // prompt now names the image as the only permitted source.
           prompt: `Read ONLY the text printed on the prescription label in this image. Return ONLY JSON, nothing else:
-{"patient_name":"","street_address":"","city":"","state":"","zip_code":"","phone_number":""}
+{"patient_name":"","street_address":"","city":"","state":"","zip_code":"","phone_number":"","fridge":false}
+"fridge" is true ONLY when the image clearly shows a refrigerated-item mark: a snowflake symbol printed on the label (usually beside the price), or a round blue sticker reading FRIDGE on the bag. Otherwise false.
 Rules: use only what is visible in the image. Never use a name, phone number or address from any other source, including the app user's own profile. If the image does not show a readable prescription label, return {} and nothing else.`,
           file_urls: [uploadedFileUrl]
         });
@@ -129,7 +130,10 @@ Rules: use only what is visible in the image. Never use a name, phone number or 
       patient_name: extractionResult.patient_name,
       street_address: extractionResult.street_address,
       city_state_zip: [extractionResult.city, extractionResult.state, extractionResult.zip_code].filter(Boolean).join(', '),
-      phone_number: extractionResult.phone_number
+      phone_number: extractionResult.phone_number,
+      // OWNER REQUEST (Dec 16 2026): a snowflake on the label or a FRIDGE
+      // sticker on the bag means a refrigerated item; the form ticks Fridge Item.
+      fridge: extractionResult.fridge === true || String(extractionResult.fridge).toLowerCase() === 'true'
     };
 
     console.log('[scanPrescriptionLabel] Extracted:', extractedData);

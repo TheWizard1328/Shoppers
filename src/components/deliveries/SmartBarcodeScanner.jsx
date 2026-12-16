@@ -12,6 +12,8 @@ import { BarcodeFormat, DecodeHintType } from '@zxing/library';
 import BarcodeThumb from './BarcodeThumb';
 import { openStream, cycleRearCamera, getSavedCameraId, listCameras, getCachedStream, isStreamAlive, detachStream } from './useDeliveryCamera';
 import LargeBarcodePreview from './LargeBarcodePreview';
+import { detectFridgeStickerInVideo } from './fridgeStickerDetector';
+import { raiseFridgeScanHint } from './fridgeScanHint';
 
 
 // iOS detection (module-level, stable): the thin center scan strip is an iOS
@@ -225,6 +227,34 @@ export default function SmartBarcodeScanner({
     externalBarcodeInputRef.current = internalInputRef.current;
   }
   const videoRef = useRef(null);
+
+  // OWNER REQUEST (Dec 16 2026): a round blue FRIDGE sticker on the bag, seen in
+  // the aiming area while scanning, ticks Fridge Item. This runs beside the
+  // barcode loops, not inside them: twice a second the aiming area is shrunk to
+  // a tiny canvas and tested for the sticker's navy circle (see
+  // fridgeStickerDetector.js). It must be present in 3 of the last 5 samples
+  // before the hint is raised, so a passing blue object cannot tick the box.
+  useEffect(() => {
+    if (!showCamera) return undefined;
+    const canvas = document.createElement('canvas');
+    const recent = [];
+    let raised = false;
+    const timer = setInterval(() => {
+      if (raised) return;
+      const video = videoRef.current;
+      if (!video || video.readyState < 2) return;
+      let hit = null;
+      try { hit = detectFridgeStickerInVideo(video, canvas, bandRef.current); } catch { hit = null; }
+      recent.push(hit ? 1 : 0);
+      if (recent.length > 5) recent.shift();
+      if (recent.reduce((a, b) => a + b, 0) >= 3) {
+        raised = true;
+        console.log('[SmartBarcodeScanner] FRIDGE sticker seen in the aiming area');
+        raiseFridgeScanHint('barcode');
+      }
+    }, 500);
+    return () => clearInterval(timer);
+  }, [showCamera]);
   const hiddenInputRef = useRef(null);
   const codeReaderRef = useRef(null);
   const isReaderActiveRef = useRef(false);

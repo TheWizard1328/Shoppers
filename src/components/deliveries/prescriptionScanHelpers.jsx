@@ -1,3 +1,4 @@
+import { raiseFridgeScanHint } from './fridgeScanHint';
 import { base44 } from '@/api/base44Client';
 import { matchPatientFromIDB } from '../utils/patientMatchIDB';
 
@@ -118,6 +119,10 @@ export const scanPrescriptionLabel = async ({ file, mode = 'base64', appUser, ac
   }
 
   console.log('[scanPrescriptionLabel] LLM extracted:', extractedData);
+
+  // Every label scan path (camera overlay, burst capture, file upload) goes
+  // through this function, so the fridge hint is raised once, here.
+  if (extractedData.fridge === true) raiseFridgeScanHint('label');
 
   // Client-side matching against IDB
   const beforeMatch = Date.now();

@@ -5,6 +5,7 @@
 import { useDevice } from '@/components/utils/DeviceContext';
 import { offlineDB } from '@/components/utils/offlineDatabase';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { FRIDGE_SCAN_EVENT } from './fridgeScanHint';
 import { buildInTransitDirectSaveData } from './inTransitDirectSave';
 import { format } from "date-fns";
 import { edmontonHHmm, edmontonNowHHmm } from '../utils/albertaTime';
@@ -1366,6 +1367,13 @@ export default function DeliveryForm({
   }, [onCreatePatient, handlePatientSelect]);
 
   const { startCamera, stopCamera, handleCameraCapture } = useDeliveryCamera({ videoRef, canvasRef, setIsCameraActive, setShowCameraOverlay, setIsScanning, setError, onCreatePatient, handlePatientSelect, setScanMatches, setShowMatchPopup, setExtractedData, setIsPatientFormOpen, appUser: currentUser });
+  // OWNER REQUEST (Dec 16 2026): a snowflake / FRIDGE sticker seen by the label
+  // reader or the barcode scanner ticks Fridge Item. Tick only, never untick.
+  useEffect(() => {
+    const onFridgeHint = () => setFormData((prev) => (prev?.fridge_item ? prev : { ...prev, fridge_item: true }));
+    window.addEventListener(FRIDGE_SCAN_EVENT, onFridgeHint);
+    return () => window.removeEventListener(FRIDGE_SCAN_EVENT, onFridgeHint);
+  }, []);
   const handleSelectMatchedPatient = useCallback(async (patient) => { setShowMatchPopup(false); setScanMatches([]); setExtractedData(null); await handlePatientSelect(patient, false); }, [handlePatientSelect]);
 
   const handleDuplicatePatient = useCallback((patient) => {
