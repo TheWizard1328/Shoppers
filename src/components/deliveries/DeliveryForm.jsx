@@ -664,8 +664,21 @@ export default function DeliveryForm({
       // saved with a plain DID- delivery_id, so the prefix-only test said "pickup". Use the
       // record-level detector so any InterStore stop opens the InterStore editor.
       const _interStoreKindOnOpen = getInterStoreKindOf(delivery);
+      // OWNER REPORT (Dec 15 2026, Robert): the auto-created return leg for a
+      // Rexall -> Shoppers pickup is a PATIENT drop-off — patient_id is the
+      // destination store's "(ISD)" pseudo-patient (Callingwood(ISD)) and the id
+      // is a plain DID-. Its notes carry the "InterStore Drop-off" label the
+      // return dialog writes, so the notes-based detector reported ISD and this
+      // effect forced the InterStore editor over the patient editor EVERY time he
+      // opened it. A record that carries a patient_id is a patient delivery and
+      // edits in the patient form, which is exactly what _recordIsInterStore
+      // above already rules. The Nov 16 2026 case this line was added for (a
+      // recreated drop-off with NO patient at all) still opens the InterStore
+      // editor, because that one has no patient_id.
+      const _interStoreEditOnOpen = !!_interStoreKindOnOpen
+        && !String(delivery.patient_id || '').trim();
       setIsPickupMode(!delivery.patient_id && !_interStoreKindOnOpen);
-      if (_interStoreKindOnOpen) setIsInterStoreMode(true);
+      if (_interStoreEditOnOpen) setIsInterStoreMode(true);
       if (patient) {
         setSelectedPatient(patient);
         const initialPid = patient?.patient_id || '';
