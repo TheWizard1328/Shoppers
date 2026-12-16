@@ -77,11 +77,85 @@ export default function SettingsMenu({
     return () => { cancelled = true; };
   }, [isStoreOwnerViewer, currentUser?.id, Array.isArray(currentUser?.store_ids) ? currentUser.store_ids.join(',') : '']);
 
+  // ── COMPANY FILTER (owner request Dec 15 2026) ──────────────────────────
+  // "now inside the Sidebar & mobile header popup menu where the City filter is,
+  // Above it I need a company filter just for the App Owner."
+  //
+  // App owner only. Every data loader in this app scopes by CITY, so the company
+  // choice narrows the City filter to that company's own cities and moves the
+  // city scope inside it — a company pick can never leave the app showing a city
+  // from another company. A company owns stores (store.company_id, or the
+  // company's own store_ids list) and the stores carry the city, so a company's
+  // cities are derived from its stores.
+  const showCompanyFilter = !!isAppOwner;
+  const [companies, setCompanies] = useState([]);
+  const [companyCityIds, setCompanyCityIds] = useState(null); // companyId → Set(cityId); null = still resolving
+  useEffect(() => {
+    if (!showCompanyFilter) {
+      setCompanies([]);
+      setCompanyCityIds(null);
+      return () => {};
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        let storeRows = [];
+        try {
+          const { offlineDB } = await import('@/components/utils/offlineDatabase');
+          storeRows = await offlineDB.getAll(offlineDB.STORES.STORES);
+        } catch (_) { /* fall through to the server */ }
+        if (!Array.isArray(storeRows) || storeRows.length === 0) {
+          storeRows = await base44.entities.Store.list().catch(() => []);
+        }
+        const rows = await base44.entities.Company.list('-created_date', 50).catch(() => []);
+        if (cancelled) return;
+        const active = (rows || []).filter((c) => c && c.name && c.status !== 'inactive');
+        setCompanies(active);
+        const map = {};
+        active.forEach((company) => {
+          map[company.id] = new Set((storeRows || [])
+            .filter((store) => store && (
+              String(store.company_id || '') === String(company.id) ||
+              (Array.isArray(company.store_ids) && company.store_ids.includes(store.id))))
+            .map((store) => store.city_id)
+            .filter(Boolean));
+        });
+        setCompanyCityIds(map);
+      } catch (_) { /* the filter simply stays hidden */ }
+    })();
+    return () => { cancelled = true; };
+  }, [showCompanyFilter]);
+
+  // Mirrored in local state so the control repaints the moment it changes (the
+  // filter store itself is not reactive).
+  const [selectedCompanyId, setSelectedCompanyId] = useState(
+    () => (globalFilters.getSelectedCompanyId ? globalFilters.getSelectedCompanyId() : 'all')
+  );
+  useEffect(() => {
+    const sync = () => setSelectedCompanyId(globalFilters.getSelectedCompanyId ? globalFilters.getSelectedCompanyId() : 'all');
+    window.addEventListener('companyChanged', sync);
+    return () => window.removeEventListener('companyChanged', sync);
+  }, []);
+  const companyOptions = [
+    { value: 'all', label: 'All Companies' },
+    ...[...companies]
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')))
+      .map((company) => ({ value: company.id, label: company.name }))
+  ];
+  // null = no company picked (every city stays available) or the company map is
+  // still resolving.
+  const companyCityScope = selectedCompanyId !== 'all' && companyCityIds
+    ? (companyCityIds[selectedCompanyId] || new Set())
+    : null;
+
   const allCities = cities || [];
   const storeOwnerCities = isStoreOwnerViewer && storeOwnerCityIds
     ? allCities.filter((city) => storeOwnerCityIds.includes(city.id))
     : [];
-  const cityOptions = isStoreOwnerViewer ? storeOwnerCities : allCities;
+  // COMPANY SCOPE: with a company picked, the City filter only offers that
+  // company's cities.
+  const cityOptions = (isStoreOwnerViewer ? storeOwnerCities : allCities)
+    .filter((city) => !companyCityScope || companyCityScope.has(city.id));
   // Admins keep the old rule (any city). Store owners only when their stores sit
   // in more than one city.
   const showCityFilter = isStoreOwnerViewer
@@ -117,6 +191,43 @@ export default function SettingsMenu({
         refreshedUser
       }
     }));
+
+    window.dispatchEvent(new CustomEvent('forceDataRefresh'));
+  };
+
+  // Company pick: save it, then pull the city scope inside the company. The city
+  // handler owns the reload path (it snapshots, syncs and refreshes), so a city
+  // move goes through it rather than duplicating that dance here.
+  const handleCompanyFilterChange = async (companyId) => {
+    if (!companyId || companyId === selectedCompanyId) return;
+
+    setSelectedCompanyId(companyId);
+    try {
+      const { invalidateCompanyStoreScope } = await import('@/components/utils/companyScope');
+      invalidateCompanyStoreScope();
+    } catch (_) { /* the scope resolver reloads on its own */ }
+
+    globalFilters.updateFilters({
+      selectedCompanyId: companyId,
+      selectedStoreId: 'all',
+      selectedDriverId: 'all'
+    });
+
+    window.dispatchEvent(new CustomEvent('companyChanged', { detail: { companyId } }));
+
+    const cityIds = companyId !== 'all' && companyCityIds ? companyCityIds[companyId] : null;
+    if (cityIds && cityIds.size > 0) {
+      const currentCityId = globalFilters.getSelectedCityId();
+      if (!cityIds.has(currentCityId)) {
+        const nextCity = (cities || [])
+          .filter((city) => cityIds.has(city.id))
+          .sort((a, b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity))[0];
+        if (nextCity) {
+          await handleCityFilterChange(nextCity.id);
+          return;
+        }
+      }
+    }
 
     window.dispatchEvent(new CustomEvent('forceDataRefresh'));
   };
@@ -229,6 +340,46 @@ export default function SettingsMenu({
       ) : null}
 
       {/* Import Buttons */}
+
+      {/* Company Filter — APP OWNER ONLY, directly above the City filter. Picking
+          a company narrows the City filter to that company's cities and moves the
+          city scope inside it (see handleCompanyFilterChange). */}
+      {showCompanyFilter && companies.length > 0 && (
+        <div className="px-2 py-2">
+          <label
+            className="font-medium mb-1.5 block text-body-2" style={{ fontSize: isMobileDeviceForUI ? '14px' : '13px' }}
+          >
+            Company Filter
+          </label>
+          {isMobileDeviceForUI ? (
+            <MobileSelect
+              value={selectedCompanyId}
+              onValueChange={handleCompanyFilterChange}
+              options={companyOptions}
+            />
+          ) : (
+            <Select
+              value={selectedCompanyId}
+              onValueChange={handleCompanyFilterChange}
+            >
+              <SelectTrigger
+                className="w-full min-h-11 text-body bg-surface" style={{ borderColor: 'var(--border-slate-300)', fontSize: isMobileDeviceForUI ? '16px' : '15px' }}
+              >
+                <SelectValue placeholder="Company" />
+              </SelectTrigger>
+              <SelectContent
+                className="max-h-[300px] overflow-y-auto bg-surface" style={{ borderColor: '#ffffff', fontSize: isMobileDeviceForUI ? '16px' : '15px' }}
+              >
+                {companyOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value} className="text-body">
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </div>
+      )}
 
       {/* City Filter - admins (any city) and store owners (their stores' cities,
           only when they span more than one city) */}

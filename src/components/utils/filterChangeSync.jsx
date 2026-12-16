@@ -12,6 +12,7 @@ import { offlineSyncDeps } from '@/components/services/offlineSyncDeps';
 import { offlineSyncConfig } from '@/components/services/offlineSyncConfig';
 import { createOfflineSyncPatientService } from '@/components/services/offlineSyncPatientService';
 import { queueEntityRequest } from '@/components/utils/requestQueue';
+import { ensureCompanyStoreScope, getSelectedCompanyId } from '@/components/utils/companyScope';
 
 const { offlineDB, Patient, Delivery, Store, City, AppUser, fetchAppUsersDedup, invalidateEntityCache } = offlineSyncDeps;
 const { BATCH_COOLDOWN } = offlineSyncConfig;
@@ -82,8 +83,18 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
   try {
     // ── STEP 3a: Determine city store IDs ────────────────────────────────────
     const allStores = await offlineDB.getAll(offlineDB.STORES.STORES).catch(() => []);
+    // COMPANY SCOPE (owner request Dec 15 2026): with a company picked in the
+    // sidebar/mobile-header menu, the slice narrows to that company's stores, so
+    // the dashboard, map and stop cards never carry another company's work.
+    let _companyStoreIds = null;
+    try {
+      _companyStoreIds = await ensureCompanyStoreScope();
+    } catch (_) {
+      _companyStoreIds = null; // never break the sync over the filter
+    }
     const cityStoreIds = (allStores || [])
-      .filter(s => !selectedCityId || s?.city_id === selectedCityId)
+      .filter(s => (!selectedCityId || s?.city_id === selectedCityId) &&
+        (!_companyStoreIds || _companyStoreIds.has(String(s?.id))))
       .map(s => s?.id)
       .filter(Boolean);
 
@@ -99,7 +110,9 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
     const _idbForDate = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDateStr).catch(() => []);
     let _stampMap = {};
     try { _stampMap = JSON.parse(localStorage.getItem('rxdeliver_filtersync_stamps') || '{}') || {}; } catch (_) { _stampMap = {}; }
-    const _stampKey = `${selectedDateStr}|${selectedCityId || 'all'}`;
+    // The company is part of the key: switching company must never be served by a
+    // slice cached under the previous (wider) scope.
+    const _stampKey = `${selectedDateStr}|${selectedCityId || 'all'}|${getSelectedCompanyId()}`;
     // PARTIAL-SLICE FIX (owner report Dec 13 2026): "when changing dates on the
     // dashboard only a few stops are loaded for the selected driver + date then a
     // few sec later the remaining stops are finally loaded". The gate used to trust
@@ -141,7 +154,12 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
     if (_idbSliceFresh) {
       _sliceFromIdb = true;
       _markersConfirmed = false; // no positive server confirmation -> never purge
-      freshDeliveries = _idbForDate;
+      // Served rows are scoped like a server fetch would be: the city/company
+      // store set, plus cycling markers (which carry no store_id).
+      const _scopeSet = new Set(cityStoreIds);
+      freshDeliveries = _scopeSet.size > 0
+        ? _idbForDate.filter((d) => d && (_scopeSet.has(String(d.store_id)) || d.is_cycling_marker))
+        : _idbForDate;
       console.log(`⚡ [FilterSync] Step 3b skipped — offline DB holds ${_idbForDate.length}/${_stamp.count} rows for ${_stampKey} (synced ${Math.round((Date.now() - _stamp.at) / 1000)}s ago)`);
     } else if (cityStoreIds.length > 0) {
       // Fetch city-scoped deliveries AND cycling markers (no store_id) in parallel

@@ -10,6 +10,7 @@ const STORAGE_KEYS = {
   selectedDriverId: 'app_selectedDriverId',
   selectedCityId: 'app_selectedCityId',
   selectedStoreId: 'app_selectedStoreId',
+  selectedCompanyId: 'app_selectedCompanyId',
   lastAutoSetDate: 'app_lastAutoSetDate',
   dashboardSessionInitializedAt: 'app_dashboardSessionInitializedAt',
   lastSeenAt: 'app_lastSeenAt'
@@ -37,6 +38,11 @@ let globalState = {
   selectedDriverId: 'all',
   selectedCityId: 'all',
   selectedStoreId: 'all',
+  // COMPANY FILTER (owner request Dec 15 2026): the app owner wants a company
+  // filter above the City filter in the sidebar/mobile-header menu. Every loader
+  // in this app scopes by CITY, so the company choice narrows the city list to
+  // that company's cities and forces the city scope inside it.
+  selectedCompanyId: 'all',
   // OWNER RULE (Dec 2 2026): the sidebar COD's to Collect badge reports the fleet
   // total in Show All mode, so the dashboard publishes its LIVE Show All state
   // here. Reading the UserSettings cache instead left another device's badge
@@ -85,6 +91,7 @@ const initializeGlobalFilters = () => {
     globalState.selectedDriverId = localStorage.getItem(STORAGE_KEYS.selectedDriverId) || 'all';
     globalState.selectedCityId = localStorage.getItem(STORAGE_KEYS.selectedCityId) || 'all';
     globalState.selectedStoreId = localStorage.getItem(STORAGE_KEYS.selectedStoreId) || 'all';
+    globalState.selectedCompanyId = localStorage.getItem(STORAGE_KEYS.selectedCompanyId) || 'all';
 
     console.log(`👤 [GlobalFilters] Initialized driver: ${globalState.selectedDriverId}, city: ${globalState.selectedCityId}`);
   } catch (error) {
@@ -93,6 +100,7 @@ const initializeGlobalFilters = () => {
     globalState.selectedDriverId = 'all';
     globalState.selectedCityId = 'all';
     globalState.selectedStoreId = 'all';
+    globalState.selectedCompanyId = 'all';
     console.warn('⚠️ [GlobalFilters] localStorage failed, using defaults');
   }
 };
@@ -178,11 +186,13 @@ export const globalFilters = {
   getSelectedDriverId: () => globalState.selectedDriverId,
   getSelectedCityId: () => globalState.selectedCityId,
   getSelectedStoreId: () => globalState.selectedStoreId,
+  getSelectedCompanyId: () => globalState.selectedCompanyId,
   getAllFilters: () => ({
     selectedDate: globalState.selectedDate,
     selectedDriverId: globalState.selectedDriverId,
     selectedCityId: globalState.selectedCityId,
-    selectedStoreId: globalState.selectedStoreId
+    selectedStoreId: globalState.selectedStoreId,
+    selectedCompanyId: globalState.selectedCompanyId
   }),
 
   // Check if all mandatory filters are ready for data fetching
@@ -330,6 +340,12 @@ export const globalFilters = {
       }
     }
 
+    if (filters.selectedCompanyId !== undefined) {
+      if (updateAndSave('selectedCompanyId', filters.selectedCompanyId || 'all')) {
+        hasChanges = true;
+      }
+    }
+
     // Note: updateAndSave already calls notifyListeners if changes occurred
     return hasChanges;
   },
@@ -350,12 +366,14 @@ export const globalFilters = {
     globalState.selectedDriverId = 'all';
     globalState.selectedCityId = 'all';
     globalState.selectedStoreId = 'all';
+    globalState.selectedCompanyId = 'all';
 
     try {
       localStorage.setItem(STORAGE_KEYS.selectedDate, today);
       localStorage.setItem(STORAGE_KEYS.selectedDriverId, 'all');
       localStorage.setItem(STORAGE_KEYS.selectedCityId, 'all');
       localStorage.setItem(STORAGE_KEYS.selectedStoreId, 'all');
+      localStorage.setItem(STORAGE_KEYS.selectedCompanyId, 'all');
     } catch (error) {
       console.warn('Failed to save reset filters:', error);
     }
