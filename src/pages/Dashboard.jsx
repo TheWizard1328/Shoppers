@@ -596,8 +596,8 @@ function Dashboard() {
     // should only be showing markers and cards for the selected company." Applied
     // here, on the list every stop card and marker derives from, so a row that
     // arrived through a realtime echo or a Show-All merge cannot slip past it.
-    return filterDeliveriesByCompanyScope(result, companyStoreIds, activeCompanyId);
-  }, [deliveries, selectedDate, selectedDriverId, isDispatcher, isStoreOwnerViewer, currentUser, isSnapshotModeActive, snapshotData, driversList, soStoreScopeIds, companyStoreIds]);
+    return filterDeliveriesByCompanyScope(result, companyStoreIds, activeCompanyIds);
+  }, [deliveries, selectedDate, selectedDriverId, isDispatcher, isStoreOwnerViewer, currentUser, isSnapshotModeActive, snapshotData, driversList, soStoreScopeIds, companyStoreIds, activeCompanyIds]);
 
   // ── Next-delivery flag self-heal (owner report Oct 30 2026) ────────────────
   // The owner's route lost its next stop after switching to another driver and
