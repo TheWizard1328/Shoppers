@@ -329,9 +329,30 @@ function DashboardView({
     return notes.includes('end') ? 'end' : 'start';
   })();
 
+  // ── CAREPROS NAMING (owner rule Dec 16 2026) ─────────────────────────────
+  // "the immersive mode panel at the top of the screen that shows the patient's
+  // name and address we need to make sure that it also follows the same CarePros
+  // naming rules, the CP name rules."
+  // The StopCard (useDeliveryDisplayInfo) and the map balloon both name a Care
+  // Pro delivery "CP <cp_name>" instead of the stored "CP Home NN" patient name,
+  // but this panel read patient.full_name and showed the home label. Same test
+  // as the card: care_pros on the patient or the delivery (or envelopes on the
+  // delivery), and a cp_name to show. Never applies to a pickup, an interstore
+  // stop or a cycling marker, which are named by store/location instead.
+  const immersiveOverlayCareProsName = (() => {
+    if (!immersiveOverlayDelivery) return null;
+    if (immersiveOverlayIsPickup || immersiveIsInterStore || immersiveIsCyclingMarker) return null;
+    const d = immersiveOverlayDelivery;
+    const p = immersiveOverlayPatient;
+    const isCarePros = !!(p?.care_pros || d?.care_pros || Number(d?.cp_envelopes || 0) > 0);
+    const cpName = String(p?.cp_name || d?.cp_name || '').trim();
+    if (!isCarePros || !cpName) return null;
+    return `CP ${cpName}`;
+  })();
+
   // Name parity with the StopCard (useDeliveryDisplayInfo finalDisplayName):
   // ISP → "{Store}(ISP)", ISD → "InterStore DropOff", then the existing
-  // cycling / pickup / patient chain.
+  // cycling / pickup / CarePro / patient chain.
   const immersiveOverlayDisplayName = immersiveIsInterStore
     ? (immersiveInterStoreType === 'ISD'
         ? 'InterStore DropOff'
@@ -340,7 +361,7 @@ function DashboardView({
       ? (immersiveOverlayDelivery?.cycling_location_name || (immersiveCyclingType === 'end' ? 'Cycling End' : 'Cycling Start'))
       : immersiveOverlayIsPickup
         ? `${immersiveOverlayStore?.name || 'Store'} Pickup`
-        : immersiveOverlayPatient?.full_name || immersiveOverlayDelivery?.patient_name || 'Next stop';
+        : immersiveOverlayCareProsName || immersiveOverlayPatient?.full_name || immersiveOverlayDelivery?.patient_name || 'Next stop';
 
   // OWNER REPORT (Dec 4 2026): "instead of showing the GPS coordinates for the
   // cycling start and the cycling end route markers it shows the name of the
