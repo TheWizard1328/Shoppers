@@ -108,10 +108,21 @@ Deno.serve(async (req) => {
     // geometry + distance write is now its own attempt: if the extra field is
     // ever rejected again the polyline still lands, and anything else surfaces
     // with the real message instead of a bare 500.
+    // OWNER RULE (Dec 15 2026): "when I edit and save breadcrumbs to encoded
+    // polylines this should also clear the deviation points for that stop."
+    // The saved crumb IS this stop's leg now, so the detour points that were
+    // recorded against the old line have nothing left to describe. Leaving them
+    // behind made the next repolyline / optimize bend the leg back through a
+    // detour the saved path no longer contains, so every crumb save clears the
+    // stop's deviation_waypoints in the SAME write as the geometry.
+    const deviationCleared = Array.isArray(delivery?.deviation_waypoints)
+      ? delivery.deviation_waypoints.length
+      : 0;
     if (delivery) {
       const geometryOnly = {
         encoded_polyline: deliveryEncodedPolyline,
         travel_dist: travelDist,
+        deviation_waypoints: [],
       };
       try {
         await base44.asServiceRole.entities.Delivery.update(delivery.id, {
@@ -150,6 +161,7 @@ Deno.serve(async (req) => {
       breadcrumbId,
       travelDistKm: travelDist,
       deliveryEncodedPolyline,
+      deviationWaypointsCleared: deviationCleared,
       deliveryMissing: !delivery,
       message: delivery
         ? `Delivery stop #${stopOrder} polyline updated, travel_dist ${travelDist} km saved.`

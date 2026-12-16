@@ -20,6 +20,7 @@ import { Polyline, CircleMarker, useMap } from "react-leaflet";
 import L from "leaflet";
 import { getTravelModeLineStyle, normalizeTravelMode } from "./travelModeHelpers";
 import RouteDirectionDecorator from "./RouteDirectionDecorator";
+import { pickDeviationVias } from "../utils/deviationViaPicker";
 import { getPolylineColorForDriver } from "../utils/polylineColors";
 import { getInterStoreLocationSync, isInterStoreDelivery } from "../utils/interStoreDisplayName";
 
@@ -589,8 +590,8 @@ function UnifiedRoutePolylines({
               // of drifting off the line, and lifted above the route canvas so
               // the opaque blue never hides them.
               ...(Array.isArray(currentStop.deviation_waypoints)
-                ? currentStop.deviation_waypoints
-                    .filter((p) => Number.isFinite(Number(p?.lat)) && Number.isFinite(Number(p?.lng)))
+                ? pickDeviationVias(currentStop.deviation_waypoints
+                    .filter((p) => Number.isFinite(Number(p?.lat)) && Number.isFinite(Number(p?.lng))))
                     .map((p, i) => (
                       <CircleMarker
                         key={`unified-current-dev-${driverId}-${currentStop.id}-${i}`}
@@ -739,7 +740,10 @@ function UnifiedRoutePolylines({
     if (!showAll && selectedDriverId && selectedDriverId !== "all" && driverId !== selectedDriverId) return;
     [...stops.complete, ...stops.incomplete, ...stops.pending].forEach((s) => {
       if (!s || _currentStopIds.has(s.id)) return;
-      const vias = Array.isArray(s.deviation_waypoints) ? s.deviation_waypoints : [];
+      // One dot per detour: near-duplicate fixes from the same detour collapse
+      // to the point that bends the deepest (owner Dec 15 2026), so four stacked
+      // dots 200m apart read as the one detour they are.
+      const vias = Array.isArray(s.deviation_waypoints) ? pickDeviationVias(s.deviation_waypoints) : [];
       vias.forEach((p, i) => {
         const lat = Number(p?.lat);
         const lng = Number(p?.lng);

@@ -317,32 +317,11 @@ const pointOnPolyline = (points, lat, lng, toleranceM = DEVIATION_ON_LINE_TOLERA
   return false;
 };
 
-// Keeps only the stored deviation points that still fall on `points`. Invalid
-// coordinates are dropped for the same reason getDeviationPoints drops them:
-// they can never be drawn, so they are noise in the record.
-const trimDeviationPointsToPolyline = (points, deviationWaypoints) => {
-  const raw = Array.isArray(deviationWaypoints) ? deviationWaypoints : [];
-  if (raw.length === 0 || !Array.isArray(points) || points.length < 2) return raw;
-  // Safety net: a decoded line that spans more than two degrees is not this
-  // stop's leg (a corrupt encoded_polyline decodes to longitude ~0), and trimming
-  // against it would wipe every deviation point. Leave the record alone instead.
-  let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity;
-  for (const pt of points) {
-    if (!Array.isArray(pt)) return raw;
-    if (pt[0] < minLat) minLat = pt[0];
-    if (pt[0] > maxLat) maxLat = pt[0];
-    if (pt[1] < minLng) minLng = pt[1];
-    if (pt[1] > maxLng) maxLng = pt[1];
-  }
-  if (!Number.isFinite(minLat) || !Number.isFinite(minLng)) return raw;
-  if (maxLat - minLat > 2 || maxLng - minLng > 2) return raw;
-  return raw.filter((pt) => {
-    const lat = Number(pt?.lat ?? pt?.latitude);
-    const lng = Number(pt?.lng ?? pt?.lon ?? pt?.longitude);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
-    return pointOnPolyline(points, lat, lng);
-  });
-};
+// OWNER RULE (Dec 15 2026): a saved breadcrumb clears that stop's deviation
+// points outright, so the old trim-to-the-new-line helper is gone — keeping the
+// points that happen to sit ON the saved line was still wrong, because the
+// saved line already IS the leg and a leftover point kept re-splicing the leg
+// through a detour nobody drew any more.
 
 // ── Point-to-segment geometry helper ────────────────────────────────────────
 // Returns the index AFTER which the new point should be inserted (0-based)
@@ -1177,11 +1156,15 @@ export default function PolylineViewer({ users = [] }) {
           // here too, exactly as the Save button does.
           const devDelivery = deliveryById.get(deliveryId) || null;
           const devRaw = Array.isArray(devDelivery?.deviation_waypoints) ? devDelivery.deviation_waypoints : [];
-          const survivors = trimDeviationPointsToPolyline(points, devRaw);
-          const devChanged = survivors.length !== devRaw.length;
+          // OWNER RULE (Dec 15 2026): "when I edit and save breadcrumbs to
+          // encoded polylines this should also clear the deviation points for
+          // that stop." The saved crumb IS the leg now, so every recorded detour
+          // point is cleared, not just the ones the new line misses.
+          const survivors = [];
+          const devChanged = devRaw.length > 0;
           if (devChanged) {
             base44.entities.Delivery.update(deliveryId, { deviation_waypoints: survivors }).catch(() => {});
-            toast.success(`Cleared ${devRaw.length - survivors.length} deviation point(s) that no longer sit on the saved line.`);
+            toast.success(`Cleared ${devRaw.length} deviation point(s) for stop #${pending.item.stop_order} — the saved breadcrumb is the leg now.`);
           }
           import('../utils/offlineDatabase').then(({ offlineDB }) => {
             offlineDB.getById(offlineDB.STORES.DELIVERIES, deliveryId)
@@ -1439,8 +1422,13 @@ export default function PolylineViewer({ users = [] }) {
             // in the same write. A point left behind would keep splicing the
             // current leg back through a detour that is no longer drawn.
             const devDelivery = deliveryById.get(deliveryId) || null;
-            const survivors = trimDeviationPointsToPolyline(points, devDelivery?.deviation_waypoints);
-            const devChanged = survivors.length !== (Array.isArray(devDelivery?.deviation_waypoints) ? devDelivery.deviation_waypoints.length : 0);
+            // OWNER RULE (Dec 15 2026): a saved breadcrumb clears THIS stop's
+            // deviation points outright — the line just saved is the leg, so a
+            // leftover detour point would keep splicing the current leg back
+            // through a detour that is no longer drawn.
+            const devRaw = Array.isArray(devDelivery?.deviation_waypoints) ? devDelivery.deviation_waypoints : [];
+            const survivors = [];
+            const devChanged = devRaw.length > 0;
             await base44.entities.Delivery.update(deliveryId, {
               encoded_polyline: deliveryPoly,
               travel_dist: travelDistKm ?? undefined,
@@ -1454,7 +1442,7 @@ export default function PolylineViewer({ users = [] }) {
               : { id: deliveryId, encoded_polyline: deliveryPoly, travel_dist: travelDistKm, polyline_saved_at: nowIso, ...(devChanged ? { deviation_waypoints: survivors } : {}) };
             await offlineDB.save(offlineDB.STORES.DELIVERIES, updatedDelivery).catch(() => {});
             if (devChanged) {
-              toast.success(`Cleared ${(devDelivery?.deviation_waypoints?.length || 0) - survivors.length} deviation point(s) that no longer sit on the saved line.`);
+              toast.success(`Cleared ${devRaw.length} deviation point(s) for stop #${item.stop_order} — the saved breadcrumb is the leg now.`);
             }
             // Combined Overlay: refresh the deliveries state + focused group's delivery
             // so the planned polyline re-renders on the map with the saved breadcrumb path.

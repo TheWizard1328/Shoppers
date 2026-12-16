@@ -17,6 +17,7 @@
  * was just sequenced.
  */
 
+import { pickDeviationVias } from '@/components/utils/deviationViaPicker';
 import { decodeGooglePolyline, encodeGooglePolyline, getMultiStopRouteByProvider, mergeGooglePolylines, legEndsAtStop } from './routePolylineGenerator';
 import { getOrFetchPolylineConfig } from './polylineKeyStore';
 import { resolvePolylineOrigin } from './polylineOriginRules';
@@ -248,11 +249,16 @@ export async function repolylineActiveRoute({
       // Deviation vias of the CURRENT stop only, then the live position as a via.
       const vias = [];
       const rawDev = Array.isArray(firstStop.delivery?.deviation_waypoints) ? firstStop.delivery.deviation_waypoints : [];
+      const _validDev = [];
       rawDev.forEach((v) => {
         const vLat = Number(v?.lat);
         const vLon = Number(v?.lng ?? v?.lon);
-        if (Number.isFinite(vLat) && Number.isFinite(vLon)) vias.push({ lat: vLat, lon: vLon });
+        if (Number.isFinite(vLat) && Number.isFinite(vLon)) _validDev.push({ lat: vLat, lon: vLon });
       });
+      // OWNER REPORT (Dec 15 2026): one detour recorded as several fixes close
+      // together collapses to ONE via, so the current leg bends through the
+      // detour once instead of carrying four near-identical routing points.
+      vias.push(...pickDeviationVias(_validDev));
       // OWNER RULE (Dec 2 2026): the live location only belongs in the chain when
       // it is genuinely between the two ends. Sitting on the origin or on the
       // next stop makes the provider collapse the leg, which is how the current

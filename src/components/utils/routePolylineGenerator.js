@@ -18,6 +18,7 @@ import { guardLegGeometry } from './polylineOriginRules';
 import { isPolylineEligibleStop as sharedIsPolylineEligible, hasPendingCyclingLoop as sharedHasPendingCyclingLoop, legContributesVias as sharedLegContributesVias, isCoLocatedStop, coLocatedStopIds, splitDegenerateLegs, expandDegenerateSections } from '../../../base44/functions/rxServerRouteOptimizer/routeRules.js';
 import { haversineKm } from './geoUtils';
 import { getMultiStopRouteGoogle } from '@/components/utils/clientRouteGoogle';
+import { pickDeviationVias } from '@/components/utils/deviationViaPicker';
 import { getPolylineRoutePrefs } from '@/components/utils/polylineRoutePrefs';
 import { winterAdjustedTravelMode } from '@/components/utils/winterModeSettings';
 import { getCyclingMarkerDisplayInfo } from '@/components/utils/deliveryTypeUtils';
@@ -819,10 +820,13 @@ export async function generateRoutePolylines({
   // point of the leg is a via, in timestamp order.
   const getDeviationWaypoints = (delivery) => {
     const raw = Array.isArray(delivery?.deviation_waypoints) ? delivery.deviation_waypoints : [];
-    return raw
+    // OWNER REPORT (Dec 15 2026): near-duplicate fixes from one detour collapse
+    // to ONE via (stop #15's 4 points 175-241m apart became 1). Same rule the
+    // repolyline FAB uses, so every path that rebuilds a leg agrees.
+    return pickDeviationVias(raw
       .filter((p) => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)))
       .sort((a, b) => String(a.timestamp || '').localeCompare(String(b.timestamp || '')))
-      .map((p) => ({ lat: Number(p.lat), lon: Number(p.lng), timestamp: p.timestamp || null }));
+      .map((p) => ({ lat: Number(p.lat), lon: Number(p.lng), timestamp: p.timestamp || null })));
   };
   const groupResults = await Promise.all(modeGroups.map(async (group, groupIdx) => {
     const useVia = groupIdx === 0 && viaValid;

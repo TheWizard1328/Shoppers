@@ -8,6 +8,7 @@ import { smartRefreshManager } from "@/components/utils/smartRefreshManager";
 import { loadBreadcrumbsForDriver } from "@/components/utils/breadcrumbsManager";
 import { getOrFetchHereApiKey } from "@/components/utils/hereApiKeyStore";
 import { getOrFetchPolylineConfig } from "@/components/utils/polylineKeyStore";
+import { pickDeviationVias } from "@/components/utils/deviationViaPicker";
 import { getMultiStopRouteByProvider } from "@/components/utils/routePolylineGenerator";
 import { getInterStoreLocationSync, isInterStoreDelivery } from "@/components/utils/interStoreDisplayName";
 import { Loader2, RotateCcw } from "lucide-react";
@@ -160,7 +161,13 @@ function getDeviationWaypoints(delivery) {
   const ordered = allStamped
     ? [...valid].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
     : valid;
-  return ordered.map(p => ({ lat: Number(p.lat), lon: Number(p.lng) }));
+  // OWNER REPORT (Dec 15 2026): "If there are multiple points within a certain
+  // range of each other then choose 1 good one. IE: Points for Stop #15. There
+  // are 4 that are very close together. only one of these should be used."
+  // A single detour recorded as 4 fixes 175-241m apart becomes ONE via, so the
+  // chain carries the detour without paying for four near-identical routing
+  // points (see deviationViaPicker for the rule).
+  return pickDeviationVias(ordered.map(p => ({ lat: Number(p.lat), lon: Number(p.lng), timestamp: p.timestamp || null })));
 }
 
 /** Perpendicular distance (km) from a point to a line SEGMENT. */
