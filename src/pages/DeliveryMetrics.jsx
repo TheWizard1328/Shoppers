@@ -231,6 +231,7 @@ function DeliveryMetricsInner() {
   // filter from snapping back to All Drivers after a dispatcher picks someone.
   const dispatcherRangeDefaultedRef = useRef(false);
   const dispatcherDriverDefaultedRef = useRef(false);
+  const seededDriversRef = useRef(false);
   
   const availableYears = useMemo(() => {
     const currentYear = businessNow().getFullYear();
@@ -244,6 +245,84 @@ function DeliveryMetricsInner() {
     };
     loadUser();
   }, []);
+
+  // OWNER REPORT (Dec 16 2026): "the drivers filter does not load any drivers when the
+  // page loads. it waits till about 5-10 sec after the page has loaded." loadData only
+  // fills the roster after its AppUser and delivery reads come back, and until then the
+  // toolbar showed the single "My Route" chip instead of the dropdown. window.__appUsers
+  // is the app's own in-memory AppUser list (kept current by updateAppUsersLocally and
+  // the realtime receive path), so the roster is seeded from it as soon as the signed-in
+  // user is known; loadData replaces it with the authoritative list a moment later.
+  useEffect(() => {
+    if (!currentUser || seededDriversRef.current) return;
+    let cancelled = false;
+    let tries = 0;
+    let timer = null;
+
+    const trySeed = () => {
+      try {
+      if (cancelled || seededDriversRef.current) return;
+      const raw = (typeof window !== 'undefined' && Array.isArray(window.__appUsers))
+        ? window.__appUsers.filter(Boolean)
+        : [];
+      if (raw.length === 0) {
+        // Layout has not published its AppUser list yet: keep trying for ~3s, then
+        // leave it to the loader so nothing runs forever.
+        if (tries++ < 12) timer = setTimeout(trySeed, 250);
+        return;
+      }
+      seededDriversRef.current = true;
+      const viewerAppUser = raw.find((au) => String(au?.user_id || au?.id || '') === String(currentUser?.id || '')) || null;
+      const viewerRoles = viewerAppUser?.app_roles || [];
+      const viewerIsAdmin = currentUser?.role === 'admin' || viewerRoles.includes('admin');
+      const viewerSeesRoster = viewerIsAdmin || viewerRoles.includes('dispatcher') || viewerRoles.includes('store_owner');
+      let seeded = [];
+      if (!viewerSeesRoster) {
+        // A plain driver only ever offers themselves here.
+        seeded = [{
+          ...(viewerAppUser || {}),
+          ...currentUser,
+          id: viewerAppUser?.user_id || currentUser.id,
+          user_id: viewerAppUser?.user_id || currentUser.id,
+          user_name: viewerAppUser?.user_name || currentUser.full_name,
+          display_name: viewerAppUser?.user_name || currentUser.full_name
+        }];
+      } else {
+        seeded = raw
+          .filter((au) => (au.app_roles || []).some((r) => r === 'driver' || r === 'admin'))
+          .map((au) => ({
+            ...au,
+            id: au.user_id || au.id,
+            user_id: au.user_id || au.id,
+            display_name: au.user_name,
+            app_role: (au.app_roles || [])[0] || 'driver'
+          }));
+        // Same company scope the loader applies, so another company's drivers never
+        // flash into the list.
+        seeded = filterRowsByCompany(seeded, getEffectiveCompanyIds());
+        // A store owner only offers drivers attached to their own stores.
+        const viewerStoreIds = new Set(viewerAppUser?.store_ids || []);
+        if (!viewerIsAdmin && viewerRoles.includes('store_owner') && viewerStoreIds.size > 0) {
+          const narrowed = seeded.filter((dr) => (dr.store_ids || []).some((sid) => viewerStoreIds.has(sid)));
+          if (narrowed.length > 0) seeded = narrowed;
+        }
+      }
+      if (seeded.length > 0) {
+        setDrivers((prev) => (prev.length > 0 ? prev : sortUsers(seeded)));
+      }
+      } catch (err) {
+        // Never let a seed attempt break the page; the loader still fills the roster.
+        console.warn('[DeliveryMetrics] driver seed skipped:', err?.message || err);
+      }
+    };
+
+    trySeed();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [currentUser]);
 
   useEffect(() => {
     const ranges = getDateRanges(dateRange, selectedYear);
