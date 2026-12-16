@@ -419,6 +419,9 @@ export default function SmartBarcodeScanner({
   const MIN_CAMERA_CODE_LEN = 6;
   const CONFIRM_HITS = 2;
   const CONFIRM_WINDOW_MS = 4000;
+  // Two reads of the same code must land close together to count as "held in
+  // the viewfinder" rather than glimpsed twice as the phone swings past.
+  const CAMERA_CONFIRM_WINDOW_MS = 1200;
 
   // ── SINGLE-READ ACCEPTANCE (owner report Dec 16 2026) ────────────────────
   // Two matching reads inside 4 s was costing a whole extra detection cycle on
@@ -461,15 +464,23 @@ export default function SmartBarcodeScanner({
     const now = Date.now();
     const pending = pendingHitsRef.current;
     const prev = pending.get(trimmed);
-    if (prev && now - prev.firstAt <= CONFIRM_WINDOW_MS) prev.count += 1;
+    if (prev && now - prev.firstAt <= CAMERA_CONFIRM_WINDOW_MS) prev.count += 1;
     else pending.set(trimmed, { count: 1, firstAt: now });
     for (const [k, v] of pending) {
-      if (now - v.firstAt > CONFIRM_WINDOW_MS) pending.delete(k);
+      if (now - v.firstAt > CAMERA_CONFIRM_WINDOW_MS) pending.delete(k);
     }
     const hits = pending.get(trimmed)?.count || 0;
-    // A clean, self-consistent read is filed on the first frame; a short or
-    // ambiguous one still needs its second matching read.
-    const requiredHits = isCompleteRead(trimmed) ? 1 : CONFIRM_HITS;
+    // OWNER REPORT (Dec 16 2026): "only had two RX barcodes in the viewport ...
+    // but yet it somehow detected a receipt barcode from somewhere". A complete
+    // read used to be filed on its FIRST frame, so any barcode that swept
+    // through the aiming band while the phone was being moved — a receipt slip
+    // on the bag or the counter, a label passing the edge — was filed even
+    // though the driver never held it in the viewfinder. Every camera code now
+    // has to be seen in the band on two separate detection passes (about 100 ms
+    // apart at the loop rate) before it counts, which a held label clears
+    // instantly and a glimpse does not. Type (Rx or receipt) still comes from
+    // the code itself, and both can be scanned in one session.
+    const requiredHits = CONFIRM_HITS;
     if (hits < requiredHits) return;
     pending.delete(trimmed);
 
