@@ -1,4 +1,5 @@
 import { getDriverDisplayName } from '../utils/driverUtils';
+import { sortUsers } from '../utils/sorting';
 import { userHasRole } from '../utils/userRoles';
 export { sortDeliveriesByTime } from './deliverySortHelpers';
 
@@ -30,13 +31,10 @@ const isActiveDriverAccount = (driver) => {
   return status === 'active';
 };
 
-// Names sort alphabetically (owner directive Dec 16 2026: "driver names and store
-// names should be correctly sorted too"). sortUsers keys off AppUser.sort_order
-// first, and those values are scattered (1, 2, 3 ... 954), so the dropdown read as
-// scrambled.
-const sortByDriverName = (list) => [...(list || [])].sort((a, b) =>
-  String(getDriverDisplayName(a) || '').localeCompare(String(getDriverDisplayName(b) || ''), undefined, { sensitivity: 'base' })
-);
+// OWNER DIRECTIVE (Dec 16 2026, corrected): the driver dropdown follows the app's
+// DRIVER ORDER (AppUser.sort_order, then name), the same order the Drivers page
+// lists them in. The alphabetical sort was wrong.
+const sortByDriverName = (list) => sortUsers(list);
 
 export function getDriverFilterOptions({ effectiveDrivers = [], effectiveDeliveries = [], selectedDate, currentUser, driverFilter }) {
   return sortByDriverName(

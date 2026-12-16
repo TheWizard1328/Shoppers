@@ -25,7 +25,7 @@ import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, 
 import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import { getEffectiveUser } from "../components/utils/auth";
 import { getDriverDisplayName, getDriverNameForComparison } from '../components/utils/driverUtils';
-import { sortUsers } from '../components/utils/sorting';
+import { sortUsers, sortStores } from '../components/utils/sorting';
 import { filterRowsByCompany, getEffectiveCompanyIds } from '../components/utils/companyScope';
 import SmartRefreshIndicator from '../components/layout/SmartRefreshIndicator';
 import { getReturnCountFromPatientId } from '../components/utils/returnDeliveryUtils';
@@ -651,14 +651,13 @@ function DeliveryMetricsInner() {
     return rows;
   }, [deliveries, driverSelfScope, dispatcherStoreIds, patients]);
 
-  // OWNER DIRECTIVE (Dec 16 2026): "driver names and store names should be
-  // correctly sorted too." sortUsers orders by the AppUser sort_order column first,
-  // and those values are all over the place (Robert 1, Sharuk 2, Anna 3 ... Shawn
-  // 954), so both dropdowns read as scrambled. These filters sort by NAME instead,
-  // case-insensitive, with the store name as the key for stores.
-  const sortDriverNames = (list) => [...(list || [])].sort((a, b) =>
-    String(getDriverDisplayName(a) || '').localeCompare(String(getDriverDisplayName(b) || ''), undefined, { sensitivity: 'base' })
-  );
+  // OWNER DIRECTIVE (Dec 16 2026, corrected): the two filters follow the app's own
+  // DRIVER ORDER and STORE ORDER (AppUser.sort_order and Store.sort_order), the same
+  // order the Drivers and Stores pages list them in. The earlier alphabetical sort
+  // was wrong: "both the Store and driver filters on the Route Metrics page for the
+  // company owner are still alphabetically instead of via the Driver and store
+  // orders."
+  const sortDriverNames = (list) => sortUsers(list);
 
   // ── DRIVERS FILTER LIST ────────────────────────────────────────────────────
   // OWNER DIRECTIVE (Dec 16 2026): "the drivers filter is only showing the drivers
@@ -749,7 +748,7 @@ function DeliveryMetricsInner() {
       if (!st?.id) return false;
       if (selectedStore !== 'all' && String(st.id) === String(selectedStore)) return true;
       return storeIdsWithData.has(String(st.id));
-    }).sort((a, b) => String(a.name || a.abbreviation || '').localeCompare(String(b.name || b.abbreviation || ''), undefined, { sensitivity: 'base' }));
+    }).sort((a, b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity) || String(a.name || '').localeCompare(String(b.name || '')));
   }, [stores, scopedDeliveries, patients, startDate, endDate, selectedStore]);
 
   const metrics = useMemo(() => {
