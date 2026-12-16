@@ -78,10 +78,12 @@ const invokeScanFunction = async (payload) => {
 // already make, so the client-side upload is gone (the function still hands the
 // model a URL, which happens server-side). Every stage is timed so the next
 // report can say where the seconds go.
-export const scanPrescriptionLabel = async ({ file, mode = 'base64', appUser, activePickupStoreIds, nearestStoreId }) => {
+export const scanPrescriptionLabel = async ({ file, mode = 'base64', appUser, activePickupStoreIds, nearestStoreId, compressed = false }) => {
   const startedAt = Date.now();
   const timings = {};
-  const compressedFile = await compressImage(file);
+  // The camera overlay already encodes the frame at the reader's size, so only
+  // photos from another source are compressed here.
+  const compressedFile = compressed ? file : await compressImage(file);
   timings.compressMs = Date.now() - startedAt;
 
   let extractedData;

@@ -110,11 +110,15 @@ function BarcodeColumn({ title, values, onRemove, onSelectBarcode, countColor, s
 // little high or low was decoded by the engine and then thrown away by the
 // band check. The band is now the middle 67% (0.18-0.85): the preview still
 // shows exactly the rows that count, and there is far more room to aim.
-const BAND_TOP = 0.18;
-const BAND_BOTTOM = 0.85;
-// Codes whose centre is within this fraction of the band edge still count, so
-// the lower label of a stacked pair is not thrown away (owner report Dec 16 2026).
-const BAND_EDGE_MARGIN = 0.06;
+const BAND_TOP = 0.14;
+const BAND_BOTTOM = 0.89;
+// OWNER REPORT (Dec 16 2026): "it captured a receipt barcode even though there
+// was only two physical barcodes in the view". The edge margin added in w271 let
+// the native detector accept a code sitting just outside the rows the preview
+// shows, so a barcode the driver could not see could still be filed. The margin
+// is gone and the band itself is wider (0.14-0.89), so the picture on screen is
+// exactly what gets scanned and there is still room for a stacked pair.
+const BAND_EDGE_MARGIN = 0;
 
 /**
  * True when a detected barcode's CENTRE falls inside the aiming band of the

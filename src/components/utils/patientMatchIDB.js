@@ -211,6 +211,54 @@ const scopeStoreIds = (appUser, activePickupStoreIds = [], nearestStoreId = null
 
 // ── Main matching function ───────────────────────────────────────────────────
 
+// ── Decrypted patient cache (owner report Dec 16 2026) ──────────────────────
+// Every scan called getAll('patients'), which decrypts the WHOLE patient store
+// (AES-GCM, per record) under a 6 s timeout. The reader itself answers in about
+// two seconds, so the rest of the wait was this decrypt running again on every
+// scan, and when it overran the timeout getAll resolved [] — which surfaced as
+// "No matching patients found" for a patient who plainly exists. The decrypted
+// list is now kept in memory: the first scan of a session pays once, later scans
+// match instantly, and a timeout falls back to the last good list instead of
+// pretending the store is empty.
+const PATIENT_CACHE_TTL_MS = 5 * 60 * 1000;
+let patientCache = { rows: null, at: 0 };
+
+export const invalidatePatientMatchCache = () => {
+  patientCache = { rows: null, at: 0 };
+};
+
+const loadPatients = async () => {
+  const now = Date.now();
+  if (patientCache.rows && now - patientCache.at < PATIENT_CACHE_TTL_MS) {
+    return patientCache.rows;
+  }
+  const startedAt = now;
+  let rows = [];
+  try {
+    rows = await offlineDB.getAll(offlineDB.STORES.PATIENTS) || [];
+  } catch (e) {
+    console.warn('[patientMatchIDB] patient read failed:', e?.message);
+  }
+  // getAll resolves [] on a timeout, so an empty answer is retried strictly
+  // before it is believed.
+  if (!rows.length) {
+    try {
+      const strict = await offlineDB.getAllStrict?.(offlineDB.STORES.PATIENTS);
+      if (Array.isArray(strict) && strict.length) rows = strict;
+    } catch (e) {
+      console.warn('[patientMatchIDB] strict patient read failed:', e?.message);
+    }
+  }
+  if (rows.length) {
+    patientCache = { rows, at: Date.now() };
+    console.log(`[patientMatchIDB] cached ${rows.length} patients in ${Date.now() - startedAt}ms`);
+  } else if (patientCache.rows) {
+    console.warn('[patientMatchIDB] patient read empty — using the cached list');
+    return patientCache.rows;
+  }
+  return rows;
+};
+
 export const matchPatientFromIDB = async (extractedData, options = {}) => {
   const { appUser, activePickupStoreIds = [], nearestStoreId = null } = options;
 
@@ -219,13 +267,13 @@ export const matchPatientFromIDB = async (extractedData, options = {}) => {
     return { extractedData, exactMatches: [], matches: [] };
   }
 
-  const allPatients = await offlineDB.getAll(offlineDB.STORES.PATIENTS);
+  const allPatients = await loadPatients();
   if (!allPatients || allPatients.length === 0) {
     console.log('[patientMatchIDB] No patients in IDB');
     return { extractedData, exactMatches: [], matches: [] };
   }
 
-  console.log('[patientMatchIDB] ' + allPatients.length + ' patients in IDB');
+  console.log('[patientMatchIDB] ' + allPatients.length + ' patients available');
 
   const scopedStoreIds = scopeStoreIds(appUser, activePickupStoreIds, nearestStoreId);
   let patients = allPatients;

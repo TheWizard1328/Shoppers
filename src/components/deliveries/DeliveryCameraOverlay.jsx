@@ -37,8 +37,14 @@ const calculateSharpness = (canvas, ctx) => {
 };
 
 const CONFIDENCE_THRESHOLD = 80;
-const BURST_COUNT = 5;
-const BURST_INTERVAL = 160; // ms between frames
+// OWNER REPORT (Dec 16 2026): a label scan felt very slow. The reader answers in
+// about 2 s, so the wait was the phone: 5 full-resolution frames each encoded to
+// JPEG (0.92) while the loop was still capturing. Three frames is still enough
+// to pick a sharp one, and only the sharpest is encoded now.
+const BURST_COUNT = 3;
+const BURST_INTERVAL = 120; // ms between frames
+const SCAN_MAX_WIDTH = 1400;      // matches compressImage's default
+const SCAN_JPEG_QUALITY = 0.82;
 const MIN_SHARPNESS = 20;   // if best frame is below this, show "too blurry"
 
 export default function DeliveryCameraOverlay({
@@ -137,7 +143,7 @@ export default function DeliveryCameraOverlay({
 
       console.log('[DeliveryCameraOverlay] Barcode-triggered capture → LLM');
       const file = new File([blob], 'prescription_scan.jpg', { type: 'image/jpeg' });
-      const result = await scanPrescriptionLabel({ file, appUser });
+      const result = await scanPrescriptionLabel({ file, appUser, compressed: true });
 
       if (result.error) throw new Error(result.error);
       setScanResults(result);
@@ -391,8 +397,6 @@ export default function DeliveryCameraOverlay({
     setBurstProgress(0);
 
     const video = videoRef.current;
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d');
 
     // Use a temp canvas for sharpness checks (small, fast)
     const tempCanvas = document.createElement('canvas');
@@ -400,7 +404,10 @@ export default function DeliveryCameraOverlay({
 
     let bestSharpness = -1;
     let bestBlob = null;
-    let bestSharpThumb = null; // for debugging
+    // The sharpest frame is copied into a second canvas as it is found; the JPEG
+    // is encoded once, after the loop, instead of once per frame.
+    const bestCanvas = document.createElement('canvas');
+    const bestCtx = bestCanvas.getContext('2d');
 
     for (let i = 0; i < BURST_COUNT; i++) {
       if (!overlayActiveRef.current) break;
@@ -418,20 +425,22 @@ export default function DeliveryCameraOverlay({
       const sharpness = calculateSharpness(tempCanvas, tempCtx);
       console.log(`[burst] frame ${i}: sharpness=${sharpness.toFixed(1)}`);
 
-      // Draw to main canvas and convert to blob
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92));
-      if (!blob) continue;
-
       if (sharpness > bestSharpness) {
         bestSharpness = sharpness;
-        bestBlob = blob;
+        // Scale to the size the reader wants while copying, so the JPEG is
+        // encoded once at its final size and the helper does not decode and
+        // re-encode the same photo again.
+        const scale = Math.min(1, SCAN_MAX_WIDTH / video.videoWidth);
+        bestCanvas.width = Math.round(video.videoWidth * scale);
+        bestCanvas.height = Math.round(video.videoHeight * scale);
+        bestCtx.drawImage(video, 0, 0, bestCanvas.width, bestCanvas.height);
       }
 
       setBurstProgress(((i + 1) / BURST_COUNT) * 100);
+    }
+
+    if (bestSharpness >= 0) {
+      bestBlob = await new Promise(resolve => bestCanvas.toBlob(resolve, 'image/jpeg', SCAN_JPEG_QUALITY));
     }
 
     if (!bestBlob) {
@@ -457,7 +466,7 @@ export default function DeliveryCameraOverlay({
     setCapturedPhoto(bestBlob);
     try {
       const file = new File([bestBlob], 'prescription_scan.jpg', { type: 'image/jpeg' });
-      const result = await scanPrescriptionLabel({ file, appUser });
+      const result = await scanPrescriptionLabel({ file, appUser, compressed: true });
 
       if (result.error) throw new Error(result.error);
 
