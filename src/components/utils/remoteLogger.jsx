@@ -226,7 +226,12 @@ const GPS_NOISE_MIN_INTERVAL_MS = 5 * 60 * 1000;
 // benign-by-design; they were flooding the App Issue Monitor's error counter
 // and firing owner alerts on every deploy day. Keep locally, ship at most one
 // per 5 min per device.
-const NATIVE_PLUGIN_NOISE_RX = /"code":"ALREADY_STARTED"|"code":"FOREGROUND_SERVICE_START_NOT_ALLOWED"|"Service already started"|Cannot start background location while the app is in the background/;
+// OWNER REPORT (Dec 16 2026, the recurring "put, post errors" sweep): the plugin
+// error arrives BOTH as JSON ('"code":"ALREADY_STARTED"') and as the console's
+// own object rendering ('{message=Service already started code=ALREADY_STARTED}'),
+// and only the quoted forms were filtered — 23 such rows landed in 40 hours from
+// the unquoted shape. Match the bare words too.
+const NATIVE_PLUGIN_NOISE_RX = /"code":"ALREADY_STARTED"|code=ALREADY_STARTED\b|"code":"FOREGROUND_SERVICE_START_NOT_ALLOWED"|code=FOREGROUND_SERVICE_START_NOT_ALLOWED\b|Service already started|Cannot start background location while the app is in the background/;
 let lastNativeNoiseSentAt = 0;
 // Nov 10 2026: 5 minutes still produced ~12 warn rows an hour across devices for
 // a condition that is benign by design (service already running). One per half

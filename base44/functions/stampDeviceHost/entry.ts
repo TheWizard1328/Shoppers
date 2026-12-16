@@ -35,8 +35,15 @@ Deno.serve(async (req) => {
     // next boot without re-registering.
     const rawShell = String(body?.shell || '').trim().toLowerCase();
     const shell = ['apk', 'pwa', 'browser'].includes(rawShell) ? rawShell : '';
+    // HEARTBEAT (owner report Dec 16 2026 — the recurring "put, post errors"): a
+    // device whose UserDevice row was created by ANOTHER account cannot update it
+    // at all, so its 5-minute last_active_at write 403s forever. The client now
+    // hands that heartbeat to this service-role function instead of retrying a
+    // write that can never succeed.
+    const rawLastActive = String(body?.lastActiveAt || '').trim();
+    const lastActiveAt = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z?$/.test(rawLastActive) ? rawLastActive : '';
     if (!deviceIdentifier) return Response.json({ error: 'Missing deviceIdentifier' }, { status: 400 });
-    if (!host && !shell) return Response.json({ error: 'Missing host and shell' }, { status: 400 });
+    if (!host && !shell && !lastActiveAt) return Response.json({ error: 'Missing host, shell and lastActiveAt' }, { status: 400 });
 
     // Self-scoped only: the caller's auth id is the UserDevice.user_id key.
     const authId = String(user.id);
@@ -50,7 +57,7 @@ Deno.serve(async (req) => {
     const deviceInfo = rec.device_info && typeof rec.device_info === 'object' ? { ...rec.device_info } : {};
     const hostSame = !host || (rec.host === host && deviceInfo.host === host);
     const shellSame = !shell || (rec.shell === shell && deviceInfo.shell === shell);
-    if (hostSame && shellSame) return Response.json({ unchanged: true, host, shell });
+    if (hostSame && shellSame && !lastActiveAt) return Response.json({ unchanged: true, host, shell });
 
     if (host) deviceInfo.host = host;
     if (shell) deviceInfo.shell = shell;
@@ -60,6 +67,7 @@ Deno.serve(async (req) => {
     const updated = await base44.asServiceRole.entities.UserDevice.update(rec.id, {
       ...(host ? { host } : {}),
       ...(shell ? { shell } : {}),
+      ...(lastActiveAt ? { last_active_at: lastActiveAt } : {}),
       device_info: deviceInfo,
     });
     const savedHost = updated?.host || updated?.device_info?.host || null;

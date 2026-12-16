@@ -26,6 +26,10 @@ const briefReason = (error) => {
 
 // Dedup the same target+kind within 4s so a 20-call burst shows as one balloon line
 const lastSeen = new Map();
+// Remote capture of the same issue is far rarer than the balloon's 4s window: a
+// call that fails on every poll would otherwise flood the log it is meant to explain.
+const lastLogged = new Map();
+const API_ISSUE_LOG_INTERVAL_MS = 5 * 60 * 1000;
 
 export const publishApiIssue = (error) => {
   try {
@@ -56,6 +60,30 @@ export const publishApiIssue = (error) => {
     if (now - (lastSeen.get(key) || 0) < 4000) return;
     lastSeen.set(key, now);
     if (lastSeen.size > 200) lastSeen.clear();
+    // OWNER REPORT (Dec 16 2026): "we also need to look into all of those put,
+    // post errors that keep showing up." Until now these lived only in the
+    // on-screen balloon: a failed PUT/POST was never written down, so the digest
+    // could not say WHICH call kept failing. Every distinct target+method+status
+    // now also lands in RemoteLogEntry, at most once per 5 minutes per key, as a
+    // single line naming method, entity/function, status and reason. The logger
+    // is imported lazily so this bus (imported by the axios client) never creates
+    // a cycle, and RemoteLogEntry itself is excluded to rule out feedback.
+    try {
+      if (!(target.type === 'entity' && target.name === 'RemoteLogEntry') && !window.__apiIssueLogging) {
+        const k = `logged:${key}`;
+        if (now - (lastLogged.get(k) || 0) > API_ISSUE_LOG_INTERVAL_MS) {
+          lastLogged.set(k, now);
+          if (lastLogged.size > 200) lastLogged.clear();
+          window.__apiIssueLogging = true;
+          import('./remoteLogger')
+            .then(({ remoteLogger }) => {
+              remoteLogger.warn(`[ApiIssue] ${target.method} ${target.type}:${target.name} ${status || ''} ${isRate ? 'Rate limit exceeded' : briefReason(error)}`.replace(/\s+/g, ' '));
+            })
+            .catch(() => {})
+            .finally(() => { window.__apiIssueLogging = false; });
+        }
+      }
+    } catch (_) { /* logging must never break the request path */ }
     window.dispatchEvent(new CustomEvent('apiIssueDetected', {
       detail: {
         at: now, kind, status: status || null, target,

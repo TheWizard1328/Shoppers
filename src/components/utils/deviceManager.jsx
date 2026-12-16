@@ -72,6 +72,29 @@ let memoryRecord = undefined;   // undefined = not loaded yet; null = confirmed 
 let lastSyncAt = 0;
 let lastFailedReadAt = 0;
 let syncInFlight = null;
+// Set for the rest of the session when this device's UserDevice row refuses our
+// writes (403: the row was created by another account, so RLS can never match).
+let updateForbidden = false;
+
+/**
+ * Service-role heartbeat for a device row this account cannot write directly.
+ * stampDeviceHost is callable by any signed-in user, touches ONLY the caller's own
+ * device record, and now carries last_active_at as well as host/shell.
+ */
+const stampViaService = async ({ deviceId, host, shell }) => {
+  try {
+    if (!deviceId) return null;
+    const res = await base44.functions.invoke('stampDeviceHost', {
+      deviceIdentifier: deviceId,
+      ...(host ? { host } : {}),
+      ...(shell ? { shell } : {}),
+      lastActiveAt: new Date().toISOString(),
+    });
+    const data = res?.data || res || {};
+    const device = (data && typeof data === 'object') ? data.device : null;
+    return (device && typeof device === 'object') ? device : null;
+  } catch (_) { return null; }
+};
 
 const getDeviceCacheStorageKey = (userId, deviceId) => `rxdeliver_current_device_${userId}_${deviceId}`;
 const deviceRecordId = (userId, deviceId) => `${DEVICE_RECORD_ID_PREFIX}${userId}_${deviceId}`;
@@ -144,16 +167,37 @@ function maybeSyncDeviceRecord(userId, deviceId) {
         const deviceInfo = rec.device_info && typeof rec.device_info === 'object' ? { ...rec.device_info } : {};
         if (currentHost && deviceInfo.host !== currentHost) deviceInfo.host = currentHost;
         if (currentShell && deviceInfo.shell !== currentShell) deviceInfo.shell = currentShell;
-        const updated = await base44.entities.UserDevice.update(rec.id, {
-          last_active_at: new Date().toISOString(),
+        // OWNER REPORT (Dec 16 2026 — recurring '403 Permission denied for update
+        // operation on UserDevice'): UserDevice is RLS-scoped to created_by === the
+        // caller's email, so a row registered by another account (admin or
+        // service-role) can NEVER be updated by this device. Retrying it every 5
+        // minutes produced the same 403 forever. Once the write is refused we stop
+        // attempting it for this session and let stampDeviceHost (service role,
+        // self-scoped) carry last_active_at + host + shell instead.
+        let updated = null;
+        if (updateForbidden) {
+          updated = await stampViaService({ deviceId, host: currentHost, shell: currentShell });
+        } else {
+          try {
+            updated = await base44.entities.UserDevice.update(rec.id, {
+              last_active_at: new Date().toISOString(),
           // host and shell go out FLAT and nested — older SDK builds drop
           // undeclared nested device_info keys, so the flat field is the reliable one.
-          ...(currentHost || currentShell ? {
-            ...(currentHost ? { host: currentHost } : {}),
-            ...(currentShell ? { shell: currentShell } : {}),
-            device_info: deviceInfo,
-          } : {}),
-        });
+              ...(currentHost || currentShell ? {
+                ...(currentHost ? { host: currentHost } : {}),
+                ...(currentShell ? { shell: currentShell } : {}),
+                device_info: deviceInfo,
+              } : {}),
+            });
+          } catch (upErr) {
+            const st = Number(upErr?.response?.status || upErr?.status || 0);
+            const denied = st === 403 || /permission denied/i.test(String(upErr?.message || ''));
+            if (!denied) throw upErr;
+            updateForbidden = true;
+            console.warn('[DeviceManager] this device row belongs to another account (403) — switching its heartbeat to the service-role stamp');
+            updated = await stampViaService({ deviceId, host: currentHost, shell: currentShell });
+          }
+        }
         const fresh = (updated && typeof updated === 'object') ? { ...rec, ...updated, id: rec.id } : { ...rec };
         memoryRecord = fresh;
         await writeDeviceRecordToIdb(userId, deviceId, fresh).catch(() => {});

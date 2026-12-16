@@ -62,6 +62,17 @@ export default function SmartRefreshIndicator({ inline = false, onManualRefresh 
   const clearTimeoutRef = React.useRef(null);
   const cycleIntervalRef = React.useRef(null);
 
+  // OWNER REPORT (Dec 16 2026): the desktop logged 'Maximum update depth
+  // exceeded ... at SmartRefreshIndicator' twice during a refresh burst. The
+  // effect below depended on smartRefreshActivity.updatedEntities, an ARRAY that
+  // the data context rebuilds on every render, so its own setState calls re-armed
+  // it: setState -> render -> new array identity -> effect -> setState. Keying on
+  // the CONTENTS instead, and skipping state writes that change nothing, ends the
+  // loop while the badges still cycle exactly as before.
+  const updatedEntitiesKey = Array.isArray(smartRefreshActivity?.updatedEntities)
+    ? smartRefreshActivity.updatedEntities.join('|')
+    : '';
+
   useEffect(() => {
     // Clear any pending timeouts/intervals when dependencies change
     if (clearTimeoutRef.current) {
@@ -74,8 +85,9 @@ export default function SmartRefreshIndicator({ inline = false, onManualRefresh 
     }
 
     if (smartRefreshActivity?.updatedEntities && smartRefreshActivity.updatedEntities.length > 0) {
-      setRecentUpdates(smartRefreshActivity.updatedEntities);
-      setCurrentDisplayIndex(0);
+      const _next = smartRefreshActivity.updatedEntities;
+      setRecentUpdates((prev) => (Array.isArray(prev) && prev.join('|') === _next.join('|') ? prev : _next));
+      setCurrentDisplayIndex((prev) => (prev === 0 ? prev : 0));
 
       // CRITICAL: Start cycling through entity badges ONLY while refresh is active
       if (smartRefreshActivity.active && smartRefreshActivity.updatedEntities.length > 1) {
@@ -86,8 +98,8 @@ export default function SmartRefreshIndicator({ inline = false, onManualRefresh 
     } else if (!smartRefreshActivity?.active) {
       // CRITICAL: Immediately clear entity badges when refresh completes
       // This prevents flickering and ensures spinner icon returns
-      setRecentUpdates([]);
-      setCurrentDisplayIndex(0);
+      setRecentUpdates((prev) => (prev.length === 0 ? prev : []));
+      setCurrentDisplayIndex((prev) => (prev === 0 ? prev : 0));
     }
 
     return () => {
@@ -100,7 +112,7 @@ export default function SmartRefreshIndicator({ inline = false, onManualRefresh 
         cycleIntervalRef.current = null;
       }
     };
-  }, [smartRefreshActivity?.active, smartRefreshActivity?.updatedEntities]);
+  }, [smartRefreshActivity?.active, updatedEntitiesKey]);
 
   // Subscribe to online/offline status
   useEffect(() => {
