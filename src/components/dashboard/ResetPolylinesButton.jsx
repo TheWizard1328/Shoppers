@@ -773,116 +773,251 @@ export default function ResetPolylinesButton({
     const originMisses = [];      // legs whose first point is not their predecessor (report only)
     let deviationViasTotal = 0;   // deviation via points handed to the router
 
-    // The chain covers EVERY stop in committed order (finished stops included,
-    // so their legs are redrawn too), from home when the driver has one.
-    const _clientChainStops = sorted;
+    // ── RECORDED-FIRST LEGS + ROUTED RUNS (owner report Dec 15 2026) ────────
+    // "the repolyline FAB is still doing 5 hits to the API for the repolylining
+    // on Roberts route... It should do it this way: 1) Polyline the entire route
+    // - Driving 2) Polyline Cycling Loop 1 3) Polyline Cycling Loop 2. This will
+    // significantly reduce the API calls."
+    //
+    // The pass SHAPE was already one drive plus one per loop (w161). The five
+    // hits were arithmetic, not shape: this route carries 32 stops and 33
+    // recorded deviation points, so the single drive chain was 66 routing
+    // points, and Google Directions caps ONE request at 25 points — the backend
+    // split it into 3 requests and the two loops added 2 more. No pass shape can
+    // fit 66 points into one Google request.
+    //
+    // What does fit: a FINISHED stop already carries the path the driver
+    // actually drove as its own breadcrumb slice, and that slice contains its
+    // deviation points by definition. So a finished stop whose trail is sane
+    // takes its leg from the trail (ZERO API calls) and only legs that were
+    // never driven — or whose trail is unusable — are routed. On Robert's route
+    // that is 30 of 32 legs free, the two unusable ones cost one call each, and
+    // the loops cost nothing because their legs are recorded too.
+    const RECORDED_LEG_MAX_KM = 200;          // a corrupt-precision slice is thousands of km
+    const RECORDED_LEG_END_TOLERANCE_KM = 2;  // the trail has to end at its own stop
+    const _ptKm = (a, b) => {
+      const dLat = (Number(b[0]) - Number(a[0])) * 111.32;
+      const dLon = (Number(b[1]) - Number(a[1])) * 111.32 * Math.max(Math.cos(((Number(a[0]) + Number(b[0])) / 2) * Math.PI / 180), 0.01);
+      return Math.hypot(dLat, dLon);
+    };
 
-    if (!allStopsSealed && _polyAvailable) {
-      // Build waypoint list: origin first, then each stop in order
-      const originPoint = homePosition
-        ? { lat: homePosition.latitude, lon: homePosition.longitude }
-        : null;
+    // Every recorded slice for this route, keyed both ways: the slicer links by
+    // delivery id, a legacy slice only carries stop_order. The master timeline
+    // (stop_order -1) is never a leg.
+    const _rawByDeliveryId = new Map();
+    const _rawByStopOrder = new Map();
+    (breadcrumbSegments || []).forEach(seg => {
+      if (!seg?.encoded_polyline) return;
+      const ord = Number(seg.stop_order);
+      if (ord === -1) return;
+      if (seg.linked_delivery_id) _rawByDeliveryId.set(String(seg.linked_delivery_id), seg);
+      if (Number.isFinite(ord) && ord > 0) _rawByStopOrder.set(ord, seg);
+    });
+    const _findRawSeg = (d) => _rawByDeliveryId.get(String(d.id)) || _rawByStopOrder.get(Number(d.stop_order)) || null;
 
-      const stopPoints = (await Promise.all(_clientChainStops.map(async d => {
+    // Stop coordinates, resolved once. Local lookup only — no API call.
+    const _coordsById = new Map();
+    await Promise.all(sorted.filter(d => d.status !== 'cancelled').map(async d => {
+      try {
         const c = await resolveStopCoords(d, patientMap, storeMap);
-        return c ? { lat: c.latitude, lon: c.longitude, deliveryId: d.id, delivery: d } : null;
-      }))).filter(Boolean);
+        if (c) _coordsById.set(d.id, c);
+      } catch (_) { /* leave unresolved — that leg gets routed */ }
+    }));
 
-      if (stopPoints.length >= 2) {
-        // Insert each stop's deviation_waypoints as vias on its inbound leg so
-        // the regenerated polylines keep the path actually driven.
-        const chain = originPoint
-          ? buildPointChain(originPoint, stopPoints)
-          : buildPointChain(stopPoints[0], stopPoints.slice(1));
-        const deviaTotal = chain.info.viaCounts.reduce((sum, n) => sum + n, 0);
-        deviationViasTotal += deviaTotal;
-        console.log(`[ResetPolylinesButton] Pass 1 — ${chain.points.length} routing points (${deviaTotal} deviation via(s))`);
-        try {
-          const results = await callHereMultiStop(chain.points, 'driving', hereApiKey, polylineLogCtx, chain.info, polylineProvider, polylineApiKey);
-          const drawnByStop = [];
-          results.forEach((r, j) => {
-            if (!r?.deliveryId || !r?.encoded_polyline) return;
-            drawnByStop[j] = { deliveryId: r.deliveryId, polyline: r.encoded_polyline, dist: r.estimated_distance_km, dur: r.estimated_duration_minutes };
-            mergeUpdate(r.deliveryId, {
-              encoded_polyline: r.encoded_polyline,
-              transport_mode: 'driving',
-              ...(r.estimated_distance_km != null ? { estimated_distance_km: r.estimated_distance_km } : {}),
-              ...(r.estimated_duration_minutes != null ? { estimated_duration_minutes: r.estimated_duration_minutes } : {}),
+    // Recorded legs: only a stop that was actually driven has a driven path.
+    const _recordedLegs = new Map(); // deliveryId → { polyline, transportMode, lengthKm }
+    const _recordedRejects = [];
+    for (const d of sorted) {
+      if (d.status === 'cancelled') continue;
+      const status = String(d.status || '').toLowerCase();
+      if (status !== 'completed' && status !== 'failed') continue;
+      const seg = _findRawSeg(d);
+      if (!seg) continue;
+      const polyline = breadcrumbToDeliveryPolyline(seg.encoded_polyline); // 1e7 → 1e5, junk dropped
+      if (!polyline) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: 'undecodable slice' }); continue; }
+      const pts = decodeGooglePolyline(polyline);
+      if (pts.length < 2) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: `slice has ${pts.length} point(s)` }); continue; }
+      let lenKm = 0;
+      for (let i = 1; i < pts.length; i += 1) lenKm += _ptKm(pts[i - 1], pts[i]);
+      if (lenKm > RECORDED_LEG_MAX_KM) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: `slice is ${lenKm.toFixed(0)}km long` }); continue; }
+      const c = _coordsById.get(d.id);
+      if (c && Number.isFinite(Number(c.latitude))) {
+        const endKm = _ptKm(pts[pts.length - 1], [Number(c.latitude), Number(c.longitude)]);
+        if (endKm > RECORDED_LEG_END_TOLERANCE_KM) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: `slice ends ${endKm.toFixed(1)}km from the stop` }); continue; }
+      }
+      _recordedLegs.set(d.id, {
+        polyline,
+        transportMode: seg.transport_mode || d.transport_mode || 'driving',
+        lengthKm: lenKm,
+      });
+    }
+    for (const [id, leg] of _recordedLegs) {
+      mergeUpdate(id, {
+        encoded_polyline: leg.polyline,
+        ...(leg.transportMode ? { transport_mode: leg.transportMode } : {}),
+      });
+    }
+    if (_recordedLegs.size) {
+      console.log(`[ResetPolylinesButton] recorded-first — ${_recordedLegs.size}/${sorted.length} leg(s) taken from the driven trail (0 API calls)`);
+    }
+    if (_recordedRejects.length) {
+      console.warn(`[ResetPolylinesButton] ${_recordedRejects.length} recorded slice(s) unusable, those legs get routed:`, _recordedRejects.slice(0, 6));
+    }
+
+    // Stops inside a cycling loop span are drawn by PASS 2 with cycling geometry,
+    // so the drive pass must not pay for them as well.
+    const _cyclingMarkersOrdered = sorted.filter(d => d.is_cycling_marker);
+    const _loopInteriorIds = new Set();
+    _cyclingMarkersOrdered.forEach(m => {
+      if (!(m.delivery_notes || '').toLowerCase().includes('start')) return;
+      const end = _cyclingMarkersOrdered.find(e =>
+        (e.delivery_notes || '').toLowerCase().includes('end') && Number(e.stop_order) > Number(m.stop_order));
+      if (!end) return;
+      sorted.forEach(d => {
+        const ord = Number(d.stop_order);
+        if (ord > Number(m.stop_order) && ord <= Number(end.stop_order)) _loopInteriorIds.add(d.id);
+      });
+    });
+
+    const _orderedRouteStops = sorted.filter(d => d.status !== 'cancelled');
+    // Contiguous runs of legs that still need routing, in committed order.
+    const _routedRuns = [];
+    let _runAcc = [];
+    _orderedRouteStops.forEach(d => {
+      const covered = _recordedLegs.has(d.id) || _loopInteriorIds.has(d.id);
+      if (covered) { if (_runAcc.length) { _routedRuns.push(_runAcc); _runAcc = []; } }
+      else _runAcc.push(d);
+    });
+    if (_runAcc.length) _routedRuns.push(_runAcc);
+    const _routedLegCount = _routedRuns.reduce((n, r) => n + r.length, 0);
+
+    let _providerRequests = 0;
+    let _apiCalls = 0;
+    // Google Directions takes 25 points per request (origin + 23 waypoints +
+    // destination), so the backend splits a longer chain and every split is a
+    // billed call. Counted here so the toast reports the real budget.
+    const _googleChunks = (nPoints) => Math.max(1, Math.ceil((Math.max(nPoints, 2) - 1) / 24));
+
+    // One provider request for one contiguous run of legs.
+    const _routeRun = async (run, originPoint, tag, mode = 'driving') => {
+      const stopPoints = run.map(d => {
+        const c = _coordsById.get(d.id);
+        return c ? { lat: Number(c.latitude), lon: Number(c.longitude), deliveryId: d.id, delivery: d } : null;
+      }).filter(Boolean);
+      if (stopPoints.length === 0) return;
+      if (!originPoint && stopPoints.length < 2) return;
+      const chain = originPoint
+        ? buildPointChain(originPoint, stopPoints)
+        : buildPointChain(stopPoints[0], stopPoints.slice(1));
+      const deviaTotal = chain.info.viaCounts.reduce((sum, n) => sum + n, 0);
+      deviationViasTotal += deviaTotal;
+      const _chunks = polylineProvider === 'google' ? _googleChunks(chain.points.length) : 1;
+      _providerRequests += 1;
+      _apiCalls += _chunks;
+      console.log(`[ResetPolylinesButton] ${tag} — ${stopPoints.length} leg(s), ${chain.points.length} routing points (${deviaTotal} deviation via(s)) → 1 provider request, ${_chunks} ${polylineProvider} call(s)`);
+      try {
+        const results = await callHereMultiStop(chain.points, mode, hereApiKey, polylineLogCtx, chain.info, polylineProvider, polylineApiKey);
+        const drawnByStop = [];
+        results.forEach((r, j) => {
+          if (!r?.deliveryId || !r?.encoded_polyline) return;
+          drawnByStop[j] = { deliveryId: r.deliveryId, polyline: r.encoded_polyline, dist: r.estimated_distance_km, dur: r.estimated_duration_minutes };
+          mergeUpdate(r.deliveryId, {
+            encoded_polyline: r.encoded_polyline,
+            transport_mode: mode,
+            ...(r.estimated_distance_km != null ? { estimated_distance_km: r.estimated_distance_km } : {}),
+            ...(r.estimated_duration_minutes != null ? { estimated_duration_minutes: r.estimated_duration_minutes } : {}),
+          });
+        });
+
+        // ── LEG ORIGIN VERIFICATION (no extra API calls) ──────────────────
+        // Owner report Dec 14 2026: after a repolyline, stop #16 originated
+        // from #14 instead of #15 and #15 from #17 instead of #14, and a
+        // SECOND run drew them correctly. That is a chain-order defect, so
+        // every drawn leg is now measured against the point it should start
+        // from (its predecessor in the chain, or home for the first leg).
+        // Measurement only — nothing is re-requested, the button stays at one
+        // driving call plus one per cycling loop.
+        const originMismatches = [];
+        stopPoints.forEach((sp, j) => {
+          const drawn = drawnByStop[j];
+          if (!drawn?.polyline) return;
+          const pts = decodeGooglePolyline(drawn.polyline);
+          if (pts.length < 2) return;
+          const prev = j === 0 ? originPoint : stopPoints[j - 1];
+          if (!prev || !Number.isFinite(Number(prev.lat)) || !Number.isFinite(Number(prev.lon))) return;
+          const km = Math.hypot(Number(pts[0][0]) - Number(prev.lat), Number(pts[0][1]) - Number(prev.lon)) * 111;
+          if (km > 0.3) {
+            originMismatches.push({
+              stopOrder: Number(sp.delivery?.stop_order) || null,
+              prevOrder: j === 0 ? 'home' : (Number(stopPoints[j - 1]?.delivery?.stop_order) || null),
+              km: Number(km.toFixed(2)),
             });
-          });
-
-          // ── LEG ORIGIN VERIFICATION (no extra API calls) ──────────────────
-          // Owner report Dec 14 2026: after a repolyline, stop #16 originated
-          // from #14 instead of #15 and #15 from #17 instead of #14, and a
-          // SECOND run drew them correctly. That is a chain-order defect, so
-          // every drawn leg is now measured against the point it should start
-          // from (its predecessor in the chain, or home for the first leg).
-          // Measurement only — nothing is re-requested, the button stays at one
-          // driving call plus one per cycling loop.
-          const originMismatches = [];
-          stopPoints.forEach((sp, j) => {
-            const drawn = drawnByStop[j];
-            if (!drawn?.polyline) return;
-            const pts = decodeGooglePolyline(drawn.polyline);
-            if (pts.length < 2) return;
-            const prev = j === 0 ? originPoint : stopPoints[j - 1];
-            if (!prev || !Number.isFinite(Number(prev.lat)) || !Number.isFinite(Number(prev.lon))) return;
-            const km = Math.hypot(Number(pts[0][0]) - Number(prev.lat), Number(pts[0][1]) - Number(prev.lon)) * 111;
-            if (km > 0.3) {
-              originMismatches.push({
-                stopOrder: Number(sp.delivery?.stop_order) || null,
-                prevOrder: j === 0 ? 'home' : (Number(stopPoints[j - 1]?.delivery?.stop_order) || null),
-                km: Number(km.toFixed(2)),
-              });
-            }
-          });
-          if (originMismatches.length) {
-            console.warn(`[ResetPolylinesButton] ${originMismatches.length} leg(s) drawn from the wrong origin:`, originMismatches);
-            originMisses.push(...originMismatches);
           }
-
-          // ── DEVIATION VIA VERIFICATION (no extra API calls) ───────────────
-          // The vias ride the SAME single chain call that draws the route. This
-          // pass only MEASURES the result: every stop with recorded deviation
-          // points is compared against its own drawn leg, and a leg that misses
-          // a point by more than DEVIATION_VERIFY_KM is reported. Nothing here
-          // re-requests a leg, so the button stays at ONE driving call (+ ONE
-          // cycling call when the route has a loop), which is the owner's API
-          // budget for a completed route.
-          const offenders = [];
-          // Indexed by stopPoints (the array the chain was actually built from) —
-          // _clientChainStops can be LONGER when a stop's coords could not be
-          // resolved, so pairing them by position would verify the wrong leg.
-          stopPoints.forEach((sp, j) => {
-            const d = sp.delivery;
-            const vias = getDeviationWaypoints(d);
-            if (!vias.length) return;
-            const drawn = drawnByStop[j];
-            if (!drawn?.polyline) return;
-            const pts = decodeGooglePolyline(drawn.polyline);
-            if (pts.length < 2) return;
-            const worst = vias.reduce((max, v) => Math.max(max, pointToPolylineKm(v.lat, v.lon, pts)), 0);
-            if (worst > DEVIATION_VERIFY_KM) offenders.push({ deliveryId: d.id, vias, worst, idx: j });
-          });
-          // OWNER DIRECTIVE Nov 5 2026: "Roberts route today should only hit the
-          // API 2x, once for the entire route (Driving) then a second time just
-          // for the cycling route." So the verification never spends an extra
-          // HERE call — a leg that misses its via is REPORTED (console + toast),
-          // not re-requested. The vias were handed to the router in the SAME
-          // single call that drew the route: zero additional API hits.
-          if (offenders.length) {
-            offenders.sort((a, b) => b.worst - a.worst);
-            deviationMisses.push(...offenders.map(o => ({ deliveryId: o.deliveryId, worstKm: Number(o.worst.toFixed(2)) })));
-            console.warn(`[ResetPolylinesButton] ${offenders.length} leg(s) drawn without their deviation point (worst ${offenders[0].worst.toFixed(2)}km) — reported only, no extra API call`);
-          }
-        } catch (err) {
-          console.warn(`[ResetPolylinesButton] Pass 1 multi-stop HERE call failed:`, err?.message || err);
+        });
+        if (originMismatches.length) {
+          console.warn(`[ResetPolylinesButton] ${originMismatches.length} leg(s) drawn from the wrong origin:`, originMismatches);
+          originMisses.push(...originMismatches);
         }
+
+        // ── DEVIATION VIA VERIFICATION (no extra API calls) ───────────────
+        // The vias ride the SAME single chain call that draws the route. This
+        // pass only MEASURES the result: every stop with recorded deviation
+        // points is compared against its own drawn leg, and a leg that misses
+        // a point by more than DEVIATION_VERIFY_KM is reported. Nothing here
+        // re-requests a leg, so the button stays at ONE driving call (+ ONE
+        // cycling call when the route has a loop), which is the owner's API
+        // budget for a completed route.
+        const offenders = [];
+        // Indexed by stopPoints (the array the chain was actually built from) —
+        // a run can be shorter than the route when a stop's coords could not be
+        // resolved, so pairing them by position would verify the wrong leg.
+        stopPoints.forEach((sp, j) => {
+          const d = sp.delivery;
+          const vias = getDeviationWaypoints(d);
+          if (!vias.length) return;
+          const drawn = drawnByStop[j];
+          if (!drawn?.polyline) return;
+          const pts = decodeGooglePolyline(drawn.polyline);
+          if (pts.length < 2) return;
+          const worst = vias.reduce((max, v) => Math.max(max, pointToPolylineKm(v.lat, v.lon, pts)), 0);
+          if (worst > DEVIATION_VERIFY_KM) offenders.push({ deliveryId: d.id, vias, worst, idx: j });
+        });
+        // OWNER DIRECTIVE Nov 5 2026: "Roberts route today should only hit the
+        // API 2x, once for the entire route (Driving) then a second time just
+        // for the cycling route." So the verification never spends an extra
+        // HERE call — a leg that misses its via is REPORTED (console + toast),
+        // not re-requested. The vias were handed to the router in the SAME
+        // single call that drew the route: zero additional API hits.
+        if (offenders.length) {
+          offenders.sort((a, b) => b.worst - a.worst);
+          deviationMisses.push(...offenders.map(o => ({ deliveryId: o.deliveryId, worstKm: Number(o.worst.toFixed(2)) })));
+          console.warn(`[ResetPolylinesButton] ${offenders.length} leg(s) drawn without their deviation point (worst ${offenders[0].worst.toFixed(2)}km) — reported only, no extra API call`);
+        }
+      } catch (err) {
+        console.warn(`[ResetPolylinesButton] Pass 1 multi-stop HERE call failed:`, err?.message || err);
+      }
+    };
+
+    // ── PASS 1: the drive over every leg that still needs routing ────────────
+    if (!allStopsSealed && _polyAvailable) {
+      if (_routedRuns.length === 0) {
+        console.log('[ResetPolylinesButton] Pass 1 — every leg came from the driven trail, no routing call needed');
+      }
+      for (const run of _routedRuns) {
+        const firstIdx = _orderedRouteStops.findIndex(d => d.id === run[0].id);
+        const predecessor = firstIdx > 0 ? _orderedRouteStops[firstIdx - 1] : null;
+        const pc = predecessor ? _coordsById.get(predecessor.id) : null;
+        const originPoint = pc
+          ? { lat: Number(pc.latitude), lon: Number(pc.longitude) }
+          : (homePosition ? { lat: homePosition.latitude, lon: homePosition.longitude } : null);
+        await _routeRun(run, originPoint, 'Pass 1 (driving)');
       }
     }
 
-    // ── PASS 2: Cycling loop patching — ONE call per cycling loop ────────────
-    // Find Start/End marker pairs and re-polyline each loop in a single HERE call (bicycle mode).
+    // ── PASS 2: Cycling loop patching — ONE call per loop that still needs it ─
+    // Find Start/End marker pairs and re-polyline each loop in a single call
+    // (bicycle mode). A loop whose legs all came from the driven trail costs
+    // nothing; only its unrouted legs are requested.
     const cyclingMarkers = sorted.filter(d => d.is_cycling_marker);
 
     if (!allStopsSealed && cyclingMarkers.length >= 2 && _polyAvailable) {
@@ -893,45 +1028,43 @@ export default function ResetPolylinesButton({
         (m.delivery_notes || '').toLowerCase().includes('end')
       );
 
-      console.log(`[ResetPolylinesButton] PASS 2 — ${startMarkers.length} cycling loop(s), 1 API call each`);
+      console.log(`[ResetPolylinesButton] PASS 2 — ${startMarkers.length} cycling loop(s)`);
 
-      // Process each loop independently — each is ONE multi-waypoint cycling call
       for (const startMarker of startMarkers) {
         const matchingEnd = endMarkers.find(e =>
           Number(e.stop_order) > Number(startMarker.stop_order)
         );
         if (!matchingEnd) continue;
 
-        // Every stop of the loop, start marker through end marker, in one call.
         const loopStops = sorted.filter(d =>
           Number(d.stop_order) >= Number(startMarker.stop_order) &&
-          Number(d.stop_order) <= Number(matchingEnd.stop_order)
+          Number(d.stop_order) <= Number(matchingEnd.stop_order) &&
+          d.status !== 'cancelled'
         );
         if (loopStops.length < 2) continue;
 
-        console.log(`[ResetPolylinesButton] Pass 2 — cycling loop: ${loopStops.length} stops → 1 HERE call`);
+        const needsRouting = loopStops.filter(d => !_recordedLegs.has(d.id));
+        if (needsRouting.length === 0) {
+          console.log(`[ResetPolylinesButton] Pass 2 — loop ${startMarker.stop_order}→${matchingEnd.stop_order}: all ${loopStops.length} leg(s) recorded, no call`);
+          continue;
+        }
 
-        // Build waypoints for this loop: stop[0] → stop[1] → ... → stop[N-1]
-        const loopPoints = (await Promise.all(loopStops.map(async d => {
-          const c = await resolveStopCoords(d, patientMap, storeMap);
-          return c ? { lat: c.latitude, lon: c.longitude, deliveryId: d.id, delivery: d } : null;
-        }))).filter(Boolean);
+        // Contiguous runs of the loop's unrouted legs, each chained from the
+        // stop before it inside the loop (the loop entry is the start marker).
+        const runs = [];
+        let acc = [];
+        loopStops.forEach(d => {
+          if (_recordedLegs.has(d.id)) { if (acc.length) { runs.push(acc); acc = []; } }
+          else acc.push(d);
+        });
+        if (acc.length) runs.push(acc);
 
-        if (loopPoints.length < 2) continue;
-
-        // Deviation-aware loop chain: stop[0] → (deviation vias) → stop[1] → ...
-        const chain = buildPointChain(loopPoints[0], loopPoints.slice(1));
-        try {
-          const results = await callHereMultiStop(chain.points, 'cycling', hereApiKey, polylineLogCtx, chain.info, polylineProvider, polylineApiKey);
-          results.forEach(r => {
-            if (!r?.deliveryId || !r?.encoded_polyline) return;
-            mergeUpdate(r.deliveryId, {
-              encoded_polyline: r.encoded_polyline,
-              transport_mode: 'cycling',
-            });
-          });
-        } catch (err) {
-          console.warn(`[ResetPolylinesButton] Pass 2 cycling loop call failed:`, err?.message || err);
+        for (const run of runs) {
+          const idx = loopStops.findIndex(d => d.id === run[0].id);
+          const pred = idx > 0 ? loopStops[idx - 1] : null;
+          const pc = pred ? _coordsById.get(pred.id) : null;
+          const originPoint = pc ? { lat: Number(pc.latitude), lon: Number(pc.longitude) } : null;
+          await _routeRun(run, originPoint, `Pass 2 (cycling loop ${startMarker.stop_order}→${matchingEnd.stop_order})`, 'cycling');
         }
       }
     } else {
@@ -972,6 +1105,10 @@ export default function ResetPolylinesButton({
 
       breadcrumbsToSeal.push(seg);
     }
+
+    // One line the owner can read in the console: where the legs came from and
+    // exactly what the run cost in provider calls.
+    console.log(`[ResetPolylinesButton] summary — ${_recordedLegs.size} leg(s) from the driven trail, ${_routedLegCount} leg(s) routed, ${_recordedRejects.length} unusable trail(s), ${_providerRequests} provider request(s) = ${_apiCalls} API call(s)`);
 
     // ── WRITE BATCH: push all delivery updates ────────────────────────────
     const updateEntries = Array.from(pendingUpdates.entries());
@@ -1031,6 +1168,14 @@ export default function ResetPolylinesButton({
       deviationMisses: deviationMisses.length,
       originMisses: originMisses.length,
       originMissDetail: originMisses.slice(0, 5),
+      // API accounting for the owner: a leg taken from the driven trail costs
+      // nothing, and each provider request can still split into several Google
+      // calls when its chain is longer than Google's 25-point cap.
+      recordedLegs: _recordedLegs.size,
+      routedLegs: _routedLegCount,
+      recordedRejects: _recordedRejects.length,
+      providerRequests: _providerRequests,
+      apiCalls: _apiCalls,
     };
   };
 
@@ -1096,9 +1241,14 @@ export default function ResetPolylinesButton({
         const missed = polylineResults.reduce((sum, r) => sum + (Number(r?.deviationMisses) || 0), 0);
         const badOrigin = polylineResults.reduce((sum, r) => sum + (Number(r?.originMisses) || 0), 0);
         const legs = polylineResults.reduce((sum, r) => sum + (Number(r?.deliveriesUpdated) || 0), 0);
+        const fromTrail = polylineResults.reduce((sum, r) => sum + (Number(r?.recordedLegs) || 0), 0);
+        const routed = polylineResults.reduce((sum, r) => sum + (Number(r?.routedLegs) || 0), 0);
+        const apiCalls = polylineResults.reduce((sum, r) => sum + (Number(r?.apiCalls) || 0), 0);
         toast({
           title: 'Polylines regenerated',
           description: `${legs} leg${legs === 1 ? '' : 's'} updated`
+            + ` • ${fromTrail} from the driven trail, ${routed} routed`
+            + ` • ${apiCalls} API call${apiCalls === 1 ? '' : 's'}`
             + (viasUsed ? ` • ${viasUsed} deviation waypoint${viasUsed === 1 ? '' : 's'} routed` : ' • no deviation points recorded')
             + (missed ? ` • ${missed} leg${missed === 1 ? '' : 's'} did not follow its deviation` : '')
             + (badOrigin ? ` • ${badOrigin} leg${badOrigin === 1 ? '' : 's'} started from the wrong stop (run it again to confirm)` : ''),

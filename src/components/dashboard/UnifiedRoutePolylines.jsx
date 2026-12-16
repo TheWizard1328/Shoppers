@@ -718,6 +718,52 @@ function UnifiedRoutePolylines({
   // Blue current leg LAST: same canvas, so it paints on top of every red leg.
   if (currentLines.length) lines.push(...currentLines);
 
+  // ── DEVIATION DOTS ON EVERY OTHER LEG (owner request Dec 15 2026) ──────────
+  // "I am also supposed to be seeing the deviation points on the map even for
+  // finished routes as blue dots." The CURRENT leg already draws its own points
+  // orange (Dec 11 2026) and that stays. Every other stop — finished stops on a
+  // completed route and the legs still ahead — now draws its recorded deviation
+  // points as small blue dots, so the detours a stop's leg bent through stay
+  // visible after the route is done instead of vanishing with the current leg.
+  // Purely decorative (interactive={false}) and on the same rotated canvas as
+  // the orange ones, so taps, marker collapse and the crosshair GPS behave
+  // exactly as before.
+  const _currentStopIds = new Set();
+  driverStops.forEach((stops, driverId) => {
+    if (!showAll && selectedDriverId && selectedDriverId !== "all" && driverId !== selectedDriverId) return;
+    const cur = stops.incomplete.find((s) => s?.isNextDelivery === true);
+    if (cur) _currentStopIds.add(cur.id);
+  });
+  const deviationDots = [];
+  driverStops.forEach((stops, driverId) => {
+    if (!showAll && selectedDriverId && selectedDriverId !== "all" && driverId !== selectedDriverId) return;
+    [...stops.complete, ...stops.incomplete, ...stops.pending].forEach((s) => {
+      if (!s || _currentStopIds.has(s.id)) return;
+      const vias = Array.isArray(s.deviation_waypoints) ? s.deviation_waypoints : [];
+      vias.forEach((p, i) => {
+        const lat = Number(p?.lat);
+        const lng = Number(p?.lng);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+        deviationDots.push(
+          <CircleMarker
+            key={`dev-dot-${driverId}-${s.id}-${i}`}
+            center={[lat, lng]}
+            radius={4}
+            renderer={deviationRenderer}
+            interactive={false}
+            pathOptions={{
+              color: "#ffffff",
+              weight: 1,
+              fillColor: "#3b82f6",
+              fillOpacity: 1,
+            }}
+          />
+        );
+      });
+    });
+  });
+  if (deviationDots.length) lines.push(...deviationDots);
+
   if (!rendererReady) return null;
   return lines.length ? <>{lines}</> : null;
 }
