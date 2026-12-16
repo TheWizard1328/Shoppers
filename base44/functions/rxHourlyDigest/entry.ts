@@ -263,6 +263,18 @@ Deno.serve(async (req) => {
     const weakByDevice = new Map<string, { count: number; first: number; last: number }>();
     const nolockByDevice = new Map<string, number>();
     const realFaults: any[] = [];
+    // ── STALE-CODE ERRORS WITH THEIR TIMES (owner request Dec 16 2026) ───────
+    // "In the future when we see these errors that look like holding a stale copy
+    // of code or stale chunks can we get time stamps for when it happened.
+    // Because I'm pretty certain most of the time those errors were from before
+    // the app had been restarted a few times after updates."
+    // His phone and tablet both run the preview path and pick up each push, so a
+    // chunk failure is a DEPLOY-WINDOW artifact: the old page asks for a hashed
+    // chunk that the new build replaced. A count alone cannot tell him that, but
+    // the clock time can - it either lands on a deploy or it does not. Every
+    // stale-chunk row is now kept with its local time so the digest can print
+    // "Robert's phone, 1:01 PM" instead of "8 times in the last hour".
+    const staleChunkHits: any[] = [];
     let bridgeUncaught = 0, bridgeHandled = 0;
 
     for (const r of rows) {
@@ -319,7 +331,24 @@ Deno.serve(async (req) => {
 
       // OWNER RULE: a stale-chunk dynamic-import failure right after a deploy is
       // noise, not a significant fault. It is still counted as an error above.
+      // The narrow test (unchanged) is what keeps a deploy-window chunk failure
+      // out of realFaults. The wider one only decides what gets a timestamp, so
+      // a genuine 'ChunkErrorBoundary: Stale chunk' fault is still reported.
       const staleChunk = /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(msg);
+      if (staleChunk || /Stale chunk|stale-asset rejection/i.test(msg)) {
+        const assetMatch = msg.match(/https?:\/\/[^\s"')]+/);
+        staleChunkHits.push({
+          device: dev,
+          user: r?.user_name || '',
+          at_ms: t,
+          at: clockLabel(t),
+          kind: /purging caches/i.test(msg) ? 'recovering'
+            : /persists/i.test(msg) ? 'recovery-failed'
+            : /stale-asset rejection/i.test(msg) ? 'rejected-stale-asset'
+            : 'stale-chunk',
+          asset: assetMatch ? assetMatch[0].split('/').pop() : '',
+        });
+      }
       if (isErr && !staleChunk && REAL_FAULT_PATTERNS.some((re) => re.test(msg))) {
         realFaults.push({ device: dev, user: r?.user_name || '', prefix, at: t });
       }
@@ -371,6 +400,25 @@ Deno.serve(async (req) => {
         gps_nolock: nolock,
       },
       signatures,
+      // Stale-code / stale-chunk errors with the exact local time of each one,
+      // grouped per device, so the owner can match them against a deploy or a
+      // restart instead of guessing from a count (owner request Dec 16 2026).
+      stale_chunks: (() => {
+        const byDev = new Map<string, any>();
+        for (const h of staleChunkHits) {
+          const cur = byDev.get(h.device) || { device: h.device, count: 0, first_at: h.at, last_at: h.at, first_ms: h.at_ms, last_ms: h.at_ms, times: [], kinds: {}, assets: [] };
+          cur.count += 1;
+          if (h.at_ms < cur.first_ms) { cur.first_ms = h.at_ms; cur.first_at = h.at; }
+          if (h.at_ms > cur.last_ms) { cur.last_ms = h.at_ms; cur.last_at = h.at; }
+          if (!cur.times.includes(h.at)) cur.times.push(h.at);
+          cur.kinds[h.kind] = (cur.kinds[h.kind] || 0) + 1;
+          if (h.asset && !cur.assets.includes(h.asset)) cur.assets.push(h.asset);
+          byDev.set(h.device, cur);
+        }
+        return Array.from(byDev.values())
+          .map((d) => ({ ...d, span_min: Math.round((d.last_ms - d.first_ms) / 60000), assets: d.assets.slice(0, 3) }))
+          .sort((a, b) => b.count - a.count);
+      })(),
       // One churn total for the whole hour (owner rule Dec 3 2026).
       churn: {
         total: churnRows.length,
@@ -380,6 +428,21 @@ Deno.serve(async (req) => {
       weak_sustained: weakSustained,
       bridge: { uncaught: bridgeUncaught, handled: bridgeHandled },
       significant: { is: significant, reasons },
+      // Ready-to-send sentence naming the times, so the digest can never report a
+      // stale-code error as a bare count again (owner request Dec 16 2026).
+      stale_chunks_line: (() => {
+        if (!staleChunkHits.length) return '';
+        const byDev = new Map<string, any>();
+        for (const h of staleChunkHits) {
+          const cur = byDev.get(h.device) || { count: 0, times: [] as string[] };
+          cur.count += 1;
+          if (!cur.times.includes(h.at)) cur.times.push(h.at);
+          byDev.set(h.device, cur);
+        }
+        return Array.from(byDev.entries())
+          .map(([dev, d]: [string, any]) => `${dev} ${d.count} at ${d.times.join(', ')}`)
+          .join('; ');
+      })(),
       debug: DEBUG.slice(0, 8),
       skip_line: 'No drivers on duty or on break in the last hour and no significant errors - hourly digest skipped.',
     });
