@@ -1113,6 +1113,95 @@ export default function ResetPolylinesButton({
       breadcrumbsToSeal.push(seg);
     }
 
+    // ── PASS 4: COVERAGE AUDIT — no stop may be left without a leg ───────────
+    // OWNER RULES (Dec 16 2026): "The only two rules for polyline generation
+    // should be if a route has been reoptimized then it should get all the active
+    // stops repolyline. If the route is complete and the repolyline button is
+    // clicked then all stops should either be read polyline according to the
+    // current rules and then updated from the saved breadcrumb encoded polylines
+    // unless all the stops in that driver's route have saved breadcrumbs then we
+    // just update from the breadcrumbs only. There shouldn't be any kind of rules
+    // that says skip this stop during polyline generation."
+    // Every earlier pass can leave a gap: a loop interior waits for PASS 2 and
+    // gets nothing when its end marker is missing, a stop whose coordinates do
+    // not resolve is dropped from its chain, a provider run can fail, and with no
+    // provider key PASS 1 never runs at all. This audit closes every one of those:
+    // anything still uncovered is routed in its own contiguous run from its real
+    // predecessor, and if that is impossible it is drawn straight from that
+    // predecessor so the map never shows a hole. Zero extra cost when the earlier
+    // passes already covered the route (the normal case).
+    const _coveredIds = new Set(pendingUpdates.keys());
+    const _missingStops = _orderedRouteStops.filter(d => !_coveredIds.has(d.id));
+    if (_missingStops.length) {
+      const _orderIndex = new Map(_orderedRouteStops.map((d, i) => [d.id, i]));
+      const _runs = [];
+      let _acc = [];
+      _missingStops
+        .slice()
+        .sort((a, b) => (_orderIndex.get(a.id) ?? 0) - (_orderIndex.get(b.id) ?? 0))
+        .forEach((d) => {
+          const idx = _orderIndex.get(d.id) ?? 0;
+          const prevIdx = _acc.length ? (_orderIndex.get(_acc[_acc.length - 1].id) ?? -2) : -2;
+          if (_acc.length && idx !== prevIdx + 1) { _runs.push(_acc); _acc = []; }
+          _acc.push(d);
+        });
+      if (_acc.length) _runs.push(_acc);
+
+      if (!allStopsSealed && _polyAvailable) {
+        for (const run of _runs) {
+          const firstIdx = _orderIndex.get(run[0].id) ?? 0;
+          const predecessor = firstIdx > 0 ? _orderedRouteStops[firstIdx - 1] : null;
+          const pc = predecessor ? _coordsById.get(predecessor.id) : null;
+          const originPoint = pc
+            ? { lat: Number(pc.latitude), lon: Number(pc.longitude) }
+            : (homePosition ? { lat: homePosition.latitude, lon: homePosition.longitude } : null);
+          const mode = run.some(d => String(d.transport_mode || '').toLowerCase() === 'cycling') ? 'cycling' : 'driving';
+          await _routeRun(run, originPoint, 'Pass 4 (coverage)', mode);
+        }
+      }
+
+      // Anything the router could not draw (no key, provider failure, no
+      // coordinates) is closed with a straight line from its predecessor. A
+      // straight leg is honest geometry; a missing one is the hole he reported.
+      const _straightDrawn = [];
+      const _stillMissing = [];
+      const _keptExisting = [];
+      for (const d of _missingStops) {
+        if (pendingUpdates.has(d.id)) continue;
+        // A stop that already holds geometry has no hole: never overwrite a real
+        // leg with a straight line just because this run could not route it.
+        if (d.encoded_polyline) { _keptExisting.push(Number(d.stop_order) || null); continue; }
+        const idx = _orderIndex.get(d.id) ?? 0;
+        const predecessor = idx > 0 ? _orderedRouteStops[idx - 1] : null;
+        const pc = predecessor ? _coordsById.get(predecessor.id) : null;
+        const c = _coordsById.get(d.id);
+        if (!c || !Number.isFinite(Number(c.latitude))) { _stillMissing.push(Number(d.stop_order) || null); continue; }
+        const from = pc
+          ? [Number(pc.latitude), Number(pc.longitude)]
+          : (homePosition ? [Number(homePosition.latitude), Number(homePosition.longitude)] : null);
+        if (!from) { _stillMissing.push(Number(d.stop_order) || null); continue; }
+        const straight = encodeGooglePolyline([from, [Number(c.latitude), Number(c.longitude)]]);
+        mergeUpdate(d.id, {
+          encoded_polyline: straight,
+          transport_mode: String(d.transport_mode || 'driving').toLowerCase() === 'cycling' ? 'cycling' : 'driving',
+        });
+        _straightDrawn.push(Number(d.stop_order) || null);
+      }
+      if (_straightDrawn.length) {
+        console.warn(`[ResetPolylinesButton] coverage — ${_straightDrawn.length} stop(s) drawn straight from their predecessor (no routing available): ${_straightDrawn.join(', ')}`);
+      }
+      if (_keptExisting.length) {
+        console.log(`[ResetPolylinesButton] coverage — ${_keptExisting.length} stop(s) kept their existing leg (this run could not route them): ${_keptExisting.join(', ')}`);
+      }
+      if (_stillMissing.length) {
+        console.warn(`[ResetPolylinesButton] coverage — ${_stillMissing.length} stop(s) have no resolvable coordinates, so no leg can be drawn: ${_stillMissing.join(', ')}`);
+      }
+      const _finalCovered = _orderedRouteStops.filter(d => pendingUpdates.has(d.id)).length;
+      console.log(`[ResetPolylinesButton] coverage — ${_finalCovered}/${_orderedRouteStops.length} stop(s) now carry a leg (${_missingStops.length} were missing after the passes)`);
+    } else {
+      console.log(`[ResetPolylinesButton] coverage — all ${_orderedRouteStops.length} stop(s) carry a leg`);
+    }
+
     // One line the owner can read in the console: where the legs came from and
     // exactly what the run cost in provider calls.
     console.log(`[ResetPolylinesButton] summary — ${_recordedLegs.size} leg(s) from the driven trail, ${_routedLegCount} leg(s) routed, ${_recordedRejects.length} unusable trail(s), ${_providerRequests} provider request(s) = ${_apiCalls} API call(s)`);
