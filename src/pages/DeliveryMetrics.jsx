@@ -651,6 +651,15 @@ function DeliveryMetricsInner() {
     return rows;
   }, [deliveries, driverSelfScope, dispatcherStoreIds, patients]);
 
+  // OWNER DIRECTIVE (Dec 16 2026): "driver names and store names should be
+  // correctly sorted too." sortUsers orders by the AppUser sort_order column first,
+  // and those values are all over the place (Robert 1, Sharuk 2, Anna 3 ... Shawn
+  // 954), so both dropdowns read as scrambled. These filters sort by NAME instead,
+  // case-insensitive, with the store name as the key for stores.
+  const sortDriverNames = (list) => [...(list || [])].sort((a, b) =>
+    String(getDriverDisplayName(a) || '').localeCompare(String(getDriverDisplayName(b) || ''), undefined, { sensitivity: 'base' })
+  );
+
   // ── DRIVERS FILTER LIST ────────────────────────────────────────────────────
   // OWNER DIRECTIVE (Dec 16 2026): "the drivers filter is only showing the drivers
   // with deliveries for the most recent date. It should be showing the active users
@@ -706,10 +715,10 @@ function DeliveryMetricsInner() {
         if (name && namesWithStops.has(name)) return true;
         return (dr?.store_ids || []).includes(selectedStore);
       });
-      return dedupe([...narrowed, ...selectedEntry]);
+      return sortDriverNames(dedupe([...narrowed, ...selectedEntry]));
     }
 
-    return dedupe([...drivers.filter(isActiveAccount), ...selectedEntry]);
+    return sortDriverNames(dedupe([...drivers.filter(isActiveAccount), ...selectedEntry]));
   }, [drivers, scopedDeliveries, startDate, endDate, selectedStore, storeFilteredPatientIds, selectedDriver]);
 
   // ── STORES FILTER LIST (owner request Dec 4 2026) ─────────────────────────
@@ -736,11 +745,11 @@ function DeliveryMetricsInner() {
       const storeId = d.store_id || (d.patient_id ? patientStoreById.get(String(d.patient_id)) : null);
       if (storeId) storeIdsWithData.add(String(storeId));
     }
-    return stores.filter((st) => {
+    return filterRowsByCompany(stores, getEffectiveCompanyIds()).filter((st) => {
       if (!st?.id) return false;
       if (selectedStore !== 'all' && String(st.id) === String(selectedStore)) return true;
       return storeIdsWithData.has(String(st.id));
-    });
+    }).sort((a, b) => String(a.name || a.abbreviation || '').localeCompare(String(b.name || b.abbreviation || ''), undefined, { sensitivity: 'base' }));
   }, [stores, scopedDeliveries, patients, startDate, endDate, selectedStore]);
 
   const metrics = useMemo(() => {
