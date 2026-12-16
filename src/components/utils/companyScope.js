@@ -129,6 +129,28 @@ export const invalidateCompanyStoreScope = () => {
  * so the filter has to exist at render time too. This hook resolves the company's
  * store ids for that, and re-resolves when the pick changes.
  */
+/**
+ * Row-level company gate for records that carry their own company stamp (stores,
+ * app users, payroll). Unattributable rows are KEPT — hiding a record on a guess
+ * is worse than showing it — so this never empties a page that has no company data.
+ */
+export function rowMatchesCompany(row, companyIds, field = 'company_id') {
+  if (!companyIds || companyIds.size === 0) return true;
+  if (!row) return false;
+  const single = row[field];
+  if (single) return companyIds.has(String(single));
+  if (Array.isArray(row.company_ids) && row.company_ids.length > 0) {
+    return row.company_ids.some((id) => companyIds.has(String(id)));
+  }
+  return true;
+}
+
+export function filterRowsByCompany(rows, companyIds, field = 'company_id') {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!companyIds || companyIds.size === 0) return list;
+  return list.filter((row) => rowMatchesCompany(row, companyIds, field));
+}
+
 export function useCompanyStoreScope() {
   const [state, setState] = React.useState(() => ({
     companyId: getSelectedCompanyId(),

@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useDevice } from '@/components/utils/DeviceContext';
+import { useCompanyStoreScope, filterRowsByCompany } from '@/components/utils/companyScope';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -160,9 +161,14 @@ export default function DriverSettings() {
   }, [freshAppUsers, appUsers]);
 
   // Get all users with driver role - show ALL drivers regardless of status (deduplicated by ID)
+  const { companyIds: activeCompanyIds } = useCompanyStoreScope();
+
   const drivers = useMemo(() => {
     const seen = new Set();
-    const driverUsers = users.filter((user) => {
+    // COMPANY SCOPE (owner directive Dec 15 2026): another company's drivers are
+    // not this user's business.
+    const scopedUsers = filterRowsByCompany(users, activeCompanyIds);
+    const driverUsers = scopedUsers.filter((user) => {
       if (!user || !user.app_roles || !Array.isArray(user.app_roles)) return false;
       if (seen.has(user.id)) return false; // Skip duplicates
       seen.add(user.id);
@@ -170,7 +176,7 @@ export default function DriverSettings() {
       return user.app_roles.includes('driver');
     });
     return sortUsers(driverUsers);
-  }, [users]);
+  }, [users, activeCompanyIds]);
 
   // Filter drivers based on search and city
   const filteredDrivers = useMemo(() => {

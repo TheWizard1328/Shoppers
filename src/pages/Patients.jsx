@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useDevice } from '@/components/utils/DeviceContext';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { base44 } from '@/api/base44Client';
+import { useCompanyStoreScope } from '@/components/utils/companyScope';
 import { useGlobalFilters } from '../components/utils/globalFilters';
 import { getEffectiveUser } from "../components/utils/auth";
 import { userHasRole, isAppOwner, canEditPatientRecords } from '../components/utils/userRoles';
@@ -914,8 +915,19 @@ export default function Patients() {
   }, [headerElement, isMobile]);
 
   // Memoized filtered patients - MOVED EARLIER TO FIX INITIALIZATION ERROR
+  const { storeIds: companyStoreIds } = useCompanyStoreScope();
+
   const filteredPatients = useMemo(() => {
     let availablePatients = allPatients || [];
+
+    // COMPANY SCOPE (owner directive Dec 15 2026): patients belong to a store, and
+    // a store to a company, so a company-assigned user only sees their own
+    // company's patients. A patient with no store is kept rather than hidden.
+    if (companyStoreIds && companyStoreIds.size > 0) {
+      availablePatients = availablePatients.filter(
+        (patient) => !patient?.store_id || companyStoreIds.has(String(patient.store_id))
+      );
+    }
 
     // SIMPLIFIED: Dispatcher filtering by store_id only
     if (currentUser && (userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin')) {
@@ -956,7 +968,7 @@ export default function Patients() {
       // Enrich patient object with last_delivery_date if not already present
       last_delivery_date: getDeliveryStats(patient.id).lastDeliveryDate
     }));
-  }, [allPatients, searchTerm, storeFilter, statusFilter, selectedCityId, stores, getDeliveryStats, currentUser]);
+  }, [allPatients, searchTerm, storeFilter, statusFilter, selectedCityId, stores, getDeliveryStats, currentUser, companyStoreIds]);
 
   // The global filter stores selectedDate as 'yyyy-MM-dd'. new Date('2026-11-10')
   // parses as UTC midnight, which lands on the previous day west of UTC (Nov 13

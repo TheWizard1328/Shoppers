@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { base44 } from '@/api/base44Client';
+import { useCompanyStoreScope, filterRowsByCompany } from '@/components/utils/companyScope';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -59,6 +60,15 @@ export default function StoreInvoices() {
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear().toString());
   const [selectedMonth, setSelectedMonth] = useState(String(new Date().getMonth() + 1).padStart(2, '0'));
   const [allInvoices, setAllInvoices] = useState([]);
+  // COMPANY SCOPE (owner directive Dec 15 2026): a company-assigned user only ever
+  // sees their own company's invoices. Gated at RENDER, not at load: this page's
+  // mount effect can run before UserProvider registers the user's company, which
+  // would have loaded the unscoped set.
+  const { companyIds: activeCompanyIds } = useCompanyStoreScope();
+  const scopedInvoices = useMemo(
+    () => filterRowsByCompany(allInvoices, activeCompanyIds),
+    [allInvoices, activeCompanyIds]
+  );
   // Invoices follow each store's own sort_order, the same ordering the stats
   // card, store pickers and route lists use.
   const [storeSortMap, setStoreSortMap] = useState(new Map());
@@ -247,7 +257,7 @@ export default function StoreInvoices() {
   };
 
   const deleteDrafts = (ids) => {
-    const drafts = allInvoices.filter((inv) => ids.includes(inv.id) && inv.status === 'draft');
+    const drafts = scopedInvoices.filter((inv) => ids.includes(inv.id) && inv.status === 'draft');
     if (drafts.length === 0) {
       showNotice('warning', 'Only draft invoices can be deleted.');
       return;
@@ -280,25 +290,25 @@ export default function StoreInvoices() {
 
   // ── TAB OPTIONS ────────────────────────────────────────────────────────────
   const yearOptions = useMemo(() => {
-    const years = [...new Set(allInvoices.map((inv) => inv.billing_year).filter(Boolean))]
+    const years = [...new Set(scopedInvoices.map((inv) => inv.billing_year).filter(Boolean))]
       .sort((a, b) => b - a)
       .map((year) => ({ value: String(year), label: String(year) }));
     return [{ value: 'all', label: 'All Years' }, ...years];
-  }, [allInvoices]);
+  }, [scopedInvoices]);
 
   const monthOptions = useMemo(() => {
     const scoped = yearFilter === 'all'
-      ? allInvoices
-      : allInvoices.filter((inv) => String(inv.billing_year) === String(yearFilter));
+      ? scopedInvoices
+      : scopedInvoices.filter((inv) => String(inv.billing_year) === String(yearFilter));
     const monthsPresent = [...new Set(scoped.map((inv) => inv.billing_month).filter(Boolean))]
       .sort((a, b) => a - b)
       .map((month) => ({ value: String(month), label: MONTH_NAMES[month - 1] || `Month ${month}` }));
     return [{ value: 'all', label: 'All Months' }, ...monthsPresent];
-  }, [allInvoices, yearFilter]);
+  }, [scopedInvoices, yearFilter]);
 
   const companyOptions = useMemo(() => {
     const seen = new Map();
-    allInvoices.forEach((inv) => {
+    scopedInvoices.forEach((inv) => {
       const name = (inv.company_name || '').trim();
       if (!name) return;
       const key = inv.company_id || name;
@@ -308,11 +318,11 @@ export default function StoreInvoices() {
       .sort((a, b) => a[1].localeCompare(b[1]))
       .map(([key, name]) => ({ value: String(key), label: name }));
     return [{ value: 'all', label: 'All Companies' }, ...list];
-  }, [allInvoices]);
+  }, [scopedInvoices]);
 
   // ── FILTERED SET ───────────────────────────────────────────────────────────
   const invoices = useMemo(() => {
-    const filtered = allInvoices.filter((inv) => {
+    const filtered = scopedInvoices.filter((inv) => {
       if (yearFilter !== 'all' && String(inv.billing_year) !== String(yearFilter)) return false;
       if (monthFilter !== 'all' && String(inv.billing_month) !== String(monthFilter)) return false;
       if (companyFilter !== 'all') {
@@ -340,7 +350,7 @@ export default function StoreInvoices() {
       if (byCompany !== 0) return byCompany;
       return String(a.invoice_number || '').localeCompare(String(b.invoice_number || ''));
     });
-  }, [allInvoices, yearFilter, monthFilter, companyFilter, storeSortMap]);
+  }, [scopedInvoices, yearFilter, monthFilter, companyFilter, storeSortMap]);
 
   const draftInvoices = invoices.filter(inv => inv.status === 'draft');
   const pendingInvoices = invoices.filter(inv => inv.status === 'pending_approval');

@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { useCompanyStoreScope, filterRowsByCompany } from '@/components/utils/companyScope';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { DollarSign, Share2, Loader2, RefreshCw, User } from "lucide-react";
@@ -1022,6 +1023,8 @@ export default function DriverPayroll() {
     setTimeout(() => {isManualChangeRef.current = false;}, 200);
   }, [selectedCityId, selectedDriverId, selectedYear, payrollData?.payrollRecords]);
 
+  const { companyIds: activeCompanyIds } = useCompanyStoreScope();
+
   const refreshPayrollRecords = useCallback(async () => {
     if (!currentPeriod || !payrollData?.payrollRecords) {
       return;
@@ -1032,12 +1035,17 @@ export default function DriverPayroll() {
     const periodStart = toLocalYMD(currentPeriod.start);
     const periodEnd = toLocalYMD(currentPeriod.end);
 
-    const filtered = payrollData.payrollRecords.filter((r) =>
-    r.pay_period_start === periodStart && r.pay_period_end === periodEnd
+    // COMPANY SCOPE (owner directive Dec 15 2026): a company-assigned user sees
+    // only their own company's payroll rows.
+    const filtered = filterRowsByCompany(
+      payrollData.payrollRecords.filter((r) =>
+        r.pay_period_start === periodStart && r.pay_period_end === periodEnd
+      ),
+      activeCompanyIds
     );
 
     setPayrollRecords(filtered);
-  }, [currentPeriod, payrollData?.payrollRecords]);
+  }, [currentPeriod, payrollData?.payrollRecords, activeCompanyIds]);
 
   // All useCallback hooks must be declared here, before useEffect
   const handleCaptureScreenshot = useCallback(async () => {

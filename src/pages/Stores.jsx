@@ -14,6 +14,7 @@ import { mergeUsersWithAppUsers } from "../components/utils/driverUtils";
 import { userHasRole, isAppOwner, isDriverLevelStoresViewer } from "../components/utils/userRoles";
 import { useUser } from "../components/utils/UserContext";
 import { useAppData } from "../components/utils/AppDataContext";
+import { useCompanyStoreScope, filterRowsByCompany } from "../components/utils/companyScope";
 import SmartRefreshIndicator from '../components/layout/SmartRefreshIndicator';
 import StoreOnlineStatusBanner from '../components/stores/StoreOnlineStatusBanner';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
@@ -105,14 +106,19 @@ export default function StoresPage() {
   // clutter/confusion. Admins and dispatchers still see every store
   // (active + inactive) since they manage store status here.
   const isPureDriverViewer = !!(pageUser && userHasRole(pageUser, 'driver') && !userHasRole(pageUser, 'admin') && !userHasRole(pageUser, 'dispatcher') && !userHasRole(pageUser, 'store_owner'));
+  const { companyIds: activeCompanyIds } = useCompanyStoreScope();
+
   const visibleStores = React.useMemo(() => {
     let list = isPureDriverViewer ? stores.filter((store) => store.status !== 'inactive') : stores;
+    // COMPANY SCOPE (owner directive Dec 15 2026): a company-assigned user must not
+    // see another company's stores — the page's own IndexedDB seed is unscoped.
+    list = filterRowsByCompany(list, activeCompanyIds);
     if (companyFilter !== 'all') {
       const company = activeCompanies.find((c) => String(c.id) === String(companyFilter));
       if (company) list = list.filter((store) => storeMatchesCompany(store, company));
     }
     return list;
-  }, [stores, isPureDriverViewer, companyFilter, activeCompanies, storeMatchesCompany]);
+  }, [stores, isPureDriverViewer, companyFilter, activeCompanies, storeMatchesCompany, activeCompanyIds]);
 
   // ----- Dispatcher limited view for ALL stores -----
   // Dispatchers see every store card in the limited format: basic header
