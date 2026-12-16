@@ -43,6 +43,32 @@ const API_ISSUE_LOG_INTERVAL_MS = 5 * 60 * 1000;
 // individually.
 const STALL_WINDOW_MS = 1200;
 const STALL_MIN_CALLS = 3;
+
+// ── RESUME GRACE (owner note Dec 16 2026 13:01) ────────────────────────────
+// "Most of these timeout errors happen the moment I bring my phone back from an
+// extended time where the app was background or minimized." Exactly right, and
+// it is structural: while the page is hidden the browser throttles its timers
+// and the radio sleeps, so the pending polls all fire together the instant it
+// returns — version lookup, emergency alerts, usage badge, background sync,
+// owner resolver, COD badge — into a socket and a cellular link that are still
+// re-establishing, so each one burns its full 15s cap and they all report at
+// once. They retry straight away and succeed. A timeout inside the first 20s
+// after a resume is therefore expected, not a fault: it is recorded once for
+// diagnostics and never raises a balloon. A real 4xx/5xx still shows at any
+// time, and outside that window nothing changes.
+const RESUME_GRACE_MS = 20000;
+let lastResumeAt = 0;
+let resumeReported = false;
+try {
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') { lastResumeAt = Date.now(); resumeReported = false; }
+    });
+  }
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('pageshow', () => { lastResumeAt = Date.now(); resumeReported = false; });
+  }
+} catch (_) { /* non-browser */ }
 let stallBuffer = [];
 let stallTimer = null;
 
@@ -108,6 +134,19 @@ export const publishApiIssue = (error) => {
     const kind = isRate ? 'rate_limit' : 'error';
     const key = `${kind}:${target.type}:${target.name}:${target.method}`;
     const now = Date.now();
+    // Post-resume burst: no response at all, within the grace window. Record the
+    // first one of the burst for diagnostics, keep the rest off both the balloon
+    // and the log so a single resume cannot look like an outage.
+    if (!status && kind === 'error' && lastResumeAt && now - lastResumeAt < RESUME_GRACE_MS) {
+      if (resumeReported) return;
+      resumeReported = true;
+      try {
+        import('./remoteLogger').then(({ remoteLogger }) => {
+          remoteLogger.warn(`[ApiIssue] resumed from background ${Math.round((now - lastResumeAt) / 1000)}s ago — ${String(target.method || '').toUpperCase()} ${target.type}:${target.name} timed out while the link re-established; the remaining burst is suppressed (retried automatically)`);
+        }).catch(() => {});
+      } catch (_) {}
+      return;
+    }
     if (now - (lastSeen.get(key) || 0) < 4000) return;
     lastSeen.set(key, now);
     if (lastSeen.size > 200) lastSeen.clear();
