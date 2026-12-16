@@ -18,7 +18,7 @@ import { locationTracker } from "@/components/utils/locationTracker";
 import { getCurrentDevice } from '@/components/utils/deviceManager';
 import { liveDistanceTracker } from "@/components/utils/liveDistanceTracker";
 import { globalFilters } from "@/components/utils/globalFilters";
-import { userHasRole, isAppOwner } from '@/components/utils/userRoles';
+import { userHasRole, isAppOwner, canEditPatientRecords } from '@/components/utils/userRoles';
 import { useUser } from '@/components/utils/UserContext';
 import { useAppData } from '@/components/utils/AppDataContext';
 import { optimizeRoute } from '@/components/utils/routeOptimizer';
@@ -3156,10 +3156,14 @@ function Dashboard() {
   }, []);
 
   const handleEditPatient = useCallback((patient) => {
+    // OWNER DIRECTIVE (Dec 15 2026): "only the Dispatchers and App Owner should
+    // have access to edit patient records." The stop card menu item is already
+    // limited to that set; this refuses the opener itself.
+    if (!canEditPatientRecords(currentUser)) return;
     setEditingPatient(patient);
     setPatientFormCallback(null);
     setShowPatientForm(true);
-  }, []);
+  }, [currentUser]);
 
   const handleCreatePatientFromDelivery = useCallback((callback, initialData = null, mode = null) => {
     setEditingPatient(initialData);

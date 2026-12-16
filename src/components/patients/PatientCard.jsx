@@ -2,7 +2,7 @@ import React, { useMemo, useState, useEffect } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { isAppOwner, userHasRole } from "../utils/userRoles";
+import { isAppOwner, userHasRole, canEditPatientRecords } from "../utils/userRoles";
 import {
   Phone,
   MapPin,
@@ -262,6 +262,10 @@ export default function PatientCard({
           </div>
 
           <div className="flex flex-col items-center ml-2">
+            {/* OWNER DIRECTIVE (Dec 15 2026): "only the Dispatchers and App Owner
+                should have access to edit patient records." The pencil is the
+                Patients page edit entry, so it renders for exactly that set. */}
+            {canEditPatientRecords(currentUser) &&
             <Button
               variant="ghost"
               size="icon"
@@ -273,6 +277,7 @@ export default function PatientCard({
 
               {isBackfilling ? <Loader2 className="w-4 h-4 animate-spin text-label" /> : <Edit className="w-4 h-4" />}
             </Button>
+            }
             <Button
               variant="ghost"
               size="icon"

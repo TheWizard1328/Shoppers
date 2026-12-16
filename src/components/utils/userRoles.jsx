@@ -130,6 +130,23 @@ export const TESTING_USER_IDS = [
 export const TESTING_USER_EMAILS = [];
 
 /**
+ * PATIENT RECORD EDITING (owner directive Dec 15 2026): "only the Dispatchers and
+ * App Owner should have access to edit patient records."
+ *
+ * Exactly that set: the dispatcher role, plus the app owner (who holds the admin
+ * role and is the pinned account). A driver never edits a patient file, and an
+ * admin or store owner who is not the app owner no longer does either. Creating a
+ * patient is NOT covered here — a driver still adds a new patient while building
+ * a delivery from a scanned Rx — so this gates only the edit paths: the Patients
+ * page Edit button, the stop card's Edit Patient item and the form openers behind
+ * them.
+ */
+export const canEditPatientRecords = (user) => {
+  if (!user) return false;
+  return isAppOwner(user) || userHasRole(user, 'dispatcher');
+};
+
+/**
  * RESTRICTED SIDEBAR — accounts whose sidebar is trimmed by owner directive.
  *
  * Riyaz J, the company owner of RGistics, carries app_roles ['admin', 'driver'],

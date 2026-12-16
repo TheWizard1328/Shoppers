@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { CheckCircle, Edit, History, Locate, MoreVertical, RotateCcw, Trash2, User, XCircle, ExternalLink } from "lucide-react";
 import { isInterStoreDelivery } from '../utils/interStoreDisplayName';
+import { canEditPatientRecords } from '../utils/userRoles';
 import { shouldUseRegularTiming, useRetroTiming } from '../utils/timeRoundingHelper';
 import { activatePatientViewOverlay } from '../patient-portal/PatientViewOverlay';
 
@@ -73,7 +74,12 @@ export default function StopCardFooterMenu(props) {
   const canShowEdit = !!(canManageStop && (!routeCompleted || isAdminOrOwner) && (isActiveDelivery || isActivePickup || isFinishedPickup || isFinishedRegularDelivery));
 
   const isDriverOnly = !!(userHasRole?.(currentUser, 'driver') && !userHasRole?.(currentUser, 'admin') && !isAppOwner?.(currentUser));
-  const canShowEditPatient = !!(!isDispatcherOnly && !isDriverOnly && onEditPatient && patient && canManageStop && (isActiveDelivery || isFinishedRegularDelivery) && !isInterStore);
+  // OWNER DIRECTIVE (Dec 15 2026): "only the Dispatchers and App Owner should have
+  // access to edit patient records." This replaces the old rule, which showed the
+  // item to admins and the owner but hid it from a dispatcher-only viewer (and
+  // needed canManageStop, which a stripped dispatcher card never has). Patient
+  // editing no longer depends on stop management, so the dispatcher keeps it.
+  const canShowEditPatient = !!(canEditPatientRecords(currentUser) && onEditPatient && patient && (isActiveDelivery || isFinishedRegularDelivery) && !isInterStore);
 
   // OWNER FEATURE (Oct 22 2026): Update GPS now also covers store pickups and
   // InterStore stops — same eligibility rules as deliveries (active/finished

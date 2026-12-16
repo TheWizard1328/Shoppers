@@ -4,7 +4,7 @@ import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { base44 } from '@/api/base44Client';
 import { useGlobalFilters } from '../components/utils/globalFilters';
 import { getEffectiveUser } from "../components/utils/auth";
-import { userHasRole, isAppOwner } from '../components/utils/userRoles';
+import { userHasRole, isAppOwner, canEditPatientRecords } from '../components/utils/userRoles';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
@@ -1321,6 +1321,11 @@ export default function Patients() {
   }, [editingPatient, selectedPatient, patientFormCallback, patientFormMode]);
 
   const handleEditPatient = useCallback((patient) => {
+    // OWNER DIRECTIVE (Dec 15 2026): "only the Dispatchers and App Owner should
+    // have access to edit patient records." The pencil is already hidden for
+    // everyone else; this refuses the opener itself so a stale handler cannot
+    // slip the form open.
+    if (!canEditPatientRecords(currentUser)) return;
     // On mobile, don't auto-open the details sheet when the user taps Edit on a
     // card — opening the form is enough. Selecting the patient here would slide
     // the MobilePatientDetailsSheet up behind the form, so it reappears every
@@ -1329,7 +1334,7 @@ export default function Patients() {
     if (!isMobile) setSelectedPatient(patient);
     setEditingPatient(patient);
     setShowPatientForm(true);
-  }, [isMobile]);
+  }, [isMobile, currentUser]);
 
   const handleDeletePatient = useCallback(async (patient) => {
     // Allow admins to delete patients
