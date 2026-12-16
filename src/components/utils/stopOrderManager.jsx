@@ -56,6 +56,55 @@ const etaToMinutes = (etaStr) => {
  * @param {boolean} skipPolylineIfNoOrderChange - legacy, unused
  * @returns {Promise<{sortedDeliveries: Array, orderChanged: boolean}>}
  */
+/**
+ * Redraw the active legs a renumber invalidated, using the same recorded-first
+ * pass the optimizer uses. Patches are merged into the full record before the
+ * IDB write so a partial patch can never replace a stored row.
+ */
+const redrawLegsAfterRenumber = async ({ driverId, deliveryDate, deliveries }) => {
+  try {
+    const { repolylineActiveRoute } = await import('./repolylineActiveRoute');
+    let patients = [];
+    let stores = [];
+    let appUsers = [];
+    try { patients = (await offlineDB.getAll(offlineDB.STORES.PATIENTS)) || []; } catch (_) {}
+    try { stores = (await offlineDB.getAll(offlineDB.STORES.STORES)) || []; } catch (_) {}
+    try { appUsers = (await offlineDB.getAll(offlineDB.STORES.APP_USERS)) || []; } catch (_) {}
+    let hereApiKey = null;
+    try {
+      const keyStore = await import('./hereApiKeyStore');
+      hereApiKey = await keyStore.getOrFetchHereApiKey();
+    } catch (_) {}
+    const out = await repolylineActiveRoute({
+      deliveries,
+      patients,
+      stores,
+      appUsers,
+      hereApiKey,
+      driverId,
+      source: 'stop_order_repair',
+    });
+    const patches = out?.patches;
+    if (!patches || patches.size === 0) return;
+    const merged = deliveries.map((d) => (patches.has(d.id) ? { ...d, ...patches.get(d.id) } : d));
+    await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, merged);
+    try {
+      await base44.functions.invoke('bulkUpdateDeliveries', {
+        updates: [...patches.entries()].map(([id, data]) => ({ id, data })),
+        silent: true,
+      });
+    } catch (writeErr) {
+      console.warn('[StopOrderManager] leg redraw server write failed:', writeErr?.message || writeErr);
+    }
+    console.warn(`[StopOrderManager] redrew ${patches.size} leg(s) for ${out.stops} active stop(s) | driver=${driverId} | date=${deliveryDate}`);
+    try {
+      window.dispatchEvent(new CustomEvent('routeReordered', { detail: { driverId, deliveryDate, source: 'stop_order_repair' } }));
+    } catch (_) {}
+  } catch (e) {
+    console.warn('[StopOrderManager] leg redraw after renumber failed:', e?.message || e);
+  }
+};
+
 export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, skipPolylineRegeneration = false, skipPolylineIfNoOrderChange = false, providedDeliveries = null) => {
   // ── STEP 1: Read all route deliveries (caller's live list first, then IDB) ───
   // OWNER REPORT (Dec 9 2026): the route kept holes (17, 20) and a duplicated
@@ -165,8 +214,22 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
   const ordered = [...sortedFinished, ...sortedIncomplete];
 
   // ── STEP 3: Assign sequential stop_order 1..N, collect only changed records ──
+  // ── LEGS MUST FOLLOW THE NUMBERS (owner report Dec 16 2026 13:47) ──────────
+  // "my route seems to have gotten re-optimized but the polylines didn't get
+  // updated with that optimization. the stops from Beverly onward are polyline
+  // in the wrong order compared to the stop order numbers."
+  // This pass renumbers the route but used to write ONLY stop_order, so every
+  // stop whose number moved kept a leg drawn for its OLD position. His live route
+  // proves it: active stops 17..22 carry legs stamped 26,27,30,31,32,33 (their
+  // numbers in earlier sequences), so the map draws each leg from the wrong
+  // predecessor while the cards read 17..22. A stored leg is only valid when it
+  // was drawn for the number the stop now holds (polyline_from_order), so a
+  // renumbered ACTIVE stop whose stamp no longer matches has its leg cleared in
+  // the same write and is then redrawn below. Finished stops keep their history.
   const changedRecords = [];
   const changedIds = [];
+  const legsInvalidated = [];
+  const TERMINAL_ORDER = new Set(['completed', 'failed', 'cancelled']);
 
   for (let i = 0; i < ordered.length; i++) {
     const delivery = ordered[i];
@@ -174,7 +237,18 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
     const newStopOrder = i + 1;
     const currentStopOrder = Number(delivery.stop_order);
     if (currentStopOrder !== newStopOrder) {
-      changedRecords.push({ ...delivery, stop_order: newStopOrder });
+      const rec = { ...delivery, stop_order: newStopOrder };
+      const st = String(delivery.status || '').toLowerCase();
+      const stamp = delivery.polyline_from_order == null ? null : Number(delivery.polyline_from_order);
+      const hasLeg = !!delivery.encoded_polyline || Number.isFinite(stamp);
+      if (!TERMINAL_ORDER.has(st) && hasLeg && Number.isFinite(stamp) && stamp !== newStopOrder) {
+        rec.encoded_polyline = null;
+        rec.polyline_from_order = null;
+        rec.estimated_distance_km = null;
+        rec.estimated_duration_minutes = null;
+        legsInvalidated.push(rec.id);
+      }
+      changedRecords.push(rec);
       changedIds.push(delivery.id);
     }
   }
@@ -244,8 +318,22 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
   try {
     let _bulkOk = false;
     try {
+      const _legCleared = new Set(legsInvalidated);
       await base44.functions.invoke('bulkUpdateDeliveries', {
-        updates: changedRecords.map((rec) => ({ id: rec.id, data: { stop_order: rec.stop_order } })),
+        updates: changedRecords.map((rec) => ({
+          id: rec.id,
+          data: {
+            stop_order: rec.stop_order,
+            // A leg drawn for the stop's old number is cleared in the SAME write,
+            // never left behind to be drawn from the wrong predecessor.
+            ...(_legCleared.has(rec.id) ? {
+              encoded_polyline: null,
+              polyline_from_order: null,
+              estimated_distance_km: null,
+              estimated_duration_minutes: null,
+            } : {}),
+          },
+        })),
         silent: true,
       });
       _bulkOk = true;
@@ -261,7 +349,15 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
     if (!_bulkOk) {
       await Promise.allSettled(
         changedRecords.map((rec) =>
-          base44.entities.Delivery.update(rec.id, { stop_order: rec.stop_order }).catch((err) => {
+          base44.entities.Delivery.update(rec.id, {
+            stop_order: rec.stop_order,
+            ...(_legCleared.has(rec.id) ? {
+              encoded_polyline: null,
+              polyline_from_order: null,
+              estimated_distance_km: null,
+              estimated_duration_minutes: null,
+            } : {}),
+          }).catch((err) => {
             console.warn(`[StopOrderManager] Server write failed for ${rec.id}:`, err?.message || err);
           })
         )
@@ -271,7 +367,18 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
     exitBatchSilentMode();
   }
 
-  return { sortedDeliveries: repairedOrder, orderChanged: true };
+  // ── STEP 9: redraw the legs this renumber orphaned ────────────────────────
+  // Clearing alone would leave the map blank from the first moved stop onward.
+  // repolylineActiveRoute is recorded-first (w243), so a renumber normally costs
+  // ONE provider call for the remaining chain and nothing for finished legs.
+  // Fire-and-forget: callers get their numbers back immediately, the geometry
+  // lands a moment later and the map repaints on routeReordered.
+  if (legsInvalidated.length > 0) {
+    console.warn(`[StopOrderManager] cleared ${legsInvalidated.length} leg(s) drawn for an old position — redrawing them for the new order`);
+    redrawLegsAfterRenumber({ driverId, deliveryDate, deliveries: repairedOrder }).catch(() => {});
+  }
+
+  return { sortedDeliveries: repairedOrder, orderChanged: true, legsInvalidated: legsInvalidated.length };
 };
 
 /**

@@ -783,8 +783,29 @@ async function _performRouteOptimizationInner({
           }).length;
         } catch (_) { return 0; }
       })();
+      // ── MIS-STAMPED LEGS ALSO FORCE THE REPAIR (owner report Dec 16 2026 13:47)
+      // "the stops from Beverly onward are polyline in the wrong order compared to
+      // the stop order numbers." A leg is only valid when it was drawn for the
+      // number its stop now holds (polyline_from_order). His live route had active
+      // stops at 17..22 carrying legs stamped 26,27,30,31,32,33 — drawn for their
+      // positions in earlier sequences — so every one of those legs started at a
+      // stop that is no longer its predecessor, while the engine's leg COUNT still
+      // looked complete and the repair was skipped. Counting the mismatches as
+      // uncovered means any optimization now redraws them.
+      const _newOrderById = new Map((optimizeData?.writeBatch || []).filter((w) => w?.id).map((w) => [w.id, w?.data?.stop_order]));
+      const _misStampedLegs = (resolvedDeliveries || []).filter((d) => {
+        if (!d?.id || !d.encoded_polyline) return false;
+        const st = String(d.status || '').toLowerCase();
+        if (st === 'pending' || TERMINAL_STATUSES.includes(st)) return false;
+        const stamp = d.polyline_from_order == null ? null : Number(d.polyline_from_order);
+        const ord = _newOrderById.get(d.id) != null ? _newOrderById.get(d.id) : d.stop_order;
+        return Number.isFinite(stamp) && Number.isFinite(Number(ord)) && stamp !== Number(ord);
+      }).length;
+      if (_misStampedLegs > 0) {
+        console.warn(`[RouteOptimization] ${source} — ${_misStampedLegs} active leg(s) were drawn for an older position than their stop number — forcing the repolyline repair`);
+      }
       const _isStartRun = source === 'start_button' || source === 'terminal_out_of_order';
-      const _engineCoveredRoute = _enginePolyLegs >= _activeStopsNeedingLeg;
+      const _engineCoveredRoute = _enginePolyLegs >= _activeStopsNeedingLeg && _misStampedLegs === 0;
       const _engineDrewFullSet = engineResult?.polylinesDrawn === true && _enginePolyLegs > 0
         && _engineCoveredRoute && !_isStartRun;
       if (_engineDrewFullSet) {
