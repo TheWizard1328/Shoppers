@@ -1,7 +1,7 @@
 import React from 'react';
 import { useDevice } from '@/components/utils/DeviceContext';
 import { createPageUrl } from '@/utils';
-import { userHasRole, isSquareBlocked } from '@/components/utils/userRoles';
+import { userHasRole, isSquareBlocked, isSidebarRestricted } from '@/components/utils/userRoles';
 import { useNavigate } from 'react-router-dom';
 import { useMobileNavigation } from '@/components/navigation/MobileNavigationProvider';
 import { useBookedOffBadge } from './useBookedOffBadge';
@@ -138,6 +138,9 @@ const MobileBottomNav = React.forwardRef(function MobileBottomNav({ currentUser,
   // OWNER DIRECTIVE (Dec 15 2026): Riyaz must not see any Square link or page, so
   // his admin branch below loses both the Balances and the Square COD tabs.
   const squareBlocked = isSquareBlocked(currentUser);
+  // The same account list also loses the Scheduling tab (owner directive Dec 15
+  // 2026: "hide Driver Activity & Scheduling for Riyaz").
+  const sidebarRestricted = isSidebarRestricted(currentUser);
 
   let navItems = [];
 
@@ -193,6 +196,9 @@ const MobileBottomNav = React.forwardRef(function MobileBottomNav({ currentUser,
 
   if (squareBlocked) {
     navItems = navItems.filter((item) => item.page !== 'SquareBalances' && item.page !== 'SquareManagement');
+  }
+  if (sidebarRestricted) {
+    navItems = navItems.filter((item) => item.page !== 'DriverScheduleCalendar' && item.page !== 'DriverActivity');
   }
 
   return (

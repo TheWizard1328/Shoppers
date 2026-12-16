@@ -130,39 +130,46 @@ export const TESTING_USER_IDS = [
 export const TESTING_USER_EMAILS = [];
 
 /**
- * SQUARE — accounts that must never see any Square link or page
- * (owner directives Dec 15 2026: "need to fix it so that Riyaz does not see the
- * Square Card Balances link or page", then "Actually Riyaz Should not see any of
- * the Square links or pages.").
+ * RESTRICTED SIDEBAR — accounts whose sidebar is trimmed by owner directive.
  *
- * Riyaz J is the company owner of RGistics and carries app_roles
- * ['admin', 'driver'], which is exactly the gate that opens the whole Square
- * section for every admin — so the exclusion cannot be role-based. This closes
- * the Square section label, COD's to Collect, Card Balances, Card Locations and
- * Finance Audit in the sidebar, the Balances and Square COD tabs in the mobile
- * bar, the badge data feeds, and the four pages themselves (SquareBalances,
- * SquareManagement, SquareLocationConfigs, SquareSyncAudit) through
- * SquareAccessGate, so a bookmark or a typed URL cannot open them either.
+ * Riyaz J, the company owner of RGistics, carries app_roles ['admin', 'driver'],
+ * so every admin and driver gate in the app opens for him. The owner has decided
+ * what his sidebar may contain (Dec 15 2026):
+ *   "need to fix it so that Riyaz does not see the Square Card Balances link or
+ *    page", then "Actually Riyaz Should not see any of the Square links or pages",
+ *   then "Also remove all of the Admin section for Riyaz ... Then also hide
+ *    Driver Activity & Scheduling for Riyaz."
+ * So this one list closes: the whole Square area, the Admin section, Driver
+ * Activity and Scheduling. The exclusion is by account, never by role.
+ *
  * Matched against BOTH ids a user object can carry (the platform auth id and the
  * AppUser record id), like TESTING_USER_IDS, plus email for a re-invited account.
+ * Admin Metrics is NOT in the list: the owner moved it out of the Admin section
+ * into its own row between Drivers and Driver Activity, so it is no longer part
+ * of the section that was closed.
  */
-export const SQUARE_BLOCKED_IDS = [
+export const SIDEBAR_RESTRICTED_IDS = [
   '696864d0272bdb66d4914833', // Riyaz J — auth id (AppUser.user_id)
   '68dfe4315da920d393ee7cda', // Riyaz J — AppUser record id
 ];
-export const SQUARE_BLOCKED_EMAILS = [];
+export const SIDEBAR_RESTRICTED_EMAILS = [];
 
-/** True when this account must not see any Square link, tab or page. */
-export const isSquareBlocked = (user) => {
+/** True when this account's sidebar is trimmed by the list above. */
+export const isSidebarRestricted = (user) => {
   if (!user) return false;
   const ids = [user.id, user.user_id, user.auth_user_id].filter(Boolean).map(String);
-  if (ids.some((id) => SQUARE_BLOCKED_IDS.includes(id))) return true;
+  if (ids.some((id) => SIDEBAR_RESTRICTED_IDS.includes(id))) return true;
   const email = String(user.email || '').toLowerCase();
-  return !!email && SQUARE_BLOCKED_EMAILS.includes(email);
+  return !!email && SIDEBAR_RESTRICTED_EMAILS.includes(email);
 };
 
-/** Kept for the earlier balances-only call sites; same answer. */
-export const isSquareBalancesBlocked = isSquareBlocked;
+/** The Square area follows the same account list (kept as its own name because
+ *  Square also has page-level gates: SquareAccessGate reads this). */
+export const SQUARE_BLOCKED_IDS = SIDEBAR_RESTRICTED_IDS;
+export const SQUARE_BLOCKED_EMAILS = SIDEBAR_RESTRICTED_EMAILS;
+export const isSquareBlocked = isSidebarRestricted;
+/** Older name kept so the existing call sites keep reading correctly. */
+export const isSquareBalancesBlocked = isSidebarRestricted;
 
 /** True for the App Owner and for anyone on the testing list. */
 export const isTestingUser = (user) => {

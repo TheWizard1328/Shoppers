@@ -19,7 +19,7 @@ let _sidebarFridgeCfg = { safe_min: 2, safe_max: 6, danger_buffer: 2 };
     if (typeof ft?.danger_buffer === 'number') _sidebarFridgeCfg.danger_buffer = ft.danger_buffer;
   } catch (_) {}
 })();
-import { userHasRole, isAppOwner, isSquareBlocked } from '../utils/userRoles';
+import { userHasRole, isAppOwner, isSquareBlocked, isSidebarRestricted } from '../utils/userRoles';
 // CODE SCAN (Nov 24 2026, #2 follow-up): the 158KB balances module used to be imported
 // statically here, which kept it in the boot bundle. Only the colour scale is needed
 // eagerly; the loader and the two dialogs are lazy chunks now.
@@ -249,6 +249,13 @@ export default function AppSidebar({
   // Card Balances, Card Locations and Finance Audit, plus the badge data feed and
   // the low-balance alert. The pages themselves are refused in SquareAccessGate.
   const squareBlocked = isSquareBlocked(currentUser);
+  // Same account list, wider scope: the owner also closed the Admin section,
+  // Driver Activity and Scheduling to Riyaz (Dec 15 2026).
+  const sidebarRestricted = isSidebarRestricted(currentUser);
+  // Admin Metrics is no longer part of the Admin section — it is its own row in
+  // the band between Drivers and Driver Activity — so it stays for the same
+  // accounts the Admin list used to give it to.
+  const canSeeAdminMetrics = userHasRole(currentUser, 'admin') || isAppOwner(currentUser);
   // A store-owner-only account (no admin role) — the interface that must not
   // carry Card Locations or Finance Audit.
   const isStoreOwnerOnlyViewer = userHasRole(currentUser, 'store_owner') && !userHasRole(currentUser, 'admin');
@@ -549,7 +556,7 @@ export default function AppSidebar({
             </Link>
             }
 
-      {(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'driver')) &&
+      {!sidebarRestricted && (userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'driver')) &&
             <Link
               to={createPageUrl('DriverScheduleCalendar')}
               onClick={() => setSidebarOpen(false)}
@@ -737,6 +744,32 @@ export default function AppSidebar({
 
             <div className="border-t mb-2 py-0.5 mt-1 border-surface"></div>
 
+      {/* Admin Metrics — OWNER REQUEST (Dec 15 2026): "move the Admin Metrics
+          between the 2 divider lines between Drivers and Driver Activity". It left
+          the Admin section (getAdminNavigationItems no longer lists it) and sits
+          here as its own row, directly under the Drivers divider and above the
+          Square group, so it is still reachable for an account whose Admin section
+          is closed. Same accounts as before: the app owner and admins. */}
+      {canSeeAdminMetrics &&
+            <Link
+              to={createPageUrl('AdminMetrics')}
+              onClick={() => setSidebarOpen(false)}
+              className={`px-4 rounded-xl flex items-center gap-2 transition-all duration-200 py-0.5 ${
+              currentPageName === 'AdminMetrics' ?
+              'shadow-sm' :
+              'hover:opacity-80'}`
+              }
+              style={currentPageName === 'AdminMetrics' ? {
+                background: 'var(--bg-slate-100)',
+                color: 'var(--text-slate-900)'
+              } : {
+                color: 'var(--text-slate-600)'
+              }}>
+          <BarChart3 className="w-5 h-5" />
+          <span className="font-semibold">Admin Metrics</span>
+        </Link>
+            }
+
       {/* ── Square section (owner request Oct 4 2026): COD, Balances,
                                Locations and Finance Audit grouped under one header below the
                                Drivers divider, with its own divider above Driver Activity. */}
@@ -920,7 +953,7 @@ export default function AppSidebar({
 
 
       {/* Driver Activity — admins only */}
-      {userHasRole(currentUser, 'admin') &&
+      {!sidebarRestricted && userHasRole(currentUser, 'admin') &&
             <Link
               to={createPageUrl('DriverActivity')}
               onClick={() => setSidebarOpen(false)}
@@ -1025,7 +1058,7 @@ export default function AppSidebar({
 
       </div>
 
-    {userHasRole(currentUser, 'admin') &&
+    {!sidebarRestricted && userHasRole(currentUser, 'admin') &&
           <AdminNavigationSection
             adminNavigationItems={adminNavigationItems}
             currentPageName={currentPageName}

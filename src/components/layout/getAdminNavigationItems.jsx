@@ -52,12 +52,10 @@ export default function getAdminNavigationItems({
         url: createPageUrl('StatHolidays'),
         icon: CalendarDays
       },
-      {
-        title: 'Admin Metrics',
-        pageName: 'AdminMetrics',
-        url: createPageUrl('AdminMetrics'),
-        icon: BarChart3
-      },
+      // Admin Metrics moved OUT of the Admin section (owner request Dec 15 2026):
+      // it is its own row in AppSidebar between the two dividers that sit between
+      // Drivers and Driver Activity, so it survives the Admin section being closed
+      // to an account.
       {
         // OWNER REQUEST (Dec 9 2026): the Route Viewer moved out of
         // Admin Utilities > Data > Routes and became its own Admin section link,
