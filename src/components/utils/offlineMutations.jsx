@@ -111,13 +111,10 @@ const getMeaningfulDeliveryUpdates = async (existingDelivery, updates = {}, opti
       const _mergedDate = String(sanitizedUpdates?.delivery_date ?? existingDelivery?.delivery_date ?? '');
       const _mergedStatus = String(sanitizedUpdates?.status ?? existingDelivery?.status ?? '').toLowerCase();
       const _mergedNotes = String(sanitizedUpdates?.delivery_notes ?? existingDelivery?.delivery_notes ?? '');
-      if ((key === 'delivery_time_start' || key === 'delivery_time_end') && value
-          && _mergedDate !== new Date().toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' })
-          && ['in_transit', 'en_route'].includes(_mergedStatus)
-          && _mergedNotes.includes('Delivery Transferred')) {
-        console.warn('[WINDOW-GATE] dropped', key, '=', value, 'on transferred stop', existingDelivery?.id);
-        return acc;
-      }
+      // OWNER RULE (Dec 16 2026) retires the Nov 25 blank-window rule: a
+      // transferred stop now keeps the start time resolved for it (5 minutes
+      // after the assigned driver's first pickup), so this gateway no longer
+      // drops a window written to it. The diagnostic below stays.
       // DIAGNOSTIC (Nov 25 2026): name the writer that puts a start/end back on
       // a delivery dated other than today.
       if ((key === 'delivery_time_start' || key === 'delivery_time_end') && value

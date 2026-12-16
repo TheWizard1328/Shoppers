@@ -128,6 +128,53 @@ const _dropStartStomps = async (updates) => {
   }
 };
 
+// ── TRANSFERRED-STOP IDENTITY GUARD (owner report Dec 16 2026) ───────────────
+// "that stop bounced back and forth between tomorrow and today and tomorrow and
+// today finally landing back on today's route. So we need to fix that so that it
+// stays on the date it was transferred to."
+// A route commit is a SEQUENCING write. Its payload is built from a route
+// snapshot that may have been read before the transfer landed, so a commit for
+// the OLD day carried the old delivery_date (and driver) and wrote it back, then
+// the target-day commit wrote the new one, then the old day again. The date and
+// driver of a stop that carries the transfer note are stripped out of any commit
+// whose payload would move it back; everything else (stop_order, TR#, polyline,
+// flag) still lands. Fails open on IDB errors.
+const _stripTransferredIdentityStomps = async (updates) => {
+  try {
+    const suspects = updates.filter((u) => {
+      const d = u?.data || {};
+      return d.delivery_date !== undefined || d.driver_id !== undefined;
+    });
+    if (suspects.length === 0) return updates;
+    const { offlineDB } = await import('./offlineDatabase');
+    const ids = [...new Set(suspects.map((u) => u?.id).filter(Boolean))];
+    const records = await offlineDB.getByIds(offlineDB.STORES.DELIVERIES, ids).catch(() => null);
+    if (!Array.isArray(records)) return updates; // fail open
+    const byId = new Map(records.filter(Boolean).map((r) => [r.id, r]));
+    const out = [];
+    for (const u of updates) {
+      const d = u?.data || {};
+      const stored = byId.get(u?.id);
+      const storedNoted = String(stored?.delivery_notes || '').includes('Delivery Transferred');
+      const incomingNoted = String(d.delivery_notes || '').includes('Delivery Transferred');
+      if (!storedNoted || incomingNoted) { out.push(u); continue; }
+      const nextDate = d.delivery_date !== undefined ? String(d.delivery_date || '') : null;
+      const nextDriver = d.driver_id !== undefined ? String(d.driver_id || '') : null;
+      const dateFlips = nextDate !== null && nextDate !== String(stored.delivery_date || '');
+      const driverFlips = nextDriver !== null && nextDriver !== String(stored.driver_id || '');
+      if (!dateFlips && !driverFlips) { out.push(u); continue; }
+      const cleaned = { ...d };
+      if (dateFlips) delete cleaned.delivery_date;
+      if (driverFlips) delete cleaned.driver_id;
+      console.warn(`[RouteCommit] stripped a stale ${dateFlips ? 'delivery_date' : ''}${dateFlips && driverFlips ? '+' : ''}${driverFlips ? 'driver_id' : ''} from the commit for transferred stop ${u.id} — it stays on ${stored.delivery_date}`);
+      if (Object.keys(cleaned).length > 0) out.push({ ...u, data: cleaned });
+    }
+    return out;
+  } catch (_) {
+    return updates; // fail open
+  }
+};
+
 // ── LOCK-VALUE GUARD: the most recent action pins its optimistic values via
 // lockDeliveryFields (Start pins status/isNextDelivery/delivery_time_start on
 // the started stop for 60s). A racing batch entry writing a DIFFERENT value
@@ -223,6 +270,8 @@ export const commitDeliveryUpdatesSilently = async (updates = []) => {
       : u));
   } catch (_) { /* best-effort */ }
   valid = await _dropTerminalStomps(valid);
+  // A transferred stop's DATE and DRIVER are never re-stamped by a route commit.
+  if (valid.length > 0) valid = await _stripTransferredIdentityStomps(valid);
   if (valid.length > 0) valid = await _dropStartStomps(valid);
   if (valid.length > 0) valid = _dropLockedFieldStomps(valid);
   if (valid.length === 0) return 0;

@@ -1952,7 +1952,11 @@ export default function DeliveryForm({
       const newDriver = driverChanged ? drivers.find((d) => d?.id === formData.driver_id) : null;
       // OWNER RULE (Nov 26 2026): a date move clears the windows — never stamp a
       // hardcoded '10:00' window (it floored the sort and the ETA ladder).
-      if (dateChanged) { dataToSave.status = 'in_transit'; dataToSave.time_window_start = ''; dataToSave.time_window_end = ''; }
+      // OWNER RULE (Dec 16 2026): "make sure the transferred stop keeps its
+      // status whether it's pending or in transit." A date change used to force
+      // every moved stop to in_transit, which mislabelled a pending stop as
+      // already in hand on its new day. The status now travels with the stop.
+      if (dateChanged) { dataToSave.time_window_start = ''; dataToSave.time_window_end = ''; }
       // Reassignment (driver or date change) resets stale attempt timestamps: the
       // arrival/actual-delivery times belong to the previous attempt context and
       // must not carry over to the new driver/date. Completed stops keep their
@@ -2032,6 +2036,14 @@ export default function DeliveryForm({
         }
       }
       if (statusChangedToCompletion) dataToSave.isNextDelivery = false;
+      // OWNER RULE (Dec 16 2026): "any next delivery flags need to be set to
+      // false for transferred stops to another date or driver." The moved stop
+      // used to carry the flag onto its new route, where the old route's guard
+      // and the new route's guard fought over it and the stop bounced dates.
+      if (driverChanged || dateChanged) {
+        dataToSave.isNextDelivery = false;
+        dataToSave.next_flag_owner = null;
+      }
       // COD removed on an existing delivery — clear payment bookkeeping on the save
       // (replicates the old updateSquareCODIfChanged case-2 mutation).
       const codRemovedOnEdit = delivery?.id && Number(delivery.cod_total_amount_required || 0) > 0 && Number(formData.cod_total_amount_required || 0) <= 0;

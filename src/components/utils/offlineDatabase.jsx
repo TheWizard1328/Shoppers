@@ -883,35 +883,17 @@ const BULK_SAVE_CHUNK_SIZE = 300;
 const DELIVERY_SAVE_CHUNK_SIZE = 100;
 
 /**
- * OWNER RULE (Nov 25 2026): a stop that was TRANSFERRED to another date and is
- * already in hand (in_transit / en_route) must keep a BLANK delivery window.
- * The patient's standing window is never copied onto it, and no writer may put
- * one back. Enforced on every bulk write to the deliveries store, because the
- * optimizer commit path bypasses the single-record gateway in offlineMutations.
+ * TRANSFERRED-STOP WINDOWS — rule retired (owner Dec 16 2026).
+ *
+ * The Nov 25 2026 rule blanked the delivery window of a transferred stop that
+ * was already in hand. The owner replaced it: "make sure the transferred stop
+ * ... gets a delivery start time of 5 minutes after the assigned driver's first
+ * pickup." That start is resolved once, in dateTransferWindows /
+ * transferStopPlacement, so no bulk writer may blank it any more. The gate is
+ * kept as a pass-through so every existing call site stays valid.
  */
-const _enforceBlankTransferredWindow = (record) => {
-  try {
-    if (!record || !record.id) return record;
-    if (!String(record.delivery_notes || '').includes('Delivery Transferred')) return record;
-    const status = String(record.status || '').toLowerCase();
-    if (status !== 'in_transit' && status !== 'en_route') return record;
-    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' });
-    if (String(record.delivery_date || '') === today) return record;
-    if (!record.delivery_time_start && !record.delivery_time_end) return record;
-    console.warn('[WINDOW-GATE] blanked refilled window on transferred stop', record.id, record.delivery_time_start, record.delivery_time_end);
-    return { ...record, delivery_time_start: '', delivery_time_end: '' };
-  } catch (_) {
-    return record;
-  }
-};
+const _enforceBlankTransferredWindow = (record) => record;
 
-/**
- * OWNER REPORT (Nov 25 2026): after a date transfer the stop vanished from the
- * new date until the app was refreshed. A local bulk write built from a
- * pre-transfer snapshot put the old delivery_date back into IndexedDB while the
- * server already held the new one. Any bulk write whose incoming record is
- * OLDER than the stored copy keeps the stored delivery_date.
- */
 const _protectTransferredDate = async (records, dominantDate = '') => {
   const out = [];
   for (const rec of records) {
@@ -931,6 +913,19 @@ const _protectTransferredDate = async (records, dominantDate = '') => {
       const storedDate = String(stored.delivery_date || '');
       const incomingDate = String(rec.delivery_date || '');
       if (!storedDate || !incomingDate || storedDate === incomingDate) { out.push(rec); continue; }
+      // OWNER RULE (Dec 16 2026): "we need to fix that so that it stays on the
+      // date it was transferred to." Once a stop carries the transfer note, the
+      // date it was transferred TO is authoritative and only another transfer (a
+      // write that itself carries the note) may change it. Timestamp arbitration
+      // alone let a stale route snapshot from the OLD day flip the moved stop
+      // back, which is what bounced the Bonnie Doon PM stop between today and
+      // tomorrow three times in a row.
+      const _storedNoted = String(stored.delivery_notes || '').includes('Delivery Transferred');
+      if (_storedNoted && !_noted) {
+        console.warn('[WINDOW-GATE] kept the transferred date', storedDate, 'over', incomingDate, 'on', rec.id, '(writer carried no transfer note)');
+        out.push({ ...rec, delivery_date: storedDate });
+        continue;
+      }
       const storedMs = new Date(stored.updated_date || 0).getTime();
       const incomingMs = new Date(rec.updated_date || 0).getTime();
       if (Number.isFinite(storedMs) && storedMs > incomingMs) {
@@ -974,9 +969,8 @@ const bulkSave = async (storeName, records) => {
     // Stale-snapshot clear protection (owner report Nov 8 2026) — see
     // _restoreStompedNextFlags above.
     try { records = await _restoreStompedNextFlags(records); } catch (_) { /* keep originals */ }
-    // OWNER RULE (Nov 25 2026) — see _enforceBlankTransferredWindow: a stop
-    // TRANSFERRED to another date and already in hand keeps a blank window,
-    // whatever path (engine commit, batch save, optimistic update) wrote it.
+    // Transferred-stop windows are resolved once (5 minutes after the assigned
+    // driver's first pickup, owner Dec 16 2026) and are no longer blanked here.
     try { records = records.map(_enforceBlankTransferredWindow); } catch (_) { /* keep originals */ }
     // A STALE SNAPSHOT must never move a transferred stop back to its old date
     // (owner report Nov 25 2026: the stop "disappeared" from tomorrow until the

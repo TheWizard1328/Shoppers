@@ -48,6 +48,12 @@ export const isStopMoved = (existing, updates) => {
  */
 export const MOVED_STOP_RESET = Object.freeze({
   deviation_waypoints: [],
+  // OWNER RULE (Dec 16 2026): "any next delivery flags need to be set to false
+  // for transferred stops to another date or driver." A moved stop carrying the
+  // flag made the source route's guard and the target route's guard both claim
+  // it, which is what bounced the Bonnie Doon PM stop between today and tomorrow.
+  isNextDelivery: false,
+  next_flag_owner: null,
   encoded_polyline: null,
   polyline_from_order: null,
   PolylineUpdated: false,

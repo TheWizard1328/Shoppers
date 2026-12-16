@@ -66,82 +66,57 @@ export async function applyDateTransferWindows({ existing, updates }) {
 
   const merged = { ...(existing || {}), ...updates };
   const newDate = dayOf(merged.delivery_date);
-  const patientId = merged.patient_id || null;
-  const storeId = merged.store_id || null;
-  const selfId = existing?.id || merged.id || null;
 
-  // OWNER RULE (Nov 25 2026, final): a stop moved to ANY date other than today
-  // leaves delivery_time_start/end BLANK. The patient's window is never copied,
-  // and no pre-optimizer step may fill it — this function runs on the generic
-  // delivery update path, i.e. BEFORE the route optimizer, which is why the
-  // start kept reappearing and then being cleared again.
-  // OWNER RULE (Nov 26 2026, final): ANY date change clears the start, even when
-  // the target is today. Only a same-date driver move keeps the window, and that
-  // never reaches here (hasDateChange is false).
-  if (true) {
-    // Also drop the stale ETA: a cleared window must not keep the ETA that was
-    // computed from it (Lothar kept an 18:00 ETA after the move to today).
-    if (!merged.delivery_time_start && !merged.delivery_time_end && !merged.delivery_time_eta) return null;
-    // Also clear the denormalised patient window: several ETA readers
-    // (recalculateRemainingETAs, etaCascadeUtil, currentLegRegenerator) still
-    // consult time_window_start, so leaving it behind re-created the 18:00.
-    return {
-      delivery_time_start: '',
-      delivery_time_end: '',
-      delivery_time_eta: '',
-      time_window_start: '',
-      time_window_end: '',
-    };
-  }
+  // ── OWNER RULE (Dec 16 2026) — SUPERSEDES THE BLANK-WINDOW RULE ──────────
+  // "make sure ... the transferred stop ... gets a delivery start time of 5
+  // minutes after the assigned driver's first pickup."
+  // The Nov 25/26 rules blanked the window on every date change, which is why a
+  // moved stop landed with no time at all and then had its refilled window wiped
+  // again by two separate gates. Now the start is derived once, here, from the
+  // assigned driver's FIRST pickup on the target date.
+  // A start the transfer placement already resolved is never overwritten.
+  if (norm(merged.delivery_time_start)) return null;
 
-  let patient = null;
-  if (patientId) {
-    try {
-      patient = await offlineDB.getById(offlineDB.STORES.PATIENTS, patientId);
-    } catch (_) { patient = null; }
-  }
-
-  // ── Moved to TODAY: pin the start ──────────────────────────────────────
-  // 1. the patient's own window, 2. else the store pickup's start while it is
-  // en route / in transit, 3. else the finished pickup's actual time, 4. blank.
-  const patientStart = norm(patient?.time_window_start);
-  if (patientStart) {
-    const next = {
-      delivery_time_start: patientStart,
-      time_window_start: patient.time_window_start,
-    };
-    const patientEnd = norm(patient?.time_window_end);
-    if (patientEnd) {
-      next.delivery_time_end = patientEnd;
-      next.time_window_end = patient.time_window_end;
-    }
-    return next;
-  }
-
-  let all = [];
+  let dayRows = [];
   try {
-    all = (await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, newDate)) || [];
-  } catch (_) { all = []; }
+    dayRows = (await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, newDate)) || [];
+  } catch (_) { dayRows = []; }
 
-  const onDate = all.filter((d) => d && d.id !== selfId && dayOf(d.delivery_date) === newDate);
-  const pickups = onDate
-    .filter((d) => !d.patient_id && storeId && String(d.store_id || '') === String(storeId)
-      && !TERMINAL.has(String(d.status || '')));
-  const enRoutePickup = pickups.find((p) => ['en_route', 'in_transit'].includes(String(p.status || '').toLowerCase()) && stopStartOf(p));
-  const finishedPickup = pickups.find((p) => String(p.status || '').toLowerCase() === 'completed' && (p.actual_delivery_time || stopStartOf(p)));
-  const pinned = norm(enRoutePickup && stopStartOf(enRoutePickup))
-    || norm(finishedPickup && (finishedPickup.actual_delivery_time || stopStartOf(finishedPickup)))
-    || '';
-  if (!pinned) {
-    if (!merged.delivery_time_start && !merged.delivery_time_end) return null;
-    return { delivery_time_start: '', delivery_time_end: '' };
+  const assignedDriver = String(merged.driver_id || '');
+  const firstPickup = (dayRows || [])
+    .filter((d) => d
+      && !d.patient_id
+      && !d.is_cycling_marker
+      && dayOf(d.delivery_date) === newDate
+      && String(d.driver_id || '') === assignedDriver
+      && !TERMINAL.has(String(d.status || '').toLowerCase()))
+    .map((d) => ({ start: stopStartOf(d), order: Number(d.stop_order) || 9999 }))
+    .filter((d) => d.start)
+    .sort((a, b) => (a.order - b.order) || ((minutesOf(a.start) ?? 0) - (minutesOf(b.start) ?? 0)))[0];
+
+  if (firstPickup?.start) {
+    const startTime = addMinutesToTime(firstPickup.start, 5);
+    if (startTime) {
+      return {
+        delivery_time_start: startTime,
+        delivery_time_end: '',
+        delivery_time_eta: '',
+        time_window_start: '',
+        time_window_end: '',
+      };
+    }
   }
-  const existingEnd = norm(merged.delivery_time_end);
-  const keepEnd = existingEnd && (minutesOf(existingEnd) ?? -1) >= (minutesOf(pinned) ?? 0);
+
+  // No pickup to anchor on: leave the window blank so the optimizer is free.
+  if (!merged.delivery_time_start && !merged.delivery_time_end && !merged.delivery_time_eta) return null;
   return {
-    delivery_time_start: pinned,
-    delivery_time_end: keepEnd ? existingEnd : '',
+    delivery_time_start: '',
+    delivery_time_end: '',
+    delivery_time_eta: '',
+    time_window_start: '',
+    time_window_end: '',
   };
+
 }
 
 export default applyDateTransferWindows;

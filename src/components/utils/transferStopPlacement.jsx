@@ -203,6 +203,42 @@ export async function resolveTransferPlacement({
   } catch (err) {
     console.warn('[transferPlacement] default pickup pre-creation failed:', err?.message || err);
   }
+  // ── 1b. THE MOVED STOP'S OWN STORE+SLOT PICKUP (owner report Dec 16 2026) ──
+  // "It did its job of creating his default pickups except it missed the Bonnie
+  // Doon PM pickup." The date-level test above only creates pickups when the day
+  // has NONE, so a PM stop moved onto a day that already had its AM pickups (or a
+  // day whose store schedule does not list this driver for that slot) landed with
+  // no pickup of its own store and slot. The moved stop's own pickup is now
+  // guaranteed to exist, whatever else the day already has.
+  const slotOfStart = (v) => {
+    const m = String(v || '').match(/(\d{1,2}):(\d{2})/);
+    if (!m) return null;
+    return (Number(m[1]) * 60 + Number(m[2])) >= 15 * 60 ? 'PM' : 'AM';
+  };
+  const movedSlot = slotOfStart(delivery.delivery_time_start) || slotOfStart(delivery.delivery_time_eta);
+  if (movedSlot && delivery.store_id) {
+    const _hasOwn = [...existingPickups, ...createdPickups].some((p) => String(p.store_id || '') === String(delivery.store_id)
+      && String(slotOfStart(p.delivery_time_start) || '') === movedSlot);
+    if (!_hasOwn) {
+      try {
+        const res = await base44.functions.invoke('ensurePickupForDelivery', {
+          storeId: delivery.store_id,
+          deliveryDate: nextDate,
+          driverId: targetDriverId,
+          ampmDeliveries: movedSlot,
+          allowCreateIfMissing: true,
+        });
+        const pickup = res?.data?.pickup || null;
+        if (pickup) {
+          createdPickups.push({ ...pickup, ...(pickup.driver_name ? {} : { driver_name: targetDriverName }) });
+          console.log(`[transferPlacement] created the missing ${movedSlot} pickup for store ${delivery.store_id} on ${nextDate} for ${targetDriverName || targetDriverId}`);
+        }
+      } catch (err) {
+        console.warn('[transferPlacement] ensurePickupForDelivery (moved stop store/slot) failed:', err?.message || err);
+      }
+    }
+  }
+
   const skeletonRows = dedupePickups([...existingPickups, ...createdPickups]);
   const skeleton = skeletonRows.map((p, i) => {
     // Coordinates are what the shared corridor rule measures against. The old
@@ -275,8 +311,26 @@ export async function resolveTransferPlacement({
   // The corridor rule (pickup window + 5, the 09:00 home lead, or the tail
   // pickup + 5) now decides it. A rule that finds nothing still leaves it blank,
   // which is the Nov 26 2026 behaviour and keeps the optimizer free.
-  let corridor = null;
+  // ── OWNER RULE (Dec 16 2026): the transferred stop "gets a delivery start
+  // time of 5 minutes after the assigned driver's first pickup." This is the
+  // primary rule now; the corridor heuristic below only fills in when the target
+  // day has no pickup carrying a start time at all.
+  const _addFive = (v) => {
+    const m = String(v || '').match(/(\d{1,2}):(\d{2})/);
+    if (!m) return '';
+    const total = (Number(m[1]) * 60 + Number(m[2]) + 5) % (24 * 60);
+    return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  };
+  let firstPickupStart = '';
   if (dateChanged) {
+    const firstPickup = (skeleton || [])
+      .filter((p) => p && p.start && !TERMINAL_STATUSES.includes(String(p.status || '')))
+      .sort((a, b) => ((Number(a.order) || 9999) - (Number(b.order) || 9999)))[0];
+    if (firstPickup?.start) firstPickupStart = _addFive(firstPickup.start);
+  }
+
+  let corridor = null;
+  if (dateChanged && !firstPickupStart) {
     try {
       corridor = resolveTransferStart({ point, origin, skeleton });
     } catch (err) {
@@ -285,7 +339,11 @@ export async function resolveTransferPlacement({
     }
   }
   if (dateChanged) {
-    if (corridor?.startTime) {
+    if (firstPickupStart) {
+      placement.startTime = firstPickupStart;
+      clearStart = false;
+      console.log(`[transferPlacement] first-pickup rule → start ${firstPickupStart} (assigned driver's first pickup + 5)`);
+    } else if (corridor?.startTime) {
       placement.startTime = corridor.startTime;
       clearStart = false;
       console.log(`[transferPlacement] ${corridor.kind} corridor → start ${corridor.startTime} (pickup ${corridor.pickupStopId || 'n/a'})`);
