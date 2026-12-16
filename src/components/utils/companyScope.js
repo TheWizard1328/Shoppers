@@ -40,17 +40,50 @@ export const setActiveUserCompanyScope = (user) => {
   const ids = [];
   if (Array.isArray(user?.company_ids)) ids.push(...user.company_ids.filter(Boolean));
   if (user?.company_id) ids.push(user.company_id);
+  const previousKey = _scopeKey(_activeUserCompanyIds);
   _activeUserCompanyIds = ids.length ? new Set(ids.map(String)) : null;
-  if (nextUserId !== _activeUserId) {
+  const nextKey = _scopeKey(_activeUserCompanyIds);
+  if (nextUserId !== _activeUserId || previousKey !== nextKey) {
     _activeUserId = nextUserId;
     _cache = { key: 'all', storeIds: null, at: 0 }; // never inherit the last user's set
+    // The provider resolved a scope that differs from the boot guess: let every
+    // hook (pages, dashboard, map) re-resolve instead of keeping a stale set.
+    try { window.dispatchEvent(new CustomEvent('companyScopeChanged')); } catch (_) {}
   }
+};
+
+const readPersistedCompanyIds = () => {
+  try {
+    for (const store of [window.sessionStorage, window.localStorage]) {
+      const raw = store?.getItem('effectiveUserCache');
+      if (!raw) continue;
+      const user = JSON.parse(raw)?.user;
+      if (!user) continue;
+      // Same identity guard auth.js applies: id must equal user_id, otherwise the
+      // snapshot belongs to someone else and must not scope this session.
+      if (user.id && user.user_id && String(user.id) !== String(user.user_id)) continue;
+      const ids = [];
+      if (Array.isArray(user.company_ids)) ids.push(...user.company_ids.filter(Boolean));
+      if (user.company_id) ids.push(user.company_id);
+      if (ids.length > 0) return new Set(ids.map(String));
+    }
+  } catch (_) { /* no persisted user yet */ }
+  return null;
 };
 
 /** The company ids the app must show: the owner's pick, else the user's own. */
 export const getEffectiveCompanyIds = () => {
   const selected = getSelectedCompanyId();
   if (selected && selected !== 'all') return new Set([String(selected)]);
+  if (_activeUserCompanyIds) return _activeUserCompanyIds;
+  // BOOT ORDER (owner report Dec 15 2026: "Riyaz is still seeing data for Wizard
+  // Worxx"). UserProvider registers the signed-in user in an EFFECT, and React runs
+  // child effects before parent ones, so Layout's first data load asked for the
+  // scope before it was registered, got null, and loaded EVERY company. The
+  // persisted effective user is readable synchronously, so the first sync is
+  // already company-scoped.
+  const persisted = readPersistedCompanyIds();
+  if (persisted) _activeUserCompanyIds = persisted;
   return _activeUserCompanyIds;
 };
 
@@ -179,9 +212,11 @@ export function useCompanyStoreScope() {
       resolve();
     };
     window.addEventListener('companyChanged', onChange);
+    window.addEventListener('companyScopeChanged', onChange);
     return () => {
       alive = false;
       window.removeEventListener('companyChanged', onChange);
+      window.removeEventListener('companyScopeChanged', onChange);
     };
   }, []);
 

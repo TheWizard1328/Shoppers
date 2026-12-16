@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useDevice } from '@/components/utils/DeviceContext';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { base44 } from '@/api/base44Client';
-import { useCompanyStoreScope } from '@/components/utils/companyScope';
+import { useCompanyStoreScope, filterRowsByCompany, getEffectiveCompanyIds } from '@/components/utils/companyScope';
 import { useGlobalFilters } from '../components/utils/globalFilters';
 import { getEffectiveUser } from "../components/utils/auth";
 import { userHasRole, isAppOwner, canEditPatientRecords } from '../components/utils/userRoles';
@@ -499,7 +499,12 @@ export default function Patients() {
       // already deleted (see the tombstone listener below).
       setAllPatients((contextPatients || []).filter((p) => p && !deletedPatientIdsRef.current.has(p.id)));
       setDeliveries(contextDeliveries);
-      setStores(contextStores);
+      // COMPANY SCOPE (owner report Dec 15 2026: "On the Patients page he is seeing
+      // the My Store from Wizard Worxx"). The context list is company-scoped, but a
+      // stale context (or a first paint before the scope resolves) could still hand
+      // this page another company's store, so the store cards and the store filter
+      // are gated here too.
+      setStores(filterRowsByCompany(contextStores || [], getEffectiveCompanyIds()));
       setDrivers(contextDrivers);
       setCities(contextCities); // CRITICAL: Get cities from Layout via context
 
@@ -1587,6 +1592,29 @@ export default function Patients() {
       : (getStoreOverview(isAdmin ? 'all' : selectedCityId) || []).map((st) => st.id);
     await runPatientRefresh(ids);
   }, [storeFilter, getStoreOverview, isAdmin, selectedCityId, runPatientRefresh]);
+
+  // FULL PATIENT PULL (owner report Dec 15 2026): "he is not seeing the entire data
+  // for the stores that are part of the RGistics company. Seems he is only seeing
+  // the most recent days patient count for the deliveries on that date." The counts
+  // on the store cards come from the patients the device happens to have cached, so
+  // a device that has only synced recent dates shows recent patients only. Once per
+  // session (per company) this pulls every patient for the stores in view, the same
+  // work as tapping refresh, so the counts are the store's whole database.
+  const autoPatientPullRef = useRef(false);
+  useEffect(() => {
+    if (autoPatientPullRef.current) return;
+    if (!stores || stores.length === 0) return;
+    if (patientRefresh.active) return;
+    const scopeIds = getEffectiveCompanyIds();
+    const scopeKey = `rxdeliver_patient_pull|${new Date().toISOString().slice(0, 10)}|${scopeIds && scopeIds.size ? [...scopeIds].sort().join('-') : 'all'}`;
+    try {
+      if (sessionStorage.getItem(scopeKey)) return;
+      sessionStorage.setItem(scopeKey, '1');
+    } catch (_) { /* private mode: the ref below still stops a loop */ }
+    autoPatientPullRef.current = true;
+    const ids = (getStoreOverview(isAdmin ? 'all' : selectedCityId) || []).map((st) => st.id).filter(Boolean);
+    if (ids.length > 0) runPatientRefresh(ids);
+  }, [stores.length, isAdmin, selectedCityId, getStoreOverview, runPatientRefresh, patientRefresh.active]);
 
 
 
