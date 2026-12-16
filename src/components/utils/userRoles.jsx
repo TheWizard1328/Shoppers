@@ -130,6 +130,20 @@ export const TESTING_USER_IDS = [
 export const TESTING_USER_EMAILS = [];
 
 /**
+ * STORES PAGE — driver-level access (owner directive Dec 15 2026): "Riyaz should
+ * have the same access to the Stores page as drivers do."
+ *
+ * Riyaz carries app_roles ['admin', 'driver'], so the Stores page and its store
+ * cards opened every admin branch for him: Add Store, edit and delete, store
+ * hours and slot editing, and the inactive stores an admin still sees. For that
+ * page only his roles are narrowed to driver, which renders exactly the driver
+ * view. Same account list as the trimmed sidebar, given its own name so the
+ * intent reads at the call site.
+ */
+export const STORES_PAGE_DRIVER_LEVEL_IDS = SIDEBAR_RESTRICTED_IDS;
+export const isDriverLevelStoresViewer = isSidebarRestricted;
+
+/**
  * PATIENT RECORD EDITING (owner directive Dec 15 2026): "only the Dispatchers and
  * App Owner should have access to edit patient records."
  *

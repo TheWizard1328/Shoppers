@@ -11,7 +11,7 @@ import { offlineDB } from "../components/utils/offlineDatabase";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { sortStores } from "../components/utils/sorting";
 import { mergeUsersWithAppUsers } from "../components/utils/driverUtils";
-import { userHasRole, isAppOwner } from "../components/utils/userRoles";
+import { userHasRole, isAppOwner, isDriverLevelStoresViewer } from "../components/utils/userRoles";
 import { useUser } from "../components/utils/UserContext";
 import { useAppData } from "../components/utils/AppDataContext";
 import SmartRefreshIndicator from '../components/layout/SmartRefreshIndicator';
@@ -20,6 +20,20 @@ import { edmontonTodayKey } from '@/components/utils/albertaTime';
 
 export default function StoresPage() {
   const { currentUser } = useUser();
+
+  // OWNER DIRECTIVE (Dec 15 2026): "Riyaz should have the same access to the Stores
+  // page as drivers do." His account carries admin + driver, so every admin branch
+  // on this page and inside StoreCard would open for him. For this page only his
+  // app_roles are narrowed to driver, so the page and its cards render exactly the
+  // driver view: active stores only, no company filter, no Add Store, no edit or
+  // delete, no store-hours or slot editing. userHasRole reads app_roles only, so
+  // this is all it takes; his account itself is untouched everywhere else.
+  const driverLevelViewer = isDriverLevelStoresViewer(currentUser);
+  const pageUser = React.useMemo(() => (
+    driverLevelViewer && currentUser && Array.isArray(currentUser.app_roles) ?
+    { ...currentUser, app_roles: currentUser.app_roles.filter((r) => r !== 'admin') } :
+    currentUser),
+  [currentUser, driverLevelViewer]);
   const {
     stores: contextStores = [],
     cities: contextCities = [],
@@ -90,7 +104,7 @@ export default function StoresPage() {
   // stores aren't stops they get assigned to, so showing them was just
   // clutter/confusion. Admins and dispatchers still see every store
   // (active + inactive) since they manage store status here.
-  const isPureDriverViewer = !!(currentUser && userHasRole(currentUser, 'driver') && !userHasRole(currentUser, 'admin') && !userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'store_owner'));
+  const isPureDriverViewer = !!(pageUser && userHasRole(pageUser, 'driver') && !userHasRole(pageUser, 'admin') && !userHasRole(pageUser, 'dispatcher') && !userHasRole(pageUser, 'store_owner'));
   const visibleStores = React.useMemo(() => {
     let list = isPureDriverViewer ? stores.filter((store) => store.status !== 'inactive') : stores;
     if (companyFilter !== 'all') {
@@ -105,7 +119,7 @@ export default function StoresPage() {
   // info, who is on duty for the selected date, the projected pickup window
   // (or actual pickup time once picked up), and a call button only (no
   // navigate). Applies to their own stores too (owner directive Sep 27).
-  const isDispatcherViewer = !!(currentUser && (userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin'));
+  const isDispatcherViewer = !!(pageUser && (userHasRole(pageUser, 'dispatcher') || userHasRole(pageUser, 'store_owner')) && !userHasRole(pageUser, 'admin'));
 
   const dispatcherSummaries = React.useMemo(() => {
     if (!isDispatcherViewer) return {};
@@ -350,11 +364,14 @@ export default function StoresPage() {
   };
 
   const handleAddStore = () => {
+    if (driverLevelViewer) return;
     setEditingStore(null);
     setShowForm(true);
   };
 
   const handleEditStore = (store) => {
+    // Driver-level viewer (owner directive Dec 15 2026) never edits a store.
+    if (driverLevelViewer) return;
     setEditingStore(store);
     setShowForm(true);
   };
@@ -389,6 +406,8 @@ export default function StoresPage() {
   };
 
   const handleDeleteStore = async (storeId) => {
+    // Driver-level viewer (owner directive Dec 15 2026) never deletes a store.
+    if (driverLevelViewer) return;
     if (!confirm("Are you sure you want to delete this store? This action cannot be undone.")) {
       return;
     }
@@ -436,7 +455,7 @@ export default function StoresPage() {
                 that cannot change anything. */}
             {/* Owner rule (Dec 13 2026): company filters and selectors are visible and
                 usable only by the app owner, app wide. */}
-            {isAppOwner(currentUser) && activeCompanies.length > 1 && !isPureDriverViewer &&
+            {isAppOwner(pageUser) && activeCompanies.length > 1 && !isPureDriverViewer &&
             <Select value={companyFilter} onValueChange={setCompanyFilter}>
               <SelectTrigger className="w-[190px] bg-white dark:bg-slate-900">
                 <div className="flex items-center gap-2 min-w-0">
@@ -452,7 +471,7 @@ export default function StoresPage() {
               </SelectContent>
             </Select>
             }
-            {currentUser && userHasRole(currentUser, 'admin') &&
+            {pageUser && userHasRole(pageUser, 'admin') &&
             <Button
               onClick={handleAddStore}
               className="bg-emerald-500 hover:bg-emerald-600">
@@ -483,10 +502,10 @@ export default function StoresPage() {
               onEdit={handleEditStore}
               onDelete={handleDeleteStore}
               onSave={handleSaveStore}
-              currentUser={currentUser}
+              currentUser={pageUser}
               drivers={drivers}
-              isLimitedView={currentUser && !userHasRole(currentUser, 'admin')}
-              hideEditDelete={currentUser && userHasRole(currentUser, 'dispatcher')}
+              isLimitedView={pageUser && !userHasRole(pageUser, 'admin')}
+              hideEditDelete={pageUser && userHasRole(pageUser, 'dispatcher')}
               isDispatcherOtherStore={isDispatcherViewer}
               dispatcherSummary={dispatcherSummaries[store.id]} />
 
@@ -499,7 +518,7 @@ export default function StoresPage() {
                   ? `No stores found for ${(activeCompanies.find((c) => String(c.id) === String(companyFilter)) || {}).name || 'this company'}`
                   : 'No stores found'}
               </p>
-              {companyFilter === 'all' && currentUser && userHasRole(currentUser, 'admin') &&
+              {companyFilter === 'all' && pageUser && userHasRole(pageUser, 'admin') &&
             <Button onClick={handleAddStore} variant="outline" style={{ borderColor: 'var(--border-slate-300)' }} className="text-body bg-surface">
                   <Plus className="w-4 h-4 mr-2" />
                   Add Your First Store
