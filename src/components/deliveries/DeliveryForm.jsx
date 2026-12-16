@@ -675,10 +675,55 @@ export default function DeliveryForm({
       // above already rules. The Nov 16 2026 case this line was added for (a
       // recreated drop-off with NO patient at all) still opens the InterStore
       // editor, because that one has no patient_id.
-      const _interStoreEditOnOpen = !!_interStoreKindOnOpen
-        && !String(delivery.patient_id || '').trim();
-      setIsPickupMode(!delivery.patient_id && !_interStoreKindOnOpen);
-      if (_interStoreEditOnOpen) setIsInterStoreMode(true);
+      const _hasPatientOnRecord = !!String(delivery.patient_id || '').trim();
+      const _interStoreEditOnOpen = !!_interStoreKindOnOpen && !_hasPatientOnRecord;
+      // OWNER REPORT (Dec 15 2026, Robert, second pass): "Now that interstore drop
+      // off of mine is opening up an editing like a store pickup instead of the
+      // patient ID for the Collingwood ISD." A record that carries a patient_id is
+      // a patient delivery, full stop: it can never open as a store pickup or as the
+      // InterStore editor, whatever its notes say and whatever openMode the caller
+      // passed. And when the patient row is not in the `patients` array this form is
+      // handed (that array is seeded per selected date, so a stop on another day's
+      // route can arrive without it) the patient box came up empty, which reads as a
+      // store pickup. Resolve the row by id instead — IDB first, then the API.
+      if (_hasPatientOnRecord) {
+        setIsPickupMode(false);
+        setIsInterStoreMode(false);
+      } else {
+        setIsPickupMode(!_interStoreKindOnOpen);
+        if (_interStoreEditOnOpen) setIsInterStoreMode(true);
+      }
+      if (_interStoreKindOnOpen || (_hasPatientOnRecord && !patient)) {
+        console.warn(`[DeliveryForm] open ${delivery.id} id=${delivery.delivery_id || '-'} patient_id=${delivery.patient_id || 'none'} kind=${_interStoreKindOnOpen || 'none'} patientInList=${!!patient} openMode=${openMode || '-'}`);
+      }
+      if (!patient && _hasPatientOnRecord) {
+        (async () => {
+          let row = null;
+          try { row = await offlineDB.getById(offlineDB.STORES.PATIENTS, delivery.patient_id); } catch (_) { /* fall through to API */ }
+          if (!row) {
+            try {
+              const rows = await base44.entities.Patient.filter({ id: delivery.patient_id });
+              row = Array.isArray(rows) ? rows[0] : null;
+            } catch (_) { /* non-critical */ }
+          }
+          if (!row) {
+            console.warn(`[DeliveryForm] patient ${delivery.patient_id} could not be resolved for delivery ${delivery.id}`);
+            return;
+          }
+          setSelectedPatient((prev) => prev || row);
+          setFormData((prev) => ({
+            ...prev,
+            patient_id: prev.patient_id || row.id,
+            patient_name: prev.patient_name || row.full_name || '',
+            patient_phone: prev.patient_phone || row.phone || '',
+            patient_email: prev.patient_email || row.email || '',
+            patient_phone_secondary: prev.patient_phone_secondary || row.phone_secondary || '',
+            unit_number: prev.unit_number || row.unit_number || '',
+            time_window_start: prev.time_window_start || row.time_window_start || '',
+            time_window_end: prev.time_window_end || row.time_window_end || '',
+          }));
+        })();
+      }
       if (patient) {
         setSelectedPatient(patient);
         const initialPid = patient?.patient_id || '';
