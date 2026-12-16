@@ -10,6 +10,8 @@ Deno.serve(async (req) => {
       return Response.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    const requestStartedAt = Date.now();
+    const timings: Record<string, number> = {};
     const body = await req.json();
     const { base64Image, fileUrl } = body;
 
@@ -32,6 +34,7 @@ Deno.serve(async (req) => {
         const file = new File([blob], 'prescription_label.jpg', { type: mimeType });
         const uploadResult = await base44.integrations.Core.UploadFile({ file });
         if (uploadResult?.file_url) uploadedFileUrl = uploadResult.file_url;
+        timings.uploadMs = Date.now() - requestStartedAt;
       } catch (uploadError) {
         console.warn('[scanPrescriptionLabel] Upload failed, using raw base64:', uploadError.message);
       }
@@ -48,6 +51,7 @@ Deno.serve(async (req) => {
     // call is retried here instead of making the driver tap scan again, and a model
     // that never answers now returns 503 (retryable) instead of 400.
     let llmError = null;
+    const llmStartedAt = Date.now();
     for (let attempt = 1; attempt <= 2 && !extractionResult; attempt++) {
       try {
         const textResponse = await base44.integrations.Core.InvokeLLM({
@@ -75,6 +79,10 @@ Rules: use only what is visible in the image. Never use a name, phone number or 
       }
       if (!extractionResult && attempt < 2) await new Promise((r) => setTimeout(r, 400));
     }
+
+    timings.llmMs = Date.now() - llmStartedAt;
+    timings.totalMs = Date.now() - requestStartedAt;
+    console.log('[scanPrescriptionLabel] timings:', JSON.stringify(timings));
 
     if (llmError && !extractionResult) {
       return Response.json({
@@ -127,7 +135,7 @@ Rules: use only what is visible in the image. Never use a name, phone number or 
     console.log('[scanPrescriptionLabel] Extracted:', extractedData);
 
     // Return ONLY extracted data — client does matching against IDB
-    return Response.json({ extractedData });
+    return Response.json({ extractedData, timings });
 
   } catch (error) {
     console.error('Error in scanPrescriptionLabel:', error);

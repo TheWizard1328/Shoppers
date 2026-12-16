@@ -105,8 +105,13 @@ function BarcodeColumn({ title, values, onRemove, onSelectBarcode, countColor, s
 
 }
 
-const BAND_TOP = 0.30;
-const BAND_BOTTOM = 0.70;
+// OWNER REPORT (Dec 16 2026): the barcode scanner took ~10 s per label. The
+// band used to be the middle 40% of the frame (0.30-0.70), so a code held a
+// little high or low was decoded by the engine and then thrown away by the
+// band check. The band is now the middle 67% (0.18-0.85): the preview still
+// shows exactly the rows that count, and there is far more room to aim.
+const BAND_TOP = 0.18;
+const BAND_BOTTOM = 0.85;
 
 /**
  * True when a detected barcode's CENTRE falls inside the aiming band of the
@@ -179,8 +184,8 @@ export default function SmartBarcodeScanner({
   // Rx codes plus the receipt because the bag held all three. Detection is now
   // restricted to the middle band of the picture, which is also the only place
   // the on-screen guide says counts — what you aim at is what gets scanned.
-  const BAND_TOP_FRAC = 0.30;
-  const BAND_BOTTOM_FRAC = 0.70;
+  const BAND_TOP_FRAC = BAND_TOP;
+  const BAND_BOTTOM_FRAC = BAND_BOTTOM;
   // Only codes captured in THIS camera session are listed in the overlay — the
   // form's earlier codes stay in the form, they just stop re-listing themselves
   // every time the camera opens.
@@ -225,6 +230,8 @@ export default function SmartBarcodeScanner({
   const scannerResetTimerRef = useRef(null);
   const lastValueRef = useRef('');
   const lastScanAtRef = useRef(0);
+  // Timing (owner report Dec 16 2026): how long a code took from camera open.
+  const cameraOpenedAtRef = useRef(0);
   const audioCtxRef = useRef(null);
 
   const { isMobile } = useDevice();
@@ -406,6 +413,37 @@ export default function SmartBarcodeScanner({
   const CONFIRM_HITS = 2;
   const CONFIRM_WINDOW_MS = 4000;
 
+  // ── SINGLE-READ ACCEPTANCE (owner report Dec 16 2026) ────────────────────
+  // Two matching reads inside 4 s was costing a whole extra detection cycle on
+  // every scan. A read that is already self-consistent is now accepted at once;
+  // only short or ambiguous reads still wait for the second hit. A GTIN
+  // (UPC/EAN) check digit is the strongest signal we have: a 12- or 13-digit
+  // number whose check digit verifies cannot be a fragment of itself.
+  const gtinChecksumOk = (digits) => {
+    const d = String(digits || '').replace(/\D/g, '');
+    if (![8, 12, 13, 14].includes(d.length)) return false;
+    const body = d.slice(0, -1);
+    const check = Number(d.slice(-1));
+    let sum = 0;
+    // Weight 3 on every other digit counting from the right of the body.
+    for (let i = body.length - 1, w = 3; i >= 0; i--, w = w === 3 ? 1 : 3) {
+      sum += Number(body[i]) * w;
+    }
+    return (10 - (sum % 10)) % 10 === check;
+  };
+  const isCompleteRead = (value) => {
+    const compact = String(value || '').replace(/\s+/g, '');
+    if (compact.length < 8) return false;       // too short to trust in one read
+    if (/^0+$/.test(compact)) return false;     // padding read
+    if (/^\d+$/.test(compact)) {
+      if ([8, 12, 13, 14].includes(compact.length)) return gtinChecksumOk(compact);
+      // 20+ digits is the Rx barcode; 15-19 is a tracking number.
+      return compact.length >= 10;
+    }
+    // Alphanumeric (Code 128 / Code 39): length plus a letter is enough signal.
+    return /[A-Za-z]/.test(compact) && compact.length >= 8;
+  };
+
   const handleCameraDetected = useCallback((value) => {
     const trimmed = String(value || '').trim();
     if (!trimmed) return;
@@ -422,10 +460,16 @@ export default function SmartBarcodeScanner({
       if (now - v.firstAt > CONFIRM_WINDOW_MS) pending.delete(k);
     }
     const hits = pending.get(trimmed)?.count || 0;
-    if (hits < CONFIRM_HITS) return; // wait for a second matching read
+    // A clean, self-consistent read is filed on the first frame; a short or
+    // ambiguous one still needs its second matching read.
+    const requiredHits = isCompleteRead(trimmed) ? 1 : CONFIRM_HITS;
+    if (hits < requiredHits) return;
     pending.delete(trimmed);
 
     if (trimmed === lastValueRef.current && now - lastScanAtRef.current < 800) return;
+    if (cameraOpenedAtRef.current) {
+      console.log('[SmartBarcodeScanner] code accepted', `${now - cameraOpenedAtRef.current}ms after camera open`, `(reads: ${hits})`, trimmed);
+    }
     lastValueRef.current = trimmed;
     lastScanAtRef.current = now;
     beep();
@@ -448,13 +492,25 @@ export default function SmartBarcodeScanner({
       const caps = track.getCapabilities?.() || {};
       if (caps.zoom) {
         setCanZoom(true);
-        const target = Math.min(Math.max(2, caps.zoom.min || 1), caps.zoom.max || 1);
+        // OWNER REPORT (Dec 16 2026): the scanner used to force 2x zoom on open.
+        // On a phone held 20-30 cm from a label 2x zoom pushes the code past the
+        // lens's close-focus point, so the picture looks sharp on screen but the
+        // barcode is soft. Open at the camera's own 1x and let the driver zoom in
+        // with the +/- buttons when they want to.
+        const target = caps.zoom.min || 1;
         track.applyConstraints({ advanced: [{ zoom: target }] }).catch(() => {});
         setZoom(target);
       }
       if (caps.torch) setHasTorch(true);
       if (caps.focusMode?.includes?.('continuous')) {
+        // Continuous AF plus a continuous focus point keeps a held label in
+        // focus instead of hunting once and locking on the background.
         track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+        try {
+          if (caps.focusDistance) {
+            track.applyConstraints({ advanced: [{ focusDistance: caps.focusDistance.min || 0 }] }).catch(() => {});
+          }
+        } catch {}
       }
       if (caps.exposureMode?.includes?.('continuous')) {
         track.applyConstraints({ advanced: [{ exposureMode: 'continuous' }] }).catch(() => {});
@@ -660,6 +716,7 @@ export default function SmartBarcodeScanner({
       }
       streamRef.current = stream;
       isReaderActiveRef.current = true;
+      cameraOpenedAtRef.current = Date.now();
 
       // Configure zoom/torch/focus AFTER stream is live
       configureTrack(stream);

@@ -1,7 +1,10 @@
 import { base44 } from '@/api/base44Client';
 import { matchPatientFromIDB } from '../utils/patientMatchIDB';
 
-export const compressImage = (file, maxWidth = 1600, quality = 0.85) => new Promise((resolve, reject) => {
+// OWNER REPORT (Dec 16 2026): label reads were slow. A prescription label is
+// large print, so 1400px at 0.82 is still more detail than the reader needs and
+// uploads faster than the old 1600px at 0.85.
+export const compressImage = (file, maxWidth = 1400, quality = 0.82) => new Promise((resolve, reject) => {
   const reader = new FileReader();
   reader.onload = (event) => {
     const img = new Image();
@@ -69,8 +72,17 @@ const invokeScanFunction = async (payload) => {
   }
 };
 
-export const scanPrescriptionLabel = async ({ file, mode = 'fileUrl', appUser, activePickupStoreIds, nearestStoreId }) => {
+// OWNER REPORT (Dec 16 2026): a label scan made three network trips before any
+// answer — client upload, function call, then the function's own upload for the
+// vision model. The photo now goes to the function as base64 in the ONE call we
+// already make, so the client-side upload is gone (the function still hands the
+// model a URL, which happens server-side). Every stage is timed so the next
+// report can say where the seconds go.
+export const scanPrescriptionLabel = async ({ file, mode = 'base64', appUser, activePickupStoreIds, nearestStoreId }) => {
+  const startedAt = Date.now();
+  const timings = {};
   const compressedFile = await compressImage(file);
+  timings.compressMs = Date.now() - startedAt;
 
   let extractedData;
 
@@ -81,13 +93,22 @@ export const scanPrescriptionLabel = async ({ file, mode = 'fileUrl', appUser, a
       reader.onerror = reject;
       reader.readAsDataURL(compressedFile);
     });
+    timings.encodeMs = Date.now() - startedAt - timings.compressMs;
 
+    const beforeInvoke = Date.now();
     const response = await invokeScanFunction({ base64Image });
+    timings.readMs = Date.now() - beforeInvoke;
     extractedData = response?.data?.extractedData || response?.extractedData;
+    if (response?.data?.timings) timings.server = response.data.timings;
   } else {
+    const beforeUpload = Date.now();
     const uploadResult = await base44.integrations.Core.UploadFile({ file: compressedFile });
+    timings.uploadMs = Date.now() - beforeUpload;
+    const beforeInvoke = Date.now();
     const response = await invokeScanFunction({ fileUrl: uploadResult.file_url });
+    timings.readMs = Date.now() - beforeInvoke;
     extractedData = response?.data?.extractedData || response?.extractedData;
+    if (response?.data?.timings) timings.server = response.data.timings;
   }
 
   if (!extractedData) {
@@ -97,11 +118,15 @@ export const scanPrescriptionLabel = async ({ file, mode = 'fileUrl', appUser, a
   console.log('[scanPrescriptionLabel] LLM extracted:', extractedData);
 
   // Client-side matching against IDB
+  const beforeMatch = Date.now();
   const matchResult = await matchPatientFromIDB(extractedData, {
     appUser,
     activePickupStoreIds: activePickupStoreIds || [],
     nearestStoreId: nearestStoreId || null,
   });
+  timings.matchMs = Date.now() - beforeMatch;
+  timings.totalMs = Date.now() - startedAt;
+  console.log('[scanPrescriptionLabel] timings:', timings);
 
   return matchResult;
 };

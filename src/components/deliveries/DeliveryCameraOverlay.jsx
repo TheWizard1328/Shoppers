@@ -5,7 +5,6 @@ import { Camera, SwitchCamera, X, Check, User, Phone, MapPin, AlertCircle, Zap, 
 import { listCameras, cycleRearCamera } from "./useDeliveryCamera";
 import { scanPrescriptionLabel } from "./prescriptionScanHelpers";
 import { formatPhoneNumber } from "../utils/phoneFormatter";
-import { isCapacitorNativeApp } from "@/components/utils/locationProviders/capacitorRuntime";
 import { BrowserMultiFormatReader } from '@zxing/browser';
 import { BarcodeFormat, DecodeHintType } from '@zxing/library';
 
@@ -61,6 +60,22 @@ export default function DeliveryCameraOverlay({
   const [scanResults, setScanResults] = useState(null);
   const [blurWarning, setBlurWarning] = useState(false);
   const [burstProgress, setBurstProgress] = useState(0);
+  // OWNER REPORT (Dec 16 2026): the vision read takes several seconds with no
+  // evidence anything happened. The frame that was sent is shown frozen in the
+  // viewfinder with a "Reading label" spinner, so the wait is visible.
+  const [capturedPreview, setCapturedPreview] = useState(null);
+  const capturedPreviewRef = useRef(null);
+  const setCapturedPhoto = useCallback((blob) => {
+    try {
+      if (capturedPreviewRef.current) URL.revokeObjectURL(capturedPreviewRef.current);
+      const url = blob ? URL.createObjectURL(blob) : null;
+      capturedPreviewRef.current = url;
+      setCapturedPreview(url);
+    } catch {
+      capturedPreviewRef.current = null;
+      setCapturedPreview(null);
+    }
+  }, []);
 
   const overlayActiveRef = useRef(false);
   const scanInProgressRef = useRef(false);
@@ -118,10 +133,11 @@ export default function DeliveryCameraOverlay({
 
       const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92));
       if (!blob) throw new Error('Failed to capture image');
+      setCapturedPhoto(blob);
 
       console.log('[DeliveryCameraOverlay] Barcode-triggered capture → LLM');
       const file = new File([blob], 'prescription_scan.jpg', { type: 'image/jpeg' });
-      const result = await scanPrescriptionLabel({ file, mode: 'fileUrl', appUser });
+      const result = await scanPrescriptionLabel({ file, appUser });
 
       if (result.error) throw new Error(result.error);
       setScanResults(result);
@@ -225,9 +241,12 @@ export default function DeliveryCameraOverlay({
   // ── Barcode detection loop ──
   const startBarcodeLoop = useCallback(() => {
     if (barcodeLoopRef.current) return;
-    // In Capacitor APK (Android WebView), BarcodeDetector may exist but silently fail.
-    // Skip it entirely in native apps — use ZXing-based barcode detection instead.
-    if (typeof window === 'undefined' || !('BarcodeDetector' in window) || isCapacitorNativeApp()) {
+    // OWNER REPORT (Dec 16 2026): auto-capture took ~10 s per label. The APK used
+    // to skip BarcodeDetector entirely and go straight to the ZXing full-frame
+    // loop, which is the slow path. The native detector is now tried first on
+    // every platform; if it errors 10 times or returns nothing for 5 s the ZXing
+    // backup starts automatically, so a WebView that cannot do it still works.
+    if (typeof window === 'undefined' || !('BarcodeDetector' in window)) {
       console.log('[DeliveryCameraOverlay] BarcodeDetector unavailable or native APK — starting ZXing barcode detection');
       startZxingBarcodeLoop();
       return;
@@ -241,6 +260,9 @@ export default function DeliveryCameraOverlay({
       return;
     }
     let lastDetectAt = 0;
+    let emptyDetects = 0;
+    let nativeErrors = 0;
+    const nativeStartedAt = Date.now();
     barcodeLoopRef.current = setInterval(async () => {
       if (!overlayActiveRef.current || !videoRef.current || videoRef.current.readyState < 2) return;
       if (scanInProgressRef.current) return;
@@ -253,26 +275,41 @@ export default function DeliveryCameraOverlay({
 
       try {
         const barcodes = await nativeDetectorRef.current.detect(videoRef.current);
+        // OWNER REPORT (Dec 16 2026): the ZXing backup used to run alongside the
+        // native detector from the first frame, so two full-frame decoders fought
+        // for the same phone CPU and both felt slow. The native loop now runs
+        // alone, and the backup only starts if native has found nothing for 3 s
+        // (or keeps erroring) — which is exactly when it is actually needed.
+        if (!barcodes?.length) {
+          emptyDetects++;
+          if (emptyDetects === 25 && !zxingReaderRef.current) {
+            console.log('[DeliveryCameraOverlay] No native barcode for 3s — starting ZXing backup');
+            startZxingBarcodeLoop();
+          }
+        } else {
+          emptyDetects = 0;
+        }
         if (barcodes?.length > 0) {
           const text = barcodes[0].rawValue || '';
           if (text && (text !== lastBarcodeValueRef.current || now - lastBarcodeAtRef.current > 800)) {
             lastBarcodeValueRef.current = text;
             lastBarcodeAtRef.current = now;
             setBarcodeDetected(true);
-            console.log('[DeliveryCameraOverlay] Barcode:', text, '→ auto-capture');
+            console.log('[DeliveryCameraOverlay] Barcode:', text, `(${now - nativeStartedAt}ms after camera open)`, '→ auto-capture');
             handleBarcodeCaptureRef.current();
           }
         } else {
           if (scanStateRef.current === 'idle') setBarcodeDetected(false);
         }
-      } catch {}
+      } catch {
+        nativeErrors++;
+        if (nativeErrors >= 10 && !zxingReaderRef.current) {
+          console.warn('[DeliveryCameraOverlay] Native detect failing — starting ZXing backup');
+          startZxingBarcodeLoop();
+        }
+      }
     }, 120);
-    console.log('[DeliveryCameraOverlay] Barcode auto-capture loop started');
-
-    // Start ZXing as a backup alongside BarcodeDetector on web.
-    // If BarcodeDetector works, both will detect barcodes but the cooldown
-    // prevents double-capture. If BarcodeDetector fails, ZXing catches it.
-    startZxingBarcodeLoop();
+    console.log('[DeliveryCameraOverlay] Barcode auto-capture loop started (native)');
   }, [startZxingBarcodeLoop]);
 
   const stopBarcodeLoop = useCallback(() => {
@@ -417,9 +454,10 @@ export default function DeliveryCameraOverlay({
 
     // Send the sharpest frame to the LLM
     setScanState('scanning');
+    setCapturedPhoto(bestBlob);
     try {
       const file = new File([bestBlob], 'prescription_scan.jpg', { type: 'image/jpeg' });
-      const result = await scanPrescriptionLabel({ file, mode: 'fileUrl', appUser });
+      const result = await scanPrescriptionLabel({ file, appUser });
 
       if (result.error) throw new Error(result.error);
 
@@ -486,16 +524,18 @@ export default function DeliveryCameraOverlay({
     setScanState('idle');
     setScanResults(null);
     setBlurWarning(false);
+    setCapturedPhoto(null);
     onClose();
-  }, [onClose]);
+  }, [onClose, setCapturedPhoto]);
 
   // ── Retake ──
   const handleRetake = useCallback(() => {
     setScanState('idle');
     setScanResults(null);
     setBlurWarning(false);
+    setCapturedPhoto(null);
     lastBarcodeValueRef.current = '';
-  }, []);
+  }, [setCapturedPhoto]);
 
   // ── Reset state when overlay opens; hide GuideAssistant while open ──
   useEffect(() => {
@@ -550,12 +590,20 @@ export default function DeliveryCameraOverlay({
                 </div>
               )}
 
-              {/* Scanning overlay */}
+              {/* Scanning overlay — the frozen frame that was sent, so the
+                  driver can see the photo the reader is working from. */}
               {scanState === 'scanning' && (
-                <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
-                  <div className="flex flex-col items-center gap-2">
+                <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
+                  {capturedPreview && (
+                    <img
+                      src={capturedPreview}
+                      alt="Captured label"
+                      className="absolute inset-0 w-full h-full object-cover opacity-70"
+                    />
+                  )}
+                  <div className="relative flex flex-col items-center gap-2 px-3 py-2 rounded-lg bg-black/50 backdrop-blur-sm">
                     <div className="animate-spin w-8 h-8 border-3 border-white border-t-transparent rounded-full" />
-                    <div className="text-white text-sm">Extracting...</div>
+                    <div className="text-white text-sm font-medium">Reading label...</div>
                   </div>
                 </div>
               )}
@@ -600,7 +648,7 @@ export default function DeliveryCameraOverlay({
           {/* Status hint — centered white text below viewfinder */}
           <div className="text-white text-sm font-medium text-center px-4">
             {scanState === 'bursting' ? `Capturing... ${Math.round(burstProgress)}%` :
-             scanState === 'scanning' ? 'Scanning label...' :
+             scanState === 'scanning' ? 'Reading label — hold still' :
              scanState === 'results' ? 'Select patient' :
              scanState === 'selected' ? '\u2713 Patient selected' :
              scanState === 'error' ? 'Scan failed' :
