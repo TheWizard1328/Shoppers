@@ -1,4 +1,3 @@
-import { format } from 'date-fns';
 import { getDriverDisplayName } from '../utils/driverUtils';
 import { sortUsers } from '../utils/sorting';
 import { userHasRole } from '../utils/userRoles';
@@ -20,23 +19,24 @@ export function getRouteScopedStoreOptions(selectedDateDeliveries = [], stores =
     }));
 }
 
+// OWNER DIRECTIVE (Dec 16 2026): "the drivers filter is only showing the drivers
+// with deliveries for the most recent date. It should be showing the active users
+// for the companies Owner." The dropdown used to require a delivery row in the
+// loaded span, so a quiet day emptied it. It now offers the ACTIVE accounts in
+// scope (company-scoped upstream, same rule as Route Metrics) and always keeps the
+// current pick so the control can never lose its own value.
+const isActiveDriverAccount = (driver) => {
+  const status = String(driver?.status ?? driver?.account_status ?? '').trim().toLowerCase();
+  if (!status) return true; // no status field: never hide an account on a guess
+  return status === 'active';
+};
+
 export function getDriverFilterOptions({ effectiveDrivers = [], effectiveDeliveries = [], selectedDate, currentUser, driverFilter }) {
   return sortUsers(
     (effectiveDrivers || []).filter((d) => userHasRole(d, 'driver') && (() => {
       // Always include the currently selected driver so it doesn't vanish from the dropdown
       if (driverFilter !== 'all' && d.id === driverFilter) return true;
-      const selectedDateString = selectedDate ? format(selectedDate, 'yyyy-MM-dd') : null;
-      if (!selectedDateString) return true;
-      const isDispatcher = userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin');
-      const dispatcherStoreIds = isDispatcher ? new Set(currentUser.store_ids || []) : null;
-      // When viewing all drivers, include any driver who has deliveries in the full loaded dataset
-      // (not just selected date) so switching drivers doesn't clear the list
-      return (effectiveDeliveries || []).some((delivery) =>
-        delivery &&
-        (!dispatcherStoreIds || !delivery.store_id || dispatcherStoreIds.has(delivery.store_id)) &&
-        ((delivery.driver_id && (delivery.driver_id === d.id || delivery.driver_id === d.appUserId)) ||
-          (delivery.driver_name && (delivery.driver_name === d.full_name || delivery.driver_name === d.user_name)))
-      );
+      return isActiveDriverAccount(d);
     })())
   ).map((driver) => {
     const duplicateNames = (effectiveDrivers || []).filter((d) => getDriverDisplayName(d) === getDriverDisplayName(driver));

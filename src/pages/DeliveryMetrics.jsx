@@ -401,6 +401,7 @@ function DeliveryMetricsInner() {
             store_ids: au.store_ids || [],
             company_id: au.company_id,
             company_ids: au.company_ids,
+            status: au.status,
           }));
 
         let platformDrivers = [];
@@ -650,49 +651,66 @@ function DeliveryMetricsInner() {
     return rows;
   }, [deliveries, driverSelfScope, dispatcherStoreIds, patients]);
 
-  // ── DRIVERS FILTER LIST (owner request Dec 4 2026) ─────────────────────────
-  // The dropdown listed every driver account on the books, inactive ones and
-  // people who never drove in the selected period included, so picking a driver
-  // could land on an empty page. It now lists only drivers who actually have a
-  // stop inside the selected window, and inside the selected store when one is
-  // chosen (store_id first, then the patient's store, the same way the metrics
-  // memo resolves it). Whoever is currently selected always stays in the list so
-  // the control can never lose its own value. Matching is by driver_id, by
-  // AppUser user_id and by driver name, mirroring how the memo filters.
+  // ── DRIVERS FILTER LIST ────────────────────────────────────────────────────
+  // OWNER DIRECTIVE (Dec 16 2026): "the drivers filter is only showing the drivers
+  // with deliveries for the most recent date. It should be showing the active users
+  // for the companies Owner." The Dec 4 2026 rule narrowed the dropdown to whoever
+  // had a counted stop inside the selected window, so on a short range it read as
+  // "only today's drivers". The list is now the company's ACTIVE driver/admin
+  // accounts (already company- and role-scoped where `drivers` is built), and the
+  // current pick is always kept so the control can never lose its own value. A
+  // single store pick still narrows to the active drivers attached to that store or
+  // who actually worked it in the window.
   const driversForFilter = useMemo(() => {
     if (!Array.isArray(drivers) || drivers.length === 0) return [];
-    if (!startDate || !endDate) return drivers;
-    const startStr = format(startDate, 'yyyy-MM-dd');
-    const endStr = format(endDate, 'yyyy-MM-dd');
-    const activeStoreIds = selectedStore !== 'all' ? new Set([selectedStore]) : dispatcherStoreIds;
-    const storeOk = (d) => {
-      if (!activeStoreIds) return true;
-      if (d?.store_id && activeStoreIds.has(d.store_id)) return true;
-      if (storeFilteredPatientIds && d?.patient_id) return storeFilteredPatientIds.has(d.patient_id);
-      return false;
+    const isActiveAccount = (dr) => {
+      const status = String(dr?.status ?? dr?.account_status ?? '').trim().toLowerCase();
+      if (!status) return true; // no status field: never hide an account on a guess
+      return status === 'active';
     };
-    const idsWithData = new Set();
-    const namesWithData = new Set();
-    for (const d of scopedDeliveries) {
-      if (!d?.delivery_date) continue;
-      // Only stops this page actually counts, so a regular pickup alone cannot
-      // put a driver in the list.
-      if (!isCountedStop(d)) continue;
-      if (d.delivery_date < startStr || d.delivery_date > endStr) continue;
-      if (!storeOk(d)) continue;
-      if (d.driver_id) idsWithData.add(String(d.driver_id));
-      if (d.driver_name) namesWithData.add(String(d.driver_name).toLowerCase());
+    const keyOf = (dr) => String(dr?.id || dr?.user_id || '');
+    const dedupe = (list) => {
+      const seen = new Set();
+      return list.filter((dr) => {
+        const key = keyOf(dr) || String(getDriverDisplayName(dr) || '');
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    };
+    const selectedEntry = selectedDriver && selectedDriver !== 'all'
+      ? drivers.filter((dr) => keyOf(dr) === String(selectedDriver) || String(dr?.user_id || '') === String(selectedDriver))
+      : [];
+
+    if (selectedStore && selectedStore !== 'all') {
+      const storeIds = new Set([selectedStore]);
+      const keysWithStops = new Set();
+      const namesWithStops = new Set();
+      const startStr = startDate ? format(startDate, 'yyyy-MM-dd') : null;
+      const endStr = endDate ? format(endDate, 'yyyy-MM-dd') : null;
+      for (const d of scopedDeliveries) {
+        if (!d?.delivery_date || !isCountedStop(d)) continue;
+        if (startStr && d.delivery_date < startStr) continue;
+        if (endStr && d.delivery_date > endStr) continue;
+        const inStore = (d.store_id && storeIds.has(d.store_id)) ||
+          (storeFilteredPatientIds && d.patient_id && storeFilteredPatientIds.has(d.patient_id));
+        if (!inStore) continue;
+        if (d.driver_id) keysWithStops.add(String(d.driver_id));
+        if (d.driver_name) namesWithStops.add(String(d.driver_name).toLowerCase());
+      }
+      const narrowed = drivers.filter((dr) => {
+        if (!isActiveAccount(dr)) return false;
+        const ids = [dr?.id, dr?.user_id, dr?.appUserId].filter(Boolean).map(String);
+        if (ids.some((v) => keysWithStops.has(v))) return true;
+        const name = String(getDriverDisplayName(dr) || dr?.full_name || dr?.user_name || '').toLowerCase();
+        if (name && namesWithStops.has(name)) return true;
+        return (dr?.store_ids || []).includes(selectedStore);
+      });
+      return dedupe([...narrowed, ...selectedEntry]);
     }
-    return drivers.filter((dr) => {
-      const id = dr?.id || dr?.user_id;
-      if (!id) return false;
-      if (selectedDriver !== 'all' && String(id) === String(selectedDriver)) return true;
-      if (idsWithData.has(String(id))) return true;
-      if (dr?.user_id && idsWithData.has(String(dr.user_id))) return true;
-      const name = String(getDriverDisplayName(dr) || dr?.full_name || dr?.user_name || '').toLowerCase();
-      return !!name && namesWithData.has(name);
-    });
-  }, [drivers, scopedDeliveries, startDate, endDate, selectedStore, storeFilteredPatientIds, dispatcherStoreIds, selectedDriver]);
+
+    return dedupe([...drivers.filter(isActiveAccount), ...selectedEntry]);
+  }, [drivers, scopedDeliveries, startDate, endDate, selectedStore, storeFilteredPatientIds, selectedDriver]);
 
   // ── STORES FILTER LIST (owner request Dec 4 2026) ─────────────────────────
   // Same rule as the Drivers filter: offer only stores that actually have a stop
