@@ -1,7 +1,7 @@
 import React from 'react';
 import { useDevice } from '@/components/utils/DeviceContext';
 import { createPageUrl } from '@/utils';
-import { userHasRole } from '@/components/utils/userRoles';
+import { userHasRole, isSquareBalancesBlocked } from '@/components/utils/userRoles';
 import { useNavigate } from 'react-router-dom';
 import { useMobileNavigation } from '@/components/navigation/MobileNavigationProvider';
 import { useBookedOffBadge } from './useBookedOffBadge';
@@ -135,6 +135,10 @@ const MobileBottomNav = React.forwardRef(function MobileBottomNav({ currentUser,
   const isAdmin = userHasRole(currentUser, 'admin');
   const isStoreOwner = userHasRole(currentUser, 'store_owner');
 
+  // OWNER DIRECTIVE (Dec 15 2026): Riyaz must not see Card Balances. His admin
+  // branch below carries the Balances tab, so drop it for a blocked account.
+  const squareBalancesBlocked = isSquareBalancesBlocked(currentUser);
+
   let navItems = [];
 
   if (isDriver && !isAdmin) {
@@ -187,6 +191,10 @@ const MobileBottomNav = React.forwardRef(function MobileBottomNav({ currentUser,
     ];
   }
 
+  if (squareBalancesBlocked) {
+    navItems = navItems.filter((item) => item.page !== 'SquareBalances');
+  }
+
   return (
     <nav
       ref={ref}
@@ -195,7 +203,7 @@ const MobileBottomNav = React.forwardRef(function MobileBottomNav({ currentUser,
       /* No safe-area-inset-bottom here — the .app-container already handles it.
          Adding it here too creates a double-padding dead bar at the bottom. */
       style={{ boxShadow: '0 -2px 10px var(--shadow-color)' }}>
-      {squareBadge}
+      {!squareBalancesBlocked && squareBadge}
       <div className="flex items-center gap-1 px-1">
         <button
           type="button"

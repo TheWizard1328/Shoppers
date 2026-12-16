@@ -19,7 +19,7 @@ let _sidebarFridgeCfg = { safe_min: 2, safe_max: 6, danger_buffer: 2 };
     if (typeof ft?.danger_buffer === 'number') _sidebarFridgeCfg.danger_buffer = ft.danger_buffer;
   } catch (_) {}
 })();
-import { userHasRole, isAppOwner } from '../utils/userRoles';
+import { userHasRole, isAppOwner, isSquareBalancesBlocked } from '../utils/userRoles';
 // CODE SCAN (Nov 24 2026, #2 follow-up): the 158KB balances module used to be imported
 // statically here, which kept it in the boot bundle. Only the colour scale is needed
 // eagerly; the loader and the two dialogs are lazy chunks now.
@@ -241,6 +241,12 @@ export default function AppSidebar({
   const sqIsDispatcher = !sqIsAdmin && !sqIsDriver && userHasRole(currentUser, 'dispatcher');
   // Store owner: dispatcher-like card balances, scoped to their own stores.
   const sqIsStoreOwner = !sqIsAdmin && !sqIsDriver && !sqIsDispatcher && userHasRole(currentUser, 'store_owner');
+  // OWNER DIRECTIVE (Dec 15 2026): "need to fix it so that Riyaz does not see the
+  // Square Card Balances link or page." Riyaz holds app_roles ['admin','driver'],
+  // so every role gate below would open balances for him; the exclusion is by
+  // account, not by role. It closes the sidebar row, its badge/balloon data feed
+  // and the low-balance alert, and SquareBalances.jsx refuses the page itself.
+  const squareBalancesBlocked = isSquareBalancesBlocked(currentUser);
   // A store-owner-only account (no admin role) — the interface that must not
   // carry Card Locations or Finance Audit.
   const isStoreOwnerOnlyViewer = userHasRole(currentUser, 'store_owner') && !userHasRole(currentUser, 'admin');
@@ -762,7 +768,7 @@ export default function AppSidebar({
             {/* Square Balances — everyone sees it; badge = combined card balance for the
                       user's cards. Clickable for admins/owners (all cards) and drivers (their
                       route's cards); dispatchers get a read-only badge (single card at their store). */}
-      {(sqIsAdmin || sqIsDriver || sqIsDispatcher || sqIsStoreOwner || userHasRole(currentUser, 'driver')) && (() => {
+      {!squareBalancesBlocked && (sqIsAdmin || sqIsDriver || sqIsDispatcher || sqIsStoreOwner || userHasRole(currentUser, 'driver')) && (() => {
                 const sqActive = currentPageName === 'SquareBalances';
                 const dispatcherExtra = sqIsDispatcher && sqBadge &&
                 <>
@@ -837,6 +843,7 @@ export default function AppSidebar({
       {/* Owner-only: low-balance alert balloon (mobile: pops above the side
                                      panel button; desktop: pops out from the Square Balances link while
                                      the sidebar is open) + one deduped push per low-state change. */}
+      {!squareBalancesBlocked &&
       <React.Suspense fallback={null}>
         <SidebarSquareData
           currentUser={currentUser}
@@ -847,7 +854,11 @@ export default function AppSidebar({
           isDispatcher={sqIsDispatcher || sqIsStoreOwner}
           onData={handleSqData} />
       </React.Suspense>
+      }
 
+      {/* A blocked account gets no low-balance alert either: the balloon and its
+          deduped push both quote a card balance. */}
+      {!squareBalancesBlocked &&
       <React.Suspense fallback={null}>
         <SquareLowBalanceAlert
                   ready={sqReady}
@@ -856,6 +867,7 @@ export default function AppSidebar({
                   sidebarOpen={sidebarOpen}
                   isMobileLike={isMobile || isTabletPortrait} />
       </React.Suspense>
+      }
               
 
       {/* OWNER RULE (Dec 14 2026): Card Locations and Finance Audit are not part

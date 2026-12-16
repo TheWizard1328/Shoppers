@@ -129,6 +129,34 @@ export const TESTING_USER_IDS = [
 ];
 export const TESTING_USER_EMAILS = [];
 
+/**
+ * SQUARE CARD BALANCES — accounts that must never see the page or its link
+ * (owner directive Dec 15 2026: "need to fix it so that Riyaz does not see the
+ * Square Card Balances link or page.").
+ *
+ * Riyaz J is the company owner of RGistics and carries app_roles
+ * ['admin', 'driver'], which is exactly the gate that opens Card Balances for
+ * every admin — so the exclusion cannot be role-based. The stores' Square card
+ * money is the App Owner's, so both the sidebar link and the page itself close
+ * for him. Matched against BOTH ids a user object can carry (the platform auth
+ * id and the AppUser record id), like TESTING_USER_IDS, plus email for a
+ * re-invited account.
+ */
+export const SQUARE_BALANCES_BLOCKED_IDS = [
+  '696864d0272bdb66d4914833', // Riyaz J — auth id (AppUser.user_id)
+  '68dfe4315da920d393ee7cda', // Riyaz J — AppUser record id
+];
+export const SQUARE_BALANCES_BLOCKED_EMAILS = [];
+
+/** True when this account must not see Card Balances (link, tab or page). */
+export const isSquareBalancesBlocked = (user) => {
+  if (!user) return false;
+  const ids = [user.id, user.user_id, user.auth_user_id].filter(Boolean).map(String);
+  if (ids.some((id) => SQUARE_BALANCES_BLOCKED_IDS.includes(id))) return true;
+  const email = String(user.email || '').toLowerCase();
+  return !!email && SQUARE_BALANCES_BLOCKED_EMAILS.includes(email);
+};
+
 /** True for the App Owner and for anyone on the testing list. */
 export const isTestingUser = (user) => {
   if (!user) return false;

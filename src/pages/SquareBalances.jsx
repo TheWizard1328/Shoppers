@@ -4,7 +4,7 @@ import { isPinnedAppOwnerViewer } from "@/components/utils/portalWatchers";
 import SquareBalancesView from "@/components/square/SquareBalancesView";
 import DispatcherRefundBanner from "@/components/dashboard/DispatcherRefundBanner";
 import { useUser } from "@/components/utils/UserContext";
-import { userHasRole, isAppOwner } from "@/components/utils/userRoles";
+import { userHasRole, isAppOwner, isSquareBalancesBlocked } from "@/components/utils/userRoles";
 import { base44 } from "@/api/base44Client";
 import { buildStoreToLocMap } from "@/components/square/useSquareBalancesSummary";
 import { edmontonWallString } from "@/components/utils/albertaTime";
@@ -121,6 +121,24 @@ export default function SquareBalances() {
     if (picked?.locId) return [picked.locId];
     return visibleLocationIds;
   }, [visibleLocationIds, isStoreOwnerScope, selectedStoreId, ownerStores]);
+
+  // OWNER DIRECTIVE (Dec 15 2026): "need to fix it so that Riyaz does not see the
+  // Square Card Balances link or page." The sidebar link and the mobile tab are
+  // already closed for a blocked account; this refuses the page itself so a
+  // bookmark or a typed URL cannot open the stores' card money either. Nothing is
+  // fetched and no balance data is rendered.
+  if (isSquareBalancesBlocked(currentUser)) {
+    return (
+      <div className="h-full flex items-center justify-center p-6">
+        <div className="max-w-sm text-center">
+          <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Card balances aren't available on this account</h1>
+          <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+            Square card, loan and folder balances are limited to the App Owner. Ask them if you need a card topped up.
+          </p>
+        </div>
+      </div>);
+
+  }
 
   return (
     <div className="h-full flex flex-col">
