@@ -1025,6 +1025,35 @@ export default function DriverPayroll() {
 
   const { companyIds: activeCompanyIds } = useCompanyStoreScope();
 
+  // OWNER REPORT (Dec 16 2026): "The Company Owner is seeing more drivers then the
+  // same driver filter on the Driver Payroll." Route Metrics offers the company's
+  // ACTIVE driver/admin accounts, so Payroll's dropdown now offers the same
+  // population: that active set, plus anyone with deliveries or a payroll row in the
+  // period, plus the current pick, all sorted by name. Only the DROPDOWN uses this
+  // list: filteredPayrollRecords keeps driversInPayCycle so the money math and the
+  // per-driver cards are untouched.
+  const driverFilterOptions = useMemo(() => {
+    const byId = new Map();
+    (driversInPayCycle || []).forEach((dr) => {
+      const key = String(dr?.user_id || dr?.id || '');
+      if (key) byId.set(key, { ...dr, user_id: dr.user_id || dr.id });
+    });
+    const activeCompanyDrivers = filterRowsByCompany(payrollData?.appUsers || [], activeCompanyIds)
+      .filter((au) => au && au.user_id && (au.app_roles || []).some((r) => r === 'driver' || r === 'admin'))
+      .filter((au) => {
+        const status = String(au.status ?? au.account_status ?? '').trim().toLowerCase();
+        return !status || status === 'active';
+      });
+    activeCompanyDrivers.forEach((au) => {
+      const key = String(au.user_id);
+      byId.set(key, { ...(byId.get(key) || {}), ...au, user_id: au.user_id });
+    });
+    return [...byId.values()].sort((a, b) =>
+      String(getDriverDisplayName(a) || '').localeCompare(String(getDriverDisplayName(b) || ''), undefined, { sensitivity: 'base' })
+    );
+  }, [driversInPayCycle, payrollData?.appUsers, activeCompanyIds]);
+
+
   const refreshPayrollRecords = useCallback(async () => {
     if (!currentPeriod || !payrollData?.payrollRecords) {
       return;
@@ -2575,8 +2604,8 @@ export default function DriverPayroll() {
                   <SelectValue placeholder="Driver" />
                 </SelectTrigger>
                 <SelectContent className="bg-surface border-surface">
-                  <SelectItem value="all" className="text-body">All Drivers ({driversInPayCycle.length})</SelectItem>
-                  {driversInPayCycle.map((driver) =>
+                  <SelectItem value="all" className="text-body">All Drivers ({driverFilterOptions.length})</SelectItem>
+                  {driverFilterOptions.map((driver) =>
                 <SelectItem key={driver.user_id} value={driver.user_id} className="text-body">
                       {getDriverDisplayName(driver)}
                     </SelectItem>
