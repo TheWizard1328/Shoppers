@@ -1223,12 +1223,36 @@ export function useStopCardCompletionActions({
             // On a same-day drop-off the ISP pickup still has isNextDelivery=true, so
             // it becomes the optimizer's route origin. freshDeliveries from that run
             // include the drop-off, so the terminal action below sees it.
+            // OWNER REPORT (Dec 16 2026): "nor does it look like the route was
+            // optimized afterwards." It ran, but with NO local rows: the coordinator
+            // logged 'isp_dropoff_confirm — no local deliveries provided, fetching from
+            // backend (may race)' and read the route BEFORE the just-created drop-off
+            // had reached the server, so it sequenced a route without it. Hand over the
+            // device's own rows for that route, which already include the drop-off
+            // createDeliveryLocal wrote moments ago.
+            let _ispLocalRows = null;
+            try {
+              const { offlineDB } = await import('../utils/offlineDatabase');
+              const _rows = await offlineDB.getByCompoundIndex('deliveries', 'date_driver', [_dropoffOptimizeDate, delivery.driver_id]);
+              if (Array.isArray(_rows) && _rows.length > 0) _ispLocalRows = _rows;
+              // The new drop-off must be IN the input or the run is pointless: if the
+              // compound read has not picked it up yet, append it by id.
+              if (_ispLocalRows && ispCreatedDropoffId && !_ispLocalRows.some((r) => r && r.id === ispCreatedDropoffId)) {
+                const _newRow = await offlineDB.getById('deliveries', ispCreatedDropoffId).catch(() => null);
+                if (_newRow) _ispLocalRows = [..._ispLocalRows, _newRow];
+              }
+              if (_ispLocalRows) {
+                const _hasNewDropoff = !ispCreatedDropoffId || _ispLocalRows.some((r) => r && r.id === ispCreatedDropoffId);
+                console.log(`[ISP] optimizer input: ${_ispLocalRows.length} local stop(s) for ${_dropoffOptimizeDate}, new drop-off present=${_hasNewDropoff}`);
+              }
+            } catch (_) {}
             try {
               const ispOpt = await performRouteOptimization({
                 driverId: delivery.driver_id,
                 deliveryDate: _dropoffOptimizeDate,
                 source: 'isp_dropoff_confirm',
                 bypassDriverStatus: true,
+                ...(_ispLocalRows ? { deliveries: _ispLocalRows } : {}),
               }).catch((optErr) => {
                 console.warn('[ISP] optimizer failed:', optErr?.message || optErr);
                 return null;

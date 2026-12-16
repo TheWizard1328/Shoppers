@@ -1627,8 +1627,23 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
               const _pickupKey = String(delivery.delivery_date || _dropoffKey).slice(0, 10);
               const _dropoffSameDay = _dropoffKey === _pickupKey;
               const deliveryTimeStart = resolveDropoffStartTime({ pickup: delivery, store });
+              // OWNER REPORT (Dec 16 2026): a drop-off created from this dialog came out
+              // with no stop_id — its custom 3-character SID — because only the form's
+              // InterStore path (interStoreTransferHandler) mints one. Every stop the app
+              // shows needs that SID, so mint it here against the chosen day's stops
+              // (both the loaded list and the live one, since a just-created stop may not
+              // be in the prop yet). The puid below still comes from the pickup.
+              const _dropoffSidPool = (() => {
+                const onDay = (d) => d && String(d.delivery_date || '').slice(0, 10) === _dropoffKey;
+                const fromProps = (allDeliveries || []).filter(onDay);
+                const fromLive = Array.isArray(window.__appDeliveries) ? window.__appDeliveries.filter(onDay) : [];
+                return [...fromProps, ...fromLive];
+              })();
+              let _dropoffStopId = null;
+              try { _dropoffStopId = generateUniqueSID(_dropoffSidPool); } catch (_) { _dropoffStopId = null; }
               const dropoffBase = {
                 store_id: delivery.store_id,
+                ...(_dropoffStopId ? { stop_id: _dropoffStopId } : {}),
                 driver_id: delivery.driver_id,
                 driver_name: delivery.driver_name,
                 delivery_date: _dropoffKey,
