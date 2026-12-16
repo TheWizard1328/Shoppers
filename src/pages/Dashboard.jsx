@@ -560,10 +560,10 @@ function Dashboard() {
   }, [isStoreOwnerViewer, soStoreFilter, driversList]);
 
   // Selected company's stores (app owner only; null = every company).
-  const { storeIds: companyStoreIds, companyId: activeCompanyId } = useCompanyStoreScope();
+  const { storeIds: companyStoreIds, companyIds: activeCompanyIds } = useCompanyStoreScope();
 
   const filteredDeliveries = useMemo(() => {
-    if (isSnapshotModeActive && snapshotData?.deliveries) { const dateStr = format(selectedDate, 'yyyy-MM-dd'); let result = snapshotData.deliveries.filter((d) => d && d.delivery_date === dateStr); if (selectedDriverId && selectedDriverId !== 'all') { result = result.filter((d) => d.driver_id === selectedDriverId); } return filterDeliveriesByCompanyScope(result, companyStoreIds, activeCompanyId); }
+    if (isSnapshotModeActive && snapshotData?.deliveries) { const dateStr = format(selectedDate, 'yyyy-MM-dd'); let result = snapshotData.deliveries.filter((d) => d && d.delivery_date === dateStr); if (selectedDriverId && selectedDriverId !== 'all') { result = result.filter((d) => d.driver_id === selectedDriverId); } return filterDeliveriesByCompanyScope(result, companyStoreIds, activeCompanyIds); }
     if (!deliveries || !Array.isArray(deliveries)) return [];
     const dateStr = format(selectedDate, 'yyyy-MM-dd');
     let result = deliveries.filter((d) => { if (!d || d.delivery_date !== dateStr) return false; if (selectedDriverId && selectedDriverId !== 'all' && d.driver_id !== selectedDriverId) return false; return true; });

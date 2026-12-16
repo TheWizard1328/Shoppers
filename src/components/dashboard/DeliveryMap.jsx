@@ -974,14 +974,14 @@ function DeliveryMap({
   }, [safeUsers]);
 
   // Selected company's stores (app owner only; null = every company).
-  const { storeIds: companyStoreIds, companyId: activeCompanyId } = useCompanyStoreScope();
+  const { storeIds: companyStoreIds, companyIds: activeCompanyIds } = useCompanyStoreScope();
 
   const deliveriesToShow = useMemo(() => {
     // COMPANY GATE (owner report Dec 15 2026): the Show-All path below merges
     // otherDriverDeliveries and the whole date slice, both of which ignore the
     // dashboard's own filter, so the map kept pinning another company's stops.
     // Every row the map draws passes through the company scope last.
-    const _scope = (rows) => filterDeliveriesByCompanyScope(rows, companyStoreIds, activeCompanyId);
+    const _scope = (rows) => filterDeliveriesByCompanyScope(rows, companyStoreIds, activeCompanyIds);
     if (!showOtherDriverDeliveries) {
       return _scope(safeDeliveries);
     }

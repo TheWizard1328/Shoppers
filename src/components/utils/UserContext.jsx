@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
 import { applyTestModeOverlay } from './testMode';
 import { getEffectiveUser } from './auth';
+import { setActiveUserCompanyScope } from './companyScope';
 import { base44 } from '@/api/base44Client';
 import { APP_OWNER_EMAILS } from './userRoles';
 
@@ -205,6 +206,15 @@ export const UserProvider = ({ children, initialUser = null }) => {
   // above still sees role 'admin' (keeps the APK pinned to preview), and
   // refreshUser() keeps resolving the real account.
   const providedUser = useMemo(() => applyTestModeOverlay(currentUser), [currentUser]);
+
+  // COMPANY SCOPE (owner directive Dec 15 2026): the app must respect the active
+  // user's own company assignment unless the app owner has picked one in the menu.
+  // Registered here so the filter sync, the dashboard/map gates and every page
+  // that reads companyScope see the same scope for this user.
+  useEffect(() => {
+    setActiveUserCompanyScope(providedUser);
+  }, [providedUser?.id, providedUser?.company_id, JSON.stringify(providedUser?.company_ids || [])]);
+
 
   return (
     <UserContext.Provider value={{ currentUser: providedUser, isLoadingUser, refreshUser }}>

@@ -12,7 +12,7 @@ import { offlineSyncDeps } from '@/components/services/offlineSyncDeps';
 import { offlineSyncConfig } from '@/components/services/offlineSyncConfig';
 import { createOfflineSyncPatientService } from '@/components/services/offlineSyncPatientService';
 import { queueEntityRequest } from '@/components/utils/requestQueue';
-import { ensureCompanyStoreScope, getSelectedCompanyId, filterDeliveriesByCompanyScope } from '@/components/utils/companyScope';
+import { ensureCompanyStoreScope, getEffectiveCompanyIds, filterDeliveriesByCompanyScope } from '@/components/utils/companyScope';
 
 const { offlineDB, Patient, Delivery, Store, City, AppUser, fetchAppUsersDedup, invalidateEntityCache } = offlineSyncDeps;
 const { BATCH_COOLDOWN } = offlineSyncConfig;
@@ -62,7 +62,8 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
   // was re-read, so the dashboard kept the previous company's slice. The cooldown
   // now only applies to a REPEAT of the same scope; a change of date, city or
   // company always runs.
-  const _scopeKey = `${selectedDateStr || ''}|${selectedCityId || 'all'}|${getSelectedCompanyId()}`;
+  const _companyScopeKey = (() => { const ids = getEffectiveCompanyIds(); return ids && ids.size ? [...ids].sort().join(',') : 'all'; })();
+  const _scopeKey = `${selectedDateStr || ''}|${selectedCityId || 'all'}|${_companyScopeKey}`;
   if (Date.now() - _lastSyncFinishedAt < SYNC_COOLDOWN_MS && _lastSyncKey === _scopeKey) {
     console.log(`⏭️ [FilterSync] Skipping — within ${SYNC_COOLDOWN_MS}ms cooldown of the same scope`);
     return;
@@ -85,7 +86,7 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
   // repainted, then snapped back to everything. Both paths now go through these.
   // Same rule the map and the stop cards use: company_id first (cycling markers
   // carry it and no store), store second.
-  const _scopeDeliveryRows = (rows) => filterDeliveriesByCompanyScope(rows || [], _companyStoreIds, getSelectedCompanyId());
+  const _scopeDeliveryRows = (rows) => filterDeliveriesByCompanyScope(rows || [], _companyStoreIds, getEffectiveCompanyIds());
   const _scopeStoreRows = (rows) => (_companyStoreIds && _companyStoreIds.size > 0
     ? (rows || []).filter((store) => store && _companyStoreIds.has(String(store.id)))
     : (rows || []));
@@ -146,7 +147,7 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
     try { _stampMap = JSON.parse(localStorage.getItem('rxdeliver_filtersync_stamps') || '{}') || {}; } catch (_) { _stampMap = {}; }
     // The company is part of the key: switching company must never be served by a
     // slice cached under the previous (wider) scope.
-    const _stampKey = `${selectedDateStr}|${selectedCityId || 'all'}|${getSelectedCompanyId()}`;
+    const _stampKey = `${selectedDateStr}|${selectedCityId || 'all'}|${_companyScopeKey}`;
     // PARTIAL-SLICE FIX (owner report Dec 13 2026): "when changing dates on the
     // dashboard only a few stops are loaded for the selected driver + date then a
     // few sec later the remaining stops are finally loaded". The gate used to trust
@@ -191,8 +192,8 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
       // Served rows are scoped like a server fetch would be: the city/company
       // store set, plus cycling markers (which carry no store_id).
       const _scopeSet = new Set(cityStoreIds);
-      freshDeliveries = _scopeSet.size > 0 || getSelectedCompanyId() !== 'all'
-        ? filterDeliveriesByCompanyScope(_idbForDate, _scopeSet, getSelectedCompanyId())
+      freshDeliveries = _scopeSet.size > 0 || _companyScopeKey !== 'all'
+        ? filterDeliveriesByCompanyScope(_idbForDate, _scopeSet, getEffectiveCompanyIds())
         : _idbForDate;
       console.log(`⚡ [FilterSync] Step 3b skipped — offline DB holds ${_idbForDate.length}/${_stamp.count} rows for ${_stampKey} (synced ${Math.round((Date.now() - _stamp.at) / 1000)}s ago)`);
     } else if (cityStoreIds.length > 0) {

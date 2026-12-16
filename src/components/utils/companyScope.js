@@ -20,7 +20,41 @@ import { globalFilters } from './globalFilters';
 
 const SCOPE_TTL_MS = 5 * 60 * 1000;
 
-let _cache = { companyId: 'all', storeIds: null, at: 0 };
+let _cache = { key: 'all', storeIds: null, at: 0 };
+
+// ── ACTIVE USER COMPANY ASSIGNMENT (owner directive Dec 15 2026) ─────────────
+// "I need the entire app to respect the active user's company assignment or the
+// company selection the App Owner has selected."
+//
+// The app owner's menu pick wins when one is set (he is the only account that
+// sees that filter); otherwise the signed-in user's OWN company assignment
+// (AppUser.company_ids, or the legacy single company_id) is the scope, and an
+// account with no assignment is unscoped exactly as before. UserProvider
+// registers the user here on every change, so non-React code (the filter sync)
+// and the render gates read the same answer.
+let _activeUserCompanyIds = null; // Set<string> | null
+let _activeUserId = null;
+
+export const setActiveUserCompanyScope = (user) => {
+  const nextUserId = user?.id || null;
+  const ids = [];
+  if (Array.isArray(user?.company_ids)) ids.push(...user.company_ids.filter(Boolean));
+  if (user?.company_id) ids.push(user.company_id);
+  _activeUserCompanyIds = ids.length ? new Set(ids.map(String)) : null;
+  if (nextUserId !== _activeUserId) {
+    _activeUserId = nextUserId;
+    _cache = { key: 'all', storeIds: null, at: 0 }; // never inherit the last user's set
+  }
+};
+
+/** The company ids the app must show: the owner's pick, else the user's own. */
+export const getEffectiveCompanyIds = () => {
+  const selected = getSelectedCompanyId();
+  if (selected && selected !== 'all') return new Set([String(selected)]);
+  return _activeUserCompanyIds;
+};
+
+const _scopeKey = (ids) => (ids && ids.size ? [...ids].sort().join(',') : 'all');
 
 export const getSelectedCompanyId = () => {
   try {
@@ -56,26 +90,27 @@ const loadStores = async () => {
  * is picked (All Companies → no narrowing at all).
  */
 export async function ensureCompanyStoreScope() {
-  const companyId = getSelectedCompanyId();
-  if (!companyId || companyId === 'all') {
-    _cache = { companyId: 'all', storeIds: null, at: Date.now() };
+  const companyIds = getEffectiveCompanyIds();
+  const key = _scopeKey(companyIds);
+  if (!companyIds || companyIds.size === 0) {
+    _cache = { key: 'all', storeIds: null, at: Date.now() };
     return null;
   }
-  if (_cache.companyId === companyId && _cache.storeIds && Date.now() - _cache.at < SCOPE_TTL_MS) {
+  if (_cache.key === key && _cache.storeIds && Date.now() - _cache.at < SCOPE_TTL_MS) {
     return _cache.storeIds;
   }
 
   const [companies, stores] = await Promise.all([loadCompanies(), loadStores()]);
-  const company = (companies || []).find((c) => String(c?.id) === String(companyId));
   const ids = new Set();
-  if (company && Array.isArray(company.store_ids)) {
-    company.store_ids.filter(Boolean).forEach((id) => ids.add(String(id)));
-  }
+  (companies || []).forEach((company) => {
+    if (!company || !companyIds.has(String(company.id))) return;
+    if (Array.isArray(company.store_ids)) company.store_ids.filter(Boolean).forEach((id) => ids.add(String(id)));
+  });
   (stores || []).forEach((store) => {
-    if (store && String(store.company_id || '') === String(companyId)) ids.add(String(store.id));
+    if (store && companyIds.has(String(store.company_id || ''))) ids.add(String(store.id));
   });
 
-  _cache = { companyId, storeIds: ids, at: Date.now() };
+  _cache = { key, storeIds: ids, at: Date.now() };
   return ids;
 }
 
@@ -97,26 +132,28 @@ export const invalidateCompanyStoreScope = () => {
 export function useCompanyStoreScope() {
   const [state, setState] = React.useState(() => ({
     companyId: getSelectedCompanyId(),
-    storeIds: _cache.companyId === getSelectedCompanyId() ? _cache.storeIds : null,
+    companyIds: getEffectiveCompanyIds(),
+    storeIds: _cache.key === _scopeKey(getEffectiveCompanyIds()) ? _cache.storeIds : null,
   }));
 
   React.useEffect(() => {
     let alive = true;
     const resolve = async () => {
       const companyId = getSelectedCompanyId();
-      if (companyId === 'all') {
-        if (alive) setState({ companyId: 'all', storeIds: null });
+      const companyIds = getEffectiveCompanyIds();
+      if (!companyIds || companyIds.size === 0) {
+        if (alive) setState({ companyId, companyIds: null, storeIds: null });
         return;
       }
       let ids = null;
       try { ids = await ensureCompanyStoreScope(); } catch (_) { ids = null; }
-      if (alive) setState({ companyId, storeIds: ids });
+      if (alive) setState({ companyId, companyIds, storeIds: ids });
     };
     resolve();
     const onChange = () => {
       // Drop the old set immediately so the previous company's rows never paint
       // while the new company's stores are being resolved.
-      setState({ companyId: getSelectedCompanyId(), storeIds: null });
+      setState({ companyId: getSelectedCompanyId(), companyIds: getEffectiveCompanyIds(), storeIds: null });
       resolve();
     };
     window.addEventListener('companyChanged', onChange);
@@ -134,9 +171,13 @@ export function useCompanyStoreScope() {
  * a store) and any row with no store at all (unattributable, so hiding it would
  * be a guess), and drops rows that belong to another company's store.
  */
-export function filterDeliveriesByCompanyScope(rows, storeIds, companyId = 'all') {
+export function filterDeliveriesByCompanyScope(rows, storeIds, companyScope = null) {
   const list = Array.isArray(rows) ? rows : [];
-  const companyScoped = !!companyId && companyId !== 'all';
+  // companyScope accepts the effective company SET, a single id, or 'all'/null.
+  const companyIds = companyScope instanceof Set
+    ? companyScope
+    : (companyScope && companyScope !== 'all' ? new Set([String(companyScope)]) : null);
+  const companyScoped = !!companyIds && companyIds.size > 0;
   const storeScoped = !!storeIds && storeIds.size > 0;
   if (!companyScoped && !storeScoped) return list;
   return list.filter((delivery) => {
@@ -147,7 +188,7 @@ export function filterDeliveriesByCompanyScope(rows, storeIds, companyId = 'all'
     // store_id, so judging them by store kept them under every company; judging
     // them by company places them with the route they belong to.
     if (companyScoped && delivery.company_id) {
-      return String(delivery.company_id) === String(companyId);
+      return companyIds.has(String(delivery.company_id));
     }
     // No company stamp (legacy row): fall back to the store it belongs to.
     if (!storeScoped) return true;
