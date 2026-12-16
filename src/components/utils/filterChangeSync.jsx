@@ -23,6 +23,10 @@ const { syncPatientsByIds } = patientService;
 // UI lock flag — while true, Layout ignores intermediate sync events
 let _uiLocked = false;
 
+// Scope (date|city|company) of the cycle that last started, so the cooldown
+// above can tell a repeat of the same scope from a real filter change.
+let _lastSyncKey = null;
+
 // Re-entrancy guard — prevents concurrent filter-sync cycles. Without this, the
 // boot sequence fires syncOnFilterChange twice in ~2s (once from triggerFullDataLoad,
 // once from the globalFilters driver change from 'all' → actual driver), and BOTH
@@ -51,11 +55,40 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
     console.log('⏭️ [FilterSync] Skipping — sync already in flight');
     return;
   }
-  if (Date.now() - _lastSyncFinishedAt < SYNC_COOLDOWN_MS) {
-    console.log(`⏭️ [FilterSync] Skipping — within ${SYNC_COOLDOWN_MS}ms cooldown of last sync`);
+  // COMPANY SCOPE (owner report Dec 15 2026): "when I change the company
+  // selection I need the dashboard to reflect the change." The cooldown used to
+  // swallow a company-only change, because date and city were unchanged: the
+  // pick saved, the refresh fired, and this guard returned before a single row
+  // was re-read, so the dashboard kept the previous company's slice. The cooldown
+  // now only applies to a REPEAT of the same scope; a change of date, city or
+  // company always runs.
+  const _scopeKey = `${selectedDateStr || ''}|${selectedCityId || 'all'}|${getSelectedCompanyId()}`;
+  if (Date.now() - _lastSyncFinishedAt < SYNC_COOLDOWN_MS && _lastSyncKey === _scopeKey) {
+    console.log(`⏭️ [FilterSync] Skipping — within ${SYNC_COOLDOWN_MS}ms cooldown of the same scope`);
     return;
   }
   _syncInFlight = true;
+  _lastSyncKey = _scopeKey;
+  // Resolved once, up front, so the offline snapshot below is already company
+  // scoped and the first paint after a company change is the right one.
+  let _companyStoreIds = null;
+  try {
+    _companyStoreIds = await ensureCompanyStoreScope();
+  } catch (_) {
+    _companyStoreIds = null; // never break the sync over the filter
+  }
+  // OWNER REPORT Dec 15 2026: "when I change the company selection I need the
+  // dashboard to reflect the change." Two paths feed the UI and BOTH used to hand
+  // over every row: the offline snapshot pushed all of the date's rows, and the
+  // fresh pass handed back the whole IDB date slice (the city keeps IDB narrow by
+  // purging other cities, but nothing purges another company's rows). So the pick
+  // repainted, then snapped back to everything. Both paths now go through these.
+  const _scopeDeliveryRows = (rows) => (_companyStoreIds && _companyStoreIds.size > 0
+    ? (rows || []).filter((d) => d && (_companyStoreIds.has(String(d.store_id)) || d.is_cycling_marker))
+    : (rows || []));
+  const _scopeStoreRows = (rows) => (_companyStoreIds && _companyStoreIds.size > 0
+    ? (rows || []).filter((store) => store && _companyStoreIds.has(String(store.id)))
+    : (rows || []));
   const _resetGuard = () => { _syncInFlight = false; _lastSyncFinishedAt = Date.now(); };
 
   // ── STEP 1: Read current offline DB and push to UI immediately ─────────────
@@ -68,7 +101,13 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
       offlineDB.getAll(offlineDB.STORES.STORES).catch(() => []),
       offlineDB.getAll(offlineDB.STORES.CITIES).catch(() => []),
     ]);
-    applySnapshot({ deliveries: offlineDeliveries, patients: offlinePatients, appUsers: offlineAppUsers, stores: offlineStores, cities: offlineCities });
+    applySnapshot({
+      deliveries: _scopeDeliveryRows(offlineDeliveries),
+      patients: offlinePatients,
+      appUsers: offlineAppUsers,
+      stores: _scopeStoreRows(offlineStores),
+      cities: offlineCities,
+    });
   } catch (err) {
     console.warn('⚠️ [FilterSync] Snapshot read failed — continuing with sync anyway', err.message);
   }
@@ -86,12 +125,7 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
     // COMPANY SCOPE (owner request Dec 15 2026): with a company picked in the
     // sidebar/mobile-header menu, the slice narrows to that company's stores, so
     // the dashboard, map and stop cards never carry another company's work.
-    let _companyStoreIds = null;
-    try {
-      _companyStoreIds = await ensureCompanyStoreScope();
-    } catch (_) {
-      _companyStoreIds = null; // never break the sync over the filter
-    }
+    // _companyStoreIds was resolved at the top of this cycle.
     const cityStoreIds = (allStores || [])
       .filter(s => (!selectedCityId || s?.city_id === selectedCityId) &&
         (!_companyStoreIds || _companyStoreIds.has(String(s?.id))))
@@ -298,10 +332,10 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
     } catch (_) { /* non-critical — Dashboard will just run its own sync */ }
 
     applyFresh({
-      deliveries: allDeliveriesForDate,
+      deliveries: _scopeDeliveryRows(allDeliveriesForDate),
       patients: allPatients,
       appUsers: allAppUsers,
-      stores: allStoresFinal,
+      stores: _scopeStoreRows(allStoresFinal),
       cities: allCitiesFinal,
     });
 
@@ -323,7 +357,13 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
       offlineDB.getAll(offlineDB.STORES.STORES).catch(() => []),
       offlineDB.getAll(offlineDB.STORES.CITIES).catch(() => []),
     ]);
-    applyFresh({ deliveries: offlineDeliveries, patients: offlinePatients, appUsers: offlineAppUsers, stores: offlineStores, cities: offlineCities });
+    applyFresh({
+      deliveries: _scopeDeliveryRows(offlineDeliveries),
+      patients: offlinePatients,
+      appUsers: offlineAppUsers,
+      stores: _scopeStoreRows(offlineStores),
+      cities: offlineCities,
+    });
   }
   _resetGuard();
 };
