@@ -738,8 +738,20 @@ function UnifiedRoutePolylines({
   const deviationDots = [];
   driverStops.forEach((stops, driverId) => {
     if (!showAll && selectedDriverId && selectedDriverId !== "all" && driverId !== selectedDriverId) return;
-    [...stops.complete, ...stops.incomplete, ...stops.pending].forEach((s) => {
+    // ── FINISHED STOPS KEEP THEIR DOTS ONLY ON A COMPLETED ROUTE ────────────
+    // OWNER RULE (Dec 16 2026): "I am seeing deviation points for finished
+    // stops. I should only see those when the route is complete not while it is
+    // in progress." The Dec 15 request was about a finished ROUTE staying
+    // readable after the driver is done; on a live route the finished legs are
+    // behind the driver and their detour dots only clutter the map around the
+    // work still ahead. A route counts as complete for a driver when none of
+    // that driver's stops is still active or pending, so one driver finishing
+    // does not blank another driver's finished dots mid-run.
+    const _routeFinished = (stops.incomplete?.length || 0) === 0 && (stops.pending?.length || 0) === 0;
+    [...(stops.complete || []), ...stops.incomplete, ...stops.pending].forEach((s) => {
       if (!s || _currentStopIds.has(s.id)) return;
+      const _isFinishedStop = String(s.status || '').toLowerCase() === 'completed' || String(s.status || '').toLowerCase() === 'failed';
+      if (_isFinishedStop && !_routeFinished) return;
       // One dot per detour: near-duplicate fixes from the same detour collapse
       // to the point that bends the deepest (owner Dec 15 2026), so four stacked
       // dots 200m apart read as the one detour they are.
