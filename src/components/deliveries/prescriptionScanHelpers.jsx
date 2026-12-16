@@ -1,4 +1,3 @@
-import { raiseFridgeScanHint } from './fridgeScanHint';
 import { base44 } from '@/api/base44Client';
 import { matchPatientFromIDB } from '../utils/patientMatchIDB';
 
@@ -120,9 +119,12 @@ export const scanPrescriptionLabel = async ({ file, mode = 'base64', appUser, ac
 
   console.log('[scanPrescriptionLabel] LLM extracted:', extractedData);
 
-  // Every label scan path (camera overlay, burst capture, file upload) goes
-  // through this function, so the fridge hint is raised once, here.
-  if (extractedData.fridge === true) raiseFridgeScanHint('label');
+  // OWNER REQUEST (Dec 16 2026, refined): the snowflake seen on the label is
+  // carried on the result and applied when a patient is actually chosen (the
+  // 100% auto-match, a picked lower match, or a new patient), not at raw scan
+  // time — otherwise abandoning a scan would leave a stray Fridge tick on a
+  // delivery nobody matched. The barcode sticker still ticks at scan time,
+  // because barcode scanning happens on the delivery already on screen.
 
   // Client-side matching against IDB
   const beforeMatch = Date.now();
@@ -131,6 +133,8 @@ export const scanPrescriptionLabel = async ({ file, mode = 'base64', appUser, ac
     activePickupStoreIds: activePickupStoreIds || [],
     nearestStoreId: nearestStoreId || null,
   });
+  // Carry the label's fridge mark to whoever consumes the result.
+  if (matchResult) matchResult.fridge = extractedData.fridge === true;
   timings.matchMs = Date.now() - beforeMatch;
   timings.totalMs = Date.now() - startedAt;
   console.log('[scanPrescriptionLabel] timings:', timings);
@@ -153,8 +157,10 @@ export const handlePrescriptionScanResult = async ({
 
   setExtractedData(result.extractedData);
 
+  const fridgeOption = { fridge: result.fridge === true || result.extractedData?.fridge === true };
+
   if (result.exactMatches && result.exactMatches.length === 1) {
-    await handlePatientSelect(result.exactMatches[0].patient, false);
+    await handlePatientSelect(result.exactMatches[0].patient, false, fridgeOption);
     return;
   }
 
@@ -184,7 +190,7 @@ export const handlePrescriptionScanResult = async ({
       handlePatientSelect({
         ...createdPatient,
         ...newPatientData
-      }, true);
+      }, true, fridgeOption);
     }, newPatientData);
   }
 };

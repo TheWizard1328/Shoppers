@@ -151,7 +151,7 @@ export default function DeliveryCameraOverlay({
       const allMatches = [...(result.exactMatches || []), ...(result.matches || [])];
       if (allMatches.length === 1 && allMatches[0].matchScore >= CONFIDENCE_THRESHOLD) {
         setScanState('selected');
-        if (onPatientSelect) await onPatientSelect(allMatches[0].patient, allMatches[0].matchScore === 100);
+        if (onPatientSelect) await onPatientSelect(allMatches[0].patient, allMatches[0].matchScore === 100, { fridge: result?.extractedData?.fridge === true });
         setTimeout(() => handleClose(), 600);
       } else {
         setScanState('results');
@@ -480,7 +480,7 @@ export default function DeliveryCameraOverlay({
       if (allMatches.length === 1 && allMatches[0].matchScore >= CONFIDENCE_THRESHOLD) {
         setScanState('selected');
         if (onPatientSelect) {
-          await onPatientSelect(allMatches[0].patient, allMatches[0].matchScore === 100);
+          await onPatientSelect(allMatches[0].patient, allMatches[0].matchScore === 100, { fridge: result?.extractedData?.fridge === true });
         }
         setTimeout(() => handleClose(), 600);
       } else {
@@ -507,9 +507,9 @@ export default function DeliveryCameraOverlay({
   // ── Patient selection from results ──
   const handleSelectPatient = useCallback(async (patient) => {
     setScanState('selected');
-    if (onPatientSelect) await onPatientSelect(patient, false);
+    if (onPatientSelect) await onPatientSelect(patient, false, { fridge: scanResults?.extractedData?.fridge === true });
     setTimeout(() => handleClose(), 400);
-  }, [onPatientSelect]);
+  }, [onPatientSelect, scanResults]);
 
   // ── Create new patient ──
   const handleCreateNew = useCallback(() => {

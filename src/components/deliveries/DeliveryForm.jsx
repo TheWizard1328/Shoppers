@@ -1270,7 +1270,7 @@ export default function DeliveryForm({
     });
   };
 
-  const handlePatientSelect = useCallback(async (patient, autoAddToStaged = false) => {
+  const handlePatientSelect = useCallback(async (patient, autoAddToStaged = false, options = {}) => {
     if (!patient) return;
     const { driverLocationPoller } = await import('../utils/driverLocationPoller');
     driverLocationPoller.pause();
@@ -1304,6 +1304,11 @@ export default function DeliveryForm({
     const autoSelectedDriverName = driverManuallyChangedRef.current && formData.driver_id ? formData.driver_name : resolvedDriverName;
 
     const updatedFormData = { ...buildSelectedPatientFormData({ formData, patient, deliveryAMPM, autoSelectedDriverId, autoSelectedDriverName }), patient_email: patient.email || '' };
+    // OWNER REQUEST (Dec 16 2026): the label scan's snowflake applies at the
+    // moment this patient is chosen. It is written onto the built form data
+    // (rather than relying on an earlier state update) because this call
+    // replaces the whole object from its own closure and would drop it.
+    if (options?.fridge) updatedFormData.fridge_item = true;
     const isDMR = (patient.full_name || '').toUpperCase().includes('DMR');
     const routePickups = getRoutePickupsForStore({ allDeliveries, stagedDeliveries, storeId: patient.store_id, driverId: autoSelectedDriverId, deliveryDate: formData.delivery_date });
     const fallbackPickup = isDMR ? null : buildPendingNewPickup({ store: patientStore, formData: { ...updatedFormData, store_id: patient.store_id }, driverName: autoSelectedDriverName, stopId: generateStopId() });
@@ -1374,7 +1379,15 @@ export default function DeliveryForm({
     window.addEventListener(FRIDGE_SCAN_EVENT, onFridgeHint);
     return () => window.removeEventListener(FRIDGE_SCAN_EVENT, onFridgeHint);
   }, []);
-  const handleSelectMatchedPatient = useCallback(async (patient) => { setShowMatchPopup(false); setScanMatches([]); setExtractedData(null); await handlePatientSelect(patient, false); }, [handlePatientSelect]);
+  // OWNER REQUEST (Dec 16 2026): a 100% auto-match and a hand-picked lower
+  // match both tick Fridge Item when the label carried a snowflake. The flag
+  // comes from the overlay's own result (meta) or from the scan's extracted
+  // data, and is read BEFORE extractedData is cleared below.
+  const handleSelectMatchedPatient = useCallback(async (patient, _exact, meta) => {
+    const fridge = meta?.fridge === true || extractedData?.fridge === true;
+    setShowMatchPopup(false); setScanMatches([]); setExtractedData(null);
+    await handlePatientSelect(patient, false, { fridge });
+  }, [handlePatientSelect, extractedData]);
 
   const handleDuplicatePatient = useCallback((patient) => {
     if (!patient || !onCreatePatient) return;
