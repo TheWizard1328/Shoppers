@@ -134,14 +134,24 @@ export function useCompanyStoreScope() {
  * a store) and any row with no store at all (unattributable, so hiding it would
  * be a guess), and drops rows that belong to another company's store.
  */
-export function filterDeliveriesByCompanyScope(rows, storeIds) {
+export function filterDeliveriesByCompanyScope(rows, storeIds, companyId = 'all') {
   const list = Array.isArray(rows) ? rows : [];
-  if (!storeIds || storeIds.size === 0) return list;
+  const companyScoped = !!companyId && companyId !== 'all';
+  const storeScoped = !!storeIds && storeIds.size > 0;
+  if (!companyScoped && !storeScoped) return list;
   return list.filter((delivery) => {
     if (!delivery) return false;
-    if (delivery.is_cycling_marker) return true;
-    const storeId = delivery.store_id;
-    if (!storeId) return true;
-    return storeIds.has(String(storeId));
+    // company_id is AUTHORITATIVE and every delivery carries it — cycling markers
+    // included (owner report Dec 15 2026: "I am viewing WizardWorxx but the
+    // cycling markers for Robert on RGistic are showing"). Markers have NO
+    // store_id, so judging them by store kept them under every company; judging
+    // them by company places them with the route they belong to.
+    if (companyScoped && delivery.company_id) {
+      return String(delivery.company_id) === String(companyId);
+    }
+    // No company stamp (legacy row): fall back to the store it belongs to.
+    if (!storeScoped) return true;
+    if (!delivery.store_id) return !delivery.is_cycling_marker;
+    return storeIds.has(String(delivery.store_id));
   });
 }

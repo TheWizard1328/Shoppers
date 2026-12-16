@@ -12,7 +12,7 @@ import { offlineSyncDeps } from '@/components/services/offlineSyncDeps';
 import { offlineSyncConfig } from '@/components/services/offlineSyncConfig';
 import { createOfflineSyncPatientService } from '@/components/services/offlineSyncPatientService';
 import { queueEntityRequest } from '@/components/utils/requestQueue';
-import { ensureCompanyStoreScope, getSelectedCompanyId } from '@/components/utils/companyScope';
+import { ensureCompanyStoreScope, getSelectedCompanyId, filterDeliveriesByCompanyScope } from '@/components/utils/companyScope';
 
 const { offlineDB, Patient, Delivery, Store, City, AppUser, fetchAppUsersDedup, invalidateEntityCache } = offlineSyncDeps;
 const { BATCH_COOLDOWN } = offlineSyncConfig;
@@ -83,9 +83,9 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
   // fresh pass handed back the whole IDB date slice (the city keeps IDB narrow by
   // purging other cities, but nothing purges another company's rows). So the pick
   // repainted, then snapped back to everything. Both paths now go through these.
-  const _scopeDeliveryRows = (rows) => (_companyStoreIds && _companyStoreIds.size > 0
-    ? (rows || []).filter((d) => d && (_companyStoreIds.has(String(d.store_id)) || d.is_cycling_marker))
-    : (rows || []));
+  // Same rule the map and the stop cards use: company_id first (cycling markers
+  // carry it and no store), store second.
+  const _scopeDeliveryRows = (rows) => filterDeliveriesByCompanyScope(rows || [], _companyStoreIds, getSelectedCompanyId());
   const _scopeStoreRows = (rows) => (_companyStoreIds && _companyStoreIds.size > 0
     ? (rows || []).filter((store) => store && _companyStoreIds.has(String(store.id)))
     : (rows || []));
@@ -191,8 +191,8 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
       // Served rows are scoped like a server fetch would be: the city/company
       // store set, plus cycling markers (which carry no store_id).
       const _scopeSet = new Set(cityStoreIds);
-      freshDeliveries = _scopeSet.size > 0
-        ? _idbForDate.filter((d) => d && (_scopeSet.has(String(d.store_id)) || d.is_cycling_marker))
+      freshDeliveries = _scopeSet.size > 0 || getSelectedCompanyId() !== 'all'
+        ? filterDeliveriesByCompanyScope(_idbForDate, _scopeSet, getSelectedCompanyId())
         : _idbForDate;
       console.log(`⚡ [FilterSync] Step 3b skipped — offline DB holds ${_idbForDate.length}/${_stamp.count} rows for ${_stampKey} (synced ${Math.round((Date.now() - _stamp.at) / 1000)}s ago)`);
     } else if (cityStoreIds.length > 0) {
