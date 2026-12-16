@@ -269,6 +269,24 @@ export default function SmartBarcodeScanner({
   };
 
   const digitsOf = (v) => String(v || '').replace(/\D/g, '');
+
+  // OWNER REPORT (Dec 16 2026): a bag with three labels listed FOUR Rx entries.
+  // The stored record had exactly the three right codes, so the fourth was a
+  // blurry read of one of them that came back as a full-length but wrong
+  // number, and nothing checked it. All 840 standard Rx barcodes on file are 33
+  // or 34 digits and end in "20", so a camera read of Rx length that breaks the
+  // pattern is a misread and is dropped. Typed and physical-scanner entries are
+  // never held to this.
+  const looksLikeRealRx = (v) => {
+    const d = digitsOf(v);
+    if (d.length < 20) return true;                  // not Rx-length: other rules decide
+    return (d.length === 33 || d.length === 34) && d.endsWith('20');
+  };
+  // NOTE: a "near-duplicate" merge was tried and rejected. Against the stored
+  // data, 9 of 793 pairs of genuinely different labels on one bag differ in
+  // only 1-3 digits (consecutive Rx numbers), so merging them would silently
+  // lose a real label. Blur is handled by the stricter confirmation below.
+
   // Does `longer` look like the same physical barcode read in full?
   const isFullerReadOf = (longer, shorter) => {
     const dl = digitsOf(longer);
@@ -293,6 +311,14 @@ export default function SmartBarcodeScanner({
     // A cut-off read of a barcode we already hold is the SAME barcode — never
     // a second entry (owner report Nov 2 2026: duplicates kept appearing).
     if (currentAll.some((v) => isFullerReadOf(v, trimmed))) { focusBack(); return; }
+
+    if (fromCamera) {
+      // A camera read of Rx length that breaks the real Rx pattern is a misread.
+      if (!looksLikeRealRx(trimmed)) {
+        console.log('[SmartBarcodeScanner] dropped misread (not a real Rx shape):', trimmed);
+        focusBack(); return;
+      }
+    }
     const fragments = currentAll.filter((v) => isFullerReadOf(trimmed, v));
 
     if (classifyBarcode(trimmed) === 'rx') {
@@ -421,7 +447,7 @@ export default function SmartBarcodeScanner({
   const CONFIRM_WINDOW_MS = 4000;
   // Two reads of the same code must land close together to count as "held in
   // the viewfinder" rather than glimpsed twice as the phone swings past.
-  const CAMERA_CONFIRM_WINDOW_MS = 1200;
+  const CAMERA_CONFIRM_WINDOW_MS = 1500;
 
   // ── SINGLE-READ ACCEPTANCE (owner report Dec 16 2026) ────────────────────
   // Two matching reads inside 4 s was costing a whole extra detection cycle on
@@ -480,7 +506,13 @@ export default function SmartBarcodeScanner({
     // apart at the loop rate) before it counts, which a held label clears
     // instantly and a glimpse does not. Type (Rx or receipt) still comes from
     // the code itself, and both can be scanned in one session.
-    const requiredHits = CONFIRM_HITS;
+    // A 33/34-digit Code 128 is the hardest thing the camera reads, and a
+    // blurred pass over one can return a full-length number that is wrong yet
+    // repeats for a frame or two. Rx-length reads therefore need a third
+    // matching pass (about 0.3 s of holding the label still); everything else
+    // keeps the two-pass rule.
+    const rxLength = trimmed.replace(/\D/g, '').length >= 30;
+    const requiredHits = rxLength ? CONFIRM_HITS + 1 : CONFIRM_HITS;
     if (hits < requiredHits) return;
     pending.delete(trimmed);
 
@@ -1179,7 +1211,7 @@ export default function SmartBarcodeScanner({
           </div>
 
           {/* Status hint — centered white text */}
-          <div className="text-white text-sm font-medium text-center px-4">
+          <div className="scan-text-white text-white text-sm font-medium text-center px-4" style={{ color: "#ffffff" }}>
             {cameraError ? '' : isStartingCamera ? 'Starting camera...' : flashHit ? 'Captured!' : 'Line up the barcodes inside the band'}
           </div>
 
@@ -1193,10 +1225,10 @@ export default function SmartBarcodeScanner({
                 const isRx = rxBarcodeValues.includes(val);
                 return (
                   <div key={`scan-${idx}-${val}`} className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white/10 border border-white/15">
-                    <Badge className={`text-xs px-2 py-0 h-5 flex-shrink-0 ${isRx ? 'bg-emerald-500/30 text-emerald-200' : 'bg-blue-500/30 text-blue-200'}`}>
+                    <Badge className={`text-xs px-2 py-0 h-5 flex-shrink-0 ${isRx ? 'scan-text-emerald bg-emerald-500/30 text-emerald-200' : 'scan-text-blue bg-blue-500/30 text-blue-200'}`}>
                       {isRx ? 'Rx' : 'Rec'}
                     </Badge>
-                    <span className="text-white text-sm font-mono flex-1 truncate">{val}</span>
+                    <span className="scan-text-white text-white text-sm font-mono flex-1 truncate" style={{ color: "#ffffff" }}>{val}</span>
                     <Check className="w-4 h-4 text-emerald-400 flex-shrink-0" />
                   </div>
                 );

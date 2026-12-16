@@ -18,10 +18,14 @@ import { offlineDB } from './offlineDatabase';
 
 const normalizePhone = (s) => (s || '').replace(/\D/g, '');
 
+// Labels print the street type glued to its number ("87AVE", "199ST", "34RD");
+// the type is split off first so it is dropped like any spelled-out one and the
+// label's "15215 87AVE" equals the record's "15215 87 Avenue NW".
+const splitGluedStreetType = (t) =>
+  t.replace(/(\d)(avenue|ave|street|st|road|rd|drive|dr|boulevard|blvd|lane|ln)\b/gi, '$1 $2');
+
 const normalizeAddress = (address) =>
-  (address || '')
-    .toLowerCase()
-    .trim()
+  splitGluedStreetType((address || '').toLowerCase().trim())
     .replace(/\b(avenue|ave|street|st|road|rd|drive|dr|boulevard|blvd|lane|ln)\b/gi, '')
     .replace(/\b(nw|ne|sw|se|north|south|east|west)\b/gi, '')
     .replace(/[,\-\.]/g, '')
@@ -117,7 +121,15 @@ const isExactMatch = (patient, extracted) => {
       patientAddressNorm.endsWith(extractedAddressNorm.replace(/^\d+\s*/, '').trim()))
   );
 
-  return nameMatch && (addressMatch || phoneMatch);
+  // OWNER REPORT (Dec 16 2026): one patient with four records (same name, same
+  // phone, four different addresses) showed FOUR cards at 100%, although only
+  // the record at the label's address was right. "Name and (address OR phone)"
+  // let the shared phone alone prove an exact match. An address that is known
+  // on both sides and does not agree now rules a record out of "exact": the
+  // phone only carries the match when one side has no address to compare.
+  const bothAddressesKnown = !!patientAddressNorm && !!extractedAddressNorm;
+  if (bothAddressesKnown) return nameMatch && !!addressMatch;
+  return nameMatch && !!phoneMatch;
 };
 
 // ── Fuzzy scoring ─────────────────────────────────────────────────────────────
@@ -175,8 +187,12 @@ const calculateMatchScore = (patient, extracted) => {
   // Corroboration: a near-identical name AND the same house number is a match
   // on its own, whatever the phone did.
   if (nameSim >= 0.85 && pNum && eNum && pNum === eNum) score = Math.max(score, 85);
-  // An exact phone plus a close name is also a match.
-  if (phoneKnown && phoneScore >= 24 && nameSim >= 0.8) score = Math.max(score, 88);
+  // An exact phone plus a close name is also a match, but only when the
+  // address does not contradict it. A patient with several records shares one
+  // phone across all of them; the address is what tells them apart, so a known
+  // address that clearly disagrees (different house number) must not be lifted.
+  const addressContradicts = !!patientAddressNorm && !!extractedAddressNorm && !!pNum && !!eNum && pNum !== eNum;
+  if (phoneKnown && phoneScore >= 24 && nameSim >= 0.8 && !addressContradicts) score = Math.max(score, 88);
 
   return Math.min(score, 99); // 100 is reserved for the exact-match rule
 };
@@ -334,8 +350,26 @@ export const matchPatientFromIDB = async (extractedData, options = {}) => {
     })));
   }
 
-  const exactMatches = scored.filter(item => item.matchScore === 100);
-  const partialMatches = scored.filter(item => item.matchScore < 100);
+  // OWNER REPORT (Dec 16 2026): when the label's address picks out one record
+  // (exact or 85+), the other records of the same patient that sit at a
+  // different house number are not candidates, they are just the patient's
+  // other addresses. Listing them beside the right card only invites a wrong
+  // tap, so they are dropped. With no strong address match nothing is hidden.
+  const eNumLabel = streetNumber(extractedData.street_address);
+  const hasStrongAddressMatch = scored.some(item => {
+    if (item.matchScore < 85) return false;
+    const pn = streetNumber(item.patient.address);
+    return !!pn && !!eNumLabel && pn === eNumLabel;
+  });
+  const visible = hasStrongAddressMatch
+    ? scored.filter(item => {
+        const pn = streetNumber(item.patient.address);
+        return !(pn && eNumLabel && pn !== eNumLabel);
+      })
+    : scored;
+
+  const exactMatches = visible.filter(item => item.matchScore === 100);
+  const partialMatches = visible.filter(item => item.matchScore < 100);
 
   return {
     extractedData,

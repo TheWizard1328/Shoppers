@@ -575,8 +575,8 @@ export default function DeliveryCameraOverlay({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="fixed inset-0 z-[1000000] bg-black flex flex-col items-center justify-between"
-        style={{ paddingTop: "max(var(--app-inset-top), 12px)", paddingBottom: "0px" }}
+        className="scan-overlay-dark fixed inset-0 z-[1000000] bg-black flex flex-col items-center justify-between"
+        style={{ paddingTop: "max(var(--app-inset-top), 12px)", paddingBottom: "0px", colorScheme: "dark", forcedColorAdjust: "none", color: "#ffffff" }}
       >
         {/* ── Top: viewfinder + status hint + results ── */}
         <div className="w-full max-w-lg flex flex-col items-center px-2 pt-2 gap-2">
@@ -737,24 +737,24 @@ function ResultsPanel({ scanResults, stores, onSelectPatient, onCreateNew, onRet
     <div className="space-y-3">
       {extractedData && (
         <div className="p-3 bg-zinc-900 rounded-lg border-2 border-zinc-500">
-          <div className="text-zinc-400 text-xs font-bold mb-1.5 uppercase tracking-wide">Scanned Label</div>
-          <div className="space-y-1.5 text-white text-sm font-medium">
+          <div className="scan-text-dim text-zinc-400 text-xs font-bold mb-1.5 uppercase tracking-wide" style={{ color: "#a1a1aa" }}>Scanned Label</div>
+          <div className="scan-text-white space-y-1.5 text-white text-sm font-medium" style={{ color: "#ffffff" }}>
             {extractedData.patient_name && (
               <div className="flex items-center gap-2">
                 <User className="w-3.5 h-3.5 text-white flex-shrink-0" />
-                <span>{extractedData.patient_name}</span>
+                <span style={{ color: "#ffffff" }}>{extractedData.patient_name}</span>
               </div>
             )}
             {extractedData.phone_number && (
               <div className="flex items-center gap-2">
                 <Phone className="w-3.5 h-3.5 text-white flex-shrink-0" />
-                <span>{formatPhoneNumber(extractedData.phone_number)}</span>
+                <span style={{ color: "#ffffff" }}>{formatPhoneNumber(extractedData.phone_number)}</span>
               </div>
             )}
             {extractedData.street_address && (
               <div className="flex items-center gap-2">
                 <MapPin className="w-3.5 h-3.5 text-white flex-shrink-0" />
-                <span>{extractedData.street_address}</span>
+                <span style={{ color: "#ffffff" }}>{extractedData.street_address}</span>
               </div>
             )}
           </div>
@@ -764,13 +764,13 @@ function ResultsPanel({ scanResults, stores, onSelectPatient, onCreateNew, onRet
       {allMatches.length > 0 ? (
         <>
           {allMatches.length === 1 && allMatches[0].matchScore < CONFIDENCE_THRESHOLD && (
-            <div className="flex items-center gap-2 text-black text-sm font-bold px-3 bg-amber-400 border-2 border-amber-200 rounded-lg py-2.5 shadow-lg">
+            <div className="scan-text-black flex items-center gap-2 text-black text-sm font-bold px-3 bg-amber-400 border-2 border-amber-200 rounded-lg py-2.5 shadow-lg" style={{ color: "#000000" }}>
               <AlertCircle className="w-4 h-4 flex-shrink-0" />
               Low confidence ({allMatches[0].matchScore}%). Confirm or create new.
             </div>
           )}
           {allMatches.length > 1 && (
-            <div className="text-white text-sm font-semibold px-1">
+            <div className="scan-text-white text-white text-sm font-semibold px-1" style={{ color: "#ffffff" }}>
               {allMatches.length} potential matches:
             </div>
           )}
@@ -788,7 +788,7 @@ function ResultsPanel({ scanResults, stores, onSelectPatient, onCreateNew, onRet
                   style={{ WebkitTapHighlightColor: 'transparent' }}
                 >
                   <div className="flex items-start justify-between mb-1.5">
-                    <div className="font-semibold text-white text-sm">{match.patient.full_name}</div>
+                    <div className="scan-text-white font-semibold text-white text-sm" style={{ color: "#ffffff" }}>{match.patient.full_name}</div>
                     <div className={`text-xs font-bold px-2 py-0.5 rounded-full text-white ${
                       isExact ? 'bg-emerald-600' :
                       isHigh ? 'bg-blue-600' :
@@ -797,22 +797,22 @@ function ResultsPanel({ scanResults, stores, onSelectPatient, onCreateNew, onRet
                       {score}%
                     </div>
                   </div>
-                  <div className="space-y-0.5 text-zinc-300 text-xs font-medium">
+                  <div className="scan-text-muted space-y-0.5 text-zinc-300 text-xs font-medium" style={{ color: "#d4d4d8" }}>
                     {match.patient.phone && (
                       <div className="flex items-center gap-1.5">
                         <Phone className="w-3 h-3 flex-shrink-0" />
-                        <span>{formatPhoneNumber(match.patient.phone)}</span>
+                        <span style={{ color: "#d4d4d8" }}>{formatPhoneNumber(match.patient.phone)}</span>
                       </div>
                     )}
                     {match.patient.address && (
                       <div className="flex items-center gap-1.5">
                         <MapPin className="w-3 h-3 flex-shrink-0" />
-                        <span>{match.patient.address}</span>
+                        <span style={{ color: "#d4d4d8" }}>{match.patient.address}</span>
                       </div>
                     )}
                     {stores && match.patient.store_id && (() => {
                       const s = stores.find(s => s?.id === match.patient.store_id);
-                      return s ? <div className="text-zinc-400">{s.name}</div> : null;
+                      return s ? <div className="scan-text-dim text-zinc-400" style={{ color: "#a1a1aa" }}>{s.name}</div> : null;
                     })()}
                   </div>
                 </button>
@@ -821,14 +821,14 @@ function ResultsPanel({ scanResults, stores, onSelectPatient, onCreateNew, onRet
           </div>
         </>
       ) : (
-        <div className="text-black text-sm px-1 font-bold bg-amber-400 border-2 border-amber-200 rounded-lg py-2.5 text-center shadow-lg">No matching patients found.</div>
+        <div className="scan-text-black text-black text-sm px-1 font-bold bg-amber-400 border-2 border-amber-200 rounded-lg py-2.5 text-center shadow-lg" style={{ color: "#000000" }}>No matching patients found.</div>
       )}
 
       {extractedData?.patient_name && onCreateNew && (
         <button
           type="button"
           onClick={onCreateNew}
-          className="w-full p-3 rounded-lg bg-blue-600 hover:bg-blue-700 border-2 border-blue-400 text-white text-sm font-bold transition flex items-center justify-center gap-2 touch-manipulation"
+          className="w-full p-3 rounded-lg bg-blue-600 hover:bg-blue-700 scan-text-white border-2 border-blue-400 text-white text-sm font-bold transition flex items-center justify-center gap-2 touch-manipulation"
           style={{ WebkitTapHighlightColor: 'transparent' }}
         >
           <User className="w-4 h-4" />
@@ -839,7 +839,7 @@ function ResultsPanel({ scanResults, stores, onSelectPatient, onCreateNew, onRet
       <button
         type="button"
         onClick={onRetake}
-        className="w-full p-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border-2 border-zinc-500 text-white text-sm font-bold transition flex items-center justify-center gap-2 touch-manipulation"
+        className="w-full p-2.5 rounded-lg scan-text-white bg-zinc-900 hover:bg-zinc-800 border-2 border-zinc-500 text-white text-sm font-bold transition flex items-center justify-center gap-2 touch-manipulation"
         style={{ WebkitTapHighlightColor: 'transparent' }}
       >
         <Camera className="w-4 h-4" />

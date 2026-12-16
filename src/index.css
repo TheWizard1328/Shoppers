@@ -368,6 +368,29 @@ input[type="time"].compact-time-input::-webkit-calendar-picker-indicator:focus {
   color: #ffffff !important;
 }
 
+/* OWNER REPORT (Dec 16 2026): the label-scan results (matched patient cards,
+   the Scanned Label card, the hint line and the Rx/Rec rows) rendered black on
+   the near-black overlay and could only be read by selecting everything. Same
+   class of bug as the Test Mode banner below: the global
+   `html, body { color: var(--text-slate-900) }` base rule beats Tailwind's
+   `text-white` / `text-zinc-*` utilities on this fixed, portal-level element.
+   Colours are now pinned on the overlay itself. */
+.scan-overlay-dark,
+.scan-overlay-dark .scan-text-white,
+.scan-overlay-dark .scan-text-white span,
+.scan-overlay-dark .scan-text-white div { color: #ffffff !important; }
+.scan-overlay-dark .scan-text-muted,
+.scan-overlay-dark .scan-text-muted span,
+.scan-overlay-dark .scan-text-muted div { color: #d4d4d8 !important; }
+.scan-overlay-dark .scan-text-dim,
+.scan-overlay-dark .scan-text-dim span,
+.scan-overlay-dark .scan-text-dim div { color: #a1a1aa !important; }
+.scan-overlay-dark .scan-text-black,
+.scan-overlay-dark .scan-text-black span { color: #000000 !important; }
+.scan-overlay-dark .scan-text-emerald { color: #a7f3d0 !important; }
+.scan-overlay-dark .scan-text-blue { color: #bfdbfe !important; }
+.scan-overlay-dark svg { color: inherit; }
+
 /* Test Mode banner — force white text/icon. Same class of bug as the driver
    popup buttons above: the global `html, body { color: var(--text-slate-900) }`
    base rule (layoutStyles.jsx) otherwise wins over Tailwind's `text-white`
