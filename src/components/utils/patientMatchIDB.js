@@ -28,12 +28,82 @@ const normalizeAddress = (address) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+// ── Label-aware cleaning (owner report Dec 16 2026) ─────────────────────────
+// A scanned Rx label prints things the patient record never holds: a route tag
+// like *w-2*, a unit number glued to the street ("217-4635 199 Street" vs the
+// stored "4635 199 Street NW"), and the reader can slip a letter or a digit.
+// A patient who plainly exists was coming back "No matching patients found"
+// because every one of those cost points at once.
+const cleanName = (name) =>
+  (name || '')
+    .toLowerCase()
+    .replace(/\*[^*]*\*/g, ' ')          // *w-2* route/tote tags
+    .replace(/\([^)]*\)/g, ' ')          // (ISP) / (ISD) style tags
+    .replace(/[^a-z\s'\-]/g, ' ')        // stray digits and punctuation
+    .replace(/\s+/g, ' ')
+    .trim();
+
+// Street number = the house number, ignoring a leading unit ("217-4635" -> 4635).
+const streetNumber = (address) => {
+  const a = (address || '').toLowerCase();
+  const unitted = a.match(/\b\d{1,5}\s*[-–]\s*(\d{1,6})\b/);
+  if (unitted) return unitted[1];
+  const plain = a.match(/\b(\d{1,6})\b/);
+  return plain ? plain[1] : '';
+};
+
+// Edit distance, for one-letter slips (Adriana / Andriana).
+const editDistance = (a, b) => {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[b.length];
+};
+
+const similarity = (a, b) => {
+  const x = (a || '').trim(), y = (b || '').trim();
+  if (!x || !y) return 0;
+  const longest = Math.max(x.length, y.length);
+  return 1 - editDistance(x, y) / longest;
+};
+
+// Word-by-word name similarity so "Adriana Faria" ~ "Andriana Faria" and a
+// reversed "Faria, Adriana" both score high. Returns 0..1.
+const nameSimilarity = (a, b) => {
+  const aw = cleanName(a).split(' ').filter(Boolean);
+  const bw = cleanName(b).split(' ').filter(Boolean);
+  if (!aw.length || !bw.length) return 0;
+  const [short, long] = aw.length <= bw.length ? [aw, bw] : [bw, aw];
+  const used = new Set();
+  let total = 0;
+  for (const w of short) {
+    let best = 0, bestIdx = -1;
+    long.forEach((lw, i) => {
+      if (used.has(i)) return;
+      const sim = similarity(w, lw);
+      if (sim > best) { best = sim; bestIdx = i; }
+    });
+    if (bestIdx >= 0) used.add(bestIdx);
+    total += best;
+  }
+  return total / short.length;
+};
+
 // ── Exact match check ────────────────────────────────────────────────────────
 
 const isExactMatch = (patient, extracted) => {
-  const patientName = (patient.full_name || '').toLowerCase().trim();
-  const extractedName = (extracted.patient_name || '').toLowerCase().trim();
-  const nameMatch = patientName === extractedName;
+  // Compare cleaned names so a printed *w-2* tag cannot block an exact match.
+  const patientName = cleanName(patient.full_name);
+  const extractedName = cleanName(extracted.patient_name);
+  const nameMatch = !!patientName && patientName === extractedName;
 
   const patientPhone = normalizePhone(patient.phone);
   const extractedPhone = normalizePhone(extracted.phone_number || '');
@@ -41,7 +111,11 @@ const isExactMatch = (patient, extracted) => {
 
   const patientAddressNorm = normalizeAddress(patient.address);
   const extractedAddressNorm = normalizeAddress(extracted.street_address || '');
-  const addressMatch = patientAddressNorm && extractedAddressNorm && patientAddressNorm === extractedAddressNorm;
+  const addressMatch = patientAddressNorm && extractedAddressNorm && (
+    patientAddressNorm === extractedAddressNorm ||
+    (streetNumber(patient.address) && streetNumber(patient.address) === streetNumber(extracted.street_address || '') &&
+      patientAddressNorm.endsWith(extractedAddressNorm.replace(/^\d+\s*/, '').trim()))
+  );
 
   return nameMatch && (addressMatch || phoneMatch);
 };
@@ -51,56 +125,60 @@ const isExactMatch = (patient, extracted) => {
 const calculateMatchScore = (patient, extracted) => {
   if (isExactMatch(patient, extracted)) return 100;
 
-  let score = 0;
-  let maxScore = 0;
+  // ── Name (40) — tolerant of tags, reordering and one-letter slips ─────────
+  const nameSim = nameSimilarity(patient.full_name, extracted.patient_name);
+  const nameScore = nameSim * 40;
 
-  // Name matching (weight: 40%)
-  maxScore += 40;
-  const patientName = (patient.full_name || '').toLowerCase().trim();
-  const extractedName = (extracted.patient_name || '').toLowerCase().trim();
-  if (patientName === extractedName) {
-    score += 40;
-  } else if (patientName.includes(extractedName) || extractedName.includes(patientName)) {
-    score += 30;
-  } else {
-    const nameWords = extractedName.split(/\s+/);
-    const patientWords = patientName.split(/\s+/);
-    const matchedWords = nameWords.filter(word =>
-      patientWords.some(pw => pw.includes(word) || word.includes(pw))
-    );
-    score += (matchedWords.length / nameWords.length) * 40;
-  }
-
-  // Address matching (weight: 35%)
-  maxScore += 35;
+  // ── Address (35) — house number is the strongest part ────────────────────
   const patientAddressNorm = normalizeAddress(patient.address);
   const extractedAddressNorm = normalizeAddress(extracted.street_address || '');
-  if (patientAddressNorm === extractedAddressNorm) {
-    score += 35;
-  } else if (patientAddressNorm.includes(extractedAddressNorm) || extractedAddressNorm.includes(patientAddressNorm)) {
-    score += 28;
-  } else {
-    const addressWords = extractedAddressNorm.split(/\s+/).filter(w => w.length > 2);
-    const patientAddressWords = patientAddressNorm.split(/\s+/);
-    const matchedWords = addressWords.filter(word =>
-      patientAddressWords.some(pw => pw.includes(word) || word.includes(pw))
-    );
-    if (addressWords.length > 0) {
-      score += (matchedWords.length / addressWords.length) * 35;
+  const pNum = streetNumber(patient.address);
+  const eNum = streetNumber(extracted.street_address);
+  let addressScore = 0;
+  if (patientAddressNorm && extractedAddressNorm) {
+    if (patientAddressNorm === extractedAddressNorm) {
+      addressScore = 35;
+    } else if (pNum && eNum && pNum === eNum) {
+      // Same house number: the rest of the line only has to roughly agree.
+      const strip = (t, n) => t.replace(new RegExp('\\b\\d*' + n + '\\b'), ' ').replace(/\s+/g, ' ').trim();
+      const restSim = similarity(strip(patientAddressNorm, pNum), strip(extractedAddressNorm, eNum));
+      addressScore = 22 + restSim * 13;
+    } else {
+      const addressWords = extractedAddressNorm.split(/\s+/).filter(w => w.length > 2);
+      const patientWords = patientAddressNorm.split(/\s+/);
+      const matched = addressWords.filter(w => patientWords.some(pw => pw.includes(w) || w.includes(pw)));
+      if (addressWords.length > 0) addressScore = (matched.length / addressWords.length) * 25;
     }
   }
 
-  // Phone matching (weight: 25%)
-  maxScore += 25;
+  // ── Phone (25) — whole number, or the last 7 digits ──────────────────────
   const patientPhone = normalizePhone(patient.phone);
   const extractedPhone = normalizePhone(extracted.phone_number || '');
-  if (patientPhone === extractedPhone) {
-    score += 25;
-  } else if (patientPhone.includes(extractedPhone) || extractedPhone.includes(patientPhone)) {
-    score += 15;
+  let phoneScore = 0;
+  let phoneKnown = false;
+  if (patientPhone && extractedPhone) {
+    phoneKnown = true;
+    if (patientPhone === extractedPhone) phoneScore = 25;
+    else if (patientPhone.slice(-7) === extractedPhone.slice(-7)) phoneScore = 24;
+    else if (patientPhone.includes(extractedPhone) || extractedPhone.includes(patientPhone)) phoneScore = 15;
+    else if (editDistance(patientPhone.slice(-7), extractedPhone.slice(-7)) <= 1) phoneScore = 14; // one misread digit
   }
 
-  return (score / maxScore) * 100;
+  // When the reader returned no phone, the other two fields are the whole
+  // story: score them out of 75 and rescale, instead of treating a missing
+  // phone as a mismatch.
+  const total = phoneKnown || extractedPhone
+    ? ((nameScore + addressScore + phoneScore) / 100) * 100
+    : ((nameScore + addressScore) / 75) * 100;
+  let score = total;
+
+  // Corroboration: a near-identical name AND the same house number is a match
+  // on its own, whatever the phone did.
+  if (nameSim >= 0.85 && pNum && eNum && pNum === eNum) score = Math.max(score, 85);
+  // An exact phone plus a close name is also a match.
+  if (phoneKnown && phoneScore >= 24 && nameSim >= 0.8) score = Math.max(score, 88);
+
+  return Math.min(score, 99); // 100 is reserved for the exact-match rule
 };
 
 // ── Scoping ──────────────────────────────────────────────────────────────────

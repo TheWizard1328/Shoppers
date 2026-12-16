@@ -112,6 +112,9 @@ function BarcodeColumn({ title, values, onRemove, onSelectBarcode, countColor, s
 // shows exactly the rows that count, and there is far more room to aim.
 const BAND_TOP = 0.18;
 const BAND_BOTTOM = 0.85;
+// Codes whose centre is within this fraction of the band edge still count, so
+// the lower label of a stacked pair is not thrown away (owner report Dec 16 2026).
+const BAND_EDGE_MARGIN = 0.06;
 
 /**
  * True when a detected barcode's CENTRE falls inside the aiming band of the
@@ -650,16 +653,22 @@ export default function SmartBarcodeScanner({
         // frame and feed every DISTINCT value to handleCameraDetected — dedupe
         // (800ms same-value window + addBarcode's existing-value check) keeps
         // it clean, so multiple labels in view auto-collect one beep each.
-        if (frameCount % 3 === 0) {
+        if (frameCount % 2 === 0) {
           const foundThisPass = new Set();
-          const OVER = 0.12; // overlap fraction — barcodes spanning a grid line stay decodable
+          const OVER = 0.22; // overlap fraction — barcodes spanning a strip line stay decodable
           // Grid lives INSIDE the aiming band: two labels side by side in the
           // band still both collect, but nothing outside the band does.
           const bandTopPx = Math.round(vh * bandRef.current.top);
           const bandHeightPx = Math.max(1, Math.round(vh * (bandRef.current.bottom - bandRef.current.top)));
           const bandLeftPx = Math.round(vw * (bandRef.current.x1 || 0));
           const bandWidthPx = Math.max(1, Math.round(vw * ((bandRef.current.x2 ?? 1) - (bandRef.current.x1 || 0))));
-          const cols = 2, rows = 2;
+          // OWNER REPORT (Dec 16 2026): two labels stacked on one bag registered
+          // one at a time. A 2x2 grid puts parts of BOTH stacked barcodes into
+          // each crop, and ZXing returns only the first thing it decodes per
+          // crop. Labels on a bag are stacked far more often than side by side,
+          // so the band is now cut into three full-width horizontal strips
+          // (overlapping), so each stacked barcode normally sits alone in one.
+          const cols = 1, rows = 3;
           const cw = bandWidthPx / cols, ch = bandHeightPx / rows;
           for (let r = 0; r < rows; r++) {
             for (let c = 0; c < cols; c++) {
@@ -667,7 +676,7 @@ export default function SmartBarcodeScanner({
               const sy = Math.max(bandTopPx, bandTopPx + r * ch - ch * OVER);
               const sw = Math.min(bandLeftPx + bandWidthPx - sx, cw * (1 + 2 * OVER));
               const sh = Math.min(bandTopPx + bandHeightPx - sy, ch * (1 + 2 * OVER));
-              if (sw < 100 || sh < 100) continue;
+              if (sw < 100 || sh < 60) continue;
               const cropScale = Math.min(1, 800 / sw);
               zxingCanvas.width = Math.round(sw * cropScale);
               zxingCanvas.height = Math.round(sh * cropScale);
@@ -777,11 +786,14 @@ export default function SmartBarcodeScanner({
                 for (const bc of barcodes) {
                   const text = bc?.rawValue || String(bc?.value || '');
                   if (!text || seenThisFrame.has(text)) continue;
+                  // A stacked pair of labels often has its lower code centred a
+                  // few percent past the band edge; a small margin keeps both
+                  // while a code across the room still falls outside.
                   if (!barcodeCentreInBand(
                     bc,
                     videoRef.current?.videoHeight,
-                    bandRef.current.top,
-                    bandRef.current.bottom,
+                    Math.max(0, bandRef.current.top - BAND_EDGE_MARGIN),
+                    Math.min(1, bandRef.current.bottom + BAND_EDGE_MARGIN),
                     videoRef.current?.videoWidth,
                     bandRef.current.x1,
                     bandRef.current.x2
@@ -1153,7 +1165,7 @@ export default function SmartBarcodeScanner({
 
           {/* Status hint — centered white text */}
           <div className="text-white text-sm font-medium text-center px-4">
-            {cameraError ? '' : isStartingCamera ? 'Starting camera...' : flashHit ? 'Captured!' : 'Line up ONE barcode inside the band'}
+            {cameraError ? '' : isStartingCamera ? 'Starting camera...' : flashHit ? 'Captured!' : 'Line up the barcodes inside the band'}
           </div>
 
           {/* Scanned barcodes list — THIS session only, capped and scrollable so
