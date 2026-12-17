@@ -142,7 +142,7 @@ export default function StopCardReturnDialog({
                     </div>
                   </div>
                   {tomorrowOnly &&
-                  <p className="text-xs italic text-soft">Goes on tomorrow\u2019s route — if tomorrow already has a return for this store, this patient is added to it.</p>
+                  <p className="text-xs italic text-soft">{'Goes on tomorrow\u2019s route. If tomorrow already has a return for this store, this patient is added to it.'}</p>
                   }
                   <div>
                     <span className="font-semibold text-body-2">Failed stop notes get:</span>
