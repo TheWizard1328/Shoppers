@@ -20,6 +20,7 @@ import { clearUserCache, getEffectiveUser } from '../utils/auth';
 import { clearSettingsCache, waitForPendingSettingWrites, flushPendingSettingSaves } from '../utils/userSettingsManager';
 import { base44 } from '@/api/base44Client';
 import { hardRefreshToNewBuild } from '@/components/utils/updateLoopGuard';
+import { markUpdateRequestedByUser } from '@/components/utils/updateNoticeStamp';
 
 
 export default function SettingsMenu({
@@ -456,6 +457,9 @@ export default function SettingsMenu({
             // the debounced server write, before clearing cache and reloading.
             await waitForPendingSettingWrites();
             flushPendingSettingSaves();
+            // Owner rule (Dec 17 2026): a user-initiated update is confirmed by
+            // the "Update installed" balloon after the restart, same as the arrow.
+            markUpdateRequestedByUser();
             clearUserCache();
             clearSettingsCache();
             hardRefreshToNewBuild('manual_update');

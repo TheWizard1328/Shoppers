@@ -17,6 +17,7 @@ import { BUILD_NUMBER } from '@/changeLog';
 import { WEB_VERSION } from '@/version';
 import { base44 } from '@/api/base44Client';
 import { isUpdateSuppressed, clearUpdateAttempts } from '@/components/utils/updateLoopGuard';
+import { markUpdateRequestedByUser } from './updateNoticeStamp';
 import { getAppShell } from '@/components/utils/deviceUtils';
 
 // OWNER (Nov 23 2026): "we need the background update checks to be more frequent
@@ -133,7 +134,9 @@ const maybeAutoReloadPreview = (buildId) => {
     // stamps the auto-updated flag, so the tab shows update-available first and
     // the "your app was just updated" balloon greets the next foreground.
     setTimeout(() => {
-      try { localStorage.setItem('rxdeliver_auto_updated_at', String(Date.now())); } catch { /* storage unavailable */ }
+      // OWNER RULE (Dec 17 2026, corrected): the app restarting itself onto a new
+      // build counts, so this reload stamps the "Update installed" confirmation.
+      try { markUpdateRequestedByUser(); } catch { /* storage unavailable */ }
       const url = new URL(window.location.href);
       url.searchParams.set('b', buildId);
       window.location.replace(url.toString());

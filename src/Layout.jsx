@@ -102,6 +102,7 @@ import { useLayoutEventHandlers } from './components/layout/useLayoutEventHandle
 import { useLayoutInit } from './components/layout/useLayoutInit';
 import AppSidebar from './components/layout/AppSidebar';
 import { useLatestApkBuildInfo, useInstalledAppVersion } from './components/utils/useBuildInfo';
+import { takeUpdateRequestedByUser, markUpdateRequestedByUser } from './components/utils/updateNoticeStamp';
 import { formatAppVersion, formatVersionDigits, apkUpdatesFromSuccessCount, APP_VERSION_MAJOR, WEB_VERSION, BAKED_APK_DIGIT } from './version';
 import { useWebUpdateCheck } from './components/utils/useWebUpdateCheck';
 import { initInteractionIdleTracker, getIdleMs } from './components/utils/interactionIdleTracker';
@@ -589,12 +590,13 @@ export default function Layout({ children, currentPageName }) {
   const [autoUpdatedAtLabel, setAutoUpdatedAtLabel] = useState(null);
 
   useEffect(() => {
-    // Boot side: if a recent background auto-reload happened, surface the
-    // "just updated" balloon once the app is foregrounded.
+    // Boot side: show the "Update installed" confirmation ONLY when the user
+    // actually tapped an update prompt before this restart (owner rule Dec 17
+    // 2026). An automatic reload — idle auto-apply or the preview host picking
+    // up a new build — leaves no stamp, so the restart greets them with nothing.
     try {
-      const ts = Number(localStorage.getItem('rxdeliver_auto_updated_at')) || 0;
-      if (ts && Date.now() - ts < 15 * 60 * 1000) {
-        localStorage.removeItem('rxdeliver_auto_updated_at');
+      const ts = takeUpdateRequestedByUser();
+      if (ts) {
         try {
           setAutoUpdatedAtLabel(new Date(ts).toLocaleTimeString('en-CA', { timeZone: 'America/Edmonton', hour: 'numeric', minute: '2-digit' }));
         } catch { /* label is cosmetic */ }
@@ -612,6 +614,17 @@ export default function Layout({ children, currentPageName }) {
       }
     } catch { /* storage unavailable — skip notice */ }
   }, []);
+
+  // OWNER REQUEST (Dec 17 2026): "the update has been installed message balloon
+  // ... let's make sure that it clears itself after 5 minutes. It's currently it
+  // stays on the screen permanently unless the balloon itself is clicked." The
+  // update-AVAILABLE prompt keeps its never-auto-hide rule (Nov 25 2026) — only
+  // this post-update confirmation expires.
+  useEffect(() => {
+    if (!autoUpdatedNotice) return;
+    const timer = setTimeout(() => setAutoUpdatedNotice(false), 5 * 60 * 1000);
+    return () => clearTimeout(timer);
+  }, [autoUpdatedNotice]);
 
   useEffect(() => {
     // Idle clock must start counting from app boot, not from when the update
@@ -643,7 +656,10 @@ export default function Layout({ children, currentPageName }) {
         return;
       }
       recordUpdateAttempt(pendingBuildId, pendingBuildId);
-      try { localStorage.setItem('rxdeliver_auto_updated_at', String(Date.now())); } catch { }
+      // OWNER RULE (Dec 17 2026, corrected): the app restarting ITSELF to apply an
+      // update also earns the "Update installed" balloon — a plain reload or cold
+      // launch does not.
+      markUpdateRequestedByUser();
       try { clearUserCache(); } catch { /* silent — reload still picks up the build */ }
       // A plain reload can be served the OLD index.html from the webview cache,
       // which still points at the old hashed chunks — the reload then changes

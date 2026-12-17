@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import PWAInstallPrompt from '@/components/common/PWAInstallPrompt';
+import { markUpdateRequestedByUser } from '@/components/utils/updateNoticeStamp';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -62,7 +63,7 @@ const LIVE_DRIVER_STATUSES = ['pending', 'en_route', 'in_transit'];
  * cache, revalidates the document, then reloads onto the new build.
  */
 async function applyPortalUpdate() {
-  try {localStorage.setItem('rxdeliver_auto_updated_at', String(Date.now()));} catch {/* ignore */}
+  try { markUpdateRequestedByUser(); } catch {/* ignore */}
   try {clearUserCache();} catch {/* silent */}
   try {await purgeStaleServiceWorkerAndCaches();} catch {/* silent */}
   // Revalidate the document: a plain reload can return the cached index.html.

@@ -13,6 +13,7 @@ import { useMobileNavigation } from '../navigation/MobileNavigationProvider';
 import { getUserAvatarGradient } from './mobileHeaderUtils';
 import { globalFilters } from '../utils/globalFilters';
 import UpdateArrow from '../common/UpdateArrow';
+import { markUpdateRequestedByUser } from '../utils/updateNoticeStamp';
 import UpdateInfoBalloon from '../common/UpdateInfoBalloon';
 import { clearUserCache } from '../utils/auth';
 import { clearSettingsCache } from '../utils/userSettingsManager';
@@ -347,6 +348,9 @@ export default function MobileHeader({
         cta={hasWebUpdate ? "Tap to update" : "Got it"}
         onClick={async () => {
           if (hasWebUpdate) {
+            // Owner rule (Dec 17 2026): the "Update installed" balloon after the
+            // restart is earned by THIS tap and nothing else.
+            markUpdateRequestedByUser();
             try {
               clearUserCache();
               clearSettingsCache();

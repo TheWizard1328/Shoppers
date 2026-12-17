@@ -38,6 +38,7 @@ import DriverStatusToggle from './DriverStatusToggle';
 import LocationTrackingToggle from './LocationTrackingToggle';
 import SidebarDivider from './SidebarDivider';
 import UpdateArrow from '../common/UpdateArrow';
+import { markUpdateRequestedByUser } from '../utils/updateNoticeStamp';
 import UpdateInfoBalloon from '../common/UpdateInfoBalloon';
 import SidebarSectionLabel from './SidebarSectionLabel';
 import SidebarUserFooter from './SidebarUserFooter';
@@ -437,6 +438,9 @@ export default function AppSidebar({
               onClick={() => {
                 // Fresh update still pending = the normal refresh path wins.
                 if (hasWebUpdate) {
+                  // Owner rule (Dec 17 2026): only a tapped update prompt earns
+                  // the "Update installed" balloon after the restart.
+                  markUpdateRequestedByUser();
                   try {clearUserCache();} catch (_) {/* silent — reload still picks up the build */}
                   hardRefreshToNewBuild('manual_update');
                   return;
