@@ -363,10 +363,18 @@ function DeliveryMetricsInner() {
   // and works for every device whether or not the phone had GPS. Loaded AFTER
   // the page paints, never awaited by loadData, and cached per span for the
   // session so flipping between views cannot re-query it.
-  const loadActivityForSpan = async (spanStart, spanEnd) => {
+  const loadActivityForSpan = async (spanStart, spanEnd, opts = {}) => {
     const key = `${spanStart}:${spanEnd}`;
     const cache = activityCacheRef.current;
-    if (cache.has(key)) {
+    const force = opts?.forceRefresh === true;
+    // OWNER BUG (Dec 17 2026): "if there are deliveries to count then there has
+    // to be time on duty to count too." An activity read that came back empty
+    // was cached for the whole session, so Stops / On-Duty Hour stayed '—' and
+    // Refresh Data never retried it. Only a non-empty result is cached now, a
+    // forced refresh drops the entry first, and a failed read clears it so the
+    // next load tries again instead of trusting a poisoned cache.
+    if (force) cache.delete(key);
+    if (!force && cache.has(key)) {
       setActivityRows(cache.get(key));
       return;
     }
@@ -375,10 +383,11 @@ function DeliveryMetricsInner() {
         activity_date: { $gte: spanStart, $lte: spanEnd }
       });
       const safeRows = Array.isArray(rows) ? rows : [];
-      cache.set(key, safeRows);
+      if (safeRows.length) cache.set(key, safeRows); else cache.delete(key);
       setActivityRows(safeRows);
     } catch {
-      setActivityRows([]);
+      cache.delete(key);
+      setActivityRows((prev) => (Array.isArray(prev) && prev.length ? prev : []));
     }
   };
 
@@ -635,8 +644,9 @@ function DeliveryMetricsInner() {
 
       console.log(`✅ [DeliveryMetrics] Stored ${nextRows.length} total deliveries in state`);
 
-      // Fire and forget: productivity fills in when this returns.
-      loadActivityForSpan(spanStart, spanEnd);
+      // Fire and forget: productivity fills in when this returns. Refresh Data
+      // re-reads the shift rows instead of trusting the session cache.
+      loadActivityForSpan(spanStart, spanEnd, { forceRefresh });
     } catch (error) {
       console.error("Error loading metrics data:", error);
     } finally {
@@ -1488,6 +1498,7 @@ function DeliveryMetricsInner() {
       if (!Number.isFinite(prev) || ms > prev) lastStopMsByDriverDay.set(key, ms);
     });
     let onDutyMinutes = 0;
+    const shiftMinutesByDriverDay = new Map();
     (activityRows || []).forEach((row) => {
       if (!row?.activity_date) return;
       if (row.activity_date < windowStartStr || row.activity_date > windowEndStr) return;
@@ -1517,10 +1528,63 @@ function DeliveryMetricsInner() {
             mins = Math.min((segEnd - segStart) / 60000, 24 * 60);
           }
         }
-        if (Number.isFinite(mins) && mins > 0) onDutyMinutes += mins;
+        if (Number.isFinite(mins) && mins > 0) {
+          onDutyMinutes += mins;
+          const dayKey = `${row.driver_id}|${row.activity_date}`;
+          shiftMinutesByDriverDay.set(dayKey, (shiftMinutesByDriverDay.get(dayKey) || 0) + mins);
+        }
       });
     });
-    const onDutyHours = onDutyMinutes / 60;
+
+    // OWNER RULE (Dec 17 2026): "if there are deliveries to count then there has
+    // to be time on duty to count too. Can't have one without the other for
+    // single driver or all drivers." A driver-day that has stops but no shift
+    // minutes (no activity row at all, or a shift whose segments never closed on
+    // an older day) is measured from the work itself: the earliest pickup window
+    // or arrival on that day to the last completion. Shift rows always win, so a
+    // normal day is never double counted.
+    const toMsOf = (value) => {
+      if (!value) return null;
+      const t = value instanceof Date ? value.getTime() : new Date(value).getTime();
+      return Number.isFinite(t) ? t : null;
+    };
+    const stopStartMs = (d) => {
+      const arrived = toMsOf(d?.arrival_time);
+      if (Number.isFinite(arrived)) return arrived;
+      const raw = String(d?.delivery_time_start || '');
+      if (/^\d{1,2}:\d{2}/.test(raw) && d?.delivery_date) return toMsOf(`${d.delivery_date}T${raw.slice(0, 5)}`);
+      return toMsOf(raw);
+    };
+    const stopDoneMs = (d) => toMsOf(d?.actual_delivery_time);
+
+    let routeTimeMinutes = 0;
+    let routeTimeDays = 0;
+    if (patientDeliveries.length > 0) {
+      const spanByDriverDay = new Map();
+      relevantDeliveries.forEach((d) => {
+        if (!d?.driver_id || !d?.delivery_date) return;
+        const key = `${d.driver_id}|${d.delivery_date}`;
+        const cur = spanByDriverDay.get(key) || { start: null, end: null };
+        const st = stopStartMs(d);
+        const en = stopDoneMs(d);
+        if (Number.isFinite(st) && (!Number.isFinite(cur.start) || st < cur.start)) cur.start = st;
+        if (Number.isFinite(en) && (!Number.isFinite(cur.end) || en > cur.end)) cur.end = en;
+        spanByDriverDay.set(key, cur);
+      });
+      const stopDays = new Set(patientDeliveries
+        .filter((d) => d?.driver_id && d?.delivery_date)
+        .map((d) => `${d.driver_id}|${d.delivery_date}`));
+      stopDays.forEach((key) => {
+        if ((shiftMinutesByDriverDay.get(key) || 0) > 0) return;
+        const span = spanByDriverDay.get(key);
+        if (!span || !Number.isFinite(span.start) || !Number.isFinite(span.end) || span.end <= span.start) return;
+        routeTimeMinutes += Math.min((span.end - span.start) / 60000, 24 * 60);
+        routeTimeDays++;
+      });
+    }
+
+    const onDutyHours = (onDutyMinutes + routeTimeMinutes) / 60;
+    const onDutyFromRouteTimes = routeTimeDays > 0;
     const stopsPerOnDutyHour = onDutyHours >= 0.1 ? patientDeliveries.length / onDutyHours : null;
 
     const driverData = Object.values(driverStats).sort((a, b) => b.total - a.total);
@@ -1591,6 +1655,7 @@ function DeliveryMetricsInner() {
       reworkBase,
       reworkPer100,
       onDutyHours,
+      onDutyFromRouteTimes,
       stopsPerOnDutyHour,
       dailyData: currentPeriodDailyData, // This will be the merged weekly data OR date-based current data
       prevDailyData: previousPeriodDailyData, // This will be empty for weekly, or date-based previous data for others
@@ -1832,8 +1897,8 @@ function DeliveryMetricsInner() {
             value={metrics.stopsPerOnDutyHour === null ? '—' : metrics.stopsPerOnDutyHour.toFixed(1)}
             subtitle={
               metrics.stopsPerOnDutyHour === null
-                ? 'On-duty time not available yet'
-                : `${metrics.onDutyHours.toFixed(1)} on-duty hours`
+                ? 'No stops or on-duty time in range'
+                : `${metrics.onDutyHours.toFixed(1)} on-duty hours${metrics.onDutyFromRouteTimes ? ' · route times' : ''}`
             }
             icon={Clock}
             color="purple" />
