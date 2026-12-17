@@ -629,6 +629,33 @@ export default function AppSidebar({
         </Link>
             }
 
+      {/* Admin Metrics — OWNER REQUEST (Dec 16 2026): "move the Admin metrics
+          link on the side bar to right bellow the Route metrics." It is its own
+          row immediately under Route Metrics, above the divider that closes the
+          routes group. It left the Admin section on Dec 15 2026
+          (getAdminNavigationItems no longer lists it) so it stays reachable for
+          an account whose Admin section is closed. Same accounts as before: the
+          app owner and admins. */}
+      {canSeeAdminMetrics &&
+            <Link
+              to={createPageUrl('AdminMetrics')}
+              onClick={() => setSidebarOpen(false)}
+              className={`px-4 rounded-xl flex items-center gap-2 transition-all duration-200 py-0.5 ${
+              currentPageName === 'AdminMetrics' ?
+              'shadow-sm' :
+              'hover:opacity-80'}`
+              }
+              style={currentPageName === 'AdminMetrics' ? {
+                background: 'var(--bg-slate-100)',
+                color: 'var(--text-slate-900)'
+              } : {
+                color: 'var(--text-slate-600)'
+              }}>
+          <BarChart3 className="w-5 h-5" />
+          <span className="font-semibold">Admin Metrics</span>
+        </Link>
+            }
+
       <SidebarDivider />
 
 
@@ -743,32 +770,6 @@ export default function AppSidebar({
             }
 
             <div className="border-t mb-2 py-0.5 mt-1 border-surface"></div>
-
-      {/* Admin Metrics — OWNER REQUEST (Dec 15 2026): "move the Admin Metrics
-          between the 2 divider lines between Drivers and Driver Activity". It left
-          the Admin section (getAdminNavigationItems no longer lists it) and sits
-          here as its own row, directly under the Drivers divider and above the
-          Square group, so it is still reachable for an account whose Admin section
-          is closed. Same accounts as before: the app owner and admins. */}
-      {canSeeAdminMetrics &&
-            <Link
-              to={createPageUrl('AdminMetrics')}
-              onClick={() => setSidebarOpen(false)}
-              className={`px-4 rounded-xl flex items-center gap-2 transition-all duration-200 py-0.5 ${
-              currentPageName === 'AdminMetrics' ?
-              'shadow-sm' :
-              'hover:opacity-80'}`
-              }
-              style={currentPageName === 'AdminMetrics' ? {
-                background: 'var(--bg-slate-100)',
-                color: 'var(--text-slate-900)'
-              } : {
-                color: 'var(--text-slate-600)'
-              }}>
-          <BarChart3 className="w-5 h-5" />
-          <span className="font-semibold">Admin Metrics</span>
-        </Link>
-            }
 
       {/* ── Square section (owner request Oct 4 2026): COD, Balances,
                                Locations and Finance Audit grouped under one header below the
