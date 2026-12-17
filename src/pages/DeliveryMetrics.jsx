@@ -1020,9 +1020,22 @@ function DeliveryMetricsInner() {
     };
 
     const accumulateRouteMetrics = (routeDeliveries, acc, breakGaps = null) => {
-      const sorted = [...routeDeliveries].sort((a, b) =>
-        new Date(a.actual_delivery_time) - new Date(b.actual_delivery_time)
-      );
+      // OWNER BUG (Dec 17 2026): "values on the Route Metrics page keeps changing
+      // everytime I click the Refresh Data button even when the Period, Stores and
+      // driver never changed." Distance and time-between are measured on
+      // CONSECUTIVE pairs, so the walk has to be identical for identical data. Live
+      // data has 36 driver-day groups (74 stops) where two stops share the exact
+      // actual_delivery_time; a bare time sort left those ties in whatever order the
+      // rows arrived (IDB read vs a server pull sorted by -updated_date), so the
+      // pair sum and the minute average moved on every refresh. stop_order then id
+      // make the walk total and repeatable.
+      const sorted = [...routeDeliveries].sort((a, b) => {
+        const byTime = new Date(a.actual_delivery_time) - new Date(b.actual_delivery_time);
+        if (Number.isFinite(byTime) && byTime !== 0) return byTime;
+        const byOrder = (Number(a.stop_order) || 0) - (Number(b.stop_order) || 0);
+        if (byOrder !== 0) return byOrder;
+        return String(a.id || '').localeCompare(String(b.id || ''));
+      });
       // Per-stop metrics — iterate ALL stops
       sorted.forEach((d) => {
         if (d.status === 'completed' && d.delivery_time_start && d.delivery_time_end) {
@@ -1431,10 +1444,17 @@ function DeliveryMetricsInner() {
     });
     let reworkCount = 0;
     stopsByPatient.forEach((rows) => {
+      // Same determinism rule as the route walk: a stop that failed and the retry
+      // that shares its timestamp must always be walked in the same order, or the
+      // rework count flickers between refreshes.
       const ordered = rows.slice().sort((a, b) => {
         const aKey = `${a.delivery_date || ''}${a.actual_delivery_time || ''}`;
         const bKey = `${b.delivery_date || ''}${b.actual_delivery_time || ''}`;
-        return aKey.localeCompare(bKey);
+        const byKey = aKey.localeCompare(bKey);
+        if (byKey !== 0) return byKey;
+        const byOrder = (Number(a.stop_order) || 0) - (Number(b.stop_order) || 0);
+        if (byOrder !== 0) return byOrder;
+        return String(a.id || '').localeCompare(String(b.id || ''));
       });
       let sawBadAttempt = false;
       ordered.forEach((d) => {
@@ -1447,6 +1467,26 @@ function DeliveryMetricsInner() {
     const reworkPer100 = reworkBase > 0 ? (reworkCount / reworkBase) * 100 : 0;
 
     // On-duty minutes for the drivers in scope (activity rows carry no store).
+    // OWNER BUG (Dec 17 2026): "values on the Route Metrics page keeps changing
+    // everytime I click the Refresh Data button even when the Period, Stores and
+    // driver never changed." Cause: an activity segment with no end_time was
+    // measured up to Date.now(), so every click counted a few more minutes of
+    // on-duty time and Stops / On-Duty Hour drifted. Live data has 8 such
+    // segments, including Mathew on 2026-12-14 (started 13:30, never closed),
+    // which sits inside the Dec 1-15 view. Only TODAY's open segment may run to
+    // now (a shift in progress); a forgotten end on any earlier day is closed at
+    // that day's last completed stop, or at the end of that day when there is
+    // none, so the number is identical on every refresh.
+    const businessTodayKey = format(businessNow(), 'yyyy-MM-dd');
+    const lastStopMsByDriverDay = new Map();
+    patientDeliveries.forEach((d) => {
+      if (!d?.driver_id || !d?.delivery_date || !d?.actual_delivery_time) return;
+      const ms = new Date(d.actual_delivery_time).getTime();
+      if (!Number.isFinite(ms)) return;
+      const key = `${d.driver_id}|${d.delivery_date}`;
+      const prev = lastStopMsByDriverDay.get(key);
+      if (!Number.isFinite(prev) || ms > prev) lastStopMsByDriverDay.set(key, ms);
+    });
     let onDutyMinutes = 0;
     (activityRows || []).forEach((row) => {
       if (!row?.activity_date) return;
@@ -1455,13 +1495,24 @@ function DeliveryMetricsInner() {
       // self scope applies here too, before the selectedDriver filter.
       if (driverSelfScope && !driverSelfScope.ids.has(String(row.driver_id))) return;
       if (!matchesSelectedDriver(row.driver_id, row.driver_name)) return;
+      const dayEndMs = new Date(`${row.activity_date}T23:59:59`).getTime();
+      const lastStopMs = lastStopMsByDriverDay.get(`${row.driver_id}|${row.activity_date}`);
       (row.activity_segments || []).forEach((seg) => {
         let mins = Number(seg?.tot ?? seg?.tot_time);
         if (!Number.isFinite(mins) && seg?.start_time) {
-          // A segment still open has tot null: count it to now (capped) so a
-          // shift in progress is not read as zero on-duty time.
           const segStart = new Date(seg.start_time).getTime();
-          const segEnd = seg?.end_time ? new Date(seg.end_time).getTime() : Date.now();
+          let segEnd;
+          if (seg?.end_time) {
+            segEnd = new Date(seg.end_time).getTime();
+          } else if (row.activity_date === businessTodayKey) {
+            // A shift in progress: count it to now so it is not read as zero.
+            segEnd = Date.now();
+          } else if (Number.isFinite(lastStopMs)) {
+            segEnd = Math.max(segStart, lastStopMs);
+          } else {
+            segEnd = dayEndMs;
+          }
+          if (Number.isFinite(dayEndMs)) segEnd = Math.min(segEnd, dayEndMs);
           if (Number.isFinite(segStart) && Number.isFinite(segEnd) && segEnd > segStart) {
             mins = Math.min((segEnd - segStart) / 60000, 24 * 60);
           }
