@@ -252,7 +252,12 @@ const mergeById = (local, serverRows) => {
 };
 
 export const ensureMetricsDeliverySpan = async (spanStart, spanEnd, options = {}) => {
-  const { forceRefresh = false, onLocal = null, todayKey: todayKeyOption = null } = options;
+  const {
+    forceRefresh = false,
+    onLocal = null,
+    todayKey: todayKeyOption = null,
+    alwaysResync = false
+  } = options;
 
   let local = [];
   try {
@@ -293,7 +298,19 @@ export const ensureMetricsDeliverySpan = async (spanStart, spanEnd, options = {}
   const ttl = liveLike ? METRICS_LIVE_TTL_MS : METRICS_PAST_TTL_MS;
   const markerFresh = lastPullMs > 0 && Date.now() - lastPullMs < ttl;
   const tooWide = pastDays.length > METRICS_MAX_SPAN_DAYS;
-  const needsPull = !tooWide && !markerFresh && (missingDays.length > 0 || local.length === 0 || todayInSpan);
+  // OWNER REPORT (Dec 17 2026): "the route metrics keeps loading an old stale
+  // snapshot then waits till I click the refresh data button to actually show the
+  // real data. I need the Route Metrics page to do the same instant update as the
+  // payroll and Admin metrics does." The marker TTL used to be the ONLY thing
+  // deciding a pull, so a page load inside 5 minutes (6 hours for a past span)
+  // painted the device copy and then sat still. The caller now asks for a resync
+  // on the first load of a span (alwaysResync), which ignores the TTL but still
+  // respects the 400-day cap; the TTL keeps guarding repeat pulls inside the same
+  // session, so a realtime echo or a focus event still costs nothing.
+  const needsPull = !tooWide && (
+    alwaysResync ||
+    (!markerFresh && (missingDays.length > 0 || local.length === 0 || todayInSpan))
+  );
 
   if (!forceRefresh && !needsPull) return local;
   if (tooWide) return local;

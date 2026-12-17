@@ -223,6 +223,11 @@ function DeliveryMetricsInner() {
   // On-duty segments for the productivity metric (loaded in the background).
   const [activityRows, setActivityRows] = useState([]);
   const activityCacheRef = useRef(new Map());
+  // Spans this page instance has already resynced from the server. A normal load
+  // paints the device copy and then pulls once, so the page never sits on a stale
+  // snapshot waiting for a Refresh Data tap; repeat loads (realtime echo, focus)
+  // fall back to the loader's TTL and cost nothing.
+  const resyncedSpanRef = useRef(new Set());
   // ── ONE-TIME DEFAULTS (owner report Dec 4 2026) ───────────────────────────
   // The dispatcher branch below used to set the view to This Month on EVERY
   // loadData run. Since a range change re-runs loadData, choosing Today / This
@@ -432,9 +437,13 @@ function DeliveryMetricsInner() {
       // Phase 1 (instant): whatever the device already holds for this span.
       // Phase 2 (gated): ensureMetricsDeliverySpan only touches the server when
       // a day in the span is missing or its marker is stale, then merges.
+      const spanKey = `${spanStart}:${spanEnd}`;
+      const onLoadResync = !forceRefresh && !resyncedSpanRef.current.has(spanKey);
+      if (onLoadResync) resyncedSpanRef.current.add(spanKey);
       const deliveriesData = await ensureMetricsDeliverySpan(spanStart, spanEnd, {
-      todayKey: format(businessNow(), 'yyyy-MM-dd'),
+        todayKey: format(businessNow(), 'yyyy-MM-dd'),
         forceRefresh,
+        alwaysResync: onLoadResync,
         onLocal: (localRows) => {
           if (Array.isArray(localRows) && localRows.length > 0) {
             setDeliveries(localRows);
@@ -1857,7 +1866,24 @@ function DeliveryMetricsInner() {
             </Select>
             )}
 
-            <Button onClick={() => loadData(null, { forceRefresh: true })} variant="outline" style={{ borderColor: 'var(--border-slate-300)' }} className="col-span-2 w-full text-body bg-surface sm:col-span-1 sm:w-auto">
+            {/* OWNER RULE (Dec 17 2026): same affordance as payroll and Admin
+                Metrics — a small "Syncing…" balloon beside the button while a read
+                is running, and the button disabled and green for the whole sync so
+                a second tap cannot stack another pull on top of it. */}
+            {isSyncing &&
+            <span
+              className="text-[10px] italic whitespace-nowrap self-center"
+              style={{ color: 'var(--text-slate-400)' }}
+              title="Fetching the latest deliveries from the server">
+              Syncing…
+            </span>
+            }
+            <Button
+              onClick={() => loadData(null, { forceRefresh: true })}
+              variant="outline"
+              disabled={isSyncing || isLoading}
+              style={isSyncing ? undefined : { borderColor: 'var(--border-slate-300)' }}
+              className={`col-span-2 w-full text-body sm:col-span-1 sm:w-auto ${isSyncing ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 hover:text-white dark:bg-emerald-600 dark:text-white dark:border-emerald-500' : 'bg-surface'}`}>
               Refresh Data
             </Button>
           </div>
