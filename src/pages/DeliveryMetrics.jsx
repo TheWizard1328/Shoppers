@@ -856,19 +856,41 @@ function DeliveryMetricsInner() {
       return deliveryDate >= startDateStr && deliveryDate <= endDateStr;
     });
 
+    // ONE DRIVER MATCHER FOR EVERY METRIC (owner report Dec 17 2026)
+    // "When I view All Drivers, the Pickup Wait, Stops / On-Duty Hour and Rework
+    // Rate have values but on single driver they are all 0's."
+    // The dropdown's value is the AppUser record id (driver.id || user_id) while
+    // deliveries and DriverDailyActivity rows carry the platform user_id, and
+    // some rows carry only a driver NAME. The delivery list already matched on
+    // id OR name, but Pickup Wait and Stops / On-Duty Hour compared
+    // d.driver_id !== selectedDriver strictly, so a picked driver matched no
+    // pickup and no activity row and both read zero. Resolve every id form and
+    // the name once, then match through this predicate everywhere.
+    const selectedDriverEntry = selectedDriver !== 'all'
+      ? drivers.find((dr) => String(dr?.id || '') === String(selectedDriver) || String(dr?.user_id || '') === String(selectedDriver))
+      : null;
+    const selectedDriverIds = new Set();
+    const selectedDriverNames = new Set();
+    if (selectedDriver !== 'all') {
+      [selectedDriver, selectedDriverEntry?.id, selectedDriverEntry?.user_id, selectedDriverEntry?.appUserId]
+        .filter(Boolean)
+        .forEach((v) => selectedDriverIds.add(String(v)));
+      const entryName = selectedDriverEntry ? getDriverDisplayName(selectedDriverEntry) : null;
+      if (entryName) selectedDriverNames.add(String(entryName).toLowerCase());
+    }
+    const matchesSelectedDriver = (driverId, driverName) => {
+      if (selectedDriver === 'all') return true;
+      if (driverId && selectedDriverIds.has(String(driverId))) return true;
+      if (driverName && selectedDriverNames.has(String(driverName).toLowerCase())) return true;
+      return false;
+    };
+
     let prevRelevantDeliveries = [];
 
     if (selectedDriver !== 'all') {
-      const driver = drivers.find((d) => d.id === selectedDriver);
-      if (driver) {
-        const driverName = getDriverDisplayName(driver);
-        relevantDeliveries = relevantDeliveries.filter((d) => {
-          const matchById = d.driver_id === selectedDriver;
-          const matchByName = d.driver_name && driverName && 
-            d.driver_name.toLowerCase() === driverName.toLowerCase();
-          return matchById || matchByName;
-        });
-      }
+      // Same matcher as the three driver metrics, so the totals and the new
+      // cards can never scope differently (AppUser id vs platform user_id).
+      relevantDeliveries = relevantDeliveries.filter((d) => matchesSelectedDriver(d.driver_id, d.driver_name));
     }
 
     if (prevStartDate && prevEndDate) {
@@ -893,14 +915,7 @@ function DeliveryMetricsInner() {
       });
 
       if (selectedDriver !== 'all') {
-        const driver = drivers.find((drv) => drv.id === selectedDriver);
-        const driverName = driver ? getDriverDisplayName(driver) : null;
-        prevRelevantDeliveries = prevRelevantDeliveries.filter((d) => {
-          const matchById = d.driver_id === selectedDriver;
-          const matchByName = d.driver_name && driverName && 
-            d.driver_name.toLowerCase() === driverName.toLowerCase();
-          return matchById || matchByName;
-        });
+        prevRelevantDeliveries = prevRelevantDeliveries.filter((d) => matchesSelectedDriver(d.driver_id, d.driver_name));
       }
     }
 
@@ -1380,7 +1395,7 @@ function DeliveryMetricsInner() {
         const activeStoreIds = selectedStore !== 'all' ? new Set([selectedStore]) : dispatcherStoreIds;
         if (!activeStoreIds.has(d.store_id)) return false;
       }
-      if (selectedDriver !== 'all' && d.driver_id !== selectedDriver) return false;
+      if (!matchesSelectedDriver(d.driver_id, d.driver_name)) return false;
       return true;
     });
     const completedPickups = pickupStops.filter((d) => d.status === 'completed');
@@ -1439,7 +1454,7 @@ function DeliveryMetricsInner() {
       // A driver's productivity must divide HIS stops by HIS on-duty time, so the
       // self scope applies here too, before the selectedDriver filter.
       if (driverSelfScope && !driverSelfScope.ids.has(String(row.driver_id))) return;
-      if (selectedDriver !== 'all' && row.driver_id !== selectedDriver) return;
+      if (!matchesSelectedDriver(row.driver_id, row.driver_name)) return;
       (row.activity_segments || []).forEach((seg) => {
         let mins = Number(seg?.tot ?? seg?.tot_time);
         if (!Number.isFinite(mins) && seg?.start_time) {
