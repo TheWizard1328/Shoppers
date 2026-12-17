@@ -4,6 +4,7 @@ import { useOptimizationEngineMode } from '@/components/utils/serverOptimization
 import { getAppSettingRows } from '@/components/utils/appSettingsCache';
 import { toEdmontonWall } from '../utils/albertaTime';
 import { dropoffDayKey, resolveDropoffStartTime, buildPickupScheduledNote, buildDropoffPickedUpNote, appendNoteLine } from '../utils/interStoreDropoffScheduling';
+import { resolveDropoffPatient, buildDropoffPairLine, findExistingDropoffStop, mergeDropoffNotes, pickupDropoffKm, mergeDropoffKm } from '../utils/interStoreDropoffMerge';
 import { haversineKm } from '@/components/utils/geoUtils';
 import { setImmersiveUiBlocker, clearImmersiveUiBlocker } from '../dashboard/immersiveUiBlockers';
 import { sendPatientArrivalNotice } from '@/components/utils/patientDeliveryPushes';
@@ -1615,6 +1616,30 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
             pickupPatientName={patient?.full_name || delivery?.patient_name}
             originatingStoreName={store?.name}
             store={store}
+            // OWNER SPEC (Dec 17 2026): only computed while the dialog is open, so a
+            // dashboard full of stop cards pays nothing for it.
+            dropoffPatient={showInterStoreDialog ? resolveDropoffPatient({
+              delivery,
+              patients: patients || [],
+              storeName: store?.name,
+              interStoreMatch,
+            }) : null}
+            mergeToday={showInterStoreDialog ? findExistingDropoffStop({
+              deliveries: Array.isArray(window.__appDeliveries) && window.__appDeliveries.length
+                ? window.__appDeliveries
+                : (allDeliveries || []),
+              pickup: delivery,
+              dropoffDayKey: dropoffDayKey('today'),
+              dropoffPatient: resolveDropoffPatient({ delivery, patients: patients || [], storeName: store?.name, interStoreMatch }),
+            }) : null}
+            mergeTomorrow={showInterStoreDialog ? findExistingDropoffStop({
+              deliveries: Array.isArray(window.__appDeliveries) && window.__appDeliveries.length
+                ? window.__appDeliveries
+                : (allDeliveries || []),
+              pickup: delivery,
+              dropoffDayKey: dropoffDayKey('tomorrow'),
+              dropoffPatient: resolveDropoffPatient({ delivery, patients: patients || [], storeName: store?.name, interStoreMatch }),
+            }) : null}
             onSkip={() => {
               setShowInterStoreDialog(false);
               setInterStoreMatch(null);
@@ -1631,11 +1656,24 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
               // like the Rexall run) uses that store's ISD patient row instead and
               // edits like a patient. An ISP id with no phone pair has nothing to
               // copy, so it falls back to the patient version.
+              //
+              // OWNER SPEC (Dec 17 2026): EVERY drop-off is now created on the
+              // destination store's own "(ISD)" patient row, the ISP leg included.
+              // Two halves of one prescription are collected at two stores and both
+              // go back to the same store, so the patient row is the one key that
+              // lets the second confirm land on the drop-off that already exists
+              // instead of adding a twin stop at the same address.
               const ispParts = parseInterStoreDeliveryId(delivery?.delivery_id);
               const realInterStoreLeg = ispParts?.type === 'ISP'
                 && !!ispParts.pickupLocationPhone
                 && !!ispParts.assignedStorePhone;
-              if (!realInterStoreLeg && !interStoreMatch) {
+              const _dropoffPatient = resolveDropoffPatient({
+                delivery,
+                patients: patients || [],
+                storeName: store?.name,
+                interStoreMatch,
+              });
+              if (!realInterStoreLeg && !interStoreMatch && !_dropoffPatient) {
                 setShowInterStoreDialog(false);
                 setInterStoreMatch(null);
                 window.dispatchEvent(new CustomEvent('interStoreDropoffSkipped'));
@@ -1679,47 +1717,83 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
                 ampm_deliveries: delivery.ampm_deliveries,
                 extra_time: 5,
               };
-              const storePairLine = delivery._interstore_source_name && delivery._interstore_dest_name
-                ? `${delivery._interstore_source_name} -> ${delivery._interstore_dest_name}`
-                : null;
+              const storePairLine = buildDropoffPairLine(delivery) || null;
               const _pickedUpNote = buildDropoffPickedUpNote(_dropoffKey, _pickupKey);
               const _pickupNote = buildPickupScheduledNote(_dropoffKey, _pickupKey);
+              const _incomingKm = pickupDropoffKm(delivery);
               // OWNER REPORT (Dec 15 2026, Sharuk): stops 41 and 42 were the SAME
               // Summerwood -> Lakeland Ridge drop-off created twice, 3 minutes
-              // apart, and the copy that never rendered could not be deleted. The
-              // confirm is idempotent per pickup leg: the pickup's own notes carry
-              // the "to be dropped off" marker written by the first confirm, so a
-              // second confirm on that pickup reuses the existing drop-off instead
-              // of creating a twin.
+              // apart, and the copy that never rendered could not be deleted.
+              // OWNER SPEC (Dec 17 2026): a drop-off is now found by its
+              // DESTINATION, so this also catches a second pickup from a different
+              // store going back to the same place. The open drop-off is merged:
+              // the new store pair goes under the ones it already lists, the extra
+              // km override keeps the FURTHEST pickup's distance, and the pickup
+              // itself still records where its bags went. One stop at the store,
+              // never two.
               const _pickupLive = (Array.isArray(window.__appDeliveries)
                 ? window.__appDeliveries.find((d) => d && d.id === delivery.id)
                 : null) || delivery;
-              if (String(_pickupLive.delivery_notes || '').includes(_pickupNote)) {
-                const _existingDropoff = (Array.isArray(window.__appDeliveries) ? window.__appDeliveries : []).find((d) => {
-                  const _did = String(d?.delivery_id || '').toUpperCase();
-                  return _did.startsWith('ISD-')
-                    && d?.driver_id === delivery.driver_id
-                    && String(d?.delivery_date || '').slice(0, 10) === _dropoffKey
-                    && (d?._interstore_source_id || null) === (delivery._interstore_source_id || null)
-                    && (d?._interstore_dest_id || null) === (delivery._interstore_dest_id || null);
-                });
+              const _dropoffPool = Array.isArray(window.__appDeliveries) && window.__appDeliveries.length
+                ? [...window.__appDeliveries, ...(allDeliveries || [])]
+                : (allDeliveries || []);
+              const _existingDropoff = findExistingDropoffStop({
+                deliveries: _dropoffPool,
+                pickup: delivery,
+                dropoffDayKey: _dropoffKey,
+                dropoffPatient: _dropoffPatient,
+              });
+              if (_existingDropoff) {
+                const _mergePatch = {};
+                const _mergedNotes = mergeDropoffNotes(_existingDropoff.delivery_notes, storePairLine);
+                if (_mergedNotes && _mergedNotes !== String(_existingDropoff.delivery_notes || '').trim()) {
+                  _mergePatch.delivery_notes = _mergedNotes;
+                }
+                const _mergedKm = mergeDropoffKm(_existingDropoff.paid_km_override, _incomingKm);
+                if (_mergedKm != null && _mergedKm !== Number(_existingDropoff.paid_km_override)) {
+                  _mergePatch.paid_km_override = _mergedKm;
+                }
+                if (Object.keys(_mergePatch).length) {
+                  try {
+                    const { updateDeliveryLocal } = await import('../utils/offlineMutations');
+                    await updateDeliveryLocal(_existingDropoff.id, _mergePatch, { skipSmartRefresh: true });
+                  } catch (_) {}
+                }
+                // The pickup still says where its bags went, even when it joined
+                // a drop-off that was already on the route.
+                if (!String(_pickupLive.delivery_notes || '').includes(_pickupNote)) {
+                  try {
+                    const { updateDeliveryLocal } = await import('../utils/offlineMutations');
+                    await updateDeliveryLocal(delivery.id, {
+                      delivery_notes: appendNoteLine(delivery.delivery_notes, _pickupNote),
+                    }, { skipSmartRefresh: true }).catch(() => {});
+                  } catch (_) {}
+                }
                 setShowInterStoreDialog(false);
                 setInterStoreMatch(null);
                 window.dispatchEvent(new CustomEvent('interStoreDropoffConfirmed', {
                   detail: {
-                    createdDeliveryId: _existingDropoff?.id || null,
+                    createdDeliveryId: _existingDropoff.id || null,
                     dropoffDayKey: _dropoffKey,
                     pickupDayKey: _pickupKey,
                     sameDay: _dropoffSameDay,
                     reusedExisting: true,
+                    merged: true,
                   },
                 }));
                 return;
               }
-              const _dropoffNoteBase = realInterStoreLeg
-                ? ['InterStore Drop-off', storePairLine].filter(Boolean).join('\n')
-                : 'InterStore Drop-off';
-              const newDropoff = realInterStoreLeg
+              const _dropoffNoteBase = ['InterStore Drop-off', storePairLine].filter(Boolean).join('\n');
+              const _dropoffKmPatch = _incomingKm ? { paid_km_override: _incomingKm } : {};
+              const newDropoff = _dropoffPatient
+                ? await createDeliveryLocal({
+                    ...dropoffBase,
+                    ..._dropoffKmPatch,
+                    patient_id: _dropoffPatient.id,
+                    patient_name: _dropoffPatient.full_name || '',
+                    delivery_notes: appendNoteLine(_dropoffNoteBase, _pickedUpNote),
+                  })
+                : realInterStoreLeg
                 ? await createDeliveryLocal({
                     ...dropoffBase,
                     delivery_id: `ISD-${Date.now()}-${ispParts.pickupLocationPhone}-${ispParts.assignedStorePhone}`,

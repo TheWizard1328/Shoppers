@@ -15,7 +15,7 @@ import {
 // drop-off tomorrow so it lands on tomorrow's route. The preview block shows the
 // date and start time each choice writes, plus the two driver-note lines, so the
 // driver sees exactly what the stop and the pickup will say.
-export default function InterStoreDropoffDialog({ open, delivery, match, onConfirm, onSkip, pickupPatientName, originatingStoreName, realInterStoreLeg, store }) {
+export default function InterStoreDropoffDialog({ open, delivery, match, onConfirm, onSkip, pickupPatientName, originatingStoreName, realInterStoreLeg, store, dropoffPatient = null, mergeToday = null, mergeTomorrow = null }) {
   // OWNER REPORT (Dec 16 2026): completing an InterStore pickup from the stop card's
   // popup menu was also CONFIRMING the drop-off. The menu's Complete item fires on
   // pointer-down, and this dialog mounts instantly underneath that same finger, so
@@ -37,7 +37,11 @@ export default function InterStoreDropoffDialog({ open, delivery, match, onConfi
   const todayKey = dropoffDayKey('today');
   const tomorrowKey = dropoffDayKey('tomorrow');
   const startTime = resolveDropoffStartTime({ pickup: delivery, store });
-  const canCreate = Boolean(match) || Boolean(realInterStoreLeg);
+  // OWNER SPEC (Dec 17 2026): the drop-off is written on the destination store's
+  // own "(ISD)" patient row, so that row is what enables the choice - an ISP leg
+  // only still counts when no "(ISD)" row could be resolved for the store.
+  const targetPatient = dropoffPatient || match || null;
+  const canCreate = Boolean(targetPatient) || Boolean(realInterStoreLeg);
 
   return ReactDOM.createPortal(
     <div className="fixed inset-0 flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.6)', zIndex: 999999 }} onClick={() => { if (armed) onSkip(); }}>
@@ -45,8 +49,8 @@ export default function InterStoreDropoffDialog({ open, delivery, match, onConfi
         <div>
           <h3 className="text-lg font-semibold">Create InterStore Drop-off?</h3>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            {realInterStoreLeg
-              ? 'This was a store-to-store InterStore pickup, so the drop-off is created as a real inter-store leg.'
+            {(mergeToday || mergeTomorrow)
+              ? 'This store already has an open drop-off on the route, so this pickup joins it instead of adding a second stop there.'
               : 'This completed stop looks like an InterStore Pickup.'}
           </p>
         </div>
@@ -56,17 +60,20 @@ export default function InterStoreDropoffDialog({ open, delivery, match, onConfi
           <div><span className="font-semibold">Originating store:</span> {originatingStoreName || '—'}</div>
         </div>
 
-        {realInterStoreLeg ? (
+        {targetPatient ? (
+          <div className="rounded-lg bg-slate-50 dark:bg-slate-800 p-3 text-sm space-y-1">
+            <div><span className="font-semibold">Drop-off:</span> {targetPatient.full_name}</div>
+            <div><span className="font-semibold">Address:</span> {targetPatient.address}</div>
+            <div><span className="font-semibold">Drop-off store:</span> {targetPatient.store_name || delivery?._interstore_dest_name || '—'}</div>
+            {(mergeToday || mergeTomorrow) ? (
+              <div className="text-xs text-emerald-700 dark:text-emerald-300">Adds {delivery?._interstore_source_name || 'this store'} to the open drop-off, and the extra km keeps the furthest pickup's distance.</div>
+            ) : null}
+          </div>
+        ) : realInterStoreLeg ? (
           <div className="rounded-lg bg-emerald-50 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-200 p-3 text-sm space-y-1">
             <div><span className="font-semibold">Drop-off:</span> real InterStore leg (ISD)</div>
             <div><span className="font-semibold">Stores:</span> {delivery?._interstore_source_name || 'From store'} to {delivery?._interstore_dest_name || 'To store'}</div>
-            <div>Same two store numbers in the id, new timestamp, no patient.</div>
-          </div>
-        ) : match ? (
-          <div className="rounded-lg bg-slate-50 dark:bg-slate-800 p-3 text-sm space-y-1">
-            <div><span className="font-semibold">Drop-off:</span> {match.full_name}</div>
-            <div><span className="font-semibold">Address:</span> {match.address}</div>
-            <div><span className="font-semibold">Drop-off store:</span> {match.store_name || '—'}</div>
+            <div>No &quot;(ISD)&quot; patient row was found for this store, so the leg is kept as it is today.</div>
           </div>
         ) : (
           <div className="rounded-lg bg-amber-50 dark:bg-amber-950 text-amber-800 p-3 text-sm">
@@ -78,12 +85,12 @@ export default function InterStoreDropoffDialog({ open, delivery, match, onConfi
           <div className="font-semibold text-slate-700 dark:text-slate-300">What each choice writes</div>
           <div>
             <span className="inline-block min-w-[70px] font-semibold text-green-700 dark:text-green-400">Today:</span>
-            <span>drop-off {stampNoteDate(todayKey)} at {startTime}</span>
+            <span>drop-off {stampNoteDate(todayKey)} at {startTime}{mergeToday ? ' (joins the open drop-off)' : ''}</span>
             <div className="mt-1 pl-[70px] text-slate-600 dark:text-slate-400 whitespace-pre-line">{`Pickup notes: ${buildPickupScheduledNote(todayKey, pickupKey)}\nDrop-off notes: ${buildDropoffPickedUpNote(todayKey, pickupKey)}`}</div>
           </div>
           <div>
             <span className="inline-block min-w-[70px] font-semibold text-blue-700 dark:text-blue-400">Tomorrow:</span>
-            <span>drop-off {stampNoteDate(tomorrowKey)} at {startTime}</span>
+            <span>drop-off {stampNoteDate(tomorrowKey)} at {startTime}{mergeTomorrow ? ' (joins the open drop-off)' : ''}</span>
             <div className="mt-1 pl-[70px] text-slate-600 dark:text-slate-400 whitespace-pre-line">{`Pickup notes: ${buildPickupScheduledNote(tomorrowKey, pickupKey)}\nDrop-off notes: ${buildDropoffPickedUpNote(tomorrowKey, pickupKey)}`}</div>
           </div>
         </div>
