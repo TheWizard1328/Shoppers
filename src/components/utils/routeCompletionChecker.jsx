@@ -35,3 +35,30 @@ export function isRouteCompleted(delivery, allDeliveries) {
 
   return isAfterLockHour || isRouteDateInPast;
 }
+
+// OWNER RULE (Dec 16 2026): "when clicking the Retry or Return buttons on a
+// failed stop, only the Cancel & Tomorrow buttons should show if the driver's
+// route complete and the time is after 8pm". After 8pm on a finished route a
+// retry or a return can no longer go out today, so the Today / Confirm choice
+// is withheld and the note previews show only the Tomorrow variant.
+//
+// Deliberately NOT isRouteCompleted(): that one also waits for the 9pm route
+// lock and only looks for in_transit/en_route stops. Here "route complete"
+// means every stop that driver has on that date is finished (completed, failed
+// or cancelled), whatever the hour.
+export const TOMORROW_ONLY_HOUR_LOCAL = 20;
+
+export function isDriverRouteFinished(delivery, allDeliveries) {
+  if (!delivery || !Array.isArray(allDeliveries)) return false;
+  if (!FINISHED_STATUSES.includes(delivery.status)) return false;
+  const route = allDeliveries.filter((d) => d
+    && d.delivery_date === delivery.delivery_date
+    && d.driver_id === delivery.driver_id);
+  if (route.length === 0) return false;
+  return route.every((d) => FINISHED_STATUSES.includes(d.status));
+}
+
+export function isTomorrowOnlyWindow(delivery, allDeliveries, now = new Date()) {
+  if (!isDriverRouteFinished(delivery, allDeliveries)) return false;
+  return now.getHours() >= TOMORROW_ONLY_HOUR_LOCAL;
+}

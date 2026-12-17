@@ -1450,7 +1450,8 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
             store={store || stores.find((s) => s && s.id === delivery?.store_id)}
             delivery={delivery}
             driver={driver}
-            patient={patient} />
+            patient={patient}
+            allDeliveries={allDeliveries} />
           
 
           <StopCardPOD

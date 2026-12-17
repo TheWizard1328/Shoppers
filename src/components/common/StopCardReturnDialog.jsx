@@ -6,6 +6,8 @@ import { formatPhoneNumber } from '../utils/phoneFormatter';
 import { getDriverDisplayName } from '../utils/driverUtils';
 import { returnedStampText } from './stopCardActionHelpers';
 import { returnDateTag } from '@/components/utils/returnDeliveryBuilder';
+import { isTomorrowOnlyWindow } from '@/components/utils/routeCompletionChecker';
+import { resolveFailedPatientName } from '@/components/utils/returnDeliveryBuilder';
 
 // OWNER RULE (Nov 30 2026): the Return confirm dialog mirrors the Retry one —
 // same info block, same exact-notes preview, same button style (Tomorrow blue,
@@ -53,13 +55,25 @@ export default function StopCardReturnDialog({
   store,
   delivery,
   driver,
-  patient
+  patient,
+  allDeliveries
 }) {
   if (!showReturnConfirm || !returnPatient) return null;
 
-  const isMerge = Boolean(existingReturn);
+  // OWNER RULE (Dec 16 2026): on a finished route after 8pm a return cannot go
+  // out today, so only Cancel and Tomorrow are offered and the note previews
+  // drop their Today rows. The merge view is for TODAY's existing return stop,
+  // so in this window the dialog previews a fresh return for tomorrow instead
+  // (handleCreateReturn still merges it if tomorrow's route already has one).
+  const tomorrowOnly = isTomorrowOnlyWindow(delivery, allDeliveries);
+  const showTomorrowRow = tomorrowOnly || !isPastDeliveryDate(delivery);
+  const showTodayRow = !tomorrowOnly;
+  const isMerge = Boolean(existingReturn) && !tomorrowOnly;
   const existingNames = isMerge ? parseReturnNames(existingReturn.delivery_notes) : [];
-  const failedName = patient?.full_name || delivery?.patient_name || 'Unknown';
+  // OWNER RULE (Dec 16 2026): the name shown here and in the note previews
+  // follows the CarePros rule, resolved exactly the way the return builder
+  // resolves it when it writes "For: <name>" into the return notes.
+  const failedName = resolveFailedPatientName({ originalDelivery: delivery, originalPatient: patient });
   const alreadyListed = isMerge && existingNames.some((n) => n.toLowerCase() === String(failedName).toLowerCase());
   const pastDate = isPastDeliveryDate(delivery);
 
@@ -88,7 +102,9 @@ export default function StopCardReturnDialog({
 
         <div className="space-y-3 mb-6 text-sm">
           <p className="text-slate-600 dark:text-slate-400">
-            {isMerge
+            {tomorrowOnly
+              ? 'This driver\u2019s route is finished for today and it is past 8pm, so the return goes out on tomorrow\u2019s route:'
+              : isMerge
               ? 'Your route already has an incomplete return stop for this store. This patient is added to it:'
               : pastDate
                 ? 'This stop failed on an earlier day. Confirm puts the return on today\u2019s route:'
@@ -125,14 +141,19 @@ export default function StopCardReturnDialog({
                       {`For: ${failedName}${returnDateTag(delivery?.delivery_date)}\n(RTN)`}
                     </div>
                   </div>
+                  {tomorrowOnly &&
+                  <p className="text-xs italic text-soft">Goes on tomorrow\u2019s route — if tomorrow already has a return for this store, this patient is added to it.</p>
+                  }
                   <div>
                     <span className="font-semibold text-body-2">Failed stop notes get:</span>
                     <div className="mt-1 space-y-1">
+                      {showTodayRow &&
                       <div className="text-xs text-body">
                         <span className="inline-block min-w-[70px] font-semibold text-green-700 dark:text-green-400">Today:</span>
                         {returnedStamp(delivery?.delivery_date, todayDate())}
                       </div>
-                      {!pastDate &&
+                      }
+                      {showTomorrowRow &&
                       <div className="text-xs text-body">
                         <span className="inline-block min-w-[70px] font-semibold text-blue-700 dark:text-blue-400">Tomorrow:</span>
                         {returnedStamp(delivery?.delivery_date, tomorrowDate())}
@@ -150,14 +171,16 @@ export default function StopCardReturnDialog({
           <Button variant="outline" className="flex-1" onClick={handleCancelReturn} disabled={isCreatingReturn}>
             Cancel
           </Button>
-          {!pastDate && !isMerge &&
+          {showTomorrowRow &&
           <Button className="flex-1 bg-blue-600 hover:bg-blue-700 text-white" onClick={() => handleConfirmReturn(null, tomorrowDate())} disabled={isCreatingReturn}>
             Tomorrow
           </Button>
           }
+          {showTodayRow &&
           <Button className="flex-1 bg-green-600 hover:bg-green-700 text-white" onClick={() => handleConfirmReturn(null, todayDate())} disabled={isCreatingReturn}>
             {isMerge ? 'Add To Return' : pastDate ? 'Confirm' : 'Today'}
           </Button>
+          }
         </div>
       </div>
     </div>,

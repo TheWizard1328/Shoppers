@@ -1,13 +1,22 @@
+import { careProsStopName } from './careProsNaming';
 export function resolveFailedPatientName({ originalDelivery, originalPatient, patients }) {
   // Resolve patient name: prefer passed originalPatient, then look up from patients array by patient_id,
   // then try extracting from existing notes, then fallback
   const resolvedPatient = originalPatient || (patients && originalDelivery?.patient_id ? patients.find((p) => p && p.id === originalDelivery.patient_id) : null);
   const extractedPatientName = originalDelivery?.delivery_notes?.match(/For:\s*(.+?)(?:\n|$)/)?.[1]?.trim();
-  return [
+  const baseName = [
     resolvedPatient?.full_name,
     originalDelivery?.patient_name,
     extractedPatientName && extractedPatientName !== 'Unknown' ? extractedPatientName : null
   ].find((value) => typeof value === 'string' && value.trim() && value.trim() !== 'Unknown') || resolvedPatient?.full_name || 'Unknown';
+  // OWNER RULE (Dec 16 2026): the Return notes follow the CarePros naming rule —
+  // the "For: <name>" line (and the "And: <name>" merge line) reads "CP <cp_name>"
+  // whenever the failed stop is a Care Pro stop. Resolved here, so the dialog's
+  // preview and the written note can never disagree. Never double-prefixed.
+  const cpName = careProsStopName({ delivery: originalDelivery, patient: resolvedPatient });
+  if (cpName) return cpName;
+  if (String(baseName).trim().startsWith('CP ')) return String(baseName).trim();
+  return baseName;
 }
 
 // ── Return km override (owner spec Nov 4 2026) ───────────────────────────────

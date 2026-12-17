@@ -438,6 +438,7 @@ export default function StopCardActionButtons(props) {
           driver={driver}
           store={store}
           isRetrying={isRetrying}
+          allDeliveries={allDeliveries}
           handleCancelRetry={() => setShowRetryConfirm(false)}
           handleConfirmRetry={(targetDate) => {
             retryTrace('DIALOG CONFIRMED', {
