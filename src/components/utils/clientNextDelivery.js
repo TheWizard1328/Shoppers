@@ -191,7 +191,26 @@ export function computeNextDeliveryState({
   // flows (going on break / off duty), never a side effect of a repair. So: when
   // this run cannot resolve a next stop, existing flags are PRESERVED and only
   // real stop_order changes are written.
-  const _preserveFlags = !nextDelivery;
+  // NEVER LEAVE THE ROUTE EMPTY (owner report Dec 17 2026 12:31).
+  // "there was no UI update until a refresh cycle ... it was still showing a yellow
+  // marker for the next delivery yet the current leg polyline had correctly been
+  // cleared off the map but the is next delivery flag on that stop did not."
+  // His route held 32 stops with ZERO flags: completing the Cycling Route End
+  // marker at 18:29:19Z cleared that stop's own badge and nothing took it. The
+  // election above only runs when the caller passes driverStatus === 'on_duty', and
+  // his AppUser record read 'on_break' (stale, he had been completing stops all
+  // morning), so this run preserved an EMPTY flag instead of moving it. A preserve
+  // run may keep the flag where it is, but it may never be the reason a route with
+  // active work has no next stop: when nothing non-terminal still holds the flag,
+  // elect the first active stop exactly as an on-duty run would.
+  let _electedNext = nextDelivery;
+  if (!_electedNext) {
+    const _flagLeft = repairedDeliveries.some(
+      (d) => d && !FINISHED_STATUSES.has(String(d?.status || '').toLowerCase()) && d.isNextDelivery === true
+    );
+    if (!_flagLeft) _electedNext = activeDeliveries[0] || null;
+  }
+  const _preserveFlags = !_electedNext;
 
   const lastFinishedOrigin = resolveLastFinishedOrigin(repairedDeliveries, patientLookup, storeLookup);
 
@@ -228,7 +247,7 @@ export function computeNextDeliveryState({
     const _isTerminalStop = FINISHED_STATUSES.has(String(delivery?.status || '').toLowerCase());
     const isNext = _isTerminalStop
       ? false
-      : (_preserveFlags ? Boolean(delivery.isNextDelivery) : (delivery.id === nextDelivery.id));
+      : (_preserveFlags ? Boolean(delivery.isNextDelivery) : (delivery.id === _electedNext.id));
     const wasNext = Boolean(delivery.isNextDelivery);
 
     const isNextChanged = isNext !== wasNext;
@@ -276,7 +295,7 @@ export function computeNextDeliveryState({
 
   return {
     updatedDeliveries,
-    nextDeliveryId: nextDelivery?.id || null,
+    nextDeliveryId: _electedNext?.id || null,
     repairsCount: _stopOrderUpdates.size,
     changedDeliveries,
   };

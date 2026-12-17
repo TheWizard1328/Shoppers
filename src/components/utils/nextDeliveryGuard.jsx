@@ -91,6 +91,37 @@ const isPrimaryWriterDevice = () => {
   return true; // not resolved yet - keep the original healing behaviour
 };
 
+/**
+ * PUSH A GUARD FLAG CHANGE INTO THE LIVE UI (owner report Dec 17 2026 12:31).
+ *
+ * "there was no UI update until a refresh cycle happened or clicking the refresh
+ * spinner ... it was still showing a yellow marker for the next delivery yet the
+ * current leg polyline had correctly been cleared off the map."
+ *
+ * Every write below goes through updateDeliveryLocal({ skipSmartRefresh: true }),
+ * which updates IndexedDB and the server but never touches React state: the stop
+ * cards and map markers kept painting the flag the device had before the guard
+ * corrected it. AppDataContext merges `pullToSyncDataReady` upserts through
+ * applyDeliveryChangesLocally, which is the same path a pull-to-sync uses, so the
+ * repaint lands without a server round trip or a full refresh cycle.
+ */
+const pushFlagChangesToUi = (rows, driverId, deliveryDate) => {
+  if (typeof window === 'undefined' || !Array.isArray(rows) || rows.length === 0) return;
+  try {
+    window.dispatchEvent(new CustomEvent('pullToSyncDataReady', {
+      detail: {
+        deliveries: rows.filter(Boolean).map((d) => ({ ...d, isNextDelivery: d.isNextDelivery === true })),
+        appUsers: [],
+        patients: [],
+        deliveryDate,
+        preserveLocalState: true,
+        triggeredBy: 'nextDeliveryGuard',
+        driverId,
+      },
+    }));
+  } catch (_) { /* repaint is best-effort; the next pull still converges */ }
+};
+
 const recentlyRestored = (key) => {
   const at = recentRestores.get(key);
   if (!at) return false;
@@ -196,6 +227,7 @@ export async function clearTerminalNextFlags({
     }
     if (cleared.length > 0) {
       console.warn(`[NextDeliveryGuard] cleared next-delivery flag from ${cleared.length} finished stop(s) on ${driverId}/${deliveryDate}`);
+      pushFlagChangesToUi(stale, driverId, deliveryDate);
     }
   } catch (err) {
     console.warn('[NextDeliveryGuard] clearTerminalNextFlags failed:', err?.message || err);
@@ -293,6 +325,7 @@ export async function clearDuplicateNextFlags({
       console.warn('[NextDeliveryGuard] duplicate sweep skipped - could not confirm the winner with the server');
       return cleared;
     }
+    const clearedRows = [];
     for (const d of sorted.slice(1)) {
       const claim = parseFlagOwner(d.next_flag_owner);
       if (claim?.deviceId && claim.deviceId !== myDeviceId) {
@@ -305,6 +338,7 @@ export async function clearDuplicateNextFlags({
       // restore - the route sat with no next stop and the guard churned.
       await updateDeliveryLocal(d.id, { isNextDelivery: false, next_flag_owner: null }, { skipSmartRefresh: true });
       cleared.push(d.id);
+      clearedRows.push({ ...d, isNextDelivery: false, next_flag_owner: null });
       if (!skipServerWrite) {
         try {
           const { base44 } = await import('@/api/base44Client');
@@ -314,6 +348,7 @@ export async function clearDuplicateNextFlags({
     }
     if (cleared.length > 0) {
       console.warn(`[NextDeliveryGuard] ${flagged.length} stops held the next-delivery flag on ${driverId}/${deliveryDate} — kept ${keep.id}, cleared ${cleared.length}`);
+      pushFlagChangesToUi(clearedRows, driverId, deliveryDate);
     }
   } catch (err) {
     console.warn('[NextDeliveryGuard] clearDuplicateNextFlags failed:', err?.message || err);
@@ -336,8 +371,20 @@ export async function clearDuplicateNextFlags({
  * CORRECT: leave it alone. Coming back on duty re-arms the flag itself in
  * DriverStatusToggle, so nothing is lost by staying quiet here.
  */
-async function routeIsDutySuppressed(driverId) {
+async function routeIsDutySuppressed(driverId, routeDeliveries = []) {
   try {
+    // DEMONSTRABLY WORKING (owner report Dec 17 2026): his AppUser record read
+    // 'on_break' while he was completing stops all morning, so this check held the
+    // guard off and his route sat with ZERO next flags — the yellow marker he had to
+    // clear with the refresh spinner. A stop finished in the last 30 minutes means
+    // the driver is on the road, whatever the duty record says.
+    const _now = Date.now();
+    const _working = (routeDeliveries || []).some((d) => {
+      if (!d) return false;
+      const at = Date.parse(d.actual_delivery_time || d.arrival_time || '');
+      return Number.isFinite(at) && _now - at < 30 * 60 * 1000;
+    });
+    if (_working) return false;
     // ID MISMATCH FIX (owner report Nov 26 2026): callers pass the Delivery's
     // driver_id, which is AppUser.user_id — NOT AppUser.id. Looking the id up as
     // a primary key missed every time, so this break check never fired and the
@@ -416,6 +463,7 @@ export async function ensureRouteHasNextStop({
           }
           console.warn(`[nextDeliveryGuard] cleared the next flag on stop ${stale.id} (order ${orderOf(stale)}) — it sits behind finished work at order ${_lastFinished}`);
         }
+        pushFlagChangesToUi(_behind, driverId, deliveryDate);
         // The checks below read `route`, which holds the same objects, so the flag
         // must be cleared there too — a re-read alone would leave the stale copy in
         // the array and the "already flagged" bail-out would fire anyway.
@@ -433,7 +481,7 @@ export async function ensureRouteHasNextStop({
 
     // On break / off duty an EMPTY flag is deliberate — never restore it
     // (owner report Nov 20 2026).
-    if (await routeIsDutySuppressed(driverId)) return null;
+    if (await routeIsDutySuppressed(driverId, route)) return null;
 
     // OWNER DIRECTION (Nov 12 2026): the device that SET the flag owns it.
     // Dispatchers/admins take ownership the moment they change it themselves;
@@ -495,6 +543,7 @@ export async function ensureRouteHasNextStop({
     // on the same route agrees with it instead of re-picking.
     const restorePayload = stampNextFlagOwner({ isNextDelivery: true });
     await updateDeliveryLocal(target.id, restorePayload, { skipSmartRefresh: true });
+    pushFlagChangesToUi([{ ...target, ...restorePayload }], driverId, deliveryDate);
     recentRestores.set(restoreKey, Date.now());
     if (!skipServerWrite) {
       try {
