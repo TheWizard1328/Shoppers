@@ -618,6 +618,56 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
             }).catch(() => [])) || [];
           }
 
+          // ── DUTY RESUME: OPTIMIZE FIRST, THEN ELECT (owner directive Dec 17 2026 13:32) ──
+          // "it reset the next delivery flag before the route optimization. The route
+          // optimization needs to happen first and then when the new order has been made
+          // then it picks the next stop in line for the next stop flag."
+          // The election below used to run BEFORE the optimizer, which pinned the pre-break
+          // stop as position 1 (the coordinator honours a locked next stop), so the new
+          // order was built around the old stop and the closer stop never won. Now: clear
+          // every flag, optimize in contest mode from the driver's live GPS, and let the
+          // election further down run on the NEW order.
+          const _isDutyResume = previousStatus === 'on_break' || previousStatus === 'off_duty';
+          let _dutyResumeReoptimized = false;
+          if (_isDutyResume && allRouteDeliveries.length > 0) {
+            const _resumeDates = [...new Set([today, selectedRouteDate, optimizerDate].filter(Boolean).map(String))];
+            try {
+              const { clearNextFlagsLocally, clearActiveDeviationPoints } = await import('../utils/nextFlagLocal');
+              const _cleared = await clearNextFlagsLocally({ driverId: effectiveUser.id, deliveryDate: _resumeDates });
+              const _clearedDevs = await clearActiveDeviationPoints({ driverId: effectiveUser.id, deliveryDate: _resumeDates });
+              console.warn(`[DriverStatusToggle] duty-resume: cleared ${_cleared.length} next flag(s) and deviations on ${_clearedDevs.length} stop(s) before optimizing`);
+              const _clearedIds = new Set(_cleared.map((d) => d.id));
+              if (_clearedIds.size > 0) {
+                allRouteDeliveries = allRouteDeliveries.map((d) => (_clearedIds.has(d.id) ? { ...d, isNextDelivery: false, next_flag_owner: null } : d));
+              }
+            } catch (_clrErr) {
+              console.warn('[DriverStatusToggle] duty-resume: pre-optimization clear skipped:', _clrErr?.message || _clrErr);
+            }
+            try {
+              const { performRouteOptimization } = await import('../utils/routeOptimizationCoordinator');
+              const _reopt = await performRouteOptimization({
+                driverId: effectiveUser.id,
+                deliveryDate: optimizerDate,
+                deliveries: allRouteDeliveries,
+                patients: appDataContext?.patients || [],
+                stores: appDataContext?.stores || [],
+                appUsers: appDataContext?.appUsers || [],
+                source: 'dutyResumeReopt',
+                bypassDriverStatus: true,
+                // Contest mode: no stop is pinned, every active stop competes for position 1.
+                clearNextDeliveryLock: true,
+                awaitServerWrite: true,
+              });
+              _dutyResumeReoptimized = !!_reopt?.success;
+              if (_dutyResumeReoptimized && Array.isArray(_reopt?.freshDeliveries) && _reopt.freshDeliveries.length > 0) {
+                allRouteDeliveries = _reopt.freshDeliveries;
+              }
+              console.warn(`[DriverStatusToggle] duty-resume: optimizer ${_dutyResumeReoptimized ? 'reordered the route' : 'did not succeed (' + (_reopt?.reason || _reopt?.error || 'unknown') + ')'} — electing from the new order next`);
+            } catch (_reoptErr) {
+              console.warn('[DriverStatusToggle] duty-resume optimization failed:', _reoptErr?.message || _reoptErr);
+            }
+          }
+
           if (allRouteDeliveries?.length > 0) {
             // Find the next stop: lowest stop_order among incomplete, non-cycling, non-pending-only
             // Priority: in_transit/en_route first, then pending
@@ -635,6 +685,7 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
             // old first-active-stop pick apply.
             let _remembered = null;
             try {
+              if (_isDutyResume) throw new Error('resume uses the new order');
               const raw = localStorage.getItem('rxdeliver_next_flag_before_break');
               const mem = raw ? JSON.parse(raw) : null;
               const fresh = mem && String(mem.driverId) === String(effectiveUser.id)
@@ -646,6 +697,9 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
               }
             } catch (_) { _remembered = null; }
             const nextStop = _remembered || activeStops[0] || pendingStops[0] || null;
+            if (_isDutyResume) {
+              try { localStorage.removeItem('rxdeliver_next_flag_before_break'); } catch (_) {}
+            }
             if (_remembered) {
               try { localStorage.removeItem('rxdeliver_next_flag_before_break'); } catch (_) {}
               console.log('[DriverStatusToggle] on-duty sync: restored the pre-break next stop', _remembered.id);
@@ -719,23 +773,10 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
             // resuming the old stop_order. Runs before the deviation check: the
             // optimizer rebuilds the legs, so the scoped current-leg regen below
             // is skipped when this succeeds.
-            let _dutyResumeReoptimized = false;
-            // OWNER DIRECTIVE (Dec 17 2026 12:40): coming back on duty clears the
-            // deviation points on the active stops BEFORE the optimizer runs — the
-            // detours described the pre-break order, and the leg is about to be
-            // redrawn from where the driver is standing now through the new order.
-            if (previousStatus === 'on_break' || previousStatus === 'off_duty') {
-              try {
-                const { clearActiveDeviationPoints } = await import('../utils/nextFlagLocal');
-                const _clearedDevs = await clearActiveDeviationPoints({ driverId: effectiveUser.id, deliveryDate: optimizerDate });
-                if (Array.isArray(_clearedDevs) && _clearedDevs.length > 0) {
-                  console.log(`[DriverStatusToggle] duty-resume: cleared deviation points on ${_clearedDevs.length} active stop(s)`);
-                }
-              } catch (_devErr) {
-                console.warn('[DriverStatusToggle] duty-resume deviation clear skipped:', _devErr?.message || _devErr);
-              }
-            }
-            if ((previousStatus === 'on_break' || previousStatus === 'off_duty')
+            // The Nov 13 re-optimization is the fallback for the paths that did not
+            // already optimize above; on a resume the optimizer has already run on the
+            // new order, so running it again would only churn.
+            if (!_dutyResumeReoptimized && (previousStatus === 'on_break' || previousStatus === 'off_duty')
               && Number.isFinite(Number(gps?.lat)) && Number.isFinite(Number(gps?.lng))) {
               const _TERMINAL_FOR_REOPT = new Set(['completed', 'failed', 'cancelled']);
               const _remainingForReopt = (allRouteDeliveries || []).filter(
