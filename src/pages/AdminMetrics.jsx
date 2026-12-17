@@ -1397,13 +1397,34 @@ export default function AdminMetrics() {
         </Popover>
 
         <div className="ml-0 md:ml-auto flex items-center gap-1.5 md:gap-2 shrink-0">
+          {/* OWNER RULE (Dec 17 2026): "give the Admin metrics the same on load
+              instant sync as the payroll page does with the little syncing balloon
+              next to the refresh spinner button and make the button disable while
+              syncing and turn green." Same affordance as the payroll header: the
+              balloon says "Syncing…" only while a read is actually running, and
+              "Saved data" while the page is still painting the device copy. The
+              refresh button is disabled for the whole sync (a second tap could
+              stack another read on top of it) and turns solid green while it runs,
+              then returns to the outline look. */}
+          {(isBackgroundSyncing || (loadedFromOffline && !isFetching && !isManualRefreshing)) && (
+            <span
+              className="text-[10px] italic whitespace-nowrap text-slate-400 dark:text-slate-500"
+              title={isBackgroundSyncing
+                ? 'Fetching the latest metrics from the server'
+                : 'Showing the metrics saved on this device; the live sync has not finished'}>
+              {isBackgroundSyncing ? 'Syncing…' : 'Saved data'}
+            </span>
+          )}
           <Button
           aria-label="Refresh metrics" variant="outline"
           size="icon"
           onClick={handleManualRefresh}
-          disabled={!selectedCityId || isFetching || isManualRefreshing}
-          className={isBackgroundSyncing ? 'border-emerald-500 text-emerald-600' : ''}>
-            <RefreshCw className={`w-4 h-4 ${isFetching || isManualRefreshing || isBackgroundSyncing ? 'animate-spin' : ''} ${isBackgroundSyncing ? 'text-emerald-600' : ''}`} />
+          disabled={!selectedCityId || isFetching || isManualRefreshing || isBackgroundSyncing}
+          title={isBackgroundSyncing ? 'Syncing the latest metrics' : 'Refresh metrics'}
+          className={isBackgroundSyncing
+            ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 hover:text-white dark:bg-emerald-600 dark:text-white dark:border-emerald-500 dark:hover:bg-emerald-500'
+            : ''}>
+            <RefreshCw className={`w-4 h-4 ${isFetching || isManualRefreshing || isBackgroundSyncing ? 'animate-spin' : ''}`} />
           </Button>
           <Button aria-label="Share metrics" variant="outline" size="icon" onClick={handleShareMetrics} disabled={!selectedCityId || isCapturingScreenshot}>
             <Share2 className="w-4 h-4" />
