@@ -364,6 +364,21 @@ export function localDateKey(value = new Date()) {
 // "[Redelivery] From Today" / "[Redelivery] From Nov 28, 26" (the ORIGINAL
 // failed date) followed by the original notes, and the failed original gets
 // "[Retried] From Today" / "[Retried] From Nov 30, 26" (the retry date).
+// OWNER RULE (Dec 17 2026): "when the failed delivery has had the [Returned] or
+// [Retried] note then the Retry and return buttons should be disabled."
+// Once a retry or a return has been recorded against a failed stop, acting on it
+// again would duplicate the work, so both buttons lock. The marker test matches
+// the one DispatcherRefundBanner uses: a hand-typed brace ("[Retried} Nov 21, 26")
+// counts too, and the word must open a bracket so ordinary prose ("returned to
+// pharmacy") never locks a stop.
+export function hasRetryOrReturnMarker(deliveryOrNotes) {
+  const notes = typeof deliveryOrNotes === 'string'
+    ? deliveryOrNotes
+    : String(deliveryOrNotes?.delivery_notes || '');
+  if (!notes) return false;
+  return /\[returned[\s\]}]/i.test(notes) || /\[retried[\s\]}]/i.test(notes);
+}
+
 export function redeliveryHead(delivery, retryDateKey) {
   const origKey = String(delivery?.delivery_date || '').slice(0, 10);
   const retryKey = String(retryDateKey || '').slice(0, 10) || localDateKey();

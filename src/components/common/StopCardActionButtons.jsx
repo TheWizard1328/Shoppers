@@ -19,6 +19,7 @@ import { shouldUseRegularTiming, computeRetroTiming, useRetroTiming } from '../u
 import { performSaveAndCompleteCOD } from './stopCardCodSaveComplete';
 import { useArrivalRecheck } from './useArrivalRecheck';
 import { retryTrace } from '@/components/utils/retryTrace';
+import { hasRetryOrReturnMarker } from './stopCardActionHelpers';
 
 // Generate the Square item name: "MM/DD(StoreAbbr)-PatientName"
 const generateSquareItemName = (delivery, patient, store) => {
@@ -97,6 +98,10 @@ export default function StopCardActionButtons(props) {
     codFooterSwapActive,
   } = props;
 
+  // OWNER RULE (Dec 17 2026): a failed stop that already carries a [Returned] or
+  // [Retried] note has been handled — Retry and Return lock so the same stop can
+  // never be retried or returned twice.
+  const hasRetryReturnMarker = hasRetryOrReturnMarker(delivery);
   // OWNER RULE (Nov 29 2026): Retry opens a confirm dialog (today / tomorrow).
   const [showRetryConfirm, setShowRetryConfirm] = useState(false);
 
@@ -461,18 +466,19 @@ export default function StopCardActionButtons(props) {
           <Button data-stopcard-action="retry" type="button" onPointerDownCapture={(e) => {
             e.preventDefault?.();
             e.stopPropagation?.();
+            if (hasRetryReturnMarker) return;
             retryTrace('RETRY BUTTON pressed', {
               failedId: delivery?.id,
               failedDate: delivery?.delivery_date,
               failedStatus: delivery?.status,
               patient: delivery?.patient_name || delivery?.patient_id,
-              disabled: isRetrying || isProcessingBackground || !canRetry || hasCompletedDelivery || isFailing,
+              disabled: isRetrying || isProcessingBackground || !canRetry || hasCompletedDelivery || isFailing || hasRetryReturnMarker,
               canRetry,
               hasCompletedDelivery,
               isFailing,
             });
             setShowRetryConfirm(true);
-          }} onMouseDown={blockCardToggle} onTouchStart={blockCardToggle} onClick={blockCardToggle} size="sm" className="bg-blue-600 hover:bg-blue-700 h-10 !text-white text-sm flex-1 relative z-30 pointer-events-auto" disabled={isRetrying || isProcessingBackground || !canRetry || hasCompletedDelivery || isFailing}>
+          }} onMouseDown={blockCardToggle} onTouchStart={blockCardToggle} onClick={blockCardToggle} size="sm" className="bg-blue-600 hover:bg-blue-700 h-10 !text-white text-sm flex-1 relative z-30 pointer-events-auto" disabled={isRetrying || isProcessingBackground || !canRetry || hasCompletedDelivery || isFailing || hasRetryReturnMarker} title={hasRetryReturnMarker ? 'This stop already has a [Retried] or [Returned] note' : undefined}>
               {isRetrying || isProcessingBackground ? <Loader2 className="w-4 h-4 md:w-3 md:h-3 mr-1 !text-white animate-spin" /> : <RotateCcw className="w-4 h-4 md:w-3 md:h-3 mr-1 !text-white" />}
               <span className="text-white">Retry</span>
             </Button>
@@ -480,6 +486,11 @@ export default function StopCardActionButtons(props) {
           <Button data-stopcard-action="return" type="button" onPointerDownCapture={(e) => {
             // OWNER FIX (Nov 30 2026): a gated Return used to be a dead button
             // with no explanation. Say why instead of doing nothing.
+            if (hasRetryReturnMarker) {
+              e?.preventDefault?.();
+              e?.stopPropagation?.();
+              return;
+            }
             if (hasBlockingReturn) {
               e?.preventDefault?.();
               e?.stopPropagation?.();
@@ -487,7 +498,7 @@ export default function StopCardActionButtons(props) {
               return;
             }
             handleReturnClick(e);
-          }} onMouseDown={blockCardToggle} onTouchStart={blockCardToggle} onClick={blockCardToggle} size="sm" className="inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 shadow rounded-md px-4 text-sm bg-orange-600 hover:bg-orange-700 !text-white h-10 flex-1 relative z-30 pointer-events-auto" disabled={isPreparingReturn || isCreatingReturn || hasCompletedDelivery || isFailing}>
+          }} onMouseDown={blockCardToggle} onTouchStart={blockCardToggle} onClick={blockCardToggle} size="sm" className="inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 shadow rounded-md px-4 text-sm bg-orange-600 hover:bg-orange-700 !text-white h-10 flex-1 relative z-30 pointer-events-auto" disabled={isPreparingReturn || isCreatingReturn || hasCompletedDelivery || isFailing || hasRetryReturnMarker} title={hasRetryReturnMarker ? 'This stop already has a [Retried] or [Returned] note' : undefined}>
             {isPreparingReturn ? <Loader2 className="w-4 h-4 md:w-3 md:h-3 mr-1 !text-white animate-spin" /> : <Undo2 className="w-4 h-4 md:w-3 md:h-3 mr-1 !text-white" />}
             Return
           </Button>
