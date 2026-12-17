@@ -170,28 +170,26 @@ export const inheritStartAfterAccept = (candidateTime) => {
   return Number.isFinite(candPlus) && candPlus > nowMin ? cand : nowPlus5;
 };
 
-// Populate temporary start times for deliveries with blank time windows
+// ── ACCEPT STAMP (owner rule Dec 17 2026) ─────────────────────────────────
+// "Whenever deliveries are accepted it doesn't matter what the time windows are
+// for their assigned pickup. The deliveries start times are supposed to be
+// stamped with the accepted time plus 5 minutes." The pickup's slot start, its
+// ETA and its end time must never leak into that stamp: Mathew's Meadows PM
+// pickup was handed over at 3:23 p.m. while it still carried a 5-6 p.m. slot, so
+// half his batch was stamped 5:05 and the rest fell back to the clock (3:28,
+// then 3:35) and the route looked split. A patient's OWN window still wins,
+// because that is a real delivery constraint rather than a pickup slot.
+export const acceptStampStart = () => addMinutesToTime(format(new Date(), 'HH:mm'), 5);
+
+// Populate temporary start times for deliveries with blank time windows.
+// ACCEPT STAMP (Dec 17 2026): a blank window is stamped with the clock + 5, never
+// the parent pickup's completion, ETA or slot start.
 export const populateTemporaryStartTimes = (deliveries, stores) => {
-  const finishedStatuses = ['completed', 'failed', 'cancelled'];
   const deliveriesCopy = deliveries.map((d) => ({ ...d }));
   deliveriesCopy.forEach((delivery) => {
     if (!delivery.patient_id || delivery.delivery_time_start) return;
-    const parentPickup = deliveriesCopy.find((d) =>
-      !d.patient_id && d.store_id === delivery.store_id && d.driver_id === delivery.driver_id
-    );
-    if (parentPickup) {
-      if (finishedStatuses.includes(parentPickup.status) && parentPickup.actual_delivery_time) {
-          const completionTime = format(new Date(parentPickup.actual_delivery_time), 'HH:mm');
-        delivery.delivery_time_start = inheritStartAfterAccept(completionTime);
-        delivery.time_window_inferred = true;
-      } else if (parentPickup.delivery_time_eta) {
-        delivery.delivery_time_start = inheritStartAfterAccept(parentPickup.delivery_time_eta);
-        delivery.time_window_inferred = true;
-      } else if (parentPickup.delivery_time_start) {
-        delivery.delivery_time_start = inheritStartAfterAccept(parentPickup.delivery_time_start);
-        delivery.time_window_inferred = true;
-      }
-    }
+    delivery.delivery_time_start = acceptStampStart();
+    delivery.time_window_inferred = true;
   });
   return deliveriesCopy;
 };

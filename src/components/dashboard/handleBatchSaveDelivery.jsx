@@ -1,6 +1,5 @@
-import { inheritStartAfterAccept } from '@/components/dashboard/DashboardHelpers';
 import { format } from 'date-fns';
-import { generateUniqueSID, addMinutesToTime } from "@/components/dashboard/DashboardHelpers";
+import { generateUniqueSID, acceptStampStart } from "@/components/dashboard/DashboardHelpers";
 import { batchCreateDeliveriesLocal, updateDeliveryLocal, enterBatchSilentMode, exitBatchSilentMode } from "@/components/utils/entityMutations";
 import { base44 } from "@/api/base44Client";
 import { determineAMPMFromTime } from '@/components/utils/ampmUtils';
@@ -247,29 +246,19 @@ export const handleBatchSaveDelivery = async ({
       if (stop.patient_id !== null) {
         const stopPatient = patients.find((p) => p.id === stop.patient_id);
 
-        // CRITICAL: Find the corresponding pickup by matching BOTH store_id AND ampm_deliveries
-        const correspondingPickup = stopsToProcess.find((s) => {
-          if (!s) return false;
-          return s.store_id === stop.store_id &&
-          s.patient_id === null &&
-          s.ampm_deliveries === stop.ampm_deliveries;
-        });
-
-        // Window rules (confirmed Sep 4 2026): patient window if present;
-        // otherwise the assigned pickup's start +5 min (or the pickup's
-        // estimated_arrival +5 when that's LATER); otherwise leave BLANK —
-        // Accept All stamps now+5 later. No hardcoded '10:00' fallback.
+        // Window rules (confirmed Sep 4 2026): a patient's OWN window if present.
         // OWNER RULE (Nov 25 2026): the patient window is only stamped onto a
         // delivery dated TODAY; any other date keeps its own (blank) window.
+        // OWNER RULE (Dec 17 2026): accepting stamps every remaining blank window
+        // with the ACCEPT TIME + 5 MINUTES — never the pickup's slot start, ETA or
+        // end time, whatever that pickup's window says. That pickup-derived
+        // fallback is what split Mathew's Meadows PM batch between 5:05 and the
+        // clock on Dec 17. No hardcoded '10:00' fallback.
         const _stopToday = String(stop.delivery_date || '') === new Date().toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' });
         if (_stopToday && !stop.delivery_time_start && stopPatient?.time_window_start) {
           stop.delivery_time_start = stopPatient.time_window_start;
         } else if (_stopToday && !stop.delivery_time_start) {
-          const p5 = correspondingPickup?.delivery_time_start ? inheritStartAfterAccept(correspondingPickup.delivery_time_start) : null;
-          const eta5 = correspondingPickup?.estimated_arrival ? addMinutesToTime(correspondingPickup.estimated_arrival, 5) : null;
-          if (p5 && eta5 && eta5 > p5) stop.delivery_time_start = eta5;
-          else if (p5) stop.delivery_time_start = p5;
-          else if (eta5) stop.delivery_time_start = eta5;
+          stop.delivery_time_start = acceptStampStart();
         }
 
         if (_stopToday && !stop.delivery_time_end && stopPatient?.time_window_end) {
@@ -286,9 +275,9 @@ export const handleBatchSaveDelivery = async ({
     for (const stop of optimizedRoute) {
       if (!stop || stop.patient_id === null) continue;
       const stopPatient = patients.find((p) => p.id === stop.patient_id);
-      // Start-time assignment happens in the first pass above (patient window
-      // → pickup start+5 / ETA+5 → blank). This pass only fills a missing end
-      // from the patient window and syncs the mirror fields.
+      // Start-time assignment happens in the first pass above (patient window,
+      // else the accept time + 5). This pass only fills a missing end from the
+      // patient window and syncs the mirror fields.
       if (!stop.delivery_time_end && stopPatient?.time_window_end) {
         stop.delivery_time_end = stopPatient.time_window_end;
       }

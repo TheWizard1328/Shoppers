@@ -10,7 +10,7 @@ import { fabControlEvents } from '@/components/utils/fabControlEvents';
 import { invalidate } from '@/components/utils/dataManager';
 import { updateDeliveryLocal } from '@/components/utils/offlineMutations';
 import { pauseOfflineSync, resumeOfflineSync } from '@/components/utils/offlineSync';
-import { addMinutesToTime, generateUniqueSID, populateTemporaryStartTimes, inheritStartAfterAccept } from '@/components/dashboard/DashboardHelpers';
+import { addMinutesToTime, generateUniqueSID, populateTemporaryStartTimes, acceptStampStart } from '@/components/dashboard/DashboardHelpers';
 import { applyPatientWindowOnPending } from '@/components/utils/patientWindowSync';
 import { optimizeRoute } from '@/components/utils/routeOptimizer';
 import { filterDeleted } from '@/components/utils/deletedDeliveryRegistry';
@@ -18,10 +18,6 @@ import { requestDeferredOptimization, pauseDeferredOptimization } from '@/compon
 import { recalculateAndUpdateStopOrders } from '@/components/utils/stopOrderManager';
 import { resolveDeliveryCompanyId, mintDeliveryIdForPayload } from '@/components/utils/deliveryIdentity';
 import { isInterStoreDelivery } from '@/components/utils/interStoreDisplayName';
-
-function addMinutes(time, mins) {
-  return addMinutesToTime(time, mins);
-}
 
 export async function handleSaveDelivery(deliveryData, ctx) {
   // OWNER RULE (Nov 25 2026): a stop transferred to ANOTHER DATE keeps its
@@ -422,18 +418,14 @@ export async function handleSaveDelivery(deliveryData, ctx) {
         // values, so a transferred stop stays blank.
         const _stopDate = String(stop.delivery_date || deliveryDate || '');
         if (_stopDate && _stopDate !== new Date().toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' })) continue;
-        // Window rules (confirmed Sep 4 2026): patient window if present;
-        // otherwise the assigned pickup's start +5 min (or the pickup's
-        // estimated_arrival +5 when that's LATER); otherwise leave BLANK —
-        // Accept All stamps now+5 later. No hardcoded '10:00' fallback.
+        // Window rules (confirmed Sep 4 2026): a patient's OWN window if present.
+        // OWNER RULE (Dec 17 2026): accepting stamps every remaining blank window
+        // with the ACCEPT TIME + 5 MINUTES — never the pickup's slot start, ETA or
+        // end time, whatever that pickup's window says. No hardcoded '10:00'
+        // fallback.
         if (!stop.delivery_time_start && sp?.time_window_start) { stop.delivery_time_start = sp.time_window_start; }
         else if (!stop.delivery_time_start) {
-          const cp = list.find((s) => s && !s.patient_id && s.store_id === stop.store_id && !(s.ampm_deliveries && stop.ampm_deliveries && s.ampm_deliveries !== stop.ampm_deliveries) && !finishedStatuses.includes(s.status));
-          const p5 = cp?.delivery_time_start ? inheritStartAfterAccept(cp.delivery_time_start) : null;
-          const eta5 = cp?.estimated_arrival ? addMinutes(cp.estimated_arrival, 5) : null;
-          if (p5 && eta5 && eta5 > p5) stop.delivery_time_start = eta5;
-          else if (p5) stop.delivery_time_start = p5;
-          else if (eta5) stop.delivery_time_start = eta5;
+          stop.delivery_time_start = acceptStampStart();
         }
         if (!stop.delivery_time_end && sp?.time_window_end) stop.delivery_time_end = sp.time_window_end;
       }
