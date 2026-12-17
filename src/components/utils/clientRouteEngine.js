@@ -829,6 +829,18 @@ export async function optimizeRouteClientSide({
   // While the driver is on break / off duty the next flag is deliberately empty
   // (owner rule Nov 27 2026) — this run must not promote a fallback next stop.
   suppressNextFlagPromotion = false,
+  // ── ONE DRAW PASS PER OPTIMIZATION (owner report Dec 17 2026 16:52) ────────
+  // "After accepting 5 new stops at Londonderry it went from 272 & 64 to 276 &
+  // 66. Here did only 2 calls and google did 4. That's 2 google calls too many."
+  // The engine's own geometry passes and the coordinator's full repolyline repair
+  // were BOTH drawing the same route: the engine drew the legs it could see
+  // (a partial chain that still had the freshly accepted stops pending), then the
+  // repair drew the complete set, so every optimization cost 4 Google calls
+  // instead of 2 (1 drive + 1 loop). The coordinator now owns the drawing and
+  // passes deferPolylinePasses, so the repair's single recorded-first pass is the
+  // only one that reaches the provider. Sequencing, stop_order, ETAs and
+  // travel_dist are unaffected — they never came from these passes.
+  deferPolylinePasses = false,
 }) {
   if (!driverId || !deliveryDate) {
     return { success: false, error: 'Missing driverId or deliveryDate' };
@@ -836,6 +848,13 @@ export async function optimizeRouteClientSide({
   if (!hereApiKey) {
     return { success: false, error: 'Missing HERE API key' };
   }
+
+  // When the caller draws the geometry itself (see deferPolylinePasses), every
+  // polyline pass below becomes a no-op returning an empty Map — the same shape
+  // the real generator returns, so no call site needs to change.
+  const _polylinePass = deferPolylinePasses
+    ? (async () => new Map())
+    : generateRoutePolylines;
 
   // NOTE: The setTimeout(0) yield that was here has been REMOVED.
   // It was causing a 500ms-5s delay because setTimeout(0) is a MACROTASK — it waits
@@ -2424,7 +2443,7 @@ let _inheritedWindowCount = 0;
     const _cyclingRoutePresent = !!polylineOrigin
       && routeStops.some((s) => s?.delivery?.is_cycling_marker)
       && routeStops.some((s) => String(s?.delivery?.transport_mode || '').toLowerCase() === 'cycling');
-    segmentPolylineByDeliveryId = (polylineOrigin && !_cyclingRoutePresent) ? await generateRoutePolylines({
+    segmentPolylineByDeliveryId = (polylineOrigin && !_cyclingRoutePresent) ? await _polylinePass({
       orderUnchanged: orderUnchangedForPolylines,
       forceRegenerate,
       stops: routeStops.map(s => ({ delivery: s.delivery, lat: s.lat, lng: s.lng })),
@@ -2516,7 +2535,7 @@ let _inheritedWindowCount = 0;
         // its own instead of sharing the driving pool's origin.
         if (_startLiveM && polylineOrigin) {
           try {
-            const _entryMap = await generateRoutePolylines({
+            const _entryMap = await _polylinePass({
               orderUnchanged: false,
               forceRegenerate: true,
               stops: [{ delivery: _startLiveM.delivery, lat: _startLiveM.lat, lng: _startLiveM.lng }],
@@ -2555,7 +2574,7 @@ let _inheritedWindowCount = 0;
             ? { lat: _endCoords.lat, lon: _endCoords.lng }
             : polylineOrigin;
           if (_driveOrigin) {
-            const _driveMap = await generateRoutePolylines({
+            const _driveMap = await _polylinePass({
               orderUnchanged: false,
               forceRegenerate: true,
               stops: _driveTargets.map((s) => ({ delivery: s.delivery, lat: s.lat, lng: s.lng })),
@@ -2612,7 +2631,7 @@ let _inheritedWindowCount = 0;
             .filter(Boolean)
             .filter((s) => s?.delivery && !_finishedStatuses.includes(String(s.delivery.status || '')));
           if (_loopOrigin && Number.isFinite(_loopOrigin.lat) && Number.isFinite(_loopOrigin.lon) && _loopTargets.length > 0) {
-            const _loopMap = await generateRoutePolylines({
+            const _loopMap = await _polylinePass({
               orderUnchanged: false,
               forceRegenerate: true,
               stops: _loopTargets.map((s) => ({ delivery: s.delivery, lat: s.lat, lng: s.lng })),
@@ -2659,7 +2678,7 @@ let _inheritedWindowCount = 0;
           && !_storedUsable
           && !_legUsable(segmentPolylineByDeliveryId.get(String(_firstActive.delivery.id)))) {
           console.log(`[clientRouteEngine] ${source} — no usable inbound leg for the active stop ${_firstActive.delivery.id} — rebuilding anchor -> live GPS -> stop`);
-          const _healMap = await generateRoutePolylines({
+          const _healMap = await _polylinePass({
             orderUnchanged: false,
             forceRegenerate: true,
             stops: [{ delivery: _firstActive.delivery, lat: _firstActive.lat, lng: _firstActive.lng }],
@@ -2725,7 +2744,7 @@ let _inheritedWindowCount = 0;
           _heals += 1;
           console.log(`[clientRouteEngine] ${source} — rebuilding missing inbound leg for stop ${_order ?? st.delivery.id} from predecessor ${prevRow ? (prevRow.delivery.stop_order ?? prevRow.delivery.id) : 'origin'}`);
           try {
-            const _gapMap = await generateRoutePolylines({
+            const _gapMap = await _polylinePass({
               orderUnchanged: false,
               forceRegenerate: true,
               stops: [{ delivery: st.delivery, lat: st.lat, lng: st.lng }],
@@ -2755,7 +2774,7 @@ let _inheritedWindowCount = 0;
       // route still gets legs. Never fires on a healthy run.
       if (_cyclingRoutePresent && segmentPolylineByDeliveryId.size === 0 && polylineOrigin) {
         console.warn(`[clientRouteEngine] ${source} — cycling segment passes produced no legs, falling back to the single mixed pass`);
-        segmentPolylineByDeliveryId = await generateRoutePolylines({
+        segmentPolylineByDeliveryId = await _polylinePass({
           orderUnchanged: orderUnchangedForPolylines,
           forceRegenerate,
           stops: routeStops.map((s) => ({ delivery: s.delivery, lat: s.lat, lng: s.lng })),
@@ -3937,7 +3956,7 @@ async function _handleFutureRoute({ optimizableDeliveries, storeMap, patientMap,
   // Same generateRoutePolylines helper as the current-route path — only the
   // origin differs (driver home for future routes; last finished stop / GPS for
   // current routes). Pending stops receive NO polylines on either path.
-  const futurePolylineByDeliveryId = await generateRoutePolylines({
+  const futurePolylineByDeliveryId = await _polylinePass({
     stops: orderedStops.map(({ delivery }) => {
       const c = getDeliveryCoords(delivery, patientMap, storeMap);
       return { delivery, lat: c?.lat, lng: c?.lng };

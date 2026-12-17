@@ -565,6 +565,15 @@ async function _performRouteOptimizationInner({
         sequenceActiveOnly,
         allowPendingStartWrite,
         preserveDeviationStopIds,
+        // ONE DRAW PASS PER OPTIMIZATION (owner report Dec 17 2026 16:52):
+        // "After accepting 5 new stops at Londonderry it went from 272 & 64 to
+        // 276 & 66. Here did only 2 calls and google did 4. That's 2 google calls
+        // too many." The engine's own passes drew a partial chain (the freshly
+        // accepted stops still read pending to it) and then the full repolyline
+        // repair below drew the complete set — two draws of the same route. The
+        // engine now leaves all geometry to that single repair pass, so one
+        // optimization costs exactly 1 drive + 1 loop provider call.
+        deferPolylinePasses: true,
       }).catch((err) => {
         // Full message + stack head — remoteLogger JSON-stringifies Error
         // objects to '{}' (message/stack are non-enumerable), hiding the real
@@ -793,7 +802,16 @@ async function _performRouteOptimizationInner({
       // looked complete and the repair was skipped. Counting the mismatches as
       // uncovered means any optimization now redraws them.
       const _newOrderById = new Map((optimizeData?.writeBatch || []).filter((w) => w?.id).map((w) => [w.id, w?.data?.stop_order]));
-      const _misStampedLegs = (resolvedDeliveries || []).filter((d) => {
+      // ── GEOMETRY OVER STAMPS (owner report Dec 17 2026 16:42) ────────────────
+      // A window edit on ONE stop cost SIX Google calls: the engine's own passes
+      // (1 drive + 1 loop, the desired two), then a full repair because the
+      // engine's legs still carried the PRE-optimization numbers, then a second
+      // repair because the renumber shifted the numbers again. A stamp mismatch
+      // is not proof the geometry is wrong — a leg that still STARTS at its real
+      // predecessor under the new order is correct, so only its stamp is
+      // refreshed here at zero API cost. Only a leg anchored somewhere else
+      // forces the repair, which keeps the w285 Beverly protection intact.
+      const _stampMismatchLegs = (resolvedDeliveries || []).filter((d) => {
         if (!d?.id || !d.encoded_polyline) return false;
         const st = String(d.status || '').toLowerCase();
         if (st === 'pending' || TERMINAL_STATUSES.includes(st)) return false;
@@ -801,8 +819,36 @@ async function _performRouteOptimizationInner({
         const ord = _newOrderById.get(d.id) != null ? _newOrderById.get(d.id) : d.stop_order;
         return Number.isFinite(stamp) && Number.isFinite(Number(ord)) && stamp !== Number(ord);
       }).length;
-      if (_misStampedLegs > 0) {
-        console.warn(`[RouteOptimization] ${source} — ${_misStampedLegs} active leg(s) were drawn for an older position than their stop number — forcing the repolyline repair`);
+      let _misStampedLegs = _stampMismatchLegs;
+      if (_stampMismatchLegs > 0) {
+        try {
+          const { restampLegsForNewOrder } = await import('./polylineLegAudit');
+          const _check = await restampLegsForNewOrder({
+            deliveries: resolvedDeliveries || [],
+            orderById: _newOrderById,
+            patients: resolvedPatients || [],
+            stores: resolvedStores || [],
+          });
+          if (_check.patches.size > 0) {
+            for (const [id, patch] of _check.patches) {
+              const entry = (optimizeData.writeBatch || []).find((w) => w?.id === id);
+              if (entry) entry.data = { ...(entry.data || {}), ...patch };
+              else (optimizeData.writeBatch = optimizeData.writeBatch || []).push({ id, data: { ...patch } });
+              const rec = (resolvedDeliveries || []).find((d) => d?.id === id);
+              if (rec) Object.assign(rec, patch);
+            }
+            console.log(`[RouteOptimization] ${source} — re-stamped ${_check.patches.size} leg(s) to their new stop numbers (geometry already correct, no Google call)`);
+          }
+          _misStampedLegs = _check.orphans.length;
+          if (_misStampedLegs > 0) {
+            console.warn(`[RouteOptimization] ${source} — ${_misStampedLegs} active leg(s) start at a stop that is no longer the predecessor — forcing the repolyline repair`);
+          }
+        } catch (_restampErr) {
+          _misStampedLegs = _stampMismatchLegs;
+          if (_misStampedLegs > 0) {
+            console.warn(`[RouteOptimization] ${source} — ${_misStampedLegs} active leg(s) were drawn for an older position than their stop number — forcing the repolyline repair`);
+          }
+        }
       }
       const _isStartRun = source === 'start_button' || source === 'terminal_out_of_order';
       const _engineCoveredRoute = _enginePolyLegs >= _activeStopsNeedingLeg && _misStampedLegs === 0;

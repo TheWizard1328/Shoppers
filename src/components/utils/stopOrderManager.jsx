@@ -229,6 +229,10 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
   const changedRecords = [];
   const changedIds = [];
   const legsInvalidated = [];
+  // Legs whose stamp no longer matches their new number. They are NOT cleared
+  // yet: geometry decides (see the block below), because a number shift alone
+  // does not move a leg off its predecessor.
+  const _stampCandidates = new Map();
   const TERMINAL_ORDER = new Set(['completed', 'failed', 'cancelled']);
 
   for (let i = 0; i < ordered.length; i++) {
@@ -242,11 +246,7 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
       const stamp = delivery.polyline_from_order == null ? null : Number(delivery.polyline_from_order);
       const hasLeg = !!delivery.encoded_polyline || Number.isFinite(stamp);
       if (!TERMINAL_ORDER.has(st) && hasLeg && Number.isFinite(stamp) && stamp !== newStopOrder) {
-        rec.encoded_polyline = null;
-        rec.polyline_from_order = null;
-        rec.estimated_distance_km = null;
-        rec.estimated_duration_minutes = null;
-        legsInvalidated.push(rec.id);
+        _stampCandidates.set(rec.id, newStopOrder);
       }
       changedRecords.push(rec);
       changedIds.push(delivery.id);
@@ -255,6 +255,53 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
 
   const changedById = new Map(changedRecords.map((record) => [record.id, record]));
   const repairedOrder = ordered.map((delivery) => changedById.get(delivery.id) || delivery);
+
+  // ── GEOMETRY OVER STAMPS (owner report Dec 17 2026 16:42) ──────────────────
+  // "After the optimizer ran they are now at Google 272 & Here 64 ... the 6 calls
+  // for the Google API is suspect. It too should have only been 2 calls."
+  // This pass used to CLEAR every leg whose stamp no longer matched its new
+  // number and then redraw the whole chain, even when the sequence itself never
+  // changed and only the numbers shifted (a gap compaction). A leg that still
+  // STARTS at its real predecessor is geometrically correct, so it keeps its
+  // geometry and only the stamp is refreshed — zero provider calls. Only a leg
+  // anchored at a stop that is no longer the predecessor is cleared and redrawn.
+  if (_stampCandidates.size > 0) {
+    let _orphanIds = null;
+    try {
+      const { restampLegsForNewOrder } = await import('./polylineLegAudit');
+      let _patients = [];
+      let _stores = [];
+      try { _patients = (await offlineDB.getAll(offlineDB.STORES.PATIENTS)) || []; } catch (_) {}
+      try { _stores = (await offlineDB.getAll(offlineDB.STORES.STORES)) || []; } catch (_) {}
+      const _orderById = new Map(ordered.map((d, i) => [d.id, i + 1]));
+      const _check = await restampLegsForNewOrder({
+        deliveries: repairedOrder,
+        orderById: _orderById,
+        patients: _patients,
+        stores: _stores,
+      });
+      _orphanIds = new Set(_check.orphans.map((o) => o.id));
+    } catch (_geomErr) {
+      _orphanIds = null; // cannot verify → fall back to clearing (safe)
+    }
+    for (const [id, newOrder] of _stampCandidates) {
+      const rec = changedById.get(id);
+      if (!rec) continue;
+      const _keepGeometry = _orphanIds ? !_orphanIds.has(id) : false;
+      if (_keepGeometry) {
+        rec.polyline_from_order = newOrder;
+      } else {
+        rec.encoded_polyline = null;
+        rec.polyline_from_order = null;
+        rec.estimated_distance_km = null;
+        rec.estimated_duration_minutes = null;
+        legsInvalidated.push(id);
+      }
+    }
+    if (legsInvalidated.length < _stampCandidates.size) {
+      console.warn(`[StopOrderManager] re-stamped ${_stampCandidates.size - legsInvalidated.length} leg(s) to their new stop numbers — geometry unchanged, no provider call`);
+    }
+  }
 
   if (changedRecords.length === 0) {
     // Nothing changed — still dispatch routeReordered for consumers that need it
@@ -325,13 +372,14 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
           data: {
             stop_order: rec.stop_order,
             // A leg drawn for the stop's old number is cleared in the SAME write,
-            // never left behind to be drawn from the wrong predecessor.
+            // never left behind to be drawn from the wrong predecessor. A leg the
+            // geometry check kept only needs its refreshed stamp written.
             ...(_legCleared.has(rec.id) ? {
               encoded_polyline: null,
               polyline_from_order: null,
               estimated_distance_km: null,
               estimated_duration_minutes: null,
-            } : {}),
+            } : (_stampCandidates.has(rec.id) ? { polyline_from_order: rec.stop_order } : {})),
           },
         })),
         silent: true,
@@ -356,7 +404,7 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
               polyline_from_order: null,
               estimated_distance_km: null,
               estimated_duration_minutes: null,
-            } : {}),
+            } : (_stampCandidates.has(rec.id) ? { polyline_from_order: rec.stop_order } : {})),
           }).catch((err) => {
             console.warn(`[StopOrderManager] Server write failed for ${rec.id}:`, err?.message || err);
           })

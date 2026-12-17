@@ -85,6 +85,89 @@ export async function findOrphanedPolylineLegs(deliveries = [], { patients = [],
 }
 
 /**
+ * GEOMETRY OVER STAMPS (owner report Dec 17 2026 16:42).
+ *
+ * "Before the updates the API's were at Google 266 & Here 62. After the optimizer
+ * ran they are now at Google 272 & Here 64 ... the 6 calls for the Google API is
+ * suspect. It too should have only been 2 calls."
+ *
+ * A window edit on one stop cost SIX Google calls because the same route was
+ * drawn THREE times: the engine's own passes (correct, 1 drive + 1 loop), then a
+ * full repair because the engine's legs carried the PRE-optimization stop numbers
+ * (polyline_from_order is stamped from the record's stop_order, which the engine
+ * only rewrites when it builds its write batch), then a second repair because the
+ * renumber shifted numbers again.
+ *
+ * A stamp mismatch is not proof the geometry is wrong. This helper re-checks each
+ * active leg against the stop that precedes it in the NEW order: when the leg
+ * still STARTS at that predecessor the geometry is correct and only the stamp is
+ * refreshed (free), and only a leg anchored somewhere else is reported as an
+ * orphan that must be redrawn.
+ *
+ * @returns {Promise<{patches: Map<string, {polyline_from_order:number}>, orphans: Array}>}
+ */
+export async function restampLegsForNewOrder({ deliveries = [], orderById = new Map(), patients = [], stores = [] } = {}) {
+  const list = (Array.isArray(deliveries) ? deliveries : []).filter(Boolean);
+  const patches = new Map();
+  const orphans = [];
+  if (list.length < 2) return { patches, orphans };
+
+  let getDeliveryCoords;
+  try {
+    ({ getDeliveryCoords } = await import('./clientRouteEngine'));
+  } catch (_) {
+    return { patches, orphans };
+  }
+  const patientMap = new Map((patients || []).map((p) => [p?.id, p]));
+  const storeMap = new Map((stores || []).map((s) => [s?.id, s]));
+
+  const orderOf = (d) => {
+    const fromMap = orderById && typeof orderById.get === 'function' ? orderById.get(d.id) : undefined;
+    const v = Number(fromMap != null ? fromMap : d.stop_order);
+    return Number.isFinite(v) ? v : Number.MAX_SAFE_INTEGER;
+  };
+
+  const ordered = list
+    .filter((d) => !TERMINAL.has(d.status))
+    .slice()
+    .sort((a, b) => orderOf(a) - orderOf(b));
+
+  for (let i = 1; i < ordered.length; i++) {
+    const stop = ordered[i];
+    const prev = ordered[i - 1];
+    if (typeof stop?.encoded_polyline !== 'string' || stop.encoded_polyline.length <= 10) continue;
+
+    const newOrder = orderOf(stop);
+    const stamp = stop.polyline_from_order == null ? null : Number(stop.polyline_from_order);
+    const anchor = getDeliveryCoords(prev, patientMap, storeMap);
+
+    let km = NaN;
+    try {
+      const pts = decodeGooglePolyline(stop.encoded_polyline);
+      const first = Array.isArray(pts) && pts.length ? pts[0] : null;
+      if (anchor && first && Number.isFinite(Number(first[0])) && Number.isFinite(Number(first[1]))) {
+        km = kmBetween(anchor.lat, anchor.lng, first[0], first[1]);
+      }
+    } catch (_) { km = NaN; }
+
+    if (!Number.isFinite(km)) {
+      // Undecodable geometry: treat as an orphan so it is redrawn rather than trusted.
+      orphans.push({ id: stop.id, stopOrder: newOrder, legStartKm: null });
+      continue;
+    }
+    if (km <= ORPHAN_TOLERANCE_KM) {
+      if (Number.isFinite(newOrder) && newOrder !== Number.MAX_SAFE_INTEGER && stamp !== newOrder) {
+        patches.set(stop.id, { polyline_from_order: newOrder });
+      }
+    } else {
+      orphans.push({ id: stop.id, stopOrder: newOrder, legStartKm: Number(km.toFixed(3)) });
+    }
+  }
+
+  return { patches, orphans };
+}
+
+/**
  * Clear the orphaned legs (geometry + stamp only — NEVER travel_dist, which is
  * the stop's own mileage record) for one route, silently.
  * @returns {Promise<number>} number of records cleared
