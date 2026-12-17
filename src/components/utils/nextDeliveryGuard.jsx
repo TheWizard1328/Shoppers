@@ -34,6 +34,23 @@ const orderOf = (d) => {
   return Number.isFinite(n) ? n : 99999;
 };
 
+/**
+ * A stop that holds a REAL route position. Route numbering starts at 1, so a
+ * stop_order of 0 (or a missing one) means the stop has not been sequenced yet:
+ * a cycling start marker mid-optimization, a temp row, a record the optimizer is
+ * still rewriting. Such a stop cannot be judged "behind" anything.
+ *
+ * OWNER REPORT (Dec 17 2026): "it's correctly moved on to the cycling route start
+ * marker as my next stop but then the next delivery flag unset until I clicked the
+ * manual refresh spinner." His phone's log pinned it: at 17:47:27 the guard cleared
+ * the START marker because "it sits behind finished work at order 10" - the marker
+ * read order 0 in that snapshot and order 11 on the server.
+ */
+const hasRealRouteOrder = (d) => {
+  const n = Number(d?.stop_order);
+  return Number.isFinite(n) && n >= 1;
+};
+
 
 /**
  * Highest stop_order on this route that is already FINISHED, or -Infinity when
@@ -43,6 +60,8 @@ const lastFinishedOrderOf = (routeDeliveries = []) =>
   (routeDeliveries || []).reduce((max, d) => {
     if (!d || isEntityDead(d.id)) return max;
     if (!TERMINAL.includes(String(d.status || '').toLowerCase())) return max;
+    // An unsequenced row (order 0) cannot set the finished line either.
+    if (!hasRealRouteOrder(d)) return max;
     const order = orderOf(d);
     return Number.isFinite(order) ? Math.max(max, order) : max;
   }, -Infinity);
@@ -110,14 +129,23 @@ export function pickNextStopCandidate(routeDeliveries = []) {
   const lastFinishedOrder = routeDeliveries.reduce((max, d) => {
     if (!d || isEntityDead(d.id)) return max;
     if (!TERMINAL.includes(String(d.status || '').toLowerCase())) return max;
+    if (!hasRealRouteOrder(d)) return max;
     const order = orderOf(d);
     return Number.isFinite(order) ? Math.max(max, order) : max;
   }, -Infinity);
+  // A stop that has not been sequenced yet (order 0, a temp row, a cycling start
+  // marker mid-optimization) is NOT "behind" the finished line - its position is
+  // unknown, not passed. Dropping it here left a route with finished work and one
+  // unsequenced active stop with NO next stop at all, which is the state the owner
+  // had to clear with the refresh spinner on Dec 17 2026. A real position still
+  // beats an unknown one when both are available.
   const ahead = Number.isFinite(lastFinishedOrder)
-    ? candidates.filter((d) => orderOf(d) > lastFinishedOrder)
+    ? candidates.filter((d) => !hasRealRouteOrder(d) || orderOf(d) > lastFinishedOrder)
     : candidates;
   if (ahead.length === 0) return null;
-  return [...ahead].sort((a, b) => orderOf(a) - orderOf(b))[0] || null;
+  const sequenced = ahead.filter(hasRealRouteOrder);
+  const pickPool = sequenced.length > 0 ? sequenced : ahead;
+  return [...pickPool].sort((a, b) => orderOf(a) - orderOf(b))[0] || null;
 }
 
 /**
@@ -229,6 +257,42 @@ export async function clearDuplicateNextFlags({
     // settles it. A loser with no claim at all, or one this device owns, is still
     // cleared here so a genuinely two-flagged route never survives.
     const myDeviceId = getFlagOwnerDeviceId();
+    // A DEVICE THAT MAY NOT RESTORE MAY NOT CLEAR EITHER (owner report Dec 17 2026).
+    // "Three times today I have seen mine just disappear or not get set at all ...
+    // both came back after a manual click of the refresh spinner." Two of the three
+    // were this sweep running on the EDITOR DESKTOP with a snapshot a few seconds
+    // behind his phone: at 17:41:04 the desktop kept stop 6b240b0b (order 10) and
+    // cleared 6b237a5e (order 13), his phone completed 6b240b0b seven seconds later
+    // and promoted 6b237a5e, and the desktop's clear landed on top of the promotion.
+    // At 18:18:33 the same two stops swapped roles (kept 6b2406294c, cleared
+    // 6b242004d2) and the phone had to restore the flag at 18:19:26. The route's own
+    // device settles its duplicates; a watcher leaves them alone.
+    if (!canThisDeviceRestoreNextFlag(flagged)) {
+      console.warn(`[NextDeliveryGuard] ${flagged.length} stops hold the next-delivery flag on ${driverId}/${deliveryDate} - this device does not own the flag, leaving the sweep to its owner`);
+      return cleared;
+    }
+    // SERVER TRUTH BEFORE CLEARING (owner fix Dec 17 2026). The winner is only
+    // trustworthy while it is still OPEN. A stale snapshot can hold a stop the
+    // driver has already finished as the "winner", which is exactly how the clear
+    // above landed on the stop that was about to become the next one. If the server
+    // says the winner is finished, gone, or cannot be reached, this snapshot is not
+    // good enough to delete another stop's flag: leave both and let the next pass,
+    // with fresher rows, settle it.
+    try {
+      const { base44 } = await import('@/api/base44Client');
+      const live = await base44.entities.Delivery.get(keep.id);
+      if (!live) {
+        console.warn(`[NextDeliveryGuard] duplicate sweep skipped - winner ${keep.id} is gone from the server`);
+        return cleared;
+      }
+      if (TERMINAL.includes(String(live.status || '').toLowerCase())) {
+        console.warn(`[NextDeliveryGuard] duplicate sweep skipped - winner ${keep.id} is already ${live.status} on the server, so this snapshot is stale`);
+        return cleared;
+      }
+    } catch (_) {
+      console.warn('[NextDeliveryGuard] duplicate sweep skipped - could not confirm the winner with the server');
+      return cleared;
+    }
     for (const d of sorted.slice(1)) {
       const claim = parseFlagOwner(d.next_flag_owner);
       if (claim?.deviceId && claim.deviceId !== myDeviceId) {
@@ -340,7 +404,7 @@ export async function ensureRouteHasNextStop({
     // stop — drop it here so the heal below can promote the real one.
     const _lastFinished = lastFinishedOrderOf(route);
     if (Number.isFinite(_lastFinished)) {
-      const _behind = route.filter((d) => d && d.isNextDelivery === true && orderOf(d) <= _lastFinished);
+      const _behind = route.filter((d) => d && d.isNextDelivery === true && hasRealRouteOrder(d) && orderOf(d) <= _lastFinished);
       if (_behind.length > 0) {
         for (const stale of _behind) {
           await updateDeliveryLocal(stale.id, { isNextDelivery: false, next_flag_owner: null }, { skipSmartRefresh: true }).catch(() => {});
