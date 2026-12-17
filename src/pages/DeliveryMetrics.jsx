@@ -1452,6 +1452,19 @@ function DeliveryMetricsInner() {
       if (!stopsByPatient.has(d.patient_id)) stopsByPatient.set(d.patient_id, []);
       stopsByPatient.get(d.patient_id).push(d);
     });
+    // OWNER REPORT (Dec 17 2026): "now we need to get this card, Rework Rate,
+    // working for single and all drivers too." The old count treated EVERY stop
+    // that came after a failed attempt as a rework, so a patient who failed once
+    // and had ordinary deliveries later in the month added one rework each: Dec
+    // 1-15 read 29 "redeliveries" against 15 stops that were actually created as
+    // redeliveries. A rework is now what the app itself records: a retry stop
+    // (notes carry [Redelivery]) or a store return stop (the (RTN) patient). A
+    // stop is counted once, never twice, and an ordinary later delivery for a
+    // patient who once failed is not a rework. Legacy rows written before the
+    // markers existed fall back to the ordering rule for ONE stop per failure
+    // chain, so old data still contributes without inflating.
+    const isRedeliveryNote = (d) => /\[redelivery[\s\]}]/i.test(String(d?.delivery_notes || ''));
+    const isReturnStop = (d) => getReturnCountFromPatientId(d, patients) > 0;
     let reworkCount = 0;
     stopsByPatient.forEach((rows) => {
       // Same determinism rule as the route walk: a stop that failed and the retry
@@ -1467,12 +1480,24 @@ function DeliveryMetricsInner() {
         return String(a.id || '').localeCompare(String(b.id || ''));
       });
       let sawBadAttempt = false;
+      let countedSinceBadAttempt = false;
       ordered.forEach((d) => {
-        if (sawBadAttempt) reworkCount++;
-        const isReturned = getReturnCountFromPatientId(d, patients) > 0;
-        if (d.status === 'failed' || isReturned) sawBadAttempt = true;
+        const marked = isRedeliveryNote(d) || isReturnStop(d);
+        if (marked) {
+          reworkCount++;
+        } else if (sawBadAttempt && !countedSinceBadAttempt) {
+          // Legacy row with no marker: one rework for the stop that follows the
+          // failure, not for every later delivery to the same patient.
+          reworkCount++;
+          countedSinceBadAttempt = true;
+        }
+        if (d.status === 'failed' || isReturnStop(d)) {
+          sawBadAttempt = true;
+          countedSinceBadAttempt = false;
+        }
       });
     });
+    const failedInScope = patientDeliveries.filter((d) => d.status === 'failed' || isReturnStop(d)).length;
     const reworkBase = patientDeliveries.length;
     const reworkPer100 = reworkBase > 0 ? (reworkCount / reworkBase) * 100 : 0;
 
@@ -1654,6 +1679,7 @@ function DeliveryMetricsInner() {
       reworkCount,
       reworkBase,
       reworkPer100,
+      failedInScope,
       onDutyHours,
       onDutyFromRouteTimes,
       stopsPerOnDutyHour,
@@ -1907,7 +1933,7 @@ function DeliveryMetricsInner() {
             <MetricCard
               title="Rework Rate"
               value={`${metrics.reworkPer100.toFixed(1)} / 100`}
-              subtitle={`${metrics.reworkCount} redeliveries of ${metrics.reworkBase} stops`}
+              subtitle={`${metrics.reworkCount} redeliveries of ${metrics.reworkBase} stops · ${metrics.failedInScope} failed`}
               icon={AlertCircle}
               color="orange" />
           </div>
