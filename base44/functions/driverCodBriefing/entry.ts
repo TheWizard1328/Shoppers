@@ -598,6 +598,55 @@ async function handleBriefing(base44, params = {}) {
   let ownerUser = null;
   if (!dryRun || ownerInAppOnly) ownerUser = await findOwner(base44);
 
+  // ── DUPLICATE-RUN GUARD (owner report Dec 16 2026) ──────────────────────
+  // "We also got 2 COD WRAP-UP sent in app everyday lately." The 9pm workflow
+  // ran its agent step twice (the run log shows step 1 completed and step 2
+  // started), so the function was invoked twice and every driver and the owner
+  // got two copies about 30 seconds apart — Dec 15 and Dec 16 both show two
+  // owner copies and two Sharuk copies, written by two different service
+  // identities. The workflow is now a single plain function call, and this
+  // guard makes a second run on the same day a no-op: if today's owner copy is
+  // already in the COD Briefing thread, nothing is sent; a driver whose copy is
+  // already there is skipped individually. A deliberate re-send passes
+  // force:true (or correction_tag / test_driver_id / owner_in_app_only), and a
+  // dry run / preview / balances preview is never blocked.
+  const force = !!params?.force;
+  const guardApplies = !force && !dryRun && !previewOnly && !ownerInAppOnly && !ownerOnly
+    && !testDriverId && !correctionTag && !driverCopiesToOwner;
+  let alreadySentDrivers = [];
+  if (guardApplies) {
+    try {
+      const recent = await base44.asServiceRole.entities.Message
+        .filter({ sender_id: 'cod_briefing' }, '-created_date', 200)
+        .catch(() => []);
+      const cutoff = Date.now() - 12 * 60 * 60 * 1000;
+      const fresh = (Array.isArray(recent) ? recent : [])
+        .map(unwrapEntityRecord)
+        .filter((m) => m && m.created_date && new Date(m.created_date).getTime() >= cutoff);
+      const ownerHeader = `COD WRAP-UP: ${monthDay(today)}`;
+      const driverHeader = `COD Wrap-Up: ${shortDate(today)}`;
+      const ownerDone = fresh.find((m) => String(m.content || '').startsWith(ownerHeader)
+        && (!ownerUser?.id || String(m.receiver_id || '') === String(ownerUser.id)));
+      alreadySentDrivers = fresh
+        .filter((m) => String(m.content || '').startsWith(driverHeader))
+        .map((m) => String(m.receiver_id || ''));
+      if (ownerDone) {
+        console.log('[briefing] DUPLICATE RUN — today\'s wrap-up is already in the thread (message', ownerDone.id, '); nothing sent.');
+        return {
+          success: true,
+          skipped: 'already_sent_today',
+          date: today,
+          existing_owner_message_id: ownerDone.id,
+          drivers_already_sent: alreadySentDrivers.length,
+          duration_ms: Date.now() - startedAt,
+        };
+      }
+    } catch (err) {
+      console.log('[briefing] duplicate-run guard failed (sending anyway):', err?.message || String(err));
+      alreadySentDrivers = [];
+    }
+  }
+
   // 6. Driver pushes (skip in dry-run / owner_only) — only drivers with
   // something to report (collected, uncollected, or older outstanding).
   const pushes = [];
@@ -608,6 +657,11 @@ async function handleBriefing(base44, params = {}) {
       // The App Owner does NOT get an individual driver briefing on days he
       // drives — the All Drivers owner copy already covers him.
       if (ownerUser?.id && g.driver_id === ownerUser.id) continue;
+      // Duplicate-run guard: this driver already has today's copy in the thread.
+      if (alreadySentDrivers.includes(String(g.driver_id || ''))) {
+        console.log('[briefing] duplicate run — skipped driver', g.driver_name, '(already sent today)');
+        continue;
+      }
       const hasCollected = g.collected_today.count > 0;
       // v3 (Oct 6 2026): outstanding lines formatted like collected lines —
       // $ amount-<store abbr>-<patient name> for future/unfinished deliveries.
