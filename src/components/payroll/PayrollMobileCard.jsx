@@ -180,32 +180,40 @@ export default function PayrollMobileCard({
   return (
     <div className="bg-white dark:bg-slate-900 px-2 rounded-lg space-y-3 dark:bg-slate-800/50 w-full max-w-full overflow-hidden">
       {/* Driver Name Header */}
-      <div className="flex items-center justify-between">
+      {/* OWNER REQUEST (Dec 16 2026): "align the confirmed payroll green check
+          mark all the way to the right side." The confirmed/finalized check was
+          rendered INSIDE the name heading, so it sat directly after the email
+          address and the right edge of the card stayed empty. It now lives in
+          the header's right-hand column (shrink-0, ml-auto) beside the Confirm
+          button, matching the desktop card in PayrollSummaryCard. */}
+      <div className="flex items-center justify-between gap-2">
         <div className="flex-1 min-w-0">
           <h3 className="font-semibold text-body">
             {data.driver.user_name || data.driver.full_name}
             {eTransEmail &&
               <span className="text-xs font-normal text-slate-500 dark:text-slate-400 ml-1">(E-Trans: {eTransEmail})</span>
             }
-            {showBadge &&
-            <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-500"
-            title={isAdmin ? 'Driver confirmed' : 'Admin finalized'}>
-                <svg className="w-3 h-3 text-white" fill="currentColor" viewBox="0 0 20 20">
-                  <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
-                </svg>
-              </span>
-            }
           </h3>
         </div>
-        {canShowConfirmButton &&
-        <button
-          onClick={onConfirmClick}
-          disabled={isFinalizing}
-          className="px-3 py-1.5 rounded text-xs font-medium gap-1 bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
+        <div className="flex items-center gap-2 shrink-0 ml-auto">
+          {canShowConfirmButton &&
+          <button
+            onClick={onConfirmClick}
+            disabled={isFinalizing}
+            className="px-3 py-1.5 rounded text-xs font-medium gap-1 bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
 
-            {isFinalizing ? 'Confirming...' : 'Confirm'}
-          </button>
-        }
+              {isFinalizing ? 'Confirming...' : 'Confirm'}
+            </button>
+          }
+          {showBadge &&
+          <span className="inline-flex items-center justify-center w-5 h-5 shrink-0 rounded-full bg-emerald-500"
+          title={isAdmin ? 'Driver confirmed' : 'Admin finalized'}>
+              <svg className="w-3 h-3 text-white" fill="currentColor" viewBox="0 0 20 20">
+                <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+              </svg>
+            </span>
+          }
+        </div>
       </div>
 
       {/* Deliveries Section - Collapsible */}
