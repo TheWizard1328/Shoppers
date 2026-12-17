@@ -471,12 +471,32 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
 
       // Clear isNextDelivery flags when going off_duty or on_break
       if (newStatus === 'off_duty' || newStatus === 'on_break') {
+        // OWNER REPORT (Dec 17 2026 12:45): "my issue today was the fact that I
+        // manually put myself on break and the current leg polyline cleared but the
+        // next delivery state on the marker did not." The manual toggle DID clear the
+        // flag, but on `optimizerDate` — the date selected in the dashboard filter,
+        // not necessarily the route he is standing on. When those differ the API read
+        // found nothing flagged, the local write never happened, and only the server
+        // copy (cleared by setDriverStatus) moved; the map drew the leg off the status
+        // change while the stop kept its yellow badge until a refresh. Clear on the
+        // device FIRST for every plausible route date — IDB, one silent commit and a
+        // UI push — then keep the server read for rows the mirror does not hold.
+        const _breakDates = [...new Set([today, selectedRouteDate, optimizerDate].filter(Boolean).map(String))];
+        try {
+          const { clearNextFlagsLocally } = await import('../utils/nextFlagLocal');
+          const _localCleared = await clearNextFlagsLocally({ driverId: effectiveUser.id, deliveryDate: _breakDates });
+          if (_localCleared.length > 0) {
+            console.warn(`[DriverStatusToggle] ${newStatus}: cleared the next-delivery flag on ${_localCleared.length} stop(s) on this device (${_breakDates.join(', ')})`);
+          }
+        } catch (_localErr) {
+          console.warn('[DriverStatusToggle] local break flag clear skipped:', _localErr?.message || _localErr);
+        }
         try {
           // Fetch fresh from API — local cache may be stale or filtered differently
-          const routeDeliveries = await base44.entities.Delivery.filter({
-            driver_id: effectiveUser.id,
-            delivery_date: optimizerDate,
-          });
+          const _apiRows = (await Promise.all(_breakDates.map((d) =>
+            base44.entities.Delivery.filter({ driver_id: effectiveUser.id, delivery_date: d }).catch(() => [])
+          ))).flat().filter(Boolean);
+          const routeDeliveries = _apiRows;
           const flagged = (routeDeliveries || []).filter(d => d?.isNextDelivery === true);
           if (flagged.length > 0) {
             // REMEMBER WHOSE FLAG THIS WAS (owner rule Nov 27 2026): going on

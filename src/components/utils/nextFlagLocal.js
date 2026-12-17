@@ -45,14 +45,18 @@ export const pushFlagRowsToUi = (rows, driverId, deliveryDate) => {
 };
 
 const readRoute = async (driverId, deliveryDate) => {
+  const dates = (Array.isArray(deliveryDate) ? deliveryDate : [deliveryDate]).filter(Boolean).map(String);
   try {
     const { offlineDB } = await import('./offlineDatabase');
-    if (deliveryDate) {
-      const rows = await offlineDB.getByIndex(offlineDB.STORES.DELIVERIES, 'date_driver', [deliveryDate, driverId]);
-      if (Array.isArray(rows) && rows.length > 0) return rows;
+    if (dates.length > 0) {
+      const buckets = await Promise.all(dates.map((d) =>
+        offlineDB.getByIndex(offlineDB.STORES.DELIVERIES, 'date_driver', [d, driverId]).catch(() => [])
+      ));
+      const merged = buckets.flat().filter(Boolean);
+      if (merged.length > 0) return merged;
     }
     const all = await offlineDB.getRecentDeliveries();
-    return (all || []).filter((d) => d && d.driver_id === driverId && (!deliveryDate || d.delivery_date === deliveryDate));
+    return (all || []).filter((d) => d && d.driver_id === driverId && (dates.length === 0 || dates.includes(String(d.delivery_date))));
   } catch (_) { return []; }
 };
 
@@ -64,6 +68,9 @@ const readRoute = async (driverId, deliveryDate) => {
  */
 export async function clearNextFlagsLocally({ driverId, deliveryDate } = {}) {
   if (!driverId) return [];
+  // deliveryDate may be a single date key or a list of them (the manual toggle
+  // clears the route it is actually on, which is not always the date selected in
+  // the dashboard filter — the mismatch is why the marker survived a manual break).
   const route = await readRoute(driverId, deliveryDate);
   const flagged = (route || []).filter((d) => d?.id && d.isNextDelivery === true);
   if (flagged.length === 0) return [];
@@ -71,7 +78,7 @@ export async function clearNextFlagsLocally({ driverId, deliveryDate } = {}) {
   try {
     localStorage.setItem('rxdeliver_next_flag_before_break', JSON.stringify({
       driverId: String(driverId),
-      date: String(deliveryDate || ''),
+      date: String(Array.isArray(deliveryDate) ? (deliveryDate[0] || '') : (deliveryDate || '')),
       deliveryId: String(flagged[0].id),
       at: Date.now(),
     }));
@@ -83,7 +90,7 @@ export async function clearNextFlagsLocally({ driverId, deliveryDate } = {}) {
     await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, cleared);
   } catch (_) { /* the server commit below still converges */ }
 
-  pushFlagRowsToUi(cleared, driverId, deliveryDate);
+  pushFlagRowsToUi(cleared, driverId, (Array.isArray(deliveryDate) ? deliveryDate[0] : deliveryDate));
 
   try {
     const { commitDeliveryUpdatesSilently } = await import('./routeCommitMarker');
