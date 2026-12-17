@@ -19,6 +19,7 @@ import {
   XCircle,
   Truck,
   User,
+  RefreshCw,
   Target } from
 "lucide-react";
 import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth, startOfYear, endOfYear, subDays, subWeeks, subMonths, subYears, parseISO, startOfQuarter, endOfQuarter, subQuarters } from "date-fns";
@@ -1766,10 +1767,41 @@ function DeliveryMetricsInner() {
           </div>
 
           {/* FILTER ROW (owner request Dec 4 2026): fixed w-24/w-40/w-48/w-48
-              triggers plus the button wrapped into three ragged rows and pushed
-              past the right edge on a phone. Two even columns fill the width,
-              and the Refresh button takes its own full-width row. */}
+              triggers plus a wide button wrapped into three ragged rows and pushed
+              past the right edge on a phone, so the row uses two even columns.
+              The refresh control is now the icon-only spinner that leads the row
+              (owner rule Dec 17 2026), so the year picker follows it. */}
           <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:gap-3">
+            {/* OWNER RULE (Dec 17 2026): "move the Refresh Data button and the
+                syncing label to the left of the year filter and make it just a
+                refresh spinner like the ones on the Payroll and Admin Metrics
+                pages." Icon-only refresh sits first in the row, left of the year
+                picker, keeps the small italic "Syncing…" balloon beside it, and
+                stays disabled and solid green with a white spinner for the whole
+                sync so a second tap cannot stack another pull. */}
+            <div className="flex items-center gap-1.5 justify-self-start">
+              {isSyncing &&
+              <span
+                className="text-[10px] italic whitespace-nowrap"
+                style={{ color: 'var(--text-slate-400)' }}
+                title="Fetching the latest deliveries from the server">
+                Syncing…
+              </span>
+              }
+              <Button
+                aria-label="Refresh metrics"
+                variant="outline"
+                size="icon"
+                onClick={() => loadData(null, { forceRefresh: true })}
+                disabled={isSyncing || isLoading}
+                title={isSyncing ? 'Syncing the latest deliveries' : 'Refresh metrics'}
+                className={isSyncing
+                  ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 hover:text-white dark:bg-emerald-600 dark:text-white dark:border-emerald-500'
+                  : ''}>
+                <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
+              </Button>
+            </div>
+
             <Select value={selectedYear.toString()} onValueChange={(val) => setSelectedYear(parseInt(val))}>
               <SelectTrigger className="w-full sm:w-24">
                 <SelectValue />
@@ -1866,26 +1898,7 @@ function DeliveryMetricsInner() {
             </Select>
             )}
 
-            {/* OWNER RULE (Dec 17 2026): same affordance as payroll and Admin
-                Metrics — a small "Syncing…" balloon beside the button while a read
-                is running, and the button disabled and green for the whole sync so
-                a second tap cannot stack another pull on top of it. */}
-            {isSyncing &&
-            <span
-              className="text-[10px] italic whitespace-nowrap self-center"
-              style={{ color: 'var(--text-slate-400)' }}
-              title="Fetching the latest deliveries from the server">
-              Syncing…
-            </span>
-            }
-            <Button
-              onClick={() => loadData(null, { forceRefresh: true })}
-              variant="outline"
-              disabled={isSyncing || isLoading}
-              style={isSyncing ? undefined : { borderColor: 'var(--border-slate-300)' }}
-              className={`col-span-2 w-full text-body sm:col-span-1 sm:w-auto ${isSyncing ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 hover:text-white dark:bg-emerald-600 dark:text-white dark:border-emerald-500' : 'bg-surface'}`}>
-              Refresh Data
-            </Button>
+
           </div>
         </div>
 
