@@ -90,13 +90,11 @@ export function getSortedActiveDeliveries(deliveries) {
 
   if (activeStops.length > 0) return activeStops;
 
-  return (deliveries || [])
-    .filter((delivery) => delivery && delivery.status === 'pending' && !delivery.is_cycling_marker)
-    .sort((a, b) => {
-      const stopOrderDiff = (a.stop_order || 0) - (b.stop_order || 0);
-      if (stopOrderDiff !== 0) return stopOrderDiff;
-      return String(a.id || '').localeCompare(String(b.id || ''));
-    });
+  // OWNER RULE (Dec 17 2026 12:40): "it should never mark a pending stop with the
+  // next delivery flag". The old pending fallback here is what let a boot repair
+  // hand the flag to a stop nobody had accepted. Pending stops are not candidates;
+  // Start and Accept All flip a stop to in_transit before it can be flagged.
+  return [];
 }
 
 /**
@@ -191,26 +189,14 @@ export function computeNextDeliveryState({
   // flows (going on break / off duty), never a side effect of a repair. So: when
   // this run cannot resolve a next stop, existing flags are PRESERVED and only
   // real stop_order changes are written.
-  // NEVER LEAVE THE ROUTE EMPTY (owner report Dec 17 2026 12:31).
-  // "there was no UI update until a refresh cycle ... it was still showing a yellow
-  // marker for the next delivery yet the current leg polyline had correctly been
-  // cleared off the map but the is next delivery flag on that stop did not."
-  // His route held 32 stops with ZERO flags: completing the Cycling Route End
-  // marker at 18:29:19Z cleared that stop's own badge and nothing took it. The
-  // election above only runs when the caller passes driverStatus === 'on_duty', and
-  // his AppUser record read 'on_break' (stale, he had been completing stops all
-  // morning), so this run preserved an EMPTY flag instead of moving it. A preserve
-  // run may keep the flag where it is, but it may never be the reason a route with
-  // active work has no next stop: when nothing non-terminal still holds the flag,
-  // elect the first active stop exactly as an on-duty run would.
-  let _electedNext = nextDelivery;
-  if (!_electedNext) {
-    const _flagLeft = repairedDeliveries.some(
-      (d) => d && !FINISHED_STATUSES.has(String(d?.status || '').toLowerCase()) && d.isNextDelivery === true
-    );
-    if (!_flagLeft) _electedNext = activeDeliveries[0] || null;
-  }
-  const _preserveFlags = !_electedNext;
+  // OWNER CORRECTION (Dec 17 2026 12:40): "We do have the correct order of going on
+  // break and clearing the next delivery flag everything was fine the only issue was
+  // the UI did not update". The w311 safety net that elected a stop on a preserve run
+  // is REVERTED: it re-flagged a stop on every boot repair while the driver was on
+  // break ("after a restart of the app my stop that was next is marked as next again
+  // ... even though I am on break"). Going on break clearing the flag and it staying
+  // cleared is deliberate; a preserve run keeps flags as they are and elects nothing.
+  const _preserveFlags = !nextDelivery;
 
   const lastFinishedOrigin = resolveLastFinishedOrigin(repairedDeliveries, patientLookup, storeLookup);
 
@@ -247,7 +233,7 @@ export function computeNextDeliveryState({
     const _isTerminalStop = FINISHED_STATUSES.has(String(delivery?.status || '').toLowerCase());
     const isNext = _isTerminalStop
       ? false
-      : (_preserveFlags ? Boolean(delivery.isNextDelivery) : (delivery.id === _electedNext.id));
+      : (_preserveFlags ? Boolean(delivery.isNextDelivery) : (delivery.id === nextDelivery.id));
     const wasNext = Boolean(delivery.isNextDelivery);
 
     const isNextChanged = isNext !== wasNext;
@@ -295,7 +281,7 @@ export function computeNextDeliveryState({
 
   return {
     updatedDeliveries,
-    nextDeliveryId: _electedNext?.id || null,
+    nextDeliveryId: nextDelivery?.id || null,
     repairsCount: _stopOrderUpdates.size,
     changedDeliveries,
   };

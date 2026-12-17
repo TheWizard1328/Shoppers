@@ -139,8 +139,14 @@ export function pickNextStopCandidate(routeDeliveries = []) {
   if (active.length === 0) return null;
   const nonInterStore = active.filter((d) => !isInterStoreId(d.delivery_id));
   const pool = nonInterStore.length > 0 ? nonInterStore : active;
-  const accepted = pool.filter((d) => String(d.status || '').toLowerCase() !== 'pending');
-  const candidates = accepted.length > 0 ? accepted : pool;
+  // OWNER RULE (Dec 17 2026 12:40): "it should never mark a pending stop with the
+  // next delivery flag". A pending stop has not been accepted, so it is not work the
+  // driver is heading to: the flag belongs to an in_transit / en_route stop only.
+  // With no accepted stop left the route simply has no next stop until something is
+  // accepted (Start / Accept All flip the stop to in_transit first), which is the
+  // state the duty flows expect.
+  const candidates = pool.filter((d) => String(d.status || '').toLowerCase() !== 'pending');
+  if (candidates.length === 0) return null;
 
   // OWNER REPORT (Dec 8 2026, Guy Gravel completion): "it bounced back to the
   // previous delivery, the center of the previous delivery's card ... then did not
@@ -371,20 +377,14 @@ export async function clearDuplicateNextFlags({
  * CORRECT: leave it alone. Coming back on duty re-arms the flag itself in
  * DriverStatusToggle, so nothing is lost by staying quiet here.
  */
-async function routeIsDutySuppressed(driverId, routeDeliveries = []) {
+async function routeIsDutySuppressed(driverId) {
   try {
-    // DEMONSTRABLY WORKING (owner report Dec 17 2026): his AppUser record read
-    // 'on_break' while he was completing stops all morning, so this check held the
-    // guard off and his route sat with ZERO next flags — the yellow marker he had to
-    // clear with the refresh spinner. A stop finished in the last 30 minutes means
-    // the driver is on the road, whatever the duty record says.
-    const _now = Date.now();
-    const _working = (routeDeliveries || []).some((d) => {
-      if (!d) return false;
-      const at = Date.parse(d.actual_delivery_time || d.arrival_time || '');
-      return Number.isFinite(at) && _now - at < 30 * 60 * 1000;
-    });
-    if (_working) return false;
+    // OWNER CORRECTION (Dec 17 2026 12:40): "This had nothing to do with completing
+    // a stop while on break. I completed the stop then went on break." The w311
+    // 30-minute "demonstrably working" exception is REVERTED: on a break the flag
+    // must stay cleared, so the guard never restores it, not even right after a
+    // completion. Restoring on resume is the resume path's job, which now runs the
+    // optimizer from the driver's live location.
     // ID MISMATCH FIX (owner report Nov 26 2026): callers pass the Delivery's
     // driver_id, which is AppUser.user_id — NOT AppUser.id. Looking the id up as
     // a primary key missed every time, so this break check never fired and the
@@ -481,7 +481,7 @@ export async function ensureRouteHasNextStop({
 
     // On break / off duty an EMPTY flag is deliberate — never restore it
     // (owner report Nov 20 2026).
-    if (await routeIsDutySuppressed(driverId, route)) return null;
+    if (await routeIsDutySuppressed(driverId)) return null;
 
     // OWNER DIRECTION (Nov 12 2026): the device that SET the flag owns it.
     // Dispatchers/admins take ownership the moment they change it themselves;

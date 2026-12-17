@@ -54,6 +54,26 @@ export async function applyDriverStatusLocally({ userId, newStatus, seedUser = n
 
   try { await offlineDB.save(offlineDB.STORES.APP_USERS, updated); } catch { /* non-fatal */ }
 
+  // GOING ON BREAK CLEARS THE NEXT-DELIVERY FLAG ON THE SCREEN TOO (owner report
+  // Dec 17 2026 12:40). The backend clears the flag when the status becomes
+  // on_break, but this device kept painting it: the current leg came off the map
+  // while the stop's yellow badge stayed until the refresh spinner was tapped.
+  // Clear it here in the same action — IDB, one silent commit and a UI push — so
+  // the marker drops exactly when the leg does. Non-blocking: a break must never
+  // fail on flag bookkeeping.
+  if (newStatus === 'on_break') {
+    try {
+      const { clearNextFlagsLocally } = await import('./nextFlagLocal');
+      const { edmontonTodayKey } = await import('./albertaTime');
+      const clearedIds = await clearNextFlagsLocally({ driverId: userId, deliveryDate: edmontonTodayKey() });
+      if (clearedIds.length > 0) {
+        console.warn(`[driverStatusLocalFlip] on_break — cleared the next-delivery flag on ${clearedIds.length} stop(s) locally`);
+      }
+    } catch (err) {
+      console.warn('[driverStatusLocalFlip] break flag clear skipped:', err?.message || err);
+    }
+  }
+
   // Same three events, same order as DriverStatusToggle / stopCardDutyToggle.
   try { window.dispatchEvent(new CustomEvent('appUserUpdated', { detail: { appUser: updated } })); } catch { /* no window */ }
   try { window.dispatchEvent(new CustomEvent('driverLocationsUpdated', { detail: { appUsers: [updated], mergeMode: 'merge' } })); } catch { /* no window */ }

@@ -141,8 +141,11 @@ export function repairStopOrderCollisions(rows = []) {
  */
 export async function electFirstIncompleteNext({ driverId, deliveryDate, rows = null }) {
   const route = rows || await readDriverRoute(driverId, deliveryDate);
+  // OWNER RULE (Dec 17 2026 12:40): "it should never mark a pending stop with the
+  // next delivery flag". A pending stop has not been accepted, so it is never the
+  // stop the driver is heading to; Start / Accept All flip it to in_transit first.
   const incomplete = (route || [])
-    .filter((d) => d && d.id && !isTerminal(d))
+    .filter((d) => d && d.id && !isTerminal(d) && String(d.status || '').toLowerCase() !== 'pending')
     .sort((a, b) => orderOf(a) - orderOf(b));
   const first = incomplete[0] || null;
   if (!first) {

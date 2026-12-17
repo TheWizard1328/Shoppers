@@ -700,6 +700,21 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
             // optimizer rebuilds the legs, so the scoped current-leg regen below
             // is skipped when this succeeds.
             let _dutyResumeReoptimized = false;
+            // OWNER DIRECTIVE (Dec 17 2026 12:40): coming back on duty clears the
+            // deviation points on the active stops BEFORE the optimizer runs — the
+            // detours described the pre-break order, and the leg is about to be
+            // redrawn from where the driver is standing now through the new order.
+            if (previousStatus === 'on_break' || previousStatus === 'off_duty') {
+              try {
+                const { clearActiveDeviationPoints } = await import('../utils/nextFlagLocal');
+                const _clearedDevs = await clearActiveDeviationPoints({ driverId: effectiveUser.id, deliveryDate: optimizerDate });
+                if (Array.isArray(_clearedDevs) && _clearedDevs.length > 0) {
+                  console.log(`[DriverStatusToggle] duty-resume: cleared deviation points on ${_clearedDevs.length} active stop(s)`);
+                }
+              } catch (_devErr) {
+                console.warn('[DriverStatusToggle] duty-resume deviation clear skipped:', _devErr?.message || _devErr);
+              }
+            }
             if ((previousStatus === 'on_break' || previousStatus === 'off_duty')
               && Number.isFinite(Number(gps?.lat)) && Number.isFinite(Number(gps?.lng))) {
               const _TERMINAL_FOR_REOPT = new Set(['completed', 'failed', 'cancelled']);
@@ -722,6 +737,28 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
                   });
                   _dutyResumeReoptimized = !!_reopt?.success;
                   console.log(`[DriverStatusToggle] duty-resume re-optimization ${_dutyResumeReoptimized ? 'complete' : 'did not succeed (' + (_reopt?.reason || _reopt?.error || 'unknown') + ')'} for ${_remainingForReopt.length} remaining stop(s)`);
+                  // OWNER DIRECTIVE (Dec 17 2026 12:40): the flag was elected BEFORE
+                  // the optimizer re-sequenced the route, so it can point at a stop
+                  // that is no longer first. Re-elect from the new order (never a
+                  // pending stop) and repaint the cards and markers with it.
+                  if (_dutyResumeReoptimized) {
+                    try {
+                      const { electFirstIncompleteNext } = await import('../utils/nextFlagReset');
+                      const { pushFlagRowsToUi } = await import('../utils/nextFlagLocal');
+                      const _rows = Array.isArray(_reopt?.freshDeliveries) && _reopt.freshDeliveries.length
+                        ? _reopt.freshDeliveries
+                        : null;
+                      const _elect = await electFirstIncompleteNext({ driverId: effectiveUser.id, deliveryDate: optimizerDate, rows: _rows });
+                      if (Array.isArray(_elect?.rows) && _elect.rows.length > 0) {
+                        pushFlagRowsToUi(_elect.rows, effectiveUser.id, optimizerDate);
+                      }
+                      if (_elect?.nextStopId) {
+                        setTimeout(() => window.dispatchEvent(new CustomEvent('centerNextDeliveryCard')), 300);
+                      }
+                    } catch (_electErr) {
+                      console.warn('[DriverStatusToggle] duty-resume re-election skipped:', _electErr?.message || _electErr);
+                    }
+                  }
                 } catch (reoptErr) {
                   console.warn('[DriverStatusToggle] duty-resume re-optimization failed:', reoptErr?.message || reoptErr);
                 }

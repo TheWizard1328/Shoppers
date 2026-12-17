@@ -188,6 +188,24 @@ export function useStopCardDutyToggle({
           // Skip when the driver was already on_duty — the flags are already correct
           // and the refetch would clobber any optimistic writes from the Start action.
           if (deliveryDate && _prevStatus !== 'on_duty') {
+            // OWNER DIRECTIVE (Dec 17 2026 12:40): coming back on duty runs the road
+            // optimizer from the driver's CURRENT location, re-elects the next stop
+            // from that position, clears the deviation points on the active stops and
+            // repolylines the route from the most recent finish through live GPS into
+            // the new order. This replaces the old ETA-only resume.
+            let _resumeOptimized = false;
+            try {
+              const { resumeFromBreakAndReoptimize } = await import('../utils/dutyResumeReoptimize');
+              const _resume = await resumeFromBreakAndReoptimize({
+                driverId: targetUserId,
+                deliveryDate,
+                source: 'duty_resume',
+                appUsers,
+              });
+              _resumeOptimized = _resume?.optimized === true;
+            } catch (resumeErr) {
+              console.warn('[ensureDriverOnline] duty-resume optimization failed, falling back to ETAs:', resumeErr?.message || resumeErr);
+            }
             try {
               const { base44 } = await import('@/api/base44Client');
               // Owner rule (Oct 16 2026): a REAL transition into on_duty — the
@@ -200,6 +218,7 @@ export function useStopCardDutyToggle({
               // refetch below lands the fresh ETAs in the same pull either way.
               let _dutyEtaApplied = false;
               try {
+                if (_resumeOptimized) throw new Error('__skip_eta__');
                 const freshDeliveriesPre = await base44.entities.Delivery.filter({
                   driver_id: targetUserId,
                   delivery_date: deliveryDate,
@@ -250,9 +269,13 @@ export function useStopCardDutyToggle({
                   }
                 }
               } catch (projErr) {
-                console.warn('[ensureDriverOnline] duty-resume polyline ETAs failed (non-blocking):', projErr?.message || projErr);
+                if (projErr?.message !== '__skip_eta__') {
+                  console.warn('[ensureDriverOnline] duty-resume polyline ETAs failed (non-blocking):', projErr?.message || projErr);
+                }
               }
-              if (!_dutyEtaApplied) {
+              // A resume that ran the optimizer already re-anchored every ETA from
+              // the driver's current position, so the backend ETA refresh is skipped.
+              if (!_dutyEtaApplied && !_resumeOptimized) {
                 try {
                   const etaRes = await base44.functions.invoke('refreshDriverEtasOnLocationUpdate', {
                     driverId: targetUserId,
@@ -293,7 +316,9 @@ export function useStopCardDutyToggle({
                 }
               }
             } catch (fetchErr) {
-              console.warn('[ensureDriverOnline] Could not sync deliveries after status toggle:', fetchErr?.message);
+              if (fetchErr?.message !== '__skip_eta__') {
+                console.warn('[ensureDriverOnline] Could not sync deliveries after status toggle:', fetchErr?.message);
+              }
             }
           }
         } catch (idbErr) {
