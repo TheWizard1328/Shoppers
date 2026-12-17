@@ -91,14 +91,23 @@ export default function MapViewCycleFAB({
     ? adminWatcherList.length
     : Math.max(watchingCount, scopedWatchers.length);
   const hasAnyWatcher = adminWatcherList ? adminWatcherList.length > 0 : scopedWatchCount > 0;
-  // ── NEW-VIEWER ANNOUNCEMENT (owner spec Nov 26 2026) ──────────────────────
+  // ── NEW-VIEWER ANNOUNCEMENT (owner spec Nov 26 2026, 10s Dec 17 2026) ─────
   // The balloon is no longer a hover tooltip that can stick open on a touch
-  // screen. It announces a patient who has JUST opened the portal and clears
-  // itself after 5 seconds. A patient who was already watching never raises it,
-  // and a patient who leaves and comes back announces again.
+  // screen. It announces a patient who has JUST signed into the portal and
+  // clears itself after 10 seconds (owner request Dec 17 2026: "if a patient
+  // signs into the portal the app owner and the driver for which that patient
+  // has a delivery and the store get the little pop-up balloon above the map
+  // cycle Fab for 10 seconds being visible to show that a new patient just
+  // started viewing"). A patient who was already watching never raises it, and a
+  // patient who leaves and comes back announces again. The audience is already
+  // role-scoped above: the app owner sees every watcher, a driver sees the
+  // patients on their own deliveries, a store account sees its own store's.
   const watcherBalloonTimerRef = useRef(null);
   const seenWatcherIdsRef = useRef(new Set());
   const watcherBalloonPrimedRef = useRef(false);
+  // Who actually triggered this announcement, so the balloon can flag them as NEW
+  // even while other patients are already watching.
+  const [announcedWatcherIds, setAnnouncedWatcherIds] = useState([]);
   useEffect(() => {
     const ids = (balloonWatchers || []).map((w) => String(w?.patient_id || '')).filter(Boolean);
     // OWNER SPEC (Nov 26 2026): a restart or app refresh also announces anyone
@@ -111,12 +120,15 @@ export default function MapViewCycleFAB({
     const fresh = firstSnapshot ? ids : ids.filter((id) => !seenWatcherIdsRef.current.has(id));
     if (fresh.length === 0) return;
     fresh.forEach((id) => seenWatcherIdsRef.current.add(id));
+    setAnnouncedWatcherIds(fresh);
     setShowWatchersBalloon(true);
     if (watcherBalloonTimerRef.current) clearTimeout(watcherBalloonTimerRef.current);
+    // OWNER REQUEST (Dec 17 2026): the new-patient balloon stays up for 10 seconds.
     watcherBalloonTimerRef.current = setTimeout(() => {
       watcherBalloonTimerRef.current = null;
       setShowWatchersBalloon(false);
-    }, 5000);
+      setAnnouncedWatcherIds([]);
+    }, 10000);
   }, [balloonWatchers]);
   useEffect(() => () => {
     if (watcherBalloonTimerRef.current) clearTimeout(watcherBalloonTimerRef.current);
@@ -433,6 +445,11 @@ export default function MapViewCycleFAB({
               {balloonWatchers.map((w) => (
                 <div key={w.patient_id} className="flex items-center justify-between gap-2">
                   <span className="text-[11px] truncate">{w.patient_name || 'Patient'}</span>
+                  {announcedWatcherIds.includes(String(w.patient_id)) && (
+                    <span className="shrink-0 px-1 py-0.5 rounded bg-emerald-500 text-white text-[9px] font-bold leading-tight">
+                      NEW
+                    </span>
+                  )}
                   {storeAbbrevFor(w.store_id) && (
                     <span className="shrink-0 px-1 py-0.5 rounded bg-blue-500 text-white text-[9px] font-bold leading-tight">
                       {storeAbbrevFor(w.store_id)}
