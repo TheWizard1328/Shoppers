@@ -1517,11 +1517,12 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
                 const allDriverDeliveries = allDeliveries
                   .filter((d) => d && d.driver_id === targetDelivery.driver_id && d.delivery_date === targetDelivery.delivery_date)
                   .map((d) => d.id === targetDelivery.id ? { ...d, ...completionUpdate } : d);
+                const electedNextId = allDriverDeliveries
+                  .filter((d) => d.id !== targetDelivery.id && !FINISHED_STATUSES.includes(d.status) && d.status !== 'pending')
+                  .sort((a, b) => (a.stop_order || 0) - (b.stop_order || 0))[0]?.id || null;
                 await setAndCenterNextDelivery({
                   driverDeliveries: allDriverDeliveries,
-                  targetDeliveryId: allDriverDeliveries
-                    .filter((d) => d.id !== targetDelivery.id && !FINISHED_STATUSES.includes(d.status) && d.status !== 'pending')
-                    .sort((a, b) => (a.stop_order || 0) - (b.stop_order || 0))[0]?.id || null,
+                  targetDeliveryId: electedNextId,
                   updateDeliveryLocal,
                   updateDeliveriesLocally,
                   driverId: targetDelivery.driver_id,
@@ -1529,6 +1530,27 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
                   skipBackgroundSync: true,
                   persistToBackend: true,
                 });
+
+                // 2b. CLUSTERED STOPS (owner request Dec 17 2026): this dialog
+                // exists because several stops share one address. When the driver
+                // completes one that is NOT the flagged next delivery, the leg he
+                // actually drove was recorded against the stop still to be
+                // delivered and the next stop holds only the short hop between the
+                // two. Swap the encoded polyline and the deviation points so the
+                // driven leg follows the open stop and the finished one keeps the
+                // hop. Runs after the flag is elected, so it targets the real next.
+                if (targetDelivery.isNextDelivery !== true) {
+                  try {
+                    const { swapClusterLegData } = await import('../utils/clusterLegSwap');
+                    await swapClusterLegData({
+                      completedDelivery: { ...targetDelivery, ...completionUpdate, isNextDelivery: false },
+                      allDeliveries: allDriverDeliveries,
+                      patients,
+                      stores,
+                      nextDeliveryId: electedNextId,
+                    });
+                  } catch (_) { /* never block the completion */ }
+                }
 
                 // 3. Optimistic UI update + broadcast
                 updateDeliveriesLocally([{ ...targetDelivery, ...completionUpdate }], false);

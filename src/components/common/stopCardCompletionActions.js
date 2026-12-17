@@ -1301,6 +1301,25 @@ export function useStopCardCompletionActions({
         });
         // ────────────────────────────────────────────────────────────────────
 
+        // CLUSTERED STOPS (owner request Dec 17 2026): "If the driver completes a
+        // stop on the cluster that is not marked as next delivery then we need to
+        // swap the encoded polyline and deviation points data." A stop's leg lives
+        // on the stop it leads to, so on a co-located cluster the driven leg sat on
+        // the stop the driver did NOT complete while the open next stop kept the
+        // short hop between the two. The swap hands the driven geometry (and its
+        // recorded detour points) to the stop still to be delivered. It re-reads the
+        // route from IndexedDB so it sees the flag this completion just elected, and
+        // it never runs when the driver completed the flagged next stop.
+        if (!actedOnNextDelivery) {
+          import('../utils/clusterLegSwap')
+            .then(({ swapClusterLegData }) => swapClusterLegData({
+              completedDelivery: { ...delivery, ...completionUpdate, isNextDelivery: false },
+              patients,
+              stores,
+            }))
+            .catch(() => {});
+        }
+
         // DEFERRED from executeTerminalAction step 7: now that completionActualTime is resolved,
         // fire setDriverStatus with anchorTime so the segment end_time = this delivery's actual
         // completion time. executeTerminalAction fires showRouteSummary/notifyDone immediately,
