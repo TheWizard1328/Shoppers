@@ -147,6 +147,45 @@ const createDefaultPickups = async ({ stores, targetDate, targetDriverId, target
 };
 
 /**
+ * OWNER RULE (Dec 16 2026): "when creating the Return or Retry for Tomorrow and
+ * there are no stops we need to make sure that the drivers default pickups for
+ * the date are created first."
+ *
+ * A day that has no stops has no pickup skeleton either, so a return or retry
+ * dropped there used to land as a one-stop orphan with no PUID to anchor it.
+ * This creates every store+slot the driver is scheduled for that day (the same
+ * set a transfer creates) but ONLY when the day has no pickups at all, so a
+ * normal day is never touched and nothing is duplicated. Local rows are checked
+ * first, then the server, because the dashboard list may only carry the date on
+ * screen.
+ *
+ * Returns { created, existing, createdAny } — callers merge `created` into the
+ * destination day's rows so the new stop resolves against the real skeleton.
+ */
+export async function ensureDefaultPickupsForDay({
+  targetDate,
+  driverId,
+  driverName = '',
+  stores = [],
+  allDeliveries = [],
+}) {
+  const day = dayOf(targetDate);
+  if (!day || !driverId) return { created: [], existing: [], createdAny: false };
+  const localPickups = pickupsForDay(allDeliveries, day, driverId);
+  if (localPickups.length) return { created: [], existing: localPickups, createdAny: false };
+  const serverPickups = dedupePickups(await fetchPickupsForDay(day, driverId));
+  if (serverPickups.length) return { created: [], existing: serverPickups, createdAny: false };
+  const created = await createDefaultPickups({
+    stores,
+    targetDate: day,
+    targetDriverId: driverId,
+    targetDriverName: driverName,
+  });
+  console.log(`[defaultPickups] ${day} had no pickups for ${driverName || driverId} — created ${created.length}`);
+  return { created, existing: [], createdAny: created.length > 0 };
+}
+
+/**
  * Resolves everything a transfer needs. Returns null when there is nothing to
  * decide (no coords, no pickups possible) so the caller keeps its current values.
  */

@@ -10,6 +10,7 @@
  *     tails) — also consumed by the completion/failure handlers still living
  *     in useStopCardActions.
  */
+import { ensureDefaultPickupsForDay } from '@/components/utils/transferStopPlacement';
 import { useCallback } from "react";
 import { restartStatusForDelivery } from '@/components/utils/deliveryTypeUtils';
 import { clearPendingBreadcrumbsForDelivery, getPendingBreadcrumbsForDelivery } from './pendingBreadcrumbsStubs';
@@ -175,6 +176,33 @@ export function useStopCardStartActions({
             } catch (_dayErr) {
               console.warn('⚠️ [Retry] destination-day route read failed:', _dayErr?.message || _dayErr);
               retryTrace('!! destination-day route read FAILED', { message: _dayErr?.message || String(_dayErr) });
+            }
+          }
+          // OWNER RULE (Dec 16 2026): a retry onto a day with no stops gets the
+          // driver's DEFAULT pickups created first, so the redelivery is fished
+          // into a real pickup skeleton instead of landing as a one-stop orphan.
+          if (_isNewDate) {
+            try {
+              const _defaults = await ensureDefaultPickupsForDay({
+                targetDate: _retryDay,
+                driverId: delivery.driver_id,
+                driverName: delivery.driver_name,
+                stores,
+                allDeliveries: retryDateDeliveries,
+              });
+              if (_defaults.created.length) {
+                const _defById = new Map(retryDateDeliveries.map((d) => [String(d.id), d]));
+                for (const _p of _defaults.created) if (_p?.id) _defById.set(String(_p.id), _p);
+                retryDateDeliveries = [..._defById.values()];
+              }
+              retryTrace('4b. default pickups ensured for the retry day', {
+                day: _retryDay,
+                created: _defaults.created.length,
+                existing: _defaults.existing.length,
+                dayRows: retryDateDeliveries.length,
+              });
+            } catch (_dpErr) {
+              console.warn('⚠️ [Retry] default pickup creation failed:', _dpErr?.message || _dpErr);
             }
           }
           // OWNER RULE (Nov 30 2026): when the retry moves to another date it

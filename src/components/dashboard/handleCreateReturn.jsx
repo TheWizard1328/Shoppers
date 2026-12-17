@@ -17,6 +17,7 @@ import {
   getEdmontonDate,
 } from '@/components/utils/returnDeliveryBuilder';
 import { resolveRetryPickupStopId } from '@/components/common/stopCardActionHelpers';
+import { ensureDefaultPickupsForDay } from '@/components/utils/transferStopPlacement';
 import { generateUniqueSID } from '@/components/dashboard/DashboardHelpers';
 import { sanitizeDeliveryPayload } from '@/components/utils/deliveryPayloadSanitizer';
 import { base44 } from '@/api/base44Client';
@@ -64,7 +65,7 @@ const ECHO_SUPPRESSION_MS = 90 * 1000;
  *      (stop_order ascending).
  */
 export async function handleCreateReturn({ originalDelivery, returnPatient, store, targetDate = null }, {
-  currentUser, deliveries, patients, appUsers, setIsEntityUpdating, forceRefreshDriverDeliveries, updateDeliveriesLocally, preferredTravelMode
+  currentUser, deliveries, patients, appUsers, stores, setIsEntityUpdating, forceRefreshDriverDeliveries, updateDeliveriesLocally, preferredTravelMode
 }) {
   // Re-entrancy guard: if this driver+date already has a return flow running,
   // return its promise instead of starting a second one. setIsEntityUpdating /
@@ -97,6 +98,28 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
     // never from the failed delivery and never from the store default.
     const _routeDayKey = String(routeDate).slice(0, 10);
     if (String(routeDate).slice(0, 10) !== String(originalDelivery.delivery_date || '').slice(0, 10)) {
+      // OWNER RULE (Dec 16 2026): "when creating the Return or Retry for Tomorrow
+      // and there are no stops we need to make sure that the drivers default
+      // pickups for the date are created first." A destination day with no
+      // pickups gets the driver's scheduled store+slot pickups created here, and
+      // they are merged into the day rows the rest of this flow reads, so the
+      // return anchors to a real PUID and its start comes from that pickup.
+      try {
+        const _defaults = await ensureDefaultPickupsForDay({
+          targetDate: routeDate,
+          driverId: originalDelivery.driver_id,
+          driverName: originalDelivery.driver_name,
+          stores,
+          allDeliveries: deliveries,
+        });
+        if (_defaults.created.length) {
+          const _defById = new Map((deliveries || []).map((d) => [String(d.id), d]));
+          for (const _p of _defaults.created) if (_p?.id) _defById.set(String(_p.id), _p);
+          deliveries = [..._defById.values()];
+        }
+      } catch (_dpErr) {
+        console.warn('[CREATE RETURN] default pickup creation failed:', _dpErr?.message || _dpErr);
+      }
       const _dayPickup = resolveRetryPickupStopId({ delivery: originalDelivery, retryDate: routeDate, allDeliveries: deliveries });
       if (_dayPickup) puid = _dayPickup;
     }
