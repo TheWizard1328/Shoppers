@@ -1,6 +1,6 @@
 import { format } from 'date-fns';
 import { globalFilters } from '../utils/globalFilters';
-import { userHasRole } from '../utils/userRoles';
+import { userHasRole, isAppOwner } from '../utils/userRoles';
 
 /**
  * Sets globalFilters (selectedDate + selectedDriverId) based on role-based priorities:
@@ -76,6 +76,24 @@ export function initializeGlobalFilters(fetchedUser, savedSettings) {
     // Fallback
     globalFilters.setSelectedDate(todayStr, fetchedUser.id);
     globalFilters.setSelectedDriverId('all', fetchedUser.id);
+  }
+
+  // COMPANY FILTER (owner report Dec 17 2026): "There are times the app loads and
+  // displays All Companies even though say RGistics is selected during load."
+  // Same shape as the driver fix above: an explicit pick saved on THIS origin wins
+  // (an explicit 'all' included, so choosing All Companies sticks), then the copy
+  // saved to the user's settings, then All Companies. The restore runs before
+  // userSettingsLoaded flips, so the first dashboard sync is already scoped and
+  // nothing has to be re-read afterwards. Only the app owner has this filter.
+  if (isAppOwner(fetchedUser)) {
+    let localPick = null;
+    try { localPick = localStorage.getItem('app_selectedCompanyId'); } catch (_) { localPick = null; }
+    const serverPick = s.selected_company_id ? String(s.selected_company_id) : '';
+    const restoredPick = localPick || (serverPick && serverPick !== 'all' ? serverPick : 'all');
+    if (restoredPick !== String(globalFilters.getSelectedCompanyId() || 'all')) {
+      globalFilters.updateFilters({ selectedCompanyId: restoredPick });
+      try { window.dispatchEvent(new CustomEvent('companyChanged', { detail: { companyId: restoredPick } })); } catch (_) {}
+    }
   }
 }
 

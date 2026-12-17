@@ -108,6 +108,30 @@ const initializeGlobalFilters = () => {
 // Initialize on module load
 initializeGlobalFilters();
 
+// CROSS-TAB SYNC (owner report Dec 17 2026): the filter store is in-memory, so a
+// second tab kept whatever it read when it loaded. Picking RGistics in one tab and
+// loading another left the old tab showing every company while the saved pick said
+// otherwise. The persisted keys are watched now, and a company change repaints the
+// scope the same way the menu does.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (!event || !event.key) return;
+    const entry = Object.entries(STORAGE_KEYS).find(([, storageKey]) => storageKey === event.key);
+    if (!entry) return;
+    const [stateKey] = entry;
+    // Only the four real filters are mirrored; the bookkeeping stamps are not.
+    if (!['selectedDate', 'selectedDriverId', 'selectedCityId', 'selectedStoreId', 'selectedCompanyId'].includes(stateKey)) return;
+    const fallback = stateKey === 'selectedDate' ? format(new Date(), 'yyyy-MM-dd') : 'all';
+    const next = event.newValue || fallback;
+    if (globalState[stateKey] === next) return;
+    globalState[stateKey] = next;
+    if (stateKey === 'selectedCompanyId') {
+      try { window.dispatchEvent(new CustomEvent('companyChanged', { detail: { companyId: next } })); } catch (_) {}
+    }
+    notifyListeners();
+  });
+}
+
 // Helper function to notify all listeners
 const notifyListeners = () => {
   globalState.listeners.forEach(listener => {
@@ -157,8 +181,17 @@ const updateAndSave = (key, value, userId = null) => {
   // auto-selection paths), use the boot-registered active user so the change
   // reaches the IDB cache + server instead of dying in localStorage.
   const persistUserId = userId || activeUserId;
-  if ((key === 'selectedDate' || key === 'selectedDriverId') && persistUserId) {
-    const backendKey = key === 'selectedDate' ? 'selected_date' : 'selected_driver_id';
+  // OWNER REPORT (Dec 17 2026): "There are times the app loads and displays All
+  // Companies even though say RGistics is selected during load." The company pick
+  // only ever lived in THIS origin's localStorage, so any boot on another origin
+  // for the same owner (the editor preview frame vs the preview host, the APK's
+  // live boot, cleared storage) had no pick at all and loaded every company. The
+  // pick is saved to the user's settings as well, and initializeGlobalFilters
+  // restores it at boot when this origin has none.
+  if ((key === 'selectedDate' || key === 'selectedDriverId' || key === 'selectedCompanyId') && persistUserId) {
+    const backendKey = key === 'selectedDate'
+      ? 'selected_date'
+      : key === 'selectedCompanyId' ? 'selected_company_id' : 'selected_driver_id';
     saveSetting(persistUserId, backendKey, value).catch(error => {
       console.warn(`Failed to persist ${backendKey} to backend:`, error);
     });

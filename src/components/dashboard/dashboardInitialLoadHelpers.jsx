@@ -1,5 +1,6 @@
 import { TEMP_MONITORING_DISABLED } from '@/components/utils/tempFeatureFlag';
 import { offlineDB } from '@/components/utils/offlineDatabase';
+import { ensureCompanyStoreScope, getEffectiveCompanyIds, filterDeliveriesByCompanyScope } from '@/components/utils/companyScope';
 
 export async function loadDashboardOfflineDateData({
   selectedDateStr,
@@ -13,7 +14,22 @@ export async function loadDashboardOfflineDateData({
   driverLocationPoller,
   showAllDriverMarkers,
 }) {
-  const mountDeliveries = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDateStr);
+  const rawMountDeliveries = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDateStr);
+  // OWNER REPORT (Dec 17 2026): "we need to fix what the app is loading and
+  // displaying on refresh/load ... the app loads and displays All Companies even
+  // though say RGistics is selected." This instant paint read the WHOLE date slice
+  // out of IndexedDB, so the first thing on screen was every company's work until a
+  // later sync narrowed it. The read is scoped here at the source, with the same
+  // rule the sync and the render gate use (company_id first, store second), so the
+  // very first frame already holds only the picked company.
+  let mountDeliveries = rawMountDeliveries;
+  try {
+    const companyIds = getEffectiveCompanyIds();
+    if (companyIds && companyIds.size > 0) {
+      const storeIds = await ensureCompanyStoreScope().catch(() => null);
+      mountDeliveries = filterDeliveriesByCompanyScope(rawMountDeliveries || [], storeIds, companyIds);
+    }
+  } catch (_) { /* never break the instant paint over the filter */ }
   const mountAppUsers = ((await offlineDB.getAll(offlineDB.STORES.APP_USERS)) || []).filter((u) => u?.user_id && u.user_id !== 'undefined');
 
   // OWNER REQUEST (Dec 9 2026): "I need a list of all the stops for Robert for Dec 9

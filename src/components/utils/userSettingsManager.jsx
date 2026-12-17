@@ -114,6 +114,12 @@ const getInitialDefaultSettings = () => {
     sidebar_width: 240,
     right_panel_width: 350,
     breadcrumbs_enabled: true,
+    // App owner's company filter pick. Stored GLOBAL (not device) on purpose: the
+    // device id itself lives in localStorage, so a device-scoped value is invisible
+    // on another origin of the SAME device (editor preview frame vs preview host vs
+    // the APK's live boot) — which is exactly how the app kept loading as All
+    // Companies after RGistics was picked. Owner report Dec 17 2026.
+    selected_company_id: 'all',
     theme_preference: defaultThemePreference()
   };
 };
@@ -131,7 +137,10 @@ const GLOBAL_SETTINGS = [
   // device (phone, tablet, desktop) in light or auto mode — the root cause of
   // the owner seeing a white Users page on devices where Dark was never set.
   // One choice now applies everywhere.
-  'theme_preference'
+  'theme_preference',
+  // See getInitialDefaultSettings: the owner's company pick must survive a boot on
+  // another origin of the same device, so it rides the global settings blob.
+  'selected_company_id'
 ];
 
 // CRITICAL: These settings are NEVER synced across devices

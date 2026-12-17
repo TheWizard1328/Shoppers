@@ -134,7 +134,13 @@ export default function SettingsMenu({
   useEffect(() => {
     const sync = () => setSelectedCompanyId(globalFilters.getSelectedCompanyId ? globalFilters.getSelectedCompanyId() : 'all');
     window.addEventListener('companyChanged', sync);
-    return () => window.removeEventListener('companyChanged', sync);
+    // The store can also be updated by a boot restore or another tab; the label has
+    // to follow it, never keep its own copy of the last pick.
+    window.addEventListener('globalFiltersChanged', sync);
+    return () => {
+      window.removeEventListener('companyChanged', sync);
+      window.removeEventListener('globalFiltersChanged', sync);
+    };
   }, []);
   const companyOptions = [
     { value: 'all', label: 'All Companies' },
