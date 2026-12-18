@@ -679,6 +679,75 @@ Deno.serve(async (req) => {
           if (!saleFeeBySquareId.has(String(r.square_id))) saleFeeBySquareId.set(String(r.square_id), r.fee_cents);
         }
       }
+      // ── MULTI-COD SPLIT REPAIR (owner report Dec 17 2026) ──────────────────
+      // Rows written by the broken ring splitter carry folder/loan floored per
+      // PART. Re-split every group from its own totals (whole-swipe floor for the
+      // folder, whole-swipe round for the loan) and patch only what disagrees, so
+      // history reconciles to what Square actually transferred and the card stops
+      // keeping the lost cents. Idempotent: a correct group is skipped.
+      const splitGroups = new Map<string, any[]>();
+      for (const row of scanned) {
+        const sid = String(row?.square_id || '');
+        if (!sid.includes(':')) continue;
+        const k = String(row?.entry_kind || '');
+        if (k !== 'sale' && k !== 'collected') continue;
+        if (String(row?.tender_type || '').toUpperCase() !== 'CARD') continue;
+        const base = sid.split(':')[0];
+        if (!splitGroups.has(base)) splitGroups.set(base, []);
+        splitGroups.get(base)!.push(row);
+      }
+      const resplitIds = new Set<string>();
+      let resplitGroups = 0, resplitRows = 0;
+      for (const groupParts of splitGroups.values()) {
+        if (groupParts.length < 2) continue;
+        const gTotal = groupParts.reduce((sum, p) => sum + Math.round(Number(p?.amount_cents) || 0), 0);
+        const gFee = groupParts.reduce((sum, p) => sum + Math.round(Number(p?.fee_cents) || 0), 0);
+        const gFolder = groupParts.reduce((sum, p) => sum + Math.round(Number(p?.folder_cents) || 0), 0);
+        const gLoan = groupParts.reduce((sum, p) => sum + Math.round(Number(p?.loan_cents) || 0), 0);
+        const whole = cardSettlementCents(rates, groupParts[0]?.location_id, gTotal, gFee);
+        const folderDiff = whole.folder_cents - gFolder;
+        const loanDiff = whole.loan_cents - gLoan;
+        if (folderDiff === 0 && loanDiff === 0) continue;
+        // Per-part truncation can only ever LOSE cents, and never more than one
+        // per part. A bigger gap (or a negative one) means the group is not a
+        // clean whole — a child row is missing or belongs elsewhere — so leave it
+        // alone rather than re-split it against the wrong total.
+        const partsN = groupParts.length;
+        if (folderDiff < 0 || folderDiff > partsN || Math.abs(loanDiff) > partsN) continue;
+        const ordered = [...groupParts].sort((a, b) =>
+          (Math.round(Number(b?.amount_cents) || 0) - Math.round(Number(a?.amount_cents) || 0)) ||
+          String(a?.id || '').localeCompare(String(b?.id || ''))
+        );
+        const fixed = splitPaymentAcrossCodLinks(
+          ordered.map((p) => ({
+            delivery_id: p?.delivery_id || null,
+            patient_id: p?.patient_id || null,
+            item_name: p?.cod_item_name || null,
+            amountCents: Math.round(Number(p?.amount_cents) || 0),
+          })),
+          gTotal,
+          gFee,
+          whole.folder_cents,
+          whole.loan_cents,
+        );
+        let touched = 0;
+        ordered.forEach((row, idx) => {
+          const part = fixed[idx];
+          if (!part || !row?.id) return;
+          const patch: any = {};
+          if (Math.round(Number(row.folder_cents) || 0) !== part.folderCents) patch.folder_cents = part.folderCents;
+          if (Math.round(Number(row.loan_cents) || 0) !== part.loanCents) patch.loan_cents = part.loanCents;
+          const settledNext = Math.round(Number(row.amount_cents) || 0) - part.feeCents - part.folderCents - part.loanCents;
+          if (Math.round(Number(row.settled_cents) || 0) !== settledNext) patch.settled_cents = settledNext;
+          if (Object.keys(patch).length) {
+            patches.push({ id: row.id, patch });
+            resplitIds.add(String(row.id));
+            touched += 1;
+          }
+        });
+        if (touched) { resplitGroups += 1; resplitRows += touched; }
+      }
+
       let stampedTopupFees = 0;
       for (const row of scanned) {
         if (!row?.id) continue;
@@ -699,10 +768,11 @@ Deno.serve(async (req) => {
         const isCardSale = isSale
           && String(row.tender_type || '').toUpperCase() === 'CARD'
           && String(row.status || '').toUpperCase() === 'COMPLETED';
-        if (isCardSale && row.settled_cents == null) {
+        const skipSettlement = resplitIds.has(String(row.id));
+        if (isCardSale && !skipSettlement && row.settled_cents == null) {
           Object.assign(patch, cardSettlementCents(rates, row.location_id, row.amount_cents, row.fee_cents));
           stampSettlement += 1;
-        } else if (isCardSale) {
+        } else if (isCardSale && !skipSettlement) {
           // Round-up era repair: rows stamped with the old Math.round formula
           // can carry a folder/loan cent too high (e.g. 175 vs Square's real
           // 174). Recompute ONLY when the stored value matches the old
@@ -778,6 +848,8 @@ Deno.serve(async (req) => {
         stampedTopupFees,
         settlementStamps: stampSettlement,
         saleClassStamps: stampClasses,
+        resplitGroups,
+        resplitRows,
       });
     }
 
@@ -1970,7 +2042,21 @@ Deno.serve(async (req) => {
           const parentInEntries = entries.has(parent.key);
           const parentRow = entries.get(parent.key) || existingRowsBySquareId.get(parent.key)?.[0] || null;
           if (!parentRow) return 0;
-          const splitParts = splitPaymentAcrossCodLinks(parts.map((p) => ({ ...p, catalogObjectId: null })), parent.cents, parent.fee);
+          // WHOLE-SWIPE settlement (owner spec Oct 28 2026, broken here until Dec
+          // 17 2026): fee, folder and loan are computed ONCE from the swipe total
+          // and then divided across the COD parts. This call used to pass the fee
+          // alone and let cardSettlementCents floor 2% on every part, so each
+          // multi-COD swipe lost up to N-1 cents of folder to the card (owner
+          // report: Londonderry's 10:06 swipe wrote 183+122+38 = 343 against
+          // Square's real 345, leaving +2c on the card and -2c on the folder).
+          const wholeSettle = cardSettlementCents(rates, parentRow.location_id || parent.locId, parent.cents, Math.round(Number(parent.fee) || 0));
+          const splitParts = splitPaymentAcrossCodLinks(
+            parts.map((p) => ({ ...p, catalogObjectId: null })),
+            parent.cents,
+            Math.round(Number(parent.fee) || 0),
+            wholeSettle.folder_cents,
+            wholeSettle.loan_cents,
+          );
           if (!splitParts.length) return 0;
           supersededSquareIds.add(parent.key);
           // Remove the parent from BOTH the upsert Map and the persist
@@ -2000,7 +2086,9 @@ Deno.serve(async (req) => {
               sale_class: 'cod_collection',
               amount_cents: part.amountCents,
               fee_cents: part.feeCents,
-              ...cardSettlementCents(rates, parentRow.location_id || parent.locId, part.amountCents, part.feeCents),
+              folder_cents: part.folderCents,
+              loan_cents: part.loanCents,
+              settled_cents: part.settledCents,
               delivery_id: part.deliveryId || null,
               patient_id: part.patientId || null,
               cod_item_name: part.itemName || null,
