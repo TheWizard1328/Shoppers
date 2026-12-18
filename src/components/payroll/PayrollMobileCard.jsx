@@ -313,7 +313,7 @@ export default function PayrollMobileCard({
       <div className="px-2 py-2 rounded-lg border w-full overflow-x-hidden bg-surface border-surface" style={{ fontVariantNumeric: 'tabular-nums' }}>
         <div className="text-xs font-mono text-body" style={{ minWidth: 0, width: '100%' }}>
           {/* Header Row */}
-          <div className="grid gap-1 mb-2 font-semibold pb-1 border-b text-body-2 border-surface" style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px' }}>
+          <div className="grid gap-1 mb-2 font-semibold pb-1 border-b text-body-2 border-surface" style={{ gridTemplateColumns: '1fr 14px 60px 14px 74px', columnGap: '2px' }}>
             <div></div>
             <div></div>
             <div className="text-right">Period</div>
@@ -322,21 +322,21 @@ export default function PayrollMobileCard({
           </div>
 
           {/* Net */}
-          <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px' }}>
-            <div className="text-left text-label">Gross:<ProjectedAmount value={projection?.projectedGross} /></div>
-            <div className="text-right pr-0.5 text-label">$</div>
+          <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 14px 60px 14px 74px', columnGap: '2px' }}>
+            <div className="text-left text-label flex justify-between items-baseline">Gross:<ProjectedAmount value={projection?.projectedGross} /></div>
+            <div className="text-right text-label">$</div>
             <div className="text-right font-semibold">{formatPayrollAmount(periodGross)}</div>
-            <div className="text-right pr-0.5 text-label" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>$</div>
+            <div className="text-right text-label" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>$</div>
             <div className="text-right font-semibold">{formatPayrollAmount((ytdDataByDriver[data.driver.id]?.ytdGrossPay || 0))}</div>
           </div>
 
           {/* Tax (if any) */}
           {((data.taxAmount || 0) > 0 || (ytdDataByDriver[data.driver.id]?.ytdTaxAmount || 0) > 0) &&
-          <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px' }}>
-            <div className="text-left text-label">Tax:</div>
-            <div className="text-right pr-0.5 text-label">$</div>
+          <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 14px 60px 14px 74px', columnGap: '2px' }}>
+            <div className="text-left text-label flex justify-between items-baseline">Tax:<ProjectedAmount value={projection?.projectedTax} title="Projected tax for this pay period" /></div>
+            <div className="text-right text-label">$</div>
             <div className="text-right font-semibold">{formatPayrollAmount(periodTax)}</div>
-            <div className="text-right pr-0.5 text-label" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>$</div>
+            <div className="text-right text-label" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>$</div>
             <div className="text-right font-semibold">{formatPayrollAmount((ytdDataByDriver[data.driver.id]?.ytdTaxAmount || 0))}</div>
           </div>
           }
@@ -349,7 +349,7 @@ export default function PayrollMobileCard({
             const isYtdNeg = ytdDed < 0;
             const dedLabel = periodDeductions < 0 ? "Add On's:" : "Deductions:";
             return (
-            <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px', color: isNeg ? '#16a34a' : '#ef4444' }}>
+            <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 14px 60px 14px 74px', columnGap: '2px', color: isNeg ? '#16a34a' : '#ef4444' }}>
               <div className="text-left">
                 {isAdmin && onDeductionsClick ?
                 <span onClick={() => onDeductionsClick(data.driver.id)} className="text-blue-600 hover:text-blue-700 font-medium cursor-pointer">
@@ -358,9 +358,9 @@ export default function PayrollMobileCard({
                 dedLabel
                 }
               </div>
-              <div className="text-right pr-0.5">{isNeg ? '+$' : '-$'}</div>
+              <div className="text-right">{isNeg ? '+$' : '-$'}</div>
               <div className="text-right font-semibold">{formatPayrollAmount(Math.abs(periodDeductions))}</div>
-              <div className="text-right pr-0.5" style={{ color: isYtdNeg ? '#16a34a' : '#ef4444', borderLeft: '1px solid var(--border-slate-300)' }}>{isYtdNeg ? '+$' : '-$'}</div>
+              <div className="text-right" style={{ color: isYtdNeg ? '#16a34a' : '#ef4444', borderLeft: '1px solid var(--border-slate-300)' }}>{isYtdNeg ? '+$' : '-$'}</div>
               <div className="text-right font-semibold" style={{ color: isYtdNeg ? '#16a34a' : '#ef4444' }}>{formatPayrollAmount(Math.abs(ytdDed))}</div>
             </div>
             );
@@ -369,7 +369,7 @@ export default function PayrollMobileCard({
 
           {/* Bonus (if any) */}
           {(isAdmin || (bonusAmount || 0) > 0 || (ytdDataByDriver[data.driver.id]?.ytdBonusAmount || 0) > 0) &&
-          <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px', color: 'var(--text-blue-700)' }}>
+          <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 14px 60px 14px 74px', columnGap: '2px', color: 'var(--text-blue-700)' }}>
               <div className="text-left">
                 {isAdmin && onBonusClick ?
               <span onClick={() => onBonusClick(data.driver.id)} className="text-blue-600 hover:text-blue-700 font-medium cursor-pointer">
@@ -379,17 +379,17 @@ export default function PayrollMobileCard({
               'Bonus:'
               }
               </div>
-              <div className="text-right pr-0.5">+$</div>
+              <div className="text-right">+$</div>
               <div className="text-right font-semibold">{formatPayrollAmount((bonusAmount || 0))}</div>
-              <div className="text-right pr-0.5" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>+$</div>
+              <div className="text-right" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>+$</div>
               <div className="text-right font-semibold">{formatPayrollAmount((ytdDataByDriver[data.driver.id]?.ytdBonusAmount || 0))}</div>
             </div>
           }
 
           {/* App Fee (if any) */}
           {isAdmin && (isPeriodEndOfMonth || (appFeeAmount || 0) > 0 || (ytdDataByDriver[data.driver.id]?.ytdAppFeeAmount || 0) > 0) &&
-          <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px', color: 'var(--text-purple-700)' }}>
-              <div className="text-left">
+          <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 14px 60px 14px 74px', columnGap: '2px', color: 'var(--text-purple-700)' }}>
+              <div className="text-left flex justify-between items-baseline">
                 {onAppFeeClick ?
               <button onClick={() => onAppFeeClick(data.driver.id)} className="text-blue-600 hover:text-blue-700 font-medium">
                     App Fee %:
@@ -399,26 +399,26 @@ export default function PayrollMobileCard({
               }
               {showProjectedAppFee && <ProjectedAmount value={projection?.projectedAppFee} title="Projected app fee for the month" />}
               </div>
-              <div className="text-right pr-0.5">+$</div>
+              <div className="text-right">+$</div>
               <div className="text-right font-semibold">{formatPayrollAmount((appFeeAmount || 0))}</div>
-              <div className="text-right pr-0.5" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>+$</div>
+              <div className="text-right" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>+$</div>
               <div className="text-right font-semibold">{formatPayrollAmount((ytdDataByDriver[data.driver.id]?.ytdAppFeeAmount || 0))}</div>
             </div>
           }
 
           {/* Gross (bold, divider) */}
-          <div className="grid gap-1 pt-1 border-t font-bold border-surface" style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px', color: '#10b981' }}>
-            <div className="text-left">Net:<ProjectedAmount value={projection?.projectedNet} /></div>
-            <div className="text-right pr-0.5">$</div>
+          <div className="grid gap-1 pt-1 border-t font-bold border-surface" style={{ gridTemplateColumns: '1fr 14px 60px 14px 74px', columnGap: '2px', color: '#10b981' }}>
+            <div className="text-left flex justify-between items-baseline">Net:<ProjectedAmount value={projection?.projectedNet} /></div>
+            <div className="text-right">$</div>
             <div className="text-right">{formatPayrollAmount(periodNet)}</div>
-            <div className="text-right pr-0.5" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>$</div>
+            <div className="text-right" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>$</div>
             <div className="text-right">{formatPayrollAmount((ytdDataByDriver[data.driver.id]?.ytdNetPay || 0))}</div>
           </div>
 
           {(isAdmin || (canFinalize && driverHasConfirmed && currentUser?.id === data.driver.id)) &&
-          <div className="grid gap-1 text-label" style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px' }}>
+          <div className="grid gap-1 text-label" style={{ gridTemplateColumns: '1fr 14px 60px 14px 74px', columnGap: '2px' }}>
             <div className="text-left">Paid:</div>
-            <div className="text-right pr-0.5">$</div>
+            <div className="text-right">$</div>
             <div className="text-right font-semibold">
               {(isAdmin || currentUser?.id === data.driver.id) ? (
                 <div className="flex items-center justify-end">
@@ -506,7 +506,7 @@ export default function PayrollMobileCard({
             if (!(paidNow > 0) || variance >= -0.005) return null;
             const amount = Math.abs(variance);
             return (
-              <div className="mt-1 grid" style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px' }}>
+              <div className="mt-1 grid" style={{ gridTemplateColumns: '1fr 14px 60px 14px 74px', columnGap: '2px' }}>
                 <div className="flex justify-center" style={{ gridColumn: '3 / 6' }}>
                 <button
                   type="button"
@@ -551,9 +551,9 @@ export default function PayrollMobileCard({
               <div
                 data-paid-variance="true"
                 className="grid gap-1 text-label font-semibold"
-                style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px', color: over ? '#b45309' : '#b91c1c' }}>
+                style={{ gridTemplateColumns: '1fr 14px 60px 14px 74px', columnGap: '2px', color: over ? '#b45309' : '#b91c1c' }}>
                 <div className="text-left">{over ? 'Overpaid:' : 'Underpaid:'}</div>
-                <div className="text-right pr-0.5">{over ? '+$' : '-$'}</div>
+                <div className="text-right">{over ? '+$' : '-$'}</div>
                 <div className="text-right">{formatPayrollAmount(Math.abs(variance))}</div>
                 <div></div>
                 <div></div>
