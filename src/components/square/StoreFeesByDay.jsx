@@ -61,7 +61,13 @@ const fmtDollars = (v) => `$${Number(v || 0).toLocaleString('en-CA', { minimumFr
 const money = (cents) => fmtDollars(Math.max(0, Number(cents) || 0) / 100);
 const cnt = (n) => Number(n || 0).toLocaleString('en-CA');
 
-const MONTHS_BACK = 8; // selectable month range
+// SELECTABLE MONTH RANGE (owner report Dec 18 2026: "the Fees by Day view only
+// shows May 1 2026 to present but the Fees by Month does show data for the
+// entire year"). The day table's month dropdown was capped at the last 8 months,
+// so May was the earliest month it could even ask for while the year graph
+// happily drew Jan-Apr. 24 months covers the whole of this year and last, which
+// is as far back as the ledger's cod_collection rows go.
+const MONTHS_BACK = 24;
 
 const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 const monthLabel = (mk) => {

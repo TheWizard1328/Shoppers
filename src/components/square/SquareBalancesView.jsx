@@ -4286,17 +4286,36 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       const card = parseFloat(d.card);
       const loan = parseFloat(d.loan);
       const rate = parseFloat(d.loan_rate);
+      // UNTOUCHED STORES HOLD THE NUMBER THE DIALOG SHOWED (owner report Dec 18
+      // 2026: "if I only change 1 item on the True up dialogue there are still
+      // times where the other totals change to some other value when I click the
+      // Save True up button. Items without values entered should not get touched
+      // or update on the True-Up: enter the CURRENT real numbers from each Square
+      // dashboard"). trued_up_at is ONE window shared by every card, so saving
+      // re-based every store's tracking window while an untouched store fell back
+      // to its OLD card_start — its total snapped back to the previous true-up's
+      // number and silently dropped everything that happened since. An untouched
+      // store now takes the exact dimmed value the dialog displayed for it (the
+      // live card estimate / loan remaining), so its total is identical before
+      // and after the save and only the fields he typed can move.
+      const live = (perLocation || []).find((l) => l.location_id === loc.location_id) || null;
+      const liveCard = live && Number.isFinite(Number(live.cardEstimate)) ? Number(live.cardEstimate) : null;
+      const liveLoan = live && Number.isFinite(Number(live.loanRemaining)) ? Number(live.loanRemaining) : null;
       // OWNER SPEC (Oct 8 2026): the dialog shows/accepts the loan rate as a
       // PERCENT with 2 decimals (e.g. 17.25) — storage stays a fraction (0.1725).
       return {
         ...loc,
-        card_start: Number.isFinite(card) ? card : loc.card_start,
-        loan_start: Number.isFinite(loan) ? loan : loc.loan_start,
+        card_start: Number.isFinite(card) ? card : (liveCard != null ? liveCard : loc.card_start),
+        loan_start: Number.isFinite(loan) ? loan : (liveLoan != null ? liveLoan : loc.loan_start),
         loan_rate: Number.isFinite(rate) ? rate / 100 : loc.loan_rate
       };
     });
     const folderVal = parseFloat(trueUpDraft.__folder);
     const baseFolderStart = Number(base?.folder_start ?? config.folder_start ?? 0);
+    // Same rule for the Folder card: a blank field keeps the number the dialog
+    // showed (the live folder total), never the previous baseline.
+    const folderStart = Number.isFinite(folderVal) ? folderVal
+      : (Number.isFinite(Number(folderTotal)) ? Number(folderTotal) : baseFolderStart);
     // FLAG PRE-EXISTING CODs AS "ALREADY COUNTED" (owner rule, Oct 8 2026): the
     // true-up value is the REAL card balance right now, so every COD already in
     // the system (pending / in_transit / en_route, plus completed charges still
@@ -4324,7 +4343,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
     const newConfig = {
       ...base,
       locations,
-      folder_start: Number.isFinite(folderVal) ? folderVal : baseFolderStart,
+      folder_start: folderStart,
       trued_up_at: new Date().toISOString(),
       trued_up_counted_ids: Array.from(countedIds),
       // Money identities counted at this true-up (store|patient|cents) — the
