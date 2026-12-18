@@ -489,6 +489,32 @@ export default function PayrollMobileCard({
           </div>
           }
 
+          {/* OWNER REQUEST (Dec 8 2026): "I need to also see the Underpaid &
+              OverPaid on the mobile devices payroll page too." Same rule as the
+              desktop card: only once money is actually in Paid, and only when the
+              gap is a real cent or more, so a blank Paid box never pops a red line. */}
+          {(() => {
+            const paidNow = Number.parseFloat(paidDraft || '0') || 0;
+            if (!paidNow) return null;
+            const variance = Math.round((paidNow - periodNet) * 100) / 100;
+            if (!Number.isFinite(variance) || Math.abs(variance) < 0.005) return null;
+            const over = variance > 0;
+            return (
+              <div
+                data-paid-variance="true"
+                className="grid gap-1 text-label font-semibold"
+                style={{ gridTemplateColumns: '1fr 14px 60px 14px 74px', columnGap: '2px', color: over ? '#b45309' : '#b91c1c' }}>
+                <div className="text-left">{over ? 'Overpaid:' : 'Underpaid:'}</div>
+                <div className="text-right">{over ? '+$' : '-$'}</div>
+                <div className="text-right">{formatPayrollAmount(Math.abs(variance))}</div>
+                <div></div>
+                <div></div>
+              </div>);
+          })()}
+
+          {/* OWNER REQUEST (Dec 18 2026): the Forward pill now reads just
+              "Forward" with the arrow in front and sits on the line directly
+              below the Underpaid/Overpaid amount, pushed to the right of it. */}
           {/* OWNER REQUEST (Dec 11 2026): "below the + & Check buttons add a
               Forward button. This button will take the Unpaid or Over Paid amount
               and forward it to the next pay cycle as a bonus." Shown only when
@@ -506,8 +532,8 @@ export default function PayrollMobileCard({
             if (!(paidNow > 0) || variance >= -0.005) return null;
             const amount = Math.abs(variance);
             return (
-              <div className="mt-1 grid" style={{ gridTemplateColumns: '1fr 14px 60px 14px 74px', columnGap: '2px' }}>
-                <div className="flex justify-center" style={{ gridColumn: '3 / 6' }}>
+              <div className="mt-0.5 grid" style={{ gridTemplateColumns: '1fr 14px 60px 14px 74px', columnGap: '2px' }}>
+                <div className="flex justify-end" style={{ gridColumn: '3 / 6' }}>
                 <button
                   type="button"
                   disabled={forwardingVariance}
@@ -531,32 +557,9 @@ export default function PayrollMobileCard({
                   className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold leading-none disabled:opacity-50"
                   style={{ borderColor: '#2563eb', background: 'rgba(37, 99, 235, 0.10)', color: '#1d4ed8' }}>
                   <ArrowRight className="h-3 w-3" strokeWidth={3} />
-                  {forwardingVariance ? 'Forwarding…' : `Forward unpaid ${formatPayrollAmount(amount)}`}
+                  {forwardingVariance ? 'Forwarding…' : 'Forward'}
                 </button>
                 </div>
-              </div>);
-          })()}
-
-          {/* OWNER REQUEST (Dec 8 2026): "I need to also see the Underpaid &
-              OverPaid on the mobile devices payroll page too." Same rule as the
-              desktop card: only once money is actually in Paid, and only when the
-              gap is a real cent or more, so a blank Paid box never pops a red line. */}
-          {(() => {
-            const paidNow = Number.parseFloat(paidDraft || '0') || 0;
-            if (!paidNow) return null;
-            const variance = Math.round((paidNow - periodNet) * 100) / 100;
-            if (!Number.isFinite(variance) || Math.abs(variance) < 0.005) return null;
-            const over = variance > 0;
-            return (
-              <div
-                data-paid-variance="true"
-                className="grid gap-1 text-label font-semibold"
-                style={{ gridTemplateColumns: '1fr 14px 60px 14px 74px', columnGap: '2px', color: over ? '#b45309' : '#b91c1c' }}>
-                <div className="text-left">{over ? 'Overpaid:' : 'Underpaid:'}</div>
-                <div className="text-right">{over ? '+$' : '-$'}</div>
-                <div className="text-right">{formatPayrollAmount(Math.abs(variance))}</div>
-                <div></div>
-                <div></div>
               </div>);
           })()}
 
