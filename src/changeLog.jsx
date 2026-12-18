@@ -26,7 +26,7 @@
 // Add one entry per shipped change, with the build number of the push that
 // carried it. Keep it to one short sentence.
 
-export const BUILD_NUMBER = 133;
+export const BUILD_NUMBER = 134;
 
 /**
  * PUSH COUNT — the monotonic per-push counter (git commit count), injected by
@@ -157,6 +157,8 @@ export const CHANGE_LOG = [
   { build: 57, area: 'Theme', audience: 'all', summary: 'A refresh can no longer come up part dark on a dark computer: the app starts from the theme you last saved instead of guessing from the system first. The Change Logs link also sits tighter under the version number.' },
   { build: 58, area: 'Patients', audience: 'dispatchers+admins', summary: 'Edited patient distances now save and stay: opening the edit form no longer wipes the stored distance and replaces it with a fresh lookup, and the stop panel only re-heals a distance that is still the straight-line value.' },
   { build: 130, area: 'Square Balances', audience: 'admins', summary: 'Fees by Day months start at January 2026, and the card checkboxes colour the store name green or red instead of saying Active/Inactive.' },
+  { build: 134, area: 'Route Optimization', audience: 'drivers+dispatchers', summary: 'A re-optimization no longer buys the polylines twice: one cycling route now costs two Google calls (drive plus loop) instead of four.' },
+  { build: 134, area: 'Route Optimization', audience: 'drivers+dispatchers', summary: 'A stop whose time window opens later can no longer be sequenced in front of one whose window closes earlier, so the Londonderry pickup stops jumping ahead of Beverly and causing the backtrack.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The north needle now follows the GPS direction of travel whenever the vehicle or driver is moving, so a magnetic mount or magnets in a phone case can no longer drag it off north.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The compass learns its correction from the real course even when the phone does not report a speed or heading, so it stops pointing north while the driver travels another way.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'Holding the compass for a moment clears its stored calibration, for a phone that has been sitting on a magnet.' },

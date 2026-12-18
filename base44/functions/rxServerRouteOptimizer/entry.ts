@@ -1933,6 +1933,63 @@ Deno.serve(async (req) => {
       console.warn(`[rxServerRouteOptimizer] final cycling block restore skipped: ${cycErr?.message || cycErr}`);
     }
 
+    // ── 4d. WINDOW LADDER, FINAL WORD ON THE DRIVING TAIL ───────────────────
+    // OWNER REPORT (Dec 18 2026): "it's doing an extreme amount of backtracking by
+    // making me go all the way to Londonderry then Beverly then to a delivery near
+    // me ... it's ordering Londonderry before Beverly based on the time windows, it
+    // should be the other way around with the stop that's between them before them.
+    // It's actually Londonderry that's being squeezed in way too early."
+    // His 11:17 re-optimization came back with the Londonderry pickup (window
+    // 16:00-18:00) at position 10 and the Beverly pickup (14:00-15:30) at position
+    // 12, i.e. a stop whose window opens two hours later sitting in front of one
+    // that closes at 15:30 — the exact inversion the 4a2 floor guard exists to
+    // prevent. The later passes (4a3 pickup re-assert, 4b pin, 4c cycling block)
+    // run after it and can put the ladder back out, and the whole-route guard
+    // cannot simply be re-run because it also lifts stops across the cycling
+    // boundary.
+    // This pass is deliberately narrow: it only re-orders the DRIVING TAIL (every
+    // stop after the cycling end marker) and only permutes stops that carry a real
+    // window floor, so the loop, slot 0 and every windowless pending stop keep
+    // their exact slots.
+    try {
+      const _ladderIsToday = _routeIsToday;
+      const _ladderFloorOf = (st: any) => {
+        const m = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart);
+        if (!Number.isFinite(m)) return null;
+        if (_ladderIsToday && Number.isFinite(currentMinutes) && (m as number) < (currentMinutes as number)) return null;
+        return m as number;
+      };
+      let _ladderSplit = 0;
+      for (let i = 0; i < orderedStops.length; i++) {
+        const st: any = orderedStops[i];
+        if (st?.isCyclingMarker === true && /end/i.test(String(st?.deliveryNotes || ''))) { _ladderSplit = i + 1; break; }
+      }
+      const _ladderHead = orderedStops.slice(0, _ladderSplit);
+      const _ladderTail = orderedStops.slice(_ladderSplit);
+      const _ladderInverted = _ladderTail.some((a: any, i: number) => {
+        const fa = _ladderFloorOf(a);
+        if (!Number.isFinite(fa)) return false;
+        return _ladderTail.slice(i + 1).some((b: any) => {
+          const fb = _ladderFloorOf(b);
+          return Number.isFinite(fb) && (fb as number) < (fa as number) - 15;
+        });
+      });
+      if (_ladderInverted) {
+        const _ladderSlots = _ladderTail
+          .map((st: any, i: number) => ({ st, i, f: _ladderFloorOf(st) }))
+          .filter((x: any) => Number.isFinite(x.f));
+        if (_ladderSlots.length >= 2) {
+          const _ladderSorted = [..._ladderSlots].sort((a: any, b: any) => (a.f as number) - (b.f as number) || a.i - b.i);
+          const _ladderNext = _ladderTail.slice();
+          _ladderSlots.forEach((slot: any, k: number) => { _ladderNext[slot.i] = _ladderSorted[k].st; });
+          orderedStops = [..._ladderHead, ..._ladderNext];
+          console.warn('[rxServerRouteOptimizer] driving-tail window ladder repaired: a later window was sitting in front of an earlier one');
+        }
+      }
+    } catch (_ladderErr: any) {
+      console.warn(`[rxServerRouteOptimizer] driving-tail ladder skipped: ${_ladderErr?.message || _ladderErr}`);
+    }
+
     // ── 5. ETA chain — SHARED LADDER (routeRules.buildEtaChain) ─────────────
     // OWNER REPORT (Nov 16 2026): back-to-back re-optimizations of the same
     // route from the same stop produced completely different ETAs for every

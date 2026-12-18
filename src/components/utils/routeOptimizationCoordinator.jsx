@@ -811,7 +811,31 @@ async function _performRouteOptimizationInner({
       // predecessor under the new order is correct, so only its stamp is
       // refreshed here at zero API cost. Only a leg anchored somewhere else
       // forces the repair, which keeps the w285 Beverly protection intact.
-      const _stampMismatchLegs = (resolvedDeliveries || []).filter((d) => {
+      // ── AUDIT THE LEGS THIS RUN DREW, NOT THE ONES IT REPLACED ─────────────
+      // OWNER REPORT (Dec 18 2026): "the road optimizer is still pulling four
+      // calls on the Google API polyline generation ... there is a cycling loop in
+      // progress so the API calls should only be two for each API."
+      // GoogleAPILog for his 11:17 re-optimization: 2 server_optimizer Directions
+      // calls (the engine's drive + loop passes, correct) followed 2s later by 2
+      // more backend calls (the repair). The repair fired because the orphan audit
+      // below read `resolvedDeliveries`, which still held the geometry from BEFORE
+      // this run: under the new order those old legs start at a stop that is no
+      // longer their predecessor, so they were reported as orphans and the whole
+      // route was bought a second time. The audit now sees the legs the engine just
+      // produced (writeBatch), so only genuinely broken geometry forces a repair.
+      const _batchLegById = new Map();
+      for (const w of (optimizeData?.writeBatch || [])) {
+        if (!w?.id) continue;
+        const _d = w.data || {};
+        if (Object.prototype.hasOwnProperty.call(_d, 'encoded_polyline') || _d.polyline_from_order != null) {
+          _batchLegById.set(String(w.id), _d);
+        }
+      }
+      const _auditDeliveries = (resolvedDeliveries || []).map((d) => {
+        const _patch = d?.id ? _batchLegById.get(String(d.id)) : null;
+        return _patch ? { ...d, ..._patch } : d;
+      });
+      const _stampMismatchLegs = _auditDeliveries.filter((d) => {
         if (!d?.id || !d.encoded_polyline) return false;
         const st = String(d.status || '').toLowerCase();
         if (st === 'pending' || TERMINAL_STATUSES.includes(st)) return false;
@@ -824,7 +848,7 @@ async function _performRouteOptimizationInner({
         try {
           const { restampLegsForNewOrder } = await import('./polylineLegAudit');
           const _check = await restampLegsForNewOrder({
-            deliveries: resolvedDeliveries || [],
+            deliveries: _auditDeliveries,
             orderById: _newOrderById,
             patients: resolvedPatients || [],
             stores: resolvedStores || [],
