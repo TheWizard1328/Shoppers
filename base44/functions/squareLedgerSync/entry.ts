@@ -2720,7 +2720,7 @@ Deno.serve(async (req) => {
       backfillRepairs,
       backfillTypeSyncs,
       backfillTypeSyncsSkipped,
-      ledgerSyncBuild: 'b2026-12-18-windowed-cod-scan',
+      ledgerSyncBuild: 'b2026-12-18-inactive-ok-3',
       codScanInfo,
       codScanDeliveries: codScanDeliveryCount,
       locationIdsFetched: configs.map((c: any) => String(c.square_location_id)),
