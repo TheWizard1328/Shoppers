@@ -32,7 +32,9 @@ const apiTypeIcons = {
   'Google Place Details': Info,
   'Google Geocoding': MapPin,
   'HERE Geocoding': MapPin,
-  'HERE Map Tiles': MapPin
+  'HERE Map Tiles': MapPin,
+  'HERE Route Optimization': Navigation,
+  'HERE Routes': Navigation
 };
 
 const apiTypeColors = {
@@ -44,8 +46,29 @@ const apiTypeColors = {
   'Google Place Details': 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-300',
   'Google Geocoding': 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300',
   'HERE Geocoding': 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900/40 dark:text-cyan-300',
-  'HERE Map Tiles': 'bg-teal-100 text-teal-800 dark:bg-teal-900/40 dark:text-teal-300'
+  'HERE Map Tiles': 'bg-teal-100 text-teal-800 dark:bg-teal-900/40 dark:text-teal-300',
+  'HERE Route Optimization': 'bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-900/40 dark:text-fuchsia-300',
+  'HERE Routes': 'bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300'
 };
+
+// The API Type dropdown is driven by this list plus anything else the logs
+// actually carry, so a type can never be selectable-but-uncounted or counted-but-
+// unselectable. HERE Route Optimization and HERE Routes were both in the data and
+// missing from the old hardcoded menu (owner Dec 17 2026: every type should show
+// its own total for the range).
+const API_TYPE_OPTIONS = [
+  'Google Directions',
+  'HERE Directions',
+  'Google Distance Matrix',
+  'HERE Distance Matrix',
+  'Google Places Autocomplete',
+  'Google Place Details',
+  'Google Geocoding',
+  'HERE Geocoding',
+  'HERE Map Tiles',
+  'HERE Route Optimization',
+  'HERE Routes'
+];
 
 const renderStopOrderValue = (log) => {
   const stopOrders = log?.metadata?.stop_orders;
@@ -225,6 +248,47 @@ export default function GoogleAPILogViewer() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [logs, dateFilter, customDateStart, customDateEnd, apiTypeFilter]);
 
+  // ── Dropdown totals (owner Dec 17 2026: "i need the API Type and User dropdowns
+  // to show a total for each API type and each user for the Date Range
+  // selection"). Counted on the DATE RANGE alone, never on the other dropdown, so
+  // choosing a type cannot zero the user list and choosing a user cannot zero the
+  // type list. A total is CALLS (metadata.call_count), the same measure the rest
+  // of the page sums, so a HERE Map Tiles row carrying 40 tiles counts as 40.
+  const logsForDropdownTotals = useMemo(() => {
+    return logs.filter((log) => logPassesDateFilter(log));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [logs, dateFilter, customDateStart, customDateEnd]);
+
+  const apiTypeTotals = useMemo(() => {
+    const totals = new Map();
+    logsForDropdownTotals.forEach((log) => {
+      const type = getApiLogDisplayType(log);
+      totals.set(type, (totals.get(type) || 0) + getApiLogCallCount(log));
+    });
+    return totals;
+  }, [logsForDropdownTotals]);
+
+  const userCallTotals = useMemo(() => {
+    const totals = new Map();
+    logsForDropdownTotals.forEach((log) => {
+      if (!log.user_name) return;
+      totals.set(log.user_name, (totals.get(log.user_name) || 0) + getApiLogCallCount(log));
+    });
+    return totals;
+  }, [logsForDropdownTotals]);
+
+  const dropdownGrandTotal = useMemo(
+    () => sumApiLogCalls(logsForDropdownTotals),
+    [logsForDropdownTotals]
+  );
+
+  const apiTypeOptions = useMemo(() => {
+    const extras = Array.from(apiTypeTotals.keys())
+      .filter((type) => !API_TYPE_OPTIONS.includes(type))
+      .sort();
+    return [...API_TYPE_OPTIONS, ...extras];
+  }, [apiTypeTotals]);
+
   // Filter logs based on current filters
   const filteredLogs = useMemo(() => {
     return logs.filter((log) => {
@@ -250,6 +314,10 @@ export default function GoogleAPILogViewer() {
     });
     return Array.from(users).sort();
   }, [filteredLogs]);
+
+  // "Google Directions (1,234)" — a zero still prints, so an unused integration is
+  // visible in the range rather than silently missing from the list.
+  const withCallTotal = (label, total) => `${label} (${Number(total || 0).toLocaleString()})`;
 
   // User colors for multi-line chart
   const userColors = [
@@ -640,16 +708,10 @@ export default function GoogleAPILogViewer() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All Types</SelectItem>
-                    <SelectItem value="Google Directions">Google Directions</SelectItem>
-                    <SelectItem value="HERE Directions">HERE Directions</SelectItem>
-                    <SelectItem value="Google Distance Matrix">Google Distance Matrix</SelectItem>
-                    <SelectItem value="HERE Distance Matrix">HERE Distance Matrix</SelectItem>
-                    <SelectItem value="Google Places Autocomplete">Google Places Autocomplete</SelectItem>
-                    <SelectItem value="Google Place Details">Google Place Details</SelectItem>
-                    <SelectItem value="Google Geocoding">Google Geocoding</SelectItem>
-                    <SelectItem value="HERE Geocoding">HERE Geocoding</SelectItem>
-                    <SelectItem value="HERE Map Tiles">HERE Map Tiles</SelectItem>
+                    <SelectItem value="all">{withCallTotal('All Types', dropdownGrandTotal)}</SelectItem>
+                    {apiTypeOptions.map((type) => (
+                      <SelectItem key={type} value={type}>{withCallTotal(type, apiTypeTotals.get(type))}</SelectItem>
+                    ))}
                     </SelectContent>
                     </Select>
                     </div>
@@ -660,9 +722,9 @@ export default function GoogleAPILogViewer() {
                     <SelectValue placeholder="All Users" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All Users</SelectItem>
+                    <SelectItem value="all">{withCallTotal('All Users', dropdownGrandTotal)}</SelectItem>
                     {dropdownUserNames.map((user) =>
-                    <SelectItem key={user} value={user}>{user}</SelectItem>
+                    <SelectItem key={user} value={user}>{withCallTotal(user, userCallTotals.get(user))}</SelectItem>
                     )}
                   </SelectContent>
                 </Select>
@@ -777,16 +839,10 @@ export default function GoogleAPILogViewer() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All Types</SelectItem>
-                    <SelectItem value="Google Directions">Google Directions</SelectItem>
-                    <SelectItem value="HERE Directions">HERE Directions</SelectItem>
-                    <SelectItem value="Google Distance Matrix">Google Distance Matrix</SelectItem>
-                    <SelectItem value="HERE Distance Matrix">HERE Distance Matrix</SelectItem>
-                    <SelectItem value="Google Places Autocomplete">Google Places Autocomplete</SelectItem>
-                    <SelectItem value="Google Place Details">Google Place Details</SelectItem>
-                    <SelectItem value="Google Geocoding">Google Geocoding</SelectItem>
-                    <SelectItem value="HERE Geocoding">HERE Geocoding</SelectItem>
-                    <SelectItem value="HERE Map Tiles">HERE Map Tiles</SelectItem>
+                    <SelectItem value="all">{withCallTotal('All Types', dropdownGrandTotal)}</SelectItem>
+                    {apiTypeOptions.map((type) => (
+                      <SelectItem key={type} value={type}>{withCallTotal(type, apiTypeTotals.get(type))}</SelectItem>
+                    ))}
                     </SelectContent>
                     </Select>
                     </div>
@@ -798,9 +854,9 @@ export default function GoogleAPILogViewer() {
                     <SelectValue placeholder="All Users" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">All Users</SelectItem>
+                    <SelectItem value="all">{withCallTotal('All Users', dropdownGrandTotal)}</SelectItem>
                     {dropdownUserNames.map((user) =>
-                    <SelectItem key={user} value={user}>{user}</SelectItem>
+                    <SelectItem key={user} value={user}>{withCallTotal(user, userCallTotals.get(user))}</SelectItem>
                     )}
                   </SelectContent>
                 </Select>
