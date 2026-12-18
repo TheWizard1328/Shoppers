@@ -1365,6 +1365,7 @@ export default function ResetPolylinesButton({
         disabled={disabled || isResetting || driverIds.length === 0}
         title="Reset and update all polylines"
         aria-label="Reset and update all polylines"
+        data-immersive-keep="true"
         className={`relative inline-flex items-center justify-center h-10 w-10 rounded-lg shadow-2xl p-0 transition-all duration-200 ${
           optimizationEngineMode === 'server'
             ? 'bg-blue-600 hover:bg-blue-700'

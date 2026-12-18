@@ -383,7 +383,20 @@ export default function useImmersiveMode({
   useEffect(() => {
     if (!enabled || !isDriver || !isMobile) return;
     const events = ['pointerdown', 'touchstart', 'mousedown', 'keydown', 'wheel'];
-    const onInteraction = () => {
+    // OWNER REPORT (Dec 18 2026): "when I am in immersive mode and I tap on the
+    // map cycle FAB instead of it activating or switching the phase it exits
+    // immersive mode." This listener is CAPTURE phase on window, so it caught the
+    // map control FABs too: every press of the map cycle, torch, route
+    // optimization, repolyline or compass control read as "the driver is
+    // reaching for a card" and dragged the whole UI back for 30 s, which the
+    // driver sees as immersive mode quitting on a FAB tap. A map control is a
+    // command, not a reach for a card, so those gestures now pass straight
+    // through and leave the hold alone. Cards, menus, the map itself and every
+    // other surface still restart the hold exactly as before.
+    const MAP_CONTROL_SELECTOR = '[data-map-cycle-fab], [data-torch-fab], [data-immersive-keep]';
+    const onInteraction = (event) => {
+      const target = event?.target;
+      if (target && typeof target.closest === 'function' && target.closest(MAP_CONTROL_SELECTOR)) return;
       setInteractionHoldActive(true);
       if (interactionTimeoutRef.current) clearTimeout(interactionTimeoutRef.current);
       interactionTimeoutRef.current = setTimeout(() => {

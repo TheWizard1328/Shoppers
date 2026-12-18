@@ -414,6 +414,7 @@ export default function RouteActionButtons({
            DashboardView's z-[700] wrapper — paints over them and takes their
            taps. Was z-[100], then z-[10080]. */
         className="z-[120] flex items-center gap-2"
+        data-immersive-keep="true"
         style={{
           position: fabPosition,
           bottom: `${optimizeFabBottom}px`,

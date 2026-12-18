@@ -152,6 +152,7 @@ export default function MapNorthCompass({ visible = false, alwaysShowWhenRotated
       onPointerUp={cancelHold}
       onPointerLeave={cancelHold}
       onPointerCancel={cancelHold}
+      data-immersive-keep="true"
       aria-label={source === 'device' ? 'Device compass — tap to point the map north up' : source === 'relative' ? 'Compass needs calibration — tap for north up' : 'North up'}
       title={source === 'device' ? 'Compass — tap for north up, hold to clear calibration' : source === 'relative' ? 'Compass calibration needed — tap for north up' : 'North up'}
       /* OWNER REQUEST (Nov 26 2026, second try): the stop cards' z-[10090] is
