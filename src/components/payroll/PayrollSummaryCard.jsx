@@ -9,7 +9,7 @@ import { Download, Calculator, CheckCircle, AlertCircle, Clock, Users, X, Loader
 import html2canvas from 'html2canvas';
 import { toast } from 'sonner';
 import ScreenshotShareModal from '../common/ScreenshotShareModal';
-import { projectDriverPayroll, loadProjectionHistory } from './payrollProjection';
+import { projectDriverPayroll, loadProjectionHistory, monthlyFeeProjectionFactor } from './payrollProjection';
 import ProjectedAmount from './ProjectedAmount';
 import {
   Dialog,
@@ -1557,6 +1557,22 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   // numbers first, then added, never a blended per-delivery rate (owner, Dec 17
   // 2026). Display only — Finalize, the PDF and the saved Payroll records are
   // untouched.
+  // App fees are a month figure paid out on the month-end cycle, so the projected
+  // fee is the driver's own fee day-scaled across the month (owner Dec 17 2026:
+  // "show the projected app fees next to each drivers app fees at the end of the
+  // month cycle only if there is a fees % set"). No fee % means no projection.
+  const feeMonthFactor = useMemo(() => monthlyFeeProjectionFactor(), []);
+  const appFeePercentFor = (driverId) => Number(driverEdits[driverId]?.appFeePercent) ||
+    Number(getDriverPayrollRecord(driverId)?.app_fee_percentage) || 0;
+  const projectedAppFeeFor = (driverId) => {
+    if (!isPeriodEndOfMonth || appFeePercentFor(driverId) <= 0) return 0;
+    const fee = Number(driverPayExtras(driverId).appFee) || 0;
+    return Math.round(fee * feeMonthFactor * 100) / 100;
+  };
+  const projectedAppFeeTotal = isPeriodEndOfMonth && appFeeAllocPercentSum > 0
+    ? Math.round((Number(monthlyAppFeeBaseTotal) || 0) * feeMonthFactor * 100) / 100
+    : 0;
+
   const projectionFingerprint = useMemo(() => driversWithDeliveries.map((d) => {
     const edits = driverEdits[d.driver.id] || {};
     return [
@@ -1566,6 +1582,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
       Number(d.taxAmount) || 0,
       sumDeductionAmounts(edits.deductions || d.deductionsArray || []),
       isPeriodEndOfMonth ? Number(edits.appFeeAmount) || 0 : 0,
+      isPeriodEndOfMonth ? appFeePercentFor(d.driver.id) : 0,
     ].join(':');
   }).join('|'), [driversWithDeliveries, driverEdits, isPeriodEndOfMonth]);
 
@@ -1591,6 +1608,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
           taxAmount: d.taxAmount || 0,
           deductions: [{ amount: sumDeductionAmounts(edits.deductions || d.deductionsArray || []) }],
           appFeeAmount: extras.appFee,
+          projectedAppFee: projectedAppFeeFor(d.driver.id),
           history: historyByDriver?.get?.(d.driver.id) || [],
         });
         if (projected) next[d.driver.id] = projected;
@@ -2663,7 +2681,9 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                             </tr>
                             {isAdmin && isPeriodEndOfMonth && (isAppOwner(currentUser) || (edit.appFeePercent || 0) > 0) &&
                                 <tr className="text-label" data-app-fee-row="true">
-                                <td className="text-left pr-2">App Fee %:</td>
+                                <td className="text-left pr-2">App Fee %:
+                                  {(edit.appFeePercent || 0) > 0 && <ProjectedAmount value={driverProjections[data.driver?.id]?.projectedAppFee} title="Projected app fee for the month" />}
+                                </td>
                                 <td className="text-right pr-0.5">+$</td>
                                 <td className="text-right font-semibold" style={{ width: '88px' }}>{formatPayrollAmount(edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0))}</td>
                               </tr>
@@ -2915,6 +2935,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                     className="text-blue-600 hover:text-blue-700 cursor-pointer font-medium !min-h-0 h-auto py-0 leading-none align-middle">
                                   Total Fees:
                                 </button>
+                                <ProjectedAmount value={projectedAppFeeTotal} title="Projected app fees for the month" />
                               </td>
                               <td className="text-right pr-0.5">$</td>
                               <td className="text-right font-semibold" style={{ width: '84px' }}>
@@ -2966,7 +2987,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
 
                   {/* Total Fees */}
                   <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 22px 60px 22px 60px', color: 'var(--text-purple-700)' }}>
-                    <div className="text-left">Total Fees:</div>
+                    <div className="text-left">Total Fees:<ProjectedAmount value={projectedAppFeeTotal} title="Projected app fees for the month" /></div>
                     <div className="text-right pr-0.5">$</div>
                     <div className="text-right font-semibold">
                       {formatPayrollAmount(monthlyAppFeeBaseTotal)}

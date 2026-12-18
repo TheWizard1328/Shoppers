@@ -67,6 +67,20 @@ const shiftMonthsYMD = (value, months) => {
 const daysInclusive = (a, b) => Math.round((b - a) / DAY_MS) + 1;
 
 /**
+ * App fees are a MONTH figure (a driver's share of the month's fee pool, paid out
+ * on the last period of the month), so projecting one is day-scaling: the pool
+ * and every share of it grow with the month. 31/17 on Dec 17, and exactly 1.0 on
+ * the last day of the month so the projection lands on the real number.
+ */
+export function monthlyFeeProjectionFactor(today = new Date()) {
+  const d = toLocalDate(today);
+  if (!d) return 1;
+  const daysInMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  const daysElapsed = Math.min(daysInMonth, Math.max(1, d.getDate()));
+  return daysInMonth / daysElapsed;
+}
+
+/**
  * One driver's projection for a pay period that is currently in progress.
  * Returns null when there is nothing honest to show: the period has not started,
  * it is already over (the real numbers are final), or there is neither a pace
@@ -81,6 +95,7 @@ export function projectDriverPayroll({
   taxAmount = 0,
   deductions = [],
   appFeeAmount = 0,
+  projectedAppFee = null,
   history = [],
 }) {
   const start = toLocalDate(periodStart);
@@ -137,7 +152,14 @@ export function projectDriverPayroll({
   const taxRate = gross > 0 ? (Number(taxAmount) || 0) / gross : 0;
   const appFeeRate = gross > 0 ? (Number(appFeeAmount) || 0) / gross : 0;
   const projectedTax = roundCurrency(taxRate * projectedGross);
-  const projectedAppFee = roundCurrency(appFeeRate * projectedGross);
+  // A month-end app fee is a share of the month's fee pool, not a percentage of
+  // this period's gross, so the payroll card passes its own day-scaled figure
+  // (monthlyFeeProjectionFactor) and it wins. Without one, fall back to scaling
+  // the period's own fee rate.
+  // (Named apart from the argument: a local with the same name would hit the TDZ.)
+  const projectedAppFeeAmount = projectedAppFee != null && Number.isFinite(Number(projectedAppFee))
+    ? roundCurrency(Number(projectedAppFee))
+    : roundCurrency(appFeeRate * projectedGross);
 
   // bonusPay is deliberately 0: a bonus makes up money missing from an earlier
   // payroll, so it is never part of what this cycle is projecting (owner, Dec 17
@@ -147,14 +169,14 @@ export function projectDriverPayroll({
     taxAmount: projectedTax,
     bonusPay: 0,
     deductions,
-    appFeeAmount: projectedAppFee,
+    appFeeAmount: projectedAppFeeAmount,
   });
 
   return {
     projectedGross,
     projectedNet,
     projectedTax,
-    projectedAppFee,
+    projectedAppFee: projectedAppFeeAmount,
     projectedDeliveries: Math.round(projectedDeliveries),
     perDelivery: roundCurrency(perDelivery),
     pacePerDay,

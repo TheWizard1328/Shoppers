@@ -7,7 +7,7 @@ import { applyStillOwedToNotes } from './stillOwedNote';
 import { applyForwardedVarianceToNotes } from './forwardPayrollNote';
 import { formatPayrollAmount } from '@/components/utils/currencyFormat';
 import AddToPaidDialog from './AddToPaidDialog';
-import { projectDriverPayroll, loadProjectionHistory } from './payrollProjection';
+import { projectDriverPayroll, loadProjectionHistory, monthlyFeeProjectionFactor } from './payrollProjection';
 import ProjectedAmount from './ProjectedAmount';
 
 /**
@@ -151,6 +151,13 @@ export default function PayrollMobileCard({
   const periodDeductions = sumDeductionAmounts(payrollRecord?.deductions || data?.deductionsArray || []);
   const periodBonus = bonusAmount || 0;
   const periodAppFee = appFeeAmount || 0;
+  // Month-end app fee projection (owner Dec 17 2026): the fee is a share of the
+  // month's fee pool, so it is projected by day-scaling the month, and only when
+  // this is the month-end cycle and a fee % is actually set.
+  const showProjectedAppFee = isPeriodEndOfMonth && (Number(appFeePercent) || 0) > 0;
+  const projectedAppFeeAmount = showProjectedAppFee
+    ? Math.round(periodAppFee * monthlyFeeProjectionFactor() * 100) / 100
+    : 0;
   const periodGross = data?.grandTotal || 0;
   const periodTax = data?.taxAmount || 0;
   const paidAmountValue = Number(payrollRecord?.paid_amount) || 0;
@@ -183,12 +190,13 @@ export default function PayrollMobileCard({
         taxAmount: periodTax,
         deductions: [{ amount: periodDeductions }],
         appFeeAmount: periodAppFee,
+        projectedAppFee: projectedAppFeeAmount,
         history: historyByDriver?.get?.(data.driver.id) || [],
       });
       if (!cancelled) setProjection(next);
     })();
     return () => { cancelled = true; };
-  }, [currentPeriod?.start, currentPeriod?.end, data?.driver?.id, periodGross, data?.totalDeliveries, periodTax, periodAppFee, periodDeductions]);
+  }, [currentPeriod?.start, currentPeriod?.end, data?.driver?.id, periodGross, data?.totalDeliveries, periodTax, periodAppFee, projectedAppFeeAmount, periodDeductions]);
 
   // OWNER REQUEST (Dec 9 2026): the green check pays exactly what is still owed.
   // Same write path as the Paid box and Add to Paid, so the WebSocket
@@ -389,6 +397,7 @@ export default function PayrollMobileCard({
 
               'App Fee %:'
               }
+              {showProjectedAppFee && <ProjectedAmount value={projection?.projectedAppFee} title="Projected app fee for the month" />}
               </div>
               <div className="text-right pr-0.5">+$</div>
               <div className="text-right font-semibold">{formatPayrollAmount((appFeeAmount || 0))}</div>
