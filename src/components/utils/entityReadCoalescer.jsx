@@ -17,8 +17,25 @@
  *   2. SHORT TTL (default 4s): a completed read is reused for a moment so a
  *      burst of consumers settling right after a render does not each re-ask.
  *   3. MUTATION INVALIDATION: any create/update/delete/bulk* call clears the
- *      whole cache immediately, so a read that follows a write always goes to
- *      the server. Writes are never cached, never deduped, never delayed.
+ *      cached reads of THAT entity immediately, so a read that follows a write
+ *      always goes to the server. Writes are never cached, never deduped, never
+ *      delayed.
+ *   4. STALE-ON-RATE-LIMIT (owner report Dec 18 2026): when a read fails with a
+ *      429 and the same read succeeded recently, the last good value is served
+ *      (up to 5 minutes) instead of throwing. A rate limit then costs freshness,
+ *      not a broken panel or a retry storm.
+ *
+ * OWNER REPORT (Dec 18 2026): "the desktop hit the API cap reading Square ledger
+ * data". The digest showed entity_list 429s on three devices at once (Desktop /
+ * SquareLedgerEntry, Tablet / Delivery, Phone / Payroll) against the platform's
+ * 210 requests per 60s per caller. The amplifier was invalidation, not the read
+ * logic: EVERY write cleared the ENTIRE cache, and this app writes constantly on
+ * every device — RemoteLogEntry batches every 15s, AppUser GPS fixes every few
+ * seconds while a driver is on duty, delivery transitions, AppSettings stamps.
+ * So the 4s TTL was being wiped before it could ever help, and every consumer
+ * re-read from the server each time. Writes now invalidate only their own
+ * entity; a caller that knows a write changes another entity's answer calls
+ * invalidateEntityReads() (already exported) for the full flush.
  *
  * Subscriptions, singletons and anything that is not a read pass straight
  * through untouched, and errors are never cached (a failed read is dropped so
@@ -88,16 +105,72 @@ export function installEntityReadCoalescer(base44, options = {}) {
 
   const ttlMs = Number.isFinite(options.ttlMs) ? options.ttlMs : 4000;
   const maxEntries = Number.isFinite(options.maxEntries) ? options.maxEntries : 400;
+  // How long a last-good value may stand in for a read that is being rate
+  // limited. Long enough to ride out a 60s window, short enough that nobody is
+  // looking at yesterday's numbers.
+  const staleMaxMs = Number.isFinite(options.staleMaxMs) ? options.staleMaxMs : 5 * 60_000;
+  // Last-good values are held far longer than the 4s TTL, so they are capped
+  // much tighter: a handful of recent answers is all a 429 fallback ever needs,
+  // and this must never grow into a second copy of the table in memory.
+  const maxLastGood = Number.isFinite(options.maxLastGood) ? options.maxLastGood : 80;
 
   /** key -> { promise, expires } */
   const cache = new Map();
-  const stats = { coalesced: 0, cached: 0, misses: 0, invalidations: 0 };
+  /** key -> { value, at } — last successfully settled read, for stale-on-429. */
+  const lastGood = new Map();
+  const stats = { coalesced: 0, cached: 0, misses: 0, invalidations: 0, entityInvalidations: 0, servedStale: 0 };
 
   const invalidateAll = () => {
     cache.clear();
     stats.invalidations += 1;
   };
   installedInvalidate = invalidateAll;
+
+  // A write to ONE entity must not throw away every other entity's cached read:
+  // RemoteLogEntry and AppUser location writes happen every few seconds and were
+  // flushing the whole cache each time.
+  const invalidateEntity = (entityName) => {
+    const prefix = `${entityName}|`;
+    let dropped = 0;
+    for (const key of Array.from(cache.keys())) {
+      if (key.startsWith(prefix)) { cache.delete(key); dropped += 1; }
+    }
+    for (const key of Array.from(lastGood.keys())) {
+      if (key.startsWith(prefix)) lastGood.delete(key);
+    }
+    stats.entityInvalidations += 1;
+    return dropped;
+  };
+
+  const isRateLimitError = (error) => {
+    if (!error) return false;
+    const status = error.status || error.response?.status || error.statusCode;
+    if (Number(status) === 429) return true;
+    return /rate[\s_-]?limit|too many requests|\b429\b/i.test(String(error.message || error));
+  };
+
+  const rememberGood = (key, value) => {
+    lastGood.set(key, { value, at: Date.now() });
+    if (lastGood.size <= maxLastGood) return;
+    const now = Date.now();
+    for (const [k, v] of lastGood) {
+      if (!v || now - v.at > staleMaxMs) lastGood.delete(k);
+    }
+    // Still over budget: drop oldest insertions (Map keeps insertion order).
+    while (lastGood.size > maxLastGood) {
+      const oldest = lastGood.keys().next();
+      if (oldest.done) break;
+      lastGood.delete(oldest.value);
+    }
+  };
+
+  const staleWarned = new Map();
+  const warnServedStale = (key, ageMs) => {
+    const now = Date.now();
+    if ((staleWarned.get(key) || 0) > now - 60_000) return;
+    staleWarned.set(key, now);
+    console.warn(`[entityReadCoalescer] rate limited — serving the last good ${key.split('|')[0]} read (${Math.round(ageMs / 1000)}s old) instead of failing`);
+  };
 
   const prune = () => {
     if (cache.size <= maxEntries) return;
@@ -126,9 +199,11 @@ export function installEntityReadCoalescer(base44, options = {}) {
 
         return (...args) => {
           if (isWrite) {
-            // Writes always hit the server, and they make every cached read stale.
+            // Writes always hit the server, and they make THIS entity's cached
+            // reads stale (see the Dec 18 2026 note above: clearing everything
+            // here is what kept the read rate at the 210/min cap).
             const result = original.apply(target, args);
-            invalidateAll();
+            invalidateEntity(entityName);
             return result;
           }
 
@@ -146,11 +221,28 @@ export function installEntityReadCoalescer(base44, options = {}) {
           }
           if (hit) cache.delete(key);
 
-          const promise = coercePromise(original.apply(target, args)).catch((error) => {
-            // Never cache a failure — the next caller must retry for real.
-            if (cache.get(key)?.promise === promise) cache.delete(key);
-            throw error;
-          });
+          const promise = coercePromise(original.apply(target, args)).then(
+            (value) => {
+              rememberGood(key, value);
+              return value;
+            },
+            (error) => {
+              // Never cache a failure — the next caller must retry for real.
+              if (cache.get(key)?.promise === promise) cache.delete(key);
+              // …unless the failure is a rate limit and we have a recent good
+              // answer for the exact same read. Failing here would blank a panel
+              // AND invite an immediate retry into the same closed window.
+              if (isRateLimitError(error)) {
+                const good = lastGood.get(key);
+                if (good && Date.now() - good.at <= staleMaxMs) {
+                  stats.servedStale += 1;
+                  warnServedStale(key, Date.now() - good.at);
+                  return good.value;
+                }
+              }
+              throw error;
+            }
+          );
 
           const entry = { promise, settled: false, expires: now + ttlMs };
           cache.set(key, entry);
@@ -271,7 +363,7 @@ export function installEntityReadCoalescer(base44, options = {}) {
     base44.__entityReadCoalescerInstalled = false;
   };
   base44.__entityReadCoalescerTeardown = teardown;
-  base44.__entityReadCoalescerStats = () => ({ ...stats, cacheSize: cache.size });
+  base44.__entityReadCoalescerStats = () => ({ ...stats, cacheSize: cache.size, lastGoodSize: lastGood.size });
   base44.__entityReadCoalescerInvalidate = invalidateAll;
 
   return teardown;
