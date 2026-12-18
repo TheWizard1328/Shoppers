@@ -111,6 +111,9 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
           driverName: originalDelivery.driver_name,
           stores,
           allDeliveries: deliveries,
+          // OWNER RULE (Dec 18 2026): pickup locations with no patients yet are
+          // skipped when the default pickups are generated.
+          patients,
         });
         if (_defaults.created.length) {
           const _defById = new Map((deliveries || []).map((d) => [String(d.id), d]));

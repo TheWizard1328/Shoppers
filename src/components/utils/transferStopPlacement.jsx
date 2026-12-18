@@ -57,16 +57,37 @@ const driverLabel = (drivers, driverId, fallbackName) => {
 };
 
 /** Store + slot pairs this driver is scheduled for on a date (store day-of-week fields). */
-const scheduledStoreSlots = (stores, targetDate, targetDriverId) => {
+const scheduledStoreSlots = (stores, targetDate, targetDriverId, patients = []) => {
   const dow = new Date(`${dayOf(targetDate)}T00:00:00`).getDay();
   const prefix = dow === 6 ? 'saturday' : dow === 0 ? 'sunday' : 'weekday';
+  // OWNER RULE (Dec 18 2026): "when the system is generating the default pickups
+  // for a driver that it overlooks pickup locations that don't have any patients
+  // yet." A store with no patient on file has nothing to collect, so it never
+  // earns a default pickup — the driver is not sent to a pharmacy that has no
+  // patients. Only applied when the caller actually supplied a patient list: an
+  // absent list must never silently wipe a driver's whole pickup skeleton.
+  const filterByPatients = Array.isArray(patients) && patients.length > 0;
+  const patientStoreIds = new Set(
+    (patients || []).map((p) => String(p?.store_id || '')).filter(Boolean),
+  );
   const out = [];
+  const skippedNoPatients = [];
   for (const store of stores || []) {
     if (!store || !store.id) continue;
     const amId = store[`${prefix}_am_driver_id`];
     const pmId = store[`${prefix}_pm_driver_id`];
-    if (amId && String(amId) === String(targetDriverId)) out.push({ store, slot: 'AM' });
-    if (pmId && String(pmId) === String(targetDriverId)) out.push({ store, slot: 'PM' });
+    const wantsAm = !!(amId && String(amId) === String(targetDriverId));
+    const wantsPm = !!(pmId && String(pmId) === String(targetDriverId));
+    if (!wantsAm && !wantsPm) continue;
+    if (filterByPatients && !patientStoreIds.has(String(store.id))) {
+      skippedNoPatients.push(store.store_name || store.name || store.id);
+      continue;
+    }
+    if (wantsAm) out.push({ store, slot: 'AM' });
+    if (wantsPm) out.push({ store, slot: 'PM' });
+  }
+  if (skippedNoPatients.length) {
+    console.log(`[defaultPickups] skipped ${skippedNoPatients.length} pickup location(s) with no patients: ${skippedNoPatients.join(', ')}`);
   }
   return out;
 };
@@ -123,9 +144,9 @@ const dedupePickups = (rows) => {
  * Owner rule: "if I had no stops tomorrow I would need all of my default pickups
  * created first before the stop is transferred."
  */
-const createDefaultPickups = async ({ stores, targetDate, targetDriverId, targetDriverName }) => {
+const createDefaultPickups = async ({ stores, targetDate, targetDriverId, targetDriverName, patients = [] }) => {
   const created = [];
-  const pairs = scheduledStoreSlots(stores, targetDate, targetDriverId);
+  const pairs = scheduledStoreSlots(stores, targetDate, targetDriverId, patients);
   for (const { store, slot } of pairs) {
     try {
       const res = await base44.functions.invoke('ensurePickupForDelivery', {
@@ -168,6 +189,7 @@ export async function ensureDefaultPickupsForDay({
   driverName = '',
   stores = [],
   allDeliveries = [],
+  patients = [],
 }) {
   const day = dayOf(targetDate);
   if (!day || !driverId) return { created: [], existing: [], createdAny: false };
@@ -180,6 +202,7 @@ export async function ensureDefaultPickupsForDay({
     targetDate: day,
     targetDriverId: driverId,
     targetDriverName: driverName,
+    patients,
   });
   console.log(`[defaultPickups] ${day} had no pickups for ${driverName || driverId} — created ${created.length}`);
   return { created, existing: [], createdAny: created.length > 0 };
@@ -234,7 +257,7 @@ export async function resolveTransferPlacement({
     const serverPickups = await fetchPickupsForDay(nextDate, targetDriverId);
     existingPickups = dedupePickups([...existingPickups, ...serverPickups]);
     if (existingPickups.length === 0) {
-      createdPickups = await createDefaultPickups({ stores, targetDate: nextDate, targetDriverId, targetDriverName });
+      createdPickups = await createDefaultPickups({ stores, targetDate: nextDate, targetDriverId, targetDriverName, patients });
       console.log(`[transferPlacement] created ${createdPickups.length} default pickup(s) for ${targetDriverName || targetDriverId} on ${nextDate} before transferring the stop (the date had none)`);
     } else {
       console.log(`[transferPlacement] ${existingPickups.length} pickup(s) already on ${nextDate} for ${targetDriverName || targetDriverId}; none created`);

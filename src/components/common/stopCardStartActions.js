@@ -189,6 +189,9 @@ export function useStopCardStartActions({
                 driverName: delivery.driver_name,
                 stores,
                 allDeliveries: retryDateDeliveries,
+                // OWNER RULE (Dec 18 2026): pickup locations with no patients yet
+                // are skipped when the default pickups are generated.
+                patients,
               });
               if (_defaults.created.length) {
                 const _defById = new Map(retryDateDeliveries.map((d) => [String(d.id), d]));

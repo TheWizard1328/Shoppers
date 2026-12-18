@@ -898,6 +898,10 @@ async function _performRouteOptimizationInner({
           polylineApiKey,
           driverId,
           currentLocation,
+          // OWNER RULE (Dec 18 2026): a future-dated route must not be poly lined
+          // from the driver's live location — the first leg starts at the last
+          // finished stop or home, never where the driver is standing today.
+          deliveryDate,
           source,
         });
         _relinePatches = _reline.patches;

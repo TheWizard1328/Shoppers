@@ -395,8 +395,13 @@ export const buildServerOptimizeRequest = async ({
   // and no post-sequencing tie-break.
   try {
     if (active.length > 1) {
-      const _seedLat = Number(driverAppUser?.current_latitude);
-      const _seedLng = Number(driverAppUser?.current_longitude);
+      // OWNER RULE (Dec 18 2026): "when optimizing or poly lining routes that are
+      // on future dates it should ignore the driver's location". A future-dated
+      // route is not driven from where the driver stands today, so the seed falls
+      // back to their home instead of their live fix.
+      const _seedIsToday = String(deliveryDate || '').slice(0, 10) === edmontonTodayStr();
+      const _seedLat = _seedIsToday ? Number(driverAppUser?.current_latitude) : NaN;
+      const _seedLng = _seedIsToday ? Number(driverAppUser?.current_longitude) : NaN;
       const _seedOrigin = Number.isFinite(_seedLat) && Number.isFinite(_seedLng)
         ? { lat: _seedLat, lng: _seedLng } : null;
       const _homeLat = Number(driverAppUser?.home_latitude);

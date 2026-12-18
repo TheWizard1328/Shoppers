@@ -82,6 +82,9 @@ const redrawLegsAfterRenumber = async ({ driverId, deliveryDate, deliveries }) =
       appUsers,
       hereApiKey,
       driverId,
+      // OWNER RULE (Dec 18 2026): future-dated routes are never poly lined from
+      // the driver's live location.
+      deliveryDate,
       source: 'stop_order_repair',
     });
     const patches = out?.patches;

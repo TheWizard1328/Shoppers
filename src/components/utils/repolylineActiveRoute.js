@@ -18,6 +18,7 @@
  */
 
 import { pickDeviationVias } from '@/components/utils/deviationViaPicker';
+import { edmontonTodayKey } from '@/components/utils/albertaTime';
 import { decodeGooglePolyline, encodeGooglePolyline, getMultiStopRouteByProvider, mergeGooglePolylines, legEndsAtStop } from './routePolylineGenerator';
 import { getOrFetchPolylineConfig } from './polylineKeyStore';
 import { resolvePolylineOrigin } from './polylineOriginRules';
@@ -42,6 +43,7 @@ export async function repolylineActiveRoute({
   driverId = null,
   userName = null,
   currentLocation = null,
+  deliveryDate = null,
   source = 'optimizer',
 } = {}) {
   const patches = new Map();
@@ -79,13 +81,27 @@ export async function repolylineActiveRoute({
   //    that stop's deviation points, then the live position as a WAYPOINT, and
   //    ends at the stop. Live GPS is never an origin.
   const driverRec = (appUsers || []).find((au) => String(au?.user_id || '') === String(driverId) || String(au?.id) === String(driverId)) || null;
+  // OWNER RULE (Dec 18 2026): "when optimizing or poly lining routes that are on
+  // future dates it should ignore the driver's location when poly lining the
+  // first leg." The live fix only ever describes TODAY: on a future-dated route
+  // it was being pushed into the first leg as a via point, so tomorrow's (or next
+  // week's) opening leg bent through wherever the driver happened to be standing.
+  // Same rule the engine already applies to its own via (Oct 1 2026: live GPS only
+  // belongs on today's route). The date comes from the caller, or from the rows
+  // themselves when the caller does not pass one.
+  const _routeDate = String(deliveryDate || merged.find((d) => d?.delivery_date)?.delivery_date || '').slice(0, 10);
+  const _routeIsToday = !_routeDate || _routeDate === edmontonTodayKey();
   let liveVia = null;
-  if (currentLocation && Number.isFinite(Number(currentLocation.lat))) {
-    liveVia = { lat: Number(currentLocation.lat), lon: Number(currentLocation.lng ?? currentLocation.lon) };
-  } else {
-    const lat = Number(driverRec?.current_latitude);
-    const lng = Number(driverRec?.current_longitude);
-    if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) liveVia = { lat, lon: lng };
+  if (_routeIsToday) {
+    if (currentLocation && Number.isFinite(Number(currentLocation.lat))) {
+      liveVia = { lat: Number(currentLocation.lat), lon: Number(currentLocation.lng ?? currentLocation.lon) };
+    } else {
+      const lat = Number(driverRec?.current_latitude);
+      const lng = Number(driverRec?.current_longitude);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) liveVia = { lat, lon: lng };
+    }
+  } else if (currentLocation || driverRec?.current_latitude != null) {
+    console.log(`[FullRepolyline] ${source} — ${_routeDate} is not today, the driver's live location is ignored for the first leg`);
   }
   const homePosition = (Number.isFinite(Number(driverRec?.home_latitude)) && Number.isFinite(Number(driverRec?.home_longitude)) && Number(driverRec?.home_latitude) !== 0)
     ? { lat: Number(driverRec.home_latitude), lon: Number(driverRec.home_longitude) }
