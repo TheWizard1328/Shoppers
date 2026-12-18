@@ -103,8 +103,15 @@ export function projectDriverPayroll({
   const currentPace = daysElapsed > 0 ? deliveries / daysElapsed : 0;
 
   // Weight of the driver's OWN pace. Zero until they have delivered something,
-  // then it climbs to full over PROJECTION_BLEND_DAYS days.
-  const blend = deliveries > 0 ? Math.min(1, Math.max(0, daysElapsed / PROJECTION_BLEND_DAYS)) : 0;
+  // then it climbs over PROJECTION_BLEND_DAYS days — and it can never exceed the
+  // share of the period that has actually elapsed. Without that second cap a hot
+  // first two days (31 deliveries a day against a 17-a-day norm) claimed 40% of
+  // the weight and projected a figure bigger than the driver's best full period
+  // (owner report Dec 17 2026: the projected values looked like a whole month
+  // rather than this pay cycle). Day 2 of 16 now carries 12.5% of the weight.
+  const warmupWeight = Math.min(1, Math.max(0, daysElapsed / PROJECTION_BLEND_DAYS));
+  const elapsedShare = Math.min(1, daysElapsed / periodDays);
+  const blend = deliveries > 0 ? Math.min(warmupWeight, elapsedShare) : 0;
   const pacePerDay = blend * currentPace + (1 - blend) * historyPace;
   if (!(pacePerDay > 0)) return null;
 
@@ -155,6 +162,28 @@ const CACHE_TTL_MS = 10 * 60 * 1000;
 const _cache = new Map();
 const _inflight = new Map();
 
+// The Payroll table carries the same period twice when a driver's cycle was
+// re-saved (Robert has both 11-15..11-29 and 11-16..11-30, identical figures).
+// Counting both doubles that period's days AND deliveries, so the average is
+// skewed; two rows that overlap by most of the shorter one are one period.
+const OVERLAP_DUPLICATE_RATIO = 0.6;
+
+const dropOverlappingDuplicates = (entries) => {
+  const sorted = [...entries].sort((a, b) => a.start - b.start || b.days - a.days);
+  const kept = [];
+  sorted.forEach((entry) => {
+    const duplicate = kept.some((other) => {
+      const overlapStart = entry.start > other.start ? entry.start : other.start;
+      const overlapEnd = entry.end < other.end ? entry.end : other.end;
+      const overlapDays = daysInclusive(overlapStart, overlapEnd);
+      if (overlapDays <= 0) return false;
+      return overlapDays / Math.min(entry.days, other.days) >= OVERLAP_DUPLICATE_RATIO;
+    });
+    if (!duplicate) kept.push(entry);
+  });
+  return kept;
+};
+
 const groupHistoryRows = (rows) => {
   const byDriver = new Map();
   const seen = new Set();
@@ -175,7 +204,10 @@ const groupHistoryRows = (rows) => {
     const earnings = Number(row?.net_pay) || 0;
     const deliveries = Number(row?.total_deliveries) || 0;
     if (!byDriver.has(driverId)) byDriver.set(driverId, []);
-    byDriver.get(driverId).push({ deliveries, earnings, days });
+    byDriver.get(driverId).push({ deliveries, earnings, days, start, end });
+  });
+  byDriver.forEach((entries, driverId) => {
+    byDriver.set(driverId, dropOverlappingDuplicates(entries).map(({ deliveries: d, earnings: e, days: dy }) => ({ deliveries: d, earnings: e, days: dy })));
   });
   return byDriver;
 };
