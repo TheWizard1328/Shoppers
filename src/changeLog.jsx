@@ -26,7 +26,7 @@
 // Add one entry per shipped change, with the build number of the push that
 // carried it. Keep it to one short sentence.
 
-export const BUILD_NUMBER = 123;
+export const BUILD_NUMBER = 124;
 
 /**
  * PUSH COUNT — the monotonic per-push counter (git commit count), injected by
@@ -156,6 +156,7 @@ export const CHANGE_LOG = [
   { build: 56, area: 'Sidebar', audience: 'owner', summary: 'The version number is plain text again and the update log lives on its own Change Logs link under it.' },
   { build: 57, area: 'Theme', audience: 'all', summary: 'A refresh can no longer come up part dark on a dark computer: the app starts from the theme you last saved instead of guessing from the system first. The Change Logs link also sits tighter under the version number.' },
   { build: 58, area: 'Patients', audience: 'dispatchers+admins', summary: 'Edited patient distances now save and stay: opening the edit form no longer wipes the stored distance and replaces it with a fresh lookup, and the stop panel only re-heals a distance that is still the straight-line value.' },
+  { build: 124, area: 'Square Balances', audience: 'admins', summary: 'Uncollected By Driver cards now use the same width band as the store cards, wrapping and centring the same way.' },
   { build: 123, area: 'Square Balances', audience: 'admins', summary: 'Fixed a crash on the balances page after the Payment discrepancies section was removed.' },
   { build: 122, area: 'Square Balances', audience: 'admins', summary: 'The Payment discrepancies section is gone. In its place, above the badge guide, Uncollected By Driver shows one card per driver with every open COD, in driver order.' },
   { build: 122, area: 'Square Balances', audience: 'admins', summary: 'Collection type badges no longer flicker between payment types when the balances page refreshes in the background.' },

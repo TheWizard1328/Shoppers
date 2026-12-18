@@ -5759,20 +5759,32 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         const grandCount = groups.reduce((a, g) => a + g.count, 0);
         const sumOfRows = (rows) => rows.reduce((a, r) => a + (Number(r.amount) || 0), 0);
         return (
-          <div className="mt-4 rounded-xl border border-slate-200 dark:border-slate-700/60 bg-white dark:bg-slate-800/60 p-3 space-y-2">
+          <div className="mt-4 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div className="text-sm font-semibold text-slate-700 dark:text-slate-200">Uncollected By Driver</div>
               <div className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400">{grandCount} COD{grandCount === 1 ? '' : 's'} · {fmtMoney(grandTotal)}</div>
             </div>
+            {/* SAME WIDTH AS THE STORE CARDS (owner request Dec 18 2026: "Those new
+                Uncollected By Driver cards lets make them the same width as the store
+                cards"). Each driver card rides the identical flex row and width band
+                the store cards use — 320 min / 380 max, 340 basis, flex-1, full width
+                on a phone — so a driver card sits directly under a store card instead
+                of stretching the whole page, and the row wraps and centres the same
+                way. Header and body mirror the store card shell: a px-4 pt-3 pb-2
+                header with a bottom rule, then a py-2 px-2 body. */}
+            <div className="flex flex-wrap justify-center gap-3">
             {groups.map((g) =>
-              <div key={g.key} className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 px-2.5 py-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-[13px] font-semibold text-slate-900 dark:text-slate-50 truncate">{g.driverName || (g.driverId ? driverNameById.get(String(g.driverId)) : null) || 'No driver'}</span>
-                    <span className="shrink-0 rounded-full bg-amber-100 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 px-1.5 text-[10px] font-semibold tabular-nums text-amber-700 dark:text-amber-300 leading-4">{g.count}</span>
+              <div key={g.key} className="rounded-xl border-2 bg-white dark:bg-slate-900 overflow-hidden w-full min-w-0 sm:w-[360px] sm:min-w-[320px] sm:max-w-[380px] sm:flex-1 sm:basis-[340px]" style={{ borderColor: 'var(--border-slate-200, #e2e8f0)' }}>
+                <div className="px-4 pt-3 pb-2 border-b border-slate-100 dark:border-slate-800">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-50 truncate">{g.driverName || (g.driverId ? driverNameById.get(String(g.driverId)) : null) || 'No driver'}</div>
+                      <div className="text-slate-400 text-[13px]">{g.count} uncollected COD{g.count === 1 ? '' : 's'}</div>
+                    </div>
+                    <div className="shrink-0 text-sm font-bold tabular-nums text-amber-600 dark:text-amber-400">{fmtMoney(g.total)}</div>
                   </div>
-                  <span className="shrink-0 text-sm font-bold tabular-nums text-amber-600 dark:text-amber-400">{fmtMoney(g.total)}</span>
                 </div>
+                <div className="py-2 px-2">
                 <CardCodList
                   hideDriverBadge
                   sections={[
@@ -5793,9 +5805,10 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                   onRefundCod={refundCod}
                   combineCandidates={combineCandidates}
                   locationOrder={(config?.locations || []).map((l) => l.location_id)} />
-                
+                </div>
               </div>
             )}
+            </div>
           </div>);
       })()}
 
