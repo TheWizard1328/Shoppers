@@ -995,6 +995,36 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // the loaded render and React throws (owner report Dec 3 2026: an error on
   // loading the Square Balances page).
   const busSync = useSquareSyncState();
+  // DRIVER SORT ORDER (owner request Dec 17 2026, fixed Dec 18 2026): the
+  // Uncollected By Driver cards follow the app's DRIVER ORDER, never alphabetical
+  // — the same rule as the Route Metrics filters (AppUser.sort_order, then name).
+  // The index is keyed by BOTH AppUser.id AND AppUser.user_id because a delivery's
+  // driver_id holds the USER id (Mathew's rows carry 6afa2c37…, his AppUser row's
+  // user_id, while the AppUser record itself is 6afa2cb4…). Keying on id alone made
+  // every lookup miss, so every card fell to the tie-break and the list came out
+  // alphabetical — exactly what the owner reported. The name map is keyed the same
+  // way so a row that lost its driver_name stamp still lands under its driver.
+  // Filled by the AppUser list this page already loads for the badge colours, so it
+  // costs no extra read and can never disagree with them.
+  const [driverOrderIndex, setDriverOrderIndex] = useState(() => new Map());
+  const [driverNameById, setDriverNameById] = useState(() => new Map());
+  const applyDriverOrder = useCallback((users) => {
+    const index = new Map();
+    const names = new Map();
+    sortUsers(users || []).forEach((u, i) => {
+      if (!u) return;
+      const keys = [u.user_id, u.id].filter(Boolean).map(String);
+      if (!keys.length) return;
+      const nm = u.full_name || u.user_name || [u.first_name, u.last_name].filter(Boolean).join(' ') || null;
+      for (const k of keys) {
+        if (!index.has(k)) index.set(k, i);
+        if (nm && !names.has(k)) names.set(k, nm);
+      }
+    });
+    setDriverOrderIndex(index);
+    setDriverNameById(names);
+  }, []);
+
   // DASHBOARD DRIVER COLOURS (owner request Dec 3 2026): register the AppUser
   // list so every DriverBadge paints the SAME colour the driver has on the map
   // legend (getDriverColor uses sort_order, not a name hash).
@@ -1006,6 +1036,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         const users = await base44.entities.AppUser.list('user_name', 500).catch(() => []);
         if (cancelled || !users) return;
         registerDriverColors(users);
+        // Same list drives the Uncollected By Driver card order (owner report
+        // Dec 18 2026: those cards must follow the driver sort order).
+        applyDriverOrder(users);
         // Re-render so badges painted before the list landed pick up the colour.
         setDriverColorTick((n) => n + 1);
       } catch (e) {
@@ -1173,36 +1206,6 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // 'month' = single-month day table, 'year' = full-year month-by-month graph
   // (owner spec Oct 28 2026) — toggle sits in the dialog header top-right.
   const [feesViewMode, setFeesViewMode] = useState('month');
-  // DRIVER SORT ORDER (owner request Dec 17 2026): the Uncollected By Driver cards
-  // follow the app's DRIVER ORDER, never alphabetical — the same rule as the Route
-  // Metrics filters (AppUser.sort_order, then name). Read from the offline mirror
-  // first so it costs no server call.
-  const [driverOrderIndex, setDriverOrderIndex] = useState(() => new Map());
-  // Driver ids -> display name, so a row whose delivery lost its driver_name stamp
-  // still lands under the right driver card instead of "No driver".
-  const [driverNameById, setDriverNameById] = useState(() => new Map());
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      let users = [];
-      try {users = await offlineDB.getAll(offlineDB.STORES.APP_USERS);} catch {/* mirror not warm */}
-      if (!Array.isArray(users) || !users.length) {
-        users = await base44.entities.AppUser.list().catch(() => []);
-      }
-      if (!alive) return;
-      const index = new Map();
-      const names = new Map();
-      sortUsers(users || []).forEach((u, i) => {
-        if (!u?.id) return;
-        index.set(String(u.id), i);
-        const nm = u.full_name || u.user_name || [u.first_name, u.last_name].filter(Boolean).join(' ') || null;
-        if (nm) names.set(String(u.id), nm);
-      });
-      setDriverOrderIndex(index);
-      setDriverNameById(names);
-    })();
-    return () => {alive = false;};
-  }, []);
   const loadConfig = useCallback(async (fresh = false) => {
     // OWNER REPORT (Nov 26 2026: "2 different sets of store card balances on
     // two instances, even after Refresh"). The cached read can serve an OLD
