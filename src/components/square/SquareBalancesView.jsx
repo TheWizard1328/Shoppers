@@ -10,6 +10,7 @@ import { RefreshCw, Wallet, Landmark, PiggyBank, Receipt, ArrowLeftRight, Credit
 import StoreFeesByDay from "./StoreFeesByDay";
 import { toast } from "sonner";
 import { isAppOwner, userHasRole } from "@/components/utils/userRoles";
+import { sortUsers } from "@/components/utils/sorting";
 import { edmontonBusinessDayKey, edmontonWallString, parseAnyTimestamp } from "@/components/utils/albertaTime";
 import { changeCodTender, refundCodDelivery } from "./codTenderActions";
 import { sumAdjustmentsByLoc, liveDeductKeysByLoc } from '@/components/utils/cardBalanceAdjustments';
@@ -20,7 +21,6 @@ import { setRowsSnapshot, rowsSignature } from "./squareBalancesRowsSnapshot";
 import { fetchLatestSharedSnapshot, subscribeSharedSnapshot } from "./squareBalancesSharedSnapshot";
 import { invalidateLedgerWindows } from "./useSquareBalancesSummary";
 import { EDITOR_HOST_DEVICE_NAME, getCurrentDevice } from "@/components/utils/deviceManager";
-import PaymentDiscrepanciesList from "./PaymentDiscrepanciesList";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { StoreAbbrevBadge, DriverBadge, registerDriverColors } from "./CodCardBadges";
 import useManualSwipes from "./useManualSwipes";
@@ -178,7 +178,13 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
   canEditNotes = false, balanceNotesById = {}, driverNotesById = {}, onEditNote = null, onViewDriverNote = null,
   // PENDING SWIPES SECTION (owner request Nov 23 2026): sits directly above
   // Collected with the same header + card styling as the other sections.
-  pendingSwipes = null, onDismissSwipe = null }) {
+  pendingSwipes = null, onDismissSwipe = null,
+  // UNCOLLECTED BY DRIVER (owner request Dec 17 2026): the per-driver cards reuse
+  // these exact rows, and the card header already names the driver, so the row
+  // badge is suppressed there ("all the same card layouts minus the Driver
+  // badges"). Rows also carry their own locId on that screen because one driver
+  // can owe money on more than one store card.
+  hideDriverBadge = false }) {
   // OWNER REQUEST (Nov 26 2026): a card whose delivery is NOT today shows its
   // delivery date under the time, on the fee row, left justified — and only
   // when the row is not today's delivery.
@@ -210,6 +216,9 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
   // with the three states instead of cycling through them on each tap.
   const [spendPick, setSpendPick] = useState(null); // { row, x, y, anchorBottom }
   const [cashPickBusy, setCashPickBusy] = useState(false);
+  // A row may name its own card (Uncollected By Driver groups a driver across
+  // every store card), so the tender conversion targets that row's card first.
+  const locFor = (row) => row?.locId || cardLocId;
   const swipeRows = pendingSwipes?.rows || [];
   const hasRows = swipeRows.length > 0 || !!(sections && sections.some((s) => s.rows.length > 0));
   // Loading placeholder: show the three section headers (Collected today /
@@ -516,7 +525,7 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
                   // OWNER SPEC (Nov 10 2026): a failed delivery's badge opens
                   // the same Set tender menu so it can become Debit, Credit or
                   // Refunded — it no longer jumps straight to the refund mark.
-                  setCashPick({ row: r, label: 'Failed', kind: 'failed', cashRows: [], tappedLocId: cardLocId, sel: {}, x: rect.left, y: below ? rect.bottom + 6 : rect.top, anchorBottom: !below });
+                  setCashPick({ row: r, label: 'Failed', kind: 'failed', cashRows: [], tappedLocId: locFor(r), sel: {}, x: rect.left, y: below ? rect.bottom + 6 : rect.top, anchorBottom: !below });
                 }}
                 title="Tap to set this failed COD to Debit, Credit or Refunded"
                 // No role="button" (same min-height CSS trap as the pills).
@@ -542,8 +551,8 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
                   combineCandidates :
                   (sections || []).flatMap((sec) => (sec?.rows || []).filter((x) => x && x.cashAwaitingSquare && !x.pendingPickup && !x.inTransit));
                   const cashRows = statusLabel === 'Cash' ?
-                  candSrc.filter((x) => x && !!x.delivery_id && String(x.delivery_id) !== String(r.delivery_id) && String(x.locId || cardLocId || '') === String(cardLocId || '')) : [];
-                  setCashPick({ row: r, label: statusLabel, kind: 'cash', cashRows, tappedLocId: cardLocId, sel: {}, x: rect.left, y: below ? rect.bottom + 6 : rect.top, anchorBottom: !below });
+                  candSrc.filter((x) => x && !!x.delivery_id && String(x.delivery_id) !== String(r.delivery_id) && String(x.locId || locFor(r) || '') === String(locFor(r) || '')) : [];
+                  setCashPick({ row: r, label: statusLabel, kind: 'cash', cashRows, tappedLocId: locFor(r), sel: {}, x: rect.left, y: below ? rect.bottom + 6 : rect.top, anchorBottom: !below });
                 }}
                 title="Tap to change this tender (Debit / Credit / Cash)"
                 // No role="button" (same min-height CSS trap as the pills).
@@ -592,7 +601,7 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
                                 between the date and the status pill now names the driver
                                 this COD is assigned to. Truncates on narrow cards so the
                                 status pill keeps its place. */}
-                  {r.driverName &&
+                  {r.driverName && !hideDriverBadge &&
                       <DriverBadge name={r.driverName} driverId={r.driver_id} />}
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -1155,29 +1164,45 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // cards assigned to their stores for the current date).
   const restricted = Array.isArray(visibleLocationIds);
 
-  // ── PAYMENT DISCREPANCIES (owner spec Oct 9 2026 night) ──────────────────
-  // The backend Square Balances updater (squareBalancesCompute) compares every
-  // recorded COD collection type against what Square actually saw (60-day
-  // window) and writes action='discrepancy' records here. The viewer below is
-  // ALWAYS visible while open discrepancies exist; the owner CONFIRMS a
-  // record to apply the recorded→actual type fix (with the normal
-  // fee/loan/folder math) or DISMISSES it after review. No auto-updates of
-  // the in-app collection type happen anywhere — detection only flags.
-  const [paymentDiscrepancies, setPaymentDiscrepancies] = useState([]);
+  // PAYMENT DISCREPANCIES SECTION REMOVED (owner request Dec 17 2026): "lets
+  // remove the Payment discrepancies section". The backend updater still flags
+  // disagreements, but the page no longer lists them; the Uncollected By Driver
+  // section now sits in its place above the badge guide.
   // OWNER FEATURE (Oct 27 2026): per-card Fees-by-day panel toggle - one card open at a time.
   const [feesByDayLoc, setFeesByDayLoc] = useState(null);
   // 'month' = single-month day table, 'year' = full-year month-by-month graph
   // (owner spec Oct 28 2026) — toggle sits in the dialog header top-right.
   const [feesViewMode, setFeesViewMode] = useState('month');
-  const [discrepancyBusy, setDiscrepancyBusy] = useState(false);
-  const loadPaymentDiscrepancies = useCallback(async () => {
-    try {
-      const rows = await base44.entities.CodBadgeChangeLog.filter({ action: 'discrepancy', status: 'open' }, '-changed_at', 100, 0);
-      setPaymentDiscrepancies(Array.isArray(rows) ? rows : []);
-    } catch (_) {/* entity/filter not available on this env */}
+  // DRIVER SORT ORDER (owner request Dec 17 2026): the Uncollected By Driver cards
+  // follow the app's DRIVER ORDER, never alphabetical — the same rule as the Route
+  // Metrics filters (AppUser.sort_order, then name). Read from the offline mirror
+  // first so it costs no server call.
+  const [driverOrderIndex, setDriverOrderIndex] = useState(() => new Map());
+  // Driver ids -> display name, so a row whose delivery lost its driver_name stamp
+  // still lands under the right driver card instead of "No driver".
+  const [driverNameById, setDriverNameById] = useState(() => new Map());
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      let users = [];
+      try {users = await offlineDB.getAll(offlineDB.STORES.APP_USERS);} catch {/* mirror not warm */}
+      if (!Array.isArray(users) || !users.length) {
+        users = await base44.entities.AppUser.list().catch(() => []);
+      }
+      if (!alive) return;
+      const index = new Map();
+      const names = new Map();
+      sortUsers(users || []).forEach((u, i) => {
+        if (!u?.id) return;
+        index.set(String(u.id), i);
+        const nm = u.full_name || u.user_name || [u.first_name, u.last_name].filter(Boolean).join(' ') || null;
+        if (nm) names.set(String(u.id), nm);
+      });
+      setDriverOrderIndex(index);
+      setDriverNameById(names);
+    })();
+    return () => {alive = false;};
   }, []);
-  useEffect(() => {if (ownerCanEdit) loadPaymentDiscrepancies();}, [ownerCanEdit, loadPaymentDiscrepancies]);
-
   const loadConfig = useCallback(async (fresh = false) => {
     // OWNER REPORT (Nov 26 2026: "2 different sets of store card balances on
     // two instances, even after Refresh"). The cached read can serve an OLD
@@ -1213,6 +1238,18 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // ── Manual Card Spend marks (owner spec Oct 6 2026) ──
   const [manualSpendMarks, setManualSpendMarks] = useState({});
   const manualSpendMarksRef = useRef({});
+  // COLLECTION TYPE STICKINESS (owner report Dec 17 2026: "every time the balances
+  // page does a background refresh some of the Collection Type badges flicker
+  // between different payment types"). A collected row's badge word comes from two
+  // sources that land at different moments — the delivery's own cod_payments and the
+  // Square ledger row proving a cash-recorded COD really settled on a card (a live
+  // 500-row read that other devices' shared snapshots also repaint). When a refresh
+  // lands the weaker source first the word flips (Debit -> Credit -> Debit) although
+  // nothing about the delivery changed. The first word painted for a delivery is
+  // remembered with a fingerprint of that delivery's own tender state; while the
+  // fingerprint holds, the remembered word wins, and a real correction (tender edit,
+  // new spend stamp, refund) changes the fingerprint and takes over immediately.
+  const collectionLabelRef = useRef(new Map()); // delivery_id -> { label, fp }
   const spendMarksRecordIdRef = useRef(null);
   const spendMarksSeq = useRef(0);
   const loadSpendMarks = useCallback(async () => {
@@ -1353,73 +1390,6 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       return false;
     }
   }, [config]);
-
-  const confirmDiscrepancy = useCallback(async (rec, linkedDeliveryIds = []) => {
-    if (!rec?.delivery_id || discrepancyBusy) return;
-    setDiscrepancyBusy(true);
-    try {
-      const wanted = String(rec.actual_type || '').toLowerCase();
-      const tender = wanted === 'debit' ? 'Debit' : 'Credit';
-      // LINK AS ONE SWIPE (owner request Nov 5 2026): the Confirm Debit/Credit
-      // button takes the other discrepancies the owner ticked, and the whole set
-      // is applied as ONE card swipe — exactly the Cash badge popup flow on the
-      // store cards. `cashToCard` already accepts extra delivery ids and splits
-      // ONE swipe's fee/folder/loan cents across them.
-      const extras = (Array.isArray(linkedDeliveryIds) ? linkedDeliveryIds : []).
-      map((x) => String(x || '')).
-      filter((x) => x && x !== String(rec.delivery_id));
-      let ok = false;
-      if (rec.discrepancy_kind === 'cash_swiped') {
-        ok = await cashToCard(rec.delivery_id, tender, extras);
-      } else if (rec.discrepancy_kind === 'type_mismatch') {
-        ok = await fixTenderType(rec.delivery_id, rec.actual_type);
-        if (ok && extras.length) {
-          for (const id of extras) {
-            const also = await fixTenderType(id, rec.actual_type).catch(() => false);
-            if (!also) toast.error('One linked discrepancy could not be applied — check it again');
-          }
-        }
-      } else {
-        toast.error('This discrepancy type is review-only — dismiss it once checked');
-        return;
-      }
-      if (!ok) return;
-      const nowIso = new Date().toISOString();
-      const byName = currentUser?.full_name || currentUser?.email || null;
-      const touched = [String(rec.id), ...extras];
-      await Promise.all(touched.map((chgId) =>
-      base44.entities.CodBadgeChangeLog.update(String(chgId), {
-        status: 'confirmed', confirmed_at: nowIso, confirmed_by_name: byName
-      }).catch(() => {})));
-      const linkedSet = new Set(extras);
-      setPaymentDiscrepancies((prev) => prev.filter((x) => {
-        if (String(x.id) === String(rec.id)) return false;
-        // linked rows clear too when they point at one of the linked deliveries
-        return !linkedSet.has(String(x.delivery_id || ''));
-      }));
-      toast.success(extras.length ?
-      `Confirmed as one ${tender.toLowerCase()} swipe — ${extras.length + 1} discrepancies` :
-      'Discrepancy confirmed and applied');
-    } finally {
-      setDiscrepancyBusy(false);
-    }
-  }, [cashToCard, fixTenderType, currentUser, discrepancyBusy]);
-
-  const dismissDiscrepancy = useCallback(async (rec) => {
-    if (!rec?.id || discrepancyBusy) return;
-    setDiscrepancyBusy(true);
-    try {
-      await base44.entities.CodBadgeChangeLog.update(String(rec.id), {
-        status: 'dismissed',
-        confirmed_at: new Date().toISOString(),
-        confirmed_by_name: currentUser?.full_name || currentUser?.email || null
-      }).catch(() => {});
-      setPaymentDiscrepancies((prev) => prev.filter((x) => x.id !== rec.id));
-      toast.success('Discrepancy dismissed');
-    } finally {
-      setDiscrepancyBusy(false);
-    }
-  }, [currentUser, discrepancyBusy]);
 
   // Explicit setter used by the dropdown (owner spec Nov 22 2026). Kept next to
   // markCardSpend so both share one persistence path and one rollback.
@@ -2066,7 +2036,19 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             if (!isCollectedLedgerStatus(e?.status)) continue;
             if (edmontonBusinessDayKey(parseAnyTimestamp(e.occurred_at)) !== today) continue;
             const k = String(e.delivery_id);
-            if (!swipedTodayByDelivery.has(k)) swipedTodayByDelivery.set(k, e);
+            const prevPick = swipedTodayByDelivery.get(k);
+            if (!prevPick) {swipedTodayByDelivery.set(k, e);continue;}
+            // DETERMINISTIC PICK (owner report Dec 17 2026 flicker): the badge word
+            // is this row's card brand, and a delivery CAN be named by more than one
+            // collection row (a re-swipe, a corrected tender), so keeping whichever
+            // row the 500-row page happened to return first flipped the badge between
+            // Debit and Credit as the page order shifted. Earliest row wins, tie-broken
+            // by square_id, so the same row is chosen on every refresh.
+            const prevAt = Number(parseAnyTimestamp(prevPick.occurred_at)) || 0;
+            const nextAt = Number(parseAnyTimestamp(e.occurred_at)) || 0;
+            const prevKey = `${prevAt}|${String(prevPick.square_id || '')}`;
+            const nextKey = `${nextAt}|${String(e.square_id || '')}`;
+            if (nextKey < prevKey) swipedTodayByDelivery.set(k, e);
           }
           break;
         }
@@ -2215,7 +2197,25 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // delivery from the list. Every marker/timestamp guard that used to sit
         // here is gone, so the page cannot disagree with the delivery again.
         if (!isCard && !refundedAt && !settledOnSquare) continue;
-        const effLabel = refundedAt ? 'Refunded' : (settledOnSquare && !isCard ? (/interac/i.test(String(swipedEntry?.card_brand || '')) ? 'Debit' : 'Credit') : label);
+        const effLabelRaw = refundedAt ? 'Refunded' : (settledOnSquare && !isCard ? (/interac/i.test(String(swipedEntry?.card_brand || '')) ? 'Debit' : 'Credit') : label);
+        // Keep the painted word while the delivery's own tender state is unchanged
+        // (see collectionLabelRef): a refresh that lands the weaker source first can
+        // no longer repaint the badge.
+        const labelFp = [
+          String(d?.cod_card_spend_at || ''),
+          String(d?.updated_date || ''),
+          refundedAt,
+          types.join(','),
+          String(paidSum)
+        ].join('|');
+        const labelMemo = collectionLabelRef.current.get(String(d.id));
+        let effLabel = effLabelRaw;
+        if (labelMemo && labelMemo.fp === labelFp && labelMemo.label) {
+          effLabel = labelMemo.label;
+        } else {
+          if (collectionLabelRef.current.size > 4000) collectionLabelRef.current.clear();
+          collectionLabelRef.current.set(String(d.id), { label: effLabelRaw, fp: labelFp });
+        }
 
         const gross = refundedAt ? Number(d?.cod_refunded_amount || 0) : (required > 0 ? required : paidSum) / 100;
         const mark = manualSpendMarksRef.current?.[String(d.id)];
@@ -4445,6 +4445,14 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         : t.attributed_location_id === activeTransferFilter)
     : transferFeed;
 
+  // ── UNCOLLECTED BY DRIVER (owner request Dec 17 2026) ──────────────────────
+  // "give a new card per driver showing all of the uncollected COD's with all the
+  // same card layouts minus the Driver badges. Order the cards via the driver
+  // sort orders too." Filled by each location card below from the exact rows its
+  // own Uncollected sections just built, so the two views can never disagree;
+  // read back by the section that sits above the badge guide.
+  const uncollectedByDriver = new Map();
+
   const trueUpDays = daysSince(config.trued_up_at);
   // One busy flag for the button: a tap sync, the page-load sync, or any background sync on the shared bus.
   const buttonBusy = isSyncing || isBootSyncing || busSync.busy;
@@ -5092,6 +5100,22 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                     driverTapped: driverTappedMark(it.delivery_id),
                     cashAwaitingSquare: !!it.cashAwaitingSquare
                   }));
+                  // Feed the per-driver cards with the two Uncollected lists this
+                  // card just built (same objects, same order), tagging each row
+                  // with its card so a tender fix still targets the right store.
+                  for (const [bucket, rowsIn] of [['today', uncollectedTodayRows], ['past', pastUncollectedRows]]) {
+                    for (const rowIn of rowsIn) {
+                      if (!rowIn) continue;
+                      const gKey = String(rowIn.driver_id || '') || (rowIn.driverName ? `name:${rowIn.driverName}` : '');
+                      if (!gKey) continue;
+                      if (!uncollectedByDriver.has(gKey)) {
+                        uncollectedByDriver.set(gKey, { key: gKey, driverId: rowIn.driver_id || null, driverName: rowIn.driverName || null, today: [], past: [] });
+                      }
+                      const grp = uncollectedByDriver.get(gKey);
+                      if (!grp.driverName && rowIn.driverName) grp.driverName = rowIn.driverName;
+                      grp[bucket].push({ ...rowIn, key: `drv-${bucket}-${loc.location_id}-${rowIn.key}`, locId: loc.location_id, locName: loc.name || loc.location_id });
+                    }
+                  }
                   // OWNER RULE (Nov 3 2026): a completed COD marked Not Tapped
                   // keeps its row on the store card even after its collected
                   // date has passed — the MONEY is neutral, the row is not. It
@@ -5719,6 +5743,66 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         </div>
       }
 
+      {/* UNCOLLECTED BY DRIVER (owner request Dec 17 2026) — one card per driver,
+             the same card layout as the store cards minus the Driver badges, ordered
+             by the app's driver sort order. Sits above the badge guide, where the
+             Payment Discrepancies section used to be. Drivers never see it (their
+             own rows are already the only ones they get). */}
+      {!driverScopeId && uncollectedByDriver.size > 0 && (() => {
+        const groups = [...uncollectedByDriver.values()].map((g) => {
+          const rows = [...g.today, ...g.past];
+          return { ...g, rows, count: rows.length, total: rows.reduce((a, r) => a + (Number(r.amount) || 0), 0) };
+        }).filter((g) => g.count > 0);
+        groups.sort((a, b) => {
+          const ai = a.driverId != null && driverOrderIndex.has(String(a.driverId)) ? driverOrderIndex.get(String(a.driverId)) : Number.MAX_SAFE_INTEGER;
+          const bi = b.driverId != null && driverOrderIndex.has(String(b.driverId)) ? driverOrderIndex.get(String(b.driverId)) : Number.MAX_SAFE_INTEGER;
+          if (ai !== bi) return ai - bi;
+          return String(a.driverName || '').localeCompare(String(b.driverName || ''));
+        });
+        const grandTotal = groups.reduce((a, g) => a + g.total, 0);
+        const grandCount = groups.reduce((a, g) => a + g.count, 0);
+        const sumOfRows = (rows) => rows.reduce((a, r) => a + (Number(r.amount) || 0), 0);
+        return (
+          <div className="mt-4 rounded-xl border border-slate-200 dark:border-slate-700/60 bg-white dark:bg-slate-800/60 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-sm font-semibold text-slate-700 dark:text-slate-200">Uncollected By Driver</div>
+              <div className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400">{grandCount} COD{grandCount === 1 ? '' : 's'} · {fmtMoney(grandTotal)}</div>
+            </div>
+            {groups.map((g) =>
+              <div key={g.key} className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 px-2.5 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-[13px] font-semibold text-slate-900 dark:text-slate-50 truncate">{g.driverName || (g.driverId ? driverNameById.get(String(g.driverId)) : null) || 'No driver'}</span>
+                    <span className="shrink-0 rounded-full bg-amber-100 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 px-1.5 text-[10px] font-semibold tabular-nums text-amber-700 dark:text-amber-300 leading-4">{g.count}</span>
+                  </div>
+                  <span className="shrink-0 text-sm font-bold tabular-nums text-amber-600 dark:text-amber-400">{fmtMoney(g.total)}</span>
+                </div>
+                <CardCodList
+                  hideDriverBadge
+                  sections={[
+                    g.today.length ? { label: 'Uncollected Today', color: '#d97706', rows: g.today, total: sumOfRows(g.today) } : null,
+                    g.past.length ? { label: 'Uncollected Past', color: '#64748b', rows: g.past, total: sumOfRows(g.past) } : null
+                  ].filter(Boolean)}
+                  canMarkSpend={!!currentUser}
+                  isOwner={ownerCanEdit}
+                  canEditNotes={canEditBalanceNotes}
+                  balanceNotesById={balanceNotesById}
+                  driverNotesById={driverNotesById}
+                  onEditNote={(row) => {setNoteTarget({ ...row, cardLocId: row?.locId || null });setNoteDraft(String(balanceNotesById[String(row.delivery_id)]?.note || ''));}}
+                  onViewDriverNote={(row, note) => setDriverNoteView({ patientName: row?.patientName || null, sub: row?.sub || null, amount: row?.amount, note })}
+                  onMarkSpend={markCardSpend}
+                  onSetSpendMode={setCardSpendMode}
+                  onMarkRefunded={markFailedRefunded}
+                  onCashToCard={cashToCard}
+                  onRefundCod={refundCod}
+                  combineCandidates={combineCandidates}
+                  locationOrder={(config?.locations || []).map((l) => l.location_id)} />
+                
+              </div>
+            )}
+          </div>);
+      })()}
+
       {/* HOW THE BADGES WORK (owner request Oct 9 2026): short usage guide
                for the clickable badges, collapsed by default at the bottom of the
                page. The S/F/L line is owner-only (drivers see settled amounts
@@ -5762,21 +5846,6 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         </div>
       </details>
 
-      {/* PAYMENT DISCREPANCIES (owner spec Oct 9 2026 night): every COD whose
-             recorded collection type disagrees with what Square actually saw
-             (60-day scan, flagged by the backend balances updater — no in-app
-             auto-updates). ALWAYS visible while open flags exist; Confirm
-             applies the recorded→actual fix with normal fee/loan/folder math,
-             Dismiss closes it after review. Owner-only. */}
-      {ownerCanEdit && paymentDiscrepancies.length > 0 &&
-      <PaymentDiscrepanciesList
-        discrepancies={paymentDiscrepancies}
-        discrepancyBusy={discrepancyBusy}
-        onConfirm={confirmDiscrepancy}
-        onDismiss={dismissDiscrepancy}
-        onRefresh={loadPaymentDiscrepancies} />
-
-      }
       </div>);
 
 }
