@@ -181,7 +181,6 @@ export default function PayrollMobileCard({
         grossSoFar: periodGross,
         deliveriesSoFar: data?.totalDeliveries || 0,
         taxAmount: periodTax,
-        bonusPay: periodBonus,
         deductions: [{ amount: periodDeductions }],
         appFeeAmount: periodAppFee,
         history: historyByDriver?.get?.(data.driver.id) || [],
@@ -189,7 +188,7 @@ export default function PayrollMobileCard({
       if (!cancelled) setProjection(next);
     })();
     return () => { cancelled = true; };
-  }, [currentPeriod?.start, currentPeriod?.end, data?.driver?.id, periodGross, data?.totalDeliveries, periodTax, periodBonus, periodAppFee, periodDeductions]);
+  }, [currentPeriod?.start, currentPeriod?.end, data?.driver?.id, periodGross, data?.totalDeliveries, periodTax, periodAppFee, periodDeductions]);
 
   // OWNER REQUEST (Dec 9 2026): the green check pays exactly what is still owed.
   // Same write path as the Paid box and Add to Paid, so the WebSocket

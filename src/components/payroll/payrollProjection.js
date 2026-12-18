@@ -14,8 +14,13 @@
 //     of the weight, because day 1-2 is one big day away from nonsense.
 //   • App fees and tax ARE projected, each at the rate the period is already
 //     showing, because both are rate-based on a normal pay run.
-//   • Bonuses and deductions are NOT projected — the period's present values are
-//     used verbatim, exactly as the owner asked.
+//   • Bonuses are LEFT OUT of the projected net entirely (owner, Dec 17 2026:
+//     "we should not include the bonus field for the net projections. Because
+//     bonuses are stuff added based on missing monies from previous payrolls and
+//     other stuff"). A bonus corrects an earlier period, so it is not earnings
+//     this cycle is trending toward — the actual Net row still carries it.
+//   • Deductions are NOT projected — the period's present values are used
+//     verbatim, exactly as the owner asked.
 //   • Nothing here writes anything. This is display only: Finalize, the PDF and
 //     the stored Payroll record never see a projected figure.
 import { base44 } from '@/api/base44Client';
@@ -74,7 +79,6 @@ export function projectDriverPayroll({
   grossSoFar = 0,
   deliveriesSoFar = 0,
   taxAmount = 0,
-  bonusPay = 0,
   deductions = [],
   appFeeAmount = 0,
   history = [],
@@ -128,16 +132,20 @@ export function projectDriverPayroll({
   const projectedGross = roundCurrency(Math.max(projectedDeliveries * perDelivery, gross));
 
   // Tax and app fees keep the exact rate the period is already showing (a normal
-  // pay run applies both as rates), bonuses and deductions stay as they are.
+  // pay run applies both as rates); deductions stay as they are and no bonus is
+  // added (see above).
   const taxRate = gross > 0 ? (Number(taxAmount) || 0) / gross : 0;
   const appFeeRate = gross > 0 ? (Number(appFeeAmount) || 0) / gross : 0;
   const projectedTax = roundCurrency(taxRate * projectedGross);
   const projectedAppFee = roundCurrency(appFeeRate * projectedGross);
 
+  // bonusPay is deliberately 0: a bonus makes up money missing from an earlier
+  // payroll, so it is never part of what this cycle is projecting (owner, Dec 17
+  // 2026). The actual Net row keeps it.
   const projectedNet = getPeriodNetAmount({
     grandTotal: projectedGross,
     taxAmount: projectedTax,
-    bonusPay,
+    bonusPay: 0,
     deductions,
     appFeeAmount: projectedAppFee,
   });

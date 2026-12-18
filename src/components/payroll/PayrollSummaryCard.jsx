@@ -1565,7 +1565,6 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
       Number(d.totalDeliveries) || 0,
       Number(d.taxAmount) || 0,
       sumDeductionAmounts(edits.deductions || d.deductionsArray || []),
-      Number(edits.bonusPay) || 0,
       isPeriodEndOfMonth ? Number(edits.appFeeAmount) || 0 : 0,
     ].join(':');
   }).join('|'), [driversWithDeliveries, driverEdits, isPeriodEndOfMonth]);
@@ -1590,7 +1589,6 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
           grossSoFar: d.grandTotal || 0,
           deliveriesSoFar: d.totalDeliveries || 0,
           taxAmount: d.taxAmount || 0,
-          bonusPay: extras.bonus,
           deductions: [{ amount: sumDeductionAmounts(edits.deductions || d.deductionsArray || []) }],
           appFeeAmount: extras.appFee,
           history: historyByDriver?.get?.(d.driver.id) || [],
