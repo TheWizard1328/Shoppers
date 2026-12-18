@@ -1937,13 +1937,27 @@ export default function DeliveryFormView({
                                 </div>
                               </div>
 
+                              {/* TEXT BADGES ON THE MOBILE FORM (owner report Dec 18 2026:
+                                  "the 2 text badges are missing still on the Add to Route
+                                  form", with the Prim. Phone and Alt. Phone fields circled).
+                                  Only the desktop branch below carried the pair, so the
+                                  compact mobile layout showed bare phone labels with no way
+                                  to switch SMS on or off. Same 1.5rem label row as the
+                                  Address / Unit # rows in this branch and the same TextBadge
+                                  as the desktop branch, so all four rows line up. */}
                               <div className="flex gap-3">
                                 <div className="flex-1 space-y-1">
-                                  <Label className="text-sm font-semibold text-body">Prim. Phone</Label>
+                                  <div className="flex items-center justify-between gap-1" style={{ height: '1.5rem' }}>
+                                    <Label className="text-sm font-semibold text-body">Prim. Phone</Label>
+                                    <TextBadge patient={selectedPatient} which="primary" disabled={isSaving} />
+                                  </div>
                                   <PhoneInput value={formData.patient_phone || ''} onChange={(v) => setFormData((p) => ({ ...p, patient_phone: v }))} data-hotkey-add="true" disabled={isSaving} className="h-9 text-sm" />
                                 </div>
                                 <div className="flex-1 space-y-1">
-                                  <Label className="text-sm font-semibold text-body">Alt. Phone</Label>
+                                  <div className="flex items-center justify-between gap-1" style={{ height: '1.5rem' }}>
+                                    <Label className="text-sm font-semibold text-body">Alt. Phone</Label>
+                                    <TextBadge patient={selectedPatient} which="secondary" disabled={isSaving} />
+                                  </div>
                                   <PhoneInput value={formData.patient_phone_secondary || ''} onChange={(v) => setFormData((p) => ({ ...p, patient_phone_secondary: v }))} data-hotkey-add="true" disabled={isSaving} className="h-9 text-sm" />
                                 </div>
                               </div>
