@@ -501,31 +501,39 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
           another card — or several at once for a combined view — without
           closing the dialog. The card that opened the dialog starts
           checked; at least one stays checked. */}
+      {/* THREE EVEN COLUMNS (owner request Dec 18 2026: "Align the card choices
+            into 3 even columns"). A fixed 3-column grid replaces the wrapping flex
+            row, whose rows were ragged because every name is a different width.
+            ACTIVE / INACTIVE is a coloured label (green / red) instead of the
+            "(inactive)" suffix on the name. */}
       {locList.length > 1 && (
-        <div className="mt-1.5 flex items-center gap-x-3 gap-y-1 flex-wrap">
+        <div className="mt-1.5 grid grid-cols-3 gap-x-3 gap-y-1.5">
           {locList.map((l) => (
-            <label key={l.location_id} className="flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+            <label key={l.location_id} className="flex items-start gap-1.5 min-w-0 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={selectedIds.has(String(l.location_id))}
                 onChange={() => toggleLoc(l.location_id)}
-                className="h-3 w-3 accent-teal-600"
+                className="h-3 w-3 mt-0.5 shrink-0 accent-teal-600"
               />
-              {l.name || l.location_id}
+              <span className="min-w-0 leading-tight">
+                <span className="block truncate">{l.name || l.location_id}</span>
+                <span className={"block text-[9px] font-semibold uppercase tracking-wide " + (l.inactive ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400')}>
+                  {l.inactive ? 'Inactive' : 'Active'}
+                </span>
+              </span>
             </label>
           ))}
         </div>
       )}
 
-      {/* Monthly totals chips — ALIGNED WITH THE TABLE (owner spec Oct 27
-          2026 night): the grid uses the SAME 6-column template as the table
-          below (Day-width spacer + the five data columns), so each card sits
-          centered over the column it totals. Content is centered inside each
-          card. Trailing gutter space is NOT reserved — it only appears
-          when a scrollbar actually shows (owner spec Oct 28 2026). */}
+      {/* Monthly totals chips. STRETCHED ACROSS THE FULL ROW (owner request Dec 18
+          2026: "stretch the balance cards across the full row"): five equal
+          columns edge to edge. They used to sit under a Day-width spacer so each
+          one lined up over its table column; the owner prefers them spanning the
+          whole width. Content is centered inside each card. */}
       {(() => { const T = isYear ? yearData.yearTotals : totals; return (
-      <div className="mt-2 grid grid-cols-[13fr_16fr_16fr_16fr_16fr_21fr] gap-1.5 text-[11px]">
-        <div />
+      <div className="mt-2 grid grid-cols-5 gap-1.5 text-[11px]">
         <div className="rounded-md bg-emerald-500/10 border border-emerald-500/30 px-1 py-1.5 text-center">
           <div className="text-slate-500 dark:text-slate-400">CODs collected</div>
           <div className="font-bold tabular-nums text-emerald-700 dark:text-emerald-300">{money(T.amountC)}</div>

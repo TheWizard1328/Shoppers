@@ -3889,8 +3889,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         const id = String(c?.square_location_id || '');
         if (!id || seen.has(id) || activeIds.has(id)) continue;
         if (String(c?.status || 'active') === 'active') continue;
+        // Sharuks Card (L34HYW445DXY5) is a funding card, not a store: owner
+        // request Dec 18 2026 ("we can remove the Sharuks Card ... don't need that
+        // card here"), so it never gets a Fees checkbox.
+        if (id === 'L34HYW445DXY5') continue;
         seen.add(id);
-        extra.push({ location_id: id, name: `${c.name || id} (inactive)` });
+        extra.push({ location_id: id, name: c.name || id, inactive: true });
       }
       setInactiveFeeLocations(extra);
     })();

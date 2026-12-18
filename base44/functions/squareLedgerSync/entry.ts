@@ -894,8 +894,11 @@ Deno.serve(async (req) => {
       const prevActive = prev ? (!prev?.status || prev.status === 'active') : false;
       if (!prev || (isActive && !prevActive)) configsByLoc.set(String(c.square_location_id), c);
     }
+    // Sharuks Card (L34HYW445DXY5) is a funding card, not a store (owner request
+    // Dec 18 2026), so an includeInactive pull never fetches it.
+    const SKIP_INACTIVE_LOC_IDS = new Set(['L34HYW445DXY5']);
     const configs = payload?.includeInactive
-      ? [...configsByLoc.values()]
+      ? [...configsByLoc.values()].filter((c: any) => (!c?.status || c.status === 'active') || !SKIP_INACTIVE_LOC_IDS.has(String(c.square_location_id)))
       : [...configsByLoc.values()].filter((c: any) => !c?.status || c.status === 'active');
     // Payout-only backfill mode (light chunks, no payments/orders/refunds).
     const isTopupBackfill = String(payload?.mode || '') === 'topupBackfill';
