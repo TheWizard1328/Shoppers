@@ -173,7 +173,16 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
   // Per selected store × month aggregate (same CARD / COMPLETED / collected
   // filters as the day view, so both views always agree).
   const yearData = useMemo(() => {
-    const ids = [...selectedIds];
+    // LEGEND ORDER = CHECKBOX ORDER (owner request Dec 18 2026: "i need the cards
+    // sorted in the same order as the selection checkboxes on the by month graph
+    // legend"). selectedIds is a Set, so [...selectedIds] came out in the order the
+    // boxes were TICKED (the card that opened the dialog first), which put the
+    // legend, its colours and the bars in a different order than the grid above.
+    // Walking locList instead keeps every legend entry, bar and colour slot on the
+    // same row/column as its checkbox.
+    const ids = locList
+      .filter((l) => selectedIds.has(String(l.location_id)))
+      .map((l) => String(l.location_id));
     const blank = () => ({ amountC: 0, feeC: 0, folderC: 0, loanC: 0, cods: 0, swipeSet: new Set() });
     const perStore = new Map(ids.map((id) => [id, Array.from({ length: 12 }, blank)]));
     const total = Array.from({ length: 12 }, blank);
@@ -210,7 +219,7 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
       yearTotals,
       perStore: ids.map((id) => ({ id, months: perStore.get(id).map(fin) })),
     };
-  }, [yearEntries, selectedIds, year]);
+  }, [yearEntries, selectedIds, year, locList]);
 
   const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const METRICS = [

@@ -5554,7 +5554,17 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
              per-store fee breakdown opens as a larger dialog instead of being
              stuck inside the store card. */}
       <Dialog open={!!feesByDayLoc} onOpenChange={(o) => {if (!o) {setFeesByDayLoc(null);setFeesViewMode('month');}}}>
-        <DialogContent className="sm:max-w-2xl w-[94vw] flex flex-col gap-3 overflow-hidden max-h-[90vh]">
+        {/* Z LAYER (owner request Dec 18 2026: "I need the Fees by Day/Month on
+              mobile to have it's z level raised to be higher then the Mobile header
+              and bottom Nav"). The shared Dialog sits at z-10001 over a z-10000
+              dimmer; the mobile header is z-50 and the bottom nav z-[150], but the
+              panel is now pinned above every app chrome layer and taller on a phone
+              so neither bar can show through at the top or bottom edge.
+              overlayClassName lifts the dimmer with it (the shared component only
+              raises the dimmer when the caller asks). */}
+        <DialogContent
+          overlayClassName="z-[10059]"
+          className="sm:max-w-2xl w-[94vw] flex flex-col gap-3 overflow-hidden z-[10060] h-[92dvh] max-h-[92dvh] sm:h-auto sm:max-h-[90vh]">
           <DialogHeader>
             <div className="flex items-start justify-between gap-2 pr-6">
               <div className="min-w-0">
