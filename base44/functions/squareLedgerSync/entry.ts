@@ -713,7 +713,13 @@ Deno.serve(async (req) => {
         // clean whole — a child row is missing or belongs elsewhere — so leave it
         // alone rather than re-split it against the wrong total.
         const partsN = groupParts.length;
-        if (folderDiff < 0 || folderDiff > partsN || Math.abs(loanDiff) > partsN) continue;
+        if (folderDiff < 0 || folderDiff > partsN) continue;
+        // Loans are only re-split when the group's own stored loan still agrees
+        // with today's rate to within one cent per part. Bonnie Doon's loan rate
+        // changed 17.25% -> 16.5% on Oct 28 2026, so an older group would look
+        // wildly off against the current rate; those keep their stored loan and
+        // only get the folder correction.
+        const loanForSplit = Math.abs(loanDiff) <= partsN ? whole.loan_cents : gLoan;
         const ordered = [...groupParts].sort((a, b) =>
           (Math.round(Number(b?.amount_cents) || 0) - Math.round(Number(a?.amount_cents) || 0)) ||
           String(a?.id || '').localeCompare(String(b?.id || ''))
@@ -728,7 +734,7 @@ Deno.serve(async (req) => {
           gTotal,
           gFee,
           whole.folder_cents,
-          whole.loan_cents,
+          loanForSplit,
         );
         let touched = 0;
         ordered.forEach((row, idx) => {
