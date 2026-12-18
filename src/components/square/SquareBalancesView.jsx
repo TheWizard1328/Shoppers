@@ -4523,8 +4523,13 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                                      Square Cards, pulled from the card (MOBILE) locations the per-store
                                      sync never saw before. Attributed = fed by that store's sale
                                      (SQUARE_STORED_BALANCE payout wrapping the sale's charge);
-                                     unattributed = folder / manual transfer with no sale link yet. */}
-      {(transferFeed.length > 0 || ownerCanEdit) &&
+                                     unattributed = folder / manual transfer with no sale link yet.
+                                     APP OWNER ONLY (owner request Dec 18 2026: "The Card Transfers
+                                     (Since True-Up) section should only be accessible and visible to
+                                     the App Owner"). It used to paint for anyone once the feed had a
+                                     row; ownerCanEdit is isAppOwner, so store owners, admins and
+                                     dispatchers no longer see the panel or its rows at all. */}
+      {ownerCanEdit &&
       <div className="rounded-xl border border-slate-200 dark:border-slate-700/60 bg-white dark:bg-slate-800/60 overflow-hidden">
           <button
         type="button"
