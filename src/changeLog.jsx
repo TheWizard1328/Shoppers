@@ -26,7 +26,7 @@
 // Add one entry per shipped change, with the build number of the push that
 // carried it. Keep it to one short sentence.
 
-export const BUILD_NUMBER = 132;
+export const BUILD_NUMBER = 133;
 
 /**
  * PUSH COUNT — the monotonic per-push counter (git commit count), injected by
@@ -157,6 +157,9 @@ export const CHANGE_LOG = [
   { build: 57, area: 'Theme', audience: 'all', summary: 'A refresh can no longer come up part dark on a dark computer: the app starts from the theme you last saved instead of guessing from the system first. The Change Logs link also sits tighter under the version number.' },
   { build: 58, area: 'Patients', audience: 'dispatchers+admins', summary: 'Edited patient distances now save and stay: opening the edit form no longer wipes the stored distance and replaces it with a fresh lookup, and the stop panel only re-heals a distance that is still the straight-line value.' },
   { build: 130, area: 'Square Balances', audience: 'admins', summary: 'Fees by Day months start at January 2026, and the card checkboxes colour the store name green or red instead of saying Active/Inactive.' },
+  { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The north needle now follows the GPS direction of travel whenever the vehicle or driver is moving, so a magnetic mount or magnets in a phone case can no longer drag it off north.' },
+  { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The compass learns its correction from the real course even when the phone does not report a speed or heading, so it stops pointing north while the driver travels another way.' },
+  { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'Holding the compass for a moment clears its stored calibration, for a phone that has been sitting on a magnet.' },
   { build: 132, area: 'Add To Route', audience: 'drivers+dispatchers', summary: 'The two Text badges are back on the compact/mobile Add To Route form, beside Prim. Phone and Alt. Phone, so SMS can be switched on or off per number.' },
   { build: 131, area: 'Square Balances', audience: 'admins', summary: 'Fees by Month legend and bars now follow the same order as the store checkboxes instead of the order the boxes were ticked.' },
   { build: 131, area: 'Square Balances', audience: 'admins', summary: 'Fees by Day/Month opens above the mobile header and bottom nav and fills more of a phone screen.' },

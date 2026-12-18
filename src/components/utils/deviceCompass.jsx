@@ -119,18 +119,118 @@ let courseWatchId = null;
 let courseSamples = [];
 let courseLastResidual = null;
 
+/**
+ * OWNER REPORT (Dec 18 2026): "the compass is off and it's either pointing
+ * slightly off the actual direction that the driver is going by at least 45 deg
+ * or it's always pointing North even though the driver is not facing north …
+ * my phone is on a magnetic mount and I do believe there's magnets on the back
+ * of my case."
+ *
+ * His own phone (My-Phone ab3d0902, APK) was logging, every minute:
+ *   {"absolute":true,"alpha":4,"beta":77,"gamma":-3,"source":"android",
+ *    "bias":56,"heading":65,"courseSamples":0,"courseResidual":null}
+ * i.e. the magnetometer reported 9 deg while the phone was travelling some other
+ * direction, a 56 deg bias learned on an older drive was being added on top, and
+ * the course learner held ZERO samples, so the bias was never re-checked. Two
+ * separate faults:
+ *   1. A magnet sitting against the phone bends the magnetometer by an amount
+ *      that is not constant, so no learned offset can rescue it. The direction of
+ *      travel cannot be bent by a magnet.
+ *   2. The learner needed coords.speed/coords.heading from the browser, and
+ *      Android Chrome frequently reports both as null, so it silently never ran.
+ * The needle is now driven by the GPS COURSE while the vehicle or driver is
+ * actually moving, and only falls back to the bias-corrected magnetometer when
+ * stationary. Speed and course are computed from consecutive fixes when the
+ * browser omits them.
+ */
+const R_EARTH_M = 6371000;
+/** Below this the course is noise: a slow walk still counts (1.2 m/s = 4.3 km/h). */
+const COURSE_MIN_SPEED = 1.2;
+/** A course stays good this long after the last fix, so a red light does not
+ *  snap the needle back onto a magnet-distorted sensor. */
+const COURSE_FRESH_MS = 20000;
+/** Shortest displacement that yields a believable bearing (~GPS noise floor). */
+const COURSE_MIN_MOVE_M = 20;
+
+let gpsCourse = null;        // device heading implied by the direction of travel
+let gpsCourseAt = 0;
+let gpsSpeed = null;         // m/s
+let courseAnchor = null;     // { lat, lon, t } the bearing is measured from
+let magScreenHeading = null; // magnetometer heading in SCREEN space, pre-bias
+
+function distanceMeters(a, b) {
+  const dLat = (b.lat - a.lat) * Math.PI / 180;
+  const dLon = (b.lon - a.lon) * Math.PI / 180;
+  const lat1 = a.lat * Math.PI / 180;
+  const lat2 = b.lat * Math.PI / 180;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+  return 2 * R_EARTH_M * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+function bearingDeg(a, b) {
+  const lat1 = a.lat * Math.PI / 180;
+  const lat2 = b.lat * Math.PI / 180;
+  const dLon = (b.lon - a.lon) * Math.PI / 180;
+  const y = Math.sin(dLon) * Math.cos(lat2);
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+  return normalize((Math.atan2(y, x) * 180) / Math.PI);
+}
+
 const shortestDelta = (from, to) => ((to - from + 540) % 360) - 180;
 
 function onCourseFix(pos) {
   const c = pos && pos.coords;
-  if (!c || heading == null) return;
-  const speed = Number(c.speed);
-  const course = Number(c.heading);
-  // Only trust a course while clearly driving, with a sane accuracy.
-  if (!Number.isFinite(speed) || speed < 4) return;
-  if (!Number.isFinite(course) || course < 0) return;
-  if (Number.isFinite(Number(c.accuracy)) && Number(c.accuracy) > 60) return;
-  const residual = shortestDelta(heading, course);
+  if (!c) return;
+  const lat = Number(c.latitude);
+  const lon = Number(c.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+  const acc = Number(c.accuracy);
+  const at = Number(pos.timestamp) || Date.now();
+
+  let speed = Number(c.speed);
+  if (!Number.isFinite(speed) || speed < 0) speed = null;
+  let course = Number(c.heading);
+  if (!Number.isFinite(course) || course < 0) course = null;
+
+  // Derive what the browser did not supply. A fix pair is only trusted when the
+  // reading is decent and the driver actually moved far enough for a bearing.
+  if (!Number.isFinite(acc) || acc <= 60) {
+    if (!courseAnchor) {
+      courseAnchor = { lat, lon, t: at };
+    } else {
+      const moved = distanceMeters(courseAnchor, { lat, lon });
+      const dt = (at - courseAnchor.t) / 1000;
+      if (dt > 0.4) {
+        if (speed == null) speed = moved / dt;
+        if (moved >= COURSE_MIN_MOVE_M) {
+          if (course == null) course = bearingDeg(courseAnchor, { lat, lon });
+          courseAnchor = { lat, lon, t: at };
+        }
+      }
+    }
+  }
+
+  gpsSpeed = speed;
+  const moving = course != null && speed != null && speed >= COURSE_MIN_SPEED;
+  if (moving) {
+    gpsCourse = normalize(course);
+    gpsCourseAt = Date.now();
+    // Keep the needle alive off the course alone, so a device whose sensor only
+    // fires relative frames (or none at all) still points at real north while
+    // the driver moves.
+    if (smoothed == null) smoothed = gpsCourse;
+    else {
+      const delta = ((gpsCourse - smoothed + 540) % 360) - 180;
+      if (Math.abs(delta) > 5) smoothed = normalize(smoothed + delta * 0.45);
+    }
+    heading = smoothed;
+    if (debug) { debug.heading = Math.round(smoothed); debug.source = 'gps'; }
+  }
+
+  // Learn the magnetometer bias from the RAW sensor reading (pre-bias) against
+  // the real course, so the stationary reading is right too.
+  if (!moving || magScreenHeading == null) return;
+  const residual = shortestDelta(magScreenHeading, gpsCourse);
   courseLastResidual = Math.round(residual);
   if (Math.abs(residual) > 120) return;
   courseSamples.push(residual);
@@ -168,6 +268,8 @@ function openCourseWatch() {
 export function resetCompassBias() {
   bias = 0;
   courseSamples = [];
+  courseLastResidual = null;
+  courseAnchor = null;
   try { localStorage.removeItem(BIAS_KEY); } catch { /* ignore */ }
   if (debug) debug.bias = 0;
   emit();
@@ -176,12 +278,12 @@ export function resetCompassBias() {
 function handleOrientation(e) {
   if (!e) return;
   let h = null;
-  let source = 'none';
+  let sensor = 'none';
   let raw = null;
   if (typeof e.webkitCompassHeading === 'number' && Number.isFinite(e.webkitCompassHeading)) {
     // iOS: already a TRUE compass heading in degrees clockwise from north.
     h = e.webkitCompassHeading;
-    source = 'ios';
+    sensor = 'ios';
     raw = h;
   } else if (e.alpha != null) {
     const absolute = e.absolute === true || e.type === 'deviceorientationabsolute';
@@ -195,23 +297,40 @@ function handleOrientation(e) {
     raw = 360 - Number(e.alpha);
     const tilt = tiltCompensatedHeading(e.alpha, e.beta, e.gamma);
     h = normalize((tilt == null ? raw : tilt) + MAGNETIC_DECLINATION_DEG);
-    source = absolute ? 'android' : 'relative';
+    sensor = absolute ? 'android' : 'relative';
   }
   if (h == null || !Number.isFinite(Number(h))) return;
   const angle = screenAngle();
   // The needle is drawn in screen space, so remove the screen's own rotation.
-  const next = normalize(h - angle + bias);
+  const magScreen = normalize(h - angle);
+  magScreenHeading = magScreen;
+
+  // The course wins while it is fresh: a magnet on the case or the mount cannot
+  // bend the direction of travel, and it is the same reference the driver judges
+  // the needle against ("the direction I am going").
+  const courseFresh = gpsCourse != null && Date.now() - gpsCourseAt < COURSE_FRESH_MS;
+  const source = courseFresh ? 'gps' : (sensor === 'relative' ? 'relative' : 'device');
+  const next = courseFresh ? normalize(gpsCourse) : normalize(magScreen + bias);
   // Low-pass on the circle: magnetometer noise of a degree or two otherwise
-  // reads as a shivering needle. A 3 deg deadband keeps it perfectly still when
-  // the phone is not moving, and 0.35 easing settles a real turn in ~0.3s.
+  // reads as a shivering needle. A deadband keeps it still when the phone is not
+  // moving, and the easing settles a real turn in ~0.3s.
+  const deadband = courseFresh ? 5 : 3;
+  const ease = courseFresh ? 0.45 : 0.35;
   if (smoothed == null) {
     smoothed = next;
   } else {
     const delta = ((next - smoothed + 540) % 360) - 180;
-    if (Math.abs(delta) > 3) smoothed = normalize(smoothed + delta * 0.35);
+    if (Math.abs(delta) > deadband) smoothed = normalize(smoothed + delta * ease);
   }
   heading = smoothed;
-  debug = { source, alpha: e.alpha, beta: e.beta, gamma: e.gamma, raw, magneticPlusDeclination: h, screenAngle: angle, bias: Math.round(bias), heading };
+  debug = {
+    source, sensor, alpha: e.alpha, beta: e.beta, gamma: e.gamma, raw,
+    magneticPlusDeclination: h, magScreen: Math.round(magScreen), screenAngle: angle,
+    bias: Math.round(bias), heading: Math.round(heading),
+    gpsCourse: gpsCourse == null ? null : Math.round(gpsCourse),
+    gpsSpeed: gpsSpeed == null ? null : Math.round(gpsSpeed * 10) / 10,
+    courseAgeMs: gpsCourseAt ? Date.now() - gpsCourseAt : null
+  };
   lastEventAt = Date.now();
   // Diagnostics: the first event, then one heartbeat a minute, so the app log
   // stream shows exactly what this device's sensor reports.
@@ -224,7 +343,10 @@ function handleOrientation(e) {
       console.warn('[Compass] ' + JSON.stringify({
         type: e.type, absolute: e.absolute === true, alpha: Math.round(Number(e.alpha) || 0),
         beta: Math.round(Number(e.beta) || 0), gamma: Math.round(Number(e.gamma) || 0),
-        screenAngle: screenAngle(), source, bias: Math.round(bias), heading: Math.round(heading),
+        screenAngle: screenAngle(), source, sensor, bias: Math.round(bias), heading: Math.round(heading),
+        magScreen: Math.round(magScreen), gpsCourse: gpsCourse == null ? null : Math.round(gpsCourse),
+        gpsSpeed: gpsSpeed == null ? null : Math.round(gpsSpeed * 10) / 10,
+        courseAgeMs: gpsCourseAt ? Date.now() - gpsCourseAt : null,
         // OWNER REPORT (Dec 3 2026, second round): the needle still reads tens of
         // degrees off, so the heartbeat now carries the GPS-course learner's state
         // (agreeing samples held, and the last residual it saw) - that is what
@@ -301,6 +423,10 @@ export function getCompassDebug() {
 /** Live compass heading in degrees clockwise from north, or null when unknown. */
 export function getCompassHeading() {
   if (heading == null) return null;
+  // A fresh GPS course needs no magnetometer at all, so it answers even when the
+  // sensor is absent, relative-only or stale. This is what stops the needle from
+  // falling back to the map bearing (i.e. always pointing north) while moving.
+  if (gpsCourse != null && Date.now() - gpsCourseAt < COURSE_FRESH_MS) return heading;
   if (Date.now() - lastEventAt > STALE_MS) return null;
   // OWNER REPORT (Dec 3 2026): "the compass is pointing in the completely wrong
   // direction, I am heading about Eastward but the compass is not pointing

@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { startDeviceCompass, requestCompassPermission, getCompassHeading, getCompassDebug } from '@/components/utils/deviceCompass';
+import React, { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
+import { startDeviceCompass, requestCompassPermission, getCompassHeading, getCompassDebug, resetCompassBias } from '@/components/utils/deviceCompass';
 
 /**
  * MapNorthCompass — the two-pointed Google-Maps-style north needle that rides
@@ -114,7 +115,26 @@ export default function MapNorthCompass({ visible = false, alwaysShowWhenRotated
 
   // OWNER REQUEST (Nov 26 2026): the needle is ALWAYS visible above the map-cycle
   // FAB, in every phase and layout, so it reads as the driver's compass.
+  // LONG-PRESS = forget the learned magnetometer bias (owner report Dec 18 2026:
+  // his phone sits in a magnetic mount and its case holds magnets, so a bias
+  // learned beside them is poison once the phone comes out of the mount). A tap
+  // still means north-up; a half-second hold clears the calibration instead.
+  const holdTimer = useRef(null);
+  const heldRef = useRef(false);
+
+  const startHold = () => {
+    heldRef.current = false;
+    clearTimeout(holdTimer.current);
+    holdTimer.current = setTimeout(() => {
+      heldRef.current = true;
+      resetCompassBias();
+      try { toast.success('Compass calibration cleared'); } catch { /* no toast host */ }
+    }, 800);
+  };
+  const cancelHold = () => { clearTimeout(holdTimer.current); holdTimer.current = null; };
+
   const handleReset = () => {
+    if (heldRef.current) { heldRef.current = false; return; }
     // Tapping still snaps the map north-up (and re-arms heads-up).
     try { requestCompassPermission(); } catch { /* ignore */ }
     try {
@@ -128,8 +148,12 @@ export default function MapNorthCompass({ visible = false, alwaysShowWhenRotated
     <button
       type="button"
       onClick={handleReset}
+      onPointerDown={startHold}
+      onPointerUp={cancelHold}
+      onPointerLeave={cancelHold}
+      onPointerCancel={cancelHold}
       aria-label={source === 'device' ? 'Device compass — tap to point the map north up' : source === 'relative' ? 'Compass needs calibration — tap for north up' : 'North up'}
-      title={source === 'device' ? 'Compass — tap for north up' : source === 'relative' ? 'Compass calibration needed — tap for north up' : 'North up'}
+      title={source === 'device' ? 'Compass — tap for north up, hold to clear calibration' : source === 'relative' ? 'Compass calibration needed — tap for north up' : 'North up'}
       /* OWNER REQUEST (Nov 26 2026, second try): the stop cards' z-[10090] is
          TRAPPED inside their own wrapper (DashboardView's absolute
          inset-x-0 bottom-0 z-[700]), so a sibling at z-[10069] painted OVER the
