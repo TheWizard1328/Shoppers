@@ -972,7 +972,10 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
   // in-app answer banner (the push can be missed; this always works)
   if (!prompt) return null;
   return (
-    /* CLICKABLE OVER ANY OPEN DIALOG (owner report Dec 18 2026: "if the auto break
+    /* The open Radix dialog dismisses itself on any pointerdown that reaches the
+       document, so an answer tap would ALSO close the Fees panel behind it. The
+       prompt owns the tap: stopping it here keeps that panel open while Yes/No runs.
+       CLICKABLE OVER ANY OPEN DIALOG (owner report Dec 18 2026: "if the auto break
        detection confirmation dialogue appears while the Fees panel is open I am
        unable to click yes or no because the Fees panel has control even though the
        break dialogue is on top"). Radix's modal Dialog locks the page with
@@ -983,7 +986,8 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
        without touching the scroll lock. */
     <div
       className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[62000] w-[92vw] max-w-sm rounded-xl border border-amber-300 bg-amber-50 shadow-xl p-3 pointer-events-auto dark:bg-amber-950 dark:border-amber-700"
-      style={{ pointerEvents: 'auto' }}>
+      style={{ pointerEvents: 'auto' }}
+      onPointerDown={(e) => e.stopPropagation()}>
       <div className="text-sm font-semibold text-amber-900 dark:text-amber-100">{prompt.question}</div>
       <div className="text-[11px] text-amber-700 dark:text-amber-300 mt-1">
         Auto-applies in {Math.max(0, Math.ceil((prompt.deadline - Date.now()) / 60000))} min if you don't answer.
