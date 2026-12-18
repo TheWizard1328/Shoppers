@@ -1707,6 +1707,8 @@ Deno.serve(async (req) => {
     const backfillMatches: string[] = []; // "cents:deliveryTail:saleTail" — verification trail for the marker
     let fingerprintExcluded = 0;
     let backfillTypeSyncs = 0;
+    // Historical windows stamp the SALE only (see the guard at the type sync).
+    let backfillTypeSyncsSkipped = 0;
     let backfillFeeChecks = 0;
     let backfillFeeMismatches = 0;
     let multiSplitRings = 0;
@@ -1993,7 +1995,15 @@ Deno.serve(async (req) => {
         // Collection type sync (owner rule Oct 3): the swiped card is the
         // authority — INTERAC = Debit, any credit = Credit.
         const swipeIso1743 = Number.isFinite(match[0]?.at) ? new Date(match[0].at).toISOString() : null;
-        if (await confirmCodDeliveryWithCard(base44, d.id, codType, d.cents, swipeIso1743)) backfillTypeSyncs += 1;
+        // HISTORICAL WINDOW (owner request Dec 18 2026: backfill the ledger from
+        // Jan 1 so the Fees by Day/Month graph fills the year). A windowed run
+        // stamps the SALE as cod_collection so the graph can read its real Square
+        // fee, but it must NOT rewrite the delivery's own tender: this helper can
+        // APPEND a card payment to a COD that never had one, and doing that across
+        // months of closed history on an amount+day match is too much risk for
+        // records that already settled. Live syncs (no window) keep the type sync.
+        if (windowedCodScan) backfillTypeSyncsSkipped += 1;
+        else if (await confirmCodDeliveryWithCard(base44, d.id, codType, d.cents, swipeIso1743)) backfillTypeSyncs += 1;
       }
     // ── MULTI-ITEM RING SPLIT (owner report Oct 7 2026: "$4.53(MD) & $23.60(CW)
     // swiped as one $28.13 Callingwood debit") ─────────────────────────────────
@@ -2221,7 +2231,8 @@ Deno.serve(async (req) => {
             backfillMatches.push(`${c.cents}:${String(l.delivery_id).slice(-6)}:${String(c.key).slice(-8)}`);
             const codType = String(c.brand || '').toUpperCase() === 'INTERAC' ? 'Debit' : 'Credit';
             const swipeIsoSingle = Number.isFinite(c?.at) ? new Date(c.at).toISOString() : null;
-            if (await confirmCodDeliveryWithCard(base44, String(l.delivery_id), codType, c.cents, swipeIsoSingle)) backfillTypeSyncs += 1;
+            if (windowedCodScan) backfillTypeSyncsSkipped += 1;
+            else if (await confirmCodDeliveryWithCard(base44, String(l.delivery_id), codType, c.cents, swipeIsoSingle)) backfillTypeSyncs += 1;
             continue;
           }
           unresolved.push(c);
@@ -2679,6 +2690,7 @@ Deno.serve(async (req) => {
       backfillLinks,
       backfillRepairs,
       backfillTypeSyncs,
+      backfillTypeSyncsSkipped,
       fingerprintExcluded,
       backfillMatches: backfillMatches.slice(0, 20),
       backfillFeeChecks,
