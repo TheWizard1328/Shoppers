@@ -3193,10 +3193,6 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       await computeCodCollectedToday();
       computeCatalogUncollected();
       loadDailyCod();
-      // PAYMENT DISCREPANCIES (owner spec Oct 9 2026 night): the backend
-      // balances updater flags recorded-vs-Square tender mismatches during
-      // the compute this sync triggers — pull the fresh open list after it.
-      if (ownerCanEdit) loadPaymentDiscrepancies();
       // SIDEBAR BADGE SYNC (owner report Oct 8 2026: Refresh Square updated
       // the page cards but the sidebar badge kept a stale total): this refresh
       // is strictly local re-reads — no server write, so no WS broadcast ever
@@ -3221,7 +3217,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       doneSync();
       setIsSyncing(false);
     }
-  }, [config, loadConfig, loadSales, computeLocalOutstanding, computeCodCollectedToday, ownerCanEdit, loadPaymentDiscrepancies]);
+  }, [config, loadConfig, loadSales, computeLocalOutstanding, computeCodCollectedToday, ownerCanEdit]);
 
   loadSalesRef.current = loadSales;
   syncRef.current = syncFromSquare;
