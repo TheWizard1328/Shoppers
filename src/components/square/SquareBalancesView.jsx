@@ -157,7 +157,7 @@ function buildPatientResolver(patientsRaw) {
 // their status pill reads "Awaiting Pickup".
 // COMBINED-SWIPE SUPPORT (owner rule Oct 9 2026): proportional largest-remainder split of one swipe's fee/loan/folder cents across the combined items so the parts sum EXACTLY to the whole (same pattern as the ledger ring split in squareLedgerSync).
 // OWNER REQUEST (Dec 5 2026): count the items a Square sale covered from the joined ledger label ('12/03(CW)-Name, 12/03(LD)-Name, …') so a multi-item card row can read '[Store] - X2 Items'. Module scope: used by CardCodList and SquareBalancesView.
-const ledgerItemCount = (label) => { const s = String(label || '').trim(); if (!s) return 0; const stamped = s.match(/\d{2}\/\d{2}\([^)]*\)-/g); if (stamped && stamped.length) return stamped.length; return s.split(/,\s*/).filter(Boolean).length; };
+const ledgerItemCount = (label) => {const s = String(label || '').trim();if (!s) return 0;const stamped = s.match(/\d{2}\/\d{2}\([^)]*\)-/g);if (stamped && stamped.length) return stamped.length;return s.split(/,\s*/).filter(Boolean).length;};
 function splitSwipeCents(total, weights) {
   const w = weights.map((x) => Math.max(0, Number(x) || 0));
   const sum = w.reduce((a, b) => a + b, 0);
@@ -255,11 +255,11 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   {r.matched ?
-                  <div className="flex items-center gap-1.5 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
                       <span className="shrink-0 text-[9px] font-bold leading-none px-1.5 py-0.5 rounded-full text-white" style={{ backgroundColor: r.storeColor || '#64748b' }}>{r.storeName || 'Store ?'}</span>
                       <span className="text-[13px] font-medium text-slate-800 dark:text-slate-100 truncate">{r.note || 'Matched'}</span>
                     </div> :
-                  <div className="text-[13px] font-medium text-slate-800 dark:text-slate-100 truncate">
+              <div className="text-[13px] font-medium text-slate-800 dark:text-slate-100 truncate">
                     {r.storeName || 'Store ?'}
                   </div>}
                   <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
@@ -352,7 +352,7 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
                       </div>
                       <div className="shrink-0 flex items-center gap-1.5">
                         {/* OWNER (Dec 5 2026): "move the transfer amounts next to the
-                            badges like the money amounts for the other cards." */}
+                             badges like the money amounts for the other cards." */}
                         <span className={`text-sm font-bold tabular-nums ${r.direction === 'in' ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{fmtMoney(r.amount)}</span>
                         <span className={`rounded-full border px-2 font-medium text-[11px] text-center leading-none min-w-[96px] py-1 ${r.direction === 'in' ? inPill : outPill}`}>Transfer</span>
                       </div>
@@ -372,7 +372,7 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
                       <div className="shrink-0 flex items-center gap-1.5">
                         <span className="text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{fmtMoney(r.amount)}</span>
                         {/* OWNER (Dec 5 2026): the Top Up badge sits on row 1 and the
-                            Debit / Credit badge moves down to row 2. */}
+                             Debit / Credit badge moves down to row 2. */}
                         <span className="rounded-full bg-sky-100 dark:bg-sky-900/30 border border-sky-300 dark:border-sky-700 px-2 py-1 text-[11px] font-medium text-sky-700 dark:text-sky-300 text-center leading-none min-w-[96px]">Top Up</span>
                       </div>
                     </div>
@@ -598,9 +598,9 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span className="text-[13px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">{r.sub}</span>
                   {/* ASSIGNED DRIVER (owner request Nov 1 2026): the empty space
-                                between the date and the status pill now names the driver
-                                this COD is assigned to. Truncates on narrow cards so the
-                                status pill keeps its place. */}
+                                     between the date and the status pill now names the driver
+                                     this COD is assigned to. Truncates on narrow cards so the
+                                     status pill keeps its place. */}
                   {r.driverName && !hideDriverBadge &&
                       <DriverBadge name={r.driverName} driverId={r.driver_id} />}
                 </div>
@@ -611,15 +611,15 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
                 </div>
               </div>
               {/* FEE BREAKDOWN (owner spec Nov 10 2026): the Square fee / folder
-                            / loan split is now its OWN last row on the card, spaced out
-                            instead of being squeezed between the date and the net amount. */}
+                                 / loan split is now its OWN last row on the card, spaced out
+                                 instead of being squeezed between the date and the net amount. */}
               {showNetAmount && isOwner && r.feeParts &&
                   <div className="relative flex items-center justify-center gap-2 text-[12px] tabular-nums text-slate-500 dark:text-slate-400">
                   {/* OWNER REQUEST (Nov 26 2026): delivery date, left justified under
-                      the time and on the fee row, absolutely placed so the S/F/L split
-                      stays exactly centred. Past deliveries only. */}
+                         the time and on the fee row, absolutely placed so the S/F/L split
+                         stays exactly centred. Past deliveries only. */}
                   {!!pastDayLabel(r) &&
-                      <span className="absolute left-0 text-[11px] tabular-nums text-slate-500 dark:text-slate-400">{pastDayLabel(r)}</span>}
+                    <span className="absolute left-0 text-[11px] tabular-nums text-slate-500 dark:text-slate-400">{pastDayLabel(r)}</span>}
                   <span>S: {r.feeParts.fee.toFixed(2)}</span>
                   <span className="text-slate-300 dark:text-slate-600">·</span>
                   <span>F: {r.feeParts.folder.toFixed(2)}</span>
@@ -633,12 +633,12 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
 
       })}
       {/* Quick anchored popup (owner spec, Oct 8 2026 late): tapping a
-               Cash badge opens the Debit / Credit choice as a small button menu
-               right at the badge — below it when there's room, above when it sits
-               near the bottom of the screen. Tap anywhere else to dismiss. */}
+                Cash badge opens the Debit / Credit choice as a small button menu
+                right at the badge — below it when there's room, above when it sits
+                near the bottom of the screen. Tap anywhere else to dismiss. */}
       {/* SPEND PICK (owner spec Nov 22 2026): same anchored popup as Set tender,
-          but listing the three spend states so the badge is a dropdown instead of
-          a cycle. Current state is disabled/highlighted. */}
+           but listing the three spend states so the badge is a dropdown instead of
+           a cycle. Current state is disabled/highlighted. */}
       {spendPick &&
       <>
         <div className="fixed inset-0 z-40" onClick={() => setSpendPick(null)} />
@@ -651,10 +651,10 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
           }}>
           <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 text-center">Set spend</div>
           {[
-            { mode: 'card', label: 'Card Spend', cls: 'bg-sky-600 hover:bg-sky-700 text-white' },
-            { mode: 'not_tapped', label: 'Not Tapped', cls: 'bg-violet-600 hover:bg-violet-700 text-white' },
-            { mode: 'driver_tapped', label: 'Driver Tapped', cls: 'bg-amber-500 hover:bg-amber-600 text-white' }
-          ].map((opt) => {
+          { mode: 'card', label: 'Card Spend', cls: 'bg-sky-600 hover:bg-sky-700 text-white' },
+          { mode: 'not_tapped', label: 'Not Tapped', cls: 'bg-violet-600 hover:bg-violet-700 text-white' },
+          { mode: 'driver_tapped', label: 'Driver Tapped', cls: 'bg-amber-500 hover:bg-amber-600 text-white' }].
+          map((opt) => {
             const current = spendPick.row?.driverTapped ? 'driver_tapped' : spendPick.row?.notTapped ? 'not_tapped' : 'card';
             return (
               <Button
@@ -677,24 +677,24 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
       <>
         <div className="fixed inset-0 z-40" onClick={() => !cashPickBusy && setCashPick(null)} />
         <div
-          // OWNER REQUEST (Dec 7 2026): "i need the buttons on this Failed Set
-          // Tender panel to be the same sizes as the Set Tender panel for
-          // completed deliveries." The failed panel sized itself to w-48 when it
-          // had no cash rows to combine, so its Debit / Credit / Refunded cells
-          // came out narrower than the completed panel's. One width for the popup
-          // now, so every tender button is the same size whatever the state.
-          className="fixed z-50 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-2 space-y-1 w-60"
-          style={{
-            left: Math.max(8, Math.min(cashPick.x, window.innerWidth - 250)),
-            top: cashPick.anchorBottom ? undefined : cashPick.y,
-            bottom: cashPick.anchorBottom ? Math.max(8, window.innerHeight - cashPick.y + 6) : undefined
-          }}>
+        // OWNER REQUEST (Dec 7 2026): "i need the buttons on this Failed Set
+        // Tender panel to be the same sizes as the Set Tender panel for
+        // completed deliveries." The failed panel sized itself to w-48 when it
+        // had no cash rows to combine, so its Debit / Credit / Refunded cells
+        // came out narrower than the completed panel's. One width for the popup
+        // now, so every tender button is the same size whatever the state.
+        className="fixed z-50 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-2 space-y-1 w-60"
+        style={{
+          left: Math.max(8, Math.min(cashPick.x, window.innerWidth - 250)),
+          top: cashPick.anchorBottom ? undefined : cashPick.y,
+          bottom: cashPick.anchorBottom ? Math.max(8, window.innerHeight - cashPick.y + 6) : undefined
+        }}>
           <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 text-center">Set tender</div>
           {/* OWNER SPEC (Dec 5 2026): the full collection-type set, two rows of
-              three — Cash, Debit / Credit, E-Trans / Cheque, Refunded. E-Trans
-              and Cheque are NOT card tenders: they convert the money back to
-              drawer/direct money exactly like Cash, so they carry no card fee,
-              loan or folder slice and clear the card collection stamps. */}
+               three — Cash, Debit / Credit, E-Trans / Cheque, Refunded. E-Trans
+               and Cheque are NOT card tenders: they convert the money back to
+               drawer/direct money exactly like Cash, so they carry no card fee,
+               loan or folder slice and clear the card collection stamps. */}
           <div className="grid grid-cols-3 gap-1.5">
             {cashPick.kind !== 'failed' &&
             <Button size="sm" className="h-9 px-0" variant="outline" disabled={cashPickBusy || cashPick.label === 'Cash'} onClick={async () => {setCashPickBusy(true);try {await onCashToCard?.(cashPick.row.delivery_id, 'Cash');setCashPick(null);} finally {setCashPickBusy(false);}}}>Cash</Button>}
@@ -705,9 +705,9 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
             {cashPick.kind !== 'failed' &&
             <Button size="sm" className="h-9 px-0" variant="outline" disabled={cashPickBusy || cashPick.label === 'Cheque'} onClick={async () => {setCashPickBusy(true);try {await onCashToCard?.(cashPick.row.delivery_id, 'Cheque');setCashPick(null);} finally {setCashPickBusy(false);}}}>Cheque</Button>}
             {/* Refunded — ONLY for a completed-as-cash COD or a failed delivery
-                  (owner spec Nov 10 2026). A failed COD uses the failed-refund
-                  mark (amount returns to the card balance); a cash COD uses the
-                  full refund (amount + payments + stamps cleared). */}
+                   (owner spec Nov 10 2026). A failed COD uses the failed-refund
+                   mark (amount returns to the card balance); a cash COD uses the
+                   full refund (amount + payments + stamps cleared). */}
             {(cashPick.kind === 'cash' || cashPick.kind === 'failed') &&
             <Button size="sm" className="h-9 px-0" variant="outline" disabled={cashPickBusy || (cashPick.kind === 'failed' ? !onMarkRefunded : !onRefundCod)} onClick={async () => {setCashPickBusy(true);try {
                 if (cashPick.kind === 'failed') {await onMarkRefunded?.(cashPick.row.delivery_id);setCashPick(null);} else
@@ -883,12 +883,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
     let cancelled = false;
     (async () => {
       const needed = (topups || []).filter((t) => t.sale_class !== 'top_up' && (t.patient_id || t.delivery_id));
-      if (needed.length === 0) { if (!cancelled) setTransferLabels({}); return; }
+      if (needed.length === 0) {if (!cancelled) setTransferLabels({});return;}
       try {
         const [storesRaw, patientsRaw] = await Promise.all([
-          offlineDB.getAll(offlineDB.STORES.STORES).then((r) => r && r.length ? r : base44.entities.Store.list().catch(() => [])).catch(() => []),
-          offlineDB.getAll(offlineDB.STORES.PATIENTS).then((r) => r && r.length ? r : base44.entities.Patient.list().catch(() => [])).catch(() => [])
-        ]);
+        offlineDB.getAll(offlineDB.STORES.STORES).then((r) => r && r.length ? r : base44.entities.Store.list().catch(() => [])).catch(() => []),
+        offlineDB.getAll(offlineDB.STORES.PATIENTS).then((r) => r && r.length ? r : base44.entities.Patient.list().catch(() => [])).catch(() => [])]
+        );
         const resolve = buildPatientResolver(patientsRaw);
         const byAbbrev = new Map((storesRaw || []).filter((x) => x?.abbreviation).map((x) => [String(x.abbreviation).toUpperCase(), x]));
         const byId = new Map((storesRaw || []).filter((x) => x?.id).map((x) => [String(x.id), x]));
@@ -896,7 +896,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         for (const t of needed) {
           const pat = resolve(t.patient_id);
           const parsed = parseCatalogItemName(t.cod_item_name);
-          const abbrev = pat?.store_id ? byId.get(String(pat.store_id))?.abbreviation : (parsed?.abbrev || null);
+          const abbrev = pat?.store_id ? byId.get(String(pat.store_id))?.abbreviation : parsed?.abbrev || null;
           const st = abbrev ? byAbbrev.get(String(abbrev).toUpperCase()) : null;
           next[t.square_id] = {
             name: pat?.full_name || pat?.name || parsed?.patientName || null,
@@ -905,9 +905,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           };
         }
         if (!cancelled) setTransferLabels(next);
-      } catch (_) { /* labels are cosmetic */ }
+      } catch (_) {/* labels are cosmetic */}
     })();
-    return () => { cancelled = true; };
+    return () => {cancelled = true;};
   }, [topups]);
   const [codOutstandingByLoc, setCodOutstandingByLoc] = useState({});
   const [localOutstanding, setLocalOutstanding] = useState(null); // client-side compute — freshest source
@@ -1045,7 +1045,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         console.warn('[SquareBalances] driver colour registry load failed:', e?.message || e);
       }
     })();
-    return () => { cancelled = true; };
+    return () => {cancelled = true;};
   }, []);
   // SNAPSHOT PROVENANCE (owner report Nov 20 2026: three devices, three different
   // balances). The page shows WHERE the numbers on screen were computed, so a
@@ -1420,7 +1420,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       // through it, and a cached copy would hand the compute the PRE-click
       // marks, leaving the COD deducted (the "not added back" report).
       getFreshAppSettingRows(SPEND_MARKS_KEY).catch(() => {});
-      try { window.dispatchEvent(new CustomEvent('squareBalancesRefreshed')); } catch { /* no window */ }
+      try {window.dispatchEvent(new CustomEvent('squareBalancesRefreshed'));} catch {/* no window */}
     } catch (e) {
       console.error('setCardSpendMode failed:', e);
       toast.error('Could not save the spend state');
@@ -1467,7 +1467,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       // through it, and a cached copy would hand the compute the PRE-click
       // marks, leaving the COD deducted (the "not added back" report).
       getFreshAppSettingRows(SPEND_MARKS_KEY).catch(() => {});
-      try { window.dispatchEvent(new CustomEvent('squareBalancesRefreshed')); } catch { /* no window */ }
+      try {window.dispatchEvent(new CustomEvent('squareBalancesRefreshed'));} catch {/* no window */}
     } catch (e) {
       console.error('markCardSpend failed:', e);
       toast.error('Could not save the toggle');
@@ -2064,8 +2064,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       // combined card. Any delivery named by a card swipe collected TODAY is
       // collected-today evidence, so pull those rows in explicitly.
       if (swipedTodayByDelivery.size > 0) {
-        const missingSwipedIds = Array.from(swipedTodayByDelivery.keys())
-          .filter((id) => !seenDelIds.has(String(id)));
+        const missingSwipedIds = Array.from(swipedTodayByDelivery.keys()).
+        filter((id) => !seenDelIds.has(String(id)));
         if (missingSwipedIds.length) {
           const extraRows = await readDeliveries({ id: { $in: missingSwipedIds.slice(0, 200) } }, 'swiped-extra');
           if (extraRows !== null) collect(extraRows);
@@ -2075,10 +2075,10 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       // until it is switched back to Card Spend, even once its collection day
       // has passed. Look back a hard 7 days for marked rows and never further.
       const weekAgoEdm = edmontonBusinessDayKey(new Date(Date.now() - 7 * 86400000));
-      const notTappedIds = Object.entries(manualSpendMarksRef.current || {})
-        .filter(([, v]) => isTrueNotTappedMark(v))
-        .map(([k]) => String(k))
-        .filter((id) => !seenDelIds.has(id));
+      const notTappedIds = Object.entries(manualSpendMarksRef.current || {}).
+      filter(([, v]) => isTrueNotTappedMark(v)).
+      map(([k]) => String(k)).
+      filter((id) => !seenDelIds.has(id));
       if (notTappedIds.length) {
         const ntRows = await readDeliveries({ id: { $in: notTappedIds.slice(0, 200) } }, 'not-tapped');
         if (ntRows !== null) collect(ntRows || []);
@@ -2135,9 +2135,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         const doneDay = doneAt ? edmontonBusinessDayKey(parseAnyTimestamp(doneAt)) : null;
         const spentToday = spendDay === today;
         const markedNotTapped = isTrueNotTappedMark(manualSpendMarksRef.current?.[String(d.id)]);
-        const inKeepWindow = String(d.delivery_date || '') >= weekAgoEdm
-          || (spendDay && spendDay >= weekAgoEdm)
-          || (doneDay && doneDay >= weekAgoEdm);
+        const inKeepWindow = String(d.delivery_date || '') >= weekAgoEdm ||
+        spendDay && spendDay >= weekAgoEdm ||
+        doneDay && doneDay >= weekAgoEdm;
         // A REFUNDED row stays for the week that follows the refund, even when the
         // delivery itself was another day (owner report Nov 24 2026).
         const refundDay = earlyRefundAt ? edmontonBusinessDayKey(parseAnyTimestamp(earlyRefundAt)) : null;
@@ -2152,11 +2152,11 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         const swipedEntry = swipedTodayByDelivery.get(String(d.id)) || null;
         const settledOnSquare = !!(swipedEntry && String(swipedEntry.card_brand || ''));
         const settledToday = settledOnSquare &&
-          edmontonBusinessDayKey(parseAnyTimestamp(swipedEntry.occurred_at)) === today;
+        edmontonBusinessDayKey(parseAnyTimestamp(swipedEntry.occurred_at)) === today;
         const ledgerSettledC = settledOnSquare ? Math.round(Number(swipedEntry.settled_cents) || 0) : 0;
         if (!spentToday && doneDay !== today && !settledToday && !(markedNotTapped && inKeepWindow) && !(refundDay && refundDay >= weekAgoEdm)) continue;
         const collectionMoment = spentToday ? spendAt :
-          settledOnSquare && swipedEntry?.occurred_at ? swipedEntry.occurred_at : doneAt;
+        settledOnSquare && swipedEntry?.occurred_at ? swipedEntry.occurred_at : doneAt;
         const required = centsOf(d?.cod_total_amount_required);
         const payments = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
         const paidSum = payments.reduce((s, pm) => s + centsOf(pm?.amount), 0);
@@ -2200,17 +2200,17 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // delivery from the list. Every marker/timestamp guard that used to sit
         // here is gone, so the page cannot disagree with the delivery again.
         if (!isCard && !refundedAt && !settledOnSquare) continue;
-        const effLabelRaw = refundedAt ? 'Refunded' : (settledOnSquare && !isCard ? (/interac/i.test(String(swipedEntry?.card_brand || '')) ? 'Debit' : 'Credit') : label);
+        const effLabelRaw = refundedAt ? 'Refunded' : settledOnSquare && !isCard ? /interac/i.test(String(swipedEntry?.card_brand || '')) ? 'Debit' : 'Credit' : label;
         // Keep the painted word while the delivery's own tender state is unchanged
         // (see collectionLabelRef): a refresh that lands the weaker source first can
         // no longer repaint the badge.
         const labelFp = [
-          String(d?.cod_card_spend_at || ''),
-          String(d?.updated_date || ''),
-          refundedAt,
-          types.join(','),
-          String(paidSum)
-        ].join('|');
+        String(d?.cod_card_spend_at || ''),
+        String(d?.updated_date || ''),
+        refundedAt,
+        types.join(','),
+        String(paidSum)].
+        join('|');
         const labelMemo = collectionLabelRef.current.get(String(d.id));
         let effLabel = effLabelRaw;
         if (labelMemo && labelMemo.fp === labelFp && labelMemo.label) {
@@ -2247,7 +2247,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             if (!ms) return String(collectionMoment || '').slice(11, 16);
             try {
               return new Date(ms).toLocaleTimeString('en-US', { timeZone: 'America/Edmonton', hour: 'numeric', minute: '2-digit' });
-            } catch { return String(collectionMoment || '').slice(11, 16); }
+            } catch {return String(collectionMoment || '').slice(11, 16);}
           })(),
           collected: true,
           refunded: !!refundedAt,
@@ -2546,8 +2546,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           // gross minus net. If a split left the four components off by a cent or two
           // against the gross, trust Square's settled figure and derive the fee, so a
           // grouped card can never print a fee that disagrees with its own settle.
-          const feeShownC = hasLedgerCents && (feeC + folderC + loanC + settledC) !== grossC ?
-            Math.max(0, grossC - loanC - folderC - settledC) : feeC;
+          const feeShownC = hasLedgerCents && feeC + folderC + loanC + settledC !== grossC ?
+          Math.max(0, grossC - loanC - folderC - settledC) : feeC;
           const names = [...new Set(group.map((r) => r.patientName).filter(Boolean))];
           const mergedRow = {
             key: `tx-${sq}`,
@@ -2660,7 +2660,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           if (!coveredByLoc[locId]) coveredByLoc[locId] = new Set();
           for (const nm of coveredNames) coveredByLoc[locId].add(nm);
           let wall = null;
-          try { wall = edmontonWallString(parseAnyTimestamp(e.occurred_at)); } catch (_) {/* no wall clock */}
+          try {wall = edmontonWallString(parseAnyTimestamp(e.occurred_at));} catch (_) {/* no wall clock */}
           const feeC = Math.round(Number(e.fee_cents) || 0);
           const folderC = Math.round(Number(e.folder_cents) || 0);
           const loanC = Math.round(Number(e.loan_cents) || 0);
@@ -2812,12 +2812,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       if (data.codCollectedToday !== undefined || data.catalogUncollected !== undefined) {
         setRowsSnapshot({
           codCollectedToday: dropStaleCollectedRows(data.codCollectedToday || {}),
-          catalogUncollected: data.catalogUncollected || {},
+          catalogUncollected: data.catalogUncollected || {}
         });
       }
       mergeRowsIntoSummarySnapshot(currentUser?.id || null, {
         codCollectedToday: dropStaleCollectedRows(data.codCollectedToday || {}),
-        catalogUncollected: data.catalogUncollected || {},
+        catalogUncollected: data.catalogUncollected || {}
       }).catch?.(() => {});
     } catch {/* rows are best-effort — the live compute below still lands */}
   }, [currentUser?.id, dropStaleCollectedRows]);
@@ -2835,7 +2835,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           at: rec?.computed_at || rec?.savedAt || null,
           device: rec?.computed_by_device || null,
           by: rec?.computed_by_name || null,
-          version: Number(rec?.version || 0) || null,
+          version: Number(rec?.version || 0) || null
         });
         // CONFIG IS NEVER TAKEN FROM THE CACHE WHEN A REAL ONE IS LOADED
         // (owner report Oct 28 2026: Bonnie Doon loan fees stayed at 17.25%
@@ -3096,7 +3096,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
     setSyncCompleted(false);
     let cycleOk = true;
     try {
-      try { await swipeRefreshRef.current?.(); } catch { /* a failed swipe probe never blocks the sync */ }
+      try {await swipeRefreshRef.current?.();} catch {/* a failed swipe probe never blocks the sync */}
       // OWNER REPORT (Nov 26 2026): Refresh Square must re-read the true-up
       // baseline from AppSettings, never trust the copy already in state — two
       // instances otherwise keep showing two different card balances.
@@ -3539,11 +3539,11 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // delivery yet (Square's own pending rows + manually logged ones). Read-only probe.
   const pendingSwipeLocIds = useMemo(() => (perLocationBase || []).map((l) => l.location_id).filter(Boolean), [perLocationBase]);
   const { byLocation: pendingSwipesByLoc, loading: pendingSwipesLoading, reload: reloadPendingSwipes } =
-    usePendingSwipes(pendingSwipeLocIds, ownerCanEdit);
+  usePendingSwipes(pendingSwipeLocIds, ownerCanEdit);
   // Manual fallback: a store logs a swipe Square cannot see yet.
   const manualSwipes = useManualSwipes(ownerCanEdit);
   const [logSwipeCard, setLogSwipeCard] = useState(null);
-  swipeRefreshRef.current = async () => { await Promise.all([reloadPendingSwipes(), manualSwipes.reload()]); };
+  swipeRefreshRef.current = async () => {await Promise.all([reloadPendingSwipes(), manualSwipes.reload()]);};
 
   // PENDING SWIPES REDUCE THE CARD (owner request Nov 22 2026): a swipe that is
   // on the card but has no delivery yet is real money already gone, so the
@@ -3611,8 +3611,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   const [storeLocMap, setStoreLocMap] = useState(null);
   useEffect(() => {
     let alive = true;
-    buildStoreToLocMap().then((m) => { if (alive) setStoreLocMap(m); }).catch(() => {});
-    return () => { alive = false; };
+    buildStoreToLocMap().then((m) => {if (alive) setStoreLocMap(m);}).catch(() => {});
+    return () => {alive = false;};
   }, []);
   const countedCodCentsByLoc = useMemo(() => {
     const out = {};
@@ -3679,33 +3679,33 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
     };
     return perLocationBase.map((loc) => {
       const listed = listedCodKeysByLoc[loc.location_id];
-      const sqCents = (pendingSwipesByLoc?.[loc.location_id] || [])
-        .filter((r) => {
-          // Money the last true-up already reconciled is never a pending swipe.
-          if (swipeAlreadyReconciled(loc.location_id, r)) return false;
-          if (!listed || !listed.size) return true;
-          const parsed = parseCatalogItemName(r?.item_name);
-          const k = normKey(parsed?.patientName || r?.item_name, Number(r?.amount_cents || 0) / 100);
-          return !(k && listed.has(k));
-        })
-        .reduce((sum, r) => sum + Math.round(Number(r.amount_cents || 0)), 0);
+      const sqCents = (pendingSwipesByLoc?.[loc.location_id] || []).
+      filter((r) => {
+        // Money the last true-up already reconciled is never a pending swipe.
+        if (swipeAlreadyReconciled(loc.location_id, r)) return false;
+        if (!listed || !listed.size) return true;
+        const parsed = parseCatalogItemName(r?.item_name);
+        const k = normKey(parsed?.patientName || r?.item_name, Number(r?.amount_cents || 0) / 100);
+        return !(k && listed.has(k));
+      }).
+      reduce((sum, r) => sum + Math.round(Number(r.amount_cents || 0)), 0);
       const deductedCents = deductedCentsByLoc[loc.location_id];
-      const manCents = (manualSwipes.rows || [])
-        .filter((r) => String(r.location_id || '') === String(loc.location_id))
-        // OWNER REPORT (Dec 11 2026, Londonderry saved 60.99 instead of 125.47):
-        // the true-up guard above was wired to the auto-detected Square swipes
-        // only, so the owner's own logged swipes were summed with no date test at
-        // all and came off the balance he had just typed — 125.47 minus his two
-        // open rows, 45.42 and 19.06, is exactly 60.99. Anything logged at or
-        // before the true-up is already inside the typed balance.
-        .filter((r) => !swipeAlreadyReconciled(loc.location_id, r))
-        .filter((r) => {
-          const cents = Math.round(Number(r.amount_cents || 0));
-          // Same money as a COD already deducting here: never charge the card twice.
-          if (cents > 0 && deductedCents && deductedCents.has(cents)) return false;
-          return true;
-        })
-        .reduce((sum, r) => sum + Math.round(Number(r.amount_cents || 0)), 0);
+      const manCents = (manualSwipes.rows || []).
+      filter((r) => String(r.location_id || '') === String(loc.location_id))
+      // OWNER REPORT (Dec 11 2026, Londonderry saved 60.99 instead of 125.47):
+      // the true-up guard above was wired to the auto-detected Square swipes
+      // only, so the owner's own logged swipes were summed with no date test at
+      // all and came off the balance he had just typed — 125.47 minus his two
+      // open rows, 45.42 and 19.06, is exactly 60.99. Anything logged at or
+      // before the true-up is already inside the typed balance.
+      .filter((r) => !swipeAlreadyReconciled(loc.location_id, r)).
+      filter((r) => {
+        const cents = Math.round(Number(r.amount_cents || 0));
+        // Same money as a COD already deducting here: never charge the card twice.
+        if (cents > 0 && deductedCents && deductedCents.has(cents)) return false;
+        return true;
+      }).
+      reduce((sum, r) => sum + Math.round(Number(r.amount_cents || 0)), 0);
       const cents = sqCents + manCents;
       if (!cents) return { ...loc, pendingSwipeCents: 0 };
       const next = Math.round(Number(loc.cardEstimate || 0) * 100) - cents;
@@ -3740,8 +3740,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       return Number.isFinite(ms) ? ms : null;
     };
     const collectedMs = (row) => {
-      const raw = row?.collected_at || row?.collectedAt || row?.actual_delivery_time
-        || row?.updated_date || row?.created_date || null;
+      const raw = row?.collected_at || row?.collectedAt || row?.actual_delivery_time ||
+      row?.updated_date || row?.created_date || null;
       const ms = raw ? new Date(raw).getTime() : NaN;
       return Number.isFinite(ms) ? ms : null;
     };
@@ -3749,12 +3749,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       const collected = codCollectedTodayByLoc?.[swipe.location_id] || [];
       const cents = Math.round(Number(swipe.amount_cents || 0));
       const swipeMs = loggedMs(swipe);
-      const hit = collected.find((r) => r?.delivery_id
-        && !claimedDeliveryIds.has(String(r.delivery_id))
-        && Math.abs(Math.round(Number(r.amount || 0) * 100) - cents) <= 1
-        // Only a collection newer than the log itself can satisfy it. With no
-        // usable timestamps the log stays open (owner rule: it must be visible).
-        && swipeMs != null && collectedMs(r) != null && collectedMs(r) > swipeMs);
+      const hit = collected.find((r) => r?.delivery_id &&
+      !claimedDeliveryIds.has(String(r.delivery_id)) &&
+      Math.abs(Math.round(Number(r.amount || 0) * 100) - cents) <= 1
+      // Only a collection newer than the log itself can satisfy it. With no
+      // usable timestamps the log stays open (owner rule: it must be visible).
+      && swipeMs != null && collectedMs(r) != null && collectedMs(r) > swipeMs);
       let matchId = hit?.delivery_id ? String(hit.delivery_id) : null;
       let matchMeta = hit ? { patientName: hit.patientName, storeAbbrev: hit.storeAbbrev } : null;
       // OWNER REQUEST (Dec 4 2026): an EXACT COD delivery arriving on that card
@@ -3766,10 +3766,10 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       if (!matchId && swipeMs != null) {
         const floor = swipeMs - 3600000;
         const pool = codSwipeMatchByLoc?.[swipe.location_id] || [];
-        const m = pool.find((r) => r?.delivery_id
-          && !claimedDeliveryIds.has(String(r.delivery_id))
-          && r.cents === cents
-          && r.createdMs >= floor);
+        const m = pool.find((r) => r?.delivery_id &&
+        !claimedDeliveryIds.has(String(r.delivery_id)) &&
+        r.cents === cents &&
+        r.createdMs >= floor);
         if (m) {
           matchId = String(m.delivery_id);
           matchMeta = m;
@@ -3884,14 +3884,14 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       occurred_at: t.at,
       amount: Number(t.amount_cents || 0) / 100,
       fromLoc: t.from,
-      toLoc: t.to,
+      toLoc: t.to
     }));
     return rows.sort((a, b) => new Date(b.occurred_at || 0) - new Date(a.occurred_at || 0));
   }, [topups, manualTransfers]);
   const locationOptions = useMemo(() => [
-    { id: FOLDER_KEY, name: 'Folder' },
-    ...(config?.locations || []).map((l) => ({ id: String(l.location_id), name: l.name || l.location_id })),
-  ], [config]);
+  { id: FOLDER_KEY, name: 'Folder' },
+  ...(config?.locations || []).map((l) => ({ id: String(l.location_id), name: l.name || l.location_id }))],
+  [config]);
   const locNameOf = useCallback((id) => {
     if (String(id) === FOLDER_KEY) return 'Folder';
     return (config?.locations || []).find((l) => String(l.location_id) === String(id))?.name || String(id || '');
@@ -3905,9 +3905,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         from: transferDraft.from,
         to: transferDraft.to,
         amountCents: Math.round(amount * 100),
-        byName: currentUser?.full_name || currentUser?.user_name || null,
+        byName: currentUser?.full_name || currentUser?.user_name || null
       });
-      if (!res.ok) { toast.error('Could not record that transfer'); return; }
+      if (!res.ok) {toast.error('Could not record that transfer');return;}
       setTransferDraft({ from: '', to: '', amount: '' });
       await loadConfig(true);
       toast.success('Transfer recorded');
@@ -3917,7 +3917,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   }, [transferDraft, currentUser, loadConfig]);
   const removeManualTransfer = useCallback(async (id) => {
     const res = await deleteManualTransfer(id);
-    if (!res.ok) { toast.error('Could not remove that transfer'); return; }
+    if (!res.ok) {toast.error('Could not remove that transfer');return;}
     await loadConfig(true);
   }, [loadConfig]);
 
@@ -4064,7 +4064,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   const autoApplyDetectedTopUps = useCallback(async (rows) => {
     if (!ownerCanEdit || autoApplyingRef.current) return;
     const candidates = (rows || []).filter((t) =>
-      t.sale_class === 'top_up' && t.source_payment_id && t.card_location_id && Number(t.amount) > 0);
+    t.sale_class === 'top_up' && t.source_payment_id && t.card_location_id && Number(t.amount) > 0);
     if (candidates.length === 0) return;
     autoApplyingRef.current = true;
     try {
@@ -4075,8 +4075,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       const applied = new Set((cfg.applied_topups || []).map((a) => String(a.payment_id)));
       const trueUpMs = new Date(cfg.trued_up_at || 0).getTime();
       const fresh = candidates.filter((t) =>
-        !applied.has(String(t.source_payment_id)) &&
-        new Date(t.occurred_at || 0).getTime() >= trueUpMs);
+      !applied.has(String(t.source_payment_id)) &&
+      new Date(t.occurred_at || 0).getTime() >= trueUpMs);
       if (fresh.length === 0) return;
       const folderRate = Number.isFinite(Number(cfg.folder_rate)) ? Number(cfg.folder_rate) : DEFAULT_FOLDER_RATE;
       let folderAddC = 0;
@@ -4090,7 +4090,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         const loanC = t.loan_cents != null ? Math.round(t.loan_cents) : Math.round(grossC * (Number(loc.loan_rate) || 0));
         const folderC = t.folder_cents != null ? Math.round(t.folder_cents) : folderCentsFor(grossC, folderRate);
         const netC = t.fee_cents != null || t.loan_cents != null || t.folder_cents != null ?
-          Math.round(Number(t.amount) * 100) : Math.max(0, grossC - feeC - loanC - folderC);
+        Math.round(Number(t.amount) * 100) : Math.max(0, grossC - feeC - loanC - folderC);
         loc.card_start = (Math.round(Number(loc.card_start || 0) * 100) + netC) / 100;
         loc.loan_start = Math.max(0, Math.round(Number(loc.loan_start || 0) * 100) - loanC) / 100;
         folderAddC += folderC;
@@ -4193,8 +4193,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       if (hasDeduction) parts.push(`${fmtMoney(totals.deductedC / 100)} deducted`);
       toast.success(
         hasCollection ?
-          `Collected ${fmtMoney(totals.grossC / 100)}: ${parts.join(' · ')}` :
-          `Deducted ${fmtMoney(Math.abs(totals.deductedC) / 100)} from cards`
+        `Collected ${fmtMoney(totals.grossC / 100)}: ${parts.join(' · ')}` :
+        `Deducted ${fmtMoney(Math.abs(totals.deductedC) / 100)} from cards`
       );
     } catch (err) {
       console.error('top-up save failed:', err);
@@ -4352,7 +4352,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       // snapshot ids cannot exclude). Refresh the mirror from the server BEFORE
       // recomputing outstanding, so the balance right after a true-up is the
       // number the owner just typed.
-      try { await healDeliveryMirror(); } catch { /* best-effort */ }
+      try {await healDeliveryMirror();} catch {/* best-effort */}
       computeLocalOutstanding(newConfig);
     } catch (err) {
       console.error('true-up save failed:', err);
@@ -4414,7 +4414,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   const allCardsTotal = useMemo(() => (perLocation || []).reduce((s, l) => s + Number(l.cardEstimate || 0), 0), [perLocation]);
   const allLoansTotal = useMemo(() => (perLocation || []).reduce((s, l) => s + Number(l.loanRemaining || 0), 0), [perLocation]);
 
-  if ((isLoading && !config) || visibleLocationIds === undefined) {
+  if (isLoading && !config || visibleLocationIds === undefined) {
     return <div className="text-sm text-slate-500 p-4">Loading balances…</div>;
   }
 
@@ -4438,11 +4438,11 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
 
   // Only a From store narrows the feed to that store's moves; a To store means a transfer is being entered.
   const activeTransferFilter = transferDraft.from && !transferDraft.to ? transferDraft.from : '';
-  const visibleTransfers = activeTransferFilter
-    ? transferFeed.filter((t) => t.manual
-        ? (t.fromLoc === activeTransferFilter || t.toLoc === activeTransferFilter)
-        : t.attributed_location_id === activeTransferFilter)
-    : transferFeed;
+  const visibleTransfers = activeTransferFilter ?
+  transferFeed.filter((t) => t.manual ?
+  t.fromLoc === activeTransferFilter || t.toLoc === activeTransferFilter :
+  t.attributed_location_id === activeTransferFilter) :
+  transferFeed;
 
   // ── UNCOLLECTED BY DRIVER (owner request Dec 17 2026) ──────────────────────
   // "give a new card per driver showing all of the uncollected COD's with all the
@@ -4465,16 +4465,16 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           Estimates since true-up {new Date(config.trued_up_at).toLocaleString()} ({trueUpDays}d ago)
         </div>
         {/* OWNER SPEC (Dec 4 2026): Top Up and True-Up are the same width on desktop
-            as on mobile, and on a phone all three buttons fill the row like the
-            Folder card does. One 140px basis at sm and up does both. */}
+             as on mobile, and on a phone all three buttons fill the row like the
+             Folder card does. One 140px basis at sm and up does both. */}
         {/* OWNER REQUEST (Dec 5 2026): "On mobile I need the Refresh Square, Top Up
-            & True-Up buttons on a single row." Three columns on a phone instead of
-            three stacked rows; tighter padding and text so the labels fit. */}
+             & True-Up buttons on a single row." Three columns on a phone instead of
+             three stacked rows; tighter padding and text so the labels fit. */}
         <div className="w-full sm:ml-auto sm:w-auto grid grid-cols-3 sm:flex gap-1.5 sm:gap-2 items-stretch">
           {/* SYNC STATUS TEXT RETIRED (owner request Dec 3 2026): "we need to
-              remove this syncing text to the left of the button since we don't
-              need it anymore". The stage now lives INSIDE the button, and the
-              long detail stays available as the button's tooltip. */}
+               remove this syncing text to the left of the button since we don't
+               need it anymore". The stage now lives INSIDE the button, and the
+               long detail stays available as the button's tooltip. */}
           {ownerCanEdit &&
           <Button
             size="sm"
@@ -4485,14 +4485,14 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             /* Owner spec Dec 3 2026: blue while syncing, green when the cycle is
                complete, words back to "Refresh Square". min-w keeps the header row
                from shifting as the label changes length. */
-            className={`w-full min-w-0 px-1 sm:px-3 text-[11px] sm:text-sm sm:w-[140px] ${buttonBusy
-              ? 'bg-blue-600 hover:bg-blue-600 text-white border-blue-600 font-semibold disabled:!opacity-100'
-              : syncCompleted
-                ? 'bg-green-600 hover:bg-green-700 text-white border-green-600 font-semibold'
-                : ''}`}
-            title={buttonBusy ? (syncStatusText || 'Syncing…') : 'Refresh Square'}>
+            className={`w-full min-w-0 px-1 sm:px-3 text-[11px] sm:text-sm sm:w-[140px] ${buttonBusy ?
+            'bg-blue-600 hover:bg-blue-600 text-white border-blue-600 font-semibold disabled:!opacity-100' :
+            syncCompleted ?
+            'bg-green-600 hover:bg-green-700 text-white border-green-600 font-semibold' :
+            ''}`}
+            title={buttonBusy ? syncStatusText || 'Syncing…' : 'Refresh Square'}>
             <RefreshCw className={`w-4 h-4 mr-1 ${buttonBusy ? 'animate-spin' : ''}`} />
-            {buttonBusy ? (buttonStage || 'Syncing…') : 'Refresh Square'}
+            {buttonBusy ? buttonStage || 'Syncing…' : 'Refresh Square'}
           </Button>
           }
           {ownerCanEdit &&
@@ -4509,8 +4509,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       </div>
 
       {/* PROVENANCE (owner report Nov 20 2026: three devices, three balances).
-          Says which device's compute is on screen and when it ran, so a device
-          showing different money is identifiable instead of invisible. */}
+           Says which device's compute is on screen and when it ran, so a device
+           showing different money is identifiable instead of invisible. */}
       {snapshotMeta?.at &&
       <div data-square-snapshot-provenance className="text-[11px] text-slate-500 dark:text-slate-400 -mt-1">
           Balances computed {new Date(snapshotMeta.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
@@ -4520,30 +4520,30 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       }
 
       {/* Card transfers (owner request, Oct 3 2026): fund moves ONTO the
-                                     Square Cards, pulled from the card (MOBILE) locations the per-store
-                                     sync never saw before. Attributed = fed by that store's sale
-                                     (SQUARE_STORED_BALANCE payout wrapping the sale's charge);
-                                     unattributed = folder / manual transfer with no sale link yet.
-                                     APP OWNER ONLY (owner request Dec 18 2026: "The Card Transfers
-                                     (Since True-Up) section should only be accessible and visible to
-                                     the App Owner"). It used to paint for anyone once the feed had a
-                                     row; ownerCanEdit is isAppOwner, so store owners, admins and
-                                     dispatchers no longer see the panel or its rows at all. */}
+                                      Square Cards, pulled from the card (MOBILE) locations the per-store
+                                      sync never saw before. Attributed = fed by that store's sale
+                                      (SQUARE_STORED_BALANCE payout wrapping the sale's charge);
+                                      unattributed = folder / manual transfer with no sale link yet.
+                                      APP OWNER ONLY (owner request Dec 18 2026: "The Card Transfers
+                                      (Since True-Up) section should only be accessible and visible to
+                                      the App Owner"). It used to paint for anyone once the feed had a
+                                      row; ownerCanEdit is isAppOwner, so store owners, admins and
+                                      dispatchers no longer see the panel or its rows at all. */}
       {ownerCanEdit &&
       <div className="rounded-xl border border-slate-200 dark:border-slate-700/60 bg-white dark:bg-slate-800/60 overflow-hidden">
           <button
-        type="button"
-        onClick={() => setTransfersOpen((v) => !v)}
-        aria-expanded={transfersOpen}
-        className="w-full flex items-center justify-between gap-2 p-3 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-700/40">
+          type="button"
+          onClick={() => setTransfersOpen((v) => !v)}
+          aria-expanded={transfersOpen}
+          className="w-full flex items-center justify-between gap-2 p-3 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-700/40">
             <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-700 dark:text-slate-200">
               <ArrowLeftRight className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /> Card Transfers (since true-up)
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                {activeTransferFilter
-                  ? `${visibleTransfers.length} of ${transferFeed.length}`
-                  : `${transferFeed.length} transfer${transferFeed.length === 1 ? '' : 's'}`}
+                {activeTransferFilter ?
+              `${visibleTransfers.length} of ${transferFeed.length}` :
+              `${transferFeed.length} transfer${transferFeed.length === 1 ? '' : 's'}`}
               </span>
               <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform ${transfersOpen ? 'rotate-180' : ''}`} />
             </div>
@@ -4557,7 +4557,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                 </div>
           }
               {ownerCanEdit &&
-        <div className="mb-2 grid grid-cols-4 gap-1.5 items-end">
+          <div className="mb-2 grid grid-cols-4 gap-1.5 items-end">
               <label className="text-[10px] text-slate-500 dark:text-slate-400">From
                 <select value={transferDraft.from} onChange={(e) => setTransferDraft((d) => ({ ...d, from: e.target.value }))} className="mt-0.5 w-full h-8 px-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200">
                   <option value="">Select</option>
@@ -4574,20 +4574,20 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                 <Input type="text" inputMode="decimal" value={transferDraft.amount} onFocus={(e) => e.target.select()} onChange={(e) => setTransferDraft((d) => ({ ...d, amount: e.target.value }))} placeholder="0.00" className="mt-0.5 h-8 px-2 text-xs" />
               </label>
               <Button type="button" size="sm" aria-label="Add card transfer" title="Add card transfer"
-          className="h-8 w-8 p-0 shrink-0 border border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 dark:border-emerald-500 dark:bg-emerald-600 dark:text-white dark:hover:bg-emerald-500 disabled:opacity-50"
-          disabled={savingTransfer || !transferDraft.from || !transferDraft.to || transferDraft.from === transferDraft.to || !(Number(String(transferDraft.amount).replace(/[^0-9.]/g, '')) > 0)} onClick={saveManualTransfer}>
+            className="h-8 w-8 p-0 shrink-0 border border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 dark:border-emerald-500 dark:bg-emerald-600 dark:text-white dark:hover:bg-emerald-500 disabled:opacity-50"
+            disabled={savingTransfer || !transferDraft.from || !transferDraft.to || transferDraft.from === transferDraft.to || !(Number(String(transferDraft.amount).replace(/[^0-9.]/g, '')) > 0)} onClick={saveManualTransfer}>
                 {savingTransfer ? <Loader2 className="w-3 h-3 animate-spin" /> : <Plus className="w-4 h-4" />}
               </Button>
             </div>
-        }
+          }
           <div className="space-y-1 max-h-56 overflow-y-auto">
             {visibleTransfers.length === 0 &&
-          <div className="text-[11px] text-slate-400 px-1 py-1">{activeTransferFilter ? 'No transfers for this store since the last true-up.' : 'No transfers since the last true-up.'}</div>
-          }
+            <div className="text-[11px] text-slate-400 px-1 py-1">{activeTransferFilter ? 'No transfers for this store since the last true-up.' : 'No transfers since the last true-up.'}</div>
+            }
             {visibleTransfers.map((t) => {
-            if (t.manual) {
-              return (
-                <div key={t.id} className="flex items-center justify-between gap-2 text-xs px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/40">
+              if (t.manual) {
+                return (
+                  <div key={t.id} className="flex items-center justify-between gap-2 text-xs px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/40">
                     <div className="min-w-0 flex-1">
                       <div className="font-medium text-slate-700 dark:text-slate-200 truncate">
                         {locNameOf(t.fromLoc)} <span className="text-slate-400">→</span> {locNameOf(t.toLoc)}
@@ -4600,24 +4600,24 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
 
                     </div>
                   </div>);
-            }
-            const storeName = config?.locations?.find((l) => l.location_id === t.attributed_location_id)?.name || null;
-            const isFolder = !storeName && !/CHARGE/.test(String(t.reason || ''));
-            const isTopUp = t.sale_class === 'top_up';
-            const isCardSale = t.sale_class === 'card_sale';
-            const lbl = transferLabels[t.square_id] || null;
-            const cardLabel = t.card_name || 'Square Card';
-            // No patient label means the sale covered more than one COD item (or
-            // the patient is not on this device), so name the store and say how
-            // many items the sale carried instead of repeating the card name.
-            const itemCount = lbl?.name ? 0 : ledgerItemCount(t.cod_item_name);
-            const saleLabel = itemCount >= 1
+              }
+              const storeName = config?.locations?.find((l) => l.location_id === t.attributed_location_id)?.name || null;
+              const isFolder = !storeName && !/CHARGE/.test(String(t.reason || ''));
+              const isTopUp = t.sale_class === 'top_up';
+              const isCardSale = t.sale_class === 'card_sale';
+              const lbl = transferLabels[t.square_id] || null;
+              const cardLabel = t.card_name || 'Square Card';
+              // No patient label means the sale covered more than one COD item (or
+              // the patient is not on this device), so name the store and say how
+              // many items the sale carried instead of repeating the card name.
+              const itemCount = lbl?.name ? 0 : ledgerItemCount(t.cod_item_name);
+              const saleLabel = itemCount >= 1
               // Keep the name the row already shows (the Square card name, e.g.
               // 'Callingwood Shoppers') and only add the count.
-              ? `${cardLabel || storeName} - ${itemCount} ${itemCount === 1 ? 'Item' : 'Items'}`
-              : null;
-            return (
-              <div key={t.id || t.square_id} className="flex items-center justify-between gap-2 text-xs px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/40">
+              ? `${cardLabel || storeName} - ${itemCount} ${itemCount === 1 ? 'Item' : 'Items'}` :
+              null;
+              return (
+                <div key={t.id || t.square_id} className="flex items-center justify-between gap-2 text-xs px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/40">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 min-w-0">
                       {isTopUp ?
@@ -4632,31 +4632,31 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className={"px-1.5 py-0.5 rounded text-[10px] font-semibold " + (
-                  isTopUp ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300" :
-                  isCardSale ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300" :
-                  "bg-slate-200/70 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300")}>
+                    isTopUp ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300" :
+                    isCardSale ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300" :
+                    "bg-slate-200/70 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300")}>
                       {isTopUp ? 'Top Up' : isCardSale ? 'Card Sale' : storeName ? `from ${storeName}` : isFolder ? 'folder / manual' : 'card transfer'}
                     </span>
                     <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">+{fmtMoney(Number(t.amount) || 0)}</span>
                   </div>
                 </div>);
 
-          })}
+            })}
           </div>
             </div>
-          }
+        }
         </div>
       }
 
       {/* Owner/admin view only. COMPACT (owner request Dec 5 2026): "conserve even
-          more space by having each card side by side and all each card will show is
-          first card card balances with the balance on the second row second card
-          which will folder with just the folder percent in brackets with the balance
-          on the second row third card will show loan balances with the balance on the
-          second row no other texts or Fields." Three across at every width, label on
-          row 1 and the money on row 2, nothing else. Order stays Card, Folder, Loan.
-          CENTRED ON A PHONE (owner: "Now on mobile devices Center the items inside
-          each card"): text-center below sm, left aligned from sm up. */}
+           more space by having each card side by side and all each card will show is
+           first card card balances with the balance on the second row second card
+           which will folder with just the folder percent in brackets with the balance
+           on the second row third card will show loan balances with the balance on the
+           second row no other texts or Fields." Three across at every width, label on
+           row 1 and the money on row 2, nothing else. Order stays Card, Folder, Loan.
+           CENTRED ON A PHONE (owner: "Now on mobile devices Center the items inside
+           each card"): text-center below sm, left aligned from sm up. */}
       {!restricted &&
       <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
         <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-slate-900 px-2 py-2 sm:px-3 sm:py-3 min-w-0 text-center sm:text-left">
@@ -4692,25 +4692,25 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         <span className="text-slate-400">(average = total CODs to collect over the last 7 days, excluding today, ÷ 7)</span>
       </div>
 
-      {ownerCanEdit && (
-        <LogSwipeDialog
-          open={!!logSwipeCard}
-          card={logSwipeCard}
-          currentUserName={currentUser?.full_name || null}
-          onClose={() => setLogSwipeCard(null)}
-          onSave={async (data) => { await manualSwipes.add(data); toast.success('Swipe logged'); }}
-        />
-      )}
+      {ownerCanEdit &&
+      <LogSwipeDialog
+        open={!!logSwipeCard}
+        card={logSwipeCard}
+        currentUserName={currentUser?.full_name || null}
+        onClose={() => setLogSwipeCard(null)}
+        onSave={async (data) => {await manualSwipes.add(data);toast.success('Swipe logged');}} />
+
+      }
 
       {/* Location cards — CENTERED per row (owner request Oct 9 2026):
-             no matter how many store cards exist, each row's cards are
-             horizontally centered (flex-wrap + justify-center so a lone last
-             card sits mid-row instead of hugging the left edge).
-             WIDTH BAND (owner request Oct 9 2026): each card is 320px min /
-             380px max (basis 340px) — a slight spread so cards flex a little
-             to fill a row, but never squeeze the data (names truncating to
-             'Joanne ...'). When three can't fit at 320px+ the row wraps and
-             the extra card drops to a new centered row. Phones: full width. */}
+              no matter how many store cards exist, each row's cards are
+              horizontally centered (flex-wrap + justify-center so a lone last
+              card sits mid-row instead of hugging the left edge).
+              WIDTH BAND (owner request Oct 9 2026): each card is 320px min /
+              380px max (basis 340px) — a slight spread so cards flex a little
+              to fill a row, but never squeeze the data (names truncating to
+              'Joanne ...'). When three can't fit at 320px+ the row wraps and
+              the extra card drops to a new centered row. Phones: full width. */}
       <div className="flex flex-wrap justify-center gap-3">
         {(restricted ? perLocation.filter((l) => visibleLocationIds.includes(l.location_id)) : perLocation).map((loc) => {
           const lvl = BALANCE_LEVELS[loc.level] || null;
@@ -4790,13 +4790,13 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                 <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400"><Wallet className="w-3.5 h-3.5" /> Card</div>
                 <div className="flex items-center gap-2">
                   {ownerCanEdit &&
-                  <span
-                    title="Log a card swipe that has no delivery yet"
-                    onClick={(e) => { e.stopPropagation(); setLogSwipeCard({ location_id: loc.location_id, label: loc.name || loc.location_id }); }}
-                    className="cursor-pointer shrink-0 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 w-[96px] text-center">
+                    <span
+                      title="Log a card swipe that has no delivery yet"
+                      onClick={(e) => {e.stopPropagation();setLogSwipeCard({ location_id: loc.location_id, label: loc.name || loc.location_id });}}
+                      className="cursor-pointer shrink-0 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 w-[96px] text-center">
                     + Log
                   </span>
-                  }
+                    }
                   <div className="text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{fmtMoney(loc.cardEstimate)}</div>
                 </div>
               </div>
@@ -4877,7 +4877,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
 
                 
               {/* Fees by day now opens as a larger popout dialog (owner
-                        spec Oct 27 2026 night) — no longer crammed inside the card. */}
+                           spec Oct 27 2026 night) — no longer crammed inside the card. */}
               {(() => {
                   // Collected/Uncollected/Past uncollected list — owner request
                   // Oct 4 2026: drivers see this full section too (same as the
@@ -5232,8 +5232,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                     // The source payment's own amount is the money that was actually
                     // loaded, so it wins over any reconstruction from the net.
                     const srcGrossD = tp?.gross != null && Number(tp.gross) > 0 ? Number(tp.gross) : null;
-                    const gross = srcGrossD != null && srcGrossD >= amountD ? srcGrossD : (isNetAmount ? Math.round((amountD + feesSum) * 100) / 100 : amountD);
-                    const settle = settledD != null ? settledD : (feesSum != null ? Math.round((gross - feesSum) * 100) / 100 : null);
+                    const gross = srcGrossD != null && srcGrossD >= amountD ? srcGrossD : isNetAmount ? Math.round((amountD + feesSum) * 100) / 100 : amountD;
+                    const settle = settledD != null ? settledD : feesSum != null ? Math.round((gross - feesSum) * 100) / 100 : null;
                     const feesLine = [
                     feeD != null ? `Fee ${_money(feeD)}` : null,
                     loanD != null ? `Loan ${_money(loanD)}` : null,
@@ -5447,8 +5447,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       </div>
 
       {/* ADMIN NOTE DIALOG (owner request Nov 3 2026): pen icon on a COD
-            delivery item card opens this; the note saves to that balance item
-            and shows on the row for every admin/device. */}
+             delivery item card opens this; the note saves to that balance item
+             and shows on the row for every admin/device. */}
       <Dialog open={!!noteTarget} onOpenChange={(o) => {if (!o) {setNoteTarget(null);setNoteDraft('');}}}>
         <DialogContent className="sm:max-w-md w-[94vw]">
           <DialogHeader>
@@ -5482,7 +5482,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       </Dialog>
 
       {/* DRIVER NOTE VIEWER (owner request Nov 3 2026): tapping the note-paper
-            icon shows the note the driver left on that delivery. Read only. */}
+             icon shows the note the driver left on that delivery. Read only. */}
       <Dialog open={!!driverNoteView} onOpenChange={(o) => {if (!o) setDriverNoteView(null);}}>
         <DialogContent className="sm:max-w-md w-[94vw]">
           <DialogHeader>
@@ -5503,17 +5503,17 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       </Dialog>
 
       {/* FEES BY DAY POPOUT DIALOG (owner spec Oct 27 2026 night): the
-            per-store fee breakdown opens as a larger dialog instead of being
-            stuck inside the store card. */}
+             per-store fee breakdown opens as a larger dialog instead of being
+             stuck inside the store card. */}
       <Dialog open={!!feesByDayLoc} onOpenChange={(o) => {if (!o) {setFeesByDayLoc(null);setFeesViewMode('month');}}}>
-        <DialogContent className="sm:max-w-2xl w-[94vw] max-h-[88vh] flex flex-col gap-3 overflow-hidden">
+        <DialogContent className="sm:max-w-2xl w-[94vw] flex flex-col gap-3 overflow-hidden max-h-[90vh]">
           <DialogHeader>
             <div className="flex items-start justify-between gap-2 pr-6">
               <div className="min-w-0">
                 {/* OWNER REQUEST (Dec 3 2026): the popout is opened from one
-                    store's card button, but its store checkboxes decide what is
-                    actually shown, so the title must not name the store that
-                    happened to open it. */}
+                     store's card button, but its store checkboxes decide what is
+                     actually shown, so the title must not name the store that
+                     happened to open it. */}
                 <DialogTitle>{feesViewMode === 'year' ? 'Fees by month' : 'Fees by day'}</DialogTitle>
                 <DialogDescription className="mt-1.5">
                   {feesViewMode === 'year' ?
@@ -5648,7 +5648,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       }
 
       {/* Folder Transfer overlay: move money from the shared folder onto a
-                                     card (does not reset the window). One-way only — never card → folder. */}
+                                      card (does not reset the window). One-way only — never card → folder. */}
       {folderTransferOpen &&
       <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => !isSaving && setFolderTransferOpen(false)}>
           <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
@@ -5748,10 +5748,10 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       }
 
       {/* UNCOLLECTED BY DRIVER (owner request Dec 17 2026) — one card per driver,
-             the same card layout as the store cards minus the Driver badges, ordered
-             by the app's driver sort order. Sits above the badge guide, where the
-             Payment Discrepancies section used to be. Drivers never see it (their
-             own rows are already the only ones they get). */}
+              the same card layout as the store cards minus the Driver badges, ordered
+              by the app's driver sort order. Sits above the badge guide, where the
+              Payment Discrepancies section used to be. Drivers never see it (their
+              own rows are already the only ones they get). */}
       {!driverScopeId && uncollectedByDriver.size > 0 && (() => {
         const groups = [...uncollectedByDriver.values()].map((g) => {
           const rows = [...g.today, ...g.past];
@@ -5773,13 +5773,13 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
               <div className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400">{grandCount} COD{grandCount === 1 ? '' : 's'} · {fmtMoney(grandTotal)}</div>
             </div>
             {/* SAME WIDTH AS THE STORE CARDS (owner request Dec 18 2026: "Those new
-                Uncollected By Driver cards lets make them the same width as the store
-                cards"). Each driver card rides the identical flex row and width band
-                the store cards use — 320 min / 380 max, 340 basis, flex-1, full width
-                on a phone — so a driver card sits directly under a store card instead
-                of stretching the whole page, and the row wraps and centres the same
-                way. Header and body mirror the store card shell: a px-4 pt-3 pb-2
-                header with a bottom rule, then a py-2 px-2 body. */}
+                 Uncollected By Driver cards lets make them the same width as the store
+                 cards"). Each driver card rides the identical flex row and width band
+                 the store cards use — 320 min / 380 max, 340 basis, flex-1, full width
+                 on a phone — so a driver card sits directly under a store card instead
+                 of stretching the whole page, and the row wraps and centres the same
+                 way. Header and body mirror the store card shell: a px-4 pt-3 pb-2
+                 header with a bottom rule, then a py-2 px-2 body. */}
             <div className="flex flex-wrap justify-center gap-3">
             {groups.map((g) =>
               <div key={g.key} className="rounded-xl border-2 bg-white dark:bg-slate-900 overflow-hidden w-full min-w-0 sm:w-[360px] sm:min-w-[320px] sm:max-w-[380px] sm:flex-1 sm:basis-[340px]" style={{ borderColor: 'var(--border-slate-200, #e2e8f0)' }}>
@@ -5794,36 +5794,36 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                 </div>
                 <div className="py-2 px-2">
                 <CardCodList
-                  hideDriverBadge
-                  sections={[
+                    hideDriverBadge
+                    sections={[
                     g.today.length ? { label: 'Uncollected Today', color: '#d97706', rows: g.today, total: sumOfRows(g.today) } : null,
-                    g.past.length ? { label: 'Uncollected Past', color: '#64748b', rows: g.past, total: sumOfRows(g.past) } : null
-                  ].filter(Boolean)}
-                  canMarkSpend={!!currentUser}
-                  isOwner={ownerCanEdit}
-                  canEditNotes={canEditBalanceNotes}
-                  balanceNotesById={balanceNotesById}
-                  driverNotesById={driverNotesById}
-                  onEditNote={(row) => {setNoteTarget({ ...row, cardLocId: row?.locId || null });setNoteDraft(String(balanceNotesById[String(row.delivery_id)]?.note || ''));}}
-                  onViewDriverNote={(row, note) => setDriverNoteView({ patientName: row?.patientName || null, sub: row?.sub || null, amount: row?.amount, note })}
-                  onMarkSpend={markCardSpend}
-                  onSetSpendMode={setCardSpendMode}
-                  onMarkRefunded={markFailedRefunded}
-                  onCashToCard={cashToCard}
-                  onRefundCod={refundCod}
-                  combineCandidates={combineCandidates}
-                  locationOrder={(config?.locations || []).map((l) => l.location_id)} />
+                    g.past.length ? { label: 'Uncollected Past', color: '#64748b', rows: g.past, total: sumOfRows(g.past) } : null].
+                    filter(Boolean)}
+                    canMarkSpend={!!currentUser}
+                    isOwner={ownerCanEdit}
+                    canEditNotes={canEditBalanceNotes}
+                    balanceNotesById={balanceNotesById}
+                    driverNotesById={driverNotesById}
+                    onEditNote={(row) => {setNoteTarget({ ...row, cardLocId: row?.locId || null });setNoteDraft(String(balanceNotesById[String(row.delivery_id)]?.note || ''));}}
+                    onViewDriverNote={(row, note) => setDriverNoteView({ patientName: row?.patientName || null, sub: row?.sub || null, amount: row?.amount, note })}
+                    onMarkSpend={markCardSpend}
+                    onSetSpendMode={setCardSpendMode}
+                    onMarkRefunded={markFailedRefunded}
+                    onCashToCard={cashToCard}
+                    onRefundCod={refundCod}
+                    combineCandidates={combineCandidates}
+                    locationOrder={(config?.locations || []).map((l) => l.location_id)} />
                 </div>
               </div>
-            )}
+              )}
             </div>
           </div>);
       })()}
 
       {/* HOW THE BADGES WORK (owner request Oct 9 2026): short usage guide
-               for the clickable badges, collapsed by default at the bottom of the
-               page. The S/F/L line is owner-only (drivers see settled amounts
-               only). Drivers see a scope note — they only see their own rows. */}
+                for the clickable badges, collapsed by default at the bottom of the
+                page. The S/F/L line is owner-only (drivers see settled amounts
+                only). Drivers see a scope note — they only see their own rows. */}
       <details className="mt-4 rounded-xl border border-slate-200 dark:border-slate-700/60 bg-white dark:bg-slate-800/60 p-3">
         <summary className="cursor-pointer select-none text-sm font-semibold text-slate-700 dark:text-slate-200">
           How the badges work
