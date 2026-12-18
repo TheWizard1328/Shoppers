@@ -492,13 +492,23 @@ export default function PayrollMobileCard({
           {/* OWNER REQUEST (Dec 8 2026): "I need to also see the Underpaid &
               OverPaid on the mobile devices payroll page too." Same rule as the
               desktop card: only once money is actually in Paid, and only when the
-              gap is a real cent or more, so a blank Paid box never pops a red line. */}
+              gap is a real cent or more, so a blank Paid box never pops a red line.
+
+              OWNER REQUEST (Dec 18 2026): the Forward pill reads just "Forward"
+              with the arrow in front and rides ON THE SAME LINE as the
+              Underpaid/Overpaid amount, immediately to its right (cols 4-5), so it
+              never rolls over onto a row of its own. */}
           {(() => {
             const paidNow = Number.parseFloat(paidDraft || '0') || 0;
             if (!paidNow) return null;
             const variance = Math.round((paidNow - periodNet) * 100) / 100;
             if (!Number.isFinite(variance) || Math.abs(variance) < 0.005) return null;
             const over = variance > 0;
+            const amount = Math.abs(variance);
+            // Forward only exists for a confirmed pay that is actually SHORT.
+            const canForward = !!onForwardVariance && !!payrollRecordId &&
+              (isAdmin || currentUser?.id === data.driver.id) &&
+              driverHasConfirmed && adminHasFinalized && variance < -0.005;
             return (
               <div
                 data-paid-variance="true"
@@ -506,59 +516,35 @@ export default function PayrollMobileCard({
                 style={{ gridTemplateColumns: '1fr 14px 60px 14px 74px', columnGap: '2px', color: over ? '#b45309' : '#b91c1c' }}>
                 <div className="text-left">{over ? 'Overpaid:' : 'Underpaid:'}</div>
                 <div className="text-right">{over ? '+$' : '-$'}</div>
-                <div className="text-right">{formatPayrollAmount(Math.abs(variance))}</div>
-                <div></div>
-                <div></div>
-              </div>);
-          })()}
-
-          {/* OWNER REQUEST (Dec 18 2026): the Forward pill now reads just
-              "Forward" with the arrow in front and sits on the line directly
-              below the Underpaid/Overpaid amount, pushed to the right of it. */}
-          {/* OWNER REQUEST (Dec 11 2026): "below the + & Check buttons add a
-              Forward button. This button will take the Unpaid or Over Paid amount
-              and forward it to the next pay cycle as a bonus." Shown only when
-              there IS a variance to move and this device may edit Paid; it settles
-              this cycle, notes it, and carries the amount onto the next cycle. */}
-          {(() => {
-            const paidNow = Number.parseFloat(paidDraft || '0') || 0;
-            const variance = Math.round((paidNow - periodNet) * 100) / 100;
-            if (!onForwardVariance || !payrollRecordId) return null;
-            if (!(isAdmin || currentUser?.id === data.driver.id)) return null;
-            // OWNER RULE (Dec 11 2026): the three buttons only appear on a
-            // confirmed pay, and Forward only once a value has actually been
-            // entered in Paid that is LESS than what the driver should be paid.
-            if (!driverHasConfirmed || !adminHasFinalized) return null;
-            if (!(paidNow > 0) || variance >= -0.005) return null;
-            const amount = Math.abs(variance);
-            return (
-              <div className="mt-0.5 grid" style={{ gridTemplateColumns: '1fr 14px 60px 14px 74px', columnGap: '2px' }}>
-                <div className="flex justify-end" style={{ gridColumn: '3 / 6' }}>
-                <button
-                  type="button"
-                  disabled={forwardingVariance}
-                  onClick={async () => {
-                    setForwardingVariance(true);
-                    try {
-                      const result = await onForwardVariance(data.driver.id, variance, periodNet);
-                      if (result?.success) {
-                        const settled = (Number(periodNet) || 0).toFixed(2);
-                        setPaidDraft(settled);
-                        setPayrollRecord((prev) => prev ? { ...prev, paid_amount: Number(periodNet) || 0 } : prev);
-                        const forwarded = applyForwardedVarianceToNotes(driverNotes, amount);
-                        if (forwarded.changed) setDriverNotes(forwarded.notes);
-                      }
-                    } finally {
-                      setForwardingVariance(false);
-                    }
-                  }}
-                  title={`Forward the ${formatPayrollAmount(amount)} unpaid to the next pay cycle as a bonus`}
-                  aria-label="Forward the unpaid amount to the next pay cycle"
-                  className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold leading-none disabled:opacity-50"
-                  style={{ borderColor: '#2563eb', background: 'rgba(37, 99, 235, 0.10)', color: '#1d4ed8' }}>
-                  <ArrowRight className="h-3 w-3" strokeWidth={3} />
-                  {forwardingVariance ? 'Forwarding…' : 'Forward'}
-                </button>
+                <div className="text-right">{formatPayrollAmount(amount)}</div>
+                <div className="flex items-center justify-end" style={{ gridColumn: '4 / 6' }}>
+                  {canForward ? (
+                    <button
+                      type="button"
+                      disabled={forwardingVariance}
+                      onClick={async () => {
+                        setForwardingVariance(true);
+                        try {
+                          const result = await onForwardVariance(data.driver.id, variance, periodNet);
+                          if (result?.success) {
+                            const settled = (Number(periodNet) || 0).toFixed(2);
+                            setPaidDraft(settled);
+                            setPayrollRecord((prev) => prev ? { ...prev, paid_amount: Number(periodNet) || 0 } : prev);
+                            const forwarded = applyForwardedVarianceToNotes(driverNotes, amount);
+                            if (forwarded.changed) setDriverNotes(forwarded.notes);
+                          }
+                        } finally {
+                          setForwardingVariance(false);
+                        }
+                      }}
+                      title={`Forward the ${formatPayrollAmount(amount)} unpaid to the next pay cycle as a bonus`}
+                      aria-label="Forward the unpaid amount to the next pay cycle"
+                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-1 text-[11px] font-semibold leading-none disabled:opacity-50"
+                      style={{ borderColor: '#2563eb', background: 'rgba(37, 99, 235, 0.10)', color: '#1d4ed8' }}>
+                      <ArrowRight className="h-3 w-3 shrink-0" strokeWidth={3} />
+                      {forwardingVariance ? 'Forwarding…' : 'Forward'}
+                    </button>
+                  ) : null}
                 </div>
               </div>);
           })()}
