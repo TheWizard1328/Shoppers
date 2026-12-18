@@ -697,6 +697,17 @@ Deno.serve(async (req) => {
         splitGroups.get(base)!.push(row);
       }
       const resplitIds = new Set<string>();
+      // STRUCTURAL, not just "was repaired this run": every child of a real
+      // multi-COD swipe is exempt from the single-row round-up/floor repair
+      // below, because that repair recomputes the folder from the PART's own
+      // amount and would put the per-part truncation straight back (it did on the
+      // second backfill run: the Londonderry swipe healed to 184/123/38 and was
+      // floored back to 183/122/38).
+      const splitChildIds = new Set<string>();
+      for (const groupParts of splitGroups.values()) {
+        if (groupParts.length < 2) continue;
+        for (const p of groupParts) if (p?.id) splitChildIds.add(String(p.id));
+      }
       let resplitGroups = 0, resplitRows = 0;
       for (const groupParts of splitGroups.values()) {
         if (groupParts.length < 2) continue;
@@ -774,7 +785,7 @@ Deno.serve(async (req) => {
         const isCardSale = isSale
           && String(row.tender_type || '').toUpperCase() === 'CARD'
           && String(row.status || '').toUpperCase() === 'COMPLETED';
-        const skipSettlement = resplitIds.has(String(row.id));
+        const skipSettlement = splitChildIds.has(String(row.id));
         if (isCardSale && !skipSettlement && row.settled_cents == null) {
           Object.assign(patch, cardSettlementCents(rates, row.location_id, row.amount_cents, row.fee_cents));
           stampSettlement += 1;
