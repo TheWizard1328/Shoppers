@@ -26,7 +26,7 @@
 // Add one entry per shipped change, with the build number of the push that
 // carried it. Keep it to one short sentence.
 
-export const BUILD_NUMBER = 127;
+export const BUILD_NUMBER = 128;
 
 /**
  * PUSH COUNT — the monotonic per-push counter (git commit count), injected by
@@ -156,6 +156,7 @@ export const CHANGE_LOG = [
   { build: 56, area: 'Sidebar', audience: 'owner', summary: 'The version number is plain text again and the update log lives on its own Change Logs link under it.' },
   { build: 57, area: 'Theme', audience: 'all', summary: 'A refresh can no longer come up part dark on a dark computer: the app starts from the theme you last saved instead of guessing from the system first. The Change Logs link also sits tighter under the version number.' },
   { build: 58, area: 'Patients', audience: 'dispatchers+admins', summary: 'Edited patient distances now save and stay: opening the edit form no longer wipes the stored distance and replaces it with a fresh lookup, and the stop panel only re-heals a distance that is still the straight-line value.' },
+  { build: 128, area: 'Square Balances', audience: 'admins', summary: 'Fees by Day offers 24 months, and deactivated Square locations appear in the Fees dialogs so their history can be pulled.' },
   { build: 127, area: 'Square Balances', audience: 'admins', summary: 'A True-Up save only moves the fields you typed; every other card keeps the exact number the dialog showed it.' },
   { build: 127, area: 'Square Balances', audience: 'admins', summary: 'Fees by Day can now open any month of the year instead of only the last eight months.' },
   { build: 126, area: 'Square Balances', audience: 'admins', summary: 'Card Transfers (since true-up) is now visible to the App Owner only.' },

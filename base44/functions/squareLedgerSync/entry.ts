@@ -877,7 +877,26 @@ Deno.serve(async (req) => {
     // dropped in an Oct 4 edit — configs/configIds were undefined, so every
     // rawPreview and regular sync call failed 500 "configs is not defined").
     const configsRaw = await base44.asServiceRole.entities.SquareLocationConfig.list('-updated_date', 500).catch(() => []);
-    const configs = (configsRaw || []).filter((c: any) => c?.square_location_id && (!c?.status || c.status === 'active'));
+    // INACTIVE LOCATIONS (owner request Dec 18 2026: "even though I deactivated a
+    // few of the Square location cards, is there still a way to pull the data for
+    // those cards(locations) for the Fees by day and Fees by Month"). A deactivated
+    // card is skipped by the normal sync, so its payments never reach the ledger and
+    // its Fees panels have nothing to read (Hamptons, Scona and Meadows hold zero
+    // ledger rows today). An explicit includeInactive call fetches them too. Exactly
+    // one config per Square location id, and an ACTIVE config always wins:
+    // LJGVZC7VPCJRQ is configured twice (Bonnie Doon active, Kingsway inactive) and
+    // letting the inactive row through would rename every Bonnie Doon ledger row.
+    const configsByLoc = new Map<string, any>();
+    for (const c of (configsRaw || [])) {
+      if (!c?.square_location_id) continue;
+      const isActive = !c?.status || c.status === 'active';
+      const prev: any = configsByLoc.get(String(c.square_location_id));
+      const prevActive = prev ? (!prev?.status || prev.status === 'active') : false;
+      if (!prev || (isActive && !prevActive)) configsByLoc.set(String(c.square_location_id), c);
+    }
+    const configs = payload?.includeInactive
+      ? [...configsByLoc.values()]
+      : [...configsByLoc.values()].filter((c: any) => !c?.status || c.status === 'active');
     // Payout-only backfill mode (light chunks, no payments/orders/refunds).
     const isTopupBackfill = String(payload?.mode || '') === 'topupBackfill';
     if (!configs.length && !isTopupBackfill) throw new HttpError(400, 'No active Square location configurations found');
@@ -1709,6 +1728,9 @@ Deno.serve(async (req) => {
     let backfillTypeSyncs = 0;
     // Historical windows stamp the SALE only (see the guard at the type sync).
     let backfillTypeSyncsSkipped = 0;
+    // Diagnostics for the historical backfill (Dec 18 2026): proves which build is
+    // deployed and how many deliveries the COD-link scan actually saw.
+    let codScanInfo: any = null;
     let backfillFeeChecks = 0;
     let backfillFeeMismatches = 0;
     let multiSplitRings = 0;
@@ -1738,6 +1760,7 @@ Deno.serve(async (req) => {
       }
 
       // Completed deliveries with a COD requirement (bounded pages).
+      // (codScanInfo is stamped below once the scan has run.)
       type CodDelivery = { id: string; locId: string; cents: number; cents2: number; completedAt: number; date: string; patientId: any; patientName: string; abbr: string | null; confirmed: boolean };
       const codDeliveries: CodDelivery[] = [];
       const patientIdsToResolve = new Set<string>();
@@ -1758,6 +1781,7 @@ Deno.serve(async (req) => {
       const scanFromDay = new Date(new Date(windowStart).getTime() - 3 * 86400000).toISOString().slice(0, 10);
       const scanToDay = new Date(new Date(windowEnd).getTime() + 3 * 86400000).toISOString().slice(0, 10);
       const codScanPages = windowedCodScan ? 25 : 4;
+      codScanInfo = { windowed: windowedCodScan, from: scanFromDay, to: scanToDay };
       for (let page = 0; page < codScanPages; page++) {
         const rows: any[] = (windowedCodScan ?
           await base44.asServiceRole.entities.Delivery.filter(
@@ -2691,6 +2715,10 @@ Deno.serve(async (req) => {
       backfillRepairs,
       backfillTypeSyncs,
       backfillTypeSyncsSkipped,
+      ledgerSyncBuild: 'b2026-12-18-windowed-cod-scan',
+      codScanInfo,
+      codScanDeliveries: codDeliveries.length,
+      locationIdsFetched: configs.map((c: any) => String(c.square_location_id)),
       fingerprintExcluded,
       backfillMatches: backfillMatches.slice(0, 20),
       backfillFeeChecks,

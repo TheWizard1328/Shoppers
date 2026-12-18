@@ -3871,6 +3871,31 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // OWNER SPEC (Dec 4 2026): the Card Transfers panel is a disclosure that starts
   // collapsed, so the page opens on the money and the ledger stays one tap away.
   const [transfersOpen, setTransfersOpen] = useState(false);
+  // INACTIVE SQUARE LOCATIONS (owner request Dec 18 2026: "even though I deactivated
+  // a few of the Square location cards, is there still a way to pull the data for
+  // those cards(locations) for the Fees by day and Fees by Month"). A deactivated card
+  // has no store card on this page, so its Square history would be invisible: the Fees
+  // dialogs get these as extra, clearly-marked options in their store selector.
+  const [inactiveFeeLocations, setInactiveFeeLocations] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const rows = await base44.entities.SquareLocationConfig.list('name', 200).catch(() => []);
+      if (!alive) return;
+      const activeIds = new Set((config?.locations || []).map((l) => String(l.location_id)));
+      const seen = new Set();
+      const extra = [];
+      for (const c of rows || []) {
+        const id = String(c?.square_location_id || '');
+        if (!id || seen.has(id) || activeIds.has(id)) continue;
+        if (String(c?.status || 'active') === 'active') continue;
+        seen.add(id);
+        extra.push({ location_id: id, name: `${c.name || id} (inactive)` });
+      }
+      setInactiveFeeLocations(extra);
+    })();
+    return () => { alive = false; };
+  }, [config]);
   const [savingTransfer, setSavingTransfer] = useState(false);
   const manualTransfers = useMemo(() => manualTransfersSince(config, config?.trued_up_at || null), [config]);
   // OWNER REQUEST (Dec 2 2026): no separate panel — the moves he makes are listed
@@ -5561,7 +5586,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
               <StoreFeesByDay
               locationId={feesByDayLoc}
               locationName={(config?.locations || []).find((l) => l.location_id === feesByDayLoc)?.name}
-              locations={config?.locations || []}
+              locations={[...(config?.locations || []), ...inactiveFeeLocations]}
               viewMode={feesViewMode} />
             
             </div>
