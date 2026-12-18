@@ -1734,6 +1734,7 @@ Deno.serve(async (req) => {
     // Diagnostics for the historical backfill (Dec 18 2026): proves which build is
     // deployed and how many deliveries the COD-link scan actually saw.
     let codScanInfo: any = null;
+    let codScanDeliveryCount = 0;
     let backfillFeeChecks = 0;
     let backfillFeeMismatches = 0;
     let multiSplitRings = 0;
@@ -1865,6 +1866,7 @@ Deno.serve(async (req) => {
       // amount is a patient collection, not business spend: exclude it from
       // the count so only genuinely unmatched business-card spend builds
       // store fingerprints.
+      codScanDeliveryCount = codDeliveries.length;
       const codCandidateCents = new Set<string>();
       for (const d of codDeliveries) {
         if (d.cents > 0) codCandidateCents.add(String(d.cents));
@@ -2720,7 +2722,7 @@ Deno.serve(async (req) => {
       backfillTypeSyncsSkipped,
       ledgerSyncBuild: 'b2026-12-18-windowed-cod-scan',
       codScanInfo,
-      codScanDeliveries: codDeliveries.length,
+      codScanDeliveries: codScanDeliveryCount,
       locationIdsFetched: configs.map((c: any) => String(c.square_location_id)),
       fingerprintExcluded,
       backfillMatches: backfillMatches.slice(0, 20),
