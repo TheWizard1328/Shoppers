@@ -65,9 +65,12 @@ const cnt = (n) => Number(n || 0).toLocaleString('en-CA');
 // shows May 1 2026 to present but the Fees by Month does show data for the
 // entire year"). The day table's month dropdown was capped at the last 8 months,
 // so May was the earliest month it could even ask for while the year graph
-// happily drew Jan-Apr. 24 months covers the whole of this year and last, which
-// is as far back as the ledger's cod_collection rows go.
+// happily drew Jan-Apr. It now runs back to MONTH_FLOOR and stops there: the owner
+// only started using Square around Dec 2025 and wants nothing before Jan 2026
+// ("it is showing every month from now to Jan 2025 i only need it to start from
+// Jan 2026"), so 24 stays only as a hard safety cap.
 const MONTHS_BACK = 24;
+const MONTH_FLOOR = '2026-01';
 
 const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 const monthLabel = (mk) => {
@@ -273,7 +276,9 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
     const out = [];
     for (let i = 0; i < MONTHS_BACK; i++) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      out.push(monthKey(d));
+      const k = monthKey(d);
+      if (k < MONTH_FLOOR) break;
+      out.push(k);
     }
     return out;
   }, []);
@@ -504,8 +509,8 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
       {/* THREE EVEN COLUMNS (owner request Dec 18 2026: "Align the card choices
             into 3 even columns"). A fixed 3-column grid replaces the wrapping flex
             row, whose rows were ragged because every name is a different width.
-            ACTIVE / INACTIVE is a coloured label (green / red) instead of the
-            "(inactive)" suffix on the name. */}
+            The NAME ITSELF carries the state: green for an active card, red for a
+            deactivated one, with no Active/Inactive wording. */}
       {locList.length > 1 && (
         <div className="mt-1.5 grid grid-cols-3 gap-x-3 gap-y-1.5">
           {locList.map((l) => (
@@ -516,11 +521,12 @@ export default function StoreFeesByDay({ locationId, locationName, locations, vi
                 onChange={() => toggleLoc(l.location_id)}
                 className="h-3 w-3 mt-0.5 shrink-0 accent-teal-600"
               />
-              <span className="min-w-0 leading-tight">
-                <span className="block truncate">{l.name || l.location_id}</span>
-                <span className={"block text-[9px] font-semibold uppercase tracking-wide " + (l.inactive ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400')}>
-                  {l.inactive ? 'Inactive' : 'Active'}
-                </span>
+              {/* COLOURED NAME, NO LABEL (owner request Dec 18 2026: "remove the
+                  word Inactive and active and make store names green or red for the
+                  store/card name labels on the check boxes"). An active card reads
+                  green, a deactivated one red, and the word is gone. */}
+              <span className={"min-w-0 block truncate leading-tight " + (l.inactive ? 'text-red-600 dark:text-red-400 font-medium' : 'text-emerald-600 dark:text-emerald-400 font-medium')}>
+                {l.name || l.location_id}
               </span>
             </label>
           ))}
