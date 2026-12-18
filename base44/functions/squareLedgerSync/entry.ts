@@ -1740,8 +1740,29 @@ Deno.serve(async (req) => {
       const codDeliveries: CodDelivery[] = [];
       const patientIdsToResolve = new Set<string>();
       const backfillFloorMs = new Date(new Date(windowStart).getTime() - 3 * 86400000).getTime();
-      for (let page = 0; page < 4; page++) {
-        const rows: any[] = (await base44.asServiceRole.entities.Delivery.list('-created_date', 2000, page * 2000).catch(() => [])) as any[];
+      // WINDOWED COD-LINK SCAN (owner request Dec 18 2026: "I would like it to
+      // start from Jan 1 2026" — the Fees by Day/Month year graph could only
+      // fill June onward because the ledger holds no cod_collection rows before
+      // June 10). This scan used to read the newest 4 x 2000 deliveries whatever
+      // window was asked for, so a historical backfill wrote that window's SALES
+      // but never had the DELIVERIES to link them to: every delivery in scope was
+      // months newer than the window, no sale fell in its day window, and the
+      // month came back with zero cod_collection rows (backfillLinks: 0). With an
+      // explicit startDate/endDate the scan now reads exactly that window's
+      // completed deliveries, plus 3 days of slack for a COD swiped just after its
+      // delivery date. A normal sync (no window passed) keeps the original
+      // newest-first 4-page scan untouched.
+      const windowedCodScan = !!(payload?.startDate && payload?.endDate);
+      const scanFromDay = new Date(new Date(windowStart).getTime() - 3 * 86400000).toISOString().slice(0, 10);
+      const scanToDay = new Date(new Date(windowEnd).getTime() + 3 * 86400000).toISOString().slice(0, 10);
+      const codScanPages = windowedCodScan ? 25 : 4;
+      for (let page = 0; page < codScanPages; page++) {
+        const rows: any[] = (windowedCodScan ?
+          await base44.asServiceRole.entities.Delivery.filter(
+            { status: 'completed', delivery_date: { $gte: scanFromDay, $lte: scanToDay } },
+            '-created_date', 2000, page * 2000
+          ).catch(() => []) :
+          await base44.asServiceRole.entities.Delivery.list('-created_date', 2000, page * 2000).catch(() => [])) as any[];
         const list = rows || [];
         for (const d of list) {
           // Owner spec (Oct 6 2026): confirmed-collected deliveries ARE the
@@ -1759,7 +1780,9 @@ Deno.serve(async (req) => {
             .reduce((s: number, p: any) => s + Math.round(Number(p?.amount || 0) * 100), 0);
           if (required <= 0 && cardCents <= 0) continue;
           const createdMs = new Date(d?.created_date || 0).getTime();
-          if (Number.isFinite(createdMs) && createdMs < backfillFloorMs) continue;
+          // A windowed scan is bounded by delivery_date, so the created_date floor
+          // would wrongly drop a delivery that was booked days before its date.
+          if (!windowedCodScan && Number.isFinite(createdMs) && createdMs < backfillFloorMs) continue;
           const locId = storeToLoc.get(String(d?.store_id || ''));
           if (!locId) continue;
           const completedAt = new Date(d?.actual_delivery_time || d?.updated_date || d?.created_date || 0).getTime();
@@ -1793,7 +1816,10 @@ Deno.serve(async (req) => {
           }
         }
         if (list.length < 2000) break;
-        if (list.length && new Date(list[list.length - 1]?.created_date || 0).getTime() < backfillFloorMs) break;
+        // The floor break only applies to the blind newest-first scan: a windowed
+        // scan is already bounded by delivery_date, and a January delivery created
+        // in December would otherwise end the scan on page one.
+        if (!windowedCodScan && list.length && new Date(list[list.length - 1]?.created_date || 0).getTime() < backfillFloorMs) break;
       }
 
       // Unlinked completed CARD sales pool: current-window entries PLUS existing
