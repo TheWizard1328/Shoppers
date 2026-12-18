@@ -1,0 +1,224 @@
+// ── PAYROLL PROJECTION (owner request Dec 17 2026) ───────────────────────────
+// "right on the same line next to the word net in brackets can we build a
+// projection value show the driver what they're projected to make for this
+// payroll ... based on what has so far been earned for this payroll per day
+// multiplied by the number of days they are likely to work and based on the last
+// 3 months worth of average deliveries for that driver ... we should do a
+// projected gross and a projected net using the same calculations that are used
+// for a regular pay."
+//
+// Owner decisions that shape the maths (Dec 17 2026):
+//   • Projected deliveries come from a BLEND: the driver's own pace so far this
+//     period, weighted up as the period ages, against their last-3-months average
+//     deliveries per day. Until the period is ~5 days old the history carries most
+//     of the weight, because day 1-2 is one big day away from nonsense.
+//   • App fees and tax ARE projected, each at the rate the period is already
+//     showing, because both are rate-based on a normal pay run.
+//   • Bonuses and deductions are NOT projected — the period's present values are
+//     used verbatim, exactly as the owner asked.
+//   • Nothing here writes anything. This is display only: Finalize, the PDF and
+//     the stored Payroll record never see a projected figure.
+import { base44 } from '@/api/base44Client';
+import { getPeriodNetAmount, roundCurrency } from './payrollSummaryCalculations';
+
+export const PROJECTION_BLEND_DAYS = 5;
+export const PROJECTION_HISTORY_MONTHS = 3;
+
+const DAY_MS = 86400000;
+
+const toLocalDate = (value) => {
+  if (!value) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : new Date(value.getFullYear(), value.getMonth(), value.getDate());
+  if (typeof value === 'string') {
+    const m = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  }
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+};
+
+export const toYMD = (value) => {
+  const d = toLocalDate(value);
+  if (!d) return null;
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const da = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${m}-${da}`;
+};
+
+const shiftDaysYMD = (value, days) => {
+  const d = toLocalDate(value);
+  if (!d) return null;
+  return toYMD(new Date(d.getFullYear(), d.getMonth(), d.getDate() + days));
+};
+
+const shiftMonthsYMD = (value, months) => {
+  const d = toLocalDate(value);
+  if (!d) return null;
+  const shifted = new Date(d.getFullYear(), d.getMonth() + months, d.getDate());
+  return toYMD(shifted);
+};
+
+const daysInclusive = (a, b) => Math.round((b - a) / DAY_MS) + 1;
+
+/**
+ * One driver's projection for a pay period that is currently in progress.
+ * Returns null when there is nothing honest to show: the period has not started,
+ * it is already over (the real numbers are final), or there is neither a pace
+ * this period nor any history to fall back on.
+ */
+export function projectDriverPayroll({
+  periodStart,
+  periodEnd,
+  today = new Date(),
+  grossSoFar = 0,
+  deliveriesSoFar = 0,
+  taxAmount = 0,
+  bonusPay = 0,
+  deductions = [],
+  appFeeAmount = 0,
+  history = [],
+}) {
+  const start = toLocalDate(periodStart);
+  const end = toLocalDate(periodEnd);
+  const now = toLocalDate(today);
+  if (!start || !end || !now) return null;
+  // Only a period in progress gets a projection: a finished period's real
+  // numbers are already on screen, and a future one has nothing to project from.
+  if (now < start || now > end) return null;
+
+  const periodDays = daysInclusive(start, end);
+  if (periodDays <= 0) return null;
+  const daysElapsed = Math.min(periodDays, Math.max(1, daysInclusive(start, now)));
+
+  const gross = Math.max(0, Number(grossSoFar) || 0);
+  const deliveries = Math.max(0, Number(deliveriesSoFar) || 0);
+
+  const historyRows = (Array.isArray(history) ? history : []).filter((row) => (Number(row?.deliveries) || 0) > 0);
+  const historyDeliveries = historyRows.reduce((sum, row) => sum + (Number(row.deliveries) || 0), 0);
+  const historyDays = historyRows.reduce((sum, row) => sum + (Number(row.days) || 0), 0);
+  const historyEarnings = historyRows.reduce((sum, row) => sum + (Number(row.earnings) || 0), 0);
+
+  const historyPace = historyDays > 0 ? historyDeliveries / historyDays : 0;
+  const currentPace = daysElapsed > 0 ? deliveries / daysElapsed : 0;
+
+  // Weight of the driver's OWN pace. Zero until they have delivered something,
+  // then it climbs to full over PROJECTION_BLEND_DAYS days.
+  const blend = deliveries > 0 ? Math.min(1, Math.max(0, daysElapsed / PROJECTION_BLEND_DAYS)) : 0;
+  const pacePerDay = blend * currentPace + (1 - blend) * historyPace;
+  if (!(pacePerDay > 0)) return null;
+
+  const projectedDeliveries = pacePerDay * periodDays;
+
+  // Per-delivery earnings come from this period when there is anything to divide
+  // by, so a rate change follows automatically; otherwise from the history rows.
+  const perDelivery = deliveries > 0 && gross > 0
+    ? gross / deliveries
+    : (historyDeliveries > 0 ? historyEarnings / historyDeliveries : 0);
+  if (!(perDelivery > 0)) return null;
+
+  // Never project less than has already been banked.
+  const projectedGross = roundCurrency(Math.max(projectedDeliveries * perDelivery, gross));
+
+  // Tax and app fees keep the exact rate the period is already showing (a normal
+  // pay run applies both as rates), bonuses and deductions stay as they are.
+  const taxRate = gross > 0 ? (Number(taxAmount) || 0) / gross : 0;
+  const appFeeRate = gross > 0 ? (Number(appFeeAmount) || 0) / gross : 0;
+  const projectedTax = roundCurrency(taxRate * projectedGross);
+  const projectedAppFee = roundCurrency(appFeeRate * projectedGross);
+
+  const projectedNet = getPeriodNetAmount({
+    grandTotal: projectedGross,
+    taxAmount: projectedTax,
+    bonusPay,
+    deductions,
+    appFeeAmount: projectedAppFee,
+  });
+
+  return {
+    projectedGross,
+    projectedNet,
+    projectedTax,
+    projectedAppFee,
+    projectedDeliveries: Math.round(projectedDeliveries),
+    perDelivery: roundCurrency(perDelivery),
+    pacePerDay,
+    blend,
+    historyPeriods: historyRows.length,
+  };
+}
+
+// ── history: last 3 months of saved Payroll rows ─────────────────────────────
+// One query per period per page (module cache + in-flight dedupe), because the
+// same history feeds every driver card and the All Drivers summary box.
+const CACHE_TTL_MS = 10 * 60 * 1000;
+const _cache = new Map();
+const _inflight = new Map();
+
+const groupHistoryRows = (rows) => {
+  const byDriver = new Map();
+  const seen = new Set();
+  (Array.isArray(rows) ? rows : []).forEach((row) => {
+    const driverId = row?.driver_id;
+    if (!driverId) return;
+    const periodKey = `${driverId}|${row?.pay_period_start || ''}|${row?.pay_period_end || ''}`;
+    if (seen.has(periodKey)) return; // newest row per period wins (query is sorted desc)
+    seen.add(periodKey);
+    const start = toLocalDate(row?.pay_period_start);
+    const end = toLocalDate(row?.pay_period_end);
+    if (!start || !end) return;
+    const days = daysInclusive(start, end);
+    if (days <= 0) return;
+    // payrollEntitySync stores net_pay = the period's gross earnings (the UI's
+    // Gross row) and gross_pay = the amount actually paid out. Per-delivery
+    // earnings must divide by net_pay, never gross_pay.
+    const earnings = Number(row?.net_pay) || 0;
+    const deliveries = Number(row?.total_deliveries) || 0;
+    if (!byDriver.has(driverId)) byDriver.set(driverId, []);
+    byDriver.get(driverId).push({ deliveries, earnings, days });
+  });
+  return byDriver;
+};
+
+export async function loadProjectionHistory({ before, months = PROJECTION_HISTORY_MONTHS } = {}) {
+  const beforeYMD = toYMD(before);
+  if (!beforeYMD) return new Map();
+  const cutoff = shiftMonthsYMD(beforeYMD, -Math.abs(months));
+  // $lte on the day before the period starts, never $lt: the entity API is only
+  // proven with $gte/$lte in this codebase, and a date-only bound makes the two
+  // identical.
+  const lastHistoryDay = shiftDaysYMD(beforeYMD, -1);
+  if (!cutoff || !lastHistoryDay) return new Map();
+  const key = `${cutoff}|${beforeYMD}`;
+
+  const cached = _cache.get(key);
+  if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.byDriver;
+  if (_inflight.has(key)) return _inflight.get(key);
+
+  const promise = (async () => {
+    try {
+      const rows = await base44.entities.Payroll.filter(
+        { pay_period_end: { $gte: cutoff, $lte: lastHistoryDay } },
+        '-pay_period_end',
+        400,
+      );
+      const byDriver = groupHistoryRows(rows);
+      _cache.set(key, { at: Date.now(), byDriver });
+      return byDriver;
+    } catch (_) {
+      // A failed read must never fake a projection: callers fall back to the
+      // current-period pace alone.
+      return new Map();
+    } finally {
+      _inflight.delete(key);
+    }
+  })();
+  _inflight.set(key, promise);
+  return promise;
+}
+
+/** Test/refresh hook: forget every cached history read. */
+export function clearProjectionHistoryCache() {
+  _cache.clear();
+  _inflight.clear();
+}

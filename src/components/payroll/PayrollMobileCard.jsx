@@ -7,6 +7,8 @@ import { applyStillOwedToNotes } from './stillOwedNote';
 import { applyForwardedVarianceToNotes } from './forwardPayrollNote';
 import { formatPayrollAmount } from '@/components/utils/currencyFormat';
 import AddToPaidDialog from './AddToPaidDialog';
+import { projectDriverPayroll, loadProjectionHistory } from './payrollProjection';
+import ProjectedAmount from './ProjectedAmount';
 
 /**
  * PAID BOX COLOUR CODING (owner request Dec 3 2026) — identical rules to the
@@ -89,6 +91,8 @@ export default function PayrollMobileCard({
   // editing, and a small + that opens AddToPaidDialog for a top-up payment.
   const [paidFocused, setPaidFocused] = useState(false);
   const [showAddPaid, setShowAddPaid] = useState(false);
+  // Projected gross/net for a period in progress (owner request Dec 17 2026).
+  const [projection, setProjection] = useState(null);
 
   const toLocalYMD = (d) => {
     const y = d.getFullYear();
@@ -157,6 +161,35 @@ export default function PayrollMobileCard({
     deductions: payrollRecord?.deductions || data?.deductionsArray || [],
     appFeeAmount: periodAppFee
   });
+
+  // PROJECTION (owner request Dec 17 2026). Display only: it never touches the
+  // Paid box, Finalize, the PDF or the saved Payroll record. Scalars only in the
+  // dependency list — the deductions array is reduced to its sum so a re-created
+  // array upstream cannot re-run this effect forever.
+  React.useEffect(() => {
+    let cancelled = false;
+    if (!currentPeriod?.start || !currentPeriod?.end || !data?.driver?.id) {
+      setProjection(null);
+      return () => { cancelled = true; };
+    }
+    (async () => {
+      const historyByDriver = await loadProjectionHistory({ before: currentPeriod.start });
+      if (cancelled) return;
+      const next = projectDriverPayroll({
+        periodStart: currentPeriod.start,
+        periodEnd: currentPeriod.end,
+        grossSoFar: periodGross,
+        deliveriesSoFar: data?.totalDeliveries || 0,
+        taxAmount: periodTax,
+        bonusPay: periodBonus,
+        deductions: [{ amount: periodDeductions }],
+        appFeeAmount: periodAppFee,
+        history: historyByDriver?.get?.(data.driver.id) || [],
+      });
+      if (!cancelled) setProjection(next);
+    })();
+    return () => { cancelled = true; };
+  }, [currentPeriod?.start, currentPeriod?.end, data?.driver?.id, periodGross, data?.totalDeliveries, periodTax, periodBonus, periodAppFee, periodDeductions]);
 
   // OWNER REQUEST (Dec 9 2026): the green check pays exactly what is still owed.
   // Same write path as the Paid box and Add to Paid, so the WebSocket
@@ -273,7 +306,7 @@ export default function PayrollMobileCard({
       <div className="px-2 py-2 rounded-lg border w-full overflow-x-hidden bg-surface border-surface" style={{ fontVariantNumeric: 'tabular-nums' }}>
         <div className="text-xs font-mono text-body" style={{ minWidth: 0, width: '100%' }}>
           {/* Header Row */}
-          <div className="grid gap-1 mb-2 font-semibold pb-1 border-b text-body-2 border-surface" style={{ gridTemplateColumns: '1fr 22px 88px 22px 88px' }}>
+          <div className="grid gap-1 mb-2 font-semibold pb-1 border-b text-body-2 border-surface" style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px' }}>
             <div></div>
             <div></div>
             <div className="text-right">Period</div>
@@ -282,8 +315,8 @@ export default function PayrollMobileCard({
           </div>
 
           {/* Net */}
-          <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 22px 88px 22px 88px' }}>
-            <div className="text-left text-label">Gross:</div>
+          <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px' }}>
+            <div className="text-left text-label">Gross:<ProjectedAmount value={projection?.projectedGross} /></div>
             <div className="text-right pr-0.5 text-label">$</div>
             <div className="text-right font-semibold">{formatPayrollAmount(periodGross)}</div>
             <div className="text-right pr-0.5 text-label" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>$</div>
@@ -292,7 +325,7 @@ export default function PayrollMobileCard({
 
           {/* Tax (if any) */}
           {((data.taxAmount || 0) > 0 || (ytdDataByDriver[data.driver.id]?.ytdTaxAmount || 0) > 0) &&
-          <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 22px 88px 22px 88px' }}>
+          <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px' }}>
             <div className="text-left text-label">Tax:</div>
             <div className="text-right pr-0.5 text-label">$</div>
             <div className="text-right font-semibold">{formatPayrollAmount(periodTax)}</div>
@@ -309,7 +342,7 @@ export default function PayrollMobileCard({
             const isYtdNeg = ytdDed < 0;
             const dedLabel = periodDeductions < 0 ? "Add On's:" : "Deductions:";
             return (
-            <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 22px 88px 22px 88px', color: isNeg ? '#16a34a' : '#ef4444' }}>
+            <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px', color: isNeg ? '#16a34a' : '#ef4444' }}>
               <div className="text-left">
                 {isAdmin && onDeductionsClick ?
                 <span onClick={() => onDeductionsClick(data.driver.id)} className="text-blue-600 hover:text-blue-700 font-medium cursor-pointer">
@@ -329,7 +362,7 @@ export default function PayrollMobileCard({
 
           {/* Bonus (if any) */}
           {(isAdmin || (bonusAmount || 0) > 0 || (ytdDataByDriver[data.driver.id]?.ytdBonusAmount || 0) > 0) &&
-          <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 22px 88px 22px 88px', color: 'var(--text-blue-700)' }}>
+          <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px', color: 'var(--text-blue-700)' }}>
               <div className="text-left">
                 {isAdmin && onBonusClick ?
               <span onClick={() => onBonusClick(data.driver.id)} className="text-blue-600 hover:text-blue-700 font-medium cursor-pointer">
@@ -348,7 +381,7 @@ export default function PayrollMobileCard({
 
           {/* App Fee (if any) */}
           {isAdmin && (isPeriodEndOfMonth || (appFeeAmount || 0) > 0 || (ytdDataByDriver[data.driver.id]?.ytdAppFeeAmount || 0) > 0) &&
-          <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 22px 88px 22px 88px', color: 'var(--text-purple-700)' }}>
+          <div className="grid gap-1" style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px', color: 'var(--text-purple-700)' }}>
               <div className="text-left">
                 {onAppFeeClick ?
               <button onClick={() => onAppFeeClick(data.driver.id)} className="text-blue-600 hover:text-blue-700 font-medium">
@@ -366,8 +399,8 @@ export default function PayrollMobileCard({
           }
 
           {/* Gross (bold, divider) */}
-          <div className="grid gap-1 pt-1 border-t font-bold border-surface" style={{ gridTemplateColumns: '1fr 22px 88px 22px 88px', color: '#10b981' }}>
-            <div className="text-left">Net:</div>
+          <div className="grid gap-1 pt-1 border-t font-bold border-surface" style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px', color: '#10b981' }}>
+            <div className="text-left">Net:<ProjectedAmount value={projection?.projectedNet} /></div>
             <div className="text-right pr-0.5">$</div>
             <div className="text-right">{formatPayrollAmount(periodNet)}</div>
             <div className="text-right pr-0.5" style={{ borderLeft: '1px solid var(--border-slate-300)' }}>$</div>
@@ -375,7 +408,7 @@ export default function PayrollMobileCard({
           </div>
 
           {(isAdmin || (canFinalize && driverHasConfirmed && currentUser?.id === data.driver.id)) &&
-          <div className="grid gap-1 text-label" style={{ gridTemplateColumns: '1fr 22px 88px 22px 88px' }}>
+          <div className="grid gap-1 text-label" style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px' }}>
             <div className="text-left">Paid:</div>
             <div className="text-right pr-0.5">$</div>
             <div className="text-right font-semibold">
@@ -465,7 +498,7 @@ export default function PayrollMobileCard({
             if (!(paidNow > 0) || variance >= -0.005) return null;
             const amount = Math.abs(variance);
             return (
-              <div className="mt-1 grid" style={{ gridTemplateColumns: '1fr 22px 88px 22px 88px' }}>
+              <div className="mt-1 grid" style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px' }}>
                 <div className="flex justify-center" style={{ gridColumn: '3 / 6' }}>
                 <button
                   type="button"
@@ -510,7 +543,7 @@ export default function PayrollMobileCard({
               <div
                 data-paid-variance="true"
                 className="grid gap-1 text-label font-semibold"
-                style={{ gridTemplateColumns: '1fr 22px 88px 22px 88px', color: over ? '#b45309' : '#b91c1c' }}>
+                style={{ gridTemplateColumns: '1fr 20px 72px 20px 72px', color: over ? '#b45309' : '#b91c1c' }}>
                 <div className="text-left">{over ? 'Overpaid:' : 'Underpaid:'}</div>
                 <div className="text-right pr-0.5">{over ? '+$' : '-$'}</div>
                 <div className="text-right">{formatPayrollAmount(Math.abs(variance))}</div>

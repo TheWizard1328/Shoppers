@@ -9,6 +9,8 @@ import { Download, Calculator, CheckCircle, AlertCircle, Clock, Users, X, Loader
 import html2canvas from 'html2canvas';
 import { toast } from 'sonner';
 import ScreenshotShareModal from '../common/ScreenshotShareModal';
+import { projectDriverPayroll, loadProjectionHistory } from './payrollProjection';
+import ProjectedAmount from './ProjectedAmount';
 import {
   Dialog,
   DialogContent,
@@ -1549,6 +1551,67 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
 
   const grandTotalNet = driversWithDeliveries.reduce((sum, d) => sum + driverNetAmount(d.driver.id), 0);
 
+  // ── PROJECTION (owner request Dec 17 2026) ─────────────────────────────────
+  // The All Drivers summary box carries the same bracketed projection as a single
+  // driver's card, summed across drivers: each driver is projected on their own
+  // numbers first, then added, never a blended per-delivery rate (owner, Dec 17
+  // 2026). Display only — Finalize, the PDF and the saved Payroll records are
+  // untouched.
+  const projectionFingerprint = useMemo(() => driversWithDeliveries.map((d) => {
+    const edits = driverEdits[d.driver.id] || {};
+    return [
+      d.driver.id,
+      Number(d.grandTotal) || 0,
+      Number(d.totalDeliveries) || 0,
+      Number(d.taxAmount) || 0,
+      sumDeductionAmounts(edits.deductions || d.deductionsArray || []),
+      Number(edits.bonusPay) || 0,
+      isPeriodEndOfMonth ? Number(edits.appFeeAmount) || 0 : 0,
+    ].join(':');
+  }).join('|'), [driversWithDeliveries, driverEdits, isPeriodEndOfMonth]);
+
+  const [driverProjections, setDriverProjections] = useState({});
+  useEffect(() => {
+    let cancelled = false;
+    if (!currentPeriod?.start || !currentPeriod?.end || !driversWithDeliveries.length) {
+      setDriverProjections({});
+      return () => { cancelled = true; };
+    }
+    (async () => {
+      const historyByDriver = await loadProjectionHistory({ before: currentPeriod.start });
+      if (cancelled) return;
+      const next = {};
+      driversWithDeliveries.forEach((d) => {
+        const edits = driverEdits[d.driver.id] || {};
+        const extras = driverPayExtras(d.driver.id);
+        const projected = projectDriverPayroll({
+          periodStart: currentPeriod.start,
+          periodEnd: currentPeriod.end,
+          grossSoFar: d.grandTotal || 0,
+          deliveriesSoFar: d.totalDeliveries || 0,
+          taxAmount: d.taxAmount || 0,
+          bonusPay: extras.bonus,
+          deductions: [{ amount: sumDeductionAmounts(edits.deductions || d.deductionsArray || []) }],
+          appFeeAmount: extras.appFee,
+          history: historyByDriver?.get?.(d.driver.id) || [],
+        });
+        if (projected) next[d.driver.id] = projected;
+      });
+      if (!cancelled) setDriverProjections(next);
+    })();
+    return () => { cancelled = true; };
+  }, [projectionFingerprint, currentPeriod?.start, currentPeriod?.end]);
+
+  const projectedTotals = useMemo(() => {
+    let gross = 0;
+    let net = 0;
+    Object.values(driverProjections).forEach((proj) => {
+      gross += Number(proj?.projectedGross) || 0;
+      net += Number(proj?.projectedNet) || 0;
+    });
+    return { gross, net };
+  }, [driverProjections]);
+
   // Report the printed Net total to the page so the mobile header cannot drift
   // from the Summary. grandTotalNet is already scoped by selectedDriverId, so a
   // single driver reports that driver's net and "All Drivers" reports the sum.
@@ -2565,7 +2628,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                         <table className="border-collapse">
                           <tbody>
                             <tr className="text-label">
-                              <td className="text-left pr-2">Gross:</td>
+                              <td className="text-left pr-2">Gross:<ProjectedAmount value={driverProjections[data.driver?.id]?.projectedGross} /></td>
                               <td className="text-right pr-0.5">$</td>
                               <td className="text-right font-semibold" style={{ width: '88px' }}>{formatPayrollAmount(data.grandTotal || 0)}</td>
                             </tr>
@@ -2611,7 +2674,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                               <td colSpan="3" className="pt-1"></td>
                             </tr>
                             <tr className="text-lg font-bold text-emerald-600" data-period-net-row="true">
-                              <td className="text-left pr-2">Net:</td>
+                              <td className="text-left pr-2">Net:<ProjectedAmount value={driverProjections[data.driver?.id]?.projectedNet} /></td>
                               <td className="text-right pr-0.5">$</td>
                               <td className="text-right" style={{ width: '88px' }}>{formatPayrollAmount(getPeriodNetAmount({ grandTotal: data.grandTotal || 0, taxAmount: data.taxAmount || 0, deductions: edit.deductions || [], bonusPay: edit.bonusPay || 0, appFeeAmount: isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0 }))}</td>
                             </tr>
@@ -2984,7 +3047,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                           <table className="border-collapse">
                             <tbody>
                               <tr className="text-label">
-                                <td className="text-left pr-2">Gross:</td>
+                                <td className="text-left pr-2">Gross:<ProjectedAmount value={projectedTotals.gross} /></td>
                                 <td className="text-right pr-0.5">$</td>
                                 <td className="text-right font-semibold" style={{ width: '84px' }}>{formatPayrollAmount(grandTotalAllDrivers)}</td>
                               </tr>
@@ -3018,7 +3081,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                 <td colSpan="3" className="pt-1"></td>
                               </tr>
                               <tr className="text-lg font-bold text-emerald-600">
-                                <td className="text-left pr-2">Net:</td>
+                                <td className="text-left pr-2">Net:<ProjectedAmount value={projectedTotals.net} /></td>
                                 <td className="text-right pr-0.5">$</td>
                                 <td className="text-right" style={{ width: '84px' }}>{formatPayrollAmount(grandTotalNet)}</td>
                               </tr>
@@ -3106,7 +3169,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
 
                     {/* Gross */}
                     <div className="grid gap-1 text-label" style={{ gridTemplateColumns: '1fr 22px 60px 22px 60px' }}>
-                      <div className="text-left">Gross:</div>
+                      <div className="text-left">Gross:<ProjectedAmount value={projectedTotals.gross} /></div>
                       <div className="text-right pr-0.5">$</div>
                       <div className="text-right font-semibold">{formatPayrollAmount(grandTotalAllDrivers)}</div>
                       <div className="text-right pr-0.5">$</div>
@@ -3157,7 +3220,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
 
                     {/* Net (bold, divider) */}
                     <div className="grid gap-1 pt-1 border-t font-bold border-surface" style={{ gridTemplateColumns: '1fr 22px 60px 22px 60px', color: '#10b981' }}>
-                      <div className="text-left">Net:</div>
+                      <div className="text-left">Net:<ProjectedAmount value={projectedTotals.net} /></div>
                       <div className="text-right pr-0.5">$</div>
                       <div className="text-right">{formatPayrollAmount(grandTotalNet)}</div>
                       <div className="text-right pr-0.5">$</div>
