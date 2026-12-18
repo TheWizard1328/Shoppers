@@ -57,6 +57,22 @@ const MAX_ATTEMPTS = 90;
  * context (cards are 10070/10090 inside a z-[700] wrapper), the same way the
  * update balloon does, so no card can cover it.
  */
+/**
+ * DARK-MODE LEGIBILITY (owner report Dec 17 2026 18:20: "some of the texts on the
+ * info balloon for the cod upon arrival to the delivery is hard to read in dark
+ * mode can we make the gray fonts White in dark mode").
+ * The balloon panel is a fixed #1f2937 slab in every theme, so the old gray-500
+ * hints (#6b7280) and gray-400 brackets (#9ca3af) sat at roughly 3:1 on it and
+ * read as smudges. Dark mode now paints that secondary text pure white; light
+ * mode uses near-white so the same slab stays readable there too.
+ */
+const isDarkThemeNow = () => {
+  try {
+    const cl = document.documentElement.classList;
+    return cl.contains('dark') || cl.contains('dark-theme');
+  } catch (_) { return false; }
+};
+
 export default function CodCollectBalloon({
   active = false,
   anchorRef = null,
@@ -248,6 +264,9 @@ export default function CodCollectBalloon({
 
   if (!visible || !pos) return null;
 
+  // Secondary text on the always-dark panel: white in dark mode (owner request).
+  const secondaryText = isDarkThemeNow() ? '#ffffff' : '#e5e7eb';
+
   const amount = Number(amountOwing) || 0;
   const amountText = `$${amount.toFixed(2)}`;
 
@@ -320,7 +339,7 @@ export default function CodCollectBalloon({
                   <div style={{ textAlign: 'center', whiteSpace: 'nowrap', fontSize: narrow ? 10 : 11.5, lineHeight: 1.25, marginBottom: 4, overflow: 'visible' }}>
                     <span style={{ color: accent, fontWeight: isTop ? 700 : 600 }}>{row.label}</span>
                     <span style={{ color: isTop ? '#f3f4f6' : '#d1d5db', fontWeight: isTop ? 700 : 600 }}> {row.share}%</span>
-                    <span style={{ color: '#9ca3af', fontWeight: 500 }}> ({row.count})</span>
+                    <span style={{ color: secondaryText, fontWeight: 500 }}> ({row.count})</span>
                   </div>
                   <div
                     style={{
@@ -332,7 +351,7 @@ export default function CodCollectBalloon({
                   {/* nowrap on purpose (owner Dec 7 2026): a narrow segment, e.g. a
                       20% Card share, must still print "debit or credit" on ONE line
                       even though it overflows its own colour's width. */}
-                  <div style={{ textAlign: 'center', whiteSpace: 'nowrap', fontSize: 9.5, lineHeight: 1.2, color: '#6b7280', marginTop: 3, overflow: 'visible' }}>
+                  <div style={{ textAlign: 'center', whiteSpace: 'nowrap', fontSize: 9.5, lineHeight: 1.2, color: secondaryText, marginTop: 3, overflow: 'visible' }}>
                     {row.hint}
                   </div>
                 </div>
@@ -341,16 +360,16 @@ export default function CodCollectBalloon({
           </div>
         </div>
       ) : profileLoaded ? (
-        <div style={{ color: '#9ca3af', fontSize: '11.5px', borderTop: '1px solid rgba(255,255,255,0.14)', paddingTop: 6 }}>
+        <div style={{ color: secondaryText, fontSize: '11.5px', borderTop: '1px solid rgba(255,255,255,0.14)', paddingTop: 6 }}>
           No past COD payments on record.
         </div>
       ) : (
-        <div style={{ color: '#6b7280', fontSize: '11.5px', borderTop: '1px solid rgba(255,255,255,0.14)', paddingTop: 6 }}>
+        <div style={{ color: secondaryText, fontSize: '11.5px', borderTop: '1px solid rgba(255,255,255,0.14)', paddingTop: 6 }}>
           Checking how they usually pay…
         </div>
       )}
 
-      <div style={{ marginTop: 7, color: '#6b7280', fontSize: '10.5px' }}>
+      <div style={{ marginTop: 7, color: secondaryText, fontSize: '10.5px' }}>
         {profile && profile.total > 0
           ? `Based on ${profile.total} past ${profile.total === 1 ? 'payment' : 'payments'}`
           : 'Tap to dismiss'}
