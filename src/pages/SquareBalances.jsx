@@ -22,7 +22,7 @@ import { useDevice } from "@/components/utils/DeviceContext";
  * the card(s) for their store(s).
  */
 export default function SquareBalances() {
-  const { isMobile, screenWidth } = useDevice();
+  const { screenWidth } = useDevice();
   const { currentUser } = useUser();
   // null = all cards, array = subset, undefined = still resolving
   const [visibleLocationIds, setVisibleLocationIds] = useState(undefined);
@@ -164,15 +164,21 @@ export default function SquareBalances() {
               not show the refund requested red badge." The mobile bottom-nav layout
               only keeps it on a wide phone / tablet; the red dollar bill on the
               Balances tab is the cue on a narrow phone instead. */}
-          {(!isMobile || Number(screenWidth) >= 700) &&
+          {/* OWNER REQUEST (Dec 19 2026): "on mobile give me the app owner the red
+              refund badge on the top right corner for mobile on the balances page but
+              just have it say 'n refund requested'". The badge is no longer hidden on
+              a phone here — it keeps its top-right spot and swaps to the short pill
+              (count only, no '· Click for more info') below 700px so it fits. Who
+              sees it is still the banner's own rule: the App Owner and app admins,
+              never a plain driver, and store accounts stay inside their own stores. */}
           <div className="ml-auto shrink-0 flex justify-end self-start [&>*]:!mx-0 [&>*]:!my-0">
             <DispatcherRefundBanner
               inline
+              compact={Number(screenWidth) < 700}
               currentUser={currentUser}
               isDispatcher={userHasRole(currentUser, 'dispatcher')}
               isAdmin={userHasRole(currentUser, 'admin')} />
           </div>
-          }
         </div>
         {isStoreOwnerScope && ownerStores.length > 0 &&
         <div className="flex items-center gap-2 mb-4">

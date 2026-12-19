@@ -54,7 +54,7 @@ function attemptedAt(delivery) {
   return time ? `${datePart} - ${time}` : datePart;
 }
 
-export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAdmin, inline = false, fluid = false }) {
+export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAdmin, inline = false, fluid = false, compact = false }) {
   const appData = useAppData?.() || {};
   const patientsList = appData.patients || [];
   const driversList = appData.drivers || appData.appUsers || [];
@@ -371,7 +371,14 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
       >
         <AlertTriangle className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
         {pillLabel}
+        {/* OWNER REQUEST (Dec 19 2026): "on mobile give me the app owner the red
+            refund badge on the top right corner for mobile on the balances page but
+            just have it say 'n refund requested'". A compact pill drops the
+            '· Click for more info' tail so it fits a phone's top right corner; it is
+            still tappable to open the same list. */}
+        {!compact &&
         <span className="font-normal opacity-90">· Click for more info</span>
+        }
       </div>
 
       {open && ReactDOM.createPortal(
