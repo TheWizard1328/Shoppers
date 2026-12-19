@@ -3216,7 +3216,14 @@ let _inheritedWindowCount = 0;
 
   const resolvePendingStartTime = (stop) => {
     if (stop.status !== 'pending') return undefined;
-    if (!stop.patient_id) return stop.delivery_time_start || stop.delivery_time_eta;
+    // A pending PICKUP used to have its own start re-written here on every run.
+    // With a snapshot that predates a dispatcher's window edit that write stamps
+    // the OLD window back and supersedes the save (owner report Dec 19 2026).
+    // Only fill a blank start; never replace one the record already carries.
+    if (!stop.patient_id) {
+      if (String(stop.delivery_time_start || '').trim()) return undefined;
+      return stop.delivery_time_eta;
+    }
     if (!stop.puid) return undefined;
     const pickup = activeStops.find(c => !c.patient_id && c.stop_id === stop.puid)
       || allDeliveries.find(c => !c.patient_id && c.stop_id === stop.puid);
@@ -3951,19 +3958,37 @@ async function _handleFutureRoute({ optimizableDeliveries, storeMap, patientMap,
   // ISP/ISD stops must never steal isNextDelivery from regular delivery stops.
   const _futureFirstNonISPId = orderedStops.find(({ delivery: d }) => !isInterStoreDelivery(d.delivery_id))?.delivery.id || orderedStops[0]?.delivery.id || null;
 
+  // OWNER BUG (Dec 19 2026): "I just tried to change the Londonderry pickup window
+  // for Sharuk's route today from 10am-11am to 12pm-2pm. I saw it change and
+  // revert twice then revert back to the 10-11 again before the route optimizer
+  // kicked in." This writeBatch was the reverter: it compared the NORMALIZED copy
+  // (built from the snapshot this run read) against the record and wrote the
+  // normalized value whenever the two differed, so a run whose snapshot predated
+  // the dispatcher's save committed the OLD window back over it — and because that
+  // write is newer than the queued save, it won. A window the dispatcher typed is
+  // authoritative (owner rule restated Oct 1 / Nov 4 / Nov 30 2026): the engine
+  // may only FILL a blank window, never replace a non-blank one from its snapshot.
   const writeBatch = orderedStops.map(({ delivery, isPickup }, i) => {
     const newEta = etaMap.get(delivery.id);
     const updateData = { stop_order: startOrder + i + 1, delivery_time_eta: newEta, isNextDelivery: delivery.id === _futureFirstNonISPId };
+    const _fillOnly = (field, candidate) => {
+      if (!candidate) return;
+      const own = String(delivery?.[field] || '').trim();
+      if (!own) { updateData[field] = candidate; return; }
+      if (own !== String(candidate).trim()) {
+        console.warn(`[clientRouteEngine] ${source} — kept the record's own ${field} ${own} on stop ${delivery?.stop_order ?? delivery?.id} (snapshot said ${candidate}); a typed window is never replaced`);
+      }
+    };
     const np = isPickup ? normalizedPickups.find(p => p.id === delivery.id) : null;
     if (np) {
-      if (np.delivery_time_start !== delivery.delivery_time_start) updateData.delivery_time_start = np.delivery_time_start;
-      if (np.delivery_time_end !== delivery.delivery_time_end) updateData.delivery_time_end = np.delivery_time_end;
+      _fillOnly('delivery_time_start', np.delivery_time_start);
+      _fillOnly('delivery_time_end', np.delivery_time_end);
     }
     if (!isPickup) {
       const nd = normalizedDeliveries.find(d => d.id === delivery.id);
       if (nd) {
-        if (nd.delivery_time_start && nd.delivery_time_start !== delivery.delivery_time_start) updateData.delivery_time_start = nd.delivery_time_start;
-        if (nd.delivery_time_end && nd.delivery_time_end !== delivery.delivery_time_end) updateData.delivery_time_end = nd.delivery_time_end;
+        _fillOnly('delivery_time_start', nd.delivery_time_start);
+        _fillOnly('delivery_time_end', nd.delivery_time_end);
       }
     }
     return { id: delivery.id, data: updateData };
