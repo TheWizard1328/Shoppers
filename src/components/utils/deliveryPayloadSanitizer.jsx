@@ -240,11 +240,20 @@ export const sanitizeDeliveryPayload = async (delivery = {}, options = {}) => {
   if (Array.isArray(delivery?.cod_payments) && delivery.cod_payments.length > 0) {
     const types = delivery.cod_payments.map((pm) => normalizeCodType(pm?.type));
     const cardTender = types.includes('debit') || types.includes('credit');
-    const nonCard = types.some((t) => t && t !== 'debit' && t !== 'credit');
+    // REFUND IS NOT A TENDER CHANGE (owner report Dec 18 2026): "when I mark a
+    // COD delivery as Request Refund the system is removing the Card Spend
+    // status." A Refund row says the money is coming back, not that it never
+    // landed on the card, so it is excluded from the stamp clearing — the swipe
+    // still stands until the COD is marked Refunded on Square Balances. It still
+    // gets its own "Refund Requested." note below.
+    const nonCard = types.some((t) => t && t !== 'debit' && t !== 'credit' && t !== 'refund');
+    const refundTender = types.includes('refund');
     if (!cardTender && nonCard) {
       clean.cod_confirmed_collected = false;
       clean.cod_confirmed_collected_at = '';
       clean.cod_card_spend_at = '';
+    }
+    if (!cardTender && (nonCard || refundTender)) {
       if (typeof clean.delivery_notes === 'string') {
         const lc = clean.delivery_notes.toLowerCase();
         // REFUND (owner report Dec 18 2026): "it is adding a Collected as cash to

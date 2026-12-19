@@ -2291,7 +2291,14 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           // a state a refunded row can be in. It keeps the Card Spend pill (and
           // the Not Tapped / Driver Tapped mark when one is set) and stays
           // tappable.
-          hasCardSpend: isCard || !!refundedAt || settledOnSquare,
+          // REFUND REQUESTED KEEPS ITS CARD SPEND STATUS (owner report Dec 18
+          // 2026): "when I mark a COD delivery as Request Refund the system is
+          // removing the Card Spend status." The Refund row replaces the card
+          // tender in cod_payments, so isCard goes false and the row fell through
+          // to 'Mark Spend'. A request leaves the swipe standing, so the row keeps
+          // the Card Spend pill (and its toggle) until it is marked Refunded,
+          // exactly like a refunded row keeps it.
+          hasCardSpend: isCard || !!refundedAt || settledOnSquare || isRefunding,
           manualCardSpend: !!(mark?.touchedAt || mark?.at),
           // OWNER RULE (Nov 3 2026): the Card Spend pill on a COLLECTED row is
           // a toggle again (tap => Not Tapped) and a Not Tapped mark NEVER

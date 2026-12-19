@@ -40,9 +40,17 @@ export async function handleCODUpdate(deliveryId, codPayments, {
       const rawType = String(nextRows[0]?.type || '');
       const norm = normalizeCodType(rawType) || rawType.trim().toLowerCase();
       const isCard = norm === 'debit' || norm === 'credit';
+      const hasRefundRow = nextRows.some((r) => normalizeCodType(r?.type) === 'refund');
+      // REFUND KEEPS THE CARD STAMPS (owner report Dec 18 2026): "when I mark a
+      // COD delivery as Request Refund the system is removing the Card Spend
+      // status." A refund request is NOT a tender change — the card was already
+      // swiped and the money stays on it until the COD is marked Refunded on
+      // Square Balances — so cod_card_spend_at and the collection confirmation
+      // are left exactly as they were. Only a real non-card tender (Cash,
+      // E-Transfer, Cheque) clears them.
       if (isCard) {
         updateData.cod_card_spend_at = new Date().toISOString();
-      } else {
+      } else if (!hasRefundRow) {
         updateData.cod_card_spend_at = '';
         updateData.cod_confirmed_collected = false;
         updateData.cod_confirmed_collected_at = '';
@@ -52,7 +60,6 @@ export async function handleCODUpdate(deliveryId, codPayments, {
       // Requested.'" Any Refund row wins the note, so a Refund delivery never
       // reads as cash collected. Deduped by the marker text, and the existing
       // note is always kept.
-      const hasRefundRow = nextRows.some((r) => normalizeCodType(r?.type) === 'refund');
       const marker = hasRefundRow
         ? 'Refund Requested.'
         : isCard
