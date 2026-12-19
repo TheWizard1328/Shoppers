@@ -428,7 +428,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                 return (
                   <div key={d.id} className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 space-y-2">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
+                      <div className="min-w-0 shrink-0">
                         <div className="text-sm font-semibold text-body truncate max-w-[240px]">{nameOf(d)}</div>
                         <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                           {d._refundRequested ? 'Requested on: ' : 'Attempted on: '}{attemptedAt(d)}
@@ -460,6 +460,25 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                           })()}
                         </div>
                       </div>
+                      {/* OWNER REQUEST (Dec 19 2026): "move the Refunded button to this
+                          blank area centered both horizontally and vertically on all 3
+                          rows." The gap between the name block and the amount column is
+                          its own flex-1 slot; self-stretch gives it the full height of
+                          the three rows and the centring puts the button in the middle
+                          of that space on both axes. App Owner only. */}
+                      <div className="flex min-w-0 flex-1 items-center justify-center self-stretch px-1">
+                        {canMarkRefunded &&
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={(e) => {e.stopPropagation();markRefunded(d);}}
+                          disabled={markingId === String(d.id)}
+                          title="Mark this COD Refunded and clear it from the refund list"
+                          className="h-8 px-4 text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60">
+                          {markingId === String(d.id) ? 'Marking…' : 'Refunded'}
+                        </Button>
+                        }
+                      </div>
                       <div className="text-right shrink-0">
                         <div className="font-bold text-red-600">${amount.toFixed(2)}</div>
                         <div className="text-[11px] text-slate-500">COD to refund</div>
@@ -473,17 +492,6 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                             </div>
                           );
                         })()}
-                        {canMarkRefunded &&
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={(e) => {e.stopPropagation();markRefunded(d);}}
-                          disabled={markingId === String(d.id)}
-                          title="Mark this COD Refunded and clear it from the refund list"
-                          className="mt-2 h-7 w-full px-2 text-[11px] font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60">
-                          {markingId === String(d.id) ? 'Marking…' : 'Refunded'}
-                        </Button>
-                        }
                       </div>
                     </div>
                     {(() => {
