@@ -872,75 +872,27 @@ export default function ResetPolylinesButton({
       } catch (_) { /* leave unresolved — that leg gets routed */ }
     }));
 
-    // Where each stop's leg must START: its predecessor in committed order, or
-    // the home/store origin for the first leg. Used to prove a recorded slice is
-    // really this stop's driven path and not a sliver from somewhere else.
-    const _orderedForTrail = sorted.filter(d => d.status !== 'cancelled');
-    const _prevPointById = new Map();
-    _orderedForTrail.forEach((d, i) => {
-      const prev = i > 0 ? _orderedForTrail[i - 1] : null;
-      const pc = prev ? _coordsById.get(prev.id) : null;
-      const pt = pc
-        ? [Number(pc.latitude), Number(pc.longitude)]
-        : (homePosition ? [Number(homePosition.latitude), Number(homePosition.longitude)] : null);
-      _prevPointById.set(d.id, pt && Number.isFinite(pt[0]) && Number.isFinite(pt[1]) ? pt : null);
-    });
-
-    // Recorded legs: only a stop that was actually driven has a driven path.
-    const _recordedLegs = new Map(); // deliveryId → { polyline, transportMode, lengthKm }
-    const _recordedRejects = [];
-    for (const d of sorted) {
-      if (d.status === 'cancelled') continue;
-      const status = String(d.status || '').toLowerCase();
-      if (status !== 'completed' && status !== 'failed') continue;
-      const seg = _findRawSeg(d);
-      if (!seg) continue;
-      const polyline = breadcrumbToDeliveryPolyline(seg.encoded_polyline); // 1e7 → 1e5, junk dropped
-      if (!polyline) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: 'undecodable slice' }); continue; }
-      const pts = decodeGooglePolyline(polyline);
-      if (pts.length < RECORDED_LEG_MIN_POINTS) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: `slice has only ${pts.length} point(s) — a sliver, not a driven path` }); continue; }
-      let lenKm = 0;
-      let maxGapKm = 0;
-      for (let i = 1; i < pts.length; i += 1) {
-        const gapKm = _ptKm(pts[i - 1], pts[i]);
-        lenKm += gapKm;
-        if (gapKm > maxGapKm) maxGapKm = gapKm;
-      }
-      if (lenKm > RECORDED_LEG_MAX_KM) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: `slice is ${lenKm.toFixed(0)}km long` }); continue; }
-      if (maxGapKm > RECORDED_LEG_MAX_GAP_KM) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: `slice jumps ${maxGapKm.toFixed(2)}km between crumbs — GPS gap, not a driven path` }); continue; }
-      const c = _coordsById.get(d.id);
-      if (c && Number.isFinite(Number(c.latitude))) {
-        const endKm = _ptKm(pts[pts.length - 1], [Number(c.latitude), Number(c.longitude)]);
-        if (endKm > RECORDED_LEG_END_TOLERANCE_KM) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: `slice ends ${endKm.toFixed(1)}km from the stop` }); continue; }
-        // START + LENGTH proof (Dec 19 2026): the slice must begin where the leg
-        // begins and cover at least the straight-line distance to its stop.
-        const prevPt = _prevPointById.get(d.id);
-        if (prevPt) {
-          const startKm = _ptKm(pts[0], prevPt);
-          if (startKm > RECORDED_LEG_START_TOLERANCE_KM) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: `slice starts ${startKm.toFixed(1)}km from its predecessor` }); continue; }
-          const straightKm = _ptKm(prevPt, [Number(c.latitude), Number(c.longitude)]);
-          if (lenKm < straightKm * RECORDED_LEG_MIN_RATIO) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: `slice is ${lenKm.toFixed(2)}km but the leg is ${straightKm.toFixed(2)}km — shorter than the straight line` }); continue; }
-        }
-      }
-      _recordedLegs.set(d.id, {
-        polyline,
-        transportMode: seg.transport_mode || d.transport_mode || 'driving',
-        lengthKm: lenKm,
-        stopOrder: Number(d.stop_order) || null,
-      });
-    }
-    for (const [id, leg] of _recordedLegs) {
-      mergeLeg(id, leg.stopOrder, {
-        encoded_polyline: leg.polyline,
-        ...(leg.transportMode ? { transport_mode: leg.transportMode } : {}),
-      });
-    }
-    if (_recordedLegs.size) {
-      console.log(`[ResetPolylinesButton] recorded-first — ${_recordedLegs.size}/${sorted.length} leg(s) taken from the driven trail (0 API calls)`);
-    }
-    if (_recordedRejects.length) {
-      console.warn(`[ResetPolylinesButton] ${_recordedRejects.length} recorded slice(s) unusable, those legs get routed:`, _recordedRejects.slice(0, 6));
-    }
+    // ── OWNER RULE (Dec 19 2026, replaces the driven-trail pass) ─────────────
+    // "the repolyliner needs to just repolyline the entire route if the number of
+    // saved breadcrumb legs is less then the number of stops on the route. then we
+    // copy the encoded breadcrumb for each saved breadcrumb leg."
+    //
+    // So there are exactly two modes, and no per-leg guessing in between:
+    //   • every stop has a SAVED breadcrumb leg  → breadcrumbs only, 0 API calls
+    //     (allStopsSealed, applied above)
+    //   • anything less than that               → the WHOLE route is polylined by
+    //     the provider in ONE chain call, then each saved breadcrumb is copied
+    //     over its own leg (PASS 3).
+    // The removed pass used UNSAVED slices to stand in for legs to save API
+    // calls. That is what kept drawing straight lines: an unsaved slice is raw
+    // GPS, and on Mathew's Dec 18 route the raw slices were 1-4 crumbs spanning
+    // kilometres, so legs that looked "recorded" were GPS gaps. Saved legs are
+    // authoritative; raw ones never substitute for a real polyline.
+    const _savedLegCount = routeStops.filter(d => {
+      const seg = findSealedFor(d);
+      return !!(seg && breadcrumbToDeliveryPolyline(seg.encoded_polyline));
+    }).length;
+    console.log(`[ResetPolylinesButton] saved breadcrumb legs: ${_savedLegCount}/${routeStops.length} stop(s) — ${allStopsSealed ? 'breadcrumbs only' : 'whole route polylined, then saved breadcrumbs copied over their legs'}`);
 
     // Stops inside a cycling loop span are drawn by PASS 2 with cycling geometry,
     // so the drive pass must not pay for them as well.
@@ -962,7 +914,9 @@ export default function ResetPolylinesButton({
     const _routedRuns = [];
     let _runAcc = [];
     _orderedRouteStops.forEach(d => {
-      const covered = _recordedLegs.has(d.id) || _loopInteriorIds.has(d.id);
+      // Only a cycling loop interior is drawn by another pass. Every other leg is
+      // routed now — raw breadcrumbs never stand in for a real polyline.
+      const covered = _loopInteriorIds.has(d.id);
       if (covered) { if (_runAcc.length) { _routedRuns.push(_runAcc); _runAcc = []; } }
       else _runAcc.push(d);
     });
@@ -977,37 +931,29 @@ export default function ResetPolylinesButton({
     const _googleChunks = (nPoints) => Math.max(1, Math.ceil((Math.max(nPoints, 2) - 1) / 24));
 
     // One provider request for one contiguous run of legs.
-    const _routeRun = async (run, originPoint, tag, mode = 'driving', opts = {}) => {
+    const _routeRun = async (run, originPoint, tag, mode = 'driving') => {
       // OWNER BUDGET (Dec 19 2026): "On Mathews route it should have only hit
-      // the API 1 time for a full route repolyline." The run was split into one
-      // provider request per contiguous gap of trail-less legs, so a gappy GPS
-      // trail (8 gaps after w373 stopped accepting slivers) cost 6 calls. The
-      // whole route now rides ONE chain and keepTrail leaves every leg that
-      // already holds a valid driven slice exactly as it is, so the single call
-      // only supplies the gaps.
-      const keepTrail = opts.keepTrail === true;
-      const trailCovered = (id) => keepTrail && _recordedLegs.has(String(id));
+      // the API 1 time for a full route repolyline." A full route repolyline is
+      // ONE chain from home/predecessor through every stop, never one request
+      // per gap.
       const stopPoints = run.map(d => {
         const c = _coordsById.get(d.id);
         return c ? { lat: Number(c.latitude), lon: Number(c.longitude), deliveryId: d.id, delivery: d } : null;
       }).filter(Boolean);
       if (stopPoints.length === 0) return;
       if (!originPoint && stopPoints.length < 2) return;
-      const _viaFilter = keepTrail ? (sp => !trailCovered(sp.deliveryId)) : null;
       let chain = originPoint
-        ? buildPointChain(originPoint, stopPoints, _viaFilter)
-        : buildPointChain(stopPoints[0], stopPoints.slice(1), _viaFilter);
-      // ONE CALL IS THE BUDGET, so when the deviation vias of the gap legs would
-      // push the chain past the provider's 25-point cap (a 23-stop route with 4
-      // vias is 28 points = 2 billed calls), the vias give way: a leg that was
-      // never driven is better served by one call than by two.
-      if (keepTrail && polylineProvider === 'google' && _googleChunks(chain.points.length) > 1) {
-        const _noVias = () => false;
+        ? buildPointChain(originPoint, stopPoints)
+        : buildPointChain(stopPoints[0], stopPoints.slice(1));
+      // ONE CALL IS THE BUDGET, so when deviation vias would push the chain past
+      // the provider's 25-point cap (a 23-stop route with 14 vias is 38 points =
+      // 2 billed calls) the vias give way: one call beats two.
+      if (polylineProvider === 'google' && _googleChunks(chain.points.length) > 1) {
         const _slim = originPoint
-          ? buildPointChain(originPoint, stopPoints, _noVias)
-          : buildPointChain(stopPoints[0], stopPoints.slice(1), _noVias);
+          ? buildPointChain(originPoint, stopPoints, () => false)
+          : buildPointChain(stopPoints[0], stopPoints.slice(1), () => false);
         if (_googleChunks(_slim.points.length) < _googleChunks(chain.points.length)) {
-          console.log(`[ResetPolylinesButton] chain ${chain.points.length} pts would need ${_googleChunks(chain.points.length)} calls — dropping gap-leg deviation vias to stay at ${_googleChunks(_slim.points.length)}`);
+          console.log(`[ResetPolylinesButton] chain ${chain.points.length} pts would need ${_googleChunks(chain.points.length)} calls — dropping deviation vias to stay at ${_googleChunks(_slim.points.length)}`);
           chain = _slim;
         }
       }
@@ -1022,9 +968,6 @@ export default function ResetPolylinesButton({
         const drawnByStop = [];
         results.forEach((r, j) => {
           if (!r?.deliveryId || !r?.encoded_polyline) return;
-          // A driven slice that passed the w373 sanity checks is the real path —
-          // the chain's geometry must never replace it.
-          if (trailCovered(r.deliveryId)) return;
           drawnByStop[j] = { deliveryId: r.deliveryId, polyline: r.encoded_polyline, dist: r.estimated_distance_km, dur: r.estimated_duration_minutes };
           mergeLeg(r.deliveryId, stopPoints[j]?.delivery?.stop_order, {
             encoded_polyline: r.encoded_polyline,
@@ -1106,21 +1049,18 @@ export default function ResetPolylinesButton({
     // ── PASS 1: the drive over every leg that still needs routing ────────────
     // ONE chain for the WHOLE drive (loop interiors excluded, they are PASS 2),
     // never one request per gap. Owner budget: a full route repolyline is ONE
-    // provider call; the recorded trail still wins wherever it is valid.
+    // provider call, and the whole route is polylined whenever the saved
+    // breadcrumb legs do not cover every stop.
     if (!allStopsSealed && _polyAvailable) {
-      if (_routedLegCount === 0) {
-        console.log('[ResetPolylinesButton] Pass 1 — every leg came from the driven trail, no routing call needed');
-      } else {
-        const _driveStops = _orderedRouteStops.filter(d => !_loopInteriorIds.has(d.id));
-        const _firstDriveIdx = _driveStops.length ? _orderedRouteStops.findIndex(d => d.id === _driveStops[0].id) : -1;
-        const _pred = _firstDriveIdx > 0 ? _orderedRouteStops[_firstDriveIdx - 1] : null;
-        const _pc = _pred ? _coordsById.get(_pred.id) : null;
-        const originPoint = _pc
-          ? { lat: Number(_pc.latitude), lon: Number(_pc.longitude) }
-          : (homePosition ? { lat: homePosition.latitude, lon: homePosition.longitude } : null);
-        console.log(`[ResetPolylinesButton] Pass 1 — whole-route chain, ${_routedLegCount} of ${_orderedRouteStops.length} leg(s) need routing`);
-        await _routeRun(_driveStops, originPoint, 'Pass 1 (driving, whole route)', 'driving', { keepTrail: true });
-      }
+      const _driveStops = _orderedRouteStops.filter(d => !_loopInteriorIds.has(d.id));
+      const _firstDriveIdx = _driveStops.length ? _orderedRouteStops.findIndex(d => d.id === _driveStops[0].id) : -1;
+      const _pred = _firstDriveIdx > 0 ? _orderedRouteStops[_firstDriveIdx - 1] : null;
+      const _pc = _pred ? _coordsById.get(_pred.id) : null;
+      const originPoint = _pc
+        ? { lat: Number(_pc.latitude), lon: Number(_pc.longitude) }
+        : (homePosition ? { lat: homePosition.latitude, lon: homePosition.longitude } : null);
+      console.log(`[ResetPolylinesButton] Pass 1 — whole route, ${_routedLegCount} of ${_orderedRouteStops.length} leg(s) to polyline`);
+      await _routeRun(_driveStops, originPoint, 'Pass 1 (driving, whole route)', 'driving');
     }
 
     // ── PASS 2: Cycling loop patching — ONE call per loop that still needs it ─
@@ -1152,21 +1092,8 @@ export default function ResetPolylinesButton({
         );
         if (loopStops.length < 2) continue;
 
-        const needsRouting = loopStops.filter(d => !_recordedLegs.has(d.id));
-        if (needsRouting.length === 0) {
-          console.log(`[ResetPolylinesButton] Pass 2 — loop ${startMarker.stop_order}→${matchingEnd.stop_order}: all ${loopStops.length} leg(s) recorded, no call`);
-          continue;
-        }
-
-        // Contiguous runs of the loop's unrouted legs, each chained from the
-        // stop before it inside the loop (the loop entry is the start marker).
-        const runs = [];
-        let acc = [];
-        loopStops.forEach(d => {
-          if (_recordedLegs.has(d.id)) { if (acc.length) { runs.push(acc); acc = []; } }
-          else acc.push(d);
-        });
-        if (acc.length) runs.push(acc);
+        // The whole loop rides ONE cycling chain (owner: one cycling call).
+        const runs = [loopStops];
 
         for (const run of runs) {
           const idx = loopStops.findIndex(d => d.id === run[0].id);
@@ -1311,7 +1238,7 @@ export default function ResetPolylinesButton({
 
     // One line the owner can read in the console: where the legs came from and
     // exactly what the run cost in provider calls.
-    console.log(`[ResetPolylinesButton] summary — ${_recordedLegs.size} leg(s) from the driven trail, ${_routedLegCount} leg(s) routed, ${_recordedRejects.length} unusable trail(s), ${_providerRequests} provider request(s) = ${_apiCalls} API call(s)`);
+    console.log(`[ResetPolylinesButton] summary — ${_savedLegCount}/${routeStops.length} saved breadcrumb leg(s), ${_routedLegCount} leg(s) polylined, ${_providerRequests} provider request(s) = ${_apiCalls} API call(s)`);
 
     // ── WRITE BATCH: push all delivery updates ────────────────────────────
     const updateEntries = Array.from(pendingUpdates.entries());
@@ -1371,12 +1298,12 @@ export default function ResetPolylinesButton({
       deviationMisses: deviationMisses.length,
       originMisses: originMisses.length,
       originMissDetail: originMisses.slice(0, 5),
-      // API accounting for the owner: a leg taken from the driven trail costs
-      // nothing, and each provider request can still split into several Google
-      // calls when its chain is longer than Google's 25-point cap.
-      recordedLegs: _recordedLegs.size,
+      // API accounting for the owner: saved breadcrumb legs cost nothing, and a
+      // provider request can still split into several Google calls when its
+      // chain is longer than Google's 25-point cap.
+      savedBreadcrumbLegs: _savedLegCount,
       routedLegs: _routedLegCount,
-      recordedRejects: _recordedRejects.length,
+      recordedRejects: 0,
       providerRequests: _providerRequests,
       apiCalls: _apiCalls,
     };
