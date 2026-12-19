@@ -4,7 +4,7 @@ import StoreCard from "../components/stores/StoreCard";
 import StoreForm from "../components/stores/StoreForm";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus, Building2 } from "lucide-react";
+import { Plus } from "lucide-react";
 import { getData, invalidate } from "../components/utils/dataManager";
 import { createStoreLocal, updateStoreLocal, deleteStoreLocal } from "../components/utils/offlineMutations";
 import { offlineDB } from "../components/utils/offlineDatabase";
@@ -464,8 +464,8 @@ export default function StoresPage() {
             {isAppOwner(pageUser) && activeCompanies.length > 1 && !isPureDriverViewer &&
             <Select value={companyFilter} onValueChange={setCompanyFilter}>
               <SelectTrigger className="w-[190px] bg-white dark:bg-slate-900">
+                {/* OWNER RULE (Dec 19 2026): no building icon in a company filter. */}
                 <div className="flex items-center gap-2 min-w-0">
-                  <Building2 className="w-4 h-4 text-slate-500 flex-shrink-0" />
                   <SelectValue placeholder="All Companies" />
                 </div>
               </SelectTrigger>

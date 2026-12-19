@@ -334,8 +334,8 @@ export default function DriverSettings() {
         {isAppOwner(currentUser) && activeCompanies.length > 1 &&
         <Select value={companyFilter} onValueChange={setCompanyFilter}>
             <SelectTrigger className="w-[160px] h-10 text-body bg-surface" style={{ borderColor: 'var(--border-slate-300)' }}>
+              {/* OWNER RULE (Dec 19 2026): no building icon in a company filter. */}
               <div className="flex items-center gap-2 min-w-0">
-                <Building2 className="w-4 h-4 flex-shrink-0" />
                 <SelectValue placeholder="All Companies" />
               </div>
             </SelectTrigger>

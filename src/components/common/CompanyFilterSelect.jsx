@@ -21,7 +21,6 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Building2 } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { globalFilters } from '@/components/utils/globalFilters';
 import { isAppOwner } from '@/components/utils/userRoles';
@@ -183,8 +182,9 @@ export default function CompanyFilterSelect({ currentUser, className = '', trigg
   return (
     <Select value={String(selected || 'all')} onValueChange={handleChange}>
       <SelectTrigger className={`${triggerClassName || 'w-[7rem] sm:w-[8rem] md:w-[140px]'} ${className}`} title="Show one company">
+        {/* OWNER RULE (Dec 19 2026): "remove the building icon in all of the
+            company filters." The label alone names the pick. */}
         <span className="flex items-center gap-1.5 truncate">
-          <Building2 className="w-3.5 h-3.5 shrink-0" />
           <SelectValue placeholder="All Companies">{currentLabel}</SelectValue>
         </span>
       </SelectTrigger>
