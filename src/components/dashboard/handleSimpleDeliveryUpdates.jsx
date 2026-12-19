@@ -61,7 +61,15 @@ export async function handleCODUpdate(deliveryId, codPayments, {
         : norm === 'e-transfer' ? 'Collected by e-transfer.'
         : 'Collected in cash.';
       const notes = String(delivery.delivery_notes || '');
-      if (!notes.includes(marker)) updateData.delivery_notes = notes ? `${notes} ${marker}` : marker;
+      if (!notes.includes(marker)) {
+        // OWNER REQUEST (Dec 18 2026): "the Refund Requested should be added as
+        // a new line." The refund marker goes on its own line under whatever the
+        // driver already wrote; the other collection markers keep their inline
+        // join so nothing else about the notes changes.
+        updateData.delivery_notes = notes
+          ? (hasRefundRow ? `${notes.replace(/\s+$/, '')}\n${marker}` : `${notes} ${marker}`)
+          : marker;
+      }
     }
     await updateDeliveryLocal(deliveryId, updateData, { skipSmartRefresh: true });
     if (updateDeliveriesLocally) {

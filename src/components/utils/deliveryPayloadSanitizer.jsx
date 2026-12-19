@@ -247,7 +247,11 @@ export const sanitizeDeliveryPayload = async (delivery = {}, options = {}) => {
             : types.includes('cheque') ? 'Collected by cheque.'
             : types.includes('e-transfer') ? 'Collected by e-transfer.'
             : 'Collected in cash.';
-          clean.delivery_notes = clean.delivery_notes ? `${clean.delivery_notes} ${marker}` : marker;
+          // A Refund marker sits on its own line (owner request Dec 18 2026).
+          const isRefundMarker = marker === 'Refund Requested.';
+          clean.delivery_notes = clean.delivery_notes
+            ? (isRefundMarker ? `${clean.delivery_notes.replace(/\s+$/, '')}\n${marker}` : `${clean.delivery_notes} ${marker}`)
+            : marker;
         }
       }
     }
