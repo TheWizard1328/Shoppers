@@ -148,9 +148,12 @@ export default function SquareBalances() {
         <div className="flex items-center justify-between mb-6">
           <div>
             <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Square Balances</h1>
-            {currentUser && isAppOwner(currentUser) &&
-            <p className="text-slate-500 dark:text-slate-400 mt-1">Card, loan and folder estimates — true-up from real Square numbers</p>
-            }
+            {/* OWNER REQUEST (Dec 19 2026): "make these 2 label rows tighter so that
+                the buttons fill 2 rows next to these 2 label rows with no space
+                between the 2 rows." The 'Card, loan and folder estimates' line moved
+                into SquareBalancesView, where it now sits tight above the 'Estimates
+                since true-up' line in one label column with the button block beside
+                both. Same owner-only rule as before. */}
           </div>
           {/* OWNER RULE (Nov 29 2026): the refund warning lives only in the page
               header — never floating over the phone's status bar / camera cutout.

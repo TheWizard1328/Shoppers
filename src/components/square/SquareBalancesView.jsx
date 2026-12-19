@@ -4684,10 +4684,22 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
 
   return (
     <div className="space-y-3">
-      {/* Header row */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="text-sm text-slate-500 dark:text-slate-400">
-          Estimates since true-up {new Date(config.trued_up_at).toLocaleString()} ({trueUpDays}d ago)
+      {/* Header row — TWO TIGHT LABEL LINES BESIDE A TWO-ROW BUTTON BLOCK (owner
+           request Dec 19 2026): "make these 2 label rows tighter so that the buttons
+           fill 2 rows next to these 2 lable rows with no space between the 2 rows."
+           The 'Card, loan and folder estimates' line moved here from the page header
+           so both labels share one tight column (leading-tight, no gap between them),
+           and on a wide screen the buttons stack into two flush rows (Refresh Square +
+           Top Up, then True-Up across both columns) with gap-y-0 so the rows touch.
+           A phone keeps its own single row of three, per the Dec 5 2026 rule. */}
+      <div className="flex flex-wrap items-start gap-2 sm:gap-3">
+        <div className="min-w-0 flex flex-col justify-center leading-tight">
+          {ownerCanEdit &&
+          <p className="text-sm text-slate-500 dark:text-slate-400 leading-tight">Card, loan and folder estimates — true-up from real Square numbers</p>
+          }
+          <div className="text-sm text-slate-500 dark:text-slate-400 leading-tight">
+            Estimates since true-up {new Date(config.trued_up_at).toLocaleString()} ({trueUpDays}d ago)
+          </div>
         </div>
         {/* OWNER SPEC (Dec 4 2026): Top Up and True-Up are the same width on desktop
              as on mobile, and on a phone all three buttons fill the row like the
@@ -4695,7 +4707,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         {/* OWNER REQUEST (Dec 5 2026): "On mobile I need the Refresh Square, Top Up
              & True-Up buttons on a single row." Three columns on a phone instead of
              three stacked rows; tighter padding and text so the labels fit. */}
-        <div className="w-full sm:ml-auto sm:w-auto grid grid-cols-3 sm:flex gap-1.5 sm:gap-2 items-stretch">
+        <div className="w-full sm:ml-auto sm:w-auto grid grid-cols-3 sm:grid-cols-2 gap-x-1.5 sm:gap-x-2 gap-y-0 items-stretch">
           {/* SYNC STATUS TEXT RETIRED (owner request Dec 3 2026): "we need to
                remove this syncing text to the left of the button since we don't
                need it anymore". The stage now lives INSIDE the button, and the
@@ -4726,7 +4738,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             </Button>
           }
           {ownerCanEdit &&
-          <Button size="sm" className='w-full min-w-0 px-1 sm:px-3 text-[11px] sm:text-sm sm:w-[140px] bg-blue-600 hover:bg-blue-700 text-white' onClick={startTrueUp} disabled={isSaving}>
+          <Button size="sm" className='w-full min-w-0 px-1 sm:px-3 text-[11px] sm:text-sm sm:w-[140px] sm:col-span-2 bg-blue-600 hover:bg-blue-700 text-white' onClick={startTrueUp} disabled={isSaving}>
               True-Up
             </Button>
           }
