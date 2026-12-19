@@ -2329,6 +2329,13 @@ export function computePendingCodDeduction(outstandingItems, marksMap, excludeId
 function sumCardAdjustmentsByLoc(config, sinceIso = null) {
   const out = new Map();
   const since = sinceIso ? new Date(sinceIso).getTime() : null;
+  // SAME SELF-HEAL as the page's sumAdjustmentsByLoc (owner report Dec 18 2026,
+  // Lorne Edey 8.51 Bonnie Doon): a COD-removal reversal is only owed for a COD
+  // counted AT the true-up, because only that charge is excluded from the live
+  // deduction math. Anything else double-credits a deduction that clearing the
+  // COD already released, so this compute — the one behind the sidebar badge and
+  // the low-balance alerts — ignores it too.
+  const countedIds = new Set((config?.trued_up_counted_ids || []).map(String));
   for (const a of Array.isArray(config?.card_adjustments) ? config.card_adjustments : []) {
     const loc = String(a?.location_id || '');
     if (!loc) continue;
@@ -2338,6 +2345,7 @@ function sumCardAdjustmentsByLoc(config, sinceIso = null) {
     }
     const cents = Math.round(Number(a?.amount_cents || 0));
     if (!cents) continue;
+    if (a?.delivery_id && !countedIds.has(String(a.delivery_id))) continue;
     out.set(loc, (out.get(loc) || 0) + cents);
   }
   return out;

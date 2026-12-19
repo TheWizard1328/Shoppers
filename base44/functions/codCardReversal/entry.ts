@@ -42,6 +42,7 @@ Deno.serve(async (req) => {
     let storeId = body?.storeId ? String(body.storeId) : null;
     let amountCents = Math.round(Number(body?.amountCents || 0));
     let patientName = body?.patient_name || body?.patientName || null;
+    let patientId = body?.patientId ? String(body.patientId) : null;
     let createdAt = body?.createdDate ? String(body.createdDate) : null;
     let spendAt = body?.codCardSpendAt ? String(body.codCardSpendAt) : null;
 
@@ -51,6 +52,7 @@ Deno.serve(async (req) => {
       if (live) {
         storeId = storeId || (live?.store_id ? String(live.store_id) : null);
         patientName = patientName || live?.patient_name || null;
+        patientId = patientId || (live?.patient_id ? String(live.patient_id) : null);
         createdAt = createdAt || live?.created_date || null;
         spendAt = spendAt || live?.cod_card_spend_at || null;
         if (!(amountCents > 0)) amountCents = Math.round(Number(live?.cod_total_amount_required || 0) * 100);
@@ -63,14 +65,30 @@ Deno.serve(async (req) => {
     if (!row?.id) return json({ success: false, skipped: 'no_config' });
     const config = { ...(row?.setting_value || {}) };
 
-    // Only reverse a deduction that was really applied.
+    // REVERSAL IS OWED ONLY FOR A CHARGE BAKED INTO THE TRUE-UP SNAPSHOT
+    // (owner report Dec 18 2026: "there was a delivery for Lorne Edey that had a
+    // COD to collect for 8.51 ... I deleted the COD amount to collect from the
+    // delivery. This is supposed to also remove the Card swipe from the system
+    // too, but it did not. Now the Bonnie Doon card is 8.51 to high because it
+    // added the amount back 2x.")
+    // The deduction is DERIVED from the delivery record (deductItems /
+    // computePendingCodDeduction both need cod_total_amount_required > 0), so
+    // clearing the COD — or deleting the delivery — removes the deduction by
+    // itself and the card rises by that amount on its own. The old test did the
+    // exact opposite: it reversed whenever the delivery was created (or stamped)
+    // AFTER the true-up, which is precisely the case where the deduction was
+    // LIVE, so the card got the money twice. Only a COD counted AT the true-up
+    // is excluded from the live math and baked into trued_up_value; clearing
+    // that one releases nothing and the reversal is the only way the card learns
+    // the money came back to the store.
     const tuMs = config?.trued_up_at ? new Date(config.trued_up_at).getTime() : null;
     if (tuMs == null) return json({ success: true, skipped: 'no_true_up' });
-    const createdMs = createdAt ? new Date(createdAt).getTime() : null;
-    const spendMs = spendAt ? new Date(spendAt).getTime() : null;
-    const deducted = (createdMs != null && Number.isFinite(createdMs) && createdMs >= tuMs)
-      || (spendMs != null && Number.isFinite(spendMs) && spendMs >= tuMs);
-    if (!deducted) return json({ success: true, skipped: 'not_deducted' });
+    const countedIds = new Set(((config?.trued_up_counted_ids || []) as any[]).map(String));
+    const countedKeys = new Set(((config?.trued_up_counted_keys || []) as any[]).map(String));
+    const moneyKey = storeId && patientId && amountCents > 0 ? `${storeId}|${patientId}|${amountCents}` : null;
+    const inSnapshot = !!((deliveryId && countedIds.has(String(deliveryId))) || (moneyKey && countedKeys.has(moneyKey)));
+    if (!inSnapshot) return json({ success: true, skipped: 'live_deduction_released' });
+    void createdAt; void spendAt;
 
     // store -> square location
     let locationId: string | null = null;

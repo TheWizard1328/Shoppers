@@ -678,6 +678,12 @@ async function computeSummary(b44, userId) {
     }
     if (keys.size) liveDeductKeysByLoc.set(String(locId), keys);
   }
+  // SELF-HEAL (owner report Dec 18 2026, Lorne Edey 8.51 Bonnie Doon): a COD
+  // removal reversal is only owed for a COD counted AT the true-up, because only
+  // that charge is excluded from the live deduction math. An adjustment for any
+  // other delivery credits money that clearing the COD already released, so it
+  // is ignored here as well as in the two client computes.
+  const _countedIds = new Set<string>(((config as any)?.trued_up_counted_ids || []).map((v: any) => String(v)));
   for (const a of (Array.isArray((config as any)?.card_adjustments) ? (config as any).card_adjustments : [])) {
     const locId = String(a?.location_id || '');
     if (!locId) continue;
@@ -687,6 +693,7 @@ async function computeSummary(b44, userId) {
     }
     const cents = Math.round(Number(a?.amount_cents || 0));
     if (!cents) continue;
+    if (a?.delivery_id && !_countedIds.has(String(a.delivery_id))) continue;
     const liveKeys = liveDeductKeysByLoc.get(locId);
     if (liveKeys && liveKeys.has(`${_moneyKey(a?.patient_name)}|${cents}`)) continue;
     adjCentsByLoc.set(locId, (adjCentsByLoc.get(locId) || 0) + cents);

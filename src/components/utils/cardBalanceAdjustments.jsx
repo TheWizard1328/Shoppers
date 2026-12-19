@@ -50,19 +50,34 @@ export async function locationIdForStore(storeId) {
 }
 
 /**
- * Was this delivery's COD actually being deducted from the card estimate?
- * Mirrors computePendingCodDeduction: only CODs created at/after the true-up
- * (or with a card-spend stamp at/after it) deduct by default.
+ * Is this COD's charge BAKED INTO the trued-up card balance?
+ * (owner report Dec 18 2026, Lorne Edey's 8.51 Bonnie Doon COD: "I deleted the
+ * COD amount to collect from the delivery. This is supposed to also remove the
+ * Card swipe from the system too, but it did not. Now the Bonnie Doon card is
+ * 8.51 to high because it added the amount back 2x.")
+ *
+ * The deduction is DERIVED from the delivery record — deductItems and
+ * computePendingCodDeduction both require cod_total_amount_required > 0 — so
+ * clearing the COD (or deleting the delivery) drops the deduction by itself and
+ * the card rises by that amount on its own. A reversal on top of that credits
+ * the money twice.
+ *
+ * The one case that needs a reversal is the opposite one: a COD counted AT the
+ * true-up, whose charge is excluded from the live math (excludeIds /
+ * countedKeys) and baked into trued_up_value. Clearing it releases nothing, so
+ * only an explicit adjustment tells the card the money came back to the store.
+ * Membership of the true-up snapshot is that test.
  */
-export function shouldReverseCodDeduction(delivery, truedUpAt) {
+export function shouldReverseCodDeduction(delivery, config) {
   if (!delivery) return false;
-  if (!(toCents(delivery?.cod_total_amount_required) > 0)) return false;
-  const tu = truedUpAt ? new Date(truedUpAt).getTime() : null;
-  if (tu == null) return false; // no true-up snapshot: nothing was deducted
-  const createdT = delivery?.created_date ? new Date(delivery.created_date).getTime() : null;
-  if (createdT != null && Number.isFinite(createdT) && createdT >= tu) return true;
-  const spendT = delivery?.cod_card_spend_at ? new Date(delivery.cod_card_spend_at).getTime() : null;
-  if (spendT != null && Number.isFinite(spendT) && spendT >= tu) return true;
+  const cents = toCents(delivery?.cod_total_amount_required);
+  if (!(cents > 0)) return false;
+  const tu = config?.trued_up_at ? new Date(config.trued_up_at).getTime() : null;
+  if (tu == null) return false; // no true-up snapshot: every COD deducts live, so clearing it releases the deduction
+  const ids = new Set((config?.trued_up_counted_ids || []).map(String));
+  if (delivery?.id && ids.has(String(delivery.id))) return true;
+  const keys = new Set((config?.trued_up_counted_keys || []).map(String));
+  if (delivery?.store_id && delivery?.patient_id && keys.has(`${delivery.store_id}|${delivery.patient_id}|${cents}`)) return true;
   return false;
 }
 
@@ -108,6 +123,13 @@ export function liveDeductKeysByLoc(outstandingByLoc) {
 export function sumAdjustmentsByLoc(config, sinceIso = null, liveKeysByLoc = null) {
   const out = new Map();
   const since = sinceIso ? new Date(sinceIso).getTime() : null;
+  // SELF-HEAL (owner report Dec 18 2026, Lorne Edey 8.51): a reversal is only
+  // ever owed for a COD counted AT the true-up, because only that charge is
+  // excluded from the live deduction math. An adjustment for any other delivery
+  // was written by the old inverted rule and credits money the delivery's own
+  // cleared COD already released, so it is ignored here even if it is still
+  // stored on the config.
+  const countedIds = new Set((config?.trued_up_counted_ids || []).map(String));
   for (const a of Array.isArray(config?.card_adjustments) ? config.card_adjustments : []) {
     const loc = String(a?.location_id || '');
     if (!loc) continue;
@@ -117,6 +139,7 @@ export function sumAdjustmentsByLoc(config, sinceIso = null, liveKeysByLoc = nul
     }
     const cents = Math.round(Number(a?.amount_cents || 0));
     if (!cents) continue;
+    if (a?.delivery_id && !countedIds.has(String(a.delivery_id))) continue;
     const live = liveKeysByLoc?.get?.(loc);
     if (live && live.has(`${moneyNameKey(a?.patient_name)}|${cents}`)) continue;
     out.set(loc, (out.get(loc) || 0) + cents);
@@ -198,6 +221,7 @@ export async function reverseCodDeductionForDelivery(delivery, { kind = 'cod_rem
       storeId: delivery?.store_id || null,
       amountCents: toCents(delivery?.cod_total_amount_required),
       patientName: delivery?.patient_name || null,
+      patientId: delivery?.patient_id || null,
       createdDate: delivery?.created_date || null,
       codCardSpendAt: delivery?.cod_card_spend_at || null,
       kind,
@@ -208,7 +232,7 @@ export async function reverseCodDeductionForDelivery(delivery, { kind = 'cod_rem
   try {
     const config = await loadSquareBalancesConfig();
     if (!config) return { ok: false, reason: 'no_config' };
-    if (!shouldReverseCodDeduction(delivery, config?.trued_up_at)) return { ok: false, reason: 'not_deducted' };
+    if (!shouldReverseCodDeduction(delivery, config)) return { ok: false, reason: 'live_deduction_released' };
     const locationId = await locationIdForStore(delivery?.store_id);
     if (!locationId) return { ok: false, reason: 'no_location' };
     return await addCardBalanceAdjustment({
