@@ -420,10 +420,15 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
               r.cashAwaitingSquare ? 'Cash' : r.failed ? 'Failed' : r.pendingPickup ? 'Awaiting Pickup' : r.inTransit ? 'In Transit' : 'Pending';
               const emeraldCls = 'bg-emerald-100 dark:bg-emerald-900/30 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300';
               const redCls = 'bg-red-100 dark:bg-red-900/30 border-red-300 dark:border-red-700 text-red-700 dark:text-red-300';
+              // OWNER REQUEST (Dec 18 2026): a refund that is only REQUESTED reads
+              // 'Refunding' in ORANGE — it is still the card's money until the
+              // refund is actually marked on this page.
+              const orangeCls = 'bg-orange-100 dark:bg-orange-900/30 border-orange-300 dark:border-orange-700 text-orange-700 dark:text-orange-300';
               // OWNER REQUEST (Dec 18 2026): the refund badge on the assigned
               // store's dashboard is RED, exactly like the Failed badge, so a
               // refund reads at a glance the same way a failure does.
               const statusColorCls = r.collected ?
+              statusLabel === 'Refunding' ? orangeCls :
               statusLabel === 'Refunded' || statusLabel === 'Refund' ? redCls : emeraldCls :
               r.cashAwaitingSquare ? emeraldCls : r.failed ? redCls : 'bg-amber-100 dark:bg-amber-900/30 border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300';
               const showNetAmount = r.collected && statusLabel !== 'Cash' && statusLabel !== 'Refunded' && r.netAmount != null;
@@ -2143,6 +2148,16 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // A REFUNDED row stays for the week that follows the refund, even when the
         // delivery itself was another day (owner report Nov 24 2026).
         const refundDay = earlyRefundAt ? edmontonBusinessDayKey(parseAnyTimestamp(earlyRefundAt)) : null;
+        // OWNER RULE (Dec 18 2026): "this delivery will remain on the Balances
+        // page till the end of the day on which it was marked as Refunded." A
+        // delivery that went through the new Refund request therefore keeps its
+        // row only on the business day it was marked Refunded; the older
+        // failed-COD refunds keep their week (owner report Nov 24 2026).
+        const refundRequestFlow = d?.cod_refund_requested === true ||
+        (Array.isArray(d?.cod_payments) && d.cod_payments.some((pm) => String(pm?.type || '').toLowerCase().startsWith('refund')));
+        const refundKeepOk = refundDay
+          ? (refundRequestFlow ? refundDay === today : refundDay >= weekAgoEdm)
+          : false;
         // OWNER RULE (Dec 11 2026): "it is the square transactions that decide if
         // a cash collected has finally been settled to the square and made final
         // as a reconciled collection." A COD whose own tender still says Cash but
@@ -2156,7 +2171,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         const settledToday = settledOnSquare &&
         edmontonBusinessDayKey(parseAnyTimestamp(swipedEntry.occurred_at)) === today;
         const ledgerSettledC = settledOnSquare ? Math.round(Number(swipedEntry.settled_cents) || 0) : 0;
-        if (!spentToday && doneDay !== today && !settledToday && !(markedNotTapped && inKeepWindow) && !(refundDay && refundDay >= weekAgoEdm)) continue;
+        if (!spentToday && doneDay !== today && !settledToday && !(markedNotTapped && inKeepWindow) && !refundKeepOk) continue;
         const collectionMoment = spentToday ? spendAt :
         settledOnSquare && swipedEntry?.occurred_at ? swipedEntry.occurred_at : doneAt;
         const required = centsOf(d?.cod_total_amount_required);
@@ -2183,7 +2198,16 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // RED Refund badge, the same way a failed delivery reads red — it is a
         // refund, not money the store collected.
         const isRefundRow = types.some((t) => t.startsWith('refund'));
-        const label = isRefundRow ? 'Refund' : types.includes('debit') ? 'Debit' :
+        // OWNER REQUEST (Dec 18 2026): "if a refund is requested then I need the
+        // payment type badge for that delivery on the page to say 'Refunding' in
+        // orange and the amount should still be included in the totals still
+        // till I mark it as Refunded on the Balances page. Refund Requested is
+        // just a request which leaves the card swiped amount still swiped till I
+        // mark it as Refunded." So a request reads Refunding (orange) and keeps
+        // counting; marking it Refunded flips the badge to Refunded and only then
+        // does the money come back off.
+        const isRefunding = !refundedAt && (d?.cod_refund_requested === true || isRefundRow);
+        const label = isRefunding ? 'Refunding' : isRefundRow ? 'Refund' : types.includes('debit') ? 'Debit' :
         types.includes('credit') ? 'Credit' :
         types.includes('cheque') ? 'Cheque' :
         types.some((t) => t.startsWith('e-transfer') || t.startsWith('etransfer') || t.startsWith('e_transfer') || t.startsWith('e transfer')) ? 'E-Trans' :
@@ -2216,6 +2240,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         String(d?.cod_card_spend_at || ''),
         String(d?.updated_date || ''),
         refundedAt,
+        String(d?.cod_refund_requested || ''),
         types.join(','),
         String(paidSum)].
         join('|');

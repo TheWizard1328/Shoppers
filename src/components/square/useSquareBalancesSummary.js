@@ -1866,7 +1866,12 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
     // Uncollected cash list as drawer money waiting for a deposit. It shows on
     // the store card as a Collected row with the red Refund badge instead
     // (SquareBalancesView derives that from the same stored type).
-    if (payments.some((p) => String(p?.type || '').toLowerCase().startsWith('refund'))) continue;
+    // OWNER RULE (Dec 18 2026): "the amount should still be included in the
+    // totals still till I mark it as Refunded on the Balances page. Refund
+    // Requested is just a request which leaves the card swiped amount still
+    // swiped till I mark it as Refunded." A REQUEST therefore stays in the
+    // totals; only an actually refunded COD (cod_refunded_at) leaves the list.
+    if (String(d?.cod_refunded_at || '')) continue;
     const locId = storeToLoc.get(String(d?.store_id || ''));
     if (!locId) continue;
     // The card already took this money: it belongs in Collected, never in the

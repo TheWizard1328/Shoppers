@@ -2449,7 +2449,12 @@ const finalDataHasCompleteTxMirror = (res, rows) =>
       // deletes the matching SquareTransaction row — without this, purged confirmed
       // collections show as "Not Collected" here forever.
       const hasMatch = !!matchingTx || !!delivery.cod_confirmed_collected;
-      const collectionType = Array.isArray(delivery?.cod_payments) && delivery.cod_payments.length > 0 ?
+      // OWNER RULE (Dec 18 2026): a refund that is only REQUESTED reads
+      // 'Refunding' (orange on the badge) — the money is still swiped on the
+      // card until the COD is marked Refunded on the Balances page.
+      const _refundPending = !!delivery?.cod_refund_requested && !String(delivery?.cod_refunded_at || '');
+      const collectionType = _refundPending ? 'Refunding' :
+      Array.isArray(delivery?.cod_payments) && delivery.cod_payments.length > 0 ?
       Array.from(new Set(delivery.cod_payments.map((payment) => payment?.type).filter(Boolean))).join(', ') :
       null;
 
@@ -2586,7 +2591,9 @@ const finalDataHasCompleteTxMirror = (res, rows) =>
       const collectionDate = squareCreatedAt ? squareCreatedAt.slice(0, 10) : getTransactionEffectiveDateString(transaction);
       const displayDate = collectionDate;
       const collectedByName = matchedDelivery?.driver_name || drivers.find((driver) => driver?.user_id === matchedDelivery?.driver_id)?.user_name || null;
-      const collectionType = Array.isArray(matchedDelivery?.cod_payments) && matchedDelivery.cod_payments.length > 0 ?
+      const _refundPendingTx = !!matchedDelivery?.cod_refund_requested && !String(matchedDelivery?.cod_refunded_at || '');
+      const collectionType = _refundPendingTx ? 'Refunding' :
+      Array.isArray(matchedDelivery?.cod_payments) && matchedDelivery.cod_payments.length > 0 ?
       Array.from(new Set(matchedDelivery.cod_payments.map((payment) => payment?.type).filter(Boolean))).join(', ') :
       null;
 
@@ -2897,7 +2904,12 @@ const finalDataHasCompleteTxMirror = (res, rows) =>
       if (linkedCatalog) return null;
 
       const patientName = patient?.full_name || '';
-      const collectionType = Array.isArray(delivery?.cod_payments) && delivery.cod_payments.length > 0 ?
+      // OWNER RULE (Dec 18 2026): a refund that is only REQUESTED reads
+      // 'Refunding' (orange on the badge) — the money is still swiped on the
+      // card until the COD is marked Refunded on the Balances page.
+      const _refundPending = !!delivery?.cod_refund_requested && !String(delivery?.cod_refunded_at || '');
+      const collectionType = _refundPending ? 'Refunding' :
+      Array.isArray(delivery?.cod_payments) && delivery.cod_payments.length > 0 ?
       Array.from(new Set(delivery.cod_payments.map((payment) => payment?.type).filter(Boolean))).join(', ') :
       null;
 
