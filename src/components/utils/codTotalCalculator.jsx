@@ -177,15 +177,45 @@ export const computeOutstandingCodByDriver = async ({
   // Delivery → driver never really changes, so the attribution is kept across
   // calls; a repeat compute then costs no network at all.
   const ownerByDeliveryId = _codOwnerByDeliveryIdCache;
+  // OWNER REQUEST (Dec 18 2026): "the request refund should also remove that
+  // deliveries COD amount from the side bar COD's to Collect link badge total."
+  // A Refund collection type does not touch the Square catalogue item (w353:
+  // selecting Refund only relabels the stop card and moves no money), so the
+  // item stays ACTIVE and kept counting. A delivery a driver has flagged for a
+  // refund is not money to collect, so its items drop out of the badge — for a
+  // single driver and for the fleet alike.
+  const isRefundRequested = (d) => {
+    if (!d) return false;
+    if (d.cod_refund_requested === true) return true;
+    const pays = Array.isArray(d.cod_payments) ? d.cod_payments : [];
+    return pays.some((pm) => String(pm?.type || '').trim().toLowerCase().startsWith('refund'));
+  };
   const remember = (d) => {
     if (!d?.id) return;
-    ownerByDeliveryId.set(String(d.id), { id: String(d.driver_id || ''), name: String(d.driver_name || '') });
+    ownerByDeliveryId.set(String(d.id), {
+      id: String(d.driver_id || ''),
+      name: String(d.driver_name || ''),
+      refund: isRefundRequested(d),
+      at: Date.now(),
+    });
   };
   (Array.isArray(deliveries) ? deliveries : []).forEach(remember);
 
+  // The refund flag can change on a delivery that is NOT in memory (an earlier
+  // date's COD flagged from a stop card today), so an attribution cached more
+  // than a minute ago is re-read instead of trusted forever. In-memory rows are
+  // always the freshest source and cost no network.
+  const inMemory = new Set((Array.isArray(deliveries) ? deliveries : [])
+    .map((d) => String(d?.id || ''))
+    .filter(Boolean));
+  const _now = Date.now();
   const missing = [...new Set(items
     .map((i) => String(i?.delivery_id || ''))
-    .filter((id) => id && !ownerByDeliveryId.has(id)))];
+    .filter((id) => {
+      if (!id || inMemory.has(id)) return false;
+      const cached = ownerByDeliveryId.get(id);
+      return !cached || !(_now - Number(cached.at || 0) < 60000);
+    }))];
   for (let i = 0; i < missing.length; i += 40) {
     try {
       const rows = await base44.entities.Delivery.filter({ id: { $in: missing.slice(i, i + 40) } }, undefined, 500);
@@ -212,6 +242,8 @@ export const computeOutstandingCodByDriver = async ({
     const amount = Number(item?.amount) || (Number(item?.amount_cents) || 0) / 100;
     if (!(amount > 0)) return;
     const owner = ownerByDeliveryId.get(String(item?.delivery_id || '')) || null;
+    // Refund requested: never counted, for the fleet total either.
+    if (owner?.refund) return;
     if (!owner || (!owner.id && !owner.name)) {
       // No delivery to attribute it to: only the fleet total can carry it.
       if (fleet) total += amount;
