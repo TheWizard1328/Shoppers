@@ -22,6 +22,18 @@ const RECORDED_LEG_END_TOLERANCE_KM = 2;    // the trail has to end at its own s
 const RECORDED_LEG_MIN_POINTS = 3;          // 2 points is a straight line, never a drive
 const RECORDED_LEG_START_TOLERANCE_KM = 2;  // the trail has to start at its predecessor
 const RECORDED_LEG_MIN_RATIO = 0.95;        // a driven path is never shorter than the straight line
+// OWNER QUESTION (Dec 19 2026): "It is still failing. The question is why???"
+// Answer, measured on his own route: the checks above counted POINTS and
+// compared ENDS, so a slice with 4 GPS crumbs spread over 22 km passed every one
+// of them — it has enough points, it starts at the predecessor, it is longer
+// than the straight line — and was kept as "the driven path". It is a GPS GAP,
+// not a path, and it draws a dead straight line across the map. Mathew's route
+// had exactly that: stop 8 four crumbs over 22.7 km, stop 14 3.4 km, stop 16
+// 4.2 km, stop 21 7.5 km between two crumbs. A real trail is a crumb every 20-30
+// metres, so the longest allowed jump between two consecutive crumbs is 1 km;
+// anything wider is rejected and that leg is drawn by the route's single chain
+// call, which costs nothing extra.
+const RECORDED_LEG_MAX_GAP_KM = 1;          // a jump wider than this is missing GPS, not road
 
 import { getInterStoreLocationSync, isInterStoreDelivery } from "@/components/utils/interStoreDisplayName";
 import { Loader2, RotateCcw } from "lucide-react";
@@ -888,8 +900,14 @@ export default function ResetPolylinesButton({
       const pts = decodeGooglePolyline(polyline);
       if (pts.length < RECORDED_LEG_MIN_POINTS) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: `slice has only ${pts.length} point(s) — a sliver, not a driven path` }); continue; }
       let lenKm = 0;
-      for (let i = 1; i < pts.length; i += 1) lenKm += _ptKm(pts[i - 1], pts[i]);
+      let maxGapKm = 0;
+      for (let i = 1; i < pts.length; i += 1) {
+        const gapKm = _ptKm(pts[i - 1], pts[i]);
+        lenKm += gapKm;
+        if (gapKm > maxGapKm) maxGapKm = gapKm;
+      }
       if (lenKm > RECORDED_LEG_MAX_KM) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: `slice is ${lenKm.toFixed(0)}km long` }); continue; }
+      if (maxGapKm > RECORDED_LEG_MAX_GAP_KM) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: `slice jumps ${maxGapKm.toFixed(2)}km between crumbs — GPS gap, not a driven path` }); continue; }
       const c = _coordsById.get(d.id);
       if (c && Number.isFinite(Number(c.latitude))) {
         const endKm = _ptKm(pts[pts.length - 1], [Number(c.latitude), Number(c.longitude)]);
