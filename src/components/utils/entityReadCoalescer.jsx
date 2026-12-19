@@ -20,7 +20,13 @@
  *      cached reads of THAT entity immediately, so a read that follows a write
  *      always goes to the server. Writes are never cached, never deduped, never
  *      delayed.
- *   4. STALE-ON-RATE-LIMIT (owner report Dec 18 2026): when a read fails with a
+ *   4. READ BUDGET (owner request Dec 19 2026): a rolling count of the reads that
+ *      reached the server in the last minute. Above a soft cap (150 of the
+ *      platform's 210), a read that already has a recent answer is served from it
+ *      instead of spending another request, so a page that keeps asking the same
+ *      questions stops eating the budget and what is left goes to new reads.
+ *      Bounded staleness, and a read with no recent answer always goes through.
+ *   5. STALE-ON-RATE-LIMIT (owner report Dec 18 2026): when a read fails with a
  *      429 and the same read succeeded recently, the last good value is served
  *      (up to 5 minutes) instead of throwing. A rate limit then costs freshness,
  *      not a broken panel or a retry storm.
@@ -118,10 +124,63 @@ export function installEntityReadCoalescer(base44, options = {}) {
   const cache = new Map();
   /** key -> { value, at } — last successfully settled read, for stale-on-429. */
   const lastGood = new Map();
-  const stats = { coalesced: 0, cached: 0, misses: 0, invalidations: 0, entityInvalidations: 0, servedStale: 0 };
+  const stats = { coalesced: 0, cached: 0, misses: 0, invalidations: 0, entityInvalidations: 0, servedStale: 0, budgetServed: 0 };
+
+  // ── READ BUDGET (owner request Dec 19 2026) ───────────────────────────────
+  // "find what keeps re-reading the same records on that machine and slow it down."
+  //
+  // The platform allows 210 entity_list calls per 60s per caller, and one Square
+  // Balances refresh pass is expensive: its helpers page WHOLE tables (Delivery and
+  // SquareLedgerEntry in 500-row skips) so a single pass can be 15-25 requests, and
+  // a few passes a minute (config stamp, ledger stamp, delivery events, plus the
+  // dashboard open in another tab of the same machine) crosses the cap. Once over,
+  // every further read failed and the 429 fallback served whatever it had.
+  //
+  // This counts the reads that actually reach the server in a rolling minute. Above
+  // the soft cap, a read that has a recent good answer is served from that answer
+  // instead of being sent, so a page that keeps asking the SAME questions stops
+  // spending budget on them and the budget left over goes to genuinely new reads.
+  // Bounded staleness (budgetMaxAgeMs, well under the 429 fallback's 5 minutes), and
+  // reads with no recent answer always go through, so nothing new is ever blocked.
+  const budgetWindowMs = 60_000;
+  const budgetSoft = Number.isFinite(options.budgetSoft) ? options.budgetSoft : 150;
+  const budgetMaxAgeMs = Number.isFinite(options.budgetMaxAgeMs) ? options.budgetMaxAgeMs : 90_000;
+  /** timestamps of reads that went to the server */
+  const readStamps = [];
+  /** key -> count inside the current window (diagnostics only) */
+  const windowRepeats = new Map();
+  const trimWindow = (now) => {
+    while (readStamps.length && now - readStamps[0] > budgetWindowMs) readStamps.shift();
+  };
+  const noteServerRead = (key, now) => {
+    readStamps.push(now);
+    trimWindow(now);
+    windowRepeats.set(key, (windowRepeats.get(key) || 0) + 1);
+  };
+  let lastBudgetWarnAt = 0;
+  const warnBudgetHot = (key, count, ageMs) => {
+    const now = Date.now();
+    if (now - lastBudgetWarnAt < 60_000) return;
+    lastBudgetWarnAt = now;
+    const top = Array.from(windowRepeats.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([k, n]) => {
+        const [ent, method, ...rest] = k.split('|');
+        const args = (rest.join('|') || '').slice(0, 44);
+        return `${ent}.${method}(${args}) x${n}`;
+      })
+      .join(', ');
+    console.warn(`[entityReadCoalescer] read budget hot — ${count} reads in 60s; serving the last good ${key.split('|')[0]} read (${Math.round(ageMs / 1000)}s old); top repeats: ${top}`);
+    windowRepeats.clear();
+  };
 
   const invalidateAll = () => {
     cache.clear();
+    // A forced flush means "the next read must see the server", so the last-good
+    // copies go too: the read budget (below) answers repeats from those, and
+    // leaving them behind would let a post-write read be served a pre-write value.
+    lastGood.clear();
     stats.invalidations += 1;
   };
   installedInvalidate = invalidateAll;
@@ -221,9 +280,22 @@ export function installEntityReadCoalescer(base44, options = {}) {
           }
           if (hit) cache.delete(key);
 
+          // Over budget: answer a repeat read from its recent good value instead of
+          // spending another request on a question already answered this minute.
+          trimWindow(now);
+          if (readStamps.length >= budgetSoft) {
+            const good = lastGood.get(key);
+            if (good && now - good.at <= budgetMaxAgeMs) {
+              stats.budgetServed += 1;
+              warnBudgetHot(key, readStamps.length, now - good.at);
+              return Promise.resolve(good.value);
+            }
+          }
+
           const promise = coercePromise(original.apply(target, args)).then(
             (value) => {
               rememberGood(key, value);
+              noteServerRead(key, Date.now());
               return value;
             },
             (error) => {
