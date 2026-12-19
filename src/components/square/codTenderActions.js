@@ -93,9 +93,15 @@ export async function changeCodTender({ deliveryId, toType, combineIds = [], con
     // (owner rule Oct 9 2026) converts card payments back to drawer cash.
     // E-Transfer is cash-like (owner spec Nov 20 2026): it converts to a card
     // tender exactly like cash does.
+    // REFUND (owner request Dec 18 2026): "i need the Refunding badge to be
+    // clickable. When clicked It should have all the same options as the regular
+    // collection type badge does." A Refund row is the delivery's only payment,
+    // so it converts IN PLACE to whichever tender is picked. Without 'refund'
+    // here the card path fell through to the uncollected-item branch and minted
+    // a second payment row for the same money (Refund $35 + Debit $35).
     const convertible = isCardTarget
-      ? ['cash', 'e-transfer', 'etransfer', 'e_transfer', 'e transfer', 'cheque', 'check']
-      : ['debit', 'credit'];
+      ? ['cash', 'e-transfer', 'etransfer', 'e_transfer', 'e transfer', 'cheque', 'check', 'refund']
+      : ['debit', 'credit', 'refund'];
     const allRecs = [d, ...otherRecs];
     const plan = allRecs.map((rec) => {
       const recPayments = Array.isArray(rec.cod_payments) ? rec.cod_payments : [];
@@ -121,16 +127,23 @@ export async function changeCodTender({ deliveryId, toType, combineIds = [], con
           convIdx.push(nextPayments.length - 1);
         }
       }
+      // A delivery that is only REQUESTED for refund may have no payment row at
+      // all (the request came from the stop card), so the flag itself is enough
+      // to make this tender pick meaningful: picking any tender cancels the
+      // request and the row goes back to reading that tender.
+      const hadRefund = recPayments.some((p) => String(p?.type || '').toLowerCase().startsWith('refund'))
+        || rec?.cod_refund_requested === true;
       return {
         rec,
         nextPayments,
         convIdx,
         convCents: convIdx.reduce((sm, i) => sm + Math.round(Number(nextPayments[i]?.amount || 0) * 100), 0),
         changed: convIdx.length > 0,
+        hadRefund,
       };
     });
-    if (!plan[0].changed) return { ok: false, message: `Payment is already ${toType}` };
-    if (others.length && !plan.every((x) => x.changed)) return { ok: false, message: 'A combined item has no matching payment' };
+    if (!plan[0].changed && !plan[0].hadRefund) return { ok: false, message: `Payment is already ${toType}` };
+    if (others.length && !plan.every((x) => x.changed || x.hadRefund)) return { ok: false, message: 'A combined item has no matching payment' };
 
     const totalCents = plan.reduce((sm, x) => sm + x.convCents, 0);
     if (isCardTarget) {
@@ -192,8 +205,21 @@ export async function changeCodTender({ deliveryId, toType, combineIds = [], con
     const updatedRecs = [];
     for (const x of plan) {
       const existingNote = String(x.rec.delivery_notes || '');
-      const nextNote = existingNote ? `${existingNote} ${noteSuffix}` : noteSuffix;
-      const updatePayload = { cod_payments: x.nextPayments, delivery_notes: nextNote, ...stampUpdate };
+      // Picking a real tender cancels the refund request, so the marker the
+      // request added comes back out of the driver notes (it is the app's own
+      // standalone line, never the driver's text).
+      const cleanedNote = x.hadRefund
+        ? existingNote.split('\n').filter((ln) => ln.trim().toLowerCase() !== 'refund requested.').join('\n').replace(/\s+$/, '')
+        : existingNote;
+      const nextNote = cleanedNote ? `${cleanedNote} ${noteSuffix}` : noteSuffix;
+      const updatePayload = {
+        cod_payments: x.nextPayments,
+        delivery_notes: nextNote,
+        ...stampUpdate,
+        // The red dispatcher badge and the sidebar exclusion both read this flag,
+        // so it must clear with the request.
+        ...(x.hadRefund ? { cod_refund_requested: false } : {}),
+      };
       await base44.entities.Delivery.update(String(x.rec.id), updatePayload);
       updatedRecs.push({ ...x.rec, ...updatePayload });
     }

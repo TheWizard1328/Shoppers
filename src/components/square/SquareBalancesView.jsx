@@ -537,7 +537,13 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
                 title="Tap to set this failed COD to Debit, Credit or Refunded"
                 // No role="button" (same min-height CSS trap as the pills).
                 className={`cursor-pointer rounded-full border px-2 font-medium text-[11px] text-center leading-none min-w-[96px] py-1 ${statusColorCls} ring-1 ring-red-400/60 dark:ring-red-500/50`}>{statusLabel}</span> :
-              (r.collected || r.cashAwaitingSquare) && ['Cash', 'E-Transfer', 'E-Trans', 'Debit', 'Credit', 'Cheque'].includes(statusLabel) && canMarkSpend && !!r.delivery_id && onCashToCard ?
+              // REFUNDING IS CLICKABLE TOO (owner request Dec 18 2026): "i need
+              // the Refunding badge to be clickable. When clicked It should have
+              // all the same options as the regular collection type badge does."
+              // It opens the same Set tender menu; picking Cash / Debit / Credit
+              // / E-Trans / Cheque converts the Refund row in place and cancels
+              // the request, and Refunded runs the refund mark.
+              (r.collected || r.cashAwaitingSquare) && ['Cash', 'E-Transfer', 'E-Trans', 'Debit', 'Credit', 'Cheque', 'Refunding'].includes(statusLabel) && canMarkSpend && !!r.delivery_id && onCashToCard ?
               <span
                 onClick={(e) => {
                   const rect = e.currentTarget.getBoundingClientRect();
