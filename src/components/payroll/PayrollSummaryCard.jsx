@@ -2584,7 +2584,10 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
 
               // The Paid row (and its + button) only exists for someone allowed to
               // enter money, so the + beside the divider uses the same gate.
-              const canEditPaid = canFinalize && (isAdmin || selectedDriverId === currentUser?.id && driverHasConfirmed);
+              // OWNER RULE (Dec 18 2026): "on payrolls that haven't been confirmed
+              // yet the paid field should not be visible" — the admin's view waits
+              // for the driver's confirmation too.
+              const canEditPaid = canFinalize && driverHasConfirmed && (isAdmin || selectedDriverId === currentUser?.id);
               const paidFallbackForCard = (data.grandTotal || 0) + (data.taxAmount || 0) - sumDeductionAmounts(edit.deductions || []) + (edit.bonusPay || 0) + (isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0);
 
               const driverAppUser = appUsers.find((au) => au && (au.user_id === data.driver.id || au.id === data.driver.id));
@@ -2800,12 +2803,15 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                             const paidNow = parsePaidAmount(getPaidDraftValue(driverKey, paidFallbackForCard), paidFallbackForCard);
                             const owedNow = paidFallbackForCard;
                             // OWNER RULE (Dec 11 2026): the +, the green check and
-                            // Forward are payroll actions on a settled pay, so none of
-                            // them appear until the driver has accepted AND an admin has
-                            // finalized, and until the Paid field actually holds an
-                            // amount (a blank or zero Paid has nothing to add to).
-                            if (!driverHasConfirmed || !adminHasFinalized) return null;
-                            if (!(paidNow > 0)) return null;
+                            // Forward are payroll actions on a settled pay.
+                            // OWNER RULE (Dec 18 2026): "the plus button and the check
+                            // button appear as soon as the driver has confirmed their
+                            // payroll" — the admin-finalize pass is no longer a
+                            // prerequisite, and a Paid box still reading $0 keeps both
+                            // buttons (there is everything left to add, and the check
+                            // pays the whole Net in one tap). They still disappear the
+                            // moment Paid matches the Net to the cent.
+                            if (!driverHasConfirmed) return null;
                             if (paidMatchesNet(paidNow, owedNow)) return null;
                             const coversNow = paidCoversNet(paidNow, owedNow);
                             // OWNER RULE (Dec 11 2026): Forward only once a value has

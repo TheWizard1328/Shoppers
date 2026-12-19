@@ -415,7 +415,10 @@ export default function PayrollMobileCard({
             <div className="text-right">{formatPayrollAmount((ytdDataByDriver[data.driver.id]?.ytdNetPay || 0))}</div>
           </div>
 
-          {(isAdmin || (canFinalize && driverHasConfirmed && currentUser?.id === data.driver.id)) &&
+          {/* OWNER RULE (Dec 18 2026): "on payrolls that haven't been confirmed yet
+              the paid field should not be visible" — the whole Paid row (field and
+              actions) waits for the driver's confirmation, for the admin too. */}
+          {(canFinalize && driverHasConfirmed && (isAdmin || currentUser?.id === data.driver.id)) &&
           <div className="grid gap-1 text-label" style={{ gridTemplateColumns: '1fr 14px 60px 14px 74px', columnGap: '2px' }}>
             <div className="text-left">Paid:</div>
             <div className="text-right">$</div>
@@ -453,12 +456,13 @@ export default function PayrollMobileCard({
             </div>
             {/* OWNER RULE (Dec 11 2026): the Paid field sits directly under Net in
                 the same 88px column, and the + and green check live on the OTHER
-                side of the divider, in the YTD columns' space. Neither appears
-                until the driver has confirmed. */}
+                side of the divider, in the YTD columns' space.
+                OWNER RULE (Dec 18 2026): both appear the moment the DRIVER confirms
+                — they no longer wait for the admin's finalize pass. */}
             <div style={{ borderLeft: '1px solid var(--border-slate-300)' }}></div>
             <div className="flex items-center justify-center">
               <div className="flex items-center gap-[2px]">
-                {(isAdmin || currentUser?.id === data.driver.id) && driverHasConfirmed && adminHasFinalized && (Number.parseFloat(paidDraft || '0') || 0) > 0 && !paidMatchesNet(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
+                {(isAdmin || currentUser?.id === data.driver.id) && driverHasConfirmed && !paidMatchesNet(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
                   <button
                     type="button"
                     disabled={paidCoversNet(Number.parseFloat(paidDraft || '0') || 0, periodNet)}
@@ -472,7 +476,7 @@ export default function PayrollMobileCard({
                     +
                   </button> :
                   null}
-                {(isAdmin || currentUser?.id === data.driver.id) && driverHasConfirmed && adminHasFinalized && (Number.parseFloat(paidDraft || '0') || 0) > 0 && paidIsShort(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
+                {(isAdmin || currentUser?.id === data.driver.id) && driverHasConfirmed && paidIsShort(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
                   <button
                     type="button"
                     data-pay-exact-owed="true"
@@ -508,7 +512,7 @@ export default function PayrollMobileCard({
             // Forward only exists for a confirmed pay that is actually SHORT.
             const canForward = !!onForwardVariance && !!payrollRecordId &&
               (isAdmin || currentUser?.id === data.driver.id) &&
-              driverHasConfirmed && adminHasFinalized && variance < -0.005;
+              driverHasConfirmed && variance < -0.005;
             return (
               <div
                 data-paid-variance="true"
