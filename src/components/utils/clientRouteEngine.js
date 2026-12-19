@@ -1270,6 +1270,7 @@ let _inheritedWindowCount = 0;
       driverId,
       userName: _driverUserName,
       effectiveTravelMode,
+      deferPolylinePasses,
     });
   }
 
@@ -3521,7 +3522,23 @@ let _inheritedWindowCount = 0;
 
 // ─── Future route handler (light mode, no HERE call) ─────────────────────────
 
-async function _handleFutureRoute({ optimizableDeliveries, storeMap, patientMap, deliveryDate, startingStopOrder, completedDeliveries, currentMinutes, source, hereApiKey, polylineProvider = 'here', polylineApiKey = null, driverHomeLocation = null, driverId = null, userName = null, effectiveTravelMode = 'driving' }) {
+async function _handleFutureRoute({ optimizableDeliveries, storeMap, patientMap, deliveryDate, startingStopOrder, completedDeliveries, currentMinutes, source, hereApiKey, polylineProvider = 'here', polylineApiKey = null, driverHomeLocation = null, driverId = null, userName = null, effectiveTravelMode = 'driving', deferPolylinePasses = false }) {
+  // ── POLYLINE PASS FOR PLANNED (FUTURE) ROUTES ───────────────────────────────
+  // Owner report Dec 18 2026 21:36: "I created sharuk's route for tomorrow a few
+  // hours ago and it did not optimize and polyline his route." Root cause: w321
+  // (Dec 17 16:45) replaced the engine's geometry calls with the `_polylinePass`
+  // helper, which is a `const` inside optimizeRouteClientSide. This function is
+  // a separate top-level function, so every future-route optimization since then
+  // threw `ReferenceError: _polylinePass is not defined` at the planned-polyline
+  // step, AFTER the order was computed but BEFORE the writeBatch was applied —
+  // which is why tomorrow's route kept the pickups' creation order and got no
+  // legs at all. Vite/Rollup build free variables green, so it shipped.
+  // Same contract as the main path: when the coordinator draws the geometry
+  // itself (deferPolylinePasses), every pass here is a no-op Map.
+  const _polylinePass = deferPolylinePasses
+    ? (async () => new Map())
+    : generateRoutePolylines;
+
   const startOrder = (startingStopOrder != null) ? startingStopOrder : completedDeliveries.length;
   const weekdayCode = getWeekdayCode(deliveryDate);
   const isWeekend = weekdayCode === 'sa' || weekdayCode === 'su';

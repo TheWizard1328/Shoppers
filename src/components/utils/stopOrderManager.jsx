@@ -367,8 +367,13 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
   enterBatchSilentMode();
   try {
     let _bulkOk = false;
+    // Hoisted out of the inner try (latent crash found Dec 18 2026 by a no-undef
+    // sweep): the per-record FAILURE FALLBACK below also reads _legCleared, and it
+    // lived inside the try that had already thrown, so a failed silent bulk turned
+    // into `ReferenceError: _legCleared is not defined` and the repaired stop_order
+    // numbers were dropped instead of being written record by record.
+    const _legCleared = new Set(legsInvalidated);
     try {
-      const _legCleared = new Set(legsInvalidated);
       await base44.functions.invoke('bulkUpdateDeliveries', {
         updates: changedRecords.map((rec) => ({
           id: rec.id,
