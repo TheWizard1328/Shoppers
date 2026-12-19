@@ -279,7 +279,17 @@ const MobileBottomNav = React.forwardRef(function MobileBottomNav({ currentUser,
                 onClick={() => navigateToTab(item.tabKey, createPageUrl(item.page))}
               >
                 <div className="relative">
-                  <Icon className="w-5 h-5 mb-0.5" style={{ color: isActive ? '#10b981' : 'var(--text-slate-500)' }} />
+                  {/* OWNER REQUEST (Dec 19 2026): "for narrow screened mobile
+                      devices we do not show the refund requested red badge. for
+                      mobile devices with the bottom nav bar lets make the Square
+                      Balances button dollar bill red." The red dollar bill is the
+                      standing cue that refunds are handled on that page, so the
+                      Balances banknote is always red except while its own tab is
+                      active (the green active state stays consistent with every
+                      other tab). */}
+                  <Icon
+                    className="w-5 h-5 mb-0.5"
+                    style={{ color: isActive ? '#10b981' : item.page === 'SquareBalances' ? '#dc2626' : 'var(--text-slate-500)' }} />
                   {item.badgeCount > 0 &&
                     <span
                       className="absolute -top-1.5 -right-2 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold leading-none text-white"

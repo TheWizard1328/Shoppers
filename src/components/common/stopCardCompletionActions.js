@@ -1550,6 +1550,38 @@ export function useStopCardCompletionActions({
           ...(typeof fallbackTravelDist === 'number' ? { travel_dist: fallbackTravelDist } : {}),
         };
 
+        // FAILING A COD ALSO ASKS FOR THE REFUND (owner request Dec 19 2026): "if
+        // a driver fails a delivery with a COD, we need it to also mark the
+        // collection type to Refund Requested as well." A failed stop that still
+        // carries a COD is money the store has to get back, so the fail writes the
+        // same Refund Requested state the stop card's Refund collection type does:
+        // a Refund payment row for the COD amount, the cod_refund_requested flag
+        // (the red dispatcher badge and the sidebar exclusion both read it), and
+        // the 'Refund Requested.' line appended to the driver notes (deduped, and
+        // the driver's own text is always kept). A card/cash collection already
+        // recorded on the stop is left alone — only the flag and the note are
+        // added — so a swipe that really happened still stands until the COD is
+        // marked Refunded on Square Balances.
+        const failCodCents = Math.round(Number(delivery?.cod_total_amount_required || 0) * 100);
+        if (status === 'failed' && failCodCents > 0) {
+          const failPays = Array.isArray(delivery?.cod_payments) ? delivery.cod_payments : [];
+          const failHasTender = failPays.some((pm) => String(pm?.type || '').trim().length > 0);
+          if (!failHasTender) {
+            criticalUpdate.cod_payments = [{ type: 'Refund', amount: failCodCents / 100 }];
+          }
+          criticalUpdate.cod_refund_requested = true;
+          criticalUpdate.cod_refund_requested_at = new Date().toISOString();
+          criticalUpdate.cod_refund_requested_by_name =
+            currentUser?.full_name || currentUser?.user_name || currentUser?.email || null;
+          const failNotes = String(criticalUpdate.delivery_notes || '');
+          if (!failNotes.toLowerCase().includes('refund requested.')) {
+            criticalUpdate.delivery_notes = failNotes.trim() ?
+              `${failNotes.replace(/\s+$/, '')}\nRefund Requested.` :
+              'Refund Requested.';
+          }
+        }
+
+
         // ── After-Hours flag: when a DRIVER cancels a PICKUP while physically at ──
         // the store (within geofence range), mark the pickup as after_hours so the
         // store's "no deliveries" cancellation is reported on After Hours reports.

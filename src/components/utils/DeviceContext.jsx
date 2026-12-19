@@ -120,6 +120,10 @@ export function DeviceProvider({ children }) {
     isTabletPortrait,
     isTabletLandscape: isTablet && !isTabletPortrait,
     isWideScreenMobile,
+    // OWNER REQUEST (Dec 19 2026): the refund badge is hidden on NARROW mobile
+    // screens only, so consumers need the raw width to draw that line (700px:
+    // phones stay narrow, tablets and wide phones keep the badge).
+    screenWidth,
     isLandscape,
     isLandscapeTall: isLandscapeTall,
     // Chrome mode consumed by Layout for the app-container class + CSS

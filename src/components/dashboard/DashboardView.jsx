@@ -29,7 +29,7 @@ import DashboardDialogs from "@/components/dashboard/DashboardDialogs";
 
 function DashboardView({
   // User & roles
-  currentUser, isDriver, isAdmin, isDispatcher, isMobile, isPrimaryDevice,
+  currentUser, isDriver, isAdmin, isDispatcher, isMobile, isPrimaryDevice, screenWidth,
   // Data
   deliveries, patients, stores, drivers, appUsers, cities,
   filteredDeliveries, deliveriesWithStopOrder, stats, driversList,
@@ -726,7 +726,7 @@ function DashboardView({
       {currentUser &&
         <FABControls
           currentUser={currentUser} isDriver={isDriver} isDispatcher={isDispatcher}
-          showMobileRefundBadge={isMobile}
+          showMobileRefundBadge={isMobile && Number(screenWidth) >= 700}
           patients={patients} stores={stores} deliveriesWithStopOrder={deliveriesWithStopOrder} filteredDeliveries={filteredDeliveries}
           selectedDate={selectedDate} selectedDriverId={selectedDriverId} isDateFinished={isDateFinished}
           mapViewPhase={mapViewPhase} isMapViewLocked={isMapViewLocked} setIsMapViewLocked={setIsMapViewLocked}

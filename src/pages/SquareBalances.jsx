@@ -8,6 +8,7 @@ import { userHasRole, isAppOwner, isSquareBalancesBlocked } from "@/components/u
 import { base44 } from "@/api/base44Client";
 import { buildStoreToLocMap } from "@/components/square/useSquareBalancesSummary";
 import { edmontonWallString } from "@/components/utils/albertaTime";
+import { useDevice } from "@/components/utils/DeviceContext";
 
 /**
  * Square Balances page.
@@ -21,6 +22,7 @@ import { edmontonWallString } from "@/components/utils/albertaTime";
  * the card(s) for their store(s).
  */
 export default function SquareBalances() {
+  const { isMobile, screenWidth } = useDevice();
   const { currentUser } = useUser();
   // null = all cards, array = subset, undefined = still resolving
   const [visibleLocationIds, setVisibleLocationIds] = useState(undefined);
@@ -152,11 +154,17 @@ export default function SquareBalances() {
             {/* OWNER RULE (Nov 29 2026): the refund warning lives only here, in
                 the page header under the title — never floating over the phone's
                 status bar / camera cutout. */}
+            {/* OWNER REQUEST (Dec 19 2026): "for narrow screened mobile devices we
+                do not show the refund requested red badge." The mobile bottom-nav
+                layout only keeps it on a wide phone / tablet; the red dollar bill on
+                the Balances tab is the cue on a narrow phone instead. */}
+            {(!isMobile || Number(screenWidth) >= 700) &&
             <DispatcherRefundBanner
               inline
               currentUser={currentUser}
               isDispatcher={userHasRole(currentUser, 'dispatcher')}
               isAdmin={userHasRole(currentUser, 'admin')} />
+            }
           </div>
         </div>
         {isStoreOwnerScope && ownerStores.length > 0 &&
