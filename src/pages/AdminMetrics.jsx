@@ -5,6 +5,8 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import CompanyFilterSelect from '@/components/common/CompanyFilterSelect';
+import { useCompanyStoreScope } from '@/components/utils/companyScope';
 import { BarChart3, DollarSign, Store, Package, RefreshCw, TrendingUp, Users, Truck, Share2, Download } from 'lucide-react';
 import { toast } from 'sonner';
 import html2canvas from 'html2canvas';
@@ -105,12 +107,22 @@ export default function AdminMetrics() {
 
   // Every store in the selected city, in the same order the grid and the Stores
   // page use. The picker lists all of them, including stores with no data yet.
+  // ── COMPANY SCOPE (owner report Dec 19 2026) ─────────────────────────────
+  // "if the dashboard loads correctly but I switch to the payroll page, suddenly
+  // it is displaying payroll for All Companies." Both companies' stores sit in
+  // the same city, so the city filter alone could never separate them: with a
+  // company picked, the store list here — and therefore every card, chart, grid,
+  // share capture and export — narrows to that company's own stores.
+  const { storeIds: companyStoreIds, companyIds: activeCompanyIds } = useCompanyStoreScope();
+  const companyStoreSet = companyStoreIds && companyStoreIds.size > 0 ? companyStoreIds : null;
+
   const cityStores = useMemo(() => {
     return (contextStores || []).
     filter((store) => store?.abbreviation).
     filter((store) => !selectedCityId || store?.city_id === selectedCityId).
+    filter((store) => !companyStoreSet || companyStoreSet.has(String(store.id))).
     sort((a, b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity));
-  }, [contextStores, selectedCityId]);
+  }, [contextStores, selectedCityId, companyStoreSet]);
 
   const [rawMetricsData, setRawMetricsData] = useState(null);
   // Nothing ticked means every store, so the page opens unfiltered. Ticking one or
@@ -121,9 +133,22 @@ export default function AdminMetrics() {
   // Everything downstream reads the scoped payload, so a subset behaves exactly
   // like the whole city. Fetching, caching and sync keep using rawMetricsData.
   const storeFilterActive = selectedStoreIds.length > 0 && (cityStores.length === 0 || selectedStoreIds.length < cityStores.length);
+  // The payload arrives for the whole CITY. A company pick is a store subset of
+  // that same payload, so it rides the existing re-sum: scopeMetricsToStores
+  // rebuilds every aggregate from the surviving store rows with the backend's own
+  // formulas, which is exactly what a company-scoped view needs.
+  const companyScopeStoreIds = useMemo(() => {
+    if (!companyStoreSet) return null;
+    const own = cityStores.map((store) => String(store.id));
+    if (storeFilterActive) {
+      const ticked = new Set(selectedStoreIds.map(String));
+      return own.filter((id) => ticked.has(id));
+    }
+    return own;
+  }, [companyStoreSet, cityStores, storeFilterActive, selectedStoreIds]);
   const metricsData = useMemo(
-    () => scopeMetricsToStores(rawMetricsData, storeFilterActive ? selectedStoreIds : null),
-    [rawMetricsData, storeFilterActive, selectedStoreIds]
+    () => scopeMetricsToStores(rawMetricsData, companyScopeStoreIds || (storeFilterActive ? selectedStoreIds : null)),
+    [rawMetricsData, storeFilterActive, selectedStoreIds, companyScopeStoreIds]
   );
   const citySelectTriggerRef = useRef(null);
   const metricsContentRef = useRef(null);
@@ -1308,6 +1333,7 @@ export default function AdminMetrics() {
       }
       </div>
       <div id="admin-metrics-controls" className="flex items-center gap-1.5 md:gap-2 flex-nowrap overflow-x-auto overflow-y-hidden pb-1">
+        <CompanyFilterSelect currentUser={currentUser} />
         <Select value={selectedCityId || ''} onValueChange={handleCityChange}>
           <SelectTrigger ref={citySelectTriggerRef} className="w-[5.5rem] sm:w-[7rem] md:w-[140px]">
             <SelectValue placeholder="Select City" />

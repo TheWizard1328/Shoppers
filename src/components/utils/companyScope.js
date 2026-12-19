@@ -296,6 +296,45 @@ export function filterRowsByCompany(rows, companyIds, field = 'company_id') {
   return list.filter((row) => rowMatchesCompany(row, companyIds, field));
 }
 
+/**
+ * COMPANY SCOPE FOR A WHOLE PAYLOAD (owner report Dec 19 2026)
+ *
+ * "if the dashboard loads correctly but I switch to the payroll page, suddenly it
+ * is displaying payroll for All Companies." The payroll/metrics payload arrives
+ * for the whole CITY, and a company's stores sit inside that city, so the city
+ * filter cannot separate two companies. This narrows every list in the payload:
+ *   • deliveries and payroll rows by their own company stamp (authoritative),
+ *   • rows with no stamp by the company's store set,
+ *   • stores by id, and app users/drivers by their company assignment.
+ * A null/empty scope returns the payload untouched, so an unscoped user (one
+ * company, or All Companies picked) sees exactly what they saw before.
+ */
+export function scopePayrollDataToCompany(data, storeIds, companyIds) {
+  if (!data) return data;
+  const storeSet = storeIds && storeIds.size > 0 ? storeIds : null;
+  const companySet = companyIds && companyIds.size > 0 ? companyIds : null;
+  if (!storeSet && !companySet) return data;
+  const keepDelivery = (d) => {
+    if (!d) return false;
+    if (companySet && d.company_id) return companySet.has(String(d.company_id));
+    return !storeSet || !d.store_id || storeSet.has(String(d.store_id));
+  };
+  const keepRecord = (r) => {
+    if (!r) return false;
+    if (r.company_id) return !companySet || companySet.has(String(r.company_id));
+    return true;
+  };
+  const keepStore = (st) => !storeSet || !st?.id || storeSet.has(String(st.id));
+  return {
+    ...data,
+    deliveries: (data.deliveries || []).filter(keepDelivery),
+    payrollRecords: (data.payrollRecords || []).filter(keepRecord),
+    stores: (data.stores || []).filter(keepStore),
+    appUsers: filterRowsByCompany(data.appUsers || [], companySet),
+    drivers: filterRowsByCompany(data.drivers || [], companySet),
+  };
+}
+
 export function useCompanyStoreScope() {
   const [state, setState] = React.useState(() => ({
     companyId: getSelectedCompanyId(),

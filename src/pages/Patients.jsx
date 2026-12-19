@@ -3,6 +3,7 @@ import { useDevice } from '@/components/utils/DeviceContext';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { base44 } from '@/api/base44Client';
 import { useCompanyStoreScope, filterRowsByCompany, getEffectiveCompanyIds } from '@/components/utils/companyScope';
+import CompanyFilterSelect from '@/components/common/CompanyFilterSelect';
 import { useGlobalFilters } from '../components/utils/globalFilters';
 import { getEffectiveUser } from "../components/utils/auth";
 import { userHasRole, isAppOwner, canEditPatientRecords } from '../components/utils/userRoles';
@@ -383,6 +384,13 @@ export default function Patients() {
   const [drivers, setDrivers] = useState([]);
   const [allUsers, setAllUsers] = useState([]);
   const [currentUser, setCurrentUser] = useState(undefined); // Use undefined to distinguish from null (no user)
+  // ── COMPANY SCOPE (owner report Dec 19 2026) ──────────────────────────────
+  // "Patients(Store Overview), Patients(Patient Database)" were listing every
+  // company: Store Overview built its store list from the whole city for admins,
+  // and both companies' stores sit in the same city. Declared here (not lower in
+  // the body) because the Store Overview memo below reads it.
+  const { storeIds: companyStoreIds, companyIds: activeCompanyIds } = useCompanyStoreScope();
+  const companyStoreSet = companyStoreIds && companyStoreIds.size > 0 ? companyStoreIds : null;
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [storeFilter, setStoreFilter] = useState("all");
@@ -620,6 +628,13 @@ export default function Patients() {
       );
     }
 
+    // COMPANY SCOPE (owner report Dec 19 2026): an admin's Store Overview listed
+    // every store in the app, so a picked company still showed the other
+    // company's stores and patients. The company's own stores are the ceiling.
+    if (companyStoreSet) {
+      cityStores = cityStores.filter((store) => store?.id && companyStoreSet.has(String(store.id)));
+    }
+
     // Filter stores by dispatcher's assigned stores (non-admins only)
     if (currentUser && (userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin')) {
       const dispatcherStoreIds = currentUser.store_ids || [];
@@ -634,7 +649,7 @@ export default function Patients() {
         patientCount: storePatients.length
       };
     }).sort((a, b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity));
-  }, [stores, selectedCityId, allPatients, currentUser]);
+  }, [stores, selectedCityId, allPatients, currentUser, companyStoreSet]);
 
   // ── STORE PATIENT REFRESH (owner spec Nov 24 2026) ────────────────────
   // Store Overview: every patient for the selected city + company, with a
@@ -920,7 +935,6 @@ export default function Patients() {
   }, [headerElement, isMobile]);
 
   // Memoized filtered patients - MOVED EARLIER TO FIX INITIALIZATION ERROR
-  const { storeIds: companyStoreIds } = useCompanyStoreScope();
 
   const filteredPatients = useMemo(() => {
     let availablePatients = allPatients || [];
@@ -1812,6 +1826,12 @@ export default function Patients() {
 
                   {/* Row 2: All filters */}
                   <div className="flex gap-2 flex-wrap">
+                    {/* COMPANY FILTER (owner report Dec 19 2026): the pick that used
+                        to live only in the sidebar menu, right here on the page. */}
+                    <div className="space-y-1 flex-1">
+                      <span className="text-xs font-medium text-body-2">Company</span>
+                      <CompanyFilterSelect currentUser={currentUser} triggerClassName="w-full h-9 !min-h-0 text-body bg-surface" className="!border-[var(--menu-border)]" />
+                    </div>
                     {/* City Filter - MOVED FIRST */}
                     <div className="space-y-1 flex-1">
                       <span className="text-xs font-medium text-body-2">City</span>
@@ -1889,6 +1909,9 @@ export default function Patients() {
                             </SelectItem>
                             {stores.
                       filter((store) => {
+                        // COMPANY SCOPE (owner report Dec 19 2026): only the picked
+                        // company's stores are ever offered.
+                        if (companyStoreSet && !companyStoreSet.has(String(store.id))) return false;
                         // Admins see ALL stores when city is "all"
                         if (userHasRole(currentUser, 'admin') && selectedCityId === "all") return true;
                         // Filter by selected city
@@ -1928,6 +1951,11 @@ export default function Patients() {
 
             // Desktop Layout: Single row with spacer
             <div className="flex gap-4 items-end">
+                  {/* COMPANY FILTER (owner report Dec 19 2026) */}
+                  <div className="space-y-1 w-40 flex-shrink-0">
+                    <span className="text-sm font-medium text-body-2">Company</span>
+                    <CompanyFilterSelect currentUser={currentUser} triggerClassName="w-full text-body bg-surface" className="!border-[var(--menu-border)]" />
+                  </div>
                   {/* Search */}
                   <div className="relative w-80 flex-shrink-0">
                     <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4" style={{ color: 'var(--text-slate-400)' }} />
@@ -2086,6 +2114,9 @@ export default function Patients() {
                             </SelectItem>
                             {stores.
                       filter((store) => {
+                        // COMPANY SCOPE (owner report Dec 19 2026): only the picked
+                        // company's stores are ever offered.
+                        if (companyStoreSet && !companyStoreSet.has(String(store.id))) return false;
                         // Admins see ALL stores when city is "all"
                         if (userHasRole(currentUser, 'admin') && selectedCityId === "all") return true;
                         // Filter by selected city
@@ -2140,6 +2171,10 @@ export default function Patients() {
                 </div>
                 <p className="mt-1 text-label">Select a store to view and manage patients</p>
               </div>
+              {/* COMPANY FILTER (owner report Dec 19 2026): the Store Overview
+                  header had no filters at all, so an admin with two companies had
+                  no way to narrow the store cards to the picked one. */}
+              <CompanyFilterSelect currentUser={currentUser} triggerClassName="w-[10rem] text-body bg-surface" className="!border-[var(--menu-border)]" />
             </div>
           </div>
         </div>

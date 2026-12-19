@@ -27,7 +27,8 @@ import { BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, L
 import { getEffectiveUser } from "../components/utils/auth";
 import { getDriverDisplayName, getDriverNameForComparison } from '../components/utils/driverUtils';
 import { sortUsers, sortStores } from '../components/utils/sorting';
-import { filterRowsByCompany, getEffectiveCompanyIds } from '../components/utils/companyScope';
+import { filterRowsByCompany, getEffectiveCompanyIds, useCompanyStoreScope, filterDeliveriesByCompanyScope } from '../components/utils/companyScope';
+import CompanyFilterSelect from '@/components/common/CompanyFilterSelect';
 import SmartRefreshIndicator from '../components/layout/SmartRefreshIndicator';
 import { getReturnCountFromPatientId } from '../components/utils/returnDeliveryUtils';
 import { calculateDistanceKmSafe } from '@/components/utils/geoUtils';
@@ -717,11 +718,22 @@ function DeliveryMetricsInner() {
 
   const isDriverOnly = !!driverSelfScope;
 
+  // The picked company's store set (empty when no company is picked, in which
+  // case the page behaves exactly as before).
+  const { storeIds: companyStoreIds, companyIds: activeCompanyIds } = useCompanyStoreScope();
+  const companyStoreSet = companyStoreIds && companyStoreIds.size > 0 ? companyStoreIds : null;
+
   // Rows the whole page is allowed to see. Admins and dispatchers get everything
   // the span holds; a driver gets only the rows stamped with his id (or, for a
   // legacy row with no driver_id, his name).
   const scopedDeliveries = useMemo(() => {
-    let rows = deliveries;
+    // COMPANY SCOPE (owner report Dec 19 2026): both companies' stores share a
+    // city, so nothing but the company's own store set can separate their rows.
+    // Gating the source rows here means every tab, chart, card and export on the
+    // page follows the picked company, not just the ones with a store filter.
+    let rows = companyStoreSet
+      ? filterDeliveriesByCompanyScope(deliveries, companyStoreSet, activeCompanyIds)
+      : deliveries;
     if (driverSelfScope) {
       rows = rows.filter((d) => {
         if (!d) return false;
@@ -748,7 +760,7 @@ function DeliveryMetricsInner() {
       });
     }
     return rows;
-  }, [deliveries, driverSelfScope, dispatcherStoreIds, patients]);
+  }, [deliveries, driverSelfScope, dispatcherStoreIds, patients, companyStoreSet, activeCompanyIds]);
 
   // OWNER DIRECTIVE (Dec 16 2026, corrected): the two filters follow the app's own
   // DRIVER ORDER and STORE ORDER (AppUser.sort_order and Store.sort_order), the same
@@ -1812,6 +1824,8 @@ function DeliveryMetricsInner() {
                 ))}
               </SelectContent>
             </Select>
+
+            <CompanyFilterSelect currentUser={currentAppUser || currentUser} className="w-full sm:w-44" />
 
             <Select value={dateRange} onValueChange={setDateRange}>
               <SelectTrigger className="w-full sm:w-40">

@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
-import { useCompanyStoreScope, filterRowsByCompany } from '@/components/utils/companyScope';
+import { useCompanyStoreScope, filterRowsByCompany, scopePayrollDataToCompany } from '@/components/utils/companyScope';
+import CompanyFilterSelect from '@/components/common/CompanyFilterSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { DollarSign, Share2, Loader2, RefreshCw, User } from "lucide-react";
@@ -382,9 +383,23 @@ export default function DriverPayroll() {
   const [payPeriod, setPayPeriod] = useState(null); // null until determined from data
   const [selectedPeriodIndex, setSelectedPeriodIndex] = useState(null); // null until determined
   const [hasInitialized, setHasInitialized] = useState(false);
-  const [payrollData, setPayrollData] = useState(null);
+  // ── COMPANY SCOPE (owner report Dec 19 2026) ─────────────────────────────
+  // "if the dashboard loads correctly but I switch to the payroll page, suddenly
+  // it is displaying payroll for All Companies." The page's payload arrives for
+  // the whole CITY, and both companies' stores share a city, so the city filter
+  // could never separate them. The RAW payload is kept for merging, caching and
+  // the full-year ref; every read the page makes goes through the scoped view
+  // below, so the driver cards, the money math, the delivery counts and the
+  // exports are all limited to the picked company.
+  const [rawPayrollData, setPayrollData] = useState(null);
   const payrollDataRef = useRef(null);
-  payrollDataRef.current = payrollData;
+  payrollDataRef.current = rawPayrollData;
+  const { storeIds: payrollCompanyStoreIds, companyIds: payrollCompanyIds } = useCompanyStoreScope();
+  const payrollCompanyStoreSet = payrollCompanyStoreIds && payrollCompanyStoreIds.size > 0 ? payrollCompanyStoreIds : null;
+  const payrollData = useMemo(
+    () => scopePayrollDataToCompany(rawPayrollData, payrollCompanyStoreSet, payrollCompanyIds),
+    [rawPayrollData, payrollCompanyStoreSet, payrollCompanyIds]
+  );
   const [isLoadingPayroll, setIsLoadingPayroll] = useState(true);
   // Grace timer: the first-ever load (no IDB cache) must wait on the full-year
   // backend gather, which can run 25-60s. After LOAD_GRACE_MS we swap the
@@ -2483,6 +2498,7 @@ export default function DriverPayroll() {
             
             {/* Mobile/Tablet Portrait: City filter + Refresh and Share buttons next to title */}
             <div className="flex lg:hidden items-center gap-1 flex-shrink-0">
+              <CompanyFilterSelect currentUser={currentUser} triggerClassName="w-[92px] text-xs px-1.5 text-body bg-surface" className="!border-[var(--border-slate-300)]" />
               {/* City Filter (mobile) — sits next to the header title */}
               <Select value={selectedCityId} onValueChange={(v) => {
               if (!v || v === 'all') return;
@@ -2549,6 +2565,9 @@ export default function DriverPayroll() {
           <div className="flex flex-row items-center gap-2 justify-center w-full min-[480px]:w-auto min-[480px]:justify-start lg:w-full lg:justify-center">
             {/* City, Year, Driver Dropdowns */}
             <div className="flex items-center gap-2">
+              {/* COMPANY FILTER (owner report Dec 19 2026): the pick that used to
+                  live only in the sidebar menu, here on the page itself. */}
+              <CompanyFilterSelect currentUser={currentUser} triggerClassName="w-[130px] md:w-[150px] text-body bg-surface" className="!border-[var(--border-slate-300)]" />
               {/* City Filter — desktop only now; mobile version moved next to header title above */}
               <div className="hidden lg:block">
               <Select value={selectedCityId} onValueChange={(v) => {
