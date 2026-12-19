@@ -737,25 +737,36 @@ export default function ResetPolylinesButton({
       try { hereApiKey = await getOrFetchHereApiKey(); } catch (_) {}
     }
 
-    // ── POLYLINE PROVIDER FROM ADMIN UTILITIES (owner rule, Dec 1 2026) ──────
-    // "Any sequencing and polyline generation always uses the Admin Utilities
-    // settings for the API keys." This button used to call HERE Router directly,
-    // so with the polylines slot set to Google it still spent HERE quota and drew
-    // with the wrong provider. The provider now comes from the settings, and a
-    // Google slot runs with no HERE key at all.
+    // ── POLYLINE PROVIDER FOR THIS BUTTON: ALWAYS HERE ──────────────────────
+    // OWNER DIRECTIVE (Dec 19 2026): "This should be able to be done in a single
+    // call, but you did say that Google has a limited number of waypoints per
+    // call. If that is so then we should be using the Here API for the polylines
+    // all the time for the Repolyline function."
+    //
+    // Google Directions takes 25 routing points per request, so Mathew's 23-stop
+    // route plus 12 deviation vias (36 points) always split into 2 billed calls
+    // and no chain layout can avoid that. HERE Routing v8 has no fixed waypoint
+    // count — its only ceiling is the request length — so the WHOLE chain, vias
+    // included, rides ONE HERE request and costs ONE call. This overrides the
+    // Admin Utilities polyline slot for the Repolyline FAB only (owner rule
+    // Dec 1 2026 keeps that slot authoritative everywhere else).
     let polylineProvider = 'here';
     let polylineApiKey = null;
-    if (!allStopsSealed) {
+    let _polyAvailable = !!hereApiKey;
+    // Google only as a RESCUE: if the HERE key cannot be resolved at all, draw
+    // with the Admin Utilities slot rather than leaving the FAB doing nothing.
+    if (!_polyAvailable && !allStopsSealed) {
       try {
         const _cfg = await getOrFetchPolylineConfig();
-        polylineProvider = _cfg?.provider || 'here';
-        polylineApiKey = _cfg?.apiKey || null;
-      } catch (_cfgErr) {
-        console.warn('[ResetPolylines] polyline config resolve failed, using HERE:', _cfgErr?.message || _cfgErr);
-      }
+        if (_cfg?.provider === 'google' && _cfg?.apiKey) {
+          polylineProvider = 'google';
+          polylineApiKey = _cfg.apiKey;
+          _polyAvailable = true;
+          console.warn('[ResetPolylines] no HERE key — falling back to the Google polylines slot for this run');
+        }
+      } catch (_cfgErr) { /* stay unavailable; the toast reports it */ }
     }
-    const _polyAvailable = (polylineProvider === 'google' && !!polylineApiKey) || !!hereApiKey;
-    console.log(`[ResetPolylines] polyline provider=${polylineProvider}, ready=${_polyAvailable}`);
+    console.log(`[ResetPolylines] polyline provider=${polylineProvider} (Repolyline is HERE-first), ready=${_polyAvailable}`);
 
     // Collect updates — we'll batch-write at the end of each pass
     const pendingUpdates = new Map(); // deliveryId → partial update object
@@ -953,6 +964,7 @@ export default function ResetPolylinesButton({
         : buildPointChain(stopPoints[0], stopPoints.slice(1));
       const deviaTotal = chain.info.viaCounts.reduce((sum, n) => sum + n, 0);
       deviationViasTotal += deviaTotal;
+      // HERE takes the whole chain in one request, whatever the waypoint count.
       const _chunks = polylineProvider === 'google' ? _googleChunks(chain.points.length) : 1;
       _providerRequests += 1;
       _apiCalls += _chunks;
@@ -1365,13 +1377,13 @@ export default function ResetPolylinesButton({
         const missed = polylineResults.reduce((sum, r) => sum + (Number(r?.deviationMisses) || 0), 0);
         const badOrigin = polylineResults.reduce((sum, r) => sum + (Number(r?.originMisses) || 0), 0);
         const legs = polylineResults.reduce((sum, r) => sum + (Number(r?.deliveriesUpdated) || 0), 0);
-        const fromTrail = polylineResults.reduce((sum, r) => sum + (Number(r?.recordedLegs) || 0), 0);
+        const savedLegs = polylineResults.reduce((sum, r) => sum + (Number(r?.savedBreadcrumbLegs) || 0), 0);
         const routed = polylineResults.reduce((sum, r) => sum + (Number(r?.routedLegs) || 0), 0);
         const apiCalls = polylineResults.reduce((sum, r) => sum + (Number(r?.apiCalls) || 0), 0);
         toast({
           title: 'Polylines regenerated',
           description: `${legs} leg${legs === 1 ? '' : 's'} updated`
-            + ` • ${fromTrail} from the driven trail, ${routed} routed`
+            + ` • ${savedLegs} saved breadcrumb leg${savedLegs === 1 ? '' : 's'}, ${routed} polylined`
             + ` • ${apiCalls} API call${apiCalls === 1 ? '' : 's'}`
             + (viasUsed ? ` • ${viasUsed} deviation waypoint${viasUsed === 1 ? '' : 's'} routed` : ' • no deviation points recorded')
             + (missed ? ` • ${missed} leg${missed === 1 ? '' : 's'} did not follow its deviation` : '')
