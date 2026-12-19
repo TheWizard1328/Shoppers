@@ -2054,6 +2054,18 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       // settled cents, and the existing transaction grouping (same square_id
       // prefix) merges the whole swipe into ONE collection card.
       const swipedTodayByDelivery = new Map(); // delivery_id -> ledger entry
+      // COLLECTIONS WHOSE DELIVERY IS GONE (owner report Dec 19 2026): "now Susie
+      // Johnston is missing from the Collected items. She is item #7 in the most
+      // recent collection on Callingwood card." The money is real — a completed
+      // cod_collection CARD entry for that swipe — but the row is driven by its
+      // delivery, and her delivery no longer exists in the app (her $35 line was
+      // unlinked from Susan McKay's refund-pending COD), so nothing rendered. An
+      // unlinked completed CARD collection from today becomes its own Collected
+      // row: name and store come from the item name, the swipe's own fee/folder/
+      // loan and settled cents carry the money story. Display only — the card's
+      // credit side still comes from deliveries (a card_adjustments entry holds
+      // this money).
+      const unlinkedCardToday = new Map(); // transaction key -> ledger entry
       try {
         const swStartIso = `${yesterdayEdm}T00:00:00Z`;
         for (let attempt = 0; attempt < 2; attempt++) {
@@ -2067,7 +2079,15 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             break;
           }
           for (const e of rows || []) {
-            if (!e?.delivery_id || !String(e?.card_brand || '')) continue;
+            if (!e?.delivery_id) {
+              if (!String(e?.card_brand || '')) continue;
+              if (!isCollectedLedgerStatus(e?.status)) continue;
+              if (edmontonBusinessDayKey(parseAnyTimestamp(e.occurred_at)) !== today) continue;
+              const _uk = String(e.square_id || e.id);
+              if (!unlinkedCardToday.has(_uk)) unlinkedCardToday.set(_uk, e);
+              continue;
+            }
+            if (!String(e?.card_brand || '')) continue;
             if (!isCollectedLedgerStatus(e?.status)) continue;
             if (edmontonBusinessDayKey(parseAnyTimestamp(e.occurred_at)) !== today) continue;
             const k = String(e.delivery_id);
@@ -2429,6 +2449,61 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           } catch (_) {/* keep the completion time */}
         }
         aggFor(locId).push(rowObj);
+      }
+
+      // ── UNLINKED CARD COLLECTIONS (owner report Dec 19 2026) ────────────────
+      // Render a Collected row for a completed CARD collection from today whose
+      // delivery is gone. Susie Johnston's $35 was item #7 of the 7-item
+      // Callingwood swipe but had no delivery left to draw it, so the money was
+      // on the card with nothing in Collected. The row carries the swipe's REAL
+      // fee/folder/loan and settled cents and is display-only (no pencil, no
+      // badge clicks) because there is no delivery behind it to edit.
+      for (const e of unlinkedCardToday.values()) {
+        const locId = String(e?.location_id || '');
+        if (!locId) continue;
+        const grossC = Math.round(Number(e?.amount_cents || 0));
+        if (!(grossC > 0)) continue;
+        const parsed = parseCatalogItemName(String(e?.cod_item_name || ''));
+        const sInfo = parsed?.abbrev ?
+          [...storeById.values()].find((st) => String(st?.abbreviation || '').toUpperCase() === String(parsed.abbrev).toUpperCase()) || null :
+          null;
+        const brandIsInterac = /interac/i.test(String(e?.card_brand || ''));
+        const feeC = Math.round(Number(e?.fee_cents) || 0);
+        const folderC = Math.round(Number(e?.folder_cents) || 0);
+        const loanC = Math.round(Number(e?.loan_cents) || 0);
+        const settledRaw = Number(e?.settled_cents);
+        const settledC = Number.isFinite(settledRaw) && settledRaw > 0 ?
+          Math.round(settledRaw) :
+          Math.max(0, grossC - feeC - folderC - loanC);
+        const ms = parseAnyTimestamp(e?.occurred_at);
+        aggFor(locId).push({
+          key: `lg-${String(e.square_id || e.id)}`,
+          delivery_id: null,
+          driver_id: null,
+          driverName: null,
+          patientName: parsed?.patientName || String(e?.cod_item_name || '') || null,
+          storeAbbrev: sInfo?.abbreviation || parsed?.abbrev || null,
+          storeColor: sInfo?.color || null,
+          amount: grossC / 100,
+          date: catalogDateFromName(parsed, today) || today,
+          sortMs: ms ? Number(ms) : null,
+          sub: (() => {
+            if (!ms) return '';
+            try {return new Date(ms).toLocaleTimeString('en-US', { timeZone: 'America/Edmonton', hour: 'numeric', minute: '2-digit' });}
+            catch {return '';}
+          })(),
+          collected: true,
+          refunded: false,
+          hasCardSpend: true,
+          manualCardSpend: false,
+          driverTapped: false,
+          notTapped: false,
+          collectedLabel: brandIsInterac ? 'Debit' : 'Credit',
+          storedCardP: null,
+          netAmount: settledC / 100,
+          feeParts: { fee: feeC / 100, folder: folderC / 100, loan: loanC / 100 },
+          ledgerOnly: true,
+        });
       }
 
       // ─── COMBINED TRANSACTION DETECTION (owner feature, Oct 22 2026) ─────────
