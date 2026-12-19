@@ -1,4 +1,5 @@
 import { setImmersiveUiBlocker, clearImmersiveUiBlocker } from './immersiveUiBlockers';
+import { useCompanyStoreScope } from '@/components/utils/companyScope';
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -588,9 +589,42 @@ export default function StatsPanel({
   // Green = at least one dispatcher with a fresh heartbeat; orange = dispatcher marked
   // 'online' but heartbeat is stale/missing; grey = no sign of activity.
   const showStoreStatusRow = !isMobile && isAppOwner(currentUser) && !isStoreOwnerViewer;
+  // OWNER REPORT (Dec 19 2026): "something is still causing the app to load All
+  // Companies when a single company is selected. I am seeing the MS (My Store) test
+  // store for Wizard Worxx company."
+  //
+  // This legend was the leak. AppDataContext loads `stores` BY CITY
+  // (Store.filter({ city_id })), and both companies sit inside Edmonton, so a city
+  // filter can never separate Wizard Worxx's one store from RGistics' fourteen. The
+  // row then filtered on status alone and printed every active store in the city:
+  // the owner's screenshot showed exactly 13 chips, which is RGistics' 12 active
+  // stores plus MS. Deliveries were already gated by filterDeliveriesByCompanyScope,
+  // which is why the stop cards and map were right and only this strip leaked.
+  //
+  // The gate uses the same company store set the rest of the app uses
+  // (ensureCompanyStoreScope: the company's own store_ids plus stores carrying its
+  // company_id). It falls back to the company_id stamp if that set is empty, and
+  // shows everything only when nothing resolves, so a failed resolve can never blank
+  // the row. All Companies picked (no scope) is unchanged.
+  const { storeIds: companyStoreIds, companyIds: companyIds } = useCompanyStoreScope();
+  const companyScopedStores = useMemo(() => {
+    const list = (stores || []).filter(Boolean);
+    const scopedIds = companyStoreIds && companyStoreIds.size ? companyStoreIds : null;
+    const hasCompanyScope = !!(scopedIds || (companyIds && companyIds.size));
+    if (!hasCompanyScope) return list;
+    if (scopedIds) {
+      const narrowed = list.filter((st) => scopedIds.has(String(st.id)));
+      if (narrowed.length) return narrowed;
+    }
+    if (companyIds && companyIds.size) {
+      const stamped = list.filter((st) => st.company_id && companyIds.has(String(st.company_id)));
+      if (stamped.length) return stamped;
+    }
+    return list;
+  }, [stores, companyStoreIds, companyIds]);
   const ONLINE_THRESHOLD_MS = 5 * 60 * 1000;
   const storeStatusData = showStoreStatusRow ?
-  (stores || [])
+  companyScopedStores
     .filter((s) => s && s.status === 'active')
     .map((store) => {
       const storeDispatchers = (appUsers || []).filter(
