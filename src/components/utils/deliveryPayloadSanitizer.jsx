@@ -74,6 +74,10 @@ const FALLBACK_ALLOWED_FIELDS = new Set([
   'cod_refund_requested',
   'cod_refund_requested_at',
   'cod_refund_requested_by_name',
+  // Marked Refunded on Square Balances (added w92, missing from this list).
+  'cod_refunded_at',
+  'cod_refunded_amount',
+  'cod_refunded_tender',
   'cp_envelopes',
   // ── Delivery attributes ───────────────────────────────────────────────────
   'signature_needed',
@@ -202,9 +206,15 @@ export const sanitizeDeliveryPayload = async (delivery = {}, options = {}) => {
   const { stampIdentity = true } = options;
   const schema = await getDeliverySchema();
   const schemaProperties = schema?.properties || {};
-  const allowedFields = Object.keys(schemaProperties).length > 0
-    ? new Set(Object.keys(schemaProperties))
-    : FALLBACK_ALLOWED_FIELDS;
+  // OWNER REPORT (Dec 18 2026): "I just updated her COD to Request Refund and the
+  // Square Balances page did not update on other devices when the WS came in."
+  // The gate used the LIVE schema OR the fallback list, never both, so a field
+  // that the client's schema copy did not know yet (cod_refund_requested was
+  // added the same evening) was silently stripped from the payload — the note
+  // landed, the flag never did, and every refund surface had nothing to read.
+  // The fallback list is now a UNION with the schema, so a newly shipped field
+  // can never be dropped again by a stale schema copy.
+  const allowedFields = new Set([...Object.keys(schemaProperties), ...FALLBACK_ALLOWED_FIELDS]);
 
 
   const clean = Object.entries(delivery).reduce((acc, [key, rawValue]) => {

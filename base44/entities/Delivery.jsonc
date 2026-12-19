@@ -240,6 +240,8 @@
               "Debit",
               "Credit",
               "Cheque",
+              "E-Transfer",
+              "Refund",
               "Other"
             ]
           },

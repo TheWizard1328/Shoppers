@@ -2052,7 +2052,12 @@ export { BALANCE_BAND, getBalanceLevel, safeBalanceLevel, BALANCE_LEVELS } from 
 function recordHasCod(d) {
   return !!d && (Number(d.cod_total_amount_required) > 0
     || (Array.isArray(d.cod_payments) && d.cod_payments.length > 0)
-    || !!d.cod_confirmed_collected);
+    || !!d.cod_confirmed_collected
+    // A refund request / refunded stamp is COD state even when the amount and
+    // the payment rows are gone (owner report Dec 18 2026: a Refund request made
+    // on one device never reached the other devices' Card Balances page).
+    || d.cod_refund_requested === true
+    || !!String(d.cod_refunded_at || ''));
 }
 // ── COD-DATA-CHANGE RELEVANCE (owner spec Oct 9 2026: "limit it to only if
 // the COD data for a delivery changes — anything on a delivery with a COD
@@ -2073,7 +2078,20 @@ const COD_SIG_FIELDS = [
   'cod_card_spend_at',
   'cod_returned_at',
   'cod_retried_at',
-  'cod_retry_delivery_id'
+  'cod_retry_delivery_id',
+  // REFUND STATE (owner report Dec 18 2026): "I just updated her COD to Request
+  // Refund and the Square Balances page did not update on other devices when the
+  // WS came in." The refund fields were missing from this signature, so a WS
+  // delivery event that only flipped the Refund request (or the Refunded stamp)
+  // was judged COD-irrelevant noise and every other device skipped its reload.
+  // Each one moves a row on the page: the orange 'Refunding' badge, the amount
+  // still counting, then the Refunded badge and the money dropping off.
+  'cod_refund_requested',
+  'cod_refund_requested_at',
+  'cod_refund_requested_by_name',
+  'cod_refunded_at',
+  'cod_refunded_amount',
+  'cod_refunded_tender'
 ];
 const codEventSigs = new Map(); // delivery id → { sig, hasCod }
 // SIGNATURE NORMALIZATION (owner report Oct 19 2026 — "Start on a non-COD
