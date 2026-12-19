@@ -151,21 +151,25 @@ export default function SquareBalances() {
             {currentUser && isAppOwner(currentUser) &&
             <p className="text-slate-500 dark:text-slate-400 mt-1">Card, loan and folder estimates — true-up from real Square numbers</p>
             }
-            {/* OWNER RULE (Nov 29 2026): the refund warning lives only here, in
-                the page header under the title — never floating over the phone's
-                status bar / camera cutout. */}
-            {/* OWNER REQUEST (Dec 19 2026): "for narrow screened mobile devices we
-                do not show the refund requested red badge." The mobile bottom-nav
-                layout only keeps it on a wide phone / tablet; the red dollar bill on
-                the Balances tab is the cue on a narrow phone instead. */}
-            {(!isMobile || Number(screenWidth) >= 700) &&
+          </div>
+          {/* OWNER RULE (Nov 29 2026): the refund warning lives only in the page
+              header — never floating over the phone's status bar / camera cutout.
+              OWNER REQUEST (Dec 19 2026): "move the Square Balances pages red refund
+              badge to the top row far right aligned." It now sits on the title row,
+              pushed to the far right, instead of under the subtitle.
+              OWNER REQUEST (Dec 19 2026): "for narrow screened mobile devices we do
+              not show the refund requested red badge." The mobile bottom-nav layout
+              only keeps it on a wide phone / tablet; the red dollar bill on the
+              Balances tab is the cue on a narrow phone instead. */}
+          {(!isMobile || Number(screenWidth) >= 700) &&
+          <div className="ml-auto shrink-0 flex justify-end self-start [&>*]:!mx-0 [&>*]:!my-0">
             <DispatcherRefundBanner
               inline
               currentUser={currentUser}
               isDispatcher={userHasRole(currentUser, 'dispatcher')}
               isAdmin={userHasRole(currentUser, 'admin')} />
-            }
           </div>
+          }
         </div>
         {isStoreOwnerScope && ownerStores.length > 0 &&
         <div className="flex items-center gap-2 mb-4">

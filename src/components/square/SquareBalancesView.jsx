@@ -13,6 +13,7 @@ import { isAppOwner, userHasRole } from "@/components/utils/userRoles";
 import { sortUsers } from "@/components/utils/sorting";
 import { edmontonBusinessDayKey, edmontonWallString, parseAnyTimestamp } from "@/components/utils/albertaTime";
 import { changeCodTender, refundCodDelivery } from "./codTenderActions";
+import { isCodRefundRequested, isCodRefunded } from './codRefundState';
 import { sumAdjustmentsByLoc, liveDeductKeysByLoc } from '@/components/utils/cardBalanceAdjustments';
 import { addManualTransfer, deleteManualTransfer, manualTransfersSince, sumManualTransfersByLoc, FOLDER_KEY } from '@/components/utils/cardTransfers';
 import { buildStoreToLocMap, computeWeeklyCodTotalsByStore, weeklyAvgByLocFromStores, getBalanceLevel, safeBalanceLevel, BALANCE_LEVELS, computeCodOutstandingDetailed, loadCardPayouts, loadCardTopups, loadDeliveryCardCredits, computeNetCollected, DEFAULT_FOLDER_RATE, payoutsByLocation, computePendingCodDeduction, estimateCardFeeCents, folderCentsFor, markFailedCodRefunded, invalidateIdbReadCache, invalidateServerOverlay, sendFailedRefundAlerts, getAllDeliveriesIdb, publishFromBalancesPage, healDeliveryMirror } from "./useSquareBalancesSummary";
@@ -415,9 +416,14 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
               // delivery must NOT put the amount back on the card); everything else
               // uncollected stays 'Pending' (e.g., en_route, catalog rows without
               // status).
+              // REFUNDING SITS IN UNCOLLECTED NOW (owner rule Dec 19 2026): a COD
+              // whose refund is only requested reads 'Refunding' in orange while it
+              // is still money to collect, and reads 'Refunded' once the owner marks
+              // it on this page (which also returns the amount to the card balance
+              // and deletes its Square catalogue item).
               const statusLabel = r.collected ?
               r.collectedLabel || 'Collected' :
-              r.cashAwaitingSquare ? 'Cash' : r.failed ? 'Failed' : r.pendingPickup ? 'Awaiting Pickup' : r.inTransit ? 'In Transit' : 'Pending';
+              r.refunding ? 'Refunding' : r.cashAwaitingSquare ? 'Cash' : r.failed ? 'Failed' : r.pendingPickup ? 'Awaiting Pickup' : r.inTransit ? 'In Transit' : 'Pending';
               const emeraldCls = 'bg-emerald-100 dark:bg-emerald-900/30 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300';
               const redCls = 'bg-red-100 dark:bg-red-900/30 border-red-300 dark:border-red-700 text-red-700 dark:text-red-300';
               // OWNER REQUEST (Dec 18 2026): a refund that is only REQUESTED reads
@@ -430,6 +436,7 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
               const statusColorCls = r.collected ?
               statusLabel === 'Refunding' ? orangeCls :
               statusLabel === 'Refunded' || statusLabel === 'Refund' ? redCls : emeraldCls :
+              statusLabel === 'Refunding' ? orangeCls :
               r.cashAwaitingSquare ? emeraldCls : r.failed ? redCls : 'bg-amber-100 dark:bg-amber-900/30 border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300';
               const showNetAmount = r.collected && statusLabel !== 'Cash' && statusLabel !== 'Refunded' && r.netAmount != null;
               // OWNER LAYOUT (Oct 22 2026): ONE ROW PER COD ITEM — store badge,
@@ -543,7 +550,11 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
               // It opens the same Set tender menu; picking Cash / Debit / Credit
               // / E-Trans / Cheque converts the Refund row in place and cancels
               // the request, and Refunded runs the refund mark.
-              (r.collected || r.cashAwaitingSquare) && ['Cash', 'E-Transfer', 'E-Trans', 'Debit', 'Credit', 'Cheque', 'Refunding'].includes(statusLabel) && canMarkSpend && !!r.delivery_id && onCashToCard ?
+              // A refund-pending row is UNCOLLECTED now (owner rule Dec 19 2026), so
+              // r.refunding joins the clickable set: the orange Refunding badge keeps
+              // opening the same tender menu, where picking Cash / Debit / Credit /
+              // E-Trans / Cheque cancels the request and Refunded processes it.
+              (r.collected || r.cashAwaitingSquare || r.refunding) && ['Cash', 'E-Transfer', 'E-Trans', 'Debit', 'Credit', 'Cheque', 'Refunding'].includes(statusLabel) && canMarkSpend && !!r.delivery_id && onCashToCard ?
               <span
                 onClick={(e) => {
                   const rect = e.currentTarget.getBoundingClientRect();
@@ -1254,15 +1265,18 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // ── Manual Card Spend marks (owner spec Oct 6 2026) ──
   const [manualSpendMarks, setManualSpendMarks] = useState({});
   const manualSpendMarksRef = useRef({});
-  // REFUND HOLDS A COD OFF THE UNCOLLECTED LISTS (owner rule Dec 18 2026): "if a
-  // delivery is in the Refunding or Request Refund state it should not appear in
-  // either of the Uncollected sections." A refund request never touches Square,
-  // so the COD's register item stays ACTIVE and the catalogue pass kept painting
-  // it as money still owed. Filled from the same local delivery mirror the
-  // catalogue pass already reads, then used to drop the row from BOTH Uncollected
-  // lists (and therefore from the Uncollected By Driver cards, which are built
-  // from those rows).
-  const refundHoldIdsRef = useRef(new Set());
+  // A REFUND STILL TO BE PROCESSED IS UNCOLLECTED MONEY (owner rule Dec 19 2026):
+  // "any COD deliveries that are awaiting a refund should be staying in the
+  // Uncollected sections and not the collected section of the Square Balances
+  // page. Once it has been marked refunded, then it moves to the collected
+  // section, it's amount to collect is then returned to the card balance and it
+  // is removed from the square Catalogue items list." A refund request never
+  // touches Square, so the COD's register item stays ACTIVE and the catalogue
+  // pass keeps painting it as money still owed — which is now exactly right. The
+  // set below is the REQUESTED-not-yet-refunded ids, used only to give those
+  // Uncollected rows the orange 'Refunding' badge. (This replaced the Dec 18
+  // 'refund holds the row off Uncollected' rule, which the owner reversed.)
+  const refundPendingIdsRef = useRef(new Set());
   // COLLECTION TYPE STICKINESS (owner report Dec 17 2026: "every time the balances
   // page does a background refresh some of the Collection Type badges flicker
   // between different payment types"). A collected row's badge word comes from two
@@ -1599,26 +1613,26 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       // delivery's driver_name (ids alone are unreadable on screen).
       const driverNameByDelivery = new Map();
       const refundedDeliveryIds = new Set();
-      const refundHeldIds = new Set();
+      const refundPendingIds = new Set();
       try {
         // Month-at-a-time (owner directive Dec 1 2026): the COD map only needs
         // id -> driver stamps, and a year of rows read in one go timed out.
         const allDel = await offlineDB.getDeliveriesChunkedByMonth(12);
         (allDel || []).forEach((dd) => {
           // A refunded COD's register item must not resurface as a Pending row.
-          if (dd?.id && dd?.cod_refunded_at) refundedDeliveryIds.add(String(dd.id));
-          // A REQUESTED refund (Refunding) is not money still owed either — the
-          // card swipe stands until the refund is processed, and the row already
-          // reads Refunding in Collected (w361). Held off the Uncollected lists.
-          if (dd?.id && (dd?.cod_refund_requested === true
-            || (Array.isArray(dd?.cod_payments) && dd.cod_payments.some((pm) => String(pm?.type || '').toLowerCase().startsWith('refund'))))) {
-            refundHeldIds.add(String(dd.id));
+          if (dd?.id && isCodRefunded(dd)) refundedDeliveryIds.add(String(dd.id));
+          // A REQUESTED refund that has NOT been processed yet is money still to
+          // collect (owner rule Dec 19 2026), so its Uncollected row stays and
+          // only carries the orange 'Refunding' badge. Once cod_refunded_at is
+          // stamped it leaves through refundedDeliveryIds above.
+          if (dd?.id && isCodRefundRequested(dd)) {
+            refundPendingIds.add(String(dd.id));
           }
           if (dd?.id && dd?.driver_id) driverByDelivery.set(String(dd.id), String(dd.driver_id));
           if (dd?.id && dd?.driver_name) driverNameByDelivery.set(String(dd.id), String(dd.driver_name));
         });
         // Published for the list builder below (a failed read keeps the last good set).
-        refundHoldIdsRef.current = refundHeldIds;
+        refundPendingIdsRef.current = refundPendingIds;
       } catch {/* fall through — unstamped catalog rows are driver-hidden */}
       const _cacheWarm = _catalogSweep.rows && Date.now() - _catalogSweep.at < CATALOG_SWEEP_TTL_MS;
       let itemsRaw;
@@ -1672,6 +1686,10 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // while her delivery itself records Cash. If Square really did collect the
         // money, the sync deletes her catalogue item and she leaves by that route.
         if (it.delivery_id && refundedDeliveryIds.has(String(it.delivery_id))) continue;
+        // A refund the owner has REQUESTED but not yet processed reads 'Refunding'
+        // in the Uncollected list (owner rule Dec 19 2026) — the register item is
+        // still live because the request never touches Square.
+        const refundPending = !!it.delivery_id && refundPendingIds.has(String(it.delivery_id));
         byLoc.get(it.location_id).push({
           key: `cat-${it.id || it.square_catalog_object_id}`,
           objectId: it.square_catalog_object_id || null,
@@ -1683,7 +1701,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           storeColor: sInfo?.color || sInfoByAbbrev?.color || null,
           amount: Number(it.amount || 0),
           date: date || null,
-          cashAwaitingSquare: false
+          cashAwaitingSquare: false,
+          refunding: refundPending
         });
       }
       // DRIVER-NAME BACKFILL (owner question Dec 3 2026): fill any row whose
@@ -2226,6 +2245,16 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // no payments, but it still belongs in Collected today with a Refunded
         // badge so the day's story stays complete.
         const refundedAt = String(d?.cod_refunded_at || '');
+        // OWNER RULE (Dec 19 2026): "any COD deliveries that are awaiting a refund
+        // should be staying in the Uncollected sections and not the collected
+        // section of the Square Balances page. Once it has been marked refunded,
+        // then it moves to the collected section." A REQUESTED refund is therefore
+        // not a collection at all: its row lives in Uncollected (its Square
+        // catalogue item is still active, because a request never touches Square)
+        // and it enters Collected only when cod_refunded_at is stamped — which is
+        // also the moment its amount returns to the card balance and its register
+        // item is deleted.
+        if (isCodRefundRequested(d)) continue;
         if (required <= 0 && paidSum <= 0 && !refundedAt) continue;
         const locId = storeToLoc.get(String(d?.store_id || ''));
         if (!locId) continue;
@@ -2243,16 +2272,11 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // RED Refund badge, the same way a failed delivery reads red — it is a
         // refund, not money the store collected.
         const isRefundRow = types.some((t) => t.startsWith('refund'));
-        // OWNER REQUEST (Dec 18 2026): "if a refund is requested then I need the
-        // payment type badge for that delivery on the page to say 'Refunding' in
-        // orange and the amount should still be included in the totals still
-        // till I mark it as Refunded on the Balances page. Refund Requested is
-        // just a request which leaves the card swiped amount still swiped till I
-        // mark it as Refunded." So a request reads Refunding (orange) and keeps
-        // counting; marking it Refunded flips the badge to Refunded and only then
-        // does the money come back off.
-        const isRefunding = !refundedAt && (d?.cod_refund_requested === true || isRefundRow);
-        const label = isRefunding ? 'Refunding' : isRefundRow ? 'Refund' : types.includes('debit') ? 'Debit' :
+        // OWNER RULE (Dec 19 2026, reversing the Dec 18 one): a REQUESTED refund no
+        // longer appears in Collected at all (see the refundPending skip above), so
+        // the only refund state that reaches this builder is the PROCESSED one,
+        // which reads 'Refunded' through effLabelRaw below.
+        const label = isRefundRow ? 'Refund' : types.includes('debit') ? 'Debit' :
         types.includes('credit') ? 'Credit' :
         types.includes('cheque') ? 'Cheque' :
         types.some((t) => t.startsWith('e-transfer') || t.startsWith('etransfer') || t.startsWith('e_transfer') || t.startsWith('e transfer')) ? 'E-Trans' :
@@ -2343,7 +2367,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           // to 'Mark Spend'. A request leaves the swipe standing, so the row keeps
           // the Card Spend pill (and its toggle) until it is marked Refunded,
           // exactly like a refunded row keeps it.
-          hasCardSpend: isCard || !!refundedAt || settledOnSquare || isRefunding,
+          hasCardSpend: isCard || !!refundedAt || settledOnSquare,
           manualCardSpend: !!(mark?.touchedAt || mark?.at),
           // OWNER RULE (Nov 3 2026): the Card Spend pill on a COLLECTED row is
           // a toggle again (tap => Not Tapped) and a Not Tapped mark NEVER
@@ -5208,7 +5232,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                     pendingPickup: false,
                     notTapped: notTapped(it.delivery_id),
                     driverTapped: driverTappedMark(it.delivery_id),
-                    cashAwaitingSquare: !!it.cashAwaitingSquare
+                    cashAwaitingSquare: !!it.cashAwaitingSquare,
+                    refunding: !!it.refunding
                   }));
                   // DRIVER SCOPE (owner rule Oct 9 2026): drivers only see
                   // the delivery items assigned to them. The card/balance
@@ -5221,12 +5246,15 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                   // still exists, which is exactly what the sync controls.
                   const _openStop = (it) => !!(it.pendingPickup || it.inTransit || it.failed);
                   const _srcRows = [...deliveryRows.filter(_openStop), ...catRows];
-                  // REFUND HOLD (owner rule Dec 18 2026): a delivery that is Refunding or
-                  // Request Refund is not uncollected money — it is card money on its way
-                  // back — so it is dropped here, before both Uncollected lists are split
-                  // out and before the Uncollected By Driver cards are fed from them.
-                  const _notRefundHeld = (it) => !it?.delivery_id || !refundHoldIdsRef.current?.has(String(it.delivery_id));
-                  const combinedSrc = (!driverScopeId ? _srcRows : _srcRows.filter((it) => String(it.driver_id || '') === driverScopeId)).filter(_notRefundHeld);
+                  // REFUNDS STAY UNCOLLECTED (owner rule Dec 19 2026): a COD whose
+                  // refund is only REQUESTED is still money to collect, so it keeps its
+                  // row in Uncollected Today / Past uncollected and in the Uncollected By
+                  // Driver cards, badged 'Refunding' in orange. It leaves by two routes
+                  // only: the owner marks it Refunded (refundCodDelivery stamps
+                  // cod_refunded_at, deletes the Square catalogue item, and the row moves
+                  // to Collected), or a tender is picked on the badge, which cancels the
+                  // request. The Dec 18 hold that dropped these rows is gone.
+                  const combinedSrc = !driverScopeId ? _srcRows : _srcRows.filter((it) => String(it.driver_id || '') === driverScopeId);
                   // Owner spec (Oct 6 2026): cash-collected CODs STAY in
                   // Uncollected / Past uncollected — they are technically
                   // uncollected until processed back to the Square card. They
@@ -5264,7 +5292,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                     manualCardSpend: manualMark(it.delivery_id),
                     notTapped: notTapped(it.delivery_id),
                     driverTapped: driverTappedMark(it.delivery_id),
-                    cashAwaitingSquare: !!it.cashAwaitingSquare
+                    cashAwaitingSquare: !!it.cashAwaitingSquare,
+                    refunding: !!it.refunding
                   }));
                   const uncollectedTodayRows = combinedSrc.filter((it) => (!it.date || it.date === todayStr) && !isAwaitingPickupRow(it)).map((it) => ({
                     key: it.key || `o-${it.delivery_id}`,
@@ -5285,7 +5314,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                     manualCardSpend: manualMark(it.delivery_id),
                     notTapped: notTapped(it.delivery_id),
                     driverTapped: driverTappedMark(it.delivery_id),
-                    cashAwaitingSquare: !!it.cashAwaitingSquare
+                    cashAwaitingSquare: !!it.cashAwaitingSquare,
+                    refunding: !!it.refunding
                   }));
                   // Future-dated rows now live in the Awaiting Pickup section
                   // (owner spec Oct 27 2026) — nothing extra merges here.
@@ -5308,7 +5338,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                     manualCardSpend: manualMark(it.delivery_id),
                     notTapped: notTapped(it.delivery_id),
                     driverTapped: driverTappedMark(it.delivery_id),
-                    cashAwaitingSquare: !!it.cashAwaitingSquare
+                    cashAwaitingSquare: !!it.cashAwaitingSquare,
+                    refunding: !!it.refunding
                   }));
                   // Feed the per-driver cards with the two Uncollected lists this
                   // card just built (same objects, same order), tagging each row
