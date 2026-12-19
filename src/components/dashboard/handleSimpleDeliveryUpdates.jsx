@@ -60,6 +60,23 @@ export async function handleCODUpdate(deliveryId, codPayments, {
         : norm === 'cheque' ? 'Collected by cheque.'
         : norm === 'e-transfer' ? 'Collected by e-transfer.'
         : 'Collected in cash.';
+      // REFUND REQUEST FLAG (owner request Dec 18 2026): "there is supposed to be
+      // the red pending request badge at the top of the dashboard for the
+      // affected dispatcher to let them know of the refund needed." The request
+      // has to be findable with a plain entity query, so the Refund collection
+      // type stamps the delivery here and the flag clears the moment the
+      // collection type is changed away from Refund.
+      if (hasRefundRow) {
+        updateData.cod_refund_requested = true;
+        if (!delivery.cod_refund_requested) {
+          updateData.cod_refund_requested_at = new Date().toISOString();
+          updateData.cod_refund_requested_by_name = String(delivery.driver_name || '');
+        }
+      } else {
+        updateData.cod_refund_requested = false;
+        updateData.cod_refund_requested_at = '';
+        updateData.cod_refund_requested_by_name = '';
+      }
       const notes = String(delivery.delivery_notes || '');
       if (!notes.includes(marker)) {
         // OWNER REQUEST (Dec 18 2026): "the Refund Requested should be added as
@@ -70,6 +87,11 @@ export async function handleCODUpdate(deliveryId, codPayments, {
           ? (hasRefundRow ? `${notes.replace(/\s+$/, '')}\n${marker}` : `${notes} ${marker}`)
           : marker;
       }
+    } else if (nextRows) {
+      // Every payment row was removed: nothing is being requested any more.
+      updateData.cod_refund_requested = false;
+      updateData.cod_refund_requested_at = '';
+      updateData.cod_refund_requested_by_name = '';
     }
     await updateDeliveryLocal(deliveryId, updateData, { skipSmartRefresh: true });
     if (updateDeliveriesLocally) {

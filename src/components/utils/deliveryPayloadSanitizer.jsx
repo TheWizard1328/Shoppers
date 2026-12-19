@@ -69,6 +69,11 @@ const FALLBACK_ALLOWED_FIELDS = new Set([
   'cod_retried_at',
   'cod_retried_amount',
   'cod_retry_delivery_id',
+  // Refund request (owner request Dec 18 2026): a driver picking the Refund
+  // collection type flags the COD for the assigned dispatcher's red badge.
+  'cod_refund_requested',
+  'cod_refund_requested_at',
+  'cod_refund_requested_by_name',
   'cp_envelopes',
   // ── Delivery attributes ───────────────────────────────────────────────────
   'signature_needed',

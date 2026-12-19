@@ -164,6 +164,19 @@
       "type": "number",
       "description": "The COD amount that was refunded (kept for display after the amount to collect is cleared)"
     },
+    "cod_refund_requested": {
+      "type": "boolean",
+      "description": "True when a driver picked the Refund collection type on this delivery's stop card. The COD needs a refund, so the assigned dispatcher sees the red pending refund badge at the top of the dashboard until it is marked Refunded on Square Balances (or the collection type is changed away from Refund)"
+    },
+    "cod_refund_requested_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the Refund collection type was selected on the stop card"
+    },
+    "cod_refund_requested_by_name": {
+      "type": "string",
+      "description": "Name of the driver who requested the refund"
+    },
     "cod_total_amount_required": {
       "type": "number",
       "description": "Total COD amount required to be collected for this delivery"

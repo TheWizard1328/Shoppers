@@ -99,9 +99,16 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
     let cancelled = false;
     const load = async () => {
       try {
-        const [failed, marks] = await Promise.all([
+        // OWNER REQUEST (Dec 18 2026): "with this refund requested there is
+        // supposed to be the red pending request badge at the top of the
+        // dashboard for the affected dispatcher to let them know of the refund
+        // needed." A driver picking the Refund collection type stamps
+        // cod_refund_requested on the delivery, so the same badge picks it up
+        // with one extra query.
+        const [failed, marks, refundReqs] = await Promise.all([
           base44.entities.Delivery.filter({ status: 'failed' }, '-delivery_date', 200).catch(() => []),
           loadFailedRefundMarksMap().catch(() => ({})),
+          base44.entities.Delivery.filter({ cod_refund_requested: true }, '-delivery_date', 200).catch(() => []),
         ]);
         const floor = new Date();
         floor.setDate(floor.getDate() - LOOKBACK_DAYS);
@@ -170,6 +177,35 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
         }
         const stillNeeded = survivors;
 
+        // REFUND REQUESTS (owner request Dec 18 2026): deliveries a driver has
+        // flagged with the Refund collection type. Same store scoping and
+        // lookback as a failed COD, and they clear the same way: once the COD is
+        // marked Refunded on Square Balances (cod_refunded_at or a refund mark)
+        // the row drops off. A row already listed as a failed COD is never
+        // duplicated.
+        const alreadyListed = new Set(stillNeeded.map((d) => String(d.id)));
+        const refundRows = (Array.isArray(refundReqs) ? refundReqs : []).filter((d) => {
+          if (!d || !d.id || alreadyListed.has(String(d.id))) return false;
+          const dateKey = String(d.delivery_date || '').slice(0, 10);
+          if (!dateKey || dateKey < floorKey) return false;
+          if (marks?.[String(d.id)]) return false;
+          if (String(d.cod_refunded_at || '')) return false;
+          if (myStoreIds && !myStoreIds.includes(String(d.store_id || ''))) return false;
+          const pays = Array.isArray(d.cod_payments) ? d.cod_payments : [];
+          const refundSum = pays
+            .filter((pm) => String(pm?.type || '').trim().toLowerCase().startsWith('refund'))
+            .reduce((sum, pm) => sum + (Number(pm?.amount) || 0), 0);
+          if (!(refundSum > 0) && !(Number(d.cod_total_amount_required || 0) > 0)) return false;
+          return true;
+        }).map((d) => {
+          const pays = Array.isArray(d.cod_payments) ? d.cod_payments : [];
+          const refundSum = pays
+            .filter((pm) => String(pm?.type || '').trim().toLowerCase().startsWith('refund'))
+            .reduce((sum, pm) => sum + (Number(pm?.amount) || 0), 0);
+          return { ...d, _refundRequested: true, _refundAmount: refundSum > 0 ? refundSum : Number(d.cod_total_amount_required || 0) };
+        });
+        const combined = [...stillNeeded, ...refundRows];
+
         // OWNER RULE (Nov 29 2026): never show "Patient" when a name exists.
         // Deliveries outside the loaded window have no patient record in app
         // data, so resolve any still-missing name straight from the server.
@@ -179,7 +215,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
           return p?.full_name || [p?.first_name, p?.last_name].filter(Boolean).join(' ') || '';
         };
         const fetched = {};
-        const missingIds = [...new Set(stillNeeded.filter((d) => !localName(d)).map((d) => d.patient_id).filter(Boolean))];
+        const missingIds = [...new Set(combined.filter((d) => !localName(d)).map((d) => d.patient_id).filter(Boolean))];
         await Promise.all(missingIds.slice(0, 40).map(async (pid) => {
           try {
             const p = await base44.entities.Patient.get(pid);
@@ -187,7 +223,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
           } catch { /* leave blank */ }
         }));
         if (!cancelled) {
-          setRows(stillNeeded.map((d) => ({ ...d, _patientLabel: localName(d) || fetched[d.patient_id] || '' })));
+          setRows(combined.map((d) => ({ ...d, _patientLabel: localName(d) || fetched[d.patient_id] || '' })));
         }
       } catch { /* banner is advisory */ }
     };
@@ -265,6 +301,18 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
   };
 
   const sorted = useMemo(() => rows.slice().sort((a, b) => String(b.delivery_date || '').localeCompare(String(a.delivery_date || ''))), [rows]);
+  // REFUND REQUESTS (owner request Dec 18 2026): the same red pill carries both
+  // kinds of pending refund — a failed COD that still needs one, and a refund a
+  // driver has explicitly requested on a stop card.
+  const refundCount = sorted.filter((d) => d._refundRequested).length;
+  const failedCount = sorted.length - refundCount;
+  const pillParts = [];
+  if (refundCount > 0) pillParts.push(`${refundCount} refund${refundCount === 1 ? '' : 's'} requested`);
+  if (failedCount > 0) pillParts.push(`${failedCount} failed COD${failedCount === 1 ? '' : 's'} need${failedCount === 1 ? 's' : ''} a refund`);
+  const pillLabel = pillParts.join(' · ');
+  const dialogTitle = refundCount > 0
+    ? (failedCount > 0 ? 'Refunds needed' : 'Refunds requested by drivers')
+    : 'Failed CODs needing a refund';
 
   if (!allowed || sorted.length === 0) return null;
 
@@ -274,10 +322,10 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
         className={`${inline ? 'mx-auto w-fit my-2' : fluid ? 'mx-auto w-fit' : 'fixed top-2 left-1/2 -translate-x-1/2 z-[9000]'} flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-red-600 px-3 py-1.5 text-[10px] font-semibold text-white shadow-lg cursor-pointer sm:gap-2 sm:px-4 sm:text-sm`}
         onClick={() => setOpen(true)}
         role="button"
-        aria-label="Failed COD refunds needed"
+        aria-label="Refunds needed"
       >
         <AlertTriangle className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-        {sorted.length} failed COD{sorted.length === 1 ? '' : 's'} need{sorted.length === 1 ? 's' : ''} a refund
+        {pillLabel}
         <span className="font-normal opacity-90">· Click for more info</span>
       </div>
 
@@ -306,7 +354,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-5 py-3 dark:border-slate-700">
               <h3 className="text-lg font-semibold flex items-center gap-2">
                 <AlertTriangle className="w-5 h-5 text-red-600" />
-                Failed CODs needing a refund
+                {dialogTitle}
               </h3>
               <Button
                 variant="ghost"
@@ -321,11 +369,15 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
-              Record the matching Return delivery, then mark the COD Refunded on the Square Balances page. The banner clears once it is refunded.
+              {refundCount > 0
+                ? 'A driver has requested a refund on these CODs. Mark the COD Refunded on the Square Balances page — the banner clears once it is refunded.'
+                : 'Record the matching Return delivery, then mark the COD Refunded on the Square Balances page. The banner clears once it is refunded.'}
             </p>
             <div className="space-y-3">
               {sorted.map((d) => {
-                const amount = Number(d.cod_total_amount_required || 0) || Number(d.cod_retried_amount || 0);
+                const amount = d._refundRequested
+                  ? Number(d._refundAmount || 0)
+                  : (Number(d.cod_total_amount_required || 0) || Number(d.cod_retried_amount || 0));
                 const rx = Array.isArray(d.barcode_values) ? d.barcode_values.filter(Boolean) : [];
                 const receipt = Array.isArray(d.receipt_barcode_values) ? d.receipt_barcode_values.filter(Boolean) : [];
                 return (
@@ -334,9 +386,15 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                       <div className="min-w-0">
                         <div className="text-sm font-semibold text-body truncate max-w-[240px]">{nameOf(d)}</div>
                         <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                          Attempted on: {attemptedAt(d)}
+                          {d._refundRequested ? 'Requested on: ' : 'Attempted on: '}{attemptedAt(d)}
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                          {d._refundRequested ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                              <AlertTriangle className="h-2.5 w-2.5" />
+                              Refund requested
+                            </span>
+                          ) : null}
                           {d.tracking_number ? (
                             <span className="text-[11px] text-slate-500 dark:text-slate-400">TR# {d.tracking_number}</span>
                           ) : null}
