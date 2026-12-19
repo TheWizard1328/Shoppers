@@ -78,10 +78,18 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
   // OWNER REQUEST (Dec 14 2026): "i need the dispatchers to see this red COD
   // refund badge on the dashboard centered at the top of the map." Store owners
   // run the same store-scoped interface, so they get it too.
-  const allowed = !driver && Boolean(
-    owner || admin || isDispatcher ||
+  // OWNER REPORT (Dec 19 2026): "now for the Refund requested badge pills, I
+  // need them to show up on the Dashboard and Square Balances page of non mobile
+  // devices or wider screened mobile/tablet for me the App Owner." The App
+  // Owner's own account carries the driver role too (app_roles ['admin',
+  // 'driver']), and the driver exclusion ran FIRST, so the badge was hidden from
+  // him on every screen while it showed for dispatchers. The App Owner and an
+  // app admin always see it; a plain driver account still never does.
+  const isOwnerViewer = owner || admin;
+  const allowed = isOwnerViewer || (!driver && Boolean(
+    isDispatcher ||
     userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')
-  );
+  ));
   // OWNER REPORT (Dec 15 2026): "I have but 1 missing refund COD for Meadows that
   // seems to be showing up for A store Owner not for Meadows. The Kingsway/beverly
   // owner is seeing this missing COD refund notification." The see-every-store

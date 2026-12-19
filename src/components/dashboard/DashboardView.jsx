@@ -447,6 +447,18 @@ function DashboardView({
             moved out of this in-flow strip and onto the map-cycle FAB's row
             (FABControls), so it no longer pushes the map down. Wide screens keep
             it in the centred column over the map below. */}
+        {/* OWNER REQUEST (Dec 19 2026): "I need them to show up on the Dashboard
+            ... of non mobile devices or wider screened mobile/tablet for me the
+            App Owner." bannersOverlayOnMap is off whenever the screen is under
+            twice the stats card width (most tablets and narrow desktop windows
+            centre the card), and the phone path is the FAB row only, so the
+            badge rendered NOWHERE on those screens. Non-mobile keeps it in this
+            in-flow strip; phones still ride the FAB row. */}
+        {!isMobile &&
+        <div style={{ display: 'flex', justifyContent: 'center' }}>
+          <DispatcherRefundBanner currentUser={currentUser} isDispatcher={isDispatcher} isAdmin={isAdmin} fluid />
+        </div>
+        }
       </>
       }
 
