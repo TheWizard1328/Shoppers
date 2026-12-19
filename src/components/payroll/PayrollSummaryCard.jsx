@@ -2627,7 +2627,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
               </div>
 
               {/* Stats and Pay Summary - Side by Side */}
-              <div className="grid grid-cols-[minmax(0,1.45fr)_minmax(320px,0.9fr)] gap-4 items-stretch">
+              <div className="grid grid-cols-[minmax(0,1.45fr)_minmax(430px,0.9fr)] gap-4 items-stretch">
                 <div className="rounded-lg border px-4 py-3 bg-surface border-surface">
                   <LeftStatsAndNotes
                         data={data}
@@ -2651,18 +2651,18 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                         <table className="border-collapse">
                           <tbody>
                             <tr className="text-label">
-                              <td className="text-left pr-2" style={{ width: '124px' }}><div className="flex justify-between items-baseline w-full">Gross:<ProjectedAmount value={driverProjections[data.driver?.id]?.projectedGross} /></div></td>
+                              <td className="text-left pr-2 whitespace-nowrap" style={{ width: '124px' }}><div className="flex justify-between items-baseline w-full">Gross:<ProjectedAmount value={driverProjections[data.driver?.id]?.projectedGross} /></div></td>
                               <td className="text-right">$</td>
                               <td className="text-right font-semibold" style={{ width: '88px' }}>{formatPayrollAmount(data.grandTotal || 0)}</td>
                             </tr>
                             <tr className="text-label">
-                              <td className="text-left pr-2" style={{ width: '124px' }}><div className="flex justify-between items-baseline w-full">Tax:<ProjectedAmount value={driverProjections[data.driver?.id]?.projectedTax} title="Projected tax for this pay period" /></div></td>
+                              <td className="text-left pr-2 whitespace-nowrap" style={{ width: '124px' }}><div className="flex justify-between items-baseline w-full">Tax:<ProjectedAmount value={driverProjections[data.driver?.id]?.projectedTax} title="Projected tax for this pay period" /></div></td>
                               <td className="text-right">$</td>
                               <td className="text-right font-semibold" style={{ width: '88px' }}>{formatPayrollAmount(data.taxAmount || 0)}</td>
                             </tr>
                             {(() => {const dedTotal = sumDeductionAmounts(edit.deductions || []);const isNegDed = dedTotal < 0;const dedLabel = dedTotal < 0 ? "Add On's:" : "Deductions:";return (
                                     <tr style={{ color: isNegDed ? '#16a34a' : '#ef4444' }}>
-                              <td className="text-left pr-2">
+                              <td className="text-left pr-2 whitespace-nowrap">
                                 {isAdmin ?
                                         <button onClick={() => setDeductionOverlayDriverId(data.driver.id)} className={`${isNegDed ? 'text-green-600 hover:text-green-700' : 'text-red-600 hover:text-red-700'} cursor-pointer font-medium !min-h-0 h-auto py-0 leading-none align-middle`}>
                                     {dedLabel}
@@ -2675,7 +2675,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                             </tr>);
                                 })()}
                             <tr style={{ color: '#16a34a' }}>
-                              <td className="text-left pr-2">
+                              <td className="text-left pr-2 whitespace-nowrap">
                                 {isAdmin ?
                                     <button onClick={() => setBonusOverlayDriverId(data.driver.id)} className="text-green-600 hover:text-green-700 cursor-pointer font-medium !min-h-0 h-auto py-0 leading-none align-middle">
                                     Bonus:
@@ -2688,7 +2688,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                             </tr>
                             {isAdmin && isPeriodEndOfMonth && (isAppOwner(currentUser) || (edit.appFeePercent || 0) > 0) &&
                                 <tr className="text-label" data-app-fee-row="true">
-                                <td className="text-left pr-2" style={{ width: '124px' }}>
+                                <td className="text-left pr-2 whitespace-nowrap" style={{ width: '124px' }}>
                                   <div className="flex justify-between items-baseline w-full">
                                     <span>App Fee %:</span>
                                     {(edit.appFeePercent || 0) > 0 && <ProjectedAmount value={driverProjections[data.driver?.id]?.projectedAppFee} title="Projected app fee for the month" />}
@@ -2702,13 +2702,13 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                               <td colSpan="3" className="pt-1"></td>
                             </tr>
                             <tr className="text-lg font-bold text-emerald-600" data-period-net-row="true">
-                              <td className="text-left pr-2" style={{ width: '124px' }}><div className="flex justify-between items-baseline w-full">Net:<ProjectedAmount value={driverProjections[data.driver?.id]?.projectedNet} /></div></td>
+                              <td className="text-left pr-2 whitespace-nowrap" style={{ width: '124px' }}><div className="flex justify-between items-baseline w-full">Net:<ProjectedAmount value={driverProjections[data.driver?.id]?.projectedNet} /></div></td>
                               <td className="text-right">$</td>
                               <td className="text-right" style={{ width: '88px' }}>{formatPayrollAmount(getPeriodNetAmount({ grandTotal: data.grandTotal || 0, taxAmount: data.taxAmount || 0, deductions: edit.deductions || [], bonusPay: edit.bonusPay || 0, appFeeAmount: isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0 }))}</td>
                             </tr>
                             {canEditPaid &&
                                 <tr className="text-label" data-period-paid-row="true">
-                              <td className="text-left pr-2">Paid:</td>
+                              <td className="text-left pr-2 whitespace-nowrap">Paid:</td>
                               <td className="text-right">$</td>
                               <td className="pr-0" style={{ width: '88px' }}>
                                 {isAdmin || isDriver && selectedDriverId === currentUser?.id ?
@@ -2782,7 +2782,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                               if (!Number.isFinite(variance) || Math.abs(variance) < 0.005) return null;
                               return (
                                 <tr data-paid-variance="true" style={{ color: variance > 0 ? '#b45309' : '#b91c1c' }}>
-                                  <td className="text-left pr-2">{variance > 0 ? 'Paid over Net:' : 'Underpaid:'}</td>
+                                  <td className="text-left pr-2 whitespace-nowrap">{variance > 0 ? 'Paid over Net:' : 'Underpaid:'}</td>
                                   <td className="text-right">{variance > 0 ? '+$' : '-$'}</td>
                                   <td className="text-right font-semibold" style={{ width: '88px' }}>{formatPayrollAmount(Math.abs(variance))}</td>
                                 </tr>
@@ -2921,7 +2921,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
             <div className="pt-2">
             {/* Desktop View */}
             <div className="hidden md:block">
-              <div className="pr-3 pl-3 grid grid-cols-[minmax(0,1.45fr)_minmax(320px,0.9fr)] gap-4 items-stretch">
+              <div className="pr-3 pl-3 grid grid-cols-[minmax(0,1.45fr)_minmax(430px,0.9fr)] gap-4 items-stretch">
                 <div className="rounded-lg border px-4 py-3 bg-surface border-surface">
                   <div className="flex h-full flex-col justify-center gap-2">
                     <div className="text-sm font-semibold text-body-2">
@@ -2942,7 +2942,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                         <table className="border-collapse">
                           <tbody>
                             <tr className="text-label">
-                              <td className="text-left pr-2">
+                              <td className="text-left pr-2 whitespace-nowrap">
                                 <button
                                     onClick={() => setAppFeeOverlayAllDriversId('all')}
                                     className="text-blue-600 hover:text-blue-700 cursor-pointer font-medium !min-h-0 h-auto py-0 leading-none align-middle">
@@ -3033,7 +3033,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                 </div>
 
                 {/* Two Column Layout */}
-                <div className="pr-3 pl-3 grid grid-cols-[minmax(0,1.45fr)_minmax(320px,0.9fr)] gap-4 items-stretch">
+                <div className="pr-3 pl-3 grid grid-cols-[minmax(0,1.45fr)_minmax(430px,0.9fr)] gap-4 items-stretch">
                   <div className="rounded-lg border px-4 py-3 bg-surface border-surface">
                     <div className="grid grid-cols-3 gap-3 text-sm">
                       <div className="flex flex-col gap-1">
@@ -3079,32 +3079,32 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                           <table className="border-collapse">
                             <tbody>
                               <tr className="text-label">
-                                <td className="text-left pr-2" style={{ width: '124px' }}><div className="flex justify-between items-baseline w-full">Gross:<ProjectedAmount value={projectedTotals.gross} /></div></td>
+                                <td className="text-left pr-2 whitespace-nowrap" style={{ width: '124px' }}><div className="flex justify-between items-baseline w-full">Gross:<ProjectedAmount value={projectedTotals.gross} /></div></td>
                                 <td className="text-right">$</td>
                                 <td className="text-right font-semibold" style={{ width: '84px' }}>{formatPayrollAmount(grandTotalAllDrivers)}</td>
                               </tr>
                               {grandTotalTax > 0 &&
                               <tr className="text-label">
-                                  <td className="text-left pr-2" style={{ width: '124px' }}><div className="flex justify-between items-baseline w-full">Tax:<ProjectedAmount value={projectedTotals.tax} title="Projected tax for this pay period" /></div></td>
+                                  <td className="text-left pr-2 whitespace-nowrap" style={{ width: '124px' }}><div className="flex justify-between items-baseline w-full">Tax:<ProjectedAmount value={projectedTotals.tax} title="Projected tax for this pay period" /></div></td>
                                   <td className="text-right">$</td>
                                   <td className="text-right font-semibold" style={{ width: '84px' }}>{formatPayrollAmount(grandTotalTax)}</td>
                                 </tr>
                               }
                               {grandTotalDeductions !== 0 &&
                               <tr style={{ color: grandTotalDeductions < 0 ? '#16a34a' : '#ef4444' }}>
-                                 <td className="text-left pr-2">{grandTotalDeductions < 0 ? "Add On's:" : "Deductions:"}</td>
+                                 <td className="text-left pr-2 whitespace-nowrap">{grandTotalDeductions < 0 ? "Add On's:" : "Deductions:"}</td>
                                  <td className="text-right">{grandTotalDeductions < 0 ? '+$' : '-$'}</td>
                                  <td className="text-right font-semibold" style={{ width: '84px' }}>{formatPayrollAmount(Math.abs(grandTotalDeductions))}</td>
                                </tr>
                               }
                               <tr style={{ color: '#16a34a' }}>
-                                <td className="text-left pr-2">Bonus:</td>
+                                <td className="text-left pr-2 whitespace-nowrap">Bonus:</td>
                                 <td className="text-right">+$</td>
                                 <td className="text-right font-semibold" style={{ width: '84px' }}>{formatPayrollAmount(grandTotalBonus)}</td>
                               </tr>
                               {isPeriodEndOfMonth &&
                               <tr className="text-label">
-                                  <td className="text-left pr-2">Extra App Fee Cut:</td>
+                                  <td className="text-left pr-2 whitespace-nowrap">Extra App Fee Cut:</td>
                                   <td className="text-right">-$</td>
                                   <td className="text-right font-semibold" style={{ width: '84px' }}>{formatPayrollAmount(grandTotalAppFee)}</td>
                                 </tr>
@@ -3113,13 +3113,13 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                 <td colSpan="3" className="pt-1"></td>
                               </tr>
                               <tr className="text-lg font-bold text-emerald-600">
-                                <td className="text-left pr-2" style={{ width: '124px' }}><div className="flex justify-between items-baseline w-full">Net:<ProjectedAmount value={projectedTotals.net} /></div></td>
+                                <td className="text-left pr-2 whitespace-nowrap" style={{ width: '124px' }}><div className="flex justify-between items-baseline w-full">Net:<ProjectedAmount value={projectedTotals.net} /></div></td>
                                 <td className="text-right">$</td>
                                 <td className="text-right" style={{ width: '84px' }}>{formatPayrollAmount(grandTotalNet)}</td>
                               </tr>
                               {isAdmin &&
                               <tr className="text-label">
-                                <td className="text-left pr-2">Paid:</td>
+                                <td className="text-left pr-2 whitespace-nowrap">Paid:</td>
                                 <td className="text-right">$</td>
                                 <td className="text-right text-md font-semibold" style={{ width: '84px' }}>{formatPayrollAmount(totalPeriodPaidAmount)}</td>
                               </tr>
