@@ -8,7 +8,19 @@
  * archive."
  *
  * Rules encoded here:
- *   • Order: Cash → Debit → Credit → Cheque → E-Transfer → Archive.
+ *   • Order: Cash → Debit → Credit → Cheque → E-Transfer → Refund → Archive.
+ *
+ * OWNER REQUEST (Dec 18 2026): "I need a new COD collection type to be added to
+ * the Stops cards collection type filter. Add 'Refund' after E-Transfer. This
+ * will Set the delivery for a refund and will post the red refund badge to the
+ * assigned stores dashboard like it would if the delivery was failed."
+ * Refund is NOT a tender: it never becomes a cod_payments row (that would be
+ * summed as money collected) and it is not a card tender. Picking it on a stop
+ * card runs the app's ONE refund path (refundCodDelivery), which stamps
+ * cod_refunded_at / cod_refunded_amount / cod_refunded_tender, keeps the
+ * original collection story for display, and returns the money to the store's
+ * Square card. Use isRefundType() anywhere Refund must be routed to that path
+ * instead of being written as a payment type.
  *   • The Archive option is a LABEL change only. Stored records keep the value
  *     'Archived' (the Square page, the badges and every filter already read it),
  *     so renaming the value would orphan existing data.
@@ -23,11 +35,22 @@ export const COD_TYPE_OPTIONS = [
   { value: 'Credit', label: 'Credit' },
   { value: 'Cheque', label: 'Cheque' },
   { value: 'E-Transfer', label: 'E-Transfer' },
+  { value: 'Refund', label: 'Refund' },
   { value: 'Archived', label: 'Archive' },
 ];
 
-/** Types the driver can pick for a live collection (no Archive write-off). */
-export const COD_TYPE_OPTIONS_ACTIVE = COD_TYPE_OPTIONS.filter((o) => o.value !== 'Archived');
+/**
+ * Types the driver can pick for a live collection (no Archive write-off, no
+ * Refund). Refund is a STATE, not a tender — it is offered on the stop cards
+ * collection list and handled by the refund path, never written as a payment
+ * row, so it must not reach the payment-type editors (DeliveryCard, voice).
+ */
+export const COD_TYPE_OPTIONS_ACTIVE = COD_TYPE_OPTIONS.filter((o) => o.value !== 'Archived' && o.value !== 'Refund');
+
+/** True for the Refund collection type (a state, never a tender). */
+export function isRefundType(type) {
+  return normalizeCodType(type) === 'refund';
+}
 
 /** Cash and every spelling of e-transfer (legacy rows included). */
 const CASH_LIKE = ['cash', 'e-transfer', 'etransfer', 'e_transfer', 'e transfer', 'interac e-transfer', 'interac etransfer'];
@@ -58,6 +81,7 @@ export function isDirectCodType(type) {
 export function codTypeLabel(type) {
   const norm = normalizeCodType(type);
   if (norm === 'e-transfer') return 'E-Transfer';
+  if (norm === 'refund') return 'Refund';
   if (norm === 'archived') return 'Archive';
   if (norm === 'cheque') return 'Cheque';
   if (!norm) return '';

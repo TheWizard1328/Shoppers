@@ -65,6 +65,10 @@ export const getPaymentMethodBadge = (method) => {
   } else if (normalizedMethod.startsWith('archived')) {
     displayMethod = 'Archived';
     className = 'bg-blue-100 text-blue-800';
+  } else if (normalizedMethod.startsWith('refund')) {
+    // Refund collection type (owner request Dec 18 2026) — red, like Failed.
+    displayMethod = 'Refund';
+    className = 'bg-red-100 text-red-800';
   }
   
   return <Badge className={className}>{displayMethod}</Badge>;

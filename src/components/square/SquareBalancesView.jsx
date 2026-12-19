@@ -420,9 +420,11 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
               r.cashAwaitingSquare ? 'Cash' : r.failed ? 'Failed' : r.pendingPickup ? 'Awaiting Pickup' : r.inTransit ? 'In Transit' : 'Pending';
               const emeraldCls = 'bg-emerald-100 dark:bg-emerald-900/30 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300';
               const redCls = 'bg-red-100 dark:bg-red-900/30 border-red-300 dark:border-red-700 text-red-700 dark:text-red-300';
-              const roseCls = 'bg-rose-100 dark:bg-rose-900/30 border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300';
+              // OWNER REQUEST (Dec 18 2026): the refund badge on the assigned
+              // store's dashboard is RED, exactly like the Failed badge, so a
+              // refund reads at a glance the same way a failure does.
               const statusColorCls = r.collected ?
-              statusLabel === 'Refunded' ? roseCls : emeraldCls :
+              statusLabel === 'Refunded' ? redCls : emeraldCls :
               r.cashAwaitingSquare ? emeraldCls : r.failed ? redCls : 'bg-amber-100 dark:bg-amber-900/30 border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300';
               const showNetAmount = r.collected && statusLabel !== 'Cash' && statusLabel !== 'Refunded' && r.netAmount != null;
               // OWNER LAYOUT (Oct 22 2026): ONE ROW PER COD ITEM — store badge,

@@ -11,7 +11,7 @@ import { useAppData } from '../utils/AppDataContext';
 import { getPendingSquarePosLaunch, verifySquareTender, clearPendingSquarePosLaunch } from '../utils/squareTenderVerify';
 import { peekRecordedTender, findUnsavedSelections, VERIFIABLE_TYPES } from '../utils/codTenderPrecheck';
 import { toast } from 'sonner';
-import { COD_TYPE_OPTIONS } from '../utils/codPaymentTypes';
+import { COD_TYPE_OPTIONS, isRefundType } from '../utils/codPaymentTypes';
 
 export default function StopCardCODCollection({
   delivery,
@@ -42,7 +42,48 @@ export default function StopCardCODCollection({
   const codAmountInputRefs = useRef([]);
   const codRefreshPauseRef = useRef(false);
 
+  // ── REFUND COLLECTION TYPE (owner request Dec 18 2026) ────────────────────
+  // "Add 'Refund' after E-Transfer. This will Set the delivery for a refund and
+  // will post the red refund badge to the assigned stores dashboard like it
+  // would if the delivery was failed." Refund is a STATE, not a tender, so it
+  // is never written into cod_payments (every sum in the app would count it as
+  // money collected). Choosing it asks once, then runs the app's ONE refund
+  // path — the same refundCodDelivery the Square Balances page uses — so the
+  // delivery gets cod_refunded_at / cod_refunded_amount / cod_refunded_tender,
+  // the money goes back to the store's Square card, the register item is
+  // pulled, and the store's card shows the red Refund badge.
+  const [refundConfirm, setRefundConfirm] = useState(null); // { amount, prevType }
+  const [refundBusy, setRefundBusy] = useState(false);
+  const runRefund = async () => {
+    if (!delivery?.id || refundBusy) return;
+    setRefundBusy(true);
+    try {
+      const { refundCodDelivery } = await import('../square/codTenderActions');
+      const res = await refundCodDelivery({ deliveryId: delivery.id });
+      if (res?.ok) {
+        toast.success(res.message || 'COD marked refunded');
+        setRefundConfirm(null);
+        setShowCODCollection(false);
+        try { await forceRefreshDriverDeliveries?.(); } catch (_) {/* noop */}
+      } else {
+        toast.error(res?.message || 'Could not mark the COD as refunded');
+      }
+    } catch (e) {
+      console.error('[StopCardCODCollection] refund failed:', e);
+      toast.error('Could not mark the COD as refunded');
+    } finally {
+      setRefundBusy(false);
+    }
+  };
+
   const handleCODPaymentChange = (index, field, value) => {
+    if (field === 'type' && isRefundType(value)) {
+      setRefundConfirm({
+        amount: Math.max(0, Number(codTotalRequired) > 0 ? Number(codTotalRequired) : Number(codTotalCollected) || 0),
+        prevType: codPayments[index]?.type || 'Cash',
+      });
+      return;
+    }
     const newPayments = [...codPayments];
     if (field === 'amount') {
       const cleaned = String(value).replace(/[^\d]/g, '');
@@ -277,6 +318,31 @@ export default function StopCardCODCollection({
               }}>
               Use {tenderHint.recorded}
             </Button>
+          </div>
+          }
+
+          {refundConfirm &&
+          <div className="flex items-center justify-between gap-2 rounded px-2 py-1" style={{ background: '#fee2e2', border: '1px solid #fca5a5' }}>
+            <span className="text-[11px] md:text-[10px] font-semibold leading-tight" style={{ color: '#991b1b' }}>
+              Refund ${refundConfirm.amount.toFixed(2)}? The delivery is marked Refunded and the money goes back to the store card.
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              <Button
+                size="sm"
+                className="h-6 px-2 text-[11px] md:text-[10px] font-semibold !text-white bg-red-600 hover:bg-red-700"
+                disabled={refundBusy}
+                onClick={(e) => {e.stopPropagation();void runRefund();}}>
+                {refundBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Refund'}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-[11px] md:text-[10px] font-semibold"
+                disabled={refundBusy}
+                onClick={(e) => {e.stopPropagation();setRefundConfirm(null);}}>
+                Cancel
+              </Button>
+            </div>
           </div>
           }
 

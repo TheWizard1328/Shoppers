@@ -21,5 +21,12 @@ export function matchesDeliveryCodFilter(delivery, selectedCodFilter) {
     return codAmount > 0 || legacyAmount > 0 || hasPaymentType || hasLegacyType;
   }
 
+  // REFUND (owner request Dec 18 2026): a refund is a STATE on the delivery
+  // (cod_refunded_at), not a payment row, so it is matched from that stamp —
+  // plus any legacy row that literally stored the word.
+  if (normalizeType(selectedCodFilter) === 'refund') {
+    return !!String(delivery?.cod_refunded_at || '') || paymentTypes.includes('refund') || legacyType === 'refund';
+  }
+
   return paymentTypes.includes(selectedCodFilter) || legacyType === selectedCodFilter;
 }
