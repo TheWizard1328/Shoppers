@@ -194,6 +194,13 @@ async function confirmCodDeliveryWithCard(base44: any, deliveryId: string, codTy
   try {
     const del: any = await base44.asServiceRole.entities.Delivery.get(deliveryId).catch(() => null);
     if (ownerCorrectedToNonCard(del)) return false;
+    // REFUND-PENDING CODS ARE NEVER CONFIRMED AS COLLECTED (owner report Dec 19
+    // 2026): the same exact-cents match that stamps a card sale onto a delivery
+    // marked Susan McKay's refund-pending $35 COD collected from a $35 sale that
+    // belonged to another patient. Both the exact-match backfill and the
+    // multi-item split pass funnel through here, so the guard sits at the one
+    // place that can write the collection.
+    if (del?.cod_refund_requested === true) return false;
     // OWNER REPORT (Dec 5 2026): the split pass stamped a Debit as lowercase
     // 'debit', which matched none of the collection-type options, so the editor
     // showed BLANK and the badge looked unchanged. Every card tender is written
@@ -1800,6 +1807,15 @@ Deno.serve(async (req) => {
           // the patient-name link pass actually match. (Only the outstanding
           // pass below still excludes them.)
           if (d?.status !== 'completed') continue;
+          // A REFUND-PENDING COD IS NEVER A COLLECTION CANDIDATE (owner report
+          // Dec 19 2026): "the system has now counted both Susan McKay(SC) and
+          // Susie Johnston(HS) as collected because they both had a $35 COD to
+          // collect." The exact-cents backfill below stamps an unlinked card sale
+          // onto the one completed COD with that amount, so a $35 sale that was
+          // actually another patient's collection landed on Susan McKay's
+          // refund-pending $35 COD and marked it collected. Money waiting to be
+          // refunded must never be matched as a collection.
+          if (d?.cod_refund_requested === true) continue;
           const required = Number(d?.cod_total_amount_required || 0);
           // Card-side amount first (Debit+Credit cod_payments sum, in cents),
           // fallback to the required total — mirrors the Square Balances
