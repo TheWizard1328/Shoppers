@@ -9,6 +9,7 @@ import { formatPhoneNumber } from "../utils/phoneFormatter";
 import HelpTooltip, { HELP_CONTENT } from "./HelpTooltip";
 import SpecialSymbolsBadges from "../utils/SpecialSymbolsBadges";
 import StopCardCODCollection from "./StopCardCODCollection";
+import { isRefundType } from "../utils/codPaymentTypes";
 import { useIsDeliveryPatientWatching } from "../utils/portalWatchers";
 import { useAppData } from "../utils/AppDataContext";
 import { useDevice } from "../utils/DeviceContext";
@@ -91,6 +92,17 @@ export function StopCardCodSection(props) {
 
   if (!hasCODRequired || isPickup) return null;
 
+  // ── REFUND REQUESTED (owner request Dec 18 2026) ──────────────────────────
+  // "when I select the Refund option, it should just change the COD Collected:
+  // [Type]: [Amount] To 'Refund Requested for: [Amount]' with a red background".
+  // The Refund collection type is stored as an ordinary cod_payments row, so the
+  // stop card simply reads it back: the green COD Collected bar becomes a red
+  // "Refund Requested for: $X" bar. Nothing else runs — no refund stamping, no
+  // catalog change, no money moved.
+  const refundPayments = codPayments.filter((p) => isRefundType(p?.type));
+  const isRefundRequested = refundPayments.length > 0;
+  const refundRequestedAmount = refundPayments.reduce((sm, p) => sm + (Number(p?.amount) || 0), 0);
+
   return (
     <>
       <div className="flex items-center justify-between rounded-md px-2" style={{ background: '#e5e7eb', borderWidth: '1px', borderColor: '#d1d5db' }}>
@@ -116,21 +128,26 @@ export function StopCardCodSection(props) {
       </div>
 
       {codPayments.length > 0 &&
-      <div className="flex items-center justify-between rounded-md px-2" style={{ background: '#10b981', borderWidth: '1px', borderColor: '#059669' }}>
+      <div className="flex items-center justify-between rounded-md px-2" style={{ background: isRefundRequested ? '#dc2626' : '#10b981', borderWidth: '1px', borderColor: isRefundRequested ? '#b91c1c' : '#059669' }}>
           <span className="text-lg font-semibold" style={{ color: '#ffffff' }}>
-            COD Collected:{' '}
-            {codPayments.map((payment, index) =>
-          <span key={index}>
-                {payment.type}: ${payment.amount.toFixed(2)}
-                {index < codPayments.length - 1 && ', '}
+            {isRefundRequested ?
+          <span>Refund Requested for: ${refundRequestedAmount.toFixed(2)}</span> :
+          <span>
+                COD Collected:{' '}
+                {codPayments.map((payment, index) =>
+            <span key={index}>
+                  {payment.type}: ${payment.amount.toFixed(2)}
+                  {index < codPayments.length - 1 && ', '}
+                </span>
+            )}
               </span>
-          )}
+          }
           </span>
           {(!isStrippedForDriver && !isFinishedDelivery && userHasRole(currentUser, 'driver') || isFinishedDelivery && userHasRole(currentUser, 'admin')) &&
         <Button
           size="sm"
           variant="ghost"
-          className="h-6 text-sm hover:bg-emerald-700"
+          className={`h-6 text-sm ${isRefundRequested ? 'hover:bg-red-700' : 'hover:bg-emerald-700'}`}
           style={{ color: '#ffffff' }}
           onClick={(e) => {
             e.stopPropagation();

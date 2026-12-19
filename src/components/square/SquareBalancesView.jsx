@@ -424,7 +424,7 @@ function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMa
               // store's dashboard is RED, exactly like the Failed badge, so a
               // refund reads at a glance the same way a failure does.
               const statusColorCls = r.collected ?
-              statusLabel === 'Refunded' ? redCls : emeraldCls :
+              statusLabel === 'Refunded' || statusLabel === 'Refund' ? redCls : emeraldCls :
               r.cashAwaitingSquare ? emeraldCls : r.failed ? redCls : 'bg-amber-100 dark:bg-amber-900/30 border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300';
               const showNetAmount = r.collected && statusLabel !== 'Cash' && statusLabel !== 'Refunded' && r.netAmount != null;
               // OWNER LAYOUT (Oct 22 2026): ONE ROW PER COD ITEM — store badge,
@@ -2177,7 +2177,13 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // else (or no payment rows) reads as Cash.
         const types = payments.map((pm) => String(pm?.type || '').toLowerCase());
         const isCard = types.includes('debit') || types.includes('credit');
-        const label = types.includes('debit') ? 'Debit' :
+        // REFUND collection type (owner request Dec 18 2026): the driver can pick
+        // Refund on a stop card, which stores a cod_payments row of type
+        // 'Refund'. That delivery belongs on the assigned store's card with a
+        // RED Refund badge, the same way a failed delivery reads red — it is a
+        // refund, not money the store collected.
+        const isRefundRow = types.some((t) => t.startsWith('refund'));
+        const label = isRefundRow ? 'Refund' : types.includes('debit') ? 'Debit' :
         types.includes('credit') ? 'Credit' :
         types.includes('cheque') ? 'Cheque' :
         types.some((t) => t.startsWith('e-transfer') || t.startsWith('etransfer') || t.startsWith('e_transfer') || t.startsWith('e transfer')) ? 'E-Trans' :
@@ -2201,7 +2207,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // Square row annotates the money on that row and never adds or removes a
         // delivery from the list. Every marker/timestamp guard that used to sit
         // here is gone, so the page cannot disagree with the delivery again.
-        if (!isCard && !refundedAt && !settledOnSquare) continue;
+        if (!isCard && !refundedAt && !settledOnSquare && !isRefundRow) continue;
         const effLabelRaw = refundedAt ? 'Refunded' : settledOnSquare && !isCard ? /interac/i.test(String(swipedEntry?.card_brand || '')) ? 'Debit' : 'Credit' : label;
         // Keep the painted word while the delivery's own tender state is unchanged
         // (see collectionLabelRef): a refresh that lands the weaker source first can

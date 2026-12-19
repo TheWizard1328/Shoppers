@@ -1861,6 +1861,12 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
     // and not Uncollected, because it had no cash row to prove it. Anything that
     // is not a card tender is uncollected now.
     if (hasCard) continue;
+    // REFUND collection type (owner request Dec 18 2026): a delivery whose COD
+    // is marked Refund collected nothing, so it must not also sit in the store's
+    // Uncollected cash list as drawer money waiting for a deposit. It shows on
+    // the store card as a Collected row with the red Refund badge instead
+    // (SquareBalancesView derives that from the same stored type).
+    if (payments.some((p) => String(p?.type || '').toLowerCase().startsWith('refund'))) continue;
     const locId = storeToLoc.get(String(d?.store_id || ''));
     if (!locId) continue;
     // The card already took this money: it belongs in Collected, never in the

@@ -14,13 +14,13 @@
  * the Stops cards collection type filter. Add 'Refund' after E-Transfer. This
  * will Set the delivery for a refund and will post the red refund badge to the
  * assigned stores dashboard like it would if the delivery was failed."
- * Refund is NOT a tender: it never becomes a cod_payments row (that would be
- * summed as money collected) and it is not a card tender. Picking it on a stop
- * card runs the app's ONE refund path (refundCodDelivery), which stamps
- * cod_refunded_at / cod_refunded_amount / cod_refunded_tender, keeps the
- * original collection story for display, and returns the money to the store's
- * Square card. Use isRefundType() anywhere Refund must be routed to that path
- * instead of being written as a payment type.
+ * Refund is a collection type the driver can pick on a stop card, and on the
+ * owner's clarification (Dec 18 2026 22:10) it is JUST a type: "when I select
+ * the Refund option, it should just change the COD Collected: [Type]: [Amount]".
+ * The payment row is stored with type 'Refund' and the green COD Collected line
+ * reads "Refund: $X"; no refund stamping, no catalog change, no money moved.
+ * The red Refund badge on the assigned store's dashboard is derived from that
+ * stored type (see isRefundType call sites). It is never a card tender.
  *   • The Archive option is a LABEL change only. Stored records keep the value
  *     'Archived' (the Square page, the badges and every filter already read it),
  *     so renaming the value would orphan existing data.
@@ -40,14 +40,13 @@ export const COD_TYPE_OPTIONS = [
 ];
 
 /**
- * Types the driver can pick for a live collection (no Archive write-off, no
- * Refund). Refund is a STATE, not a tender — it is offered on the stop cards
- * collection list and handled by the refund path, never written as a payment
- * row, so it must not reach the payment-type editors (DeliveryCard, voice).
+ * Types the driver can pick for a live collection (no Archive write-off).
+ * Refund is included so every payment-type editor can show a stored Refund row
+ * back to the user instead of rendering a blank select.
  */
-export const COD_TYPE_OPTIONS_ACTIVE = COD_TYPE_OPTIONS.filter((o) => o.value !== 'Archived' && o.value !== 'Refund');
+export const COD_TYPE_OPTIONS_ACTIVE = COD_TYPE_OPTIONS.filter((o) => o.value !== 'Archived');
 
-/** True for the Refund collection type (a state, never a tender). */
+/** True for the Refund collection type (never a card tender). */
 export function isRefundType(type) {
   return normalizeCodType(type) === 'refund';
 }
