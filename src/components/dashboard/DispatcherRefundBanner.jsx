@@ -403,8 +403,8 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
             {/* OWNER REQUEST (Dec 15 2026): "I still need an X at the top right
                 corner so close the refund panel." The X lives in the fixed
                 header (never scrolls) and only the footer stays retired. */}
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-5 py-3 dark:border-slate-700">
-              <h3 className="text-lg font-semibold flex items-center gap-2">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 px-3 py-3 dark:border-slate-700 sm:px-5">
+              <h3 className="text-base font-semibold flex items-center gap-2 sm:text-lg">
                 <AlertTriangle className="w-5 h-5 text-red-600" />
                 {dialogTitle}
               </h3>
@@ -419,7 +419,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                 <X className="w-4 h-4" />
               </Button>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-3">
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 sm:px-5">
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
               {refundCount > 0
                 ? 'A driver has requested a refund on these CODs. Mark the COD Refunded on the Square Balances page — the banner clears once it is refunded.'
@@ -433,11 +433,23 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                 const rx = Array.isArray(d.barcode_values) ? d.barcode_values.filter(Boolean) : [];
                 const receipt = Array.isArray(d.receipt_barcode_values) ? d.receipt_barcode_values.filter(Boolean) : [];
                 return (
-                  <div key={d.id} className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 shrink-0">
-                        <div className="text-sm font-semibold text-body truncate max-w-[240px]">{nameOf(d)}</div>
-                        <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  <div key={d.id} className="rounded-lg border border-slate-200 dark:border-slate-700 p-2.5 space-y-2 sm:p-3">
+                    {/* OWNER REQUEST (Dec 19 2026): "fix the refund panel layout for mobile
+                        devices with narrow screens, many items are squished and
+                        overlapping each other." The top row was three blocks that never
+                        wrapped: a shrink-0 name block (name capped at 240px), a flex-1
+                        slot holding the Refunded button, and a shrink-0 amount column.
+                        On a ~340px card the name block and the amount column already used
+                        the whole width, so 'Requested on: ...' ran under the button and the
+                        button sat on top of 'COD to refund'. Below the sm breakpoint the
+                        row is now a wrapping 2-column grid: name block left, amount column
+                        right (both allowed to shrink and wrap), and the Refunded button on
+                        its own full-width line underneath. From sm up it is the same
+                        three-column row as before, button centred between the two. */}
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-2 sm:flex sm:justify-between">
+                      <div className="min-w-0 sm:shrink-0">
+                        <div className="text-sm font-semibold text-body break-words sm:truncate sm:max-w-[240px]">{nameOf(d)}</div>
+                        <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 break-words">
                           {d._refundRequested ? 'Requested on: ' : 'Attempted on: '}{attemptedAt(d)}
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
@@ -456,7 +468,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                             const label = st.abbreviation || st.name || '';
                             return (
                               <span
-                                className="inline-flex max-w-[140px] items-center gap-1 truncate rounded-full px-1.5 py-0.5 text-[10px] font-semibold text-white"
+                                className="inline-flex max-w-[120px] items-center gap-1 truncate rounded-full px-1.5 py-0.5 text-[10px] font-semibold text-white sm:max-w-[140px]"
                                 style={{ background: st.color || '#64748b' }}
                                 title={st.name || label}
                               >
@@ -473,7 +485,7 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                           its own flex-1 slot; self-stretch gives it the full height of
                           the three rows and the centring puts the button in the middle
                           of that space on both axes. App Owner only. */}
-                      <div className="flex min-w-0 flex-1 items-center justify-center self-stretch px-1">
+                      <div className={`order-last col-span-2 flex min-w-0 items-center justify-center sm:order-none sm:col-span-1 sm:flex-1 sm:self-stretch sm:px-1 ${canMarkRefunded ? '' : 'hidden sm:flex'}`}>
                         {canMarkRefunded &&
                         <Button
                           type="button"
@@ -481,21 +493,21 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                           onClick={(e) => {e.stopPropagation();markRefunded(d);}}
                           disabled={markingId === String(d.id)}
                           title="Mark this COD Refunded and clear it from the refund list"
-                          className="h-8 px-4 text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60">
+                          className="h-9 w-full px-4 text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60 sm:h-8 sm:w-auto">
                           {markingId === String(d.id) ? 'Marking…' : 'Refunded'}
                         </Button>
                         }
                       </div>
-                      <div className="text-right shrink-0">
+                      <div className="min-w-0 text-right sm:shrink-0">
                         <div className="font-bold text-red-600">${amount.toFixed(2)}</div>
-                        <div className="text-[11px] text-slate-500">COD to refund</div>
+                        <div className="text-[11px] leading-tight text-slate-500">COD to refund</div>
                         {(() => {
                           const dn = driverOf(d);
                           const bg = dn !== 'Unassigned' ? generateDriverColor(dn) : '#94a3b8';
                           return (
-                            <div className="mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium" style={{ background: bg, color: getContrastColor(bg) }}>
-                              <User className="w-3 h-3" />
-                              {dn}
+                            <div className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium" style={{ background: bg, color: getContrastColor(bg) }}>
+                              <User className="w-3 h-3 shrink-0" />
+                              <span className="truncate">{dn}</span>
                             </div>
                           );
                         })()}

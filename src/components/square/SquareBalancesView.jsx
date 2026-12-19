@@ -14,6 +14,7 @@ import { sortUsers } from "@/components/utils/sorting";
 import { edmontonBusinessDayKey, edmontonWallString, parseAnyTimestamp } from "@/components/utils/albertaTime";
 import { changeCodTender, refundCodDelivery } from "./codTenderActions";
 import { isCodRefundRequested, isCodRefunded } from './codRefundState';
+import { readTxKeyCache, writeTxKeyCache, rememberTxKeys, txKeyForRow, seedTxKeysFromRows } from './squareTxKeyCache';
 import { sumAdjustmentsByLoc, liveDeductKeysByLoc } from '@/components/utils/cardBalanceAdjustments';
 import { addManualTransfer, deleteManualTransfer, manualTransfersSince, sumManualTransfersByLoc, FOLDER_KEY } from '@/components/utils/cardTransfers';
 import { buildStoreToLocMap, computeWeeklyCodTotalsByStore, weeklyAvgByLocFromStores, getBalanceLevel, safeBalanceLevel, BALANCE_LEVELS, computeCodOutstandingDetailed, loadCardPayouts, loadCardTopups, loadDeliveryCardCredits, computeNetCollected, DEFAULT_FOLDER_RATE, payoutsByLocation, computePendingCodDeduction, estimateCardFeeCents, folderCentsFor, markFailedCodRefunded, invalidateIdbReadCache, invalidateServerOverlay, sendFailedRefundAlerts, getAllDeliveriesIdb, publishFromBalancesPage, healDeliveryMirror } from "./useSquareBalancesSummary";
@@ -956,6 +957,15 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // summary, so the next load paints the whole page from IDB.
   const codCollectedTodayRef = useRef({});
   const rowsPersistSigRef = useRef('');
+  // TRANSACTION KEY CACHE (owner report Dec 19 2026): "when the page loads the
+  // grouped transactions are being split up into individual cards until the page
+  // syncs again later." A combined card can only be formed from the live
+  // SquareLedgerEntry read, and the pass that runs right after a page load is the
+  // one most likely to be rate-limited — so it painted every COD of one swipe as
+  // its own card until the background sync re-ran the compute. This device now
+  // remembers delivery -> payment key (localStorage, a week, card rows only) and
+  // the grouping falls back to it whenever the live read has nothing for a row.
+  const txKeyCacheRef = useRef(readTxKeyCache());
   const persistRowsToSnapshot = useCallback((collected, catalog) => {
     try {
       const snap = setRowsSnapshot({ codCollectedToday: collected, catalogUncollected: catalog });
@@ -2593,7 +2603,21 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           ledgerRaw.push(...orphanRows);
           if (orphanRows.length < 200) break;
         }
-        if (ledgerReadFailed) {/* rows stay separate this pass; next pass retries */}
+        if (ledgerReadFailed) {
+          // A failed read no longer splits the page (owner report Dec 19 2026): the
+          // grouping below falls back to the remembered payment keys, so cards that
+          // were combined on an earlier pass stay combined. A row the cache has
+          // never seen still renders on its own — never invent a grouping.
+          console.warn('[SquareBalances] ledger read failed — grouping from the remembered transaction keys');
+        } else if (ledgerRaw.length) {
+          // LEARN THE GROUPING (owner report Dec 19 2026): every clean read teaches
+          // this device which payment took each delivery's money, so the next load
+          // can paint the combined cards before any ledger read comes back.
+          try {
+            const learned = rememberTxKeys(txKeyCacheRef.current, ledgerRaw);
+            if (learned.changed) txKeyCacheRef.current = writeTxKeyCache(learned.cache);
+          } catch { /* cache is best-effort — the live entries still group this pass */ }
+        }
         const entryByDelivery = new Map(); // delivery_id -> first matching entry
         const entriesBySquare = new Map(); // TRANSACTION key -> [entries]
         const seenEntryId = new Set();
@@ -2651,15 +2675,17 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         const groupsBySquare = new Map();
         const ungrouped = [];
         for (const r of allRows) {
-          const e = r.delivery_id ? entryByDelivery.get(String(r.delivery_id)) : null;
-          const ownTx = e ? null : (r.__txKey || null);
-          if (e || ownTx) {
+          // LIVE ENTRY FIRST, REMEMBERED KEY SECOND (owner report Dec 19 2026): a
+          // rate-limited or timed-out ledger read used to leave every row ungrouped
+          // (the combined swipe painted as one card per COD) until the next sync.
+          const rowTx = txKeyForRow({ row: r, entryByDelivery, cache: txKeyCacheRef.current });
+          if (rowTx) {
             // OWNER RULE (Dec 5 2026): one Square payment can cover COD items
             // from several stores (the 9:25 PM $100 ring: 3 LD, 1 CW, 1 HS,
             // 2 BD). Each store's share must stay on ITS OWN card, so the
             // group key carries the row's own bucket — a swipe still merges
             // into one combined card per store, never across stores.
-            const sq = `${e ? txKeyOf(e.square_id) : ownTx}::${r.__locId}`;
+            const sq = `${rowTx}::${r.__locId}`;
             if (!groupsBySquare.has(sq)) groupsBySquare.set(sq, []);
             groupsBySquare.get(sq).push(r);
           } else {
@@ -2731,7 +2757,10 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             date: group.find((r) => r.date)?.date || null,
             delivery_id: null, // combined card — per-delivery actions don't apply
             combinedCount: group.length,
-            combinedItems: group.map((r) => ({ storeAbbrev: r.storeAbbrev || null, storeColor: r.storeColor || null, patientName: r.patientName || null, amount: r.amount, sub: r.sub || null })),
+            // delivery_id rides each item so a snapshot painted on another device (or
+            // after a reload) can rebuild the delivery -> payment map with
+            // seedTxKeysFromRows and keep the card combined before any ledger read.
+            combinedItems: group.map((r) => ({ delivery_id: r.delivery_id || null, storeAbbrev: r.storeAbbrev || null, storeColor: r.storeColor || null, patientName: r.patientName || null, amount: r.amount, sub: r.sub || null })),
             driver_id: group.find((r) => r.driver_id)?.driver_id || null,
             driverName: group.find((r) => r.driverName)?.driverName || null,
             patientName: names.join(' + ') || 'COD',
@@ -2984,6 +3013,14 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         catalogUncollectedByLocRef.current = data.catalogUncollected;
         setCatalogUncollectedByLoc(data.catalogUncollected);
       }
+      // SEED THE GROUPING FROM THE PAINTED ROWS (owner report Dec 19 2026): the
+      // snapshot's combined cards already know which delivery rode which payment,
+      // so the compute that follows can keep them combined even if its ledger read
+      // fails on this load.
+      try {
+        const seeded = seedTxKeysFromRows(txKeyCacheRef.current, data.codCollectedToday || {});
+        if (seeded.changed) txKeyCacheRef.current = writeTxKeyCache(seeded.cache);
+      } catch { /* cache is best-effort */ }
       // Seed the holder too: this device's own next publish then carries the rows
       // it just received, so the chain keeps converging instead of dropping them.
       if (data.codCollectedToday !== undefined || data.catalogUncollected !== undefined) {
