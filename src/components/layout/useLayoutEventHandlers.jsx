@@ -891,6 +891,20 @@ export function useLayoutEventHandlers({
 
     window.addEventListener('forceDataRefresh', handleForceDataRefresh);
 
+    // COMPANY SCOPE RESTORED AT BOOT (owner report Dec 18 2026): when the boot had
+    // to restore the app owner's company pick (a fresh origin, cleared storage, or
+    // the saved pick arriving after the first load), the rows already in memory
+    // belong to the previous scope. Run the normal company-aware sync once so the
+    // loaded slice matches the pick — lighter than forceDataRefresh, which also
+    // clears the user and settings caches mid-boot.
+    const handleCompanyScopeRestored = () => {
+      const triggerFn = typeof triggerFullDataLoad === 'function' ? triggerFullDataLoad : triggerFullDataLoad?.current;
+      if (typeof triggerFn !== 'function') return;
+      globalFilters.invalidateRefreshCooldown();
+      Promise.resolve(triggerFn(false)).catch(() => {});
+    };
+    window.addEventListener('companyScopeRestored', handleCompanyScopeRestored);
+
     return () => {
       clearTimeout(bgSyncTimer);
       clearInterval(mutationSyncInterval);
@@ -906,6 +920,7 @@ export function useLayoutEventHandlers({
       // window.removeEventListener('driverLocationsUpdated', handleDriverLocationUpdated);
       window.removeEventListener('dataConflictsDetected', handleConflict);
       window.removeEventListener('forceDataRefresh', handleForceDataRefresh);
+    window.removeEventListener('companyScopeRestored', handleCompanyScopeRestored);
       window.removeEventListener('offlineMutationRecordReplaced', handleOfflineDeliveryReplaced);
       window.removeEventListener('pullToSyncDataReady', handlePullToSyncDataReady);
       window.removeEventListener('appUserUpdated', handleAppUserUpdated);

@@ -1,6 +1,8 @@
 import { format } from 'date-fns';
 import { globalFilters } from '../utils/globalFilters';
 import { userHasRole, isAppOwner } from '../utils/userRoles';
+import { invalidateCompanyStoreScope } from '../utils/companyScope';
+import { saveSetting } from '../utils/userSettingsManager';
 
 /**
  * Sets globalFilters (selectedDate + selectedDriverId) based on role-based priorities:
@@ -90,9 +92,38 @@ export function initializeGlobalFilters(fetchedUser, savedSettings) {
     try { localPick = localStorage.getItem('app_selectedCompanyId'); } catch (_) { localPick = null; }
     const serverPick = s.selected_company_id ? String(s.selected_company_id) : '';
     const restoredPick = localPick || (serverPick && serverPick !== 'all' ? serverPick : 'all');
-    if (restoredPick !== String(globalFilters.getSelectedCompanyId() || 'all')) {
+
+    // BACKFILL (owner report Dec 18 2026: "There's times where RGistics is selected
+    // on load but it is showing on the dashboard all companies"). The restore above
+    // had nothing to restore: the pick only ever reached this origin's localStorage,
+    // and the settings write that was supposed to carry it never landed (Robert's
+    // saved global_settings held only units_of_measurement). So any boot on another
+    // origin of the same device (editor preview frame, preview host, the APK's live
+    // boot, cleared storage) had no pick and loaded every company. Whenever THIS
+    // device holds a real pick that the saved settings do not, push it up so the
+    // next boot anywhere restores it.
+    if (localPick && localPick !== 'all' && serverPick !== localPick) {
+      saveSetting(fetchedUser.id, 'selected_company_id', localPick).catch(() => {});
+    }
+
+    const currentPick = String(globalFilters.getSelectedCompanyId() || 'all');
+    const changed = restoredPick !== currentPick;
+    // One line per boot, warn level on purpose (production strips console.log):
+    // this is the only way to see, from the hourly digest, whether a load ran with
+    // the pick the owner expected.
+    console.warn(`[CompanyScope] boot pick local=${localPick || '-'} server=${serverPick || '-'} restored=${restoredPick} changed=${changed}`);
+
+    if (changed) {
       globalFilters.updateFilters({ selectedCompanyId: restoredPick });
+      // The store set belongs to the OLD pick: drop it (and its mirrored copy) so
+      // the new company's stores are resolved instead of inherited.
+      try { invalidateCompanyStoreScope(); } catch (_) {}
       try { window.dispatchEvent(new CustomEvent('companyChanged', { detail: { companyId: restoredPick } })); } catch (_) {}
+      // The rows already loaded belong to the previous scope. Ask for one scoped
+      // re-read (Layout runs its light, company-aware sync) instead of leaving the
+      // screen to be corrected by the render gate alone.
+      try { globalFilters.invalidateRefreshCooldown(); } catch (_) {}
+      try { window.dispatchEvent(new CustomEvent('companyScopeRestored', { detail: { companyId: restoredPick } })); } catch (_) {}
     }
   }
 }

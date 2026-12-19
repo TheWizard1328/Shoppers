@@ -20,7 +20,35 @@ import { globalFilters } from './globalFilters';
 
 const SCOPE_TTL_MS = 5 * 60 * 1000;
 
-let _cache = { key: 'all', storeIds: null, at: 0 };
+// ── SYNCHRONOUS BOOT SCOPE (owner report Dec 18 2026) ────────────────────────
+// "when the app loads or refreshes we need to make sure that the app is loading
+// correctly the correct data for the selected company." Resolving the picked
+// company's stores needs IndexedDB (and a server fallback), so it is async — which
+// left the FIRST paint with no store set at all. Rows that carry a company stamp
+// were still judged correctly, but legacy rows (and cycling markers before they
+// were stamped) had nothing to be judged against and were kept, i.e. the first
+// thing on screen was every company. The resolved set is now mirrored into
+// localStorage and re-hydrated at module load, so the very first render already
+// knows the picked company's stores. The async resolve still runs and replaces it.
+const SCOPE_STORE_KEY = 'rx_company_store_scope_v1';
+
+const readPersistedScope = () => {
+  try {
+    const raw = localStorage.getItem(SCOPE_STORE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.key || !Array.isArray(parsed.store_ids)) return null;
+    return { key: String(parsed.key), storeIds: new Set(parsed.store_ids.map(String)), at: Number(parsed.at) || 0 };
+  } catch (_) { return null; }
+};
+
+const writePersistedScope = (key, storeIds) => {
+  try {
+    localStorage.setItem(SCOPE_STORE_KEY, JSON.stringify({ key, store_ids: [...storeIds], at: Date.now() }));
+  } catch (_) { /* a full quota must never break the filter */ }
+};
+
+let _cache = readPersistedScope() || { key: 'all', storeIds: null, at: 0 };
 
 // ── ACTIVE USER COMPANY ASSIGNMENT (owner directive Dec 15 2026) ─────────────
 // "I need the entire app to respect the active user's company assignment or the
@@ -144,12 +172,14 @@ export async function ensureCompanyStoreScope() {
   });
 
   _cache = { key, storeIds: ids, at: Date.now() };
+  writePersistedScope(key, ids);
   return ids;
 }
 
 /** Drop the cache (called when the menu changes the company). */
 export const invalidateCompanyStoreScope = () => {
-  _cache = { companyId: 'all', storeIds: null, at: 0 };
+  _cache = { key: 'all', storeIds: null, at: 0 };
+  try { localStorage.removeItem(SCOPE_STORE_KEY); } catch (_) {}
 };
 
 /**
@@ -330,7 +360,12 @@ export function filterDeliveriesByCompanyScope(rows, storeIds, companyScope = nu
       return companyIds.has(String(delivery.company_id));
     }
     // No company stamp (legacy row): fall back to the store it belongs to.
-    if (!storeScoped) return true;
+    // A company IS picked but its store set has not resolved yet (first frame on a
+    // fresh origin): an unstamped row cannot be attributed, and KEEPING it is what
+    // put another company's work on screen. Drop it for that moment — the store set
+    // resolves in the same tick from the mirrored copy (or a second later from IDB)
+    // and the row returns if it belongs to the pick.
+    if (!storeScoped) return false;
     if (!delivery.store_id) return !delivery.is_cycling_marker;
     return storeIds.has(String(delivery.store_id));
   });

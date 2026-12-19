@@ -283,7 +283,7 @@ function StopCardsSection({
           onCODUpdate={handleCODUpdate}
           onCreateReturn={handleCreateReturn}
           onStartDelivery={handleStartDelivery}
-          allDeliveries={deliveries}
+          allDeliveries={deliveriesWithStopOrder}
           selectedDate={selectedDate}
           appUsers={appUsers}
           onCenteredCardChange={onCenteredCardChange}

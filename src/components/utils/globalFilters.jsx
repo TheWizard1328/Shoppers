@@ -32,6 +32,28 @@ let lastRefreshTimestamp = 0;
 // call site omits the explicit userId.
 let activeUserId = null;
 
+// LAST-RESORT USER ID (owner report Dec 18 2026: the app still loads as All
+// Companies on some boots). A pick made before the boot registered the user was
+// dropped on the floor: updateAndSave fell back to activeUserId, found null, and
+// saveSetting bailed with "No userId provided, cannot save" — so the company
+// choice never reached the user's settings and the next boot on another origin
+// had nothing to restore. The persisted effective user is readable synchronously
+// (same identity guard auth.js uses), so the write always has an owner.
+const readPersistedUserId = () => {
+  try {
+    for (const store of [window.sessionStorage, window.localStorage]) {
+      const raw = store?.getItem('effectiveUserCache');
+      if (!raw) continue;
+      const user = JSON.parse(raw)?.user;
+      if (!user) continue;
+      if (user.id && user.user_id && String(user.id) !== String(user.user_id)) continue;
+      const id = user.id || user.user_id;
+      if (id) return String(id);
+    }
+  } catch (_) { /* no persisted user yet */ }
+  return null;
+};
+
 // Global state object
 let globalState = {
   selectedDate: null,
@@ -180,7 +202,7 @@ const updateAndSave = (key, value, userId = null) => {
   // FALLBACK (Oct 2 2026): when the call site passed no userId (many driver
   // auto-selection paths), use the boot-registered active user so the change
   // reaches the IDB cache + server instead of dying in localStorage.
-  const persistUserId = userId || activeUserId;
+  const persistUserId = userId || activeUserId || readPersistedUserId();
   // OWNER REPORT (Dec 17 2026): "There are times the app loads and displays All
   // Companies even though say RGistics is selected during load." The company pick
   // only ever lived in THIS origin's localStorage, so any boot on another origin
