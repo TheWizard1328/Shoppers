@@ -175,7 +175,6 @@ export default function StatsPanel({
     let alive = true;
     (async () => {
       try {
-        const { offlineDB } = await import('@/components/utils/offlineDatabase');
         const y = calendarMonth.getFullYear(), m = calendarMonth.getMonth();
         const p = (n) => String(n).padStart(2, '0');
         const fromStr = `${y}-${p(m + 1)}-01`;
@@ -185,7 +184,14 @@ export default function StatsPanel({
         // NOT the store-assigned/selected driver's deliveries across other stores.
         const driverFilter = !isDispatcher && selectedDriverId && selectedDriverId !== 'all' ? selectedDriverId : null;
         const storeFilter = isDispatcher ? (currentUser?.store_ids || []) : null;
-        const flags = await offlineDB.getDeliveryCalendarFlags(fromStr, toStr, driverFilter, storeFilter);
+        // OWNER REPORT (Dec 19 2026): dots went missing on some devices because
+        // they are painted from IndexedDB only, and the historical walk skipped a
+        // date whenever its COUNTS matched — one stale row plus one missing real
+        // row has equal counts, so the gap never closed. loadCalendarFlagsHealed
+        // reads the same month from the server once, writes the rows the cache is
+        // missing, prunes real orphans, and paints the dots from the server status.
+        const { loadCalendarFlagsHealed } = await import('@/components/utils/calendarFlagsSync');
+        const { flags } = await loadCalendarFlagsHealed({ fromStr, toStr, driverId: driverFilter, storeIds: storeFilter, allowUnscoped: Boolean(isAdmin) });
         if (alive) setCalendarFlags(flags || {});
       } catch {
         if (alive) setCalendarFlags({});

@@ -253,8 +253,37 @@ export const createOfflineSyncHistoricalHelpers = ({
           }
           const onlineCount = (onlineSample || []).length;
 
-          // If counts match, this date is fully synced — skip it
-          if (onlineCount === offlineCount && offlineCount > 0) {
+          // ── SET COMPARISON, NOT JUST COUNTS (owner report Dec 19 2026) ──────
+          // "there are missing deliveries being loaded from the IDB but then
+          // eventually synced from the online entities again. The historical sync
+          // is supposed to help fill these gaps of missing data, but is not doing
+          // so again." The old skip compared COUNTS, so a date holding one stale
+          // row plus one missing real row matched and was skipped on every pass,
+          // forever. The full online set is already in hand here, so compare ids
+          // and the complete/failed status the calendar dots are painted from.
+          // SCOPE-MATCHED COMPARISON (owner report Dec 19 2026): onlineSample is
+          // store-scoped while offlineRecords is the whole date, so the sets only
+          // mean anything against the same scope. Judging them unscoped also let
+          // the prune below delete ANOTHER store's rows for that date — a real
+          // source of the missing deliveries he sees in the IDB.
+          const _scopeIds = Array.isArray(storeIds) && storeIds.length > 0 ? new Set(storeIds.map(String)) : null;
+          const _inScope = (d) => !_scopeIds || d?.is_cycling_marker || _scopeIds.has(String(d?.store_id || ''));
+          const _offlineScoped = (offlineRecords || []).filter(_inScope);
+          const _onlineIdSet = new Set((onlineSample || []).map(d => d?.id).filter(Boolean));
+          const _offlineIdSet = new Set(_offlineScoped.map(d => d?.id).filter(Boolean));
+          const _idsMatch = _onlineIdSet.size === _offlineIdSet.size
+            && [..._onlineIdSet].every(id => _offlineIdSet.has(id));
+          const _statusDrift = _idsMatch && (onlineSample || []).some(od => {
+            const local = _offlineScoped.find(d => d?.id === od?.id);
+            if (!local) return true;
+            const s1 = String(od?.status || '').toLowerCase();
+            const s2 = String(local?.status || '').toLowerCase();
+            if (s1 === s2) return false;
+            // Only the dot-relevant transitions force a re-write: a stop that is
+            // completed or failed online but not locally.
+            return (s1 === 'completed' || s1 === 'failed');
+          });
+          if (_idsMatch && !_statusDrift && offlineCount > 0) {
             // Silent skip — one line per date per walk flooded RemoteLogEntry.
             await updateHistoricalSyncMeta({ delivery_last_synced_date: dateStr });
             continue;
@@ -265,7 +294,7 @@ export const createOfflineSyncHistoricalHelpers = ({
             const onlineIds = new Set((onlineSample || []).map(d => d.id).filter(Boolean));
             // Never prune cycling markers that are outside the store scope — they are
             // already included in onlineSample via the separate fetch above, but guard here too.
-            const orphans = (offlineRecords || []).filter(d => {
+            const orphans = _offlineScoped.filter(d => {
               if (!d?.id || onlineIds.has(d.id)) return false;
               if (d.is_cycling_marker) return false; // cycling markers survive regardless
               return true;

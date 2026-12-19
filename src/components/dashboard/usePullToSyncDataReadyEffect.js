@@ -94,9 +94,19 @@ export function usePullToSyncDataReadyEffect({
                 if (_missing.length > 0) console.warn(`[IDB-DUMP] ${_healDate} MISSING ${_missing.join(',')}`);
                 if (_extra.length > 0) console.warn(`[IDB-DUMP] ${_healDate} EXTRA ${_extra.join(',')}`);
               } catch (_) { /* diagnostics must never break the sync */ }
-              if (freshDeliveries.length > _localCount) {
+              // OWNER REPORT (Dec 19 2026): this heal used to fire only when the
+              // server held MORE rows than the cache. A cache holding one stale row
+              // plus one missing real row is the same size, so it never healed and
+              // the calendar dots for that date stayed wrong. Heal whenever the SETS
+              // differ, using the id comparison already computed above.
+              const _srvIdList = freshDeliveries.map((d) => d?.id).filter(Boolean);
+              const _idbIdList = (Array.isArray(_localRows) ? _localRows : []).map((d) => d?.id).filter(Boolean);
+              const _srvIdSet = new Set(_srvIdList);
+              const _idbIdSet = new Set(_idbIdList);
+              const _setDiffers = _srvIdList.some((id) => !_idbIdSet.has(id)) || _idbIdList.some((id) => !_srvIdSet.has(id));
+              if (_setDiffers) {
                 const heal = await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, freshDeliveries);
-                console.warn(`[OfflineDB] ${_healDate} store short — ${_localCount} stored vs ${freshDeliveries.length} from the server; rewrite ${heal?.success ? 'OK ' + (heal.count || 0) : 'FAILED ' + (heal?.error || 'unknown')}`);
+                console.warn(`[OfflineDB] ${_healDate} store out of step — ${_localCount} stored vs ${freshDeliveries.length} from the server (${_srvIdList.filter((id) => !_idbIdSet.has(id)).length} missing, ${_idbIdList.filter((id) => !_srvIdSet.has(id)).length} extra); rewrite ${heal?.success ? 'OK ' + (heal.count || 0) : 'FAILED ' + (heal?.error || 'unknown')}`);
               }
             } catch (healError) {
               console.warn('[OfflineDB] server-set store rewrite failed:', healError?.message || healError);
