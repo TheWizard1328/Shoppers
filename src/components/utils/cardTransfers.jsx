@@ -114,3 +114,63 @@ export async function deleteManualTransfer(id) {
     return { ok: false, reason: 'error' };
   }
 }
+
+/**
+ * REVERSE A TRANSFER (owner request Dec 19 2026: "now I need a way to reverse a
+ * card to card transfer" / "on the Square Balances page").
+ *
+ * A reversal is a NEW mirrored row (to -> from, same cents), never a deletion of
+ * the original. Deleting would silently rewrite history, and once a transfer has
+ * been folded into a true-up it is no longer inside the window at all, so deleting
+ * it changes nothing on screen while the money stays where it went. A
+ * counter-entry dated now is the correct move: the card the money left gets it
+ * back and the card it landed on loses it, in this window.
+ *
+ * The new row carries reverses: <original id>. An entry that is itself a reversal,
+ * or that already has one pointing at it, is refused, so a transfer can never be
+ * reversed twice and a reversal can never be reversed into an endless pair.
+ */
+export async function reverseManualTransfer(id, { byName = null, note = null } = {}) {
+  const targetId = String(id || '');
+  if (!targetId) return { ok: false, reason: 'invalid' };
+  try {
+    const row = await loadConfigRow();
+    if (!row?.id) return { ok: false, reason: 'no_config' };
+    const config = { ...(row?.setting_value || {}) };
+    const list = Array.isArray(config.manual_transfers) ? [...config.manual_transfers] : [];
+    const original = list.find((t) => String(t?.id || '') === targetId);
+    if (!original) return { ok: false, reason: 'not_found' };
+    if (original.reverses) return { ok: false, reason: 'is_reversal' };
+    if (list.some((t) => String(t?.reverses || '') === targetId)) return { ok: false, reason: 'already_reversed' };
+    const cents = Math.round(Number(original.amount_cents || 0));
+    if (!(cents > 0)) return { ok: false, reason: 'invalid' };
+    const entry = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+      from: String(original.to || ''),
+      to: String(original.from || ''),
+      amount_cents: cents,
+      note: note || `Reversal of ${String(original.from || '')} -> ${String(original.to || '')}`,
+      at: new Date().toISOString(),
+      by_name: byName || null,
+      reverses: targetId,
+    };
+    list.push(entry);
+    config.manual_transfers = list;
+    await base44.entities.AppSettings.update(row.id, { setting_value: config });
+    return { ok: true, id: entry.id, entry };
+  } catch (e) {
+    console.warn('[cardTransfers] reverse failed:', e?.message || e);
+    return { ok: false, reason: 'error' };
+  }
+}
+
+/** Ids of transfers that already have a reversal pointing at them. */
+export function reversedTransferIds(config) {
+  const list = Array.isArray(config?.manual_transfers) ? config.manual_transfers : [];
+  const out = new Set();
+  for (const t of list) {
+    const r = String(t?.reverses || '');
+    if (r) out.add(r);
+  }
+  return out;
+}

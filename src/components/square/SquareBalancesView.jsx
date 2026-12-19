@@ -6,7 +6,7 @@ import { isCashLikeType } from "@/components/utils/codPaymentTypes";
 import { offlineDB } from '@/components/utils/offlineDatabase';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { RefreshCw, Wallet, Landmark, PiggyBank, Receipt, ArrowLeftRight, CreditCard, Loader2, BarChart3, ChevronDown, PenLine, StickyNote, Plus } from "lucide-react";
+import { RefreshCw, Wallet, Landmark, PiggyBank, Receipt, ArrowLeftRight, CreditCard, Loader2, BarChart3, ChevronDown, PenLine, StickyNote, Plus, RotateCcw } from "lucide-react";
 import StoreFeesByDay from "./StoreFeesByDay";
 import { toast } from "sonner";
 import { isAppOwner, userHasRole } from "@/components/utils/userRoles";
@@ -19,7 +19,7 @@ import CardCodList from './CardCodList';
 import usePendingSwipes from './usePendingSwipes';
 import { fmtMoney } from './squareBalancesFormat';
 import { sumAdjustmentsByLoc, liveDeductKeysByLoc } from '@/components/utils/cardBalanceAdjustments';
-import { addManualTransfer, deleteManualTransfer, manualTransfersSince, sumManualTransfersByLoc, FOLDER_KEY } from '@/components/utils/cardTransfers';
+import { addManualTransfer, deleteManualTransfer, manualTransfersSince, sumManualTransfersByLoc, reverseManualTransfer, reversedTransferIds, FOLDER_KEY } from '@/components/utils/cardTransfers';
 import { buildStoreToLocMap, computeWeeklyCodTotalsByStore, weeklyAvgByLocFromStores, getBalanceLevel, safeBalanceLevel, BALANCE_LEVELS, computeCodOutstandingDetailed, loadCardPayouts, loadCardTopups, loadDeliveryCardCredits, computeNetCollected, DEFAULT_FOLDER_RATE, payoutsByLocation, computePendingCodDeduction, estimateCardFeeCents, folderCentsFor, markFailedCodRefunded, invalidateIdbReadCache, invalidateServerOverlay, sendFailedRefundAlerts, getAllDeliveriesIdb, publishFromBalancesPage, healDeliveryMirror } from "./useSquareBalancesSummary";
 import { getSummarySnapshot, deserializeSummary, mergeRowsIntoSummarySnapshot } from "./squareBalancesOfflineManager";
 import { setRowsSnapshot, rowsSignature } from "./squareBalancesRowsSnapshot";
@@ -3454,6 +3454,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   }, [config]);
   const [savingTransfer, setSavingTransfer] = useState(false);
   const manualTransfers = useMemo(() => manualTransfersSince(config, config?.trued_up_at || null), [config]);
+  // REVERSE A CARD-TO-CARD TRANSFER (owner request Dec 19 2026: "now I need a way
+  // to reverse a card to card transfer ... on the Square Balances page"). Two-step
+  // confirm on the row itself: a money move should never fire on one stray tap.
+  const [reversingId, setReversingId] = useState(null);
+  const [reversingBusy, setReversingBusy] = useState(false);
+  const reversedIds = useMemo(() => reversedTransferIds(config), [config]);
   // OWNER REQUEST (Dec 2 2026): no separate panel — the moves he makes are listed
   // in with the rest of the Card Transfers, in time order, so one list tells the
   // whole story of what moved since the true-up.
@@ -3465,7 +3471,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       occurred_at: t.at,
       amount: Number(t.amount_cents || 0) / 100,
       fromLoc: t.from,
-      toLoc: t.to
+      toLoc: t.to,
+      // A reversal is a normal mirrored row; these two fields let the row say so
+      // and stop the same transfer being reversed twice.
+      reverses: t.reverses || null,
+      note: t.note || null,
+      byName: t.by_name || null
     }));
     return rows.sort((a, b) => new Date(b.occurred_at || 0) - new Date(a.occurred_at || 0));
   }, [topups, manualTransfers]);
@@ -3501,6 +3512,31 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
     if (!res.ok) {toast.error('Could not remove that transfer');return;}
     await loadConfig(true);
   }, [loadConfig]);
+  // Records the mirror entry (to -> from, same cents) and lets the config reload
+  // re-settle every card estimate from it. Never deletes the original.
+  const reverseTransfer = useCallback(async (row) => {
+    if (!row?.id) return;
+    setReversingBusy(true);
+    try {
+      const res = await reverseManualTransfer(row.id, {
+        byName: currentUser?.full_name || currentUser?.user_name || null,
+        note: `Reversal of ${locNameOf(row.fromLoc)} -> ${locNameOf(row.toLoc)}`
+      });
+      if (!res.ok) {
+        toast.error(
+          res.reason === 'already_reversed' ? 'That transfer was already reversed'
+          : res.reason === 'is_reversal' ? 'A reversal cannot be reversed'
+          : 'Could not reverse that transfer'
+        );
+        return;
+      }
+      await loadConfig(true);
+      toast.success(`Reversed ${fmtMoney(Number(row.amount) || 0)}: ${locNameOf(row.toLoc)} -> ${locNameOf(row.fromLoc)}`);
+    } finally {
+      setReversingBusy(false);
+      setReversingId(null);
+    }
+  }, [currentUser, loadConfig, locNameOf]);
 
   // FRESH SERVER READ FOR TRUE-UP (owner report Nov 20 2026: "in the past if I
   // left a field blank it would update it to some older stale value"). The
@@ -4197,6 +4233,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             }
             {visibleTransfers.map((t) => {
               if (t.manual) {
+                const isReversal = !!t.reverses;
+                const isReversed = reversedIds.has(String(t.id));
                 return (
                   <div key={t.id} className="flex items-center justify-between gap-2 text-xs px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/40">
                     <div className="min-w-0 flex-1">
@@ -4206,9 +4244,33 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                       <div className="text-[10px] text-slate-400 dark:text-slate-500">{new Date(t.occurred_at || Date.now()).toLocaleString()}</div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">Card Transfer</span>
+                      <span className={"px-1.5 py-0.5 rounded text-[10px] font-semibold " + (
+                        isReversal
+                          ? "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
+                          : "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300")}>
+                        {isReversal ? 'Reversal' : 'Card Transfer'}
+                      </span>
                       <span className="font-semibold tabular-nums text-slate-700 dark:text-slate-200">{fmtMoney(Number(t.amount) || 0)}</span>
-
+                      {isReversal ?
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-200/70 text-slate-600 dark:bg-slate-700/70 dark:text-slate-300">Undoes</span> :
+                      isReversed ?
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-200/70 text-slate-600 dark:bg-slate-700/70 dark:text-slate-300">Reversed</span> :
+                      reversingId === t.id ?
+                      <span className="flex items-center gap-1">
+                          <button type="button" disabled={reversingBusy} onClick={() => reverseTransfer(t)}
+                        className="h-6 px-1.5 rounded text-[10px] font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50">
+                            {reversingBusy ? '…' : 'Confirm'}
+                          </button>
+                          <button type="button" disabled={reversingBusy} onClick={() => setReversingId(null)}
+                        className="h-6 px-1.5 rounded text-[10px] font-semibold border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300">
+                            Cancel
+                          </button>
+                        </span> :
+                      <button type="button" onClick={() => setReversingId(t.id)} title="Reverse this transfer" aria-label="Reverse this transfer"
+                      className="h-6 w-6 inline-flex items-center justify-center rounded border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-emerald-600 hover:border-emerald-500">
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        </button>
+                      }
                     </div>
                   </div>);
               }
