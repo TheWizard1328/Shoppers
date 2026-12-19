@@ -47,7 +47,15 @@ export async function handleCODUpdate(deliveryId, codPayments, {
         updateData.cod_confirmed_collected = false;
         updateData.cod_confirmed_collected_at = '';
       }
-      const marker = isCard
+      // REFUND collection type (owner request Dec 18 2026): "the original
+      // delivery's drivers note should have a note added to say, 'Refund
+      // Requested.'" Any Refund row wins the note, so a Refund delivery never
+      // reads as cash collected. Deduped by the marker text, and the existing
+      // note is always kept.
+      const hasRefundRow = nextRows.some((r) => normalizeCodType(r?.type) === 'refund');
+      const marker = hasRefundRow
+        ? 'Refund Requested.'
+        : isCard
         ? `Paid Via Drivers ${codTypeLabel(rawType) || rawType} card.`
         : norm === 'cheque' ? 'Collected by cheque.'
         : norm === 'e-transfer' ? 'Collected by e-transfer.'
