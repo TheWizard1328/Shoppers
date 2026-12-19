@@ -719,6 +719,25 @@ async function computeSummary(b44, userId) {
     if (from) transferCentsByLoc.set(from, (transferCentsByLoc.get(from) || 0) - cents);
     if (to) transferCentsByLoc.set(to, (transferCentsByLoc.get(to) || 0) + cents);
   }
+  // PENDING SWIPES (owner report Dec 19 2026: "Drivers are not getting the Pending
+  // swipe totals calculated into their balances" — Bonnie Doon read 158.26 here
+  // while the Balances page read 10.31, and the gap was the owner's own 147.95
+  // logged swipe). A logged swipe that is still open is real money already off the
+  // card and the page has always deducted it; this compute did not, so anything
+  // reading it (the balance watch included) quoted the card high. Same rules as the
+  // page: a swipe that already existed at the true-up is inside the typed balance,
+  // and a swipe whose cents already deduct as a COD is the same money.
+  const openSwipeRows = await b44.asServiceRole.entities.PendingCardSwipe
+    .filter({ status: 'open' }, { sort: '-swiped_at', limit: 200 })
+    .catch(() => []);
+  const swipeStampOf = (row: any) => {
+    const raw = row?.created_date || row?.created_at || row?.swiped_at || null;
+    if (!raw) return NaN;
+    const str = String(raw).trim();
+    const hasZone = /(?:z|[+-]\d{2}:?\d{2})$/i.test(str);
+    const t = new Date(hasZone ? str : `${str}Z`).getTime();
+    return Number.isFinite(t) ? t : NaN;
+  };
   for (const loc of (config.locations || [])) {
     const _dc = deliveryCredits.get?.(loc.location_id) || {};
     const credits = Number(_dc.credits || 0);
@@ -730,6 +749,7 @@ async function computeSummary(b44, userId) {
     ];
     // computePendingCodDeduction port
     let pendingDeductCents = 0; let pendingDeductCount = 0;
+    const deductedCents = new Set<number>();
     const tuCutoffDate = tuMs != null ? new Date(tuMs - 6 * 3600000).toISOString().slice(0, 10) : null;
     for (const it of outstandingItems) {
       if (!['pending', 'in_transit', 'en_route', 'failed', 'completed'].includes(String(it?.status || ''))) continue;
@@ -737,6 +757,7 @@ async function computeSummary(b44, userId) {
       if (id && countedSnapshot.has(id)) continue;
       const cents = Math.round(Number(it?.amount || 0) * 100);
       if (!(cents > 0)) continue;
+      deductedCents.add(cents);
       const mark = id ? marksMap[id] : null;
       const createdT = it?.created_date ? new Date(it.created_date).getTime() : null;
       const isNewSinceTrueUp = tuMs != null && createdT != null && createdT >= tuMs;
@@ -762,13 +783,24 @@ async function computeSummary(b44, userId) {
       if (mark?.notTapped === true && !markSupersededBySpend) continue;
       pendingDeductCents += cents; pendingDeductCount += 1;
     }
+    let swipeCents = 0;
+    for (const row of (openSwipeRows || [])) {
+      if (String(row?.location_id || '') !== String(loc.location_id)) continue;
+      const c = Math.round(Number(row?.amount_cents || 0));
+      if (!(c > 0)) continue;
+      if (deductedCents.has(c)) continue; // same money as a COD already deducting
+      const stamp = swipeStampOf(row);
+      if (tuMs != null && Number.isFinite(stamp) && stamp <= tuMs) continue; // inside the typed balance
+      swipeCents += c;
+    }
     const adjCents = adjCentsByLoc.get(String(loc.location_id)) || 0;
     const transferCents = transferCentsByLoc.get(String(loc.location_id)) || 0;
-    const cardEstimate = (Math.round(Number(loc.card_start || 0) * 100) + Math.round(credits * 100) - Math.round(withdrawn * 100) - pendingDeductCents + adjCents + transferCents) / 100;
+    const cardEstimate = (Math.round(Number(loc.card_start || 0) * 100) + Math.round(credits * 100) - Math.round(withdrawn * 100) - pendingDeductCents - swipeCents + adjCents + transferCents) / 100;
     const codAvg = Math.round(Number(weeklyAvgByLoc?.[loc.location_id] || 0) * 100) / 100;
     byLocId.set(loc.location_id, {
       name: loc.name || loc.location_id,
       cardEstimate,
+      pendingSwipeCents: Math.round(swipeCents) / 100,
       loanRemaining: Math.round(Math.max(0, Number(loc.loan_start || 0) - loan) * 100) / 100,
       codAvg,
       sweptOut: Math.round(withdrawn * 100) / 100,

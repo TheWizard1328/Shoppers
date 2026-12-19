@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { isAppOwner, userHasRole } from "@/components/utils/userRoles";
 import { sortUsers } from "@/components/utils/sorting";
 import { edmontonBusinessDayKey, edmontonWallString, parseAnyTimestamp } from "@/components/utils/albertaTime";
+import { countedCodCentsByLocOf, isSwipeAlreadyReconciled, pendingSwipeCentsFor } from '@/components/square/pendingSwipeDeduction';
 import { changeCodTender, refundCodDelivery } from "./codTenderActions";
 import { isCodRefundRequested, isCodRefunded } from './codRefundState';
 import { readTxKeyCache, writeTxKeyCache, rememberTxKeys, txKeyForRow, seedTxKeysFromRows } from './squareTxKeyCache';
@@ -3090,10 +3091,15 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // OWNER REQUEST (Nov 22 2026): swipes that are live on Square but have no
   // delivery yet (Square's own pending rows + manually logged ones). Read-only probe.
   const pendingSwipeLocIds = useMemo(() => (perLocationBase || []).map((l) => l.location_id).filter(Boolean), [perLocationBase]);
+  // READ-ONLY FOR EVERY ROLE (owner report Dec 19 2026: "Drivers are not getting
+  // the Pending swipe totals calculated into their balances"). These used to be
+  // enabled only for ownerCanEdit, so a driver's page never fetched the swipes and
+  // showed the pre-swipe balance. Only the WRITE side (dismiss / log a swipe) stays
+  // owner-only.
   const { byLocation: pendingSwipesByLoc, loading: pendingSwipesLoading, reload: reloadPendingSwipes } =
-  usePendingSwipes(pendingSwipeLocIds, ownerCanEdit);
+  usePendingSwipes(pendingSwipeLocIds, true);
   // Manual fallback: a store logs a swipe Square cannot see yet.
-  const manualSwipes = useManualSwipes(ownerCanEdit);
+  const manualSwipes = useManualSwipes(true);
   const [logSwipeCard, setLogSwipeCard] = useState(null);
   swipeRefreshRef.current = async () => {await Promise.all([reloadPendingSwipes(), manualSwipes.reload()]);};
 
@@ -3166,99 +3172,34 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
     buildStoreToLocMap().then((m) => {if (alive) setStoreLocMap(m);}).catch(() => {});
     return () => {alive = false;};
   }, []);
-  const countedCodCentsByLoc = useMemo(() => {
-    const out = {};
-    for (const k of config?.trued_up_counted_keys || []) {
-      const parts = String(k || '').split('|');
-      const storeId = parts[0];
-      const cents = Number(parts[2]);
-      if (!storeId || !Number.isFinite(cents) || !cents) continue;
-      const locId = storeLocMap?.get?.(String(storeId)) || null;
-      if (!locId) continue;
-      (out[locId] = out[locId] || new Set()).add(Math.round(cents));
-    }
-    return out;
-  }, [config?.trued_up_counted_keys, storeLocMap]);
-  const swipeAlreadyReconciled = useCallback((locId, row) => {
-    const tuRaw = config?.trued_up_at || null;
-    const tu = tuRaw ? new Date(tuRaw).getTime() : null;
-    // OWNER REPORT (Dec 11 2026): "when I true up the balances I need to make
-    // sure the trued up balances do not rededuct the pending swipes again, they
-    // were already included." They DID rededuct: this read row.created_at, but
-    // PendingCardSwipe has no created_at field — Base44 stamps created_date (plus
-    // the owner's own swiped_at) — so the timestamp was always NaN, branch (1)
-    // never fired, and the money-identity fallback below cannot recognise a
-    // manual swipe because it carries no catalog item name. Every open swipe
-    // therefore deducted again on top of the balance the owner had just typed.
-    const at = (() => {
-      const raw = row?.created_at || row?.created_date || row?.swiped_at || null;
-      if (!raw) return NaN;
-      // OWNER REPORT (Dec 11 2026, second round): "true up is true up and only
-      // manually entered pending swipes AFTER the true up should count". The
-      // filter was there but the comparison was 7 hours out: Base44 stamps
-      // created_date as UTC with NO zone marker ("2026-12-11T04:53:53.428000"),
-      // and JS reads a bare date-time as LOCAL time, so a swipe logged at 04:53
-      // UTC looked like 11:53 UTC in Edmonton and every one logged today came out
-      // newer than a true-up taken at 07:30 UTC. Stamp it as UTC unless the string
-      // already carries a zone.
-      const str = String(raw).trim();
-      const hasZone = /(?:z|[+-]\d{2}:?\d{2})$/i.test(str);
-      const t = new Date(hasZone ? str : `${str}Z`).getTime();
-      return Number.isFinite(t) ? t : NaN;
-    })();
-    // (1) A swipe that ALREADY EXISTED when the true-up was taken is inside the
-    // real card balance the owner typed: either its COD was counted at the
-    // true-up (and is therefore already baked in) or it is an abandoned open tab
-    // that will never capture. Either way, deducting it now counts it twice, and
-    // that is exactly how Barb Ostashek's $71.85 came back after a true-up.
-    if (tu != null && Number.isFinite(at)) return at <= tu;
-    // (2) No timestamp: fall back to the money identity the true-up recorded
-    // (store|patient|cents) so the same money is still recognised.
-    const set = countedCodCentsByLoc[String(locId)];
-    if (!set || !set.size) return false;
-    if (!set.has(Math.round(Number(row?.amount_cents || 0)))) return false;
-    if (tu == null) return true;
-    const parsed = parseCatalogItemName(row?.item_name);
-    const day = parsed ? catalogDateFromName(parsed, edmontonBusinessDayKey(new Date())) : null;
-    return day ? day <= edmontonBusinessDayKey(new Date(tu)) : false;
-  }, [countedCodCentsByLoc, config?.trued_up_at]);
+  // ONE implementation, shared with the app-wide balances pipeline (see
+  // pendingSwipeDeduction.js): the store card must read the same on every screen.
+  const countedCodCentsByLoc = useMemo(
+    () => countedCodCentsByLocOf(config?.trued_up_counted_keys, storeLocMap),
+    [config?.trued_up_counted_keys, storeLocMap]);
+  const swipeAlreadyReconciled = useCallback((locId, row) => isSwipeAlreadyReconciled({
+    locId,
+    row,
+    countedCentsByLoc: countedCodCentsByLoc,
+    truedUpAt: config?.trued_up_at || null,
+    storeToLoc: storeLocMap
+  }), [countedCodCentsByLoc, config?.trued_up_at, storeLocMap]);
 
   const perLocation = useMemo(() => {
     if (!perLocationBase) return perLocationBase;
-    const normKey = (name, amount) => {
-      const n = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-      return n ? `${n}|${Math.round(Number(amount || 0) * 100)}` : '';
-    };
     return perLocationBase.map((loc) => {
-      const listed = listedCodKeysByLoc[loc.location_id];
-      const sqCents = (pendingSwipesByLoc?.[loc.location_id] || []).
-      filter((r) => {
-        // Money the last true-up already reconciled is never a pending swipe.
-        if (swipeAlreadyReconciled(loc.location_id, r)) return false;
-        if (!listed || !listed.size) return true;
-        const parsed = parseCatalogItemName(r?.item_name);
-        const k = normKey(parsed?.patientName || r?.item_name, Number(r?.amount_cents || 0) / 100);
-        return !(k && listed.has(k));
-      }).
-      reduce((sum, r) => sum + Math.round(Number(r.amount_cents || 0)), 0);
-      const deductedCents = deductedCentsByLoc[loc.location_id];
-      const manCents = (manualSwipes.rows || []).
-      filter((r) => String(r.location_id || '') === String(loc.location_id))
-      // OWNER REPORT (Dec 11 2026, Londonderry saved 60.99 instead of 125.47):
-      // the true-up guard above was wired to the auto-detected Square swipes
-      // only, so the owner's own logged swipes were summed with no date test at
-      // all and came off the balance he had just typed — 125.47 minus his two
-      // open rows, 45.42 and 19.06, is exactly 60.99. Anything logged at or
-      // before the true-up is already inside the typed balance.
-      .filter((r) => !swipeAlreadyReconciled(loc.location_id, r)).
-      filter((r) => {
-        const cents = Math.round(Number(r.amount_cents || 0));
-        // Same money as a COD already deducting here: never charge the card twice.
-        if (cents > 0 && deductedCents && deductedCents.has(cents)) return false;
-        return true;
-      }).
-      reduce((sum, r) => sum + Math.round(Number(r.amount_cents || 0)), 0);
-      const cents = sqCents + manCents;
+      // Shared implementation (pendingSwipeDeduction.js) so the page, the sidebar
+      // badge and the forecast can never disagree about a store card again.
+      const { cents } = pendingSwipeCentsFor({
+        locId: loc.location_id,
+        squareRows: pendingSwipesByLoc?.[loc.location_id] || [],
+        manualRows: manualSwipes.rows || [],
+        listedKeys: listedCodKeysByLoc[loc.location_id] || null,
+        deductedCents: deductedCentsByLoc[loc.location_id] || null,
+        countedCentsByLoc: countedCodCentsByLoc,
+        truedUpAt: config?.trued_up_at || null,
+        storeToLoc: storeLocMap
+      });
       if (!cents) return { ...loc, pendingSwipeCents: 0 };
       const next = Math.round(Number(loc.cardEstimate || 0) * 100) - cents;
       return {
@@ -3268,7 +3209,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         level: safeBalanceLevel(next / 100, Number(loc.weeklyCodAvg || 0))
       };
     });
-  }, [perLocationBase, pendingSwipesByLoc, manualSwipes.rows, listedCodKeysByLoc, deductedCentsByLoc, swipeAlreadyReconciled]);
+  }, [perLocationBase, pendingSwipesByLoc, manualSwipes.rows, listedCodKeysByLoc, deductedCentsByLoc, countedCodCentsByLoc, config?.trued_up_at, storeLocMap]);
 
   // Auto-clear: a logged swipe disappears as soon as an EXACT COD delivery for
   // the same card exists, collected or not (owner rules Nov 22 2026 and

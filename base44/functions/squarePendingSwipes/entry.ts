@@ -40,6 +40,19 @@ async function squareFetch(path, method, accessToken, body) {
   return json;
 }
 
+/**
+ * SHORT PER-INSTANCE CACHE (owner report Dec 19 2026). The app-wide balances
+ * pipeline now asks for these swipes as well, because a driver's store card has
+ * to read the same number as the owner's, so several devices ask inside the same
+ * minute. The Square payments/orders calls are the expensive part of this probe;
+ * a warm instance answers a repeat within 90 seconds from memory instead of
+ * spending them again. Per-instance only and nothing is written anywhere: a cold
+ * start simply asks Square again, and the answer can never be older than the
+ * window the caller asked for.
+ */
+let SWIPE_CACHE = { key: '', at: 0, body: null };
+const SWIPE_CACHE_TTL_MS = 90_000;
+
 const prefixOf = (name) => {
   const m = String(name || '').match(/\(([A-Za-z]{2,4})\)/);
   return m ? m[1].toUpperCase() : null;
@@ -82,6 +95,11 @@ Deno.serve(async (req) => {
     const requested = Array.isArray(body?.location_ids) ? body.location_ids.map(String) : [];
     const locationIds = (requested.length ? requested : Array.from(new Set(configById.values()))).filter(Boolean);
     if (!locationIds.length) return Response.json({ success: true, by_location: {}, total: 0 });
+
+    const cacheKey = `${hours}|${[...locationIds].sort().join(',')}`;
+    if (SWIPE_CACHE.body && SWIPE_CACHE.key === cacheKey && Date.now() - SWIPE_CACHE.at < SWIPE_CACHE_TTL_MS) {
+      return Response.json({ ...SWIPE_CACHE.body, cached: true });
+    }
 
     const byLocation = {};
     const diagnostics = {};
@@ -225,7 +243,7 @@ Deno.serve(async (req) => {
       if (loc && names.length > 1) shared[loc] = names;
     }
 
-    return Response.json({
+    const payload = {
       success: true,
       window_hours: hours,
       generated_at: new Date().toISOString(),
@@ -233,7 +251,9 @@ Deno.serve(async (req) => {
       by_location: byLocation,
       diagnostics,
       shared_locations: shared
-    });
+    };
+    SWIPE_CACHE = { key: cacheKey, at: Date.now(), body: payload };
+    return Response.json(payload);
   } catch (e) {
     console.error('[squarePendingSwipes] failed:', e?.message || e);
     return Response.json({ success: false, error: e?.message || String(e) }, { status: 500 });

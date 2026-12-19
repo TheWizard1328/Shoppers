@@ -11,6 +11,7 @@ import { edmontonBusinessDayKey, edmontonWallString } from '@/components/utils/a
 import { codIsCollectedOnCard } from '@/components/square/codTenderAuthority';
 import { saveSummarySnapshot, getSummarySnapshot, deserializeSummary, saveLedgerWindows, getLedgerWindows } from '@/components/square/squareBalancesOfflineManager';
 import { buildSummaryPayload, publishSharedSnapshot, fetchLatestSharedSnapshot, subscribeSharedSnapshot } from '@/components/square/squareBalancesSharedSnapshot';
+import { countedCodCentsByLocOf, pendingSwipeCentsFor } from '@/components/square/pendingSwipeDeduction';
 import { offlineDB } from '@/components/utils/offlineDatabase';
 import { EDITOR_HOST_DEVICE_NAME } from '@/components/utils/deviceManager';
 // w329 moved these to ./balanceLevels.js. The re-export below does NOT create a local
@@ -2351,7 +2352,10 @@ function sumCardAdjustmentsByLoc(config, sinceIso = null) {
   return out;
 }
 
-function computeByLocId({ config, deliveryCredits, weeklyAvgByLoc, payoutsByLoc, payoutCentsByLoc, codOutstandingDetailed, marksMap, truedUpAt, countedIdsSet }) {
+function computeByLocId({ config, deliveryCredits, weeklyAvgByLoc, payoutsByLoc, payoutCentsByLoc, codOutstandingDetailed, marksMap, truedUpAt, countedIdsSet, pendingSwipesByLoc, manualSwipeRows, storeToLoc }) {
+  // The true-up's counted money identity, once for every location (see
+  // pendingSwipeDeduction.js).
+  const swipeCountedCents = countedCodCentsByLocOf(config?.trued_up_counted_keys, storeToLoc);
   // OWNER SPEC (Oct 7 2026): the credit side of the estimate comes STRICTLY
   // from delivery data — finished deliveries' Debit/Credit cod_payments,
   // net of the rate-sheet fee + loan% + folder% (loadDeliveryCardCredits).
@@ -2408,6 +2412,32 @@ function computeByLocId({ config, deliveryCredits, weeklyAvgByLoc, payoutsByLoc,
       // directive) but they still hold their charge off the card.
       ...((codOutstandingDetailed?.[loc.location_id]?.legacyDeductItems) || []),
     ];
+    // PENDING SWIPES (owner report Dec 19 2026: "Drivers are not getting the
+    // Pending swipe totals calculated into their balances"). A store card has ONE
+    // balance, so the app-wide pipeline now applies the same deduction the Square
+    // Balances page applies, through the same helper. The guards are identical:
+    // a swipe from before the last true-up, a swipe that is the same money as a
+    // listed COD, and a logged swipe that matches a COD already deducting are all
+    // skipped.
+    const swipeListedKeys = new Set();
+    const swipeDeductedCents = new Set();
+    for (const it of outstandingItems) {
+      const c = Math.round(Number(it?.amount || 0) * 100);
+      if (!(c > 0)) continue;
+      swipeDeductedCents.add(c);
+      const nm = String(it?.patient || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      if (nm) swipeListedKeys.add(`${nm}|${c}`);
+    }
+    const swipeCents = pendingSwipeCentsFor({
+      locId: loc.location_id,
+      squareRows: pendingSwipesByLoc?.[loc.location_id] || [],
+      manualRows: manualSwipeRows || [],
+      listedKeys: swipeListedKeys,
+      deductedCents: swipeDeductedCents,
+      countedCentsByLoc: swipeCountedCents,
+      truedUpAt,
+      storeToLoc
+    }).cents;
     // Owner rule Oct 6 2026 + Oct 7 2026 fix: deducted CODs (active OR
     // completed post-True-Up) keep deducting; "Not Tapped" marks never deduct.
     // Pre-True-Up CODs flagged "already counted" (Oct 8 2026): IDs snapshotted
@@ -2454,7 +2484,7 @@ function computeByLocId({ config, deliveryCredits, weeklyAvgByLoc, payoutsByLoc,
     // is added back so the estimate stops reading short by that amount.
     const adjCents = adjustmentCentsByLoc.get(String(loc.location_id)) || 0;
     const transferCents = transferCentsByLoc.get(String(loc.location_id)) || 0;
-    const cardEstimate = (Math.round(Number(loc.card_start || 0) * 100) + Math.round(credits * 100) - Math.round(withdrawn * 100) - pendingDeductCents + adjCents + transferCents) / 100;
+    const cardEstimate = (Math.round(Number(loc.card_start || 0) * 100) + Math.round(credits * 100) - Math.round(withdrawn * 100) - pendingDeductCents - swipeCents + adjCents + transferCents) / 100;
     const codAvg = Math.round(Number(weeklyAvgByLoc?.[loc.location_id] || 0) * 100) / 100;
     byLocId.set(loc.location_id, {
       name: loc.name || loc.location_id,
@@ -2470,6 +2500,7 @@ function computeByLocId({ config, deliveryCredits, weeklyAvgByLoc, payoutsByLoc,
       // Full balance-scope deduction (incl. past-window rows the page hides).
       balanceDeduction: Math.round(pendingDeductCents) / 100,
       storeCardSpend: Math.round(storeCardSpend * 100) / 100,
+      pendingSwipeCents: Math.round(swipeCents) / 100,
       level: safeBalanceLevel(cardEstimate, codAvg),
     });
   }
@@ -2574,8 +2605,27 @@ async function loadSummary(force, uid, fresh = false) {
       if (!payoutCentsByLoc.has(pw.location_id)) payoutCentsByLoc.set(pw.location_id, []);
       payoutCentsByLoc.get(pw.location_id).push(Math.round(Number(pw.amount_cents || 0)));
     }
+    // PENDING SWIPE INPUTS (owner report Dec 19 2026). Read-only and best-effort:
+    // Square's live swipes for these locations plus the manually logged ones. A
+    // failed probe must never break the badge, so both fall back to empty and the
+    // card simply shows no swipe deduction until the next pass. The backend keeps
+    // a short cache of the Square answer (see squarePendingSwipes) so N devices do
+    // not each spend a Square call on it.
+    const swipeLocIds = (config?.locations || []).map((l) => String(l?.location_id || '')).filter(Boolean);
+    const [squareSwipesRes, manualSwipePage] = await Promise.all([
+      swipeLocIds.length
+        ? base44.functions.invoke('squarePendingSwipes', { hours: 18, location_ids: swipeLocIds }).catch(() => null)
+        : Promise.resolve(null),
+      base44.entities.PendingCardSwipe.filter(
+        { status: { $in: ['open', 'cleared'] } },
+        { sort: '-swiped_at', limit: 200 }
+      ).catch(() => [])
+    ]);
+    const pendingSwipesByLoc = (squareSwipesRes?.data || squareSwipesRes || {})?.by_location || {};
+    const manualSwipeRows = (Array.isArray(manualSwipePage) ? manualSwipePage : (manualSwipePage?.items || []))
+      .filter((r) => String(r?.status || '') === 'open');
     const data = {
-      byLocId: config ? computeByLocId({ config, deliveryCredits, codOutstanding, weeklyAvgByLoc: weeklyAvgByLocFromStores(stl, weekly), payoutsByLoc: payoutsLoc, payoutCentsByLoc, codOutstandingDetailed, marksMap, truedUpAt: config?.trued_up_at || null, countedIdsSet: new Set((config?.trued_up_counted_ids || []).map(String)) }) : new Map(),
+      byLocId: config ? computeByLocId({ config, deliveryCredits, codOutstanding, weeklyAvgByLoc: weeklyAvgByLocFromStores(stl, weekly), payoutsByLoc: payoutsLoc, payoutCentsByLoc, codOutstandingDetailed, marksMap, truedUpAt: config?.trued_up_at || null, countedIdsSet: new Set((config?.trued_up_counted_ids || []).map(String)), pendingSwipesByLoc, manualSwipeRows, storeToLoc: stl }) : new Map(),
       payoutsByLoc: payoutsLoc,
       storeToLoc: stl,
       weeklyByStore: weekly,

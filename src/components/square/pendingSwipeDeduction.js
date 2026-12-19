@@ -1,0 +1,141 @@
+/**
+ * pendingSwipeDeduction — ONE implementation of "pending swipes reduce the card",
+ * shared by the Square Balances page and by the app-wide balances pipeline.
+ *
+ * WHY (owner report Dec 19 2026): "The drivers Square Balances are off. For Mathew
+ * I am seeing $158.26 for BD ... but when I look at the Balances I see $10.31 ...
+ * Drivers are not getting the Pending swipe totals calculated into their
+ * balances." Two separate bugs produced that:
+ *   1. the page's swipe probe was enabled only for the owner, so a driver's own
+ *      Balances page never fetched the swipes and never subtracted them, and
+ *   2. the shared summary (sidebar badge, hover balloon, forecast) had no swipe
+ *      term at all, so it showed the pre-swipe number for EVERY role.
+ * A store card has one balance, so the deduction now lives here and both
+ * consumers call it. Nothing in this file reads or writes anything.
+ *
+ * The three double-count guards are the owner's own reports, ported verbatim:
+ *   - a swipe that existed BEFORE the last true-up is already inside the balance
+ *     he typed (Dec 11 2026, Londonderry 60.99 instead of 125.47),
+ *   - a swipe whose item name resolves to a COD already listed as uncollected is
+ *     that same COD (Dec 2 2026, Barb Ostashek 71.85), and
+ *   - a logged swipe whose cents match a COD already deducting here is the same
+ *     money (Dec 11 2026, Guy Gravel 45.42).
+ */
+
+import { edmontonBusinessDayKey } from '@/components/utils/albertaTime';
+
+/**
+ * Base44 stamps created_date as UTC with NO zone marker ("2026-12-11T04:53:53"),
+ * and JS reads a bare date-time as LOCAL, which made every swipe logged today
+ * look newer than a true-up taken hours earlier. Stamp it UTC unless the string
+ * already carries a zone.
+ */
+export function swipeStampMs(row) {
+  const raw = row?.created_at || row?.created_date || row?.swiped_at || null;
+  if (!raw) return NaN;
+  const str = String(raw).trim();
+  const hasZone = /(?:z|[+-]\d{2}:?\d{2})$/i.test(str);
+  const t = new Date(hasZone ? str : `${str}Z`).getTime();
+  return Number.isFinite(t) ? t : NaN;
+}
+
+/** "MM/DD(ABBREV)-Patient" as Square item names are written. */
+function parseCatalogItemName(raw) {
+  const str = String(raw || '');
+  const m = str.match(/^\s*(\d{1,2})\/(\d{1,2})\s*\(([A-Za-z]{2,4})\)\s*-?\s*(.*)$/);
+  if (!m) return null;
+  return { month: Number(m[1]), day: Number(m[2]), abbrev: m[3].toUpperCase(), patientName: (m[4] || '').trim() };
+}
+
+function catalogDateFromName(parsed, todayStr) {
+  if (!parsed) return null;
+  const [y, m, d] = String(todayStr || '').split('-').map(Number);
+  if (!y || !m || !d) return null;
+  const pad = (n) => String(n).padStart(2, '0');
+  let year = y;
+  // A name dated later in the year than today belongs to last year (December
+  // items read in January).
+  if (parsed.month > m + 1) year = y - 1;
+  return `${year}-${pad(parsed.month)}-${pad(parsed.day)}`;
+}
+
+/**
+ * The true-up recorded each counted COD as "store_id|patient_id|cents". Map those
+ * cents onto the Square location so the same money is still recognised after the
+ * true-up, when the item name may be gone.
+ */
+export function countedCodCentsByLocOf(countedKeys, storeToLoc) {
+  const out = {};
+  for (const k of countedKeys || []) {
+    const parts = String(k || '').split('|');
+    const storeId = parts[0];
+    const cents = Number(parts[2]);
+    if (!storeId || !Number.isFinite(cents) || !cents) continue;
+    const locId = storeToLoc?.get?.(String(storeId)) || null;
+    if (!locId) continue;
+    (out[locId] = out[locId] || new Set()).add(Math.round(cents));
+  }
+  return out;
+}
+
+/** A swipe the last true-up already reconciled must never deduct again. */
+export function isSwipeAlreadyReconciled({ locId, row, countedCentsByLoc, truedUpAt, storeToLoc }) {
+  const tu = truedUpAt ? new Date(truedUpAt).getTime() : null;
+  const at = swipeStampMs(row);
+  // (1) A swipe that already existed when the true-up was taken is inside the
+  // real card balance the owner typed.
+  if (tu != null && Number.isFinite(at)) return at <= tu;
+  // (2) No timestamp: fall back to the money identity the true-up recorded.
+  const set = countedCentsByLoc?.[String(locId)];
+  if (!set || !set.size) return false;
+  if (!set.has(Math.round(Number(row?.amount_cents || 0)))) return false;
+  if (tu == null) return true;
+  const parsed = parseCatalogItemName(row?.item_name);
+  const day = parsed ? catalogDateFromName(parsed, edmontonBusinessDayKey(new Date())) : null;
+  return day ? day <= edmontonBusinessDayKey(new Date(tu)) : false;
+}
+
+const normKey = (name, amount) => {
+  const n = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return n ? `${n}|${Math.round(Number(amount || 0) * 100)}` : '';
+};
+
+/**
+ * Cents a location's card must lose to swipes that are on the card but not yet a
+ * delivery. `squareRows` are Square's own live swipes for the location,
+ * `manualRows` the logged ones (any location), `listedKeys` the "name|cents" of
+ * CODs already listed as uncollected for the location and `deductedCents` the
+ * cents already deducting as CODs there.
+ */
+export function pendingSwipeCentsFor({
+  locId,
+  squareRows = [],
+  manualRows = [],
+  listedKeys = null,
+  deductedCents = null,
+  countedCentsByLoc = null,
+  truedUpAt = null,
+  storeToLoc = null,
+}) {
+  const reconciled = (row) => isSwipeAlreadyReconciled({ locId, row, countedCentsByLoc, truedUpAt, storeToLoc });
+  const squareCents = (squareRows || [])
+    .filter((r) => {
+      if (reconciled(r)) return false;
+      if (!listedKeys || !listedKeys.size) return true;
+      const parsed = parseCatalogItemName(r?.item_name);
+      const k = normKey(parsed?.patientName || r?.item_name, Number(r?.amount_cents || 0) / 100);
+      return !(k && listedKeys.has(k));
+    })
+    .reduce((sum, r) => sum + Math.round(Number(r.amount_cents || 0)), 0);
+  const manualCents = (manualRows || [])
+    .filter((r) => String(r.location_id || '') === String(locId))
+    .filter((r) => !reconciled(r))
+    .filter((r) => {
+      const cents = Math.round(Number(r.amount_cents || 0));
+      // Same money as a COD already deducting here: never charge the card twice.
+      if (cents > 0 && deductedCents && deductedCents.has(cents)) return false;
+      return true;
+    })
+    .reduce((sum, r) => sum + Math.round(Number(r.amount_cents || 0)), 0);
+  return { cents: squareCents + manualCents, squareCents, manualCents };
+}
