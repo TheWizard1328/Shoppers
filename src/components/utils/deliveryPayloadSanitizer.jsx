@@ -232,11 +232,19 @@ export const sanitizeDeliveryPayload = async (delivery = {}, options = {}) => {
       clean.cod_card_spend_at = '';
       if (typeof clean.delivery_notes === 'string') {
         const lc = clean.delivery_notes.toLowerCase();
-        const hasMarker = lc.includes('collected in cash.')
+        // REFUND (owner report Dec 18 2026): "it is adding a Collected as cash to
+        // the notes as well. Please take this out for refund requests." A Refund
+        // row is NOT cash collected, so it gets its own marker and never the
+        // cash one, and a note that already says Refund Requested. is treated as
+        // marked.
+        const hasRefundMarker = lc.includes('refund requested.');
+        const hasMarker = hasRefundMarker
+          || lc.includes('collected in cash.')
           || lc.includes('collected by cheque.')
           || lc.includes('collected by e-transfer.');
         if (!hasMarker) {
-          const marker = types.includes('cheque') ? 'Collected by cheque.'
+          const marker = types.includes('refund') ? 'Refund Requested.'
+            : types.includes('cheque') ? 'Collected by cheque.'
             : types.includes('e-transfer') ? 'Collected by e-transfer.'
             : 'Collected in cash.';
           clean.delivery_notes = clean.delivery_notes ? `${clean.delivery_notes} ${marker}` : marker;
