@@ -10,6 +10,19 @@ import { getOrFetchHereApiKey } from "@/components/utils/hereApiKeyStore";
 import { getOrFetchPolylineConfig } from "@/components/utils/polylineKeyStore";
 import { pickDeviationVias } from "@/components/utils/deviationViaPicker";
 import { getMultiStopRouteByProvider } from "@/components/utils/routePolylineGenerator";
+// ── Driven-slice sanity (Dec 19 2026) ───────────────────────────────────────
+// A breadcrumb slice only stands in for a leg when it is a REAL driven path.
+// Mathew's Dec 18 route had slices of 1, 2 and 5 points (gappy GPS), and the
+// repolyline FAB accepted them as "the path the driver actually drove",
+// overwriting real routed legs with 2-point straight stubs. The owner saw
+// dashed straight lines across the whole route: "It is clearing all the current
+// polylines or overwriting them with faulty data."
+const RECORDED_LEG_MAX_KM = 200;            // a corrupt-precision slice is thousands of km
+const RECORDED_LEG_END_TOLERANCE_KM = 2;    // the trail has to end at its own stop
+const RECORDED_LEG_MIN_POINTS = 3;          // 2 points is a straight line, never a drive
+const RECORDED_LEG_START_TOLERANCE_KM = 2;  // the trail has to start at its predecessor
+const RECORDED_LEG_MIN_RATIO = 0.95;        // a driven path is never shorter than the straight line
+
 import { getInterStoreLocationSync, isInterStoreDelivery } from "@/components/utils/interStoreDisplayName";
 import { Loader2, RotateCcw } from "lucide-react";
 import { useOptimizationEngineMode } from '@/components/utils/serverOptimizationMode';
@@ -735,6 +748,16 @@ export default function ResetPolylinesButton({
     const mergeUpdate = (id, fields) => {
       pendingUpdates.set(id, { ...(pendingUpdates.get(id) || {}), ...fields });
     };
+    // EVERY leg this button writes is stamped with the stop_order it was drawn
+    // FOR (the w285 invariant: a stored leg is valid only when
+    // polyline_from_order === stop_order). The button used to write geometry and
+    // leave the old stamp in place, so a renumbered route kept stamps like
+    // from_order 6 on stop 1 (Mathew's Dec 18 route, Dec 19 2026 report) and every
+    // downstream audit read the fresh legs as orphans and redrew them again.
+    const mergeLeg = (id, stopOrder, fields) => {
+      const ord = Number(stopOrder);
+      mergeUpdate(id, { ...fields, polyline_from_order: Number.isFinite(ord) && ord > 0 ? ord : null });
+    };
 
     // Full breadcrumb coverage — apply ONLY the sealed driven paths.
     if (allStopsSealed) {
@@ -745,7 +768,12 @@ export default function ResetPolylinesButton({
         // a direct copy renders as garbage (owner-confirmed corruption).
         const deliveryPoly = breadcrumbToDeliveryPolyline(seg.encoded_polyline);
         if (!deliveryPoly) continue;
-        mergeUpdate(d.id, {
+        // A sliver is not a driven path — leave the leg alone rather than blanking it.
+        if (decodeGooglePolyline(deliveryPoly).length < RECORDED_LEG_MIN_POINTS) {
+          console.warn(`[ResetPolylinesButton] sealed slice for stop ${d.stop_order} has too few points — kept the existing leg`);
+          continue;
+        }
+        mergeLeg(d.id, d.stop_order, {
           encoded_polyline: deliveryPoly,
           ...(seg.transport_mode ? { transport_mode: seg.transport_mode } : {}),
         });
@@ -800,8 +828,6 @@ export default function ResetPolylinesButton({
     // never driven — or whose trail is unusable — are routed. On Robert's route
     // that is 30 of 32 legs free, the two unusable ones cost one call each, and
     // the loops cost nothing because their legs are recorded too.
-    const RECORDED_LEG_MAX_KM = 200;          // a corrupt-precision slice is thousands of km
-    const RECORDED_LEG_END_TOLERANCE_KM = 2;  // the trail has to end at its own stop
     const _ptKm = (a, b) => {
       const dLat = (Number(b[0]) - Number(a[0])) * 111.32;
       const dLon = (Number(b[1]) - Number(a[1])) * 111.32 * Math.max(Math.cos(((Number(a[0]) + Number(b[0])) / 2) * Math.PI / 180), 0.01);
@@ -831,6 +857,20 @@ export default function ResetPolylinesButton({
       } catch (_) { /* leave unresolved — that leg gets routed */ }
     }));
 
+    // Where each stop's leg must START: its predecessor in committed order, or
+    // the home/store origin for the first leg. Used to prove a recorded slice is
+    // really this stop's driven path and not a sliver from somewhere else.
+    const _orderedForTrail = sorted.filter(d => d.status !== 'cancelled');
+    const _prevPointById = new Map();
+    _orderedForTrail.forEach((d, i) => {
+      const prev = i > 0 ? _orderedForTrail[i - 1] : null;
+      const pc = prev ? _coordsById.get(prev.id) : null;
+      const pt = pc
+        ? [Number(pc.latitude), Number(pc.longitude)]
+        : (homePosition ? [Number(homePosition.latitude), Number(homePosition.longitude)] : null);
+      _prevPointById.set(d.id, pt && Number.isFinite(pt[0]) && Number.isFinite(pt[1]) ? pt : null);
+    });
+
     // Recorded legs: only a stop that was actually driven has a driven path.
     const _recordedLegs = new Map(); // deliveryId → { polyline, transportMode, lengthKm }
     const _recordedRejects = [];
@@ -843,7 +883,7 @@ export default function ResetPolylinesButton({
       const polyline = breadcrumbToDeliveryPolyline(seg.encoded_polyline); // 1e7 → 1e5, junk dropped
       if (!polyline) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: 'undecodable slice' }); continue; }
       const pts = decodeGooglePolyline(polyline);
-      if (pts.length < 2) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: `slice has ${pts.length} point(s)` }); continue; }
+      if (pts.length < RECORDED_LEG_MIN_POINTS) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: `slice has only ${pts.length} point(s) — a sliver, not a driven path` }); continue; }
       let lenKm = 0;
       for (let i = 1; i < pts.length; i += 1) lenKm += _ptKm(pts[i - 1], pts[i]);
       if (lenKm > RECORDED_LEG_MAX_KM) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: `slice is ${lenKm.toFixed(0)}km long` }); continue; }
@@ -851,15 +891,25 @@ export default function ResetPolylinesButton({
       if (c && Number.isFinite(Number(c.latitude))) {
         const endKm = _ptKm(pts[pts.length - 1], [Number(c.latitude), Number(c.longitude)]);
         if (endKm > RECORDED_LEG_END_TOLERANCE_KM) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: `slice ends ${endKm.toFixed(1)}km from the stop` }); continue; }
+        // START + LENGTH proof (Dec 19 2026): the slice must begin where the leg
+        // begins and cover at least the straight-line distance to its stop.
+        const prevPt = _prevPointById.get(d.id);
+        if (prevPt) {
+          const startKm = _ptKm(pts[0], prevPt);
+          if (startKm > RECORDED_LEG_START_TOLERANCE_KM) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: `slice starts ${startKm.toFixed(1)}km from its predecessor` }); continue; }
+          const straightKm = _ptKm(prevPt, [Number(c.latitude), Number(c.longitude)]);
+          if (lenKm < straightKm * RECORDED_LEG_MIN_RATIO) { _recordedRejects.push({ order: Number(d.stop_order) || null, why: `slice is ${lenKm.toFixed(2)}km but the leg is ${straightKm.toFixed(2)}km — shorter than the straight line` }); continue; }
+        }
       }
       _recordedLegs.set(d.id, {
         polyline,
         transportMode: seg.transport_mode || d.transport_mode || 'driving',
         lengthKm: lenKm,
+        stopOrder: Number(d.stop_order) || null,
       });
     }
     for (const [id, leg] of _recordedLegs) {
-      mergeUpdate(id, {
+      mergeLeg(id, leg.stopOrder, {
         encoded_polyline: leg.polyline,
         ...(leg.transportMode ? { transport_mode: leg.transportMode } : {}),
       });
@@ -928,7 +978,7 @@ export default function ResetPolylinesButton({
         results.forEach((r, j) => {
           if (!r?.deliveryId || !r?.encoded_polyline) return;
           drawnByStop[j] = { deliveryId: r.deliveryId, polyline: r.encoded_polyline, dist: r.estimated_distance_km, dur: r.estimated_duration_minutes };
-          mergeUpdate(r.deliveryId, {
+          mergeLeg(r.deliveryId, stopPoints[j]?.delivery?.stop_order, {
             encoded_polyline: r.encoded_polyline,
             transport_mode: mode,
             ...(r.estimated_distance_km != null ? { estimated_distance_km: r.estimated_distance_km } : {}),
@@ -1104,8 +1154,13 @@ export default function ResetPolylinesButton({
       // a direct copy renders as garbage (owner-confirmed corruption).
       const deliveryPoly = breadcrumbToDeliveryPolyline(seg.encoded_polyline);
       if (!deliveryPoly) continue;
+      // Same sliver rule: a 1-2 point sealed slice must not overwrite a real leg.
+      if (decodeGooglePolyline(deliveryPoly).length < RECORDED_LEG_MIN_POINTS) {
+        console.warn(`[ResetPolylinesButton] Pass 3 — sealed slice for stop ${d.stop_order} is a sliver, keeping the routed leg`);
+        continue;
+      }
 
-      mergeUpdate(d.id, {
+      mergeLeg(d.id, d.stop_order, {
         encoded_polyline: deliveryPoly,
         ...(seg.transport_mode ? { transport_mode: seg.transport_mode } : {}),
       });
@@ -1181,7 +1236,7 @@ export default function ResetPolylinesButton({
           : (homePosition ? [Number(homePosition.latitude), Number(homePosition.longitude)] : null);
         if (!from) { _stillMissing.push(Number(d.stop_order) || null); continue; }
         const straight = encodeGooglePolyline([from, [Number(c.latitude), Number(c.longitude)]]);
-        mergeUpdate(d.id, {
+        mergeLeg(d.id, d.stop_order, {
           encoded_polyline: straight,
           transport_mode: String(d.transport_mode || 'driving').toLowerCase() === 'cycling' ? 'cycling' : 'driving',
         });
