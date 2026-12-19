@@ -942,21 +942,15 @@ export default function ResetPolylinesButton({
       }).filter(Boolean);
       if (stopPoints.length === 0) return;
       if (!originPoint && stopPoints.length < 2) return;
-      let chain = originPoint
+      // OWNER RULE (Dec 19 2026): "also the deviation points for each stop need to
+      // be taken in as waypoints too when repolylining." Every stop's deviation
+      // points ride the SAME chain as waypoints on its inbound leg — they are
+      // never shed to save a call. Google accepts 25 points per request, so a
+      // chain past that splits and each split is a billed call; the count is
+      // reported in the toast instead of hiding the vias.
+      const chain = originPoint
         ? buildPointChain(originPoint, stopPoints)
         : buildPointChain(stopPoints[0], stopPoints.slice(1));
-      // ONE CALL IS THE BUDGET, so when deviation vias would push the chain past
-      // the provider's 25-point cap (a 23-stop route with 14 vias is 38 points =
-      // 2 billed calls) the vias give way: one call beats two.
-      if (polylineProvider === 'google' && _googleChunks(chain.points.length) > 1) {
-        const _slim = originPoint
-          ? buildPointChain(originPoint, stopPoints, () => false)
-          : buildPointChain(stopPoints[0], stopPoints.slice(1), () => false);
-        if (_googleChunks(_slim.points.length) < _googleChunks(chain.points.length)) {
-          console.log(`[ResetPolylinesButton] chain ${chain.points.length} pts would need ${_googleChunks(chain.points.length)} calls — dropping deviation vias to stay at ${_googleChunks(_slim.points.length)}`);
-          chain = _slim;
-        }
-      }
       const deviaTotal = chain.info.viaCounts.reduce((sum, n) => sum + n, 0);
       deviationViasTotal += deviaTotal;
       const _chunks = polylineProvider === 'google' ? _googleChunks(chain.points.length) : 1;
