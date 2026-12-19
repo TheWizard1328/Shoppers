@@ -1254,6 +1254,15 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // ── Manual Card Spend marks (owner spec Oct 6 2026) ──
   const [manualSpendMarks, setManualSpendMarks] = useState({});
   const manualSpendMarksRef = useRef({});
+  // REFUND HOLDS A COD OFF THE UNCOLLECTED LISTS (owner rule Dec 18 2026): "if a
+  // delivery is in the Refunding or Request Refund state it should not appear in
+  // either of the Uncollected sections." A refund request never touches Square,
+  // so the COD's register item stays ACTIVE and the catalogue pass kept painting
+  // it as money still owed. Filled from the same local delivery mirror the
+  // catalogue pass already reads, then used to drop the row from BOTH Uncollected
+  // lists (and therefore from the Uncollected By Driver cards, which are built
+  // from those rows).
+  const refundHoldIdsRef = useRef(new Set());
   // COLLECTION TYPE STICKINESS (owner report Dec 17 2026: "every time the balances
   // page does a background refresh some of the Collection Type badges flicker
   // between different payment types"). A collected row's badge word comes from two
@@ -1590,6 +1599,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       // delivery's driver_name (ids alone are unreadable on screen).
       const driverNameByDelivery = new Map();
       const refundedDeliveryIds = new Set();
+      const refundHeldIds = new Set();
       try {
         // Month-at-a-time (owner directive Dec 1 2026): the COD map only needs
         // id -> driver stamps, and a year of rows read in one go timed out.
@@ -1597,9 +1607,18 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         (allDel || []).forEach((dd) => {
           // A refunded COD's register item must not resurface as a Pending row.
           if (dd?.id && dd?.cod_refunded_at) refundedDeliveryIds.add(String(dd.id));
+          // A REQUESTED refund (Refunding) is not money still owed either — the
+          // card swipe stands until the refund is processed, and the row already
+          // reads Refunding in Collected (w361). Held off the Uncollected lists.
+          if (dd?.id && (dd?.cod_refund_requested === true
+            || (Array.isArray(dd?.cod_payments) && dd.cod_payments.some((pm) => String(pm?.type || '').toLowerCase().startsWith('refund'))))) {
+            refundHeldIds.add(String(dd.id));
+          }
           if (dd?.id && dd?.driver_id) driverByDelivery.set(String(dd.id), String(dd.driver_id));
           if (dd?.id && dd?.driver_name) driverNameByDelivery.set(String(dd.id), String(dd.driver_name));
         });
+        // Published for the list builder below (a failed read keeps the last good set).
+        refundHoldIdsRef.current = refundHeldIds;
       } catch {/* fall through — unstamped catalog rows are driver-hidden */}
       const _cacheWarm = _catalogSweep.rows && Date.now() - _catalogSweep.at < CATALOG_SWEEP_TTL_MS;
       let itemsRaw;
@@ -5114,7 +5133,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                   // still exists, which is exactly what the sync controls.
                   const _openStop = (it) => !!(it.pendingPickup || it.inTransit || it.failed);
                   const _srcRows = [...deliveryRows.filter(_openStop), ...catRows];
-                  const combinedSrc = !driverScopeId ? _srcRows : _srcRows.filter((it) => String(it.driver_id || '') === driverScopeId);
+                  // REFUND HOLD (owner rule Dec 18 2026): a delivery that is Refunding or
+                  // Request Refund is not uncollected money — it is card money on its way
+                  // back — so it is dropped here, before both Uncollected lists are split
+                  // out and before the Uncollected By Driver cards are fed from them.
+                  const _notRefundHeld = (it) => !it?.delivery_id || !refundHoldIdsRef.current?.has(String(it.delivery_id));
+                  const combinedSrc = (!driverScopeId ? _srcRows : _srcRows.filter((it) => String(it.driver_id || '') === driverScopeId)).filter(_notRefundHeld);
                   // Owner spec (Oct 6 2026): cash-collected CODs STAY in
                   // Uncollected / Past uncollected — they are technically
                   // uncollected until processed back to the Square card. They
