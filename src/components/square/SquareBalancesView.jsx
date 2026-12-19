@@ -2502,6 +2502,11 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           storedCardP: null,
           netAmount: settledC / 100,
           feeParts: { fee: feeC / 100, folder: folderC / 100, loan: loanC / 100 },
+          // OWNER REPORT (Dec 19 2026): "Suzie Johnston is supposed to be part
+          // of the multi collected transaction not as a single." The row has no
+          // delivery, so it carries the swipe's transaction key itself and the
+          // combining pass below groups it with the sibling COD items.
+          __txKey: String(e.square_id || '').replace(/:[^:]*$/, '') || null,
           ledgerOnly: true,
         });
       }
@@ -2580,7 +2585,11 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           if (!e?.id || seenEntryId.has(e.id)) continue;
           seenEntryId.add(e.id);
           if (!isCollectedLedgerStatus(e?.status)) continue;
-          if (!e?.square_id || !e?.delivery_id) continue;
+          // An entry with NO delivery is still part of its transaction (owner
+          // report Dec 19 2026): it is indexed so a combined card can sum the
+          // swipe's real split cents, including a collection whose delivery is
+          // gone. entryByDelivery below stays delivery-only.
+          if (!e?.square_id) continue;
           // OWNER REPORT (Nov 17 2026): a five-COD ring swiped on Nov 16 showed
           // as five separate cards. The rows were split correctly (one child per
           // delivery, same transaction prefix), but this pass only combined
@@ -2597,6 +2606,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           // ring while the third moved to today's payment, so one swipe rendered
           // as TWO transactions. The latest collection is the one that took the
           // money, so it is the one the row belongs to.
+          if (!e?.delivery_id) continue;
           const _prevEntry = entryByDelivery.get(String(e.delivery_id));
           if (!_prevEntry || String(e.occurred_at || '') >= String(_prevEntry.occurred_at || '')) {
             entryByDelivery.set(String(e.delivery_id), e);
@@ -2618,13 +2628,14 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         const ungrouped = [];
         for (const r of allRows) {
           const e = r.delivery_id ? entryByDelivery.get(String(r.delivery_id)) : null;
-          if (e) {
+          const ownTx = e ? null : (r.__txKey || null);
+          if (e || ownTx) {
             // OWNER RULE (Dec 5 2026): one Square payment can cover COD items
             // from several stores (the 9:25 PM $100 ring: 3 LD, 1 CW, 1 HS,
             // 2 BD). Each store's share must stay on ITS OWN card, so the
             // group key carries the row's own bucket — a swipe still merges
             // into one combined card per store, never across stores.
-            const sq = `${txKeyOf(e.square_id)}::${r.__locId}`;
+            const sq = `${e ? txKeyOf(e.square_id) : ownTx}::${r.__locId}`;
             if (!groupsBySquare.has(sq)) groupsBySquare.set(sq, []);
             groupsBySquare.get(sq).push(r);
           } else {
@@ -2662,7 +2673,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           // cents. Square charged 0.22 fee on the 26.75 swipe while the card printed a
           // guessed 0.41 and shaved the settled net from 21.40 to 21.21. Look the
           // entries up by the bare transaction key.
-          const groupEntries = (entriesBySquare.get(String(sq).split('::')[0]) || []).filter((e) => groupDelIds.has(String(e.delivery_id)));
+          const groupEntries = (entriesBySquare.get(String(sq).split('::')[0]) || []).filter((e) =>
+            groupDelIds.has(String(e.delivery_id)) ||
+            (!e.delivery_id && String(e.location_id || '') === String(locId)));
           const grossC = Math.round(group.reduce((s, r) => s + r.amount, 0) * 100);
           const label = group.find((r) => r.collectedLabel === 'Debit')?.collectedLabel || group[0].collectedLabel || 'Debit';
           const feeC0 = sumCents(groupEntries, 'fee_cents');
@@ -2695,8 +2708,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             delivery_id: null, // combined card — per-delivery actions don't apply
             combinedCount: group.length,
             combinedItems: group.map((r) => ({ storeAbbrev: r.storeAbbrev || null, storeColor: r.storeColor || null, patientName: r.patientName || null, amount: r.amount, sub: r.sub || null })),
-            driver_id: group[0].driver_id || null,
-            driverName: group[0].driverName || null,
+            driver_id: group.find((r) => r.driver_id)?.driver_id || null,
+            driverName: group.find((r) => r.driverName)?.driverName || null,
             patientName: names.join(' + ') || 'COD',
             storeAbbrev: group[0].storeAbbrev || null,
             storeColor: group[0].storeColor || null,
