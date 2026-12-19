@@ -8,7 +8,9 @@ import { generateDriverColor, getContrastColor } from "@/components/utils/colorG
 import { isAppOwner, userHasRole } from "@/components/utils/userRoles";
 import { isPinnedAppOwnerViewer } from "@/components/utils/portalWatchers";
 import { useAppData } from "@/components/utils/AppDataContext";
-import { loadFailedRefundMarksMap } from "@/components/square/useSquareBalancesSummary";
+import { loadFailedRefundMarksMap, markFailedCodRefunded } from "@/components/square/useSquareBalancesSummary";
+import { refundCodDelivery } from "@/components/square/codTenderActions";
+import { toast } from "sonner";
 
 // OWNER RULE (Nov 29 2026): a failed COD delivery that has not been marked
 // Refunded on the Square Balances page (and has no matching Return delivery
@@ -309,6 +311,41 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
   };
 
   const sorted = useMemo(() => rows.slice().sort((a, b) => String(b.delivery_date || '').localeCompare(String(a.delivery_date || ''))), [rows]);
+
+  // OWNER REQUEST (Dec 19 2026): "on the Refunds requested by drivers dialogue I
+  // need a way to mark any item as settled or refunded so it is cleared from the
+  // refund requested list. I have this ability on the Square Balances page, now I
+  // need it on the Refunds requested by drivers dialogue too. ... Only visible to
+  // me the App Owner." The button runs the SAME action the Balances row would: a
+  // driver's refund request takes the Refunded tender (refundCodDelivery, which
+  // stamps cod_refunded_at with the original tender and retires the catalog item),
+  // while a failed COD takes the manual refunded mark (markFailedCodRefunded, the
+  // Failed badge click). Either way the row clears on the next load.
+  const canMarkRefunded = isAppOwner(currentUser);
+  const [markingId, setMarkingId] = useState(null);
+  const markRefunded = async (d) => {
+    const id = String(d?.id || '');
+    if (!id || markingId) return;
+    setMarkingId(id);
+    try {
+      if (d?._refundRequested) {
+        const res = await refundCodDelivery({ deliveryId: id });
+        if (!res?.ok) throw new Error(res?.message || 'Could not mark that COD refunded');
+      } else {
+        await markFailedCodRefunded(id, currentUser?.id || null);
+      }
+      setRows((prev) => prev.filter((r) => String(r?.id || '') !== id));
+      try {
+        window.dispatchEvent(new CustomEvent('deliveriesUpdated'));
+        window.dispatchEvent(new CustomEvent('squareBalancesChanged'));
+      } catch { /* no window */ }
+      toast.success('Marked Refunded — cleared from this list');
+    } catch (e) {
+      toast.error(e?.message || 'Could not mark that COD refunded');
+    } finally {
+      setMarkingId(null);
+    }
+  };
   // REFUND REQUESTS (owner request Dec 18 2026): the same red pill carries both
   // kinds of pending refund — a failed COD that still needs one, and a refund a
   // driver has explicitly requested on a stop card.
@@ -436,6 +473,17 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
                             </div>
                           );
                         })()}
+                        {canMarkRefunded &&
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={(e) => {e.stopPropagation();markRefunded(d);}}
+                          disabled={markingId === String(d.id)}
+                          title="Mark this COD Refunded and clear it from the refund list"
+                          className="mt-2 h-7 w-full px-2 text-[11px] font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60">
+                          {markingId === String(d.id) ? 'Marking…' : 'Refunded'}
+                        </Button>
+                        }
                       </div>
                     </div>
                     {(() => {
