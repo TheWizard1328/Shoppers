@@ -2747,7 +2747,16 @@ function DeliveryMap({
       const padX = ((crosshairPadding.paddingTopLeft?.[0]) || 0) + ((crosshairPadding.paddingBottomRight?.[0]) || 0);
       const padY = (crosshairPadding.topPadding || 0) + (crosshairPadding.bottomPadding || 0);
       const lockZoom = getRadiusFitZoom({ latitude: completedRouteCity.latitude, radiusKm: COMPLETED_ROUTE_RADIUS_KM, mapSize: size, padX, padY });
-      map.setMaxZoom(Number.isFinite(lockZoom) ? lockZoom : DEFAULT_MAP_MAX_ZOOM);
+      const appliedLock = Number.isFinite(lockZoom) ? lockZoom : DEFAULT_MAP_MAX_ZOOM;
+      map.setMaxZoom(appliedLock);
+      // Pull the view back to the overview when the driver is still zoomed in
+      // past it. Leaving the live zoom ABOVE maxZoom is what fed Map.stop()'s
+      // setZoom(_limitZoom(_zoom)) re-entry loop and crashed Sharuk's phone with
+      // "Maximum call stack size exceeded" (Dec 20 2026). Clamping here means
+      // _zoom can never sit above maxZoom, so that loop cannot start.
+      if (map.getZoom() > appliedLock + 1e-6) {
+        map.setZoom(appliedLock, { animate: false });
+      }
     } else {
       map.setMaxZoom(DEFAULT_MAP_MAX_ZOOM);
     }

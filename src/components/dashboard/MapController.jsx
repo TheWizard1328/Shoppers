@@ -37,6 +37,30 @@ export default function MapController({
   const isDraggingRef = useRef(false);
   const hasMovedRef = useRef(false);
 
+  // ── stop() re-entrancy guard (crash fix, Dec 20 2026) ─────────────────────
+  // Leaflet's Map.stop() runs `this.setZoom(this._limitZoom(this._zoom))`
+  // UNCONDITIONALLY, and setZoom -> setView -> _resetView -> _moveStart fires
+  // 'zoomstart' again. Calling stop() from inside our zoomstart handler therefore
+  // re-enters this same handler. While the map's zoom sits ABOVE its maxZoom
+  // (which is exactly the completed-route state: the 20 km overview lowers
+  // maxZoom to ~11.4 under a map that is still at 16), _zoom never equals the
+  // clamped target, so every nested _resetView fires zoomstart again and the
+  // stack overflows:
+  //   RangeError: Maximum call stack size exceeded
+  //     at e._limitZoom <- e.stop <- e.zoomstart (Sharuk 39f5af47, 21:11Z today)
+  // One guarded call at a time breaks the cycle; the outer stop() still cancels
+  // the in-flight animation, which is the whole point of the call.
+  const stopReentryRef = useRef(false);
+  const stopInFlightAnimation = (map) => {
+    if (!map || stopReentryRef.current) return;
+    stopReentryRef.current = true;
+    try {
+      map.stop();
+    } finally {
+      stopReentryRef.current = false;
+    }
+  };
+
   // ── Authoritative phase/lock refs ─────────────────────────────────────────
   // MapController's event handlers (registered ONCE by useMapEvents) close over
   // these refs. We keep them in sync with the latest React props on every render
@@ -71,7 +95,9 @@ export default function MapController({
       
       // Cancel any in-flight programmatic animation so the user's pinch-zoom
       // doesn't fight with a GPS-triggered setView/fitBounds still playing.
-      mapInstance.stop();
+      // Guarded: stop() itself fires zoomstart, and re-entering here recursed
+      // until the stack overflowed (see stopReentryRef above).
+      stopInFlightAnimation(mapInstance);
       markUserMapControlActive();
       if (onMapInteraction) {
         onMapInteraction(true);
@@ -80,7 +106,7 @@ export default function MapController({
     dragstart: () => {
       // Cancel any in-flight programmatic pan/zoom animation so the user's drag
       // doesn't fight with a GPS-triggered setView/fitBounds that's still playing.
-      mapInstance.stop();
+      stopInFlightAnimation(mapInstance);
       isDraggingRef.current = true;
       hasMovedRef.current = false;
       markUserMapControlActive();
