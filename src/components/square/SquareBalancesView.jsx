@@ -12,7 +12,7 @@ import { toast } from "sonner";
 import { isAppOwner, userHasRole } from "@/components/utils/userRoles";
 import { sortUsers } from "@/components/utils/sorting";
 import { edmontonBusinessDayKey, edmontonWallString, parseAnyTimestamp } from "@/components/utils/albertaTime";
-import { countedCodCentsByLocOf, isSwipeAlreadyReconciled, pendingSwipeCentsFor } from '@/components/square/pendingSwipeDeduction';
+import { codKnownAtMs, countedCodCentsByLocOf, isSwipeAlreadyReconciled, pendingSwipeCentsFor, swipeStampMs } from '@/components/square/pendingSwipeDeduction';
 import { changeCodTender, refundCodDelivery } from "./codTenderActions";
 import { isCodRefundRequested, isCodRefunded } from './codRefundState';
 import { readTxKeyCache, writeTxKeyCache, rememberTxKeys, txKeyForRow, seedTxKeysFromRows } from './squareTxKeyCache';
@@ -2257,7 +2257,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         const st = String(d?.status || '').toLowerCase();
         // A cancelled/returned COD never deducts, so it can never retire a swipe.
         if (st === 'cancelled' || st === 'returned') continue;
-        const createdMs = new Date(d?.created_date || d?.updated_date || 0).getTime();
+        // WHEN THE COD BECAME KNOWN (owner report Dec 20 2026, Doris Ahl 66.96):
+        // the delivery already existed, the COD was entered hours later, and
+        // `created_date || updated_date` always picked created_date — so the
+        // COD looked older than the swipe and the match was refused. See
+        // codKnownAtMs for the full case.
+        const createdMs = codKnownAtMs(d);
         // The delivery's own identity travels with the match: the owner wants a
         // matched swipe's note to read the patient name and its badge the store
         // (owner request Dec 4 2026).
@@ -3227,15 +3232,20 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
     // existed BEFORE it was logged, so it cleared the instant it saved. A swipe
     // may only be cleared by a collection that happened AFTER it was logged.
     const claimedDeliveryIds = new Set();
+    // ZONE-AWARE (owner report Dec 20 2026): Base44 stamps created_date as UTC
+    // with no zone marker, and `new Date(bare)` reads it as LOCAL, so on an
+    // Edmonton phone every logged swipe looked 6-7 hours NEWER than it was. A
+    // collection stamped correctly in UTC then looked older than the log and a
+    // real match was refused. swipeStampMs appends the Z for bare stamps, so
+    // both sides of every comparison below are true instants.
     const loggedMs = (swipe) => {
-      const raw = swipe?.created_date || swipe?.swiped_at || null;
-      const ms = raw ? new Date(raw).getTime() : NaN;
+      const ms = swipeStampMs(swipe);
       return Number.isFinite(ms) ? ms : null;
     };
     const collectedMs = (row) => {
       const raw = row?.collected_at || row?.collectedAt || row?.actual_delivery_time ||
       row?.updated_date || row?.created_date || null;
-      const ms = raw ? new Date(raw).getTime() : NaN;
+      const ms = raw ? swipeStampMs({ created_date: raw }) : NaN;
       return Number.isFinite(ms) ? ms : null;
     };
     for (const swipe of manualSwipes.rows) {

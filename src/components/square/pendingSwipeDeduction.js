@@ -78,6 +78,33 @@ export function countedCodCentsByLocOf(countedKeys, storeToLoc) {
   return out;
 }
 
+/**
+ * When a delivery's COD became KNOWN, for retiring a logged swipe.
+ *
+ * OWNER REPORT (Dec 20 2026): "I entered a Pending swipe last night for $66.96,
+ * That COD was finally entered into the system for Doris Ahl in the last hour.
+ * but the Sync did not match the COD to collect to the pending swipe like it
+ * used to in the past." The delivery row already existed (created 2026-12-19
+ * 22:52Z); the 66.96 COD was only put on it at 2026-12-20 18:22Z, hours AFTER
+ * the swipe was logged at 08:08Z. The match test read
+ * `created_date || updated_date`, so created_date always won, the COD looked
+ * OLDER than the swipe, and the guard that exists to stop a swipe clearing the
+ * instant it saves refused the real match.
+ *
+ * So: for a COD that is still uncollected, a later update IS the COD being
+ * entered, and the later stamp is the truth. A COD already collected keeps its
+ * creation stamp, because the collected path owns "a collection newer than the
+ * log" and a later edit must not fake one.
+ */
+export function codKnownAtMs(row) {
+  const created = swipeStampMs({ created_date: row?.created_date });
+  const updated = swipeStampMs({ created_date: row?.updated_date });
+  const collected = !!(row?.cod_confirmed_collected);
+  if (!Number.isFinite(created)) return Number.isFinite(updated) ? updated : NaN;
+  if (collected) return created;
+  return Number.isFinite(updated) ? Math.max(created, updated) : created;
+}
+
 /** A swipe the last true-up already reconciled must never deduct again. */
 export function isSwipeAlreadyReconciled({ locId, row, countedCentsByLoc, truedUpAt, storeToLoc }) {
   const tu = truedUpAt ? new Date(truedUpAt).getTime() : null;
