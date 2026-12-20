@@ -56,6 +56,7 @@ import MapController from "./MapController";
 import DriverLocationMarkers from "./DriverLocationMarkers";
 import LiveDriverLocationMarker from "./LiveDriverLocationMarker";
 import { computeOverlayUnhide } from "@/components/utils/mapOverlayUnhide";
+import { fitPaddingAvoidingPanel } from '@/components/utils/mapFitAvoidPanel';
 import { decodeGooglePolyline } from "../utils/dynamicPolylineManager";
 import HereTileUsageTracker from "./HereTileUsageTracker";
 import { reconcileCyclingMarkers } from '@/components/utils/cyclingMarkerCoordSync';
@@ -2008,9 +2009,45 @@ function DeliveryMap({
 
         const opts = request.options || {};
         const requestedMaxZoom = typeof opts.maxZoom === 'number' ? opts.maxZoom : 18;
-        const paddingTopLeft    = opts.paddingTopLeft    || [60, 60];
-        const paddingBottomRight= opts.paddingBottomRight|| [60, 60];
+        let paddingTopLeft    = opts.paddingTopLeft    || [60, 60];
+        let paddingBottomRight= opts.paddingBottomRight|| [60, 60];
         const currentZoom = map.getZoom();
+
+        // ── STATS PANEL IS AN OBSTACLE, NOT A CORNER BADGE ──────────────────────
+        // OWNER REPORT (Dec 19 2026): "map markers are still fall behind the
+        // statscard panel" after the map cycle FAB auto-pans and zooms.
+        // buildMapPadding gives DESKTOP a fixed 35px top padding and ignores the
+        // stats card height on the assumption that "plenty of screen space means
+        // the stats card doesn't obscure map markers" — false once the panel is a
+        // 385px card pinned over the map's top-left. The old post-fit nudge
+        // (computeOverlayUnhide, below) only shifted the centre, never the zoom,
+        // was capped at 30% of the axis, and only ran while a phase lock held, so
+        // an ordinary refit or a short window left markers under the panel.
+        // Fit into the larger of the two rectangles the panel leaves free
+        // (full width below it, or full height to its right) so the ZOOM accounts
+        // for the panel and no point can land inside it. Desktop only: mobile
+        // already reserves the panel height as full-width top padding.
+        if (!isMobile && statsOverlayElRef?.current) {
+          try {
+            const _pr = statsOverlayElRef.current.getBoundingClientRect();
+            const _cr = map.getContainer().getBoundingClientRect();
+            const _avoid = fitPaddingAvoidingPanel({
+              mapSize: map.getSize(),
+              panelRect: {
+                left: _pr.left - _cr.left,
+                top: _pr.top - _cr.top,
+                right: _pr.right - _cr.left,
+                bottom: _pr.bottom - _cr.top,
+              },
+              basePaddingTopLeft: paddingTopLeft,
+              basePaddingBottomRight: paddingBottomRight,
+            });
+            if (_avoid.mode !== 'none') {
+              paddingTopLeft = _avoid.paddingTopLeft;
+              paddingBottomRight = _avoid.paddingBottomRight;
+            }
+          } catch { /* never block a fit over panel geometry */ }
+        }
 
         // BUG FIX: the old check only asked "is the map CURRENTLY zoomed in near max?" —
         // it never asked "do the NEW bounds actually need that same tight zoom?". That meant

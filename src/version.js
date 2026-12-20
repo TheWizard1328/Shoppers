@@ -86,7 +86,9 @@ export const APK_SUCCESS_BASELINE = 316;
 // w421 (Dec 19 2026): the (+N) builds-ahead badge is now the difference between
 // the two version rows it sits between (owner: "make sure that the (+2) allignes
 // with the actual difference between live and preview versions").
-export const WEB_VERSION = 421;
+// w422 (Dec 20 2026): the map fit now treats the stats panel as an obstacle on
+// desktop instead of assuming it never covers markers.
+export const WEB_VERSION = 422;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
