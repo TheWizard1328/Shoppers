@@ -154,9 +154,14 @@ const parsePaidAmount = (value, fallback = 0) => {
  * the tallest sibling, so measure from the top of the shared flex parent down
  * to the Period Net row and pin that height on the divider.
  */
-function ColumnDivider({ targetSelector, anchorSelector, children }) {
+function ColumnDivider({ targetSelector, anchorSelector, children, secondAnchorSelector = null, secondChildren = null }) {
   const dividerRef = useRef(null);
   const childRef = useRef(null);
+  // OWNER REQUEST (Dec 20 2026): the Forward button must sit on the SAME row as the
+  // Underpaid/Overpaid label while + and the check stay on the Paid row. One
+  // overlay can only centre on one row, so Forward gets its own, pinned to
+  // secondAnchorSelector. It is hidden (display:none) until that row exists.
+  const secondRef = useRef(null);
   const syncRef = useRef(() => {});
   useLayoutEffect(() => {
     const el = dividerRef.current;
@@ -172,6 +177,18 @@ function ColumnDivider({ targetSelector, anchorSelector, children }) {
       if (anchor && childRef.current) {
         const anchorBox = anchor.getBoundingClientRect();
         childRef.current.style.top = `${Math.round(anchorBox.top + anchorBox.height / 2 - parentBox.top)}px`;
+      }
+      const second = secondAnchorSelector ? parent.querySelector(secondAnchorSelector) : null;
+      if (secondRef.current) {
+        if (second) {
+          const secondBox = second.getBoundingClientRect();
+          secondRef.current.style.top = `${Math.round(secondBox.top + secondBox.height / 2 - parentBox.top)}px`;
+          secondRef.current.style.display = '';
+        } else {
+          // No Underpaid/Overpaid row yet: nothing to align to, so do not
+          // leave Forward floating at the top of the card.
+          secondRef.current.style.display = 'none';
+        }
       }
     };
     syncRef.current = sync;
@@ -193,7 +210,7 @@ function ColumnDivider({ targetSelector, anchorSelector, children }) {
       cancelAnimationFrame(frame);
       timers.forEach(clearTimeout);
     };
-  }, [targetSelector, anchorSelector]);
+  }, [targetSelector, anchorSelector, secondAnchorSelector]);
   return (
     <div ref={dividerRef} style={{ width: '1px', background: 'var(--border-slate-300)', alignSelf: 'flex-start', flex: '0 0 1px', position: 'relative' }}>
       {children ?
@@ -203,6 +220,14 @@ function ColumnDivider({ targetSelector, anchorSelector, children }) {
             if (node) syncRef.current();
           }}
           style={{ position: 'absolute', left: '50%', top: '0px', transform: 'translate(-50%, -50%)' }}>{children}</div> :
+        null}
+      {secondChildren ?
+        <div
+          ref={(node) => {
+            secondRef.current = node;
+            if (node) syncRef.current();
+          }}
+          style={{ position: 'absolute', left: '50%', top: '0px', transform: 'translate(-50%, -50%)', display: 'none' }}>{secondChildren}</div> :
         null}
     </div>);
 
@@ -2792,7 +2817,43 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                         </table>
                       </div>
 
-                      <ColumnDivider targetSelector='[data-period-net-row="true"]' anchorSelector='[data-period-paid-row="true"]'>
+                      {/* OWNER REQUEST (Dec 20 2026): "+ & Check aligned on the same row as the
+                          Paid input field. Forward button aligned on the same row as the
+                          Underpaid/overpaid label." Both used to share ONE overlay
+                          anchored to the Paid row, so Forward hung below it. The +/check
+                          pair now centres on the Paid row and Forward gets its own
+                          overlay centred on the Underpaid/Overpaid row. */}
+                      <ColumnDivider
+                        targetSelector='[data-period-net-row="true"]'
+                        anchorSelector='[data-period-paid-row="true"]'
+                        secondAnchorSelector='[data-paid-variance="true"]'
+                        secondChildren={canEditPaid ?
+                          (() => {
+                            // Same gating as before the split: a confirmed pay, a value
+                            // actually entered in Paid, and that value SHORT of the Net
+                            // (owner rules Dec 11 and Dec 18 2026).
+                            const paidNow = parsePaidAmount(getPaidDraftValue(driverKey, paidFallbackForCard), paidFallbackForCard);
+                            const owedNow = paidFallbackForCard;
+                            if (!driverHasConfirmed) return null;
+                            if (paidMatchesNet(paidNow, owedNow)) return null;
+                            const canForwardNow = paidNow > 0 && paidNow < owedNow - 0.005;
+                            if (!canForwardNow) return null;
+                            return (
+                              <button
+                                  type="button"
+                                  onClick={() => {
+                                    skipNextAutoSyncRef.current = true;
+                                    forwardPayrollVariance(driverKey, roundCurrency(paidNow - owedNow), owedNow);
+                                  }}
+                                  title={`Forward the ${formatPayrollAmount(owedNow - paidNow)} unpaid to the next pay cycle as a bonus`}
+                                  aria-label="Forward the unpaid amount to the next pay cycle"
+                                  className="h-5 shrink-0 whitespace-nowrap rounded border bg-surface flex items-center justify-center text-[9px] font-semibold leading-none cursor-pointer hover:bg-slate-100 px-0.5"
+                                  style={{ borderColor: 'var(--border-slate-300)', color: 'var(--text-slate-600)' }}>
+                                  Forward
+                                </button>
+                            );
+                          })() :
+                          null}>
                         {canEditPaid ?
                           (() => {
                             // OWNER REQUEST (Dec 9 2026): a green check sits next to the
@@ -2819,10 +2880,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                             // driver should be paid.
                             const canForwardNow = paidNow > 0 && paidNow < owedNow - 0.005;
                             return (
-                              <div className="flex flex-col items-center gap-[2px]">
-                                {/* + and the green check sit close together, with a
-                                    little breathing room off the Paid field. */}
-                                <div className="flex items-center gap-[2px] pl-1">
+                              <div className="flex items-center gap-[2px] pl-1">
                                 <button
                                   type="button"
                                   disabled={coversNow}
@@ -2848,24 +2906,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                   </button> :
                                   null}
                                 </div>
-                                {/* OWNER REQUEST (Dec 11 2026): Forward the unpaid
-                                    amount into the next pay cycle as a bonus. Shown only
-                                    on a confirmed pay, only once an amount is in Paid,
-                                    and only while that amount is short of the Net. */}
-                                {canForwardNow ?
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    skipNextAutoSyncRef.current = true;
-                                    forwardPayrollVariance(driverKey, roundCurrency(paidNow - owedNow), owedNow);
-                                  }}
-                                  title={`Forward the ${formatPayrollAmount(owedNow - paidNow)} unpaid to the next pay cycle as a bonus`}
-                                  aria-label="Forward the unpaid amount to the next pay cycle"
-                                  className="mt-[1px] h-5 w-full shrink-0 whitespace-nowrap rounded border bg-surface flex items-center justify-center text-[9px] font-semibold leading-none cursor-pointer hover:bg-slate-100 px-0.5"
-                                  style={{ borderColor: 'var(--border-slate-300)', color: 'var(--text-slate-600)' }}>
-                                  Forward
-                                </button> : null}
-                              </div>);
+                            );
                           })() :
                           null}
                       </ColumnDivider>
