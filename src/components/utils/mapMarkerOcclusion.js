@@ -244,3 +244,114 @@ export function paddingFromPlan(basePadding, plan) {
     changedSides: axis ? [axis] : [],
   };
 }
+
+/**
+ * Minimal pan correction (owner spec, Dec 20 2026).
+ *
+ * "we do not need to adjust the paddings so that ALL markers are clear. EI: a
+ *  slight pan right and zoom or pan down and zoom would also suffice."
+ *
+ * A padding change re-centres the whole fit, so ONE side moving still drags the
+ * content on both axes and reads as "top and left together". This instead
+ * computes the smallest CONTENT SHIFT that moves every hidden marker just clear
+ * of the box hiding it, in one direction only.
+ *
+ * Returns the shift in container pixels: dx/dy are how far the CONTENT should
+ * move (dx>0 = right, dy>0 = down). The caller pans by the opposite amount.
+ */
+export function planPanShift({
+  mapSize,
+  overlays,
+  markers,
+  gap = OCCLUSION_GAP_PX,
+  maxFrac = MAX_CORRECTION_FRAC,
+}) {
+  const none = { coveredCount: 0, dx: 0, dy: 0, axis: null, coverNames: [] };
+  if (!mapSize || !Array.isArray(overlays) || !Array.isArray(markers)) return none;
+
+  let needDown = 0;
+  let needUp = 0;
+  let needRight = 0;
+  let needLeft = 0;
+  let coveredCount = 0;
+  const coverNames = new Set();
+  // Extremes over the hidden markers, used to prove a shift keeps them on the map.
+  let hiddenMaxBottom = 0;
+  let hiddenMinTop = Infinity;
+  let hiddenMaxRight = 0;
+  let hiddenMinLeft = Infinity;
+
+  for (const m of markers) {
+    const cx = (m.left + m.right) / 2;
+    const cy = (m.top + m.bottom) / 2;
+    let best = null;
+    let bestArea = Infinity;
+    for (const o of overlays) {
+      if (cx < o.left || cx > o.right || cy < o.top || cy > o.bottom) continue;
+      const area = (o.right - o.left) * (o.bottom - o.top);
+      if (area < bestArea) { bestArea = area; best = o; }
+    }
+    if (!best) continue;
+    coveredCount += 1;
+    coverNames.add(best.name);
+    hiddenMaxBottom = Math.max(hiddenMaxBottom, m.bottom);
+    hiddenMinTop = Math.min(hiddenMinTop, m.top);
+    hiddenMaxRight = Math.max(hiddenMaxRight, m.right);
+    hiddenMinLeft = Math.min(hiddenMinLeft, m.left);
+    needDown = Math.max(needDown, best.bottom + gap - m.top);
+    needUp = Math.max(needUp, m.bottom + gap - best.top);
+    needRight = Math.max(needRight, best.right + gap - m.left);
+    needLeft = Math.max(needLeft, m.right + gap - best.left);
+  }
+
+  if (!coveredCount) return none;
+
+  const maxX = maxFrac * mapSize.x;
+  const maxY = maxFrac * mapSize.y;
+  // A shift only counts if it leaves every hidden marker ON the map: panning a
+  // marker up past y=0 clears the card but hides it behind the top edge.
+  const cands = [
+    { axis: 'down', dx: 0, dy: Math.round(needDown), limit: maxY, fits: hiddenMaxBottom + Math.round(needDown) <= mapSize.y },
+    { axis: 'up', dx: 0, dy: -Math.round(needUp), limit: maxY, fits: hiddenMinTop - Math.round(needUp) >= 0 },
+    { axis: 'right', dx: Math.round(needRight), dy: 0, limit: maxX, fits: hiddenMaxRight + Math.round(needRight) <= mapSize.x },
+    { axis: 'left', dx: -Math.round(needLeft), dy: 0, limit: maxX, fits: hiddenMinLeft - Math.round(needLeft) >= 0 },
+  ].filter((c) => (c.dx || c.dy) && Math.abs(c.dx || c.dy) <= c.limit && c.fits);
+
+  if (!cands.length) return { ...none, coveredCount, coverNames: [...coverNames] };
+
+  cands.sort((a, b) => Math.hypot(a.dx, a.dy) - Math.hypot(b.dx, b.dy));
+  const best = cands[0];
+  return {
+    coveredCount,
+    dx: best.dx,
+    dy: best.dy,
+    axis: best.axis,
+    coverNames: [...coverNames],
+  };
+}
+
+/**
+ * Zoom needed after a pan so nothing that was visible leaves the safe area.
+ *
+ * Returns a zoom DELTA (<= 0). 0 means the pan alone was enough.
+ */
+export function zoomDeltaToKeepVisible({ markers, dx = 0, dy = 0, safeRect, mapSize }) {
+  if (!Array.isArray(markers) || !markers.length || !safeRect || !mapSize) return 0;
+  // Only markers that were inside the map before the shift.
+  const vis = markers.filter(
+    (m) => m.right > 0 && m.left < mapSize.x && m.bottom > 0 && m.top < mapSize.y
+  );
+  if (!vis.length) return 0;
+  const minX = Math.min(...vis.map((m) => m.left)) + dx;
+  const maxX = Math.max(...vis.map((m) => m.right)) + dx;
+  const minY = Math.min(...vis.map((m) => m.top)) + dy;
+  const maxY = Math.max(...vis.map((m) => m.bottom)) + dy;
+  const availW = safeRect.right - safeRect.left;
+  const availH = safeRect.bottom - safeRect.top;
+  const w = maxX - minX;
+  const h = maxY - minY;
+  if (availW <= 0 || availH <= 0 || w <= 0 || h <= 0) return 0;
+  const k = Math.min(availW / w, availH / h);
+  if (k >= 1) return 0;
+  return Math.log2(k);
+}

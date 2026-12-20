@@ -104,7 +104,9 @@ export const APK_SUCCESS_BASELINE = 316;
 // w430 (Dec 20 2026): an occlusion correction changes exactly ONE padding side.
 // w431 (Dec 20 2026): the correction refits the SAME bounds the fit used, and the
 // paddings plus marker counts are logged at warn so they are readable on device.
-export const WEB_VERSION = 431;
+// w432 (Dec 20 2026): occlusion correction is a minimal single-direction pan plus a
+// zoom-out only when needed, instead of re-centring the whole fit with padding.
+export const WEB_VERSION = 432;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

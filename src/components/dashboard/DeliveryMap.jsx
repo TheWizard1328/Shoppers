@@ -56,7 +56,7 @@ import MapController from "./MapController";
 import DriverLocationMarkers from "./DriverLocationMarkers";
 import LiveDriverLocationMarker from "./LiveDriverLocationMarker";
 import { fitPaddingAvoidingPanel } from '@/components/utils/mapFitAvoidPanel';
-import { collectOverlayRects, collectMarkerRects, planCorrection, paddingFromPlan } from '@/components/utils/mapMarkerOcclusion';
+import { collectOverlayRects, collectMarkerRects, planPanShift, zoomDeltaToKeepVisible } from '@/components/utils/mapMarkerOcclusion';
 import { decodeGooglePolyline } from "../utils/dynamicPolylineManager";
 import HereTileUsageTracker from "./HereTileUsageTracker";
 import { reconcileCyclingMarkers } from '@/components/utils/cyclingMarkerCoordSync';
@@ -2279,59 +2279,39 @@ function DeliveryMap({
             const overlays = collectOverlayRects(container, [statsOverlayElRef?.current]);
             const markers = collectMarkerRects(container);
             if (!markers.length || !overlays.length) return;
-            // The base padding is the request's own padding, untouched. The stop
-            // cards are already an overlay to the planner, so a marker behind
-            // them produces a BOTTOM plan on its own; growing the bottom here as
-            // well is what made one hidden marker look like "all 4 paddings"
-            // being adjusted (owner report Dec 20 2026).
-            const basePadding = {
-              top: paddingTopLeft[1],
+            // OWNER SPEC (Dec 20 2026): "we do not need to adjust the paddings so
+            // that ALL markers are clear. EI: a slight pan right and zoom or pan
+            // down and zoom would also suffice."
+            //
+            // A padding change re-centres the whole fit, so ONE side moving still
+            // drags the content on BOTH axes and reads as "top and left together".
+            // This pans by the smallest single-direction shift that clears the
+            // hidden markers, and only zooms out when that pan would push visible
+            // markers out of the safe area. One animation, one direction.
+            const mapSize = map.getSize();
+            const safeRect = {
               left: paddingTopLeft[0],
-              right: paddingBottomRight[0],
-              bottom: paddingBottomRight[1],
+              top: paddingTopLeft[1],
+              right: mapSize.x - paddingBottomRight[0],
+              bottom: mapSize.y - paddingBottomRight[1],
             };
-            const plan = planCorrection({
-              mapSize: map.getSize(),
-              overlays,
-              markers,
-              basePadding,
-            });
-            // Any covered marker earns a refit: with an axis the inset grows,
-            // without one the base padding is already right and the union bounds
-            // pull the marker back inside (the case where it sits under the stop
-            // cards only because the fit never included it).
-            if (!plan.coveredCount) return;
+            const shift = planPanShift({ mapSize, overlays, markers });
+            if (!shift.coveredCount) return;
             occlusionCorrected = true;
-            // OWNER SPEC (Dec 20 2026): the winning side is set to the ABSOLUTE
-            // padding the overlay demands (not base + delta), the other three
-            // keep their base values, and the map is refitted so Leaflet
-            // recomputes centre AND zoom. Reserving the side is what forces the
-            // zoom change; the removed centre-only shift never could.
-            const { paddingTopLeft: nextTopLeft, paddingBottomRight: nextBottomRight } =
-              paddingFromPlan(basePadding, plan);
-            const padNote = plan.axis
-              ? `+${plan.extraPx}px ${plan.axis} -> ${plan.requiredPx}px`
-              : 'base padding, refit only';
-            // OWNER REPORT (Dec 20 2026): "it is now moving the map panning if
-            // markers are behind the statscard panel, but it is not zooming too
-            // to make sure that all the markers are still visible within the
-            // view area including the stopcards."
-            // This re-fitted the phase's OWN bounds. In phase 2/3 those are just
-            // the driver and the next stop, so the zoom was already pinned at its
-            // cap and the extra top padding simply pushed the remaining stops off
-            // the bottom instead of zooming out to hold them.
-            // OWNER CORRECTION (Dec 20 2026): "whatever markers are used when no
-            // markers are hidden should be the same markers if any are hidden."
-            // The correction used to fit the phase bounds UNION every marker on
-            // screen, so a corrected fit framed a different set than an
-            // uncorrected one and the two could not be compared. It now refits
-            // the SAME bounds the fit was given; only the padding differs, and
-            // that alone is what forces the re-zoom.
-            const correctionBounds = bounds;
+            const zoomDelta = zoomDeltaToKeepVisible({ markers, dx: shift.dx, dy: shift.dy, safeRect, mapSize });
+            const currentZoomNow = map.getZoom();
+            const nextZoom = Math.max(
+              map.getMinZoom(),
+              Math.min(currentZoomNow, currentZoomNow + zoomDelta)
+            );
+            // Content moves by (dx,dy), so the centre moves the opposite way.
+            const centerPx = map.latLngToContainerPoint(map.getCenter());
+            const newCenter = map.containerPointToLatLng(
+              L.point(centerPx.x - shift.dx, centerPx.y - shift.dy)
+            );
             // This pass runs AFTER the original settle(), so nothing else will
             // clear the in-flight flag. Left set, the next GPS follow is deferred
-            // to a handler that already ran and the map stops following, so clear
-            // it on this animation's moveend with a timeout as the safety net.
+            // to a handler that already ran and the map stops following.
             let correctionSafety = null;
             const clearCorrectionInFlight = () => {
               if (correctionSafety) { clearTimeout(correctionSafety); correctionSafety = null; }
@@ -2340,21 +2320,12 @@ function DeliveryMap({
             map.once('moveend', clearCorrectionInFlight);
             correctionSafety = setTimeout(clearCorrectionInFlight, 1400);
             fitBoundsInFlightRef.current = true;
-            map.fitBounds(correctionBounds, {
-              paddingTopLeft: nextTopLeft,
-              paddingBottomRight: nextBottomRight,
-              animate: true,
-              duration: 0.45,
-              maxZoom: requestedMaxZoom,
-            });
+            map.setView(newCenter, nextZoom, { animate: true, duration: 0.4 });
             console.warn(
-              `[MapOcclusion] markers on screen ${markers.length}, hidden ${plan.coveredCount}` +
-              ` behind ${plan.coverNames.join('+') || 'none'} — ${padNote}` +
-              ` base T${Math.round(basePadding.top)} B${Math.round(basePadding.bottom)}` +
-              ` L${Math.round(basePadding.left)} R${Math.round(basePadding.right)}` +
-              ` -> T${Math.round(nextTopLeft[1])} B${Math.round(nextBottomRight[1])}` +
-              ` L${Math.round(nextTopLeft[0])} R${Math.round(nextBottomRight[0])}` +
-              ` (same bounds ${Array.isArray(request.bounds) ? request.bounds.length : 0})`
+              `[MapOcclusion] markers on screen ${markers.length}, hidden ${shift.coveredCount}` +
+              ` behind ${shift.coverNames.join('+')} — pan ${shift.axis} ${shift.dx || shift.dy}px` +
+              ` (dx ${shift.dx}, dy ${shift.dy}), zoom ${currentZoomNow.toFixed(2)} -> ${nextZoom.toFixed(2)}` +
+              ` (delta ${zoomDelta.toFixed(3)}), pads T${paddingTopLeft[1]} B${paddingBottomRight[1]} L${paddingTopLeft[0]} R${paddingBottomRight[0]} unchanged`
             );
           } catch { /* never break the map over a verification pass */ }
         }, animMs + 140);
