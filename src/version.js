@@ -96,7 +96,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w425 (Dec 20 2026): the fit no longer reserves the panel's height up front; only
 // the post-fit pass moves markers, and only when one is really covered.
 // w426 (Dec 20 2026): a settled screen-ratio change re-runs the current map phase.
-export const WEB_VERSION = 426;
+// w427 (Dec 20 2026): the occlusion correction re-zooms so every marker stays in view.
+export const WEB_VERSION = 427;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

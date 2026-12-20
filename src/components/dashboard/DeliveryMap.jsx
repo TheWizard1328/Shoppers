@@ -2278,10 +2278,57 @@ function DeliveryMap({
               paddingTopLeft[0] + (plan.axis === 'left' ? plan.extraPx : 0),
               paddingTopLeft[1] + (plan.axis === 'top' ? plan.extraPx : 0),
             ];
+            // OWNER REPORT (Dec 20 2026): "it is now moving the map panning if
+            // markers are behind the statscard panel, but it is not zooming too
+            // to make sure that all the markers are still visible within the
+            // view area including the stopcards."
+            // This re-fitted the phase's OWN bounds. In phase 2/3 those are just
+            // the driver and the next stop, so the zoom was already pinned at its
+            // cap and the extra top padding simply pushed the remaining stops off
+            // the bottom instead of zooming out to hold them.
+            // It now fits the union of the phase bounds and every marker that is
+            // currently inside the map, so the ZOOM gives way to keep them all on
+            // screen, and the bottom padding is re-measured from the live stop
+            // cards so nothing ends up underneath them either.
+            let correctedBottom = paddingBottomRight[1];
+            try {
+              const stripEl = document.querySelector('[data-stop-cards-strip]') || document.querySelector('[data-stop-cards-panel]');
+              if (stripEl) {
+                const stripRect = stripEl.getBoundingClientRect();
+                const containerRect = container.getBoundingClientRect();
+                const coveredPx = Math.round(containerRect.bottom - stripRect.top);
+                if (coveredPx > 0) correctedBottom = Math.max(correctedBottom, coveredPx + 10);
+              }
+            } catch { /* keep the requested bottom padding */ }
+            let correctionBounds = bounds;
+            try {
+              const size = map.getSize();
+              const union = L.latLngBounds(bounds.getSouthWest(), bounds.getNorthEast());
+              markers.forEach((m) => {
+                const cx = (m.left + m.right) / 2;
+                const cy = (m.top + m.bottom) / 2;
+                // Only markers already on screen: an off-screen stop in phase 2
+                // must not drag the view back out to the whole city.
+                if (cx < 0 || cy < 0 || cx > size.x || cy > size.y) return;
+                union.extend(map.containerPointToLatLng(L.point(cx, cy)));
+              });
+              if (union.isValid()) correctionBounds = union;
+            } catch { /* fall back to the phase bounds */ }
+            // This pass runs AFTER the original settle(), so nothing else will
+            // clear the in-flight flag. Left set, the next GPS follow is deferred
+            // to a handler that already ran and the map stops following, so clear
+            // it on this animation's moveend with a timeout as the safety net.
+            let correctionSafety = null;
+            const clearCorrectionInFlight = () => {
+              if (correctionSafety) { clearTimeout(correctionSafety); correctionSafety = null; }
+              fitBoundsInFlightRef.current = false;
+            };
+            map.once('moveend', clearCorrectionInFlight);
+            correctionSafety = setTimeout(clearCorrectionInFlight, 1400);
             fitBoundsInFlightRef.current = true;
-            map.fitBounds(bounds, {
+            map.fitBounds(correctionBounds, {
               paddingTopLeft: nextTopLeft,
-              paddingBottomRight,
+              paddingBottomRight: [paddingBottomRight[0], correctedBottom],
               animate: true,
               duration: 0.45,
               maxZoom: requestedMaxZoom,
