@@ -154,13 +154,16 @@ const parsePaidAmount = (value, fallback = 0) => {
  * the tallest sibling, so measure from the top of the shared flex parent down
  * to the Period Net row and pin that height on the divider.
  */
-// OWNER REQUEST (Dec 20 2026): "realign the Forward button with the + & Check
-// buttons." Both overlays share ONE column, centred on the divider, so Forward's
-// centre matches the pair's centre instead of the two sitting in boxes of
-// different widths. The column is wide enough for the widest label in it (the
-// Forward pill at its text-xs size needs 55px of room), while the +/check pair stays its
-// natural 42px and is centred inside the same column.
+// OWNER REQUEST (Dec 20 2026, second pass): "The Forward button is not left
+// aligned with the + button." Centre-matching was not what he wanted: the pair
+// is 42px wide and Forward needs ~55px, so centring both in one column left
+// Forward hanging 8px further left than the +. Both overlays are now LEFT
+// aligned in a shared column, and the column's left edge is pinned to where the
+// pair's left edge already was (half the pair's width, left of the divider), so
+// the + does not move and Forward starts on exactly the same x as the +.
 const OVERLAY_COLUMN_PX = '58px';
+const OVERLAY_PAIR_PX = 42;   // two 20px buttons plus their 2px gap
+const OVERLAY_LEFT_SHIFT = `${-OVERLAY_PAIR_PX / 2}px`;
 
 function ColumnDivider({ targetSelector, anchorSelector, children, secondAnchorSelector = null, secondChildren = null }) {
   const dividerRef = useRef(null);
@@ -227,7 +230,7 @@ function ColumnDivider({ targetSelector, anchorSelector, children, secondAnchorS
           childRef.current = node;
           if (node) syncRef.current();
         }}
-        style={{ position: 'absolute', left: '50%', top: '0px', transform: 'translate(-50%, -50%)', width: OVERLAY_COLUMN_PX, display: 'flex', justifyContent: 'center' }}>{children}</div> :
+        style={{ position: 'absolute', left: '50%', top: '0px', transform: `translate(${OVERLAY_LEFT_SHIFT}, -50%)`, width: OVERLAY_COLUMN_PX, display: 'flex', justifyContent: 'flex-start' }}>{children}</div> :
       null}
       {secondChildren ?
       <div
@@ -235,7 +238,7 @@ function ColumnDivider({ targetSelector, anchorSelector, children, secondAnchorS
           secondRef.current = node;
           if (node) syncRef.current();
         }}
-        style={{ position: 'absolute', left: '50%', top: '0px', transform: 'translate(-50%, -50%)', width: OVERLAY_COLUMN_PX, display: 'none', justifyContent: 'center' }}>{secondChildren}</div> :
+        style={{ position: 'absolute', left: '50%', top: '0px', transform: `translate(${OVERLAY_LEFT_SHIFT}, -50%)`, width: OVERLAY_COLUMN_PX, display: 'none', justifyContent: 'flex-start' }}>{secondChildren}</div> :
       null}
     </div>);
 
@@ -2888,7 +2891,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                               // driver should be paid.
                               const canForwardNow = paidNow > 0 && paidNow < owedNow - 0.005;
                               return (
-                                <div className="flex items-center justify-center gap-[2px] w-full">
+                                <div className="flex items-center justify-start gap-[2px] w-full">
                                 <button
                                     type="button"
                                     disabled={coversNow}
