@@ -2047,11 +2047,16 @@ function DeliveryMap({
               basePaddingTopLeft: paddingTopLeft,
               basePaddingBottomRight: paddingBottomRight,
             });
+            // OWNER RULE (Dec 20 2026): "it is making sure that the markers
+            // never go higher than the stats card panel even if no markers are
+            // behind it." The up-front reservation shrank the fit rectangle for
+            // EVERY fit, so markers were held below the panel's bottom edge on
+            // wide maps where the whole area beside it was free. It is now
+            // measure-only (the mode is still logged): the base padding is kept,
+            // and the post-fit occlusion pass below is the only thing that
+            // pushes, and only when a marker's real position is under an
+            // overlay.
             _diagMode = _avoid.mode;
-            if (_avoid.mode !== 'none') {
-              paddingTopLeft = _avoid.paddingTopLeft;
-              paddingBottomRight = _avoid.paddingBottomRight;
-            }
           } catch { /* never block a fit over panel geometry */ }
         }
         // TEMPORARY (owner report Dec 20 2026): measure the REAL overlay geometry

@@ -93,7 +93,9 @@ export const APK_SUCCESS_BASELINE = 316;
 // w424 (Dec 20 2026): the stats-panel ref was never forwarded to DeliveryMap, so
 // every panel-aware fit did nothing; the fit now also verifies real marker
 // positions afterwards and refits once if anything is still covered.
-export const WEB_VERSION = 424;
+// w425 (Dec 20 2026): the fit no longer reserves the panel's height up front; only
+// the post-fit pass moves markers, and only when one is really covered.
+export const WEB_VERSION = 425;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
