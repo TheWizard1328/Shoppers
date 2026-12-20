@@ -154,6 +154,14 @@ const parsePaidAmount = (value, fallback = 0) => {
  * the tallest sibling, so measure from the top of the shared flex parent down
  * to the Period Net row and pin that height on the divider.
  */
+// OWNER REQUEST (Dec 20 2026): "realign the Forward button with the + & Check
+// buttons." Both overlays share ONE column, centred on the divider, so Forward's
+// centre matches the pair's centre instead of the two sitting in boxes of
+// different widths. The column is wide enough for the widest label in it (the
+// Forward pill at its text-xs size needs 55px of room), while the +/check pair stays its
+// natural 42px and is centred inside the same column.
+const OVERLAY_COLUMN_PX = '58px';
+
 function ColumnDivider({ targetSelector, anchorSelector, children, secondAnchorSelector = null, secondChildren = null }) {
   const dividerRef = useRef(null);
   const childRef = useRef(null);
@@ -219,7 +227,7 @@ function ColumnDivider({ targetSelector, anchorSelector, children, secondAnchorS
           childRef.current = node;
           if (node) syncRef.current();
         }}
-        style={{ position: 'absolute', left: '50%', top: '0px', transform: 'translate(-50%, -50%)' }}>{children}</div> :
+        style={{ position: 'absolute', left: '50%', top: '0px', transform: 'translate(-50%, -50%)', width: OVERLAY_COLUMN_PX, display: 'flex', justifyContent: 'center' }}>{children}</div> :
       null}
       {secondChildren ?
       <div
@@ -227,7 +235,7 @@ function ColumnDivider({ targetSelector, anchorSelector, children, secondAnchorS
           secondRef.current = node;
           if (node) syncRef.current();
         }}
-        style={{ position: 'absolute', left: '50%', top: '0px', transform: 'translate(-50%, -50%)', display: 'none' }}>{secondChildren}</div> :
+        style={{ position: 'absolute', left: '50%', top: '0px', transform: 'translate(-50%, -50%)', width: OVERLAY_COLUMN_PX, display: 'none', justifyContent: 'center' }}>{secondChildren}</div> :
       null}
     </div>);
 
@@ -2773,7 +2781,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                               await persistPaidAmount(driverKey, rawPaid === '' ? 0 : parsePaidAmount(rawPaid, 0));
                                             }}
                                             style={paidFillStyle(paidValue, paidFallbackForCard)}
-                                            className="flex rounded-md border px-1 py-1 text-base shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-md h-[18px] min-h-0 w-full px-1 py-0 text-[11px] leading-none text-right font-semibold" />
+                                            className="flex rounded-md border px-1 py-1 shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 h-[20px] min-h-0 w-full px-1 py-0 text-[17px] leading-none text-right font-semibold" />
                                         </div>);
 
                                     })() :
@@ -2847,7 +2855,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                   }}
                                   title={`Forward the ${formatPayrollAmount(owedNow - paidNow)} unpaid to the next pay cycle as a bonus`}
                                   aria-label="Forward the unpaid amount to the next pay cycle"
-                                  className="h-5 shrink-0 whitespace-nowrap rounded border bg-surface flex items-center justify-center font-semibold leading-none cursor-pointer hover:bg-slate-100 px-0.5 text-xs"
+                                  className="h-5 w-full whitespace-nowrap rounded border bg-surface flex items-center justify-center font-semibold leading-none cursor-pointer hover:bg-slate-100 px-0.5 text-xs"
                                   style={{ borderColor: 'var(--border-slate-300)', color: 'var(--text-slate-600)' }}>
                                   Forward
                                 </button>);
@@ -2880,7 +2888,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                               // driver should be paid.
                               const canForwardNow = paidNow > 0 && paidNow < owedNow - 0.005;
                               return (
-                                <div className="flex items-center gap-[2px] pl-1">
+                                <div className="flex items-center justify-center gap-[2px] w-full">
                                 <button
                                     type="button"
                                     disabled={coversNow}
