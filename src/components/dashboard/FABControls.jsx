@@ -264,20 +264,22 @@ export default function FABControls({
 
       {/* OWNER REQUEST (Dec 19 2026): "for the wider screened mobile devices this
           refund badge is supposed to be to right corner and just show n refund
-          requested." Wide mobile (700px and up) used to ride the map-cycle FAB's
-          bottom row with the long '· Click for more info' tail, which read as a
-          banner floating over the map. It now sits in the map's right corner,
-          pinned just under the stats card so it never covers the card's own
-          refresh/chevron row, and carries the same compact 'n refund requested'
-          pill the phone and the Balances page use. Still tappable for the full
-          list, and still at the shared FAB z (120) so stop cards paint over it. */}
+          requested", then "It needs to be right on the top right corner ... Tight
+          in the corner not below the stats card and driver legends." So the pill
+          is pinned tight into the map's top right corner (4px in from each edge),
+          not tucked under the stats card or the store-status legend chips, and it
+          carries the same compact 'n refund requested' pill the phone and the
+          Balances page use. It sits at z 240, just above the stats-card wrapper
+          (z 230), because that wrapper spans the full width with pointer events on
+          and would otherwise swallow the taps on a pill placed inside its band;
+          240 still leaves every stop card (10000+) painting over it. */}
       {showMobileRefundBadge &&
       <div
         key="refund-badge-corner"
-        className="absolute z-[120] flex justify-end"
+        className="absolute z-[240] flex justify-end"
         style={{
-          top: `${Math.max(0, Number(topOverlayHeight) || 0) + 8}px`,
-          right: '8px',
+          top: '4px',
+          right: '4px',
           pointerEvents: 'auto'
         }}
       >
