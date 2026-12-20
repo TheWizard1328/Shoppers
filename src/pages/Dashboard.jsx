@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import RouteDatesDrawer from '@/components/dashboard/RouteDatesDrawer';
+import { resolveExpansionConflict } from '@/components/dashboard/expansionExclusivity';
 import { useCompanyStoreScope, filterDeliveriesByCompanyScope } from '@/components/utils/companyScope';
 import { useDevice } from '@/components/utils/DeviceContext'; import { base44 } from "@/api/base44Client";
 import { useDashboardPolylineMaintenance } from "@/components/dashboard/useDashboardPolylineMaintenance";
@@ -3027,6 +3028,55 @@ function Dashboard() {
     window.addEventListener('collapseAllStopCards', handleCollapseAllStopCardsEvent);
     return () => window.removeEventListener('collapseAllStopCards', handleCollapseAllStopCardsEvent);
   }, [selectedCardId, deliveries, previousMapState]);
+
+  // OWNER RULE (Dec 20 2026): "if a stop card is expanded and the user expands the
+  // stats card to stop card should contract and vice versa ...". The stats card and
+  // an expanded stop card are mutually exclusive; the one opened LAST wins. This one
+  // effect owns the rule for every path (chevron, card click, marker, COD flows),
+  // so no single caller can leave both open. expansionOwnerRef records which side
+  // most recently went closed -> open, because the effects alone cannot tell order.
+  const expansionOwnerRef = useRef(null);
+  const prevCardOpenRef = useRef(false);
+  const prevStatsOpenRef = useRef(false);
+  useEffect(() => {
+    const cardOpen = !!selectedCardId;
+    const statsOpen = !!isExpanded;
+    if (cardOpen && !prevCardOpenRef.current) expansionOwnerRef.current = 'card';
+    if (statsOpen && !prevStatsOpenRef.current) expansionOwnerRef.current = 'stats';
+    prevCardOpenRef.current = cardOpen;
+    prevStatsOpenRef.current = statsOpen;
+
+    const { collapseCard, collapseStats } = resolveExpansionConflict({
+      cardOpen, statsOpen, lastExpanded: expansionOwnerRef.current,
+    });
+    if (collapseStats) setIsExpanded(false);
+    if (collapseCard) {
+      setSelectedCardId(null);
+      setHighlightedCardId(null);
+      cardExpandedAtRef.current = null;
+      // Programmatic collapse — do NOT restore map view
+      setPreviousMapState(null);
+    }
+  }, [selectedCardId, isExpanded]);
+
+  // The stats card's chevron dispatches `collapseSelectedStopCard` before it opens.
+  // That event only ever reached HorizontalStopCards' local handler, which forwards
+  // to DashboardView's bulk-checkbox `onSelectionChange` and NO-OPS on a null id —
+  // so expanding the stats card never actually collapsed the open stop card. Same
+  // bug class the `collapseAllStopCards` listener above was added for; listen here
+  // so the event is authoritative.
+  useEffect(() => {
+    const handleCollapseSelectedStopCardEvent = () => {
+      if (!selectedCardId) return;
+      setSelectedCardId(null);
+      setHighlightedCardId(null);
+      cardExpandedAtRef.current = null;
+      // Programmatic collapse — do NOT restore map view
+      setPreviousMapState(null);
+    };
+    window.addEventListener('collapseSelectedStopCard', handleCollapseSelectedStopCardEvent);
+    return () => window.removeEventListener('collapseSelectedStopCard', handleCollapseSelectedStopCardEvent);
+  }, [selectedCardId, previousMapState]);
 
   // ── GuideAssistant: open add-delivery form directly from Dashboard ──────────
   useEffect(() => {
