@@ -57,6 +57,7 @@ import DriverLocationMarkers from "./DriverLocationMarkers";
 import LiveDriverLocationMarker from "./LiveDriverLocationMarker";
 import { computeOverlayUnhide } from "@/components/utils/mapOverlayUnhide";
 import { fitPaddingAvoidingPanel } from '@/components/utils/mapFitAvoidPanel';
+import { logMapFitDiag } from '@/components/dashboard/mapFitDiag';
 import { decodeGooglePolyline } from "../utils/dynamicPolylineManager";
 import HereTileUsageTracker from "./HereTileUsageTracker";
 import { reconcileCyclingMarkers } from '@/components/utils/cyclingMarkerCoordSync';
@@ -2027,6 +2028,9 @@ function DeliveryMap({
         // (full width below it, or full height to its right) so the ZOOM accounts
         // for the panel and no point can land inside it. Desktop only: mobile
         // already reserves the panel height as full-width top padding.
+        // TEMPORARY diagnostic state (owner report Dec 20 2026): 'skipped' also
+        // tells us whether the panel ref or the mobile gate stopped the fix.
+        let _diagMode = isMobile ? 'mobile-skip' : (!statsOverlayElRef?.current ? 'no-panel-ref' : 'none');
         if (!isMobile && statsOverlayElRef?.current) {
           try {
             const _pr = statsOverlayElRef.current.getBoundingClientRect();
@@ -2042,12 +2046,21 @@ function DeliveryMap({
               basePaddingTopLeft: paddingTopLeft,
               basePaddingBottomRight: paddingBottomRight,
             });
+            _diagMode = _avoid.mode;
             if (_avoid.mode !== 'none') {
               paddingTopLeft = _avoid.paddingTopLeft;
               paddingBottomRight = _avoid.paddingBottomRight;
             }
           } catch { /* never block a fit over panel geometry */ }
         }
+        // TEMPORARY (owner report Dec 20 2026): measure the REAL overlay geometry
+        // after this fit settles. Delete with mapFitDiag.js.
+        logMapFitDiag({
+          map,
+          mode: _diagMode,
+          pads: { ptl: paddingTopLeft, pbr: paddingBottomRight },
+          boundsCount: Array.isArray(request.bounds) ? request.bounds.length : 0,
+        });
 
         // BUG FIX: the old check only asked "is the map CURRENTLY zoomed in near max?" —
         // it never asked "do the NEW bounds actually need that same tight zoom?". That meant

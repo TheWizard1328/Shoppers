@@ -88,7 +88,9 @@ export const APK_SUCCESS_BASELINE = 316;
 // with the actual difference between live and preview versions").
 // w422 (Dec 20 2026): the map fit now treats the stats panel as an obstacle on
 // desktop instead of assuming it never covers markers.
-export const WEB_VERSION = 422;
+// w423 (Dec 20 2026): temporary MapFitDiag measurement so the markers-behind-the-
+// stats-card report is diagnosed from real device geometry instead of assumptions.
+export const WEB_VERSION = 423;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
