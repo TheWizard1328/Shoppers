@@ -12,8 +12,12 @@ import {
 // limits/errors are frequent, and each alert was auto-opening the Messages panel
 // over whatever the dispatcher was doing. Too intrusive: exclude App Issues
 // messages from the dispatcher auto-open (the unread badge + balloon still show).
-const APP_ISSUES_SENDER_ID = 'app_issues';
 import { loadGroupsWithPreview } from './groupConversationLoader';
+import {
+  APP_ISSUES_SENDER_ID,
+  buildAutoOpenSenderIds,
+  shouldAutoOpenForMessage,
+} from './messageAutoOpenRules';
 
 /**
  * useDispatcherMessageAutoOpen
@@ -149,6 +153,12 @@ export function useDispatcherMessageAutoOpen({
   }, [isFormOverlayOpen, showMessaging]);
 
   // ── Boot auto-open: open the messages panel on load/refresh if unread exist ─
+  // OWNER DIRECTIVE (Dec 20 2026): "stop the app from auto opening the in app
+  // messaging if a user has unread 'App Issues' or 'System Message' at app
+  // load/refresh. Only unread messages from Drivers, Admins, dispatchers, Store
+  // Owners or unread group threads should auto load the in app messaging."
+  // The old filter only skipped System Updates, so a single unread App Issues
+  // watchdog alert opened the panel on every refresh.
   const appUsersRef = useRef(appUsers);
   useEffect(() => { appUsersRef.current = appUsers; }, [appUsers]);
   const bootCheckDoneRef = useRef(false);
@@ -156,17 +166,22 @@ export function useDispatcherMessageAutoOpen({
     if (bootCheckDoneRef.current) return;
     if (!currentUser?.id) return;
     if (!userHasRole(currentUser, 'dispatcher')) { bootCheckDoneRef.current = true; return; }
+    // Classifying a sender needs the AppUser list: without it a driver's message
+    // and a watchdog alert look identical. Wait for it rather than guess, and let
+    // the appUsers dependency re-run this once it arrives.
+    const au = appUsersRef.current || [];
+    if (!au.length) return;
     bootCheckDoneRef.current = true;
     (async () => {
       try {
+        const allowedSenderIds = buildAutoOpenSenderIds(au);
         const received = await base44.entities.Message.filter(
           { receiver_id: currentUser.id, read: false }, '-created_date', 50
         );
         const directUnread = (received || []).filter(
-          (m) => m.sender_id !== SYSTEM_UPDATES_SENDER_ID
+          (m) => shouldAutoOpenForMessage(m, allowedSenderIds)
         ).length;
         let groupUnread = 0;
-        const au = appUsersRef.current || [];
         if (au.length > 0) {
           try {
             const previews = await loadGroupsWithPreview(currentUser, au);
@@ -179,5 +194,5 @@ export function useDispatcherMessageAutoOpen({
       } catch (e) { /* non-critical */ }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUser?.id]);
+  }, [currentUser?.id, appUsers?.length]);
 }
