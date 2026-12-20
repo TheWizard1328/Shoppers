@@ -230,16 +230,30 @@ function StopCardsSection({
         minHeight: undefined,
         transform: immersiveHidden ? 'translateY(calc(100% + 1rem))' : 'translateY(0)',
         opacity: immersiveHidden ? 0 : 1,
-        pointerEvents: immersiveHidden ? 'none' : 'auto',
+        /* OWNER REQUEST (Dec 20 2026): "I can not click anything to the left or
+           right of the expanded section of a card. this includes the map,
+           multiselect check box and the FAB's." This band is `left-0 right-0` and
+           its height is the TALLEST card, so one expanded card made a full-width,
+           full-height strip swallow every tap inside it at z-10090 — the map, the
+           bulk-select checkbox (z-100) and the FAB row (z-700) included. The band
+           now takes no hits at all; the cards keep their own `pointer-events-auto`
+           so they still work, and everything the cards do not cover stays
+           clickable. Trade-offs, both accepted by the owner: a tap on the empty
+           strip no longer retracts fanned cluster balloons, and the wheel over
+           that empty area now zooms the map instead of scrolling the rail. */
+        pointerEvents: 'none',
         visibility: immersiveHidden ? 'hidden' : 'visible'
-      }}
-      onClick={() => {if (retractClustersRef.current) retractClustersRef.current();}}>
+      }}>
 
       {/* Route lock notice — sits just above the stop cards (owner spec Nov 18 2026). */}
       <RouteLockBanner deliveries={deliveries} currentUser={currentUser} isDriver={isDriver} isAdmin={isAdmin} isDispatcher={isDispatcher} />
 
       <div
-        className="overflow-x-auto overflow-y-visible scrollbar-thin scrollbar-thumb-slate-300 scrollbar-track-transparent pointer-events-auto"
+        /* pointer-events-none: full width, so leaving it `auto` would re-block the
+           whole band above the cards. Native horizontal scrolling still works,
+           because the touch starts on a card and the browser walks up to this
+           scroll container from there. */
+        className="overflow-x-auto overflow-y-visible scrollbar-thin scrollbar-thumb-slate-300 scrollbar-track-transparent pointer-events-none"
         style={isMobile ? { scrollSnapType: 'x mandatory' } : {}}
         onWheel={(e) => {
           if (!e.deltaY) return;

@@ -594,7 +594,13 @@ const HorizontalPickupCards = React.forwardRef((props, ref) => {
       /* OWNER REQUEST (Nov 26 2026): the map FAB row measures this strip's top
          edge (the collapsed card panel) to sit 5px above it. */
       data-stop-cards-strip="true"
-      className="flex gap-1.5 overflow-x-auto overflow-y-visible items-end min-h-[70px] pointer-events-auto z-[200]"
+      /* pointer-events-none (owner request Dec 20 2026): this rail is full width
+         with the height of the tallest card, so `auto` here blocked every tap to
+         the left and right of an expanded card. The card shells below keep
+         `pointer-events-auto`, so the rail's own handlers (swipe paging, the
+         Start/Complete double-tap lock, desktop wheel navigation) still fire —
+         they bubble from the cards. */
+      className="flex gap-1.5 overflow-x-auto overflow-y-visible items-end min-h-[70px] pointer-events-none z-[200]"
       style={{
         position: 'static',
         display: 'flex',
