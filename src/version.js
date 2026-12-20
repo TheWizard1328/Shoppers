@@ -102,7 +102,9 @@ export const APK_SUCCESS_BASELINE = 316;
 // w429 (Dec 20 2026): the post-fit occlusion check actually runs now (settle was
 // cancelling it), and the legend is watched as its own overlay box.
 // w430 (Dec 20 2026): an occlusion correction changes exactly ONE padding side.
-export const WEB_VERSION = 430;
+// w431 (Dec 20 2026): the correction refits the SAME bounds the fit used, and the
+// paddings plus marker counts are logged at warn so they are readable on device.
+export const WEB_VERSION = 431;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

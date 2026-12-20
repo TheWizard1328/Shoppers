@@ -57,7 +57,6 @@ import DriverLocationMarkers from "./DriverLocationMarkers";
 import LiveDriverLocationMarker from "./LiveDriverLocationMarker";
 import { fitPaddingAvoidingPanel } from '@/components/utils/mapFitAvoidPanel';
 import { collectOverlayRects, collectMarkerRects, planCorrection, paddingFromPlan } from '@/components/utils/mapMarkerOcclusion';
-import { logMapFitDiag } from '@/components/dashboard/mapFitDiag';
 import { decodeGooglePolyline } from "../utils/dynamicPolylineManager";
 import HereTileUsageTracker from "./HereTileUsageTracker";
 import { reconcileCyclingMarkers } from '@/components/utils/cyclingMarkerCoordSync';
@@ -2058,14 +2057,17 @@ function DeliveryMap({
             _diagMode = _avoid.mode;
           } catch { /* never block a fit over panel geometry */ }
         }
-        // TEMPORARY (owner report Dec 20 2026): measure the REAL overlay geometry
-        // after this fit settles. Delete with mapFitDiag.js.
-        logMapFitDiag({
-          map,
-          mode: _diagMode,
-          pads: { ptl: paddingTopLeft, pbr: paddingBottomRight },
-          boundsCount: Array.isArray(request.bounds) ? request.bounds.length : 0,
-        });
+        // OWNER REQUEST (Dec 20 2026): "set up some console logs to see which
+        // paddings are getting set and how many markers are being used."
+        // warn level on purpose: Terser strips console.log in prod, warn survives
+        // and remoteLogger ships it to RemoteLogEntry, so this is readable on the
+        // device AND from the logs.
+        console.warn(
+          `[MapFit] phase ${mapViewPhase} bounds ${Array.isArray(request.bounds) ? request.bounds.length : 0}` +
+          ` pads T${Math.round(paddingTopLeft[1])} B${Math.round(paddingBottomRight[1])}` +
+          ` L${Math.round(paddingTopLeft[0])} R${Math.round(paddingBottomRight[0])}` +
+          ` zoom ${Number(map.getZoom()).toFixed(2)} panel ${_diagMode}`
+        );
 
         // BUG FIX: the old check only asked "is the map CURRENTLY zoomed in near max?" —
         // it never asked "do the NEW bounds actually need that same tight zoom?". That meant
@@ -2318,24 +2320,14 @@ function DeliveryMap({
             // the driver and the next stop, so the zoom was already pinned at its
             // cap and the extra top padding simply pushed the remaining stops off
             // the bottom instead of zooming out to hold them.
-            // It now fits the union of the phase bounds and every marker that is
-            // currently inside the map, so the ZOOM gives way to keep them all on
-            // screen, and the bottom padding is re-measured from the live stop
-            // cards so nothing ends up underneath them either.
-            let correctionBounds = bounds;
-            try {
-              const size = map.getSize();
-              const union = L.latLngBounds(bounds.getSouthWest(), bounds.getNorthEast());
-              markers.forEach((m) => {
-                const cx = (m.left + m.right) / 2;
-                const cy = (m.top + m.bottom) / 2;
-                // Only markers already on screen: an off-screen stop in phase 2
-                // must not drag the view back out to the whole city.
-                if (cx < 0 || cy < 0 || cx > size.x || cy > size.y) return;
-                union.extend(map.containerPointToLatLng(L.point(cx, cy)));
-              });
-              if (union.isValid()) correctionBounds = union;
-            } catch { /* fall back to the phase bounds */ }
+            // OWNER CORRECTION (Dec 20 2026): "whatever markers are used when no
+            // markers are hidden should be the same markers if any are hidden."
+            // The correction used to fit the phase bounds UNION every marker on
+            // screen, so a corrected fit framed a different set than an
+            // uncorrected one and the two could not be compared. It now refits
+            // the SAME bounds the fit was given; only the padding differs, and
+            // that alone is what forces the re-zoom.
+            const correctionBounds = bounds;
             // This pass runs AFTER the original settle(), so nothing else will
             // clear the in-flight flag. Left set, the next GPS follow is deferred
             // to a handler that already ran and the map stops following, so clear
@@ -2355,7 +2347,15 @@ function DeliveryMap({
               duration: 0.45,
               maxZoom: requestedMaxZoom,
             });
-            console.warn(`[MapOcclusion] ${plan.coveredCount} marker(s) behind ${plan.coverNames.join('+')} — ${padNote}, refit with zoom (ptl ${nextTopLeft.join(',')} pbr ${nextBottomRight.join(',')})`);
+            console.warn(
+              `[MapOcclusion] markers on screen ${markers.length}, hidden ${plan.coveredCount}` +
+              ` behind ${plan.coverNames.join('+') || 'none'} — ${padNote}` +
+              ` base T${Math.round(basePadding.top)} B${Math.round(basePadding.bottom)}` +
+              ` L${Math.round(basePadding.left)} R${Math.round(basePadding.right)}` +
+              ` -> T${Math.round(nextTopLeft[1])} B${Math.round(nextBottomRight[1])}` +
+              ` L${Math.round(nextTopLeft[0])} R${Math.round(nextBottomRight[0])}` +
+              ` (same bounds ${Array.isArray(request.bounds) ? request.bounds.length : 0})`
+            );
           } catch { /* never break the map over a verification pass */ }
         }, animMs + 140);
 
