@@ -25,7 +25,7 @@ jobs:
   build:
     # macOS is required: xcodebuild does not exist on Linux, which is why the
     # APK/AAB jobs cannot cover iOS.
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     permissions:
       contents: read
@@ -59,7 +59,12 @@ jobs:
         run: npx cap sync ios
 
       - name: Show toolchain
+        # Same iOS 26+ SDK as release-ios.yml, so this unsigned check catches
+        # anything that would break the TestFlight build (Apple requires the
+        # iOS 26 SDK for uploads since Dec 2026).
         run: |
+          XCODE_APP=$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$XCODE_APP" ]; then sudo xcode-select -switch "$XCODE_APP"; fi
           xcodebuild -version
           xcodebuild -list -project capacitor/ios/App/App.xcodeproj
 

@@ -19,7 +19,7 @@ on:
 
 jobs:
   testflight:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     permissions:
       contents: read
@@ -147,6 +147,23 @@ jobs:
           </dict>
           </plist>
           PLIST
+
+      - name: Select the iOS 26 SDK
+        # Apple refused the Xcode 16.4 build on Dec 20 2026: "iOS and iPadOS apps
+        # must be built with the iOS 26 SDK or later, included in Xcode 26 or
+        # later, in order to be uploaded to App Store Connect". The runner image
+        # defaults to Xcode 16.4 (iOS 18.5 SDK), so pin the newest 26+ Xcode that
+        # is actually installed instead of trusting the default.
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | sort -V | tail -1)
+          if [ -z "$XCODE_APP" ]; then
+            echo "No Xcode 26 or later on this runner. Installed:"
+            ls -d /Applications/Xcode*.app
+            exit 1
+          fi
+          sudo xcode-select -switch "$XCODE_APP"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphoneos || true
 
       - name: Archive
         # Archive UNSIGNED on purpose. Signing at archive time is what broke the
