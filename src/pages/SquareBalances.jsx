@@ -22,7 +22,7 @@ import { useDevice } from "@/components/utils/DeviceContext";
  * the card(s) for their store(s).
  */
 export default function SquareBalances() {
-  const { screenWidth } = useDevice();
+  const { screenWidth, isMobile } = useDevice();
   const { currentUser } = useUser();
   // null = all cards, array = subset, undefined = still resolving
   const [visibleLocationIds, setVisibleLocationIds] = useState(undefined);
@@ -174,7 +174,13 @@ export default function SquareBalances() {
           <div className="ml-auto shrink-0 flex justify-end self-start [&>*]:!mx-0 [&>*]:!my-0">
             <DispatcherRefundBanner
               inline
-              compact={Number(screenWidth) < 700}
+              /* OWNER CORRECTION (Dec 19 2026): "for the wider screened mobile
+                 devices this refund badge is supposed to be to right corner and
+                 just show n refund requested." The short pill is for every mobile
+                 device, wide ones included - a wide phone was still printing the
+                 '· Click for more info' tail in the corner. Desktop keeps the full
+                 label because it has the room for it. */
+              compact={isMobile || Number(screenWidth) < 700}
               currentUser={currentUser}
               isDispatcher={userHasRole(currentUser, 'dispatcher')}
               isAdmin={userHasRole(currentUser, 'admin')} />

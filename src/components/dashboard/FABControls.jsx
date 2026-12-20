@@ -262,18 +262,26 @@ export default function FABControls({
       />
       }
 
-      {/* OWNER REQUEST (Dec 15 2026): on a phone the red failed-COD refund badge
-          rides on the map-cycle FAB's own row, just above the stop cards, instead
-          of sitting in the in-flow strip that pushed the map down. Same bottom
-          anchor as the FAB, offset left of it by the FAB width (44) plus an 8px
-          gap, at the shared FAB z (120) so stop cards still paint over it. */}
+      {/* OWNER REQUEST (Dec 19 2026): "for the wider screened mobile devices this
+          refund badge is supposed to be to right corner and just show n refund
+          requested." Wide mobile (700px and up) used to ride the map-cycle FAB's
+          bottom row with the long '· Click for more info' tail, which read as a
+          banner floating over the map. It now sits in the map's right corner,
+          pinned just under the stats card so it never covers the card's own
+          refresh/chevron row, and carries the same compact 'n refund requested'
+          pill the phone and the Balances page use. Still tappable for the full
+          list, and still at the shared FAB z (120) so stop cards paint over it. */}
       {showMobileRefundBadge &&
       <div
-        key="refund-badge-fab-row"
-        className="absolute z-[120]"
-        style={{ bottom: `${mapCycleFabBottom + 9}px`, right: '68px', pointerEvents: 'auto' }}
+        key="refund-badge-corner"
+        className="absolute z-[120] flex justify-end"
+        style={{
+          top: `${Math.max(0, Number(topOverlayHeight) || 0) + 8}px`,
+          right: '8px',
+          pointerEvents: 'auto'
+        }}
       >
-        <DispatcherRefundBanner currentUser={currentUser} isDispatcher={isDispatcher} fluid />
+        <DispatcherRefundBanner currentUser={currentUser} isDispatcher={isDispatcher} fluid compact />
       </div>
       }
       <RouteActionButtons
