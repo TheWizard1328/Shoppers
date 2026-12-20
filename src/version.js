@@ -90,7 +90,10 @@ export const APK_SUCCESS_BASELINE = 316;
 // desktop instead of assuming it never covers markers.
 // w423 (Dec 20 2026): temporary MapFitDiag measurement so the markers-behind-the-
 // stats-card report is diagnosed from real device geometry instead of assumptions.
-export const WEB_VERSION = 423;
+// w424 (Dec 20 2026): the stats-panel ref was never forwarded to DeliveryMap, so
+// every panel-aware fit did nothing; the fit now also verifies real marker
+// positions afterwards and refits once if anything is still covered.
+export const WEB_VERSION = 424;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

@@ -57,6 +57,7 @@ import DriverLocationMarkers from "./DriverLocationMarkers";
 import LiveDriverLocationMarker from "./LiveDriverLocationMarker";
 import { computeOverlayUnhide } from "@/components/utils/mapOverlayUnhide";
 import { fitPaddingAvoidingPanel } from '@/components/utils/mapFitAvoidPanel';
+import { collectOverlayRects, collectMarkerRects, planCorrection } from '@/components/utils/mapMarkerOcclusion';
 import { logMapFitDiag } from '@/components/dashboard/mapFitDiag';
 import { decodeGooglePolyline } from "../utils/dynamicPolylineManager";
 import HereTileUsageTracker from "./HereTileUsageTracker";
@@ -2170,10 +2171,14 @@ function DeliveryMap({
         fitBoundsInFlightRef.current = true;
         let settled = false;
         let safetyTimer = null;
+        // Declared before settle on purpose: settle clears it, and a `const`
+        // declared further down would be in its temporal dead zone here.
+        let occlusionTimer = null;
         const settle = () => {
           if (settled) return;
           settled = true;
           if (safetyTimer) clearTimeout(safetyTimer);
+          if (occlusionTimer) clearTimeout(occlusionTimer);
           map.off('moveend', settle);
           fitBoundsInFlightRef.current = false;
           const latest = latestFitBoundsRef.current;
@@ -2237,6 +2242,48 @@ function DeliveryMap({
           : (zoomAlreadyCorrect ? 0.5 : (smoothZoomChange ? 0.5 : (opts.duration != null ? opts.duration : 0.9)));
         const animMs = Math.round(panDuration * 1000) + 600;
         safetyTimer = setTimeout(settle, animMs);
+
+        // ── POST-FIT OCCLUSION CHECK (owner spec, Dec 20 2026) ────────────────
+        // "it is still not checking to see if there are any markers hidden
+        //  behind any other elements after the initial map set. If so then we
+        //  adjust the top or left padding ... This will end up doing a double
+        //  pan/zoom." So the fit is no longer trusted to be correct on paper:
+        // once it settles, the REAL DOM rects are measured and ONE more padded
+        // fit is issued if a marker is still covered. The double animation is
+        // deliberate and preferable to a pin behind the stats card.
+        //
+        // This also sidesteps a measured failure: statsOverlayElRef arrives null
+        // on desktop (device log Dec 20 2026, mode "no-panel-ref"), so anything
+        // gated on that ref silently did nothing. The overlays are found in the
+        // DOM here instead.
+        let occlusionCorrected = false;
+        occlusionTimer = setTimeout(() => {
+          try {
+            if (myGeneration !== fitGenerationRef.current) return;
+            if (occlusionCorrected) return;
+            const container = map.getContainer();
+            if (!container) return;
+            const overlays = collectOverlayRects(container, [statsOverlayElRef?.current]);
+            const markers = collectMarkerRects(container);
+            if (!markers.length || !overlays.length) return;
+            const plan = planCorrection({ mapSize: map.getSize(), overlays, markers });
+            if (!plan.axis || !plan.extraPx) return;
+            occlusionCorrected = true;
+            const nextTopLeft = [
+              paddingTopLeft[0] + (plan.axis === 'left' ? plan.extraPx : 0),
+              paddingTopLeft[1] + (plan.axis === 'top' ? plan.extraPx : 0),
+            ];
+            fitBoundsInFlightRef.current = true;
+            map.fitBounds(bounds, {
+              paddingTopLeft: nextTopLeft,
+              paddingBottomRight,
+              animate: true,
+              duration: 0.45,
+              maxZoom: requestedMaxZoom,
+            });
+            console.warn(`[MapOcclusion] ${plan.coveredCount} marker(s) behind ${plan.coverNames.join('+')} — +${plan.extraPx}px ${plan.axis} padding, refitting once`);
+          } catch { /* never break the map over a verification pass */ }
+        }, animMs + 140);
 
         // Compute the padding-adjusted center of the bounds — used by all three paths.
         const boundsCenter = bounds.getCenter();

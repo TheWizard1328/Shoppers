@@ -154,6 +154,11 @@ export default function MapSection({
             topOffset={topOverlayHeight}
           />
         )}
+        {/* OWNER REPORT (Dec 20 2026): statsOverlayElRef was declared by this
+            component and never forwarded, so DeliveryMap's copy was ALWAYS null
+            and every panel-aware fit (the Oct 16 unhide and the Dec 20 padding
+            avoidance) silently did nothing. The device log proved it: mode
+            "no-panel-ref" on every desktop fit while the panel was on screen. */}
         <DeliveryMap
           deliveries={deliveriesWithStopOrder}
           allDeliveriesForDate={deliveries}
@@ -199,6 +204,7 @@ export default function MapSection({
           isMapViewLocked={isMapViewLocked}
           topOverlayHeight={!immersiveHidden ? topOverlayHeight : 0}
           statsContainerBaseHeight={statsContainerBaseHeight}
+          statsOverlayElRef={statsOverlayElRef}
           isStatsCardExpanded={isExpanded}
           mapStyle={mapStyle}
           isRouteComplete={isRouteComplete}
