@@ -26,8 +26,12 @@ export const OVERLAY_SELECTORS = [
   '[data-dashboard-stats-container]',
   '[data-map-banner-overlay]',
   '[data-map-cycle-fab]',
-  '[data-weather-bar]',
-  '[data-ai-fab]',
+  // OWNER SPEC (Dec 20 2026): markers hidden behind ANY higher element count,
+  // so the stop cards are obstacles too (a bottom correction pushes them up).
+  // data-weather-bar and data-ai-fab were listed here but do not exist in the
+  // markup, so they could never match.
+  '[data-stop-cards-strip]',
+  '[data-stop-cards-panel]',
 ];
 
 /** Gap kept between a marker edge and the overlay it was hiding under. */
@@ -97,28 +101,60 @@ export function collectMarkerRects(container) {
 }
 
 /**
- * Decide whether a second fit is needed, and on which side.
+ * Decide whether a second fit is needed, and which padding side to grow.
  *
- * A marker counts as hidden when its CENTRE falls inside an overlay box, which
- * matches what the eye sees (half a pin peeking out still reads as hidden).
+ * OWNER SPEC (Dec 20 2026): "once we detect that a map marker is sitting under
+ * any other element we need to determine if the Top, Bottom, Left and/or right
+ * paddings need to be adjusted from the current base value then refit, pan and/or
+ * zoom with added values."
  *
- * @returns {{coveredCount:number, axis:'top'|'left'|null, extraPx:number, coverNames:string[]}}
+ * Leaflet padding is an ABSOLUTE inset from the map edge, so the value that
+ * clears an overlay is fixed by where the overlay sits: a card whose bottom edge
+ * is at y=178 needs a TOP padding of at least 178 + gap, whatever the current
+ * padding happens to be. Adding a delta to the base would land the marker at
+ * base + delta and leave it under the card. So this returns `requiredPx` (the
+ * absolute padding the caller must apply on that side) and `extraPx` (how much
+ * that changes the base), and the axis is chosen by the SMALLEST change so the
+ * framing is disturbed as little as possible.
+ *
+ * An axis only counts when the obstacle leaves room on that side: a bottom bar
+ * that already reaches the map's bottom edge cannot be escaped by pushing
+ * content further down, and its raw requirement is often the smallest number.
+ *
+ * @returns {{coveredCount:number, axis:'top'|'bottom'|'left'|'right'|null,
+ *            requiredPx:number, extraPx:number, coverNames:string[]}}
  */
 export function planCorrection({
   mapSize,
   overlays,
   markers,
+  basePadding = { top: 0, right: 0, bottom: 0, left: 0 },
   gap = OCCLUSION_GAP_PX,
   minPx = MIN_CORRECTION_PX,
   maxFrac = MAX_CORRECTION_FRAC,
 }) {
-  const none = { coveredCount: 0, axis: null, extraPx: 0, coverNames: [] };
+  const none = { coveredCount: 0, axis: null, requiredPx: 0, extraPx: 0, coverNames: [] };
   if (!mapSize || !Array.isArray(overlays) || !Array.isArray(markers)) return none;
 
-  let needTop = 0;
-  let needLeft = 0;
+  const W = mapSize.x || 0;
+  const H = mapSize.y || 0;
+  const base = {
+    top: Number(basePadding.top) || 0,
+    right: Number(basePadding.right) || 0,
+    bottom: Number(basePadding.bottom) || 0,
+    left: Number(basePadding.left) || 0,
+  };
+
+  let reqTop = 0;
+  let reqBottom = 0;
+  let reqLeft = 0;
+  let reqRight = 0;
   let coveredCount = 0;
   const coverNames = new Set();
+  let feasTop = true;
+  let feasBottom = true;
+  let feasLeft = true;
+  let feasRight = true;
 
   for (const m of markers) {
     const cx = (m.left + m.right) / 2;
@@ -135,22 +171,46 @@ export function planCorrection({
     if (!best) continue;
     coveredCount += 1;
     coverNames.add(best.name);
-    needTop = Math.max(needTop, best.bottom + gap - m.top);
-    needLeft = Math.max(needLeft, best.right + gap - m.left);
+
+    // Absolute inset each side needs so the marker sits clear of this box.
+    reqTop = Math.max(reqTop, best.bottom + gap);
+    reqBottom = Math.max(reqBottom, H - best.top + gap);
+    reqLeft = Math.max(reqLeft, best.right + gap);
+    reqRight = Math.max(reqRight, W - best.left + gap);
+
+    const markerH = Math.max(1, m.bottom - m.top);
+    const markerW = Math.max(1, m.right - m.left);
+    if (best.bottom + gap + markerH > H) feasTop = false;
+    if (H - best.top + gap + markerH > H) feasBottom = false;
+    if (best.right + gap + markerW > W) feasLeft = false;
+    if (W - best.left + gap + markerW > W) feasRight = false;
   }
 
   if (coveredCount === 0) return none;
 
-  const capTop = Math.round((mapSize.y || 0) * maxFrac);
-  const capLeft = Math.round((mapSize.x || 0) * maxFrac);
-  const topOk = needTop > 0 && needTop <= capTop;
-  const leftOk = needLeft > 0 && needLeft <= capLeft;
-  if (!topOk && !leftOk) return { ...none, coveredCount, coverNames: [...coverNames] };
+  const candidates = [
+    { axis: 'top', required: reqTop, delta: reqTop - base.top, cap: Math.round(H * maxFrac), ok: feasTop },
+    { axis: 'bottom', required: reqBottom, delta: reqBottom - base.bottom, cap: Math.round(H * maxFrac), ok: feasBottom },
+    { axis: 'left', required: reqLeft, delta: reqLeft - base.left, cap: Math.round(W * maxFrac), ok: feasLeft },
+    { axis: 'right', required: reqRight, delta: reqRight - base.right, cap: Math.round(W * maxFrac), ok: feasRight },
+  ].filter((c) => c.ok && c.delta > 0 && c.delta <= c.cap);
 
-  // The smaller nudge wins: it disturbs the framing least.
-  const axis = topOk && (!leftOk || needTop <= needLeft) ? 'top' : 'left';
-  const extraPx = Math.round(axis === 'top' ? needTop : needLeft);
+  // No side needs a BIGGER inset (the base padding already reserves that side,
+  // e.g. a marker that ended up under the stop cards because the fit never
+  // included it). coveredCount still reports it so the caller refits with the
+  // base padding and the union bounds, which pulls the marker back inside.
+  if (!candidates.length) return { ...none, coveredCount, coverNames: [...coverNames] };
+
+  candidates.sort((a, b) => a.delta - b.delta);
+  const winner = candidates[0];
+  const extraPx = Math.round(winner.delta);
   if (extraPx < minPx) return { ...none, coveredCount, coverNames: [...coverNames] };
 
-  return { coveredCount, axis, extraPx, coverNames: [...coverNames] };
+  return {
+    coveredCount,
+    axis: winner.axis,
+    requiredPx: Math.round(winner.required),
+    extraPx,
+    coverNames: [...coverNames],
+  };
 }

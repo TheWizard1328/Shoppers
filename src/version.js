@@ -97,7 +97,9 @@ export const APK_SUCCESS_BASELINE = 316;
 // the post-fit pass moves markers, and only when one is really covered.
 // w426 (Dec 20 2026): a settled screen-ratio change re-runs the current map phase.
 // w427 (Dec 20 2026): the occlusion correction re-zooms so every marker stays in view.
-export const WEB_VERSION = 427;
+// w428 (Dec 20 2026): marker occlusion now adjusts any of the four paddings and
+// refits so the map re-zooms; the old centre-only nudge is gone.
+export const WEB_VERSION = 428;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

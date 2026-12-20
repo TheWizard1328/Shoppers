@@ -55,7 +55,6 @@ import { getRadiusFitZoom, DEFAULT_MAP_MAX_ZOOM, COMPLETED_ROUTE_RADIUS_KM } fro
 import MapController from "./MapController";
 import DriverLocationMarkers from "./DriverLocationMarkers";
 import LiveDriverLocationMarker from "./LiveDriverLocationMarker";
-import { computeOverlayUnhide } from "@/components/utils/mapOverlayUnhide";
 import { fitPaddingAvoidingPanel } from '@/components/utils/mapFitAvoidPanel';
 import { collectOverlayRects, collectMarkerRects, planCorrection } from '@/components/utils/mapMarkerOcclusion';
 import { logMapFitDiag } from '@/components/dashboard/mapFitDiag';
@@ -2271,13 +2270,53 @@ function DeliveryMap({
             const overlays = collectOverlayRects(container, [statsOverlayElRef?.current]);
             const markers = collectMarkerRects(container);
             if (!markers.length || !overlays.length) return;
-            const plan = planCorrection({ mapSize: map.getSize(), overlays, markers });
-            if (!plan.axis || !plan.extraPx) return;
+            // Measure the live bottom chrome FIRST: the stop cards are an
+            // obstacle like any other, so their real height is part of the base
+            // padding the planner works from.
+            let correctedBottom = paddingBottomRight[1];
+            try {
+              const stripEl = document.querySelector('[data-stop-cards-strip]') || document.querySelector('[data-stop-cards-panel]');
+              if (stripEl) {
+                const stripRect = stripEl.getBoundingClientRect();
+                const containerRect = container.getBoundingClientRect();
+                const coveredPx = Math.round(containerRect.bottom - stripRect.top);
+                if (coveredPx > 0) correctedBottom = Math.max(correctedBottom, coveredPx + 10);
+              }
+            } catch { /* keep the requested bottom padding */ }
+            const basePadding = {
+              top: paddingTopLeft[1],
+              left: paddingTopLeft[0],
+              right: paddingBottomRight[0],
+              bottom: correctedBottom,
+            };
+            const plan = planCorrection({
+              mapSize: map.getSize(),
+              overlays,
+              markers,
+              basePadding,
+            });
+            // Any covered marker earns a refit: with an axis the inset grows,
+            // without one the base padding is already right and the union bounds
+            // pull the marker back inside (the case where it sits under the stop
+            // cards only because the fit never included it).
+            if (!plan.coveredCount) return;
             occlusionCorrected = true;
+            // OWNER SPEC (Dec 20 2026): the winning side is set to the ABSOLUTE
+            // padding the overlay demands (not base + delta), the other three
+            // keep their base values, and the map is refitted so Leaflet
+            // recomputes centre AND zoom. Reserving the side is what forces the
+            // zoom change; the removed centre-only shift never could.
             const nextTopLeft = [
-              paddingTopLeft[0] + (plan.axis === 'left' ? plan.extraPx : 0),
-              paddingTopLeft[1] + (plan.axis === 'top' ? plan.extraPx : 0),
+              plan.axis === 'left' ? plan.requiredPx : basePadding.left,
+              plan.axis === 'top' ? plan.requiredPx : basePadding.top,
             ];
+            const nextBottomRight = [
+              plan.axis === 'right' ? plan.requiredPx : basePadding.right,
+              plan.axis === 'bottom' ? plan.requiredPx : basePadding.bottom,
+            ];
+            const padNote = plan.axis
+              ? `+${plan.extraPx}px ${plan.axis} -> ${plan.requiredPx}px`
+              : 'base padding, refit only';
             // OWNER REPORT (Dec 20 2026): "it is now moving the map panning if
             // markers are behind the statscard panel, but it is not zooming too
             // to make sure that all the markers are still visible within the
@@ -2290,16 +2329,6 @@ function DeliveryMap({
             // currently inside the map, so the ZOOM gives way to keep them all on
             // screen, and the bottom padding is re-measured from the live stop
             // cards so nothing ends up underneath them either.
-            let correctedBottom = paddingBottomRight[1];
-            try {
-              const stripEl = document.querySelector('[data-stop-cards-strip]') || document.querySelector('[data-stop-cards-panel]');
-              if (stripEl) {
-                const stripRect = stripEl.getBoundingClientRect();
-                const containerRect = container.getBoundingClientRect();
-                const coveredPx = Math.round(containerRect.bottom - stripRect.top);
-                if (coveredPx > 0) correctedBottom = Math.max(correctedBottom, coveredPx + 10);
-              }
-            } catch { /* keep the requested bottom padding */ }
             let correctionBounds = bounds;
             try {
               const size = map.getSize();
@@ -2328,12 +2357,12 @@ function DeliveryMap({
             fitBoundsInFlightRef.current = true;
             map.fitBounds(correctionBounds, {
               paddingTopLeft: nextTopLeft,
-              paddingBottomRight: [paddingBottomRight[0], correctedBottom],
+              paddingBottomRight: nextBottomRight,
               animate: true,
               duration: 0.45,
               maxZoom: requestedMaxZoom,
             });
-            console.warn(`[MapOcclusion] ${plan.coveredCount} marker(s) behind ${plan.coverNames.join('+')} — +${plan.extraPx}px ${plan.axis} padding, refitting once`);
+            console.warn(`[MapOcclusion] ${plan.coveredCount} marker(s) behind ${plan.coverNames.join('+')} — ${padNote}, refit with zoom (ptl ${nextTopLeft.join(',')} pbr ${nextBottomRight.join(',')})`);
           } catch { /* never break the map over a verification pass */ }
         }, animMs + 140);
 
@@ -2345,58 +2374,21 @@ function DeliveryMap({
         const projected = map.project(boundsCenter, zoomForProjection);
         let adjusted  = map.unproject(L.point(projected.x + horizShift, projected.y + vertShift), zoomForProjection);
 
-        // ── STATS OVERLAY UNHIDE (owner spec Oct 16 2026) ─────────────────────
-        // Phase fits (map cycle FAB phase 1/2/3, map LOCKED, stats card
-        // collapsed) must not leave the driver dot, shared driver dots, or
-        // incomplete stop markers underneath the stats-cards parent container.
-        // Each candidate marker's post-fit screen position is computed
-        // analytically (exact linear projection — no waiting for the
-        // animation), and if any would sit under the overlay, grow the TOP or
-        // LEFT padding — whichever needs the SMALLER shift — so exactly ONE
-        // padding value changes and the markers clear the panel. Zoom is kept
-        // (the center just shifts), so there is no oscillation: the math is
-        // computed against the final post-fit geometry. Free-floating/
-        // unlocked maps, expanded stats cards, and immersive mode are never
-        // affected.
-        const _unhideGateOn =
-          [1, 2, 3].includes(mapViewPhase) &&
-          isMapViewLocked &&
-          !isStatsCardExpanded &&
-          !immersiveHidden &&
-          (window._userMapControlUntil || 0) <= Date.now();
-        if (_unhideGateOn && statsOverlayElRef?.current && map._container) {
-          try {
-            const _overlayRect = statsOverlayElRef.current.getBoundingClientRect();
-            const _containerRect = map.getContainer().getBoundingClientRect();
-            const _oRect = {
-              left:   _overlayRect.left   - _containerRect.left,
-              top:    _overlayRect.top    - _containerRect.top,
-              right:  _overlayRect.right  - _containerRect.left,
-              bottom: _overlayRect.bottom - _containerRect.top,
-            };
-            const _ms = map.getSize();
-            // Post-fit container-pixel position of each candidate marker.
-            const _centerPx = map.project(adjusted, zoomForProjection);
-            const _cands = (unhideCandidatesRef.current || []).map((c) => {
-              const _px = map.project(L.latLng(c.lat, c.lng), zoomForProjection);
-              return {
-                x: _px.x - _centerPx.x + _ms.x / 2,
-                // Stop-marker icons anchor at the tip (bottom-center) and extend
-                // ~16px up; driver dots are centered. Candidate carries yOff.
-                y: _px.y - _centerPx.y + _ms.y / 2 + (c.yOff || 0),
-                r: c.r,
-              };
-            });
-            const _unhide = computeOverlayUnhide({ overlayRect: _oRect, mapSize: _ms, points: _cands });
-            if (_unhide.axis && _unhide.shiftPx > 0) {
-              const _padDelta = 2 * _unhide.shiftPx; // padding delta = 2x the content shift
-              if (_unhide.axis === 'top') vertShift -= _unhide.shiftPx;
-              else horizShift -= _unhide.shiftPx;
-              adjusted = map.unproject(L.point(projected.x + horizShift, projected.y + vertShift), zoomForProjection);
-              console.log(`[MapUnhide] ${_unhide.hiddenCount} marker(s) under stats panel — +${_padDelta}px ${_unhide.axis} padding (shift ${_unhide.shiftPx}px, phase ${mapViewPhase})`);
-            }
-          } catch (_) { /* unhide is best-effort — never block the fit */ }
-        }
+        // ── STATS OVERLAY UNHIDE — REMOVED (owner report Dec 20 2026) ─────────
+        // "it looks like it is just repanning without any rezooming."
+        //
+        // This block shifted horizShift/vertShift, i.e. the CENTRE only. It was
+        // dead code until w424 forwarded statsOverlayElRef; the moment it started
+        // running it panned markers out from under the panel WITHOUT touching the
+        // zoom, so the post-fit occlusion pass below found nothing covered and
+        // never issued its own fit. That is the pan-without-zoom the owner saw.
+        //
+        // It is gone. Detection and correction now happen in ONE place: after the
+        // fit settles, real marker rects are measured against real overlay rects,
+        // the padding side that clears them cheapest (top/bottom/left/right) is
+        // grown from the base value, and the map is refitted so Leaflet recomputes
+        // BOTH centre and zoom.
+
 
         // OWNER REPORT (Dec 2 2026): "sitting at a red light, the map zoomed and
         // rotated to the next turn and there is a big jitter". The turn preview
