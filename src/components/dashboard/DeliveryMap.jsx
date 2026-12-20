@@ -56,7 +56,7 @@ import MapController from "./MapController";
 import DriverLocationMarkers from "./DriverLocationMarkers";
 import LiveDriverLocationMarker from "./LiveDriverLocationMarker";
 import { fitPaddingAvoidingPanel } from '@/components/utils/mapFitAvoidPanel';
-import { collectOverlayRects, collectMarkerRects, planCorrection } from '@/components/utils/mapMarkerOcclusion';
+import { collectOverlayRects, collectMarkerRects, planCorrection, paddingFromPlan } from '@/components/utils/mapMarkerOcclusion';
 import { logMapFitDiag } from '@/components/dashboard/mapFitDiag';
 import { decodeGooglePolyline } from "../utils/dynamicPolylineManager";
 import HereTileUsageTracker from "./HereTileUsageTracker";
@@ -2277,24 +2277,16 @@ function DeliveryMap({
             const overlays = collectOverlayRects(container, [statsOverlayElRef?.current]);
             const markers = collectMarkerRects(container);
             if (!markers.length || !overlays.length) return;
-            // Measure the live bottom chrome FIRST: the stop cards are an
-            // obstacle like any other, so their real height is part of the base
-            // padding the planner works from.
-            let correctedBottom = paddingBottomRight[1];
-            try {
-              const stripEl = document.querySelector('[data-stop-cards-strip]') || document.querySelector('[data-stop-cards-panel]');
-              if (stripEl) {
-                const stripRect = stripEl.getBoundingClientRect();
-                const containerRect = container.getBoundingClientRect();
-                const coveredPx = Math.round(containerRect.bottom - stripRect.top);
-                if (coveredPx > 0) correctedBottom = Math.max(correctedBottom, coveredPx + 10);
-              }
-            } catch { /* keep the requested bottom padding */ }
+            // The base padding is the request's own padding, untouched. The stop
+            // cards are already an overlay to the planner, so a marker behind
+            // them produces a BOTTOM plan on its own; growing the bottom here as
+            // well is what made one hidden marker look like "all 4 paddings"
+            // being adjusted (owner report Dec 20 2026).
             const basePadding = {
               top: paddingTopLeft[1],
               left: paddingTopLeft[0],
               right: paddingBottomRight[0],
-              bottom: correctedBottom,
+              bottom: paddingBottomRight[1],
             };
             const plan = planCorrection({
               mapSize: map.getSize(),
@@ -2313,14 +2305,8 @@ function DeliveryMap({
             // keep their base values, and the map is refitted so Leaflet
             // recomputes centre AND zoom. Reserving the side is what forces the
             // zoom change; the removed centre-only shift never could.
-            const nextTopLeft = [
-              plan.axis === 'left' ? plan.requiredPx : basePadding.left,
-              plan.axis === 'top' ? plan.requiredPx : basePadding.top,
-            ];
-            const nextBottomRight = [
-              plan.axis === 'right' ? plan.requiredPx : basePadding.right,
-              plan.axis === 'bottom' ? plan.requiredPx : basePadding.bottom,
-            ];
+            const { paddingTopLeft: nextTopLeft, paddingBottomRight: nextBottomRight } =
+              paddingFromPlan(basePadding, plan);
             const padNote = plan.axis
               ? `+${plan.extraPx}px ${plan.axis} -> ${plan.requiredPx}px`
               : 'base padding, refit only';

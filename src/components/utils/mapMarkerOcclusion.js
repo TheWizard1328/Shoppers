@@ -219,3 +219,28 @@ export function planCorrection({
     coverNames: [...coverNames],
   };
 }
+
+/**
+ * Turn a plan into Leaflet's two padding pairs.
+ *
+ * OWNER RULE (Dec 20 2026): "we do not need to adjust all paddings if markers get
+ * hidden. if even 1 padding change helps then that's ok." So EXACTLY ONE side may
+ * differ from the base values - the side the plan chose. Every other side is
+ * passed through untouched. Kept here (rather than inline in DeliveryMap) so a
+ * test can prove only one component ever moves.
+ */
+export function paddingFromPlan(basePadding, plan) {
+  const base = basePadding || {};
+  const left = Number(base.left) || 0;
+  const top = Number(base.top) || 0;
+  const right = Number(base.right) || 0;
+  const bottom = Number(base.bottom) || 0;
+  const axis = plan && plan.axis;
+  const value = plan && Number.isFinite(plan.requiredPx) ? plan.requiredPx : null;
+  const pick = (side, baseValue) => (axis === side && value !== null ? value : baseValue);
+  return {
+    paddingTopLeft: [pick('left', left), pick('top', top)],
+    paddingBottomRight: [pick('right', right), pick('bottom', bottom)],
+    changedSides: axis ? [axis] : [],
+  };
+}

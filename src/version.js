@@ -101,7 +101,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // refits so the map re-zooms; the old centre-only nudge is gone.
 // w429 (Dec 20 2026): the post-fit occlusion check actually runs now (settle was
 // cancelling it), and the legend is watched as its own overlay box.
-export const WEB_VERSION = 429;
+// w430 (Dec 20 2026): an occlusion correction changes exactly ONE padding side.
+export const WEB_VERSION = 430;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
