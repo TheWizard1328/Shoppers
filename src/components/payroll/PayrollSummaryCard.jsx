@@ -214,21 +214,21 @@ function ColumnDivider({ targetSelector, anchorSelector, children, secondAnchorS
   return (
     <div ref={dividerRef} style={{ width: '1px', background: 'var(--border-slate-300)', alignSelf: 'flex-start', flex: '0 0 1px', position: 'relative' }}>
       {children ?
-        <div
-          ref={(node) => {
-            childRef.current = node;
-            if (node) syncRef.current();
-          }}
-          style={{ position: 'absolute', left: '50%', top: '0px', transform: 'translate(-50%, -50%)' }}>{children}</div> :
-        null}
+      <div
+        ref={(node) => {
+          childRef.current = node;
+          if (node) syncRef.current();
+        }}
+        style={{ position: 'absolute', left: '50%', top: '0px', transform: 'translate(-50%, -50%)' }}>{children}</div> :
+      null}
       {secondChildren ?
-        <div
-          ref={(node) => {
-            secondRef.current = node;
-            if (node) syncRef.current();
-          }}
-          style={{ position: 'absolute', left: '50%', top: '0px', transform: 'translate(-50%, -50%)', display: 'none' }}>{secondChildren}</div> :
-        null}
+      <div
+        ref={(node) => {
+          secondRef.current = node;
+          if (node) syncRef.current();
+        }}
+        style={{ position: 'absolute', left: '50%', top: '0px', transform: 'translate(-50%, -50%)', display: 'none' }}>{secondChildren}</div> :
+      null}
     </div>);
 
 }
@@ -392,7 +392,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
         const r = hasRateHistory ? getEffectiveRates(appUser, d.delivery_date) : effectiveRates;
         const dExtraKmRate = r.extra_km_rate;
         const dExtraKmLimit = r.extra_km_limit;
-        const dist = (Number(d.paid_km_override) > 0) ? Number(d.paid_km_override) : ((d.patient_id && patients ? Number(patients.find((p) => p && p.id === d.patient_id)?.distance_from_store) : 0) || 0);
+        const dist = Number(d.paid_km_override) > 0 ? Number(d.paid_km_override) : (d.patient_id && patients ? Number(patients.find((p) => p && p.id === d.patient_id)?.distance_from_store) : 0) || 0;
         if (dist > dExtraKmLimit && dExtraKmRate > 0) {const ek = dist - dExtraKmLimit;totalExtraKm += ek;extraKmPay += ek * dExtraKmRate;}
       });
 
@@ -483,7 +483,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
           const r = getEffectiveRates(appUser, d.delivery_date);
           const dExtraKmRate = r.extra_km_rate;
           const dExtraKmLimit = r.extra_km_limit;
-          const dist = (Number(d.paid_km_override) > 0) ? Number(d.paid_km_override) : ((d.patient_id && patients ? Number(patients.find((p) => p && p.id === d.patient_id)?.distance_from_store) : 0) || 0);
+          const dist = Number(d.paid_km_override) > 0 ? Number(d.paid_km_override) : (d.patient_id && patients ? Number(patients.find((p) => p && p.id === d.patient_id)?.distance_from_store) : 0) || 0;
           if (dist > dExtraKmLimit && dExtraKmRate > 0) {
             graphExtraKmPay += (dist - dExtraKmLimit) * dExtraKmRate;
           }
@@ -498,7 +498,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
         const gNormalDeliveries = graphPayableDeliveries.filter((d) => !d.no_charge && !d.after_hours_pickup && (d.patient_id || String(d.delivery_id || '').toUpperCase().startsWith('IS')));
         graphBasePay = (gNormalDeliveries.length + gAhDeliveries.length * 2 + gAhPickups.length) * payRate;
         graphPayableDeliveries.forEach((d) => {
-          const dist = (Number(d.paid_km_override) > 0) ? Number(d.paid_km_override) : ((d.patient_id && patients ? Number(patients.find((p) => p && p.id === d.patient_id)?.distance_from_store) : 0) || 0);
+          const dist = Number(d.paid_km_override) > 0 ? Number(d.paid_km_override) : (d.patient_id && patients ? Number(patients.find((p) => p && p.id === d.patient_id)?.distance_from_store) : 0) || 0;
           if (dist > extraKmLimit && extraKmRate > 0) {
             graphExtraKmPay += (dist - extraKmLimit) * extraKmRate;
           }
@@ -713,9 +713,9 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
             // amount to 0. When the record had to be created here the typed
             // value was ignored and the default (the full net) was written, so
             // an explicit 0 is honoured first.
-            paid_amount: updates?.paid_amount !== undefined
-              ? roundCurrency(Number(updates.paid_amount) || 0)
-              : getDefaultPaidAmount({ grandTotal: driverData.grandTotal, taxAmount: driverData.taxAmount, bonusPay: 0, deductions: driverData.deductionsArray || [] }),
+            paid_amount: updates?.paid_amount !== undefined ?
+            roundCurrency(Number(updates.paid_amount) || 0) :
+            getDefaultPaidAmount({ grandTotal: driverData.grandTotal, taxAmount: driverData.taxAmount, bonusPay: 0, deductions: driverData.deductionsArray || [] }),
             tax_amount: driverData.taxAmount,
             pay_rate_per_delivery: driverData.payRate,
             extra_km_rate: driverData.extraKmRate,
@@ -771,17 +771,17 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
       // first line of the driver's payroll notes; paid == net removes it.
       // Rides the SAME update call — one write, no extra API traffic.
       if (updates.paid_amount !== undefined) {
-        const owedNet = recalculatedUpdates.net_pay != null
-          ? recalculatedUpdates.net_pay
-          : getPeriodNetAmount({
-              // Mirror the card's own Net line exactly (live edits first, then
-              // the stored record) so the note can never disagree with it.
-              grandTotal: driverData?.grandTotal ?? existingRecord.gross_pay ?? 0,
-              taxAmount: driverData?.taxAmount ?? existingRecord.tax_amount ?? 0,
-              bonusPay: Number(driverEdits[driverId]?.bonusPay) || existingRecord.bonus_pay || 0,
-              deductions: driverEdits[driverId]?.deductions || existingRecord.deductions || driverData?.deductionsArray || [],
-              appFeeAmount: isPeriodEndOfMonth ? liveAppFee : 0,
-            });
+        const owedNet = recalculatedUpdates.net_pay != null ?
+        recalculatedUpdates.net_pay :
+        getPeriodNetAmount({
+          // Mirror the card's own Net line exactly (live edits first, then
+          // the stored record) so the note can never disagree with it.
+          grandTotal: driverData?.grandTotal ?? existingRecord.gross_pay ?? 0,
+          taxAmount: driverData?.taxAmount ?? existingRecord.tax_amount ?? 0,
+          bonusPay: Number(driverEdits[driverId]?.bonusPay) || existingRecord.bonus_pay || 0,
+          deductions: driverEdits[driverId]?.deductions || existingRecord.deductions || driverData?.deductionsArray || [],
+          appFeeAmount: isPeriodEndOfMonth ? liveAppFee : 0
+        });
         const owedResult = applyStillOwedToNotes(existingRecord.driver_notes, owedNet, updates.paid_amount);
         if (owedResult.changed) recalculatedUpdates.driver_notes = owedResult.notes;
       }
@@ -790,9 +790,9 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
       // its rollover wording in the SAME write, so the note and the Paid amount
       // can never disagree about what happened.
       if (typeof opts?.transformNotes === 'function') {
-        const baseNotes = recalculatedUpdates.driver_notes !== undefined
-          ? recalculatedUpdates.driver_notes
-          : existingRecord.driver_notes;
+        const baseNotes = recalculatedUpdates.driver_notes !== undefined ?
+        recalculatedUpdates.driver_notes :
+        existingRecord.driver_notes;
         const nextNotes = opts.transformNotes(baseNotes);
         if (nextNotes !== baseNotes) recalculatedUpdates.driver_notes = nextNotes;
       }
@@ -924,9 +924,9 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
         nextRecord = created;
       }
 
-      const nextRecords = payrollRecords.some((r) => r.id === nextRecord.id)
-        ? payrollRecords.map((r) => (r.id === nextRecord.id ? nextRecord : r))
-        : [...payrollRecords, nextRecord];
+      const nextRecords = payrollRecords.some((r) => r.id === nextRecord.id) ?
+      payrollRecords.map((r) => r.id === nextRecord.id ? nextRecord : r) :
+      [...payrollRecords, nextRecord];
       setPayrollRecords(nextRecords);
       if (onPayrollRecordsChange) onPayrollRecordsChange(nextRecords);
       try {
@@ -1059,9 +1059,9 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
       const edit = driverEdits[driverData.driver.id] || {};
       // Same app-fee source the Net row shows, so the confirmed record matches
       // the number the driver just agreed to.
-      const finalizeAppFeeAmount = isPeriodEndOfMonth
-        ? (edit.appFeeAmount || calculateAppFeeAmount(driverData.driver.id, edit.appFeePercent || 0))
-        : 0;
+      const finalizeAppFeeAmount = isPeriodEndOfMonth ?
+      edit.appFeeAmount || calculateAppFeeAmount(driverData.driver.id, edit.appFeePercent || 0) :
+      0;
       const finalizedNetPay = getPeriodNetAmount({
         grandTotal: driverData.grandTotal,
         taxAmount: driverData.taxAmount,
@@ -1230,7 +1230,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
     exportPdf: () => handleExport(stores || []),
     // OWNER REQUEST (Dec 2 2026): on mobile the summary PDF lives in the bottom
     // action bar instead of the top toolbar, so the footer opens this dialog.
-    openSummaryRangePdf: () => setShowSummaryRangeDialog(true),
+    openSummaryRangePdf: () => setShowSummaryRangeDialog(true)
   }), [handleExport, stores]);
 
   // Currency comes from the shared CAD formatter (scan item 4, Nov 21 2026):
@@ -1325,7 +1325,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
         const qs = params.toString();
         window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
       }
-    } catch { /* ignore */ }
+    } catch {/* ignore */}
     autoFinalizeHandledRef.current = true;
     if (!wantsFinalize || !isAdmin) return;
     const rows = payrollData.filter((d) => (d.totalDeliveries || 0) > 0);
@@ -1333,8 +1333,8 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
       const rec = getDriverPayrollRecord(d.driver.id);
       return ['admin_finalized', 'paid'].includes(String(rec?.status || ''));
     });
-    if (allFinalized) setAlreadyFinalizedNotice(true);
-    else setShowConfirmDialog(true);
+    if (allFinalized) setAlreadyFinalizedNotice(true);else
+    setShowConfirmDialog(true);
   }, [currentPeriod, payrollData, isAdmin, getDriverPayrollRecord]);
 
 
@@ -1362,8 +1362,8 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   const ytdDataByDriver = useMemo(() => {
     const ytdMap = {};
     const pool = new Map();
-    (allPayrollRecords || []).forEach((r) => { if (r?.id) pool.set(r.id, r); });
-    (payrollRecords || []).forEach((r) => { if (r?.id) pool.set(r.id, r); });
+    (allPayrollRecords || []).forEach((r) => {if (r?.id) pool.set(r.id, r);});
+    (payrollRecords || []).forEach((r) => {if (r?.id) pool.set(r.id, r);});
     const poolArr = Array.from(pool.values());
     payrollData.forEach((data) => {
       const yearStart = `${currentPeriod.start.getFullYear()}-01-01`;
@@ -1420,7 +1420,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
       const id = d?.driver?.id;
       if (!id) return;
       const pct = Number(driverEdits[id]?.appFeePercent) ||
-        Number(getDriverPayrollRecord(id)?.app_fee_percentage) || 0;
+      Number(getDriverPayrollRecord(id)?.app_fee_percentage) || 0;
       if (pct > 0) sum += pct;
     });
     return sum;
@@ -1431,7 +1431,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
     if (!currentPeriod || appFeePercent <= 0) return 0;
     const sum = appFeeAllocPercentSum > 0 ? appFeeAllocPercentSum : appFeePercent;
     // Every fee is money: always land on 2 decimals.
-    return Math.round((monthlyAppFeeBaseTotal * appFeePercent / sum) * 100) / 100;
+    return Math.round(monthlyAppFeeBaseTotal * appFeePercent / sum * 100) / 100;
   }, [currentPeriod, monthlyAppFeeBaseTotal, appFeeAllocPercentSum]);
 
   // ── Owner Oct 24 2026: persist the live month-end App Fee to draft records ──
@@ -1469,8 +1469,8 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
         let pct = Number(getDriverPayrollRecord(k)?.app_fee_percentage) || 0;
         if (pct <= 0) {
           const hist = (allPayrollRecords || []).
-            filter((r) => r?.driver_id === k && (Number(r?.app_fee_percentage) || 0) > 0).
-            sort((a, b) => String(b?.pay_period_start || '').localeCompare(String(a?.pay_period_start || '')));
+          filter((r) => r?.driver_id === k && (Number(r?.app_fee_percentage) || 0) > 0).
+          sort((a, b) => String(b?.pay_period_start || '').localeCompare(String(a?.pay_period_start || '')));
           pct = Number(hist[0]?.app_fee_percentage) || 0;
         }
         if (pct > 0) anySaved = true;
@@ -1495,7 +1495,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
         const amount = Math.round(monthlyAppFeeBaseTotal * (pct / (allocSum > 0 ? allocSum : pct)) * 100) / 100;
         if (amount <= 0) continue;
         const rec = getDriverPayrollRecord(k);
-        if (!rec || (rec.status && rec.status !== 'draft')) continue;
+        if (!rec || rec.status && rec.status !== 'draft') continue;
         // REWRITE A STALE AMOUNT (owner report Nov 26 2026): a draft fee saved
         // with the old raw-percentage math (62.23% of the pool) kept the driver
         // line at $280.35 forever because any non-zero saved amount was skipped.
@@ -1508,25 +1508,25 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
             app_fee_percentage: pct, app_fee_amount: amount
           });
           updatedRecords.push(updated || { ...rec, app_fee_percentage: pct, app_fee_amount: amount });
-        } catch (e) { /* skip on failure — retried on next page load */ }
+        } catch (e) {/* skip on failure — retried on next page load */}
       }
       if (cancelled || !updatedRecords.length) return;
       try {
         const { offlineDB } = await import('../utils/offlineDatabase');
         await offlineDB.bulkSave(offlineDB.STORES.PAYROLL, updatedRecords);
-      } catch (e) { /* IDB mirror is best-effort */ }
+      } catch (e) {/* IDB mirror is best-effort */}
       // Merge into local state so the card/dialog reflect persistence at once
       const merged = [...payrollRecords];
       updatedRecords.forEach((u) => {
         const i = merged.findIndex((r) => r.id === u.id);
-        if (i >= 0) merged[i] = u; else merged.push(u);
+        if (i >= 0) merged[i] = u;else merged.push(u);
       });
       setPayrollRecords(merged);
       if (onPayrollRecordsChange) onPayrollRecordsChange(merged);
       // Wake the sidebar badge: its IDB-first read must re-read the new amount
       window.dispatchEvent(new CustomEvent('payrollRecordsUpdated'));
     })();
-    return () => { cancelled = true; };
+    return () => {cancelled = true;};
   }, [payrollData, payrollRecords, monthlyAppFeeBaseTotal, isPeriodEndOfMonth, allPayrollRecords, currentUser, periodStartStr, periodEndStr]);
 
   const grandTotalAllDrivers = driversWithDeliveries.reduce((sum, d) => sum + d.grandTotal, 0);
@@ -1543,9 +1543,9 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   const totalDriverAppFeesPaid = driversWithDeliveries.reduce((sum, d) => {
     if (!isPeriodEndOfMonth) return sum;
     const manual = manualFeeFor(d.driver.id);
-    const fee = manual != null
-      ? manual
-      : (Number(driverEdits[d.driver.id]?.appFeeAmount) || Number(getDriverPayrollRecord(d.driver.id)?.app_fee_amount) || calculateAppFeeAmount(d.driver.id, driverEdits[d.driver.id]?.appFeePercent || 0));
+    const fee = manual != null ?
+    manual :
+    Number(driverEdits[d.driver.id]?.appFeeAmount) || Number(getDriverPayrollRecord(d.driver.id)?.app_fee_amount) || calculateAppFeeAmount(d.driver.id, driverEdits[d.driver.id]?.appFeePercent || 0);
     return sum + fee;
   }, 0);
   const grandTotalAppFee = isPeriodEndOfMonth ? Math.max(0, monthlyAppFeeBaseTotal - totalDriverAppFeesPaid) : 0;
@@ -1559,9 +1559,9 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   const driverPayExtras = (driverId) => {
     const edits = driverEdits[driverId] || {};
     const bonus = Number(edits.bonusPay) || 0;
-    const appFee = isPeriodEndOfMonth
-      ? (manualFeeFor(driverId) ?? (edits.appFeeAmount || calculateAppFeeAmount(driverId, edits.appFeePercent || 0)))
-      : 0;
+    const appFee = isPeriodEndOfMonth ?
+    manualFeeFor(driverId) ?? (edits.appFeeAmount || calculateAppFeeAmount(driverId, edits.appFeePercent || 0)) :
+    0;
     return { bonus, appFee };
   };
   const driverNetAmount = (driverId) => {
@@ -1588,27 +1588,27 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   // month cycle only if there is a fees % set"). No fee % means no projection.
   const feeMonthFactor = useMemo(() => monthlyFeeProjectionFactor(), []);
   const appFeePercentFor = (driverId) => Number(driverEdits[driverId]?.appFeePercent) ||
-    Number(getDriverPayrollRecord(driverId)?.app_fee_percentage) || 0;
+  Number(getDriverPayrollRecord(driverId)?.app_fee_percentage) || 0;
   const projectedAppFeeFor = (driverId) => {
     if (!isPeriodEndOfMonth || appFeePercentFor(driverId) <= 0) return 0;
     const fee = Number(driverPayExtras(driverId).appFee) || 0;
     return Math.round(fee * feeMonthFactor * 100) / 100;
   };
-  const projectedAppFeeTotal = isPeriodEndOfMonth && appFeeAllocPercentSum > 0
-    ? Math.round((Number(monthlyAppFeeBaseTotal) || 0) * feeMonthFactor * 100) / 100
-    : 0;
+  const projectedAppFeeTotal = isPeriodEndOfMonth && appFeeAllocPercentSum > 0 ?
+  Math.round((Number(monthlyAppFeeBaseTotal) || 0) * feeMonthFactor * 100) / 100 :
+  0;
 
   const projectionFingerprint = useMemo(() => driversWithDeliveries.map((d) => {
     const edits = driverEdits[d.driver.id] || {};
     return [
-      d.driver.id,
-      Number(d.grandTotal) || 0,
-      Number(d.totalDeliveries) || 0,
-      Number(d.taxAmount) || 0,
-      sumDeductionAmounts(edits.deductions || d.deductionsArray || []),
-      isPeriodEndOfMonth ? Number(edits.appFeeAmount) || 0 : 0,
-      isPeriodEndOfMonth ? appFeePercentFor(d.driver.id) : 0,
-    ].join(':');
+    d.driver.id,
+    Number(d.grandTotal) || 0,
+    Number(d.totalDeliveries) || 0,
+    Number(d.taxAmount) || 0,
+    sumDeductionAmounts(edits.deductions || d.deductionsArray || []),
+    isPeriodEndOfMonth ? Number(edits.appFeeAmount) || 0 : 0,
+    isPeriodEndOfMonth ? appFeePercentFor(d.driver.id) : 0].
+    join(':');
   }).join('|'), [driversWithDeliveries, driverEdits, isPeriodEndOfMonth]);
 
   const [driverProjections, setDriverProjections] = useState({});
@@ -1616,7 +1616,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
     let cancelled = false;
     if (!currentPeriod?.start || !currentPeriod?.end || !driversWithDeliveries.length) {
       setDriverProjections({});
-      return () => { cancelled = true; };
+      return () => {cancelled = true;};
     }
     (async () => {
       const historyByDriver = await loadProjectionHistory({ before: currentPeriod.start });
@@ -1634,13 +1634,13 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
           deductions: [{ amount: sumDeductionAmounts(edits.deductions || d.deductionsArray || []) }],
           appFeeAmount: extras.appFee,
           projectedAppFee: projectedAppFeeFor(d.driver.id),
-          history: historyByDriver?.get?.(d.driver.id) || [],
+          history: historyByDriver?.get?.(d.driver.id) || []
         });
         if (projected) next[d.driver.id] = projected;
       });
       if (!cancelled) setDriverProjections(next);
     })();
-    return () => { cancelled = true; };
+    return () => {cancelled = true;};
   }, [projectionFingerprint, currentPeriod?.start, currentPeriod?.end]);
 
   const projectedTotals = useMemo(() => {
@@ -1688,7 +1688,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   const ytdGrandTotalBonus = useMemo(() => driversWithDeliveries.reduce((sum, d) => sum + (ytdDataByDriver[d.driver.id]?.ytdBonusAmount ?? 0), 0), [driversWithDeliveries, ytdDataByDriver]);
   const ytdGrandTotalNet = useMemo(() => driversWithDeliveries.reduce((sum, d) => sum + (ytdDataByDriver[d.driver.id]?.ytdNetPay ?? 0), 0), [driversWithDeliveries, ytdDataByDriver]);
 
-    // Owner Oct 12 FIX: the Manage Deductions dialog used ARRAY INDEX to target
+  // Owner Oct 12 FIX: the Manage Deductions dialog used ARRAY INDEX to target
   // the row being edited/deleted. When the list rebuilt mid-edit (background
   // sync / record refresh), the stale index hit the WRONG row — the edited
   // values were written onto a different entry while the original survived,
@@ -1705,7 +1705,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
     return { ...d, _uid: `ded:${base}` };
   });
 
-// Initialize and sync driver edits with payroll records
+  // Initialize and sync driver edits with payroll records
   useEffect(() => {
     setDriverEdits((prev) => {
       const next = {};
@@ -1758,7 +1758,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
           bonusPay: pr?.bonus_pay !== undefined ? pr.bonus_pay : 0,
           // A row the owner typed into by hand is never re-derived here, so a
           // deliberate $0 (or any custom amount) survives every sync.
-          appFeePercent: prev[k]?.appFeeManual === true ? (Number(prev[k]?.appFeePercent) || 0) : autoFillFees ? savedPercentByDriver[k] || 0 : pr?.app_fee_percentage ?? 0,
+          appFeePercent: prev[k]?.appFeeManual === true ? Number(prev[k]?.appFeePercent) || 0 : autoFillFees ? savedPercentByDriver[k] || 0 : pr?.app_fee_percentage ?? 0,
           appFeeManual: prev[k]?.appFeeManual === true,
           // OWNER REPORT (Nov 26 2026): "something is stopping the drivers App
           // Fees fields from updating during the page load and syncs" — the
@@ -1847,10 +1847,10 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   const netForPayrollRow = useCallback((data) => {
     if (!data?.driver?.id) return 0;
     const edit = driverEdits[data.driver.id] || {};
-    return (data.grandTotal || 0) + (data.taxAmount || 0)
-      - sumDeductionAmounts(edit.deductions || data.deductionsArray || [])
-      + (Number(edit.bonusPay) || 0)
-      + (isPeriodEndOfMonth ? (edit.appFeeAmount || calculateAppFeeAmount(data.driver.id, edit.appFeePercent || 0)) : 0);
+    return (data.grandTotal || 0) + (data.taxAmount || 0) -
+    sumDeductionAmounts(edit.deductions || data.deductionsArray || []) + (
+    Number(edit.bonusPay) || 0) + (
+    isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(data.driver.id, edit.appFeePercent || 0) : 0);
   }, [driverEdits, isPeriodEndOfMonth, calculateAppFeeAmount]);
 
   const payrollRowsWithDeliveries = useMemo(
@@ -2084,20 +2084,20 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
       </Dialog>
 
       {/* Payroll summary range PDF (owner Dec 2 2026): raw money values only,
-          one section per pay period - gross, tax, deductions, app fees, net.
-          Separate from the full PDF; bonuses are never added or subtracted. */}
+             one section per pay period - gross, tax, deductions, app fees, net.
+             Separate from the full PDF; bonuses are never added or subtracted. */}
       <PayrollSummaryRangeDialog
-        open={showSummaryRangeDialog}
-        onOpenChange={setShowSummaryRangeDialog}
-        drivers={payrollData.map((p) => p?.driver).filter(Boolean)}
-        defaultDriverId={selectedDriverId && selectedDriverId !== 'all' ? selectedDriverId : (isDriver ? currentUser?.id || 'all' : 'all')}
-        currentPeriod={currentPeriod}
-        canPickDriver={!!isAdmin}
-      />
+          open={showSummaryRangeDialog}
+          onOpenChange={setShowSummaryRangeDialog}
+          drivers={payrollData.map((p) => p?.driver).filter(Boolean)}
+          defaultDriverId={selectedDriverId && selectedDriverId !== 'all' ? selectedDriverId : isDriver ? currentUser?.id || 'all' : 'all'}
+          currentPeriod={currentPeriod}
+          canPickDriver={!!isAdmin} />
+        
 
       {/* Add to Paid dialog (owner Nov 29 2026): the small + beside the Paid box.
-          currentPaid is read at render time from the live draft so a value typed
-          into the box a moment earlier is already included in the total. */}
+             currentPaid is read at render time from the live draft so a value typed
+             into the box a moment earlier is already included in the total. */}
       {addPaidTarget &&
         <AddToPaidDialog
           open={true}
@@ -2110,7 +2110,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
             await persistPaidAmount(addPaidTarget.driverKey, next);
             toast.success(`Added $${formatPayrollAmount(amountToAdd)} — paid is now $${formatPayrollAmount(next)}`);
           }} />
-      }
+        }
 
       {/* Deduction Manager Overlay Dialog */}
       {deductionOverlayDriverId && driverEdits[deductionOverlayDriverId] &&
@@ -2169,7 +2169,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                 // have rebuilt while the edit popover was open)
                                 const liveList = driverEdits[deductionOverlayDriverId].deductions || [];
                                 const curIdx = liveList.findIndex((x) => x?._uid === editingDeductionUid);
-                                if (curIdx < 0) { setEditingDeductionUid(null); return; }
+                                if (curIdx < 0) {setEditingDeductionUid(null);return;}
                                 const d = liveList[curIdx];
                                 const parsedAmount = parseFloat(amount);
                                 const newStart = normalizeDate(editDeductionStartDate) || undefined;
@@ -2185,9 +2185,9 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                   const auKey = d.overrides_recurring_key || recurringDeductionKey(d);
                                   const au = (appUsers || []).find((a) => a && (a.user_id === deductionOverlayDriverId || a.id === deductionOverlayDriverId));
                                   if (au?.id && Array.isArray(au.deductions)) {
-                                    const auList = au.deductions.map((x) => recurringDeductionKey(x) === auKey
-                                      ? { ...x, name, amount: parsedAmount, start_date: newStart, end_date: newEnd }
-                                      : x);
+                                    const auList = au.deductions.map((x) => recurringDeductionKey(x) === auKey ?
+                                    { ...x, name, amount: parsedAmount, start_date: newStart, end_date: newEnd } :
+                                    x);
                                     base44.entities.AppUser.update(au.id, { deductions: auList }).catch(() => {});
                                   }
                                 }
@@ -2528,7 +2528,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
       <CardContent ref={contentRef} className="px-1 py-1">
         <div className="space-y-2">
           {/* OWING-ONLY TOGGLE RETIRED (owner request Dec 3 2026): the button and
-              its filter are gone; the list is always every driver with stops. */}
+                 its filter are gone; the list is always every driver with stops. */}
           {payrollRowsWithDeliveries.map((data, idx) => {
               const hasTaxOrDeductions = data.taxAmount > 0 || data.deductions > 0;
               const driverPayrollRecord = getDriverPayrollRecord(data.driver.id);
@@ -2743,9 +2743,9 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                       // opens AddToPaidDialog to add to what was already received.
                                       const paidFallback = (data.grandTotal || 0) + (data.taxAmount || 0) - sumDeductionAmounts(edit.deductions || []) + (edit.bonusPay || 0) + (isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0);
                                       const storedPaid = getDriverPayrollRecord(driverKey)?.paid_amount;
-                                      const paidBase = storedPaid !== null && storedPaid !== undefined && storedPaid !== ''
-                                        ? Number(storedPaid) || 0
-                                        : paidFallback;
+                                      const paidBase = storedPaid !== null && storedPaid !== undefined && storedPaid !== '' ?
+                                      Number(storedPaid) || 0 :
+                                      paidFallback;
                                       const paidRaw = getPaidDraftValue(driverKey, parsePaidAmount(edit.paidAmount, paidBase));
                                       const paidValue = parsePaidAmount(paidRaw, paidBase);
                                       const paidIsFocused = paidFocusedKey === driverKey;
@@ -2766,7 +2766,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                               updateEdit({ paidAmount: formattedValue });
                                             }}
                                             onBlur={async (e) => {
-                                              setPaidFocusedKey((prev) => (prev === driverKey ? null : prev));
+                                              setPaidFocusedKey((prev) => prev === driverKey ? null : prev);
                                               // An explicitly cleared box is a real $0, not
                                               // "pay the full net" (owner report Dec 2 2026).
                                               const rawPaid = String(e.target.value ?? '').trim();
@@ -2774,8 +2774,8 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                             }}
                                             style={paidFillStyle(paidValue, paidFallbackForCard)}
                                             className="flex rounded-md border px-1 py-1 text-base shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-md h-[18px] min-h-0 w-full px-1 py-0 text-[11px] leading-none text-right font-semibold" />
-                                        </div>
-                                      );
+                                        </div>);
+
                                     })() :
                                     <div className="h-7 min-h-0 w-full flex items-center justify-end text-right font-semibold">
                                     {formatPayrollAmount(parsePaidAmount(
@@ -2788,58 +2788,58 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                             </tr>
                                 }
                             {(() => {
-                              // Owner report Oct 30 2026 (Anna, Oct 1-15: paid $590.03 vs
-                              // Net $582.29): a finalized period whose stored paid_amount no
-                              // longer matches the recalculated Net hid the difference. Shown
-                              // right under the Paid row (owner Oct 31: Paid first, then the gap).
-                              // Owner Oct 31 2026: the gap is only meaningful once money
-                              // has actually been entered in the Paid field — a blank Paid
-                              // box must not pop a red Underpaid line on every card.
-                              const paidFieldRaw = String(edit.paidAmount ?? '').trim();
-                              const paidFieldValue = parsePaidAmount(edit.paidAmount, 0);
-                              if (!paidFieldRaw || !Number.isFinite(paidFieldValue) || paidFieldValue === 0) return null;
-                              const computedNet = getPeriodNetAmount({
-                                grandTotal: data.grandTotal || 0, taxAmount: data.taxAmount || 0,
-                                deductions: edit.deductions || [], bonusPay: edit.bonusPay || 0,
-                                appFeeAmount: isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0
-                              });
-                              const variance = paidFieldValue - computedNet;
-                              if (!Number.isFinite(variance) || Math.abs(variance) < 0.005) return null;
-                              return (
-                                <tr data-paid-variance="true" style={{ color: variance > 0 ? '#b45309' : '#b91c1c' }}>
+                                  // Owner report Oct 30 2026 (Anna, Oct 1-15: paid $590.03 vs
+                                  // Net $582.29): a finalized period whose stored paid_amount no
+                                  // longer matches the recalculated Net hid the difference. Shown
+                                  // right under the Paid row (owner Oct 31: Paid first, then the gap).
+                                  // Owner Oct 31 2026: the gap is only meaningful once money
+                                  // has actually been entered in the Paid field — a blank Paid
+                                  // box must not pop a red Underpaid line on every card.
+                                  const paidFieldRaw = String(edit.paidAmount ?? '').trim();
+                                  const paidFieldValue = parsePaidAmount(edit.paidAmount, 0);
+                                  if (!paidFieldRaw || !Number.isFinite(paidFieldValue) || paidFieldValue === 0) return null;
+                                  const computedNet = getPeriodNetAmount({
+                                    grandTotal: data.grandTotal || 0, taxAmount: data.taxAmount || 0,
+                                    deductions: edit.deductions || [], bonusPay: edit.bonusPay || 0,
+                                    appFeeAmount: isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0
+                                  });
+                                  const variance = paidFieldValue - computedNet;
+                                  if (!Number.isFinite(variance) || Math.abs(variance) < 0.005) return null;
+                                  return (
+                                    <tr data-paid-variance="true" style={{ color: variance > 0 ? '#b45309' : '#b91c1c' }}>
                                   <td className="text-left pr-2 whitespace-nowrap">{variance > 0 ? 'Paid over Net:' : 'Underpaid:'}</td>
                                   <td className="text-right">{variance > 0 ? '+$' : '-$'}</td>
                                   <td className="text-right font-semibold" style={{ width: '88px' }}>{formatPayrollAmount(Math.abs(variance))}</td>
-                                </tr>
-                              );
-                            })()}
+                                </tr>);
+
+                                })()}
                           </tbody>
                         </table>
                       </div>
 
                       {/* OWNER REQUEST (Dec 20 2026): "+ & Check aligned on the same row as the
-                          Paid input field. Forward button aligned on the same row as the
-                          Underpaid/overpaid label." Both used to share ONE overlay
-                          anchored to the Paid row, so Forward hung below it. The +/check
-                          pair now centres on the Paid row and Forward gets its own
-                          overlay centred on the Underpaid/Overpaid row. */}
+                               Paid input field. Forward button aligned on the same row as the
+                               Underpaid/overpaid label." Both used to share ONE overlay
+                               anchored to the Paid row, so Forward hung below it. The +/check
+                               pair now centres on the Paid row and Forward gets its own
+                               overlay centred on the Underpaid/Overpaid row. */}
                       <ColumnDivider
-                        targetSelector='[data-period-net-row="true"]'
-                        anchorSelector='[data-period-paid-row="true"]'
-                        secondAnchorSelector='[data-paid-variance="true"]'
-                        secondChildren={canEditPaid ?
-                          (() => {
-                            // Same gating as before the split: a confirmed pay, a value
-                            // actually entered in Paid, and that value SHORT of the Net
-                            // (owner rules Dec 11 and Dec 18 2026).
-                            const paidNow = parsePaidAmount(getPaidDraftValue(driverKey, paidFallbackForCard), paidFallbackForCard);
-                            const owedNow = paidFallbackForCard;
-                            if (!driverHasConfirmed) return null;
-                            if (paidMatchesNet(paidNow, owedNow)) return null;
-                            const canForwardNow = paidNow > 0 && paidNow < owedNow - 0.005;
-                            if (!canForwardNow) return null;
-                            return (
-                              <button
+                            targetSelector='[data-period-net-row="true"]'
+                            anchorSelector='[data-period-paid-row="true"]'
+                            secondAnchorSelector='[data-paid-variance="true"]'
+                            secondChildren={canEditPaid ?
+                            (() => {
+                              // Same gating as before the split: a confirmed pay, a value
+                              // actually entered in Paid, and that value SHORT of the Net
+                              // (owner rules Dec 11 and Dec 18 2026).
+                              const paidNow = parsePaidAmount(getPaidDraftValue(driverKey, paidFallbackForCard), paidFallbackForCard);
+                              const owedNow = paidFallbackForCard;
+                              if (!driverHasConfirmed) return null;
+                              if (paidMatchesNet(paidNow, owedNow)) return null;
+                              const canForwardNow = paidNow > 0 && paidNow < owedNow - 0.005;
+                              if (!canForwardNow) return null;
+                              return (
+                                <button
                                   type="button"
                                   onClick={() => {
                                     skipNextAutoSyncRef.current = true;
@@ -2847,50 +2847,50 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                   }}
                                   title={`Forward the ${formatPayrollAmount(owedNow - paidNow)} unpaid to the next pay cycle as a bonus`}
                                   aria-label="Forward the unpaid amount to the next pay cycle"
-                                  className="h-5 shrink-0 whitespace-nowrap rounded border bg-surface flex items-center justify-center text-[9px] font-semibold leading-none cursor-pointer hover:bg-slate-100 px-0.5"
+                                  className="h-5 shrink-0 whitespace-nowrap rounded border bg-surface flex items-center justify-center font-semibold leading-none cursor-pointer hover:bg-slate-100 px-0.5 text-xs"
                                   style={{ borderColor: 'var(--border-slate-300)', color: 'var(--text-slate-600)' }}>
                                   Forward
-                                </button>
-                            );
-                          })() :
-                          null}>
+                                </button>);
+
+                            })() :
+                            null}>
                         {canEditPaid ?
-                          (() => {
-                            // OWNER REQUEST (Dec 9 2026): a green check sits next to the
-                            // + on every card, desktop and mobile. It is offered only
-                            // while the driver is short, and one click makes Paid equal
-                            // exactly what is owed. Both buttons disappear once Paid
-                            // matches the Net to the cent.
-                            const paidNow = parsePaidAmount(getPaidDraftValue(driverKey, paidFallbackForCard), paidFallbackForCard);
-                            const owedNow = paidFallbackForCard;
-                            // OWNER RULE (Dec 11 2026): the +, the green check and
-                            // Forward are payroll actions on a settled pay.
-                            // OWNER RULE (Dec 18 2026): "the plus button and the check
-                            // button appear as soon as the driver has confirmed their
-                            // payroll" — the admin-finalize pass is no longer a
-                            // prerequisite, and a Paid box still reading $0 keeps both
-                            // buttons (there is everything left to add, and the check
-                            // pays the whole Net in one tap). They still disappear the
-                            // moment Paid matches the Net to the cent.
-                            if (!driverHasConfirmed) return null;
-                            if (paidMatchesNet(paidNow, owedNow)) return null;
-                            const coversNow = paidCoversNet(paidNow, owedNow);
-                            // OWNER RULE (Dec 11 2026): Forward only once a value has
-                            // actually been entered in Paid that is LESS than what the
-                            // driver should be paid.
-                            const canForwardNow = paidNow > 0 && paidNow < owedNow - 0.005;
-                            return (
-                              <div className="flex items-center gap-[2px] pl-1">
+                            (() => {
+                              // OWNER REQUEST (Dec 9 2026): a green check sits next to the
+                              // + on every card, desktop and mobile. It is offered only
+                              // while the driver is short, and one click makes Paid equal
+                              // exactly what is owed. Both buttons disappear once Paid
+                              // matches the Net to the cent.
+                              const paidNow = parsePaidAmount(getPaidDraftValue(driverKey, paidFallbackForCard), paidFallbackForCard);
+                              const owedNow = paidFallbackForCard;
+                              // OWNER RULE (Dec 11 2026): the +, the green check and
+                              // Forward are payroll actions on a settled pay.
+                              // OWNER RULE (Dec 18 2026): "the plus button and the check
+                              // button appear as soon as the driver has confirmed their
+                              // payroll" — the admin-finalize pass is no longer a
+                              // prerequisite, and a Paid box still reading $0 keeps both
+                              // buttons (there is everything left to add, and the check
+                              // pays the whole Net in one tap). They still disappear the
+                              // moment Paid matches the Net to the cent.
+                              if (!driverHasConfirmed) return null;
+                              if (paidMatchesNet(paidNow, owedNow)) return null;
+                              const coversNow = paidCoversNet(paidNow, owedNow);
+                              // OWNER RULE (Dec 11 2026): Forward only once a value has
+                              // actually been entered in Paid that is LESS than what the
+                              // driver should be paid.
+                              const canForwardNow = paidNow > 0 && paidNow < owedNow - 0.005;
+                              return (
+                                <div className="flex items-center gap-[2px] pl-1">
                                 <button
-                                  type="button"
-                                  disabled={coversNow}
-                                  onClick={() => setAddPaidTarget({ driverKey, driverName: data.driver?.full_name || data.driver?.user_name || 'this driver', fallback: paidFallbackForCard })}
-                                  title={coversNow
-                                    ? 'Paid in full — nothing left to add'
-                                    : 'Add an amount to what has already been paid'}
-                                  aria-label="Add to paid amount"
-                                  className="h-5 w-5 shrink-0 rounded border bg-surface flex items-center justify-center text-[13px] font-bold leading-none cursor-pointer hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
-                                  style={{ borderColor: 'var(--border-slate-300)' }}>
+                                    type="button"
+                                    disabled={coversNow}
+                                    onClick={() => setAddPaidTarget({ driverKey, driverName: data.driver?.full_name || data.driver?.user_name || 'this driver', fallback: paidFallbackForCard })}
+                                    title={coversNow ?
+                                    'Paid in full — nothing left to add' :
+                                    'Add an amount to what has already been paid'}
+                                    aria-label="Add to paid amount"
+                                    className="h-5 w-5 shrink-0 rounded border bg-surface flex items-center justify-center font-bold leading-none cursor-pointer hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent text-sm"
+                                    style={{ borderColor: 'var(--border-slate-300)' }}>
                                   +
                                 </button>
                                 {paidIsShort(paidNow, owedNow) ?
@@ -2905,10 +2905,10 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                     <Check className="h-3.5 w-3.5" strokeWidth={3} />
                                   </button> :
                                   null}
-                                </div>
-                            );
-                          })() :
-                          null}
+                                </div>);
+
+                            })() :
+                            null}
                       </ColumnDivider>
 
                       <div className="flex flex-col">
@@ -3198,7 +3198,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                               {isPeriodEndOfMonth &&
                               <tr className="text-label">
                                   <td className="text-right">-$</td>
-                                  <td className="text-right font-semibold" style={{ width: '84px' }}>{formatPayrollAmount((calculateAppFeeAmount('extra-app-fee', extraAppFeePercent) + calculateAppFeeAmount('other-app-fee', otherAppFeePercent)))}</td>
+                                  <td className="text-right font-semibold" style={{ width: '84px' }}>{formatPayrollAmount(calculateAppFeeAmount('extra-app-fee', extraAppFeePercent) + calculateAppFeeAmount('other-app-fee', otherAppFeePercent))}</td>
                                 </tr>
                               }
                               <tr style={{ borderTop: '1px solid var(--border-slate-300)' }}>
