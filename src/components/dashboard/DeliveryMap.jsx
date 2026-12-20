@@ -55,8 +55,6 @@ import { getRadiusFitZoom, DEFAULT_MAP_MAX_ZOOM, COMPLETED_ROUTE_RADIUS_KM } fro
 import MapController from "./MapController";
 import DriverLocationMarkers from "./DriverLocationMarkers";
 import LiveDriverLocationMarker from "./LiveDriverLocationMarker";
-import { fitPaddingAvoidingPanel } from '@/components/utils/mapFitAvoidPanel';
-import { collectOverlayRects, collectMarkerRects, planPanShift, zoomDeltaToKeepVisible } from '@/components/utils/mapMarkerOcclusion';
 import { decodeGooglePolyline } from "../utils/dynamicPolylineManager";
 import HereTileUsageTracker from "./HereTileUsageTracker";
 import { reconcileCyclingMarkers } from '@/components/utils/cyclingMarkerCoordSync';
@@ -2013,50 +2011,19 @@ function DeliveryMap({
         let paddingBottomRight= opts.paddingBottomRight|| [60, 60];
         const currentZoom = map.getZoom();
 
-        // ── STATS PANEL IS AN OBSTACLE, NOT A CORNER BADGE ──────────────────────
-        // OWNER REPORT (Dec 19 2026): "map markers are still fall behind the
-        // statscard panel" after the map cycle FAB auto-pans and zooms.
-        // buildMapPadding gives DESKTOP a fixed 35px top padding and ignores the
-        // stats card height on the assumption that "plenty of screen space means
-        // the stats card doesn't obscure map markers" — false once the panel is a
-        // 385px card pinned over the map's top-left. The old post-fit nudge
-        // (computeOverlayUnhide, below) only shifted the centre, never the zoom,
-        // was capped at 30% of the axis, and only ran while a phase lock held, so
-        // an ordinary refit or a short window left markers under the panel.
-        // Fit into the larger of the two rectangles the panel leaves free
-        // (full width below it, or full height to its right) so the ZOOM accounts
-        // for the panel and no point can land inside it. Desktop only: mobile
-        // already reserves the panel height as full-width top padding.
-        // TEMPORARY diagnostic state (owner report Dec 20 2026): 'skipped' also
-        // tells us whether the panel ref or the mobile gate stopped the fix.
-        let _diagMode = isMobile ? 'mobile-skip' : (!statsOverlayElRef?.current ? 'no-panel-ref' : 'none');
-        if (!isMobile && statsOverlayElRef?.current) {
-          try {
-            const _pr = statsOverlayElRef.current.getBoundingClientRect();
-            const _cr = map.getContainer().getBoundingClientRect();
-            const _avoid = fitPaddingAvoidingPanel({
-              mapSize: map.getSize(),
-              panelRect: {
-                left: _pr.left - _cr.left,
-                top: _pr.top - _cr.top,
-                right: _pr.right - _cr.left,
-                bottom: _pr.bottom - _cr.top,
-              },
-              basePaddingTopLeft: paddingTopLeft,
-              basePaddingBottomRight: paddingBottomRight,
-            });
-            // OWNER RULE (Dec 20 2026): "it is making sure that the markers
-            // never go higher than the stats card panel even if no markers are
-            // behind it." The up-front reservation shrank the fit rectangle for
-            // EVERY fit, so markers were held below the panel's bottom edge on
-            // wide maps where the whole area beside it was free. It is now
-            // measure-only (the mode is still logged): the base padding is kept,
-            // and the post-fit occlusion pass below is the only thing that
-            // pushes, and only when a marker's real position is under an
-            // overlay.
-            _diagMode = _avoid.mode;
-          } catch { /* never block a fit over panel geometry */ }
-        }
+        // ── STATS PANEL: ONE RULE FOR EVERY DEVICE (owner decision Dec 20 2026) ─
+        // "lets just make it back to the very old way where even the desktops and
+        //  wide screened mobile devices follow the same rules as the narrow
+        //  screened mobile devices. and always use the same mobile top padding to
+        //  keep everything below the statscard/driver legend parent container
+        //  height."
+        //
+        // buildMapPadding now applies the mobile rule everywhere, so the TOP
+        // padding always reserves the stats container height and every marker is
+        // below the panel by construction. The whole detection apparatus this file
+        // used to carry is gone: the centre-only unhide, the panel-avoidance
+        // padding, the post-fit occlusion pass and its pan/zoom correction. There
+        // is nothing left to detect because nothing can be hidden.
         // OWNER REQUEST (Dec 20 2026): "set up some console logs to see which
         // paddings are getting set and how many markers are being used."
         // warn level on purpose: Terser strips console.log in prod, warn survives
@@ -2066,7 +2033,7 @@ function DeliveryMap({
           `[MapFit] phase ${mapViewPhase} bounds ${Array.isArray(request.bounds) ? request.bounds.length : 0}` +
           ` pads T${Math.round(paddingTopLeft[1])} B${Math.round(paddingBottomRight[1])}` +
           ` L${Math.round(paddingTopLeft[0])} R${Math.round(paddingBottomRight[0])}` +
-          ` zoom ${Number(map.getZoom()).toFixed(2)} panel ${_diagMode}`
+          ` zoom ${Number(map.getZoom()).toFixed(2)}`
         );
 
         // BUG FIX: the old check only asked "is the map CURRENTLY zoomed in near max?" —
@@ -2177,21 +2144,10 @@ function DeliveryMap({
         fitBoundsInFlightRef.current = true;
         let settled = false;
         let safetyTimer = null;
-        // Declared before settle on purpose: settle clears it, and a `const`
-        // declared further down would be in its temporal dead zone here.
-        let occlusionTimer = null;
         const settle = () => {
           if (settled) return;
           settled = true;
           if (safetyTimer) clearTimeout(safetyTimer);
-          // OWNER REPORT (Dec 20 2026): "I see the mapcycleFAB reactivating but
-          // now nothing is happening, no rezoom or repan now."
-          // settle() runs on moveend, i.e. when the FIRST fit's animation ends
-          // (~600-900ms), which is BEFORE the post-fit check is due (animMs+140,
-          // ~1400ms). Clearing it here cancelled every occlusion pass that has
-          // ever been scheduled - the device log proved it: 6 markers reported
-          // under the stats container and not one MapOcclusion line. The timer
-          // must survive the settle; it guards itself with the fit generation.
           map.off('moveend', settle);
           fitBoundsInFlightRef.current = false;
           const latest = latestFitBoundsRef.current;
@@ -2256,80 +2212,6 @@ function DeliveryMap({
         const animMs = Math.round(panDuration * 1000) + 600;
         safetyTimer = setTimeout(settle, animMs);
 
-        // ── POST-FIT OCCLUSION CHECK (owner spec, Dec 20 2026) ────────────────
-        // "it is still not checking to see if there are any markers hidden
-        //  behind any other elements after the initial map set. If so then we
-        //  adjust the top or left padding ... This will end up doing a double
-        //  pan/zoom." So the fit is no longer trusted to be correct on paper:
-        // once it settles, the REAL DOM rects are measured and ONE more padded
-        // fit is issued if a marker is still covered. The double animation is
-        // deliberate and preferable to a pin behind the stats card.
-        //
-        // This also sidesteps a measured failure: statsOverlayElRef arrives null
-        // on desktop (device log Dec 20 2026, mode "no-panel-ref"), so anything
-        // gated on that ref silently did nothing. The overlays are found in the
-        // DOM here instead.
-        let occlusionCorrected = false;
-        occlusionTimer = setTimeout(() => {
-          try {
-            if (myGeneration !== fitGenerationRef.current) return;
-            if (occlusionCorrected) return;
-            const container = map.getContainer();
-            if (!container) return;
-            const overlays = collectOverlayRects(container, [statsOverlayElRef?.current]);
-            const markers = collectMarkerRects(container);
-            if (!markers.length || !overlays.length) return;
-            // OWNER SPEC (Dec 20 2026): "we do not need to adjust the paddings so
-            // that ALL markers are clear. EI: a slight pan right and zoom or pan
-            // down and zoom would also suffice."
-            //
-            // A padding change re-centres the whole fit, so ONE side moving still
-            // drags the content on BOTH axes and reads as "top and left together".
-            // This pans by the smallest single-direction shift that clears the
-            // hidden markers, and only zooms out when that pan would push visible
-            // markers out of the safe area. One animation, one direction.
-            const mapSize = map.getSize();
-            const safeRect = {
-              left: paddingTopLeft[0],
-              top: paddingTopLeft[1],
-              right: mapSize.x - paddingBottomRight[0],
-              bottom: mapSize.y - paddingBottomRight[1],
-            };
-            const shift = planPanShift({ mapSize, overlays, markers });
-            if (!shift.coveredCount) return;
-            occlusionCorrected = true;
-            const zoomDelta = zoomDeltaToKeepVisible({ markers, dx: shift.dx, dy: shift.dy, safeRect, mapSize });
-            const currentZoomNow = map.getZoom();
-            const nextZoom = Math.max(
-              map.getMinZoom(),
-              Math.min(currentZoomNow, currentZoomNow + zoomDelta)
-            );
-            // Content moves by (dx,dy), so the centre moves the opposite way.
-            const centerPx = map.latLngToContainerPoint(map.getCenter());
-            const newCenter = map.containerPointToLatLng(
-              L.point(centerPx.x - shift.dx, centerPx.y - shift.dy)
-            );
-            // This pass runs AFTER the original settle(), so nothing else will
-            // clear the in-flight flag. Left set, the next GPS follow is deferred
-            // to a handler that already ran and the map stops following.
-            let correctionSafety = null;
-            const clearCorrectionInFlight = () => {
-              if (correctionSafety) { clearTimeout(correctionSafety); correctionSafety = null; }
-              fitBoundsInFlightRef.current = false;
-            };
-            map.once('moveend', clearCorrectionInFlight);
-            correctionSafety = setTimeout(clearCorrectionInFlight, 1400);
-            fitBoundsInFlightRef.current = true;
-            map.setView(newCenter, nextZoom, { animate: true, duration: 0.4 });
-            console.warn(
-              `[MapOcclusion] markers on screen ${markers.length}, hidden ${shift.coveredCount}` +
-              ` behind ${shift.coverNames.join('+')} — pan ${shift.axis} ${shift.dx || shift.dy}px` +
-              ` (dx ${shift.dx}, dy ${shift.dy}), zoom ${currentZoomNow.toFixed(2)} -> ${nextZoom.toFixed(2)}` +
-              ` (delta ${zoomDelta.toFixed(3)}), pads T${paddingTopLeft[1]} B${paddingBottomRight[1]} L${paddingTopLeft[0]} R${paddingBottomRight[0]} unchanged`
-            );
-          } catch { /* never break the map over a verification pass */ }
-        }, animMs + 140);
-
         // Compute the padding-adjusted center of the bounds — used by all three paths.
         const boundsCenter = bounds.getCenter();
         let horizShift = (paddingBottomRight[0] - paddingTopLeft[0]) / 2;
@@ -2338,21 +2220,10 @@ function DeliveryMap({
         const projected = map.project(boundsCenter, zoomForProjection);
         let adjusted  = map.unproject(L.point(projected.x + horizShift, projected.y + vertShift), zoomForProjection);
 
-        // ── STATS OVERLAY UNHIDE — REMOVED (owner report Dec 20 2026) ─────────
-        // "it looks like it is just repanning without any rezooming."
-        //
-        // This block shifted horizShift/vertShift, i.e. the CENTRE only. It was
-        // dead code until w424 forwarded statsOverlayElRef; the moment it started
-        // running it panned markers out from under the panel WITHOUT touching the
-        // zoom, so the post-fit occlusion pass below found nothing covered and
-        // never issued its own fit. That is the pan-without-zoom the owner saw.
-        //
-        // It is gone. Detection and correction now happen in ONE place: after the
-        // fit settles, real marker rects are measured against real overlay rects,
-        // the padding side that clears them cheapest (top/bottom/left/right) is
-        // grown from the base value, and the map is refitted so Leaflet recomputes
-        // BOTH centre and zoom.
-
+        // The old centre-only stats-overlay nudge used to sit here. It is gone,
+        // along with the post-fit occlusion pass that replaced it: the padding
+        // rule above keeps markers below the panel on every device, so there is
+        // no occlusion left to correct.
 
         // OWNER REPORT (Dec 2 2026): "sitting at a red light, the map zoomed and
         // rotated to the next turn and there is a big jitter". The turn preview

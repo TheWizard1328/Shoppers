@@ -106,7 +106,9 @@ export const APK_SUCCESS_BASELINE = 316;
 // paddings plus marker counts are logged at warn so they are readable on device.
 // w432 (Dec 20 2026): occlusion correction is a minimal single-direction pan plus a
 // zoom-out only when needed, instead of re-centring the whole fit with padding.
-export const WEB_VERSION = 432;
+// w433 (Dec 20 2026): one padding rule for every device - desktop reserves the stats
+// card + driver legend container height like mobile does; the detection machinery is gone.
+export const WEB_VERSION = 434;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

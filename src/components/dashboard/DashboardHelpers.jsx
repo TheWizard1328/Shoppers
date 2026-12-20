@@ -112,21 +112,28 @@ export const roundCompletionTime = (timeISO) => {
 export const buildMapPadding = ({ isMobile, isImmersiveModeOn, statsCardHeight, stopCardsBaseHeight }) => {
   const EXTRA_ITEMS_HEIGHT = 60;
   let BASE_PADDING = 15;
-  const Extra_Top_PADDING = 20;
 
   let topPadding;
   let bottomPadding;
 
-  if (isMobile) {
-    if (isImmersiveModeOn) {
-      topPadding = 90 + BASE_PADDING;
-      bottomPadding = EXTRA_ITEMS_HEIGHT;
-    } else {
-      topPadding = statsCardHeight + BASE_PADDING + 10;
-      bottomPadding = EXTRA_ITEMS_HEIGHT + (stopCardsBaseHeight || 0);
-    }
+  // OWNER DECISION (Dec 20 2026): "lets just make it back to the very old way
+  // where even the desktops and wide screened mobile devices follow the same
+  // rules as the narrow screened mobile devices. and always use the same mobile
+  // top padding to keep everything below the statscard/driver legend parent
+  // container height."
+  //
+  // So there is no desktop branch any more. Every non-immersive device reserves
+  // the stats container height (card + driver legend, passed in as statsCardHeight
+  // from statsContainerRef offsetTop + offsetHeight) as its TOP padding, which is
+  // what keeps markers below the panel by construction. Desktop previously used a
+  // fixed 35px on the assumption that "plenty of screen space means the stats card
+  // doesn't obscure map markers" - that assumption is what caused weeks of
+  // markers-behind-the-panel reports.
+  if (isImmersiveModeOn) {
+    topPadding = 90 + BASE_PADDING;
+    bottomPadding = EXTRA_ITEMS_HEIGHT;
   } else {
-    topPadding = BASE_PADDING + Extra_Top_PADDING;
+    topPadding = (statsCardHeight || 0) + BASE_PADDING + 10;
     bottomPadding = EXTRA_ITEMS_HEIGHT + (stopCardsBaseHeight || 0);
   }
 
