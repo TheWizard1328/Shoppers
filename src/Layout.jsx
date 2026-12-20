@@ -35,6 +35,7 @@ import { BUILD_NUMBER, PUSH_COUNT, buildsAhead, entriesSince } from './changeLog
 import { getChangeLogStateSync, loadChangeLogState, detectPublishAndCollect } from './components/utils/changeLogState';
 import { getPublishedBundleHashSync } from './components/utils/publishedBuildInfo';
 import { usePublishedBuildNumber, usePublishedPushCount, usePublishedVersionDigits } from './components/utils/publishedBuildInfo';
+import { alignedBuildsAhead } from './components/utils/versionDelta';
 import { getAudienceOverridesSync, loadAudienceOverrides, saveAudienceOverrides, applyAudienceOverrides, entryAudienceKey } from './components/utils/changeLogAudience';
 import BuildUpdateDialog from './components/common/BuildUpdateDialog';
 import DispatcherLocationGate from './components/common/DispatcherLocationGate';
@@ -499,6 +500,19 @@ export default function Layout({ children, currentPageName }) {
     return () => { cancelled = true; };
   }, [isOwnerDevice]);
 
+  // OWNER RULE (Dec 19 2026): "we need to make sure that the (+2) allignes with
+  // the actual difference between live and preview versions." The badge is drawn
+  // on the preview row with the live row in parentheses directly beneath it, so
+  // it must equal THAT difference. It is now derived from the two labels
+  // themselves (src/components/utils/versionDelta.js), which makes disagreement
+  // impossible: Live 2.55.419 / Preview 2.55.420 reads (+1). The push count is
+  // kept only for the case where the rows cannot be subtracted — an APK build
+  // moves the middle digit and resets the web digit to 0.
+  const alignedAhead = alignedBuildsAhead({
+    previewLabel: sidebarVersion,
+    liveLabel: liveVersionLabel,
+  });
+
   const buildsAheadCount = (() => {
     if (!isOwnerDevice) return 0;
     // OWNER REPORT (Dec 10 2026): "Preview v2.51.058 (+8), Live v2.51.058 ...
@@ -510,6 +524,9 @@ export default function Layout({ children, currentPageName }) {
     const _liveBundleHash = getPublishedBundleHashSync();
     const _builtBundleHash = typeof __WEB_BUNDLE_HASH__ !== 'undefined' ? String(__WEB_BUNDLE_HASH__ || '') : '';
     if (_builtBundleHash && _liveBundleHash && _builtBundleHash === _liveBundleHash) return 0;
+    // The two rows are on the same release and APK digit, so their difference is
+    // the honest answer and the only one that matches what is on screen.
+    if (alignedAhead !== null) return alignedAhead;
     const liveWeb = Number(publishedVersionInfo?.webVersion) || 0;
     const liveApk = Number(_liveApkDigit) || 0;
     const bundleApk = BAKED_APK_DIGIT > 0

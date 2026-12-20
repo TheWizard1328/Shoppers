@@ -83,7 +83,10 @@ export const APK_SUCCESS_BASELINE = 316;
 // new bundle from the old one. Bumped here, in the same commit as the corrected
 // refund-pill geometry. The rule stands: this digit increments in the SAME commit
 // as the web change; only a successful APK build resets it to 0.
-export const WEB_VERSION = 420;
+// w421 (Dec 19 2026): the (+N) builds-ahead badge is now the difference between
+// the two version rows it sits between (owner: "make sure that the (+2) allignes
+// with the actual difference between live and preview versions").
+export const WEB_VERSION = 421;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
