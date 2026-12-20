@@ -88,3 +88,8 @@ public/icons/icon-512-v2.png !filter !diff !merge binary
 # (16 KB / 82 KB) and belong in the tree, not in LFS.
 public/icons/app-logo-192.png -filter -diff -merge -text
 public/icons/app-logo-512.png -filter -diff -merge -text
+
+# iOS asset catalogue images are committed as plain blobs, not LFS: the S3 LFS
+# transfer agent is not configured in every clone, and a missing app icon must
+# never break a checkout or the macOS build job.
+capacitor/ios/**/*.png -filter -diff -merge
