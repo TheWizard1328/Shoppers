@@ -108,7 +108,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // zoom-out only when needed, instead of re-centring the whole fit with padding.
 // w433 (Dec 20 2026): one padding rule for every device - desktop reserves the stats
 // card + driver legend container height like mobile does; the detection machinery is gone.
-export const WEB_VERSION = 436;
+export const WEB_VERSION = 437;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

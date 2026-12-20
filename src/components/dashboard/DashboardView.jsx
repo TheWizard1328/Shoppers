@@ -20,6 +20,7 @@ import StopCardsSection from "@/components/dashboard/StopCardsSection";
 import DashboardBulkEditControls from "@/components/dashboard/DashboardBulkEditControls";
 import ApiUsageBadge from "@/components/dashboard/ApiUsageBadge";
 import StopCardCheckboxToggle from "@/components/dashboard/StopCardCheckboxToggle";
+import { statsPanelLayer } from './overlayLayers';
 import FABControls from "@/components/dashboard/FABControls";
 import { useHeyDoc } from "@/components/voice/useHeyDoc";
 import HeyDocOverlay from "@/components/voice/HeyDocOverlay";
@@ -556,8 +557,14 @@ function DashboardView({
       <div ref={mapAreaRef} data-map-area="true" className="flex-1 w-full relative min-h-0 overflow-hidden">
         <div
           data-stats-panel="true"
-          className="absolute top-0 left-0 right-0 z-[230] transition-transform duration-500 ease-in-out"
+          className="absolute top-0 left-0 right-0 transition-transform duration-500 ease-in-out"
           style={{
+            /* OWNER RULE (Dec 20 2026): "if we expand the stats card it's z level
+               must make sure it is above the stop cards". Expanded lifts this
+               wrapper from 230 to 10095, over the stop-cards band at 10090; an
+               expanded stop card then outranks it again at 10098. See
+               overlayLayers.js for why the wrapper, not the card, owns the layer. */
+            zIndex: statsPanelLayer({ isExpanded }),
             /* OWNER REQUEST Nov 18 2026: whole stats panel sits 5px higher (pairs with
                the stats card being 5px taller, so the top edge rises without the
                card growing downward over the map). */
@@ -806,6 +813,7 @@ function DashboardView({
         <FABControls
           currentUser={currentUser} isDriver={isDriver} isDispatcher={isDispatcher}
           showMobileRefundBadge={isMobile && Number(screenWidth) >= 700}
+          isExpanded={isExpanded}
           patients={patients} stores={stores} deliveriesWithStopOrder={deliveriesWithStopOrder} filteredDeliveries={filteredDeliveries}
           selectedDate={selectedDate} selectedDriverId={selectedDriverId} isDateFinished={isDateFinished}
           mapViewPhase={mapViewPhase} isMapViewLocked={isMapViewLocked} setIsMapViewLocked={setIsMapViewLocked}

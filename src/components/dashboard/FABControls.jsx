@@ -13,11 +13,14 @@ import { Navigation } from 'lucide-react';
 import CallButtonWithText from '@/components/common/CallButtonWithText';
 import { motion } from 'framer-motion';
 
+import { refundBadgeLayer } from './overlayLayers';
+
 export default function FABControls({
   currentUser,
   isDriver,
   isDispatcher,
   showMobileRefundBadge = false,
+  isExpanded = false,
   patients,
   stores,
   deliveriesWithStopOrder,
@@ -269,15 +272,20 @@ export default function FABControls({
           is pinned tight into the map's top right corner (4px in from each edge),
           not tucked under the stats card or the store-status legend chips, and it
           carries the same compact 'n refund requested' pill the phone and the
-          Balances page use. It sits at z 240, just above the stats-card wrapper
-          (z 230), because that wrapper spans the full width with pointer events on
-          and would otherwise swallow the taps on a pill placed inside its band;
-          240 still leaves every stop card (10000+) painting over it. */}
+          Balances page use. It sits just above the stats-card wrapper (240 vs
+          230) because that wrapper spans the full width with pointer events on
+          and would otherwise swallow the taps on a pill placed inside its band,
+          while every stop card (10000+) still paints over it. Both values come
+          from overlayLayers.js, so the pill follows the wrapper when the stats
+          panel expands (10096 vs 10095) and an expanded card still wins (10098). */}
       {showMobileRefundBadge &&
       <div
         key="refund-badge-corner"
-        className="absolute z-[240] flex justify-end"
+        className="absolute flex justify-end"
         style={{
+          /* Follows the stats wrapper up when it expands (overlayLayers.js), or
+             the wrapper's full-width pointer events would bury this pill. */
+          zIndex: refundBadgeLayer({ isExpanded }),
           top: '4px',
           right: '4px',
           pointerEvents: 'auto'

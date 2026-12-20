@@ -1,4 +1,5 @@
 import RouteLockBanner from '@/components/dashboard/RouteLockBanner';
+import { stopCardsLayer } from './overlayLayers';
 import { useEffect, useState, useMemo, memo } from "react";
 import HorizontalStopCards from "@/components/dashboard/HorizontalStopCards";
 import { getDriverColor } from "@/components/dashboard/DeliveryMap";
@@ -219,7 +220,7 @@ function StopCardsSection({
       /* OWNER REQUEST (Nov 26 2026): the map FAB row measures THIS edge to sit
          exactly 5px above the panel instead of trusting a remembered height. */
       data-stop-cards-panel="true"
-      className="horizontal-cards-container absolute left-0 right-0 z-[10090] pointer-events-none flex flex-col justify-end transition-transform duration-500 ease-in-out will-change-transform"
+      className="horizontal-cards-container absolute left-0 right-0 pointer-events-none flex flex-col justify-end transition-transform duration-500 ease-in-out will-change-transform"
 
       style={{
         position: 'absolute',
@@ -241,6 +242,12 @@ function StopCardsSection({
            clickable. Trade-offs, both accepted by the owner: a tap on the empty
            strip no longer retracts fanned cluster balloons, and the wheel over
            that empty area now zooms the map instead of scrolling the rail. */
+        /* OWNER RULE (Dec 20 2026): "if we expand a stop card the stop card must
+           have a higher z index then the stats card." A card's own zIndex cannot
+           escape this band (its transform makes it a stacking context), so the
+           band carries the value: 10098 with a card open, above an expanded stats
+           panel at 10095. */
+        zIndex: stopCardsLayer({ hasExpandedCard: !!selectedCardId }),
         pointerEvents: 'none',
         visibility: immersiveHidden ? 'hidden' : 'visible'
       }}>
