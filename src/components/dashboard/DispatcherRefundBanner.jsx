@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button";
 import { AlertTriangle, X, Receipt, Pill, User, Store } from "lucide-react";
 import BarcodeThumb from "@/components/deliveries/BarcodeThumb";
 import { generateDriverColor, getContrastColor } from "@/components/utils/colorGenerator";
-import { isAppOwner, userHasRole } from "@/components/utils/userRoles";
+import { isAppOwner } from "@/components/utils/userRoles";
+import { refundBadgeScope } from "@/components/utils/refundBadgeVisibility";
 import { isPinnedAppOwnerViewer } from "@/components/utils/portalWatchers";
 import { useAppData } from "@/components/utils/AppDataContext";
 import { loadFailedRefundMarksMap, markFailedCodRefunded } from "@/components/square/useSquareBalancesSummary";
@@ -54,7 +55,7 @@ function attemptedAt(delivery) {
   return time ? `${datePart} - ${time}` : datePart;
 }
 
-export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAdmin, inline = false, fluid = false, compact = false }) {
+export default function DispatcherRefundBanner({ currentUser, inline = false, fluid = false, compact = false }) {
   const appData = useAppData?.() || {};
   const patientsList = appData.patients || [];
   const driversList = appData.drivers || appData.appUsers || [];
@@ -75,8 +76,6 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
   // OWNER RULE (Nov 29 2026): drivers never see this, the App Owner sees every
   // store, and a store dispatcher only sees failed deliveries for their stores.
   const owner = isAppOwner(currentUser);
-  const admin = Boolean(isAdmin) || userHasRole(currentUser, 'admin');
-  const driver = userHasRole(currentUser, 'driver');
   // OWNER REQUEST (Dec 14 2026): "i need the dispatchers to see this red COD
   // refund badge on the dashboard centered at the top of the map." Store owners
   // run the same store-scoped interface, so they get it too.
@@ -87,11 +86,18 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
   // 'driver']), and the driver exclusion ran FIRST, so the badge was hidden from
   // him on every screen while it showed for dispatchers. The App Owner and an
   // app admin always see it; a plain driver account still never does.
-  const isOwnerViewer = owner || admin;
-  const allowed = isOwnerViewer || (!driver && Boolean(
-    isDispatcher ||
-    userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')
-  ));
+  // OWNER RULE (Dec 19 2026): "Riyaz should not be seeing the Refund requested
+  // badges." Riyaz carries app_roles ['admin','driver'] and no stores, and the
+  // w369 rule ("the App Owner and an app admin always see it") let every app
+  // admin through. Visibility is now the App Owner plus the store's own accounts
+  // only, decided in one pure helper so the gate is testable.
+  const refundScope = refundBadgeScope({
+    isOwner: owner,
+    isPinnedOwner: isPinnedAppOwnerViewer(currentUser),
+    roles: currentUser?.app_roles,
+    storeIds: currentUser?.store_ids,
+  });
+  const allowed = refundScope.allowed;
   // OWNER REPORT (Dec 15 2026): "I have but 1 missing refund COD for Meadows that
   // seems to be showing up for A store Owner not for Meadows. The Kingsway/beverly
   // owner is seeing this missing COD refund notification." The see-every-store
@@ -101,8 +107,8 @@ export default function DispatcherRefundBanner({ currentUser, isDispatcher, isAd
   // Meadows included. Store scoping is pinned-owner-only (the same rule
   // portalWatchers uses), so a store account stays inside its own store_ids
   // whatever else the account is treated as.
-  const seesEveryStore = isPinnedAppOwnerViewer(currentUser) || admin;
-  const myStoreIds = seesEveryStore ? null : (currentUser?.store_ids || []).map(String).filter(Boolean);
+  const seesEveryStore = refundScope.seesEveryStore;
+  const myStoreIds = refundScope.storeIds;
 
   useEffect(() => {
     if (!allowed) return;
