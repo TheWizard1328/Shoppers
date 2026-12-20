@@ -78,7 +78,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // w82 (Dec 12 2026): the staff Login, Forgot password and Reset password
 // screens no longer autofocus on a phone or tablet either (w81 only covered the
 // patient portal page, but the owner's video showed the staff Login email field).
-export const WEB_VERSION = 415;
+export const WEB_VERSION = 417;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

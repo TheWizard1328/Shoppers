@@ -302,18 +302,33 @@ export const getEffectiveUser = async () => {
                 const isDriver = Array.isArray(mergedUser.app_roles) && mergedUser.app_roles.includes('driver');
                 const currentStatus = mergedUser.driver_status;
 
-                if (!isDriver && (!currentStatus || currentStatus === 'off_duty') && appUser) {
+                // OWNER REQUEST (Dec 19 2026): "some kind of visual or app
+                // notification whenever a non driver has opened the app or signed
+                // in." last_seen_at is now stamped on the FIRST auth resolve of
+                // each browser session, not only when the account was off_duty,
+                // so an already-online dispatcher or store account is still
+                // stamped on every fresh open and NonDriverSignInAlerts can
+                // announce it. The once-per-session guard keeps a page that
+                // resolves auth repeatedly from writing on every pass. Drivers are
+                // untouched — their location tracker is their heartbeat — and the
+                // off_duty -> online transition keeps its original behaviour.
+                const staffOpenKey = `rx_staff_open_stamp_${appUser?.id || 'unknown'}`;
+                let alreadyStampedThisSession = false;
+                try { alreadyStampedThisSession = sessionStorage.getItem(staffOpenKey) === '1'; } catch { /* no sessionStorage */ }
+                const needsStatusOnline = !currentStatus || currentStatus === 'off_duty';
+
+                if (!isDriver && appUser && (!alreadyStampedThisSession || needsStatusOnline)) {
                   try {
-                    console.log(`🟢 [auth.js] Setting online status for non-driver user: ${mergedUser.user_name}`);
+                    console.log(`🟢 [auth.js] Stamping app open for non-driver user: ${mergedUser.user_name}`);
                     const nowIso = new Date().toISOString();
-                    await base44.entities.AppUser.update(appUser.id, {
-                      driver_status: 'online',
-                      last_seen_at: nowIso,
-                    });
+                    const appOpenPatch = { last_seen_at: nowIso };
+                    if (needsStatusOnline) appOpenPatch.driver_status = 'online';
+                    await base44.entities.AppUser.update(appUser.id, appOpenPatch);
                     mergedUser.last_seen_at = nowIso;
-                    mergedUser.driver_status = 'online';
-                    await offlineDB.save(offlineDB.STORES.APP_USERS, { ...appUser, driver_status: 'online', last_seen_at: nowIso });
+                    if (needsStatusOnline) mergedUser.driver_status = 'online';
+                    await offlineDB.save(offlineDB.STORES.APP_USERS, { ...appUser, ...appOpenPatch });
                     persistEffectiveUser(mergedUser);
+                    try { sessionStorage.setItem(staffOpenKey, '1'); } catch { /* no sessionStorage */ }
                   } catch (statusError) {
                     console.warn('⚠️ [auth.js] Failed to set online status:', statusError.message);
                   }

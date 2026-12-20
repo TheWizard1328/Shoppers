@@ -80,6 +80,7 @@ import PatientViewOverlay from './components/patient-portal/PatientViewOverlay';
 import MobileBottomNav from './components/layout/MobileBottomNav';
 // TEMPORARY iOS/PWA layout diagnostics (owner request Nov 15 2026).
 import GuideAssistant from './components/guide/GuideAssistant';
+import NonDriverSignInAlerts from './components/common/NonDriverSignInAlerts';
 import AutoIdleDetector from './components/utils/autoIdleDetector';
 import SidebarUserFooter from './components/layout/SidebarUserFooter';
 import AdminNavigationSection from './components/layout/AdminNavigationSection';
@@ -2249,6 +2250,9 @@ export default function Layout({ children, currentPageName }) {
               </div>
             </div>
             <GuideAssistant />
+            {/* OWNER REQUEST (Dec 19 2026): an in-app toast whenever a non-driver
+                account opens the app or signs in. Owner/admin viewers only. */}
+            <NonDriverSignInAlerts currentUser={currentUser} />
             {/* Automatic break / off-duty detector — App Owner only for testing (Nov 6 2026) */}
             <AutoIdleDetector currentUser={currentUser} />
             {/* Emergency system (crash prompt + 5 s map long-press SOS).
