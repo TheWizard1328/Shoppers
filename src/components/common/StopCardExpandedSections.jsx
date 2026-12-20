@@ -400,8 +400,15 @@ export function StopCardPendingPickupsSection({ isFinishedDelivery, isPickup, de
                     return `${storeAbbr}${formattedNum}`;
                   })()}
                 </span>
+                {/* OWNER REQUEST (Dec 20 2026): "fix the dark mode of these add single
+                    stop buttons." The per-row + kept its light-mode pastel chip
+                    (bg-emerald-100 with an emerald-700 icon) in dark mode, so on the dark
+                    card it read as a washed-out pale-green blob with no contrast. Dark
+                    now uses the standard shadcn tinted pattern (emerald-900/50 with an
+                    emerald-200 icon), which keeps it clearly a secondary action next to
+                    the solid Accept All button. */}
                 {canAccessAcceptButtons &&
-                <Button size="sm" variant="ghost" className="inline-flex min-h-9 min-w-9 items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 hover:text-accent-foreground rounded-md text-xs h-5 w-5 p-0 ml-1 bg-emerald-100 hover:bg-emerald-200 text-emerald-700" disabled={isAcceptingAll || pendingPickups.length <= 1} title={pendingPickups.length <= 1 ? "Only one delivery — use Accept All" : ""} aria-label="Accept this stop" onClick={async (e) => {e.stopPropagation();if (handleAcceptSingleStop && projectedDelivery.id) await handleAcceptSingleStop(projectedDelivery);}}>
+                <Button size="sm" variant="ghost" className="inline-flex min-h-9 min-w-9 items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 hover:text-accent-foreground rounded-md text-xs h-5 w-5 p-0 ml-1 bg-emerald-100 hover:bg-emerald-200 text-emerald-700 dark:bg-emerald-900/50 dark:hover:bg-emerald-800/60 dark:text-emerald-200" disabled={isAcceptingAll || pendingPickups.length <= 1} title={pendingPickups.length <= 1 ? "Only one delivery — use Accept All" : ""} aria-label="Accept this stop" onClick={async (e) => {e.stopPropagation();if (handleAcceptSingleStop && projectedDelivery.id) await handleAcceptSingleStop(projectedDelivery);}}>
                     <Plus className="w-3 h-3" />
                   </Button>
                 }
