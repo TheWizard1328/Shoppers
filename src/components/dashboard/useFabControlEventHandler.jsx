@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { fabControlEvents } from '@/components/utils/fabControlEvents';
+import { createScreenRatioSettle } from '@/components/utils/screenRatioSettle';
 import { saveSetting } from '@/components/utils/userSettingsManager';
 
 /**
@@ -170,12 +171,16 @@ export function useFabControlEventHandler({
           // Explicit re-activation — clear any lingering free-pan flag so the refit isn't skipped.
           if (mapUserUnlockedRef) mapUserUnlockedRef.current = false;
           const ph = mapViewPhaseRef.current;
-          if (ph < 2 && event.reason !== 'map_double_tap') break;
+          // OWNER SPEC (Dec 20 2026): a settled screen-ratio change re-runs the
+          // CURRENT phase's fit, so phase 1 has to react too. It used to break
+          // out here for every phase-1 reactivation except a map double-tap.
+          if (ph < 1) break;
+          if (ph < 2 && event.reason !== 'map_double_tap' && event.reason !== 'resize') break;
           if (ph === 1) {
             isMapViewLockedRef.current = true; setIsMapViewLocked(true);
-            if (mapLockTimeoutRef.current) clearTimeout(mapLockTimeoutRef.current);
-            const exp1 = Date.now() + 250; mapLockExpiresAtRef.current = exp1;
-            mapLockTimeoutRef.current = setTimeout(() => { if (mapLockExpiresAtRef.current === exp1) { isMapViewLockedRef.current = false; setIsMapViewLocked(false); mapLockExpiresAtRef.current = null; mapLockTimeoutRef.current = null; } }, 250);
+            // Phase 1 holds its lock for 250ms normally; the owner asked for
+            // 500ms when the reactivation comes from a screen-ratio change.
+            armTimer(Number(event.lockMs) > 0 ? Number(event.lockMs) : 250);
           } else {
             clearTimer(); isMapViewLockedRef.current = true; setIsMapViewLocked(true);
           }
@@ -350,11 +355,37 @@ export function useFabControlEventHandler({
       }
     });
 
+    // ── SETTLED SCREEN-RATIO REFIT (owner spec, Dec 20 2026) ────────────────
+    // "once the screen ratio has changed for longer then 2 sec that the
+    //  mapcyclefab is activated if in phase 1 for .5 sec, if in phase 2 or 3
+    //  then update the map for those phases."
+    // The rule and its timing live in screenRatioSettle.js so they are unit
+    // tested; this only supplies the viewport and routes the settle through the
+    // same REACTIVATE_FAB path the rest of the app uses. Phase 1 re-activates the
+    // FAB and holds its lock for 500ms; phases 2 and 3 refit for the phase they
+    // are already in.
+    const ratioSettle = createScreenRatioSettle({
+      onSettle: () => {
+        fabControlEvents.reactivateFAB(true, { reason: 'resize', lockMs: 500, forceWhileUserInteracting: true });
+      },
+      getViewport: () => ({ w: window.innerWidth, h: window.innerHeight }),
+      isEditing: () => {
+        const el = document.activeElement;
+        return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable === true);
+      },
+    });
+    const onScreenRatioChange = () => ratioSettle.handleChange();
+    window.addEventListener('resize', onScreenRatioChange);
+    window.addEventListener('orientationchange', onScreenRatioChange);
+
     return () => {
       unsubscribe();
       window.removeEventListener('isNextDeliveryFlagUpdated', onIsNextDeliveryFlagUpdated);
       window.removeEventListener('proximityActivatedPhase2', onProximityActivatedPhase2);
       window.removeEventListener('completionFabRelock', onCompletionFabRelock);
+      window.removeEventListener('resize', onScreenRatioChange);
+      window.removeEventListener('orientationchange', onScreenRatioChange);
+      ratioSettle.cancel();
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setMapViewPhase, setIsMapViewLocked, setMapViewTrigger,
