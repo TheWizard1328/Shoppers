@@ -78,7 +78,12 @@ export const APK_SUCCESS_BASELINE = 316;
 // w82 (Dec 12 2026): the staff Login, Forgot password and Reset password
 // screens no longer autofocus on a phone or tablet either (w81 only covered the
 // patient portal page, but the owner's video showed the staff Login email field).
-export const WEB_VERSION = 419;
+// w420 (Dec 19 2026): I shipped the push-click and refund-pill work WITHOUT
+// bumping this digit, so the owner kept reading v2.55.419 and could not tell the
+// new bundle from the old one. Bumped here, in the same commit as the corrected
+// refund-pill geometry. The rule stands: this digit increments in the SAME commit
+// as the web change; only a successful APK build resets it to 0.
+export const WEB_VERSION = 420;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

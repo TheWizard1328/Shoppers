@@ -109,19 +109,43 @@ function DashboardView({
   const [mapAreaWidth, setMapAreaWidth] = useState(0);
   const [sidebarColumnVisible, setSidebarColumnVisible] = useState(false);
   useEffect(() => {
-    const el = mapAreaRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return undefined;
-    const read = () => {
-      setMapAreaWidth(Math.round(el.getBoundingClientRect().width));
-      const host = el.closest('.app-container');
-      setSidebarColumnVisible(!!host && host.classList.contains('chrome-desktop'));
+    let ro = null;
+    let raf = 0;
+    let tries = 0;
+    let read = null;
+    // The map area is always mounted, but Layout paints the dashboard on a later
+    // pass than this component, so the first frame can still see a null ref. Poll
+    // a bounded number of frames instead of silently measuring nothing forever
+    // (a 0 width falls back to 'corner', i.e. the overlap the owner reported).
+    const attach = () => {
+      const el = mapAreaRef.current;
+      if (!el) {
+        if (tries++ < 240) raf = requestAnimationFrame(attach);
+        return;
+      }
+      read = () => {
+        setMapAreaWidth(Math.round(el.getBoundingClientRect().width));
+        const host = el.closest('.app-container');
+        // Layout puts BOTH 'desktop-device' and 'chrome-desktop' on a desktop
+        // container; accept either so a class rename cannot quietly disable the
+        // sidebar home.
+        setSidebarColumnVisible(!!host && (host.classList.contains('chrome-desktop') ||
+          host.classList.contains('desktop-device')));
+      };
+      read();
+      if (typeof ResizeObserver !== 'undefined') {
+        ro = new ResizeObserver(read);
+        ro.observe(el);
+      }
+      window.addEventListener('resize', read);
     };
-    read();
-    const ro = new ResizeObserver(read);
-    ro.observe(el);
-    window.addEventListener('resize', read);
-    return () => { ro.disconnect(); window.removeEventListener('resize', read); };
-  }, []);
+    attach();
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      if (ro) ro.disconnect();
+      if (read) window.removeEventListener('resize', read);
+    };
+  }, [isMobile]);
   const heyDoc = useHeyDoc({
     currentUser, filteredDeliveries, patients, stores, appUsers,
     enabled: isDriver && isMobile,
@@ -466,6 +490,9 @@ function DashboardView({
     : decideRefundBadgePlacement({
         mapWidth: mapAreaWidth,
         sidebarVisible: sidebarColumnVisible,
+        // On a screen under twice the card width the card is centred and the pill
+        // rides the in-flow strip above the map, so there is nothing to overlap.
+        overlayOnMap: bannersOverlayOnMap,
         routeControlsShown,
       });
   const refundInSidebar = !isMobile && refundPlacement === 'sidebar';
