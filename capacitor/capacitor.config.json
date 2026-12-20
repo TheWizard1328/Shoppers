@@ -17,6 +17,10 @@
 		"allowMixedContent": false,
 		"backgroundColor": "#ffffff"
 	},
+	"ios": {
+		"backgroundColor": "#ffffff",
+		"contentInset": "never"
+	},
 	"plugins": {
 		"BackgroundGeolocation": {
 			"notificationTitle": "RxDeliver GPS Active",

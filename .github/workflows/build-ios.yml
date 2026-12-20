@@ -1,0 +1,107 @@
+name: Build iOS App
+
+# OWNER REQUEST (Dec 19 2026): an iOS build so iPhone drivers can run RxDeliver
+# as an installed app instead of the PWA. This job proves the iOS project
+# COMPILES on every change to the native shell. It is deliberately unsigned:
+# a signed .ipa and the TestFlight upload need the App Store Connect API key
+# (Key ID, Issuer ID, .p8) as repo secrets, which lands in the next step.
+#
+# iPhone users gain three things the PWA cannot do: background location while
+# the driver is in Google Maps or Square, the Inkbird fridge sensors over
+# native Bluetooth (Safari has no Web Bluetooth at all), and push
+# notifications with action buttons.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'capacitor/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vite.config.*'
+      - '.github/workflows/build-ios.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    # macOS is required: xcodebuild does not exist on Linux, which is why the
+    # APK/AAB jobs cannot cover iOS.
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install web app dependencies
+        working-directory: .
+        run: npm ci || npm install
+
+      - name: Build web app (Vite)
+        working-directory: .
+        run: npx vite build
+        env:
+          NODE_ENV: production
+
+      - name: Install capacitor dependencies
+        working-directory: capacitor
+        run: npm ci || npm install
+
+      - name: Sync Capacitor iOS project
+        working-directory: capacitor
+        run: npx cap sync ios
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcodebuild -list -project capacitor/ios/App/App.xcodeproj
+
+      - name: Resolve Swift packages
+        run: |
+          cd capacitor/ios/App
+          xcodebuild -resolvePackageDependencies -project App.xcodeproj -scheme App
+
+      - name: Build iOS app (unsigned)
+        # CODE_SIGNING_ALLOWED=NO keeps this runnable without the distribution
+        # certificate. The build number is the workflow run number so TestFlight
+        # uploads stay unique once signing is switched on.
+        run: |
+          set -o pipefail
+          cd capacitor/ios/App
+          xcodebuild \
+            -project App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee -a build-ios.log
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-log
+          path: capacitor/ios/App/build-ios.log
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload unsigned app
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: RxDeliver-ios-unsigned
+          path: capacitor/ios/App/build/Build/Products/Release-iphoneos/App.app
+          if-no-files-found: warn
+          retention-days: 14
