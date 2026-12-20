@@ -24,6 +24,30 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
 import webpush from 'npm:web-push@3.6.7';
 
+// OWNER REPORT (Dec 19 2026): pushes were opening "wizardworxx.com" instead of
+// rxdeliver.wizardworxx.com. A relative url ('/', '/DriverPayroll') is resolved by
+// the RECEIVING browser against whatever origin its push subscription was created
+// on, so a desktop Chrome that subscribed back on the bare wizardworxx.com keeps
+// opening that host forever. Every click target is now pinned to the app's real
+// host here, server side, so the destination no longer depends on the device.
+const APP_ORIGIN = 'https://rxdeliver.wizardworxx.com';
+function absUrl(u: any): string {
+  const raw = String(u == null || u === '' ? '/' : u).trim();
+  if (/^https?:\/\//i.test(raw)) {
+    // An absolute link to the retired bare / www host is re-homed; any other
+    // absolute link (preview, external) is left exactly as given.
+    try {
+      const parsed = new URL(raw);
+      if (parsed.hostname === 'wizardworxx.com' || parsed.hostname === 'www.wizardworxx.com') {
+        return APP_ORIGIN + parsed.pathname + parsed.search + parsed.hash;
+      }
+    } catch (_) { /* fall through */ }
+    return raw;
+  }
+  return APP_ORIGIN + (raw.startsWith('/') ? raw : '/' + raw);
+}
+
+
 class HttpError extends Error { constructor(s: number, m: string) { super(m); (this as any).status = s; } }
 
 const requireAdminIfAuthenticated = async (b44: any) => {
@@ -93,7 +117,7 @@ async function sendPushToUser(b44: any, userId: string, title: string, body: str
   const notifData: any = {
     title,
     body,
-    url: url || '/',
+    url: absUrl(url),
     tag: tag || undefined,
     timestamp: Date.now(),
     // action buttons (Android Chrome/PWA only — iOS ignores them)
@@ -121,7 +145,7 @@ async function sendPushToUser(b44: any, userId: string, title: string, body: str
         // buttons without a native change — the tap opens the payroll page.
         const fcmMessage: any = {
           token: fcmToken,
-          data: { url: url || '/', ...(extra.data || {}) },
+          data: { url: absUrl(url), ...(extra.data || {}) },
           android: { priority: 'high', notification: { tag: tag || undefined, channel_id: 'default', icon: 'ic_stat_notify', color: '#22c55e' } },
           notification: { title, body },
         };

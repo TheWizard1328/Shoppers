@@ -15,7 +15,7 @@
  *                         navigating to `data.url` if provided (deep link)
  */
 
-const SW_VERSION = 'v19';
+const SW_VERSION = 'v20';
 const CACHE_PREFIX = 'here-tiles';
 
 // ─── Base44 auth-page self-healing (owner report Dec 9 2026) ─────────────────
@@ -644,7 +644,52 @@ async function hideTrackingNotification() {
 const ICON_192 = 'https://media.base44.com/images/public/68570f3cd01bfa2d2408a9d6/25b6bccd2_renametoicon-192.png';
 const ICON_512 = 'https://media.base44.com/images/public/68570f3cd01bfa2d2408a9d6/0fe50bd3b_renametoicon-512.png';
 
+// OWNER REPORT (Dec 19 2026): notifications were opening "wizardworxx.com"
+// instead of rxdeliver.wizardworxx.com. The bare and www hosts still serve the
+// app during the migration, so a browser that subscribed there keeps a worker
+// whose scope is https://wizardworxx.com/ — and every click target below was
+// built from that scope. Any target on a retired host is now re-homed onto the
+// live app host, so even an already-installed old-origin worker lands the user
+// on the right site the first time it updates.
+const RETIRED_HOSTS = ['wizardworxx.com', 'www.wizardworxx.com'];
+const APP_HOST = 'rxdeliver.wizardworxx.com';
+function rehomeRetiredHost(href) {
+  try {
+    const u = new URL(href);
+    if (RETIRED_HOSTS.includes(u.hostname)) {
+      u.protocol = 'https:';
+      u.hostname = APP_HOST;
+      u.port = '';
+      return u.href;
+    }
+  } catch (_) { /* leave it alone */ }
+  return href;
+}
+
+// The server now sends ABSOLUTE urls on the live host. A worker that is NOT on the
+// live host (the owner's preview boot) must keep the click on ITS OWN origin, or
+// every notification would yank him off the preview he is testing and onto live.
+// Only the app's own hosts are localised; an unrelated absolute url is untouched.
+const APP_OWN_HOSTS = [APP_HOST, ...RETIRED_HOSTS,
+  'preview--rx-deliver-2408a9d6.base44.app',
+  'preview-sandbox--68570f3cd01bfa2d2408a9d6.base44.app'];
+function localiseToScope(href) {
+  try {
+    const u = new URL(href);
+    const scopeUrl = new URL(self.registration.scope);
+    if (u.origin !== scopeUrl.origin && APP_OWN_HOSTS.includes(u.hostname) && APP_OWN_HOSTS.includes(scopeUrl.hostname)
+        && !RETIRED_HOSTS.includes(scopeUrl.hostname)) {
+      return scopeUrl.origin + u.pathname + u.search + u.hash;
+    }
+  } catch (_) { /* leave it alone */ }
+  return href;
+}
+
 function resolvePwaUrl(targetUrl) {
+  return rehomeRetiredHost(localiseToScope(resolvePwaUrlRaw(targetUrl)));
+}
+
+function resolvePwaUrlRaw(targetUrl) {
   const scope = self.registration.scope;
   if (!targetUrl || targetUrl === '/') {
     return scope;

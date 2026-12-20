@@ -6,12 +6,36 @@ import { base44 } from '@/api/base44Client';
 // window.location.hash does NOT trigger a route change. This helper uses
 // pushState + popstate to navigate without a full page reload, with a
 // location.href fallback for edge cases.
-function navigateInApp(targetUrl) {
+// Pushes now carry ABSOLUTE urls pinned to rxdeliver.wizardworxx.com (owner report
+// Dec 19 2026: clicks were opening the retired bare wizardworxx.com). The APK
+// navigates in place with history.pushState, which throws a SecurityError for any
+// url on another origin and then fell back to a full page reload. So an absolute
+// url on one of the app's OWN hosts is reduced to its path+query+hash here, which
+// keeps the in-place navigation (and the preview host the owner tests on) working.
+const APP_OWN_HOSTS = [
+  'rxdeliver.wizardworxx.com',
+  'wizardworxx.com',
+  'www.wizardworxx.com',
+  'preview--rx-deliver-2408a9d6.base44.app',
+  'preview-sandbox--68570f3cd01bfa2d2408a9d6.base44.app',
+];
+function toInAppPath(targetUrl) {
   try {
-    window.history.pushState({}, '', targetUrl);
+    const raw = String(targetUrl || '/');
+    if (!/^https?:\/\//i.test(raw)) return raw;
+    const u = new URL(raw);
+    if (APP_OWN_HOSTS.includes(u.hostname)) return (u.pathname || '/') + u.search + u.hash;
+  } catch (_) { /* fall through to the raw value */ }
+  return targetUrl;
+}
+
+function navigateInApp(targetUrl) {
+  const path = toInAppPath(targetUrl);
+  try {
+    window.history.pushState({}, '', path);
     window.dispatchEvent(new PopStateEvent('popstate'));
   } catch (e) {
-    window.location.href = targetUrl;
+    window.location.href = path;
   }
 }
 

@@ -43,6 +43,8 @@ import UpdateInfoBalloon from '../common/UpdateInfoBalloon';
 import SidebarSectionLabel from './SidebarSectionLabel';
 import SidebarUserFooter from './SidebarUserFooter';
 import DriverAvailabilityPanel from './DriverAvailabilityPanel';
+import DispatcherRefundBanner from '@/components/dashboard/DispatcherRefundBanner';
+import { useSidebarHostsRefundBadge } from '@/components/utils/refundBadgePlacement';
 import AdminNavigationSection from './AdminNavigationSection';
 import QuickStats from './DashboardQuickStats';
 import BatteryIndicator from './BatteryIndicator';
@@ -237,6 +239,7 @@ export default function AppSidebar({
   // Admin/owner: combined balance of ALL cards. Driver: cards for the stores on
   // their route today (fallback: their assigned stores). Dispatcher: the card for
   // their own store(s) — and the link stays unclickable for them.
+  const sidebarHostsRefundBadge = useSidebarHostsRefundBadge();
   const sqIsAdmin = userHasRole(currentUser, 'admin') || isAppOwner(currentUser);
   const sqIsDriver = !sqIsAdmin && userHasRole(currentUser, 'driver');
   const sqIsDispatcher = !sqIsAdmin && !sqIsDriver && userHasRole(currentUser, 'dispatcher');
@@ -1095,6 +1098,21 @@ export default function AppSidebar({
             byLocId={sqByLocId}
             storeToLoc={sqStoreToLoc} />
   </React.Suspense>
+
+  {/* OWNER REQUEST (Dec 19 2026): when the sidebar is still showing and the
+      dashboard map is too narrow for the stats card, this pill and the Show
+      Polylines / Breadcrumbs panel together, the red refund pill lives here,
+      directly above the Request A Driver button. The Dashboard measures the map
+      and publishes the decision; the pill's own visibility rules (App Owner and
+      the store's own dispatcher / store owner) are unchanged, and it renders
+      nothing when there is no refund to show. The App Owner and store owners
+      never get the Request A Driver button, so for them it sits in that same spot
+      just above the user footer. */}
+  {sidebarHostsRefundBadge &&
+  <div className="px-2 pt-1 pb-1 flex justify-center border-t bg-surface border-surface">
+    <DispatcherRefundBanner currentUser={currentUser} fluid compact />
+  </div>
+  }
 
   <DriverAvailabilityPanel
           currentUser={currentUser}

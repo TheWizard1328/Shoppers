@@ -38,6 +38,7 @@ import { getDriverColor } from "@/components/utils/driverUtils";
 import { loadBreadcrumbsForDriver } from "@/components/utils/breadcrumbsManager";
 import { sortUsers } from "@/components/utils/sorting";
 import { countLegendStops } from "@/components/dashboard/legendStopCounter";
+import DispatcherRefundBanner from "@/components/dashboard/DispatcherRefundBanner";
 import { getInterStoreMode, subscribeInterStore, setInterStoreMode, setInterStorePickup, setInterStoreDropoff } from "@/components/dashboard/interStoreToggleStore";
 import { isAppOwner, userHasRole } from "@/components/utils/userRoles";
 import { getPastDateAddGuard } from "@/components/utils/pastDateAddGuard";
@@ -62,7 +63,7 @@ export default function StatsPanel({
   mapLockTimeoutRef, mapLockExpiresAtRef, lastProgrammaticMapMoveRef,
   setMapViewPhase, setIsMapViewLocked, setMapViewTrigger,
   statsPanelOpacity, isExpanded, setIsExpanded, areCardsVisible,
-  handleStatsPanelInteraction, handleCardInteraction, isStatsCardCentered,
+  handleStatsPanelInteraction, handleCardInteraction, isStatsCardCentered, refundUnderLegend,
   statsCardPositioning, pullToSyncKey,
   setIsEntityUpdating, hasRateLimitError, updateDeliveriesLocally,
   setEditingDelivery, setShowDeliveryForm, setShowOptimizationSettings,
@@ -1497,6 +1498,17 @@ export default function StatsPanel({
                 </>
               );
             })()}
+
+            {/* OWNER REQUEST (Dec 19 2026): "if the side bar is hidden then place
+                the refund badge below the driver/store legend panel." Used only
+                when the map is too narrow to hold the stats card, the pill and
+                the Show Polylines / Breadcrumbs panel side by side, so the pill
+                drops under the legend instead of covering the card. */}
+            {refundUnderLegend &&
+            <div className="mt-1 flex w-full justify-center" style={{ pointerEvents: 'auto' }}>
+              <DispatcherRefundBanner currentUser={currentUser} isDispatcher={isDispatcher} isAdmin={isAdmin} fluid compact />
+            </div>
+            }
         </div>{/* end stats card + legend */}
 
         {/* TravelModeDialog rendered OUTSIDE AnimatePresence so it survives StatsCard collapse */}

@@ -10,6 +10,7 @@ import { useCyclingLocationName } from '@/components/utils/cyclingLocationCache'
 import SnapshotTimeline from "@/components/snapshot/SnapshotTimeline";
 import WinterModeBanner from "@/components/dashboard/WinterModeBanner";
 import DispatcherRefundBanner from "@/components/dashboard/DispatcherRefundBanner";
+import { decideRefundBadgePlacement, setSidebarHostsRefundBadge } from "@/components/utils/refundBadgePlacement";
 import PayrollConfirmBanner from "@/components/payroll/PayrollConfirmBanner";
 import DashboardWeatherBar from "@/components/dashboard/DashboardWeatherBar";
 import DashboardStatsPanel from "@/features/dashboard/components/DashboardStatsPanel";
@@ -98,6 +99,29 @@ function DashboardView({
   // to their own stores.
   const isStoreOwnerViewer = !!currentUser && userHasRole(currentUser, 'store_owner') && !isAdmin;
   const mapAreaRef = useRef(null);
+
+  // OWNER REQUEST (Dec 19 2026): with the sidebar still showing, the map is too
+  // narrow to hold the stats card, the refund pill AND (for the App Owner on a
+  // finished route) the Show Polylines / Breadcrumbs panel, so they overlapped.
+  // The map's REAL width is measured (it already excludes the sidebar) and the
+  // sidebar is "visible" only under the desktop chrome, where it is a permanent
+  // column; phones and portrait tablets use a slide-over drawer instead.
+  const [mapAreaWidth, setMapAreaWidth] = useState(0);
+  const [sidebarColumnVisible, setSidebarColumnVisible] = useState(false);
+  useEffect(() => {
+    const el = mapAreaRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const read = () => {
+      setMapAreaWidth(Math.round(el.getBoundingClientRect().width));
+      const host = el.closest('.app-container');
+      setSidebarColumnVisible(!!host && host.classList.contains('chrome-desktop'));
+    };
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    window.addEventListener('resize', read);
+    return () => { ro.disconnect(); window.removeEventListener('resize', read); };
+  }, []);
   const heyDoc = useHeyDoc({
     currentUser, filteredDeliveries, patients, stores, appUsers,
     enabled: isDriver && isMobile,
@@ -426,6 +450,31 @@ function DashboardView({
   // longer pushed down. Phones and narrow centred layouts keep them in flow.
   const bannersOverlayOnMap = !isMobile && !isStatsCardCentered;
 
+  // Mirrors MapSection's own test for CompletedRouteControls, so the two cannot
+  // disagree: App Owner only, non-mobile, one driver picked, and that driver's
+  // route finished. Only then does the Show Polylines / Breadcrumbs panel sit in
+  // the map's top right and take width.
+  const routeControlsShown = !isMobile && isAppOwner(currentUser) &&
+    !!selectedDriverId && selectedDriverId !== 'all' && !!isRouteComplete;
+
+  // Where the red refund pill lives (owner request Dec 19 2026). 'corner' keeps
+  // today's behaviour; 'sidebar' and 'legend' are the two new homes used only when
+  // the map cannot hold the stats card, the pill and the route-controls panel
+  // side by side. Phones keep their own FAB-row path, so this is non-mobile only.
+  const refundPlacement = isMobile
+    ? 'corner'
+    : decideRefundBadgePlacement({
+        mapWidth: mapAreaWidth,
+        sidebarVisible: sidebarColumnVisible,
+        routeControlsShown,
+      });
+  const refundInSidebar = !isMobile && refundPlacement === 'sidebar';
+  const refundUnderLegend = !isMobile && refundPlacement === 'legend';
+  useEffect(() => {
+    setSidebarHostsRefundBadge(refundInSidebar);
+    return () => setSidebarHostsRefundBadge(false);
+  }, [refundInSidebar]);
+
   return (
     <div className="h-full w-full flex flex-col overflow-hidden" style={{ background: 'var(--bg-slate-50)' }}>
 
@@ -454,7 +503,7 @@ function DashboardView({
             centre the card), and the phone path is the FAB row only, so the
             badge rendered NOWHERE on those screens. Non-mobile keeps it in this
             in-flow strip; phones still ride the FAB row. */}
-        {!isMobile &&
+        {!isMobile && !refundInSidebar && !refundUnderLegend &&
         <div style={{ display: 'flex', justifyContent: 'center' }}>
           <DispatcherRefundBanner currentUser={currentUser} isDispatcher={isDispatcher} isAdmin={isAdmin} fluid />
         </div>
@@ -511,6 +560,7 @@ function DashboardView({
           preferredTravelMode={preferredTravelMode} onTravelModeChange={onTravelModeChange}
           statsPanelOpacity={statsPanelOpacity} isExpanded={isExpanded} setIsExpanded={setIsExpanded} areCardsVisible={areCardsVisible}
           handleStatsPanelInteraction={handleStatsPanelInteraction} handleCardInteraction={handleCardInteraction} isStatsCardCentered={isStatsCardCentered}
+          refundUnderLegend={refundUnderLegend}
           statsCardPositioning={statsCardPositioning} pullToSyncKey={pullToSyncKey}
           setIsEntityUpdating={setIsEntityUpdating} hasRateLimitError={hasRateLimitError} updateDeliveriesLocally={updateDeliveriesLocally}
           setEditingDelivery={setEditingDelivery} setShowDeliveryForm={setShowDeliveryForm}
@@ -553,6 +603,7 @@ function DashboardView({
           <div style={{ pointerEvents: 'auto', display: 'flex', justifyContent: 'center' }}><PayrollConfirmBanner currentUser={currentUser} fluid /></div>
           {/* OWNER REQUEST Dec 14 2026: the red failed-COD refund badge, centred
               at the top of the map for the dispatcher (and store owner). */}
+          {!refundInSidebar && !refundUnderLegend &&
           <div style={{ pointerEvents: 'auto', display: 'flex', justifyContent: 'center', alignSelf: 'center' }}>
             <DispatcherRefundBanner
               currentUser={currentUser}
@@ -560,6 +611,7 @@ function DashboardView({
               isAdmin={isAdmin}
               fluid />
           </div>
+          }
         </div>
         }
 

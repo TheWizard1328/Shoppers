@@ -1,6 +1,30 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
 import webpush from 'npm:web-push@3.6.7';
 
+// OWNER REPORT (Dec 19 2026): pushes were opening "wizardworxx.com" instead of
+// rxdeliver.wizardworxx.com. A relative url ('/', '/DriverPayroll') is resolved by
+// the RECEIVING browser against whatever origin its push subscription was created
+// on, so a desktop Chrome that subscribed back on the bare wizardworxx.com keeps
+// opening that host forever. Every click target is now pinned to the app's real
+// host here, server side, so the destination no longer depends on the device.
+const APP_ORIGIN = 'https://rxdeliver.wizardworxx.com';
+function absUrl(u: any): string {
+  const raw = String(u == null || u === '' ? '/' : u).trim();
+  if (/^https?:\/\//i.test(raw)) {
+    // An absolute link to the retired bare / www host is re-homed; any other
+    // absolute link (preview, external) is left exactly as given.
+    try {
+      const parsed = new URL(raw);
+      if (parsed.hostname === 'wizardworxx.com' || parsed.hostname === 'www.wizardworxx.com') {
+        return APP_ORIGIN + parsed.pathname + parsed.search + parsed.hash;
+      }
+    } catch (_) { /* fall through */ }
+    return raw;
+  }
+  return APP_ORIGIN + (raw.startsWith('/') ? raw : '/' + raw);
+}
+
+
 // ── FCM HTTP v1 API — OAuth2 access token via service account JWT ──────
 // Google deprecated the legacy FCM server-key API (June 2024). The v1 API
 // requires a short-lived OAuth2 access token, obtained by signing a JWT
@@ -160,7 +184,7 @@ Deno.serve(async (req) => {
     // back online, FCM delivers the whole queued backlog at once; other devices
     // already showed/cleared those, so the device must not re-flood. The default
     // tag also makes same-age pushes collapse to the newest one on screen.
-    const notifData = { title, body, url: url || '/', tag: tag || 'rxdeliver', timestamp: Date.now(), requireInteraction: !!requireInteraction };
+    const notifData = { title, body, url: absUrl(url), tag: tag || 'rxdeliver', timestamp: Date.now(), requireInteraction: !!requireInteraction };
     if (actions) notifData.actions = actions;
     if (data) notifData.data = data;
     if (channel) notifData.channel = channel;
@@ -223,7 +247,7 @@ Deno.serve(async (req) => {
 
           const fcmDataPayload = Object.fromEntries(
             Object.entries({
-              url: url || '/',
+              url: absUrl(url),
               ...(data || {}),
               ...(channel ? { channel } : {}),
               timestamp: String(Date.now()),

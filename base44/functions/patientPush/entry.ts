@@ -1,6 +1,30 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
 import webpush from 'npm:web-push@3.6.7';
 
+// OWNER REPORT (Dec 19 2026): pushes were opening "wizardworxx.com" instead of
+// rxdeliver.wizardworxx.com. A relative url ('/', '/DriverPayroll') is resolved by
+// the RECEIVING browser against whatever origin its push subscription was created
+// on, so a desktop Chrome that subscribed back on the bare wizardworxx.com keeps
+// opening that host forever. Every click target is now pinned to the app's real
+// host here, server side, so the destination no longer depends on the device.
+const APP_ORIGIN = 'https://rxdeliver.wizardworxx.com';
+function absUrl(u: any): string {
+  const raw = String(u == null || u === '' ? '/' : u).trim();
+  if (/^https?:\/\//i.test(raw)) {
+    // An absolute link to the retired bare / www host is re-homed; any other
+    // absolute link (preview, external) is left exactly as given.
+    try {
+      const parsed = new URL(raw);
+      if (parsed.hostname === 'wizardworxx.com' || parsed.hostname === 'www.wizardworxx.com') {
+        return APP_ORIGIN + parsed.pathname + parsed.search + parsed.hash;
+      }
+    } catch (_) { /* fall through */ }
+    return raw;
+  }
+  return APP_ORIGIN + (raw.startsWith('/') ? raw : '/' + raw);
+}
+
+
 /**
  * patientPush — patient portal messaging support (push + service-role writes).
  *
@@ -125,7 +149,7 @@ async function sendFcmPush(token: string, notification: any): Promise<{ ok: bool
       token,
       notification: { title: notification.title, body: notification.body || '' },
       data: Object.fromEntries(Object.entries({
-        url: notification.url || '/',
+        url: absUrl(notification.url),
         tag: notification.tag || 'rxdeliver-patient',
         timestamp: String(Date.now()),
         patient_id: notification.patient_id || '',
@@ -163,7 +187,7 @@ async function pushToUser(base44: any, userId: string, notification: any) {
   const payload = {
     title: notification.title || 'RxDeliver',
     body: notification.body || '',
-    url: notification.url || '/',
+    url: absUrl(notification.url),
     tag: notification.tag || 'rxdeliver-patient',
     timestamp: Date.now(),
     requireInteraction: false,

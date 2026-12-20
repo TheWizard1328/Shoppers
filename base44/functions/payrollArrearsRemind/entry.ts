@@ -24,6 +24,30 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.31';
 import webpush from 'npm:web-push@3.6.7';
 
+// OWNER REPORT (Dec 19 2026): pushes were opening "wizardworxx.com" instead of
+// rxdeliver.wizardworxx.com. A relative url ('/', '/DriverPayroll') is resolved by
+// the RECEIVING browser against whatever origin its push subscription was created
+// on, so a desktop Chrome that subscribed back on the bare wizardworxx.com keeps
+// opening that host forever. Every click target is now pinned to the app's real
+// host here, server side, so the destination no longer depends on the device.
+const APP_ORIGIN = 'https://rxdeliver.wizardworxx.com';
+function absUrl(u: any): string {
+  const raw = String(u == null || u === '' ? '/' : u).trim();
+  if (/^https?:\/\//i.test(raw)) {
+    // An absolute link to the retired bare / www host is re-homed; any other
+    // absolute link (preview, external) is left exactly as given.
+    try {
+      const parsed = new URL(raw);
+      if (parsed.hostname === 'wizardworxx.com' || parsed.hostname === 'www.wizardworxx.com') {
+        return APP_ORIGIN + parsed.pathname + parsed.search + parsed.hash;
+      }
+    } catch (_) { /* fall through */ }
+    return raw;
+  }
+  return APP_ORIGIN + (raw.startsWith('/') ? raw : '/' + raw);
+}
+
+
 class HttpError extends Error { constructor(s, m) { super(m); this.status = s; } }
 
 const requireAdminIfAuthenticated = async (b44) => {
@@ -90,7 +114,7 @@ async function sendPushToUser(base44, userId, title, body, url, tag) {
   const subscriptions = await base44.asServiceRole.entities.PushSubscription.filter({ user_id: userId }).catch(() => []);
   if (!subscriptions || subscriptions.length === 0) return { sent: 0, skipped: 0, removed: 0, errors: [], subscribed: false };
 
-  const notifData = { title, body, url: url || '/', tag: tag || undefined };
+  const notifData = { title, body, url: absUrl(url), tag: tag || undefined };
   const hasFcmSub = subscriptions.some((s) => s.endpoint?.startsWith('fcm://'));
   let fcmAccessToken = null;
   if (hasFcmSub && fcmServiceAccountJson && fcmProjectId) fcmAccessToken = await getFcmAccessToken(fcmServiceAccountJson);
@@ -110,7 +134,7 @@ async function sendPushToUser(base44, userId, title, body, url, tag) {
       try {
         const fcmMessage = {
           token: fcmToken,
-          data: { url: url || '/' },
+          data: { url: absUrl(url) },
           android: { priority: 'high', notification: { tag: tag || undefined, channel_id: 'default', icon: 'ic_stat_notify', color: '#22c55e' } },
           notification: { title, body },
         };
