@@ -1,0 +1,143 @@
+name: Release iOS to TestFlight
+
+# OWNER REQUEST (Dec 19 2026): get a build onto his own iPhone through TestFlight
+# before Aaron and Matthew. This is the signed counterpart to build-ios.yml: it
+# archives with an App Store Connect API key, then uploads straight to App Store
+# Connect. Run it by hand (Actions > Release iOS to TestFlight > Run workflow),
+# never on every push, so a TestFlight build is a deliberate act.
+#
+# Secrets/variables it needs (all already in the repo):
+#   APPSTORE_KEY_P8        the .p8 file contents, BEGIN/END lines included
+#   APPSTORE_KEY_ID        66UNQ8R7ZL
+#   APPSTORE_ISSUER_ID     c448135a-...
+#   APPLE_TEAM_ID          ZF75ZJVDC9
+# -allowProvisioningUpdates lets Xcode create the distribution certificate and
+# provisioning profile itself with that key, so no .p12 or .mobileprovision is
+# stored anywhere.
+on:
+  workflow_dispatch:
+
+jobs:
+  testflight:
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install web app dependencies
+        working-directory: .
+        run: npm ci || npm install
+
+      - name: Build web app (Vite)
+        working-directory: .
+        run: npx vite build
+        env:
+          NODE_ENV: production
+
+      - name: Install capacitor dependencies
+        working-directory: capacitor
+        run: npm ci || npm install
+
+      - name: Sync Capacitor iOS project
+        working-directory: capacitor
+        run: npx cap sync ios
+
+      - name: Write the App Store Connect key
+        env:
+          KEY_P8: ${{ secrets.APPSTORE_KEY_P8 }}
+          KEY_ID: ${{ vars.APPSTORE_KEY_ID }}
+        run: |
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${KEY_ID}.p8"
+          # printf, not echo: the key is multi-line and must end with a newline
+          # or OpenSSL refuses to read it.
+          printf '%s\n' "$KEY_P8" > "$KEY_PATH"
+          chmod 600 "$KEY_PATH"
+          head -1 "$KEY_PATH"
+          echo "KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+
+      - name: Write ExportOptions
+        env:
+          TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>teamID</key>
+            <string>${TEAM_ID}</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>uploadSymbols</key>
+            <true/>
+            <key>destination</key>
+            <string>upload</string>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+          </dict>
+          </plist>
+          PLIST
+
+      - name: Archive
+        env:
+          TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          KEY_ID: ${{ vars.APPSTORE_KEY_ID }}
+          ISSUER_ID: ${{ vars.APPSTORE_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          cd capacitor/ios/App
+          xcodebuild archive \
+            -project App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            2>&1 | tee -a "$RUNNER_TEMP/archive.log"
+
+      - name: Upload to TestFlight
+        env:
+          TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          KEY_ID: ${{ vars.APPSTORE_KEY_ID }}
+          ISSUER_ID: ${{ vars.APPSTORE_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          cd capacitor/ios/App
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER_ID" \
+            2>&1 | tee -a "$RUNNER_TEMP/upload.log"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-testflight-logs
+          path: |
+            ${{ runner.temp }}/archive.log
+            ${{ runner.temp }}/upload.log
+          if-no-files-found: warn
+          retention-days: 14
