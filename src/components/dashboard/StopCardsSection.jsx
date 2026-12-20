@@ -1,4 +1,3 @@
-import RouteLockBanner from '@/components/dashboard/RouteLockBanner';
 import { stopCardsLayer } from './overlayLayers';
 import { useEffect, useState, useMemo, memo } from "react";
 import HorizontalStopCards from "@/components/dashboard/HorizontalStopCards";
@@ -251,9 +250,6 @@ function StopCardsSection({
         pointerEvents: 'none',
         visibility: immersiveHidden ? 'hidden' : 'visible'
       }}>
-
-      {/* Route lock notice — sits just above the stop cards (owner spec Nov 18 2026). */}
-      <RouteLockBanner deliveries={deliveries} currentUser={currentUser} isDriver={isDriver} isAdmin={isAdmin} isDispatcher={isDispatcher} />
 
       <div
         /* pointer-events-none: full width, so leaving it `auto` would re-block the

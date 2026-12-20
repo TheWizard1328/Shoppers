@@ -115,7 +115,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // which fires zoomstart again - re-entering forever while _zoom != maxZoom. The
 // stop() call is now re-entrancy guarded and the completed-route lock clamps the
 // view down to the overview zoom, so the zoom-above-max state cannot exist.
-export const WEB_VERSION = 447;
+export const WEB_VERSION = 448;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

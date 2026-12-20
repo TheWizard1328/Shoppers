@@ -39,6 +39,7 @@ import { loadBreadcrumbsForDriver } from "@/components/utils/breadcrumbsManager"
 import { sortUsers } from "@/components/utils/sorting";
 import { countLegendStops } from "@/components/dashboard/legendStopCounter";
 import DispatcherRefundBanner from "@/components/dashboard/DispatcherRefundBanner";
+import RouteLockBanner from "@/components/dashboard/RouteLockBanner";
 import { getInterStoreMode, subscribeInterStore, setInterStoreMode, setInterStorePickup, setInterStoreDropoff } from "@/components/dashboard/interStoreToggleStore";
 import { isAppOwner, userHasRole } from "@/components/utils/userRoles";
 import { getPastDateAddGuard } from "@/components/utils/pastDateAddGuard";
@@ -729,6 +730,13 @@ export default function StatsPanel({
   }, []);
 
   const StatsCardMinWidth = 385;
+  // One width for the stats column. The route-lock banner below the legend uses
+  // the SAME width as the card, because this container is absolutely positioned
+  // and shrink-to-fit: a wider child (the banner's long sentence on one line)
+  // would widen the container and shift the centred card on narrow screens.
+  const statsColumnWidth = isMobile
+    ? (window.innerWidth < 625 ? `${Math.round(window.innerWidth * 0.95)}px` : '370px')
+    : `${StatsCardMinWidth}px`;
 
   // BLUE CALENDAR HINT (owner report Nov 3 2026): the date-selector calendar
   // icon must turn blue whenever a route is already set up for the NEXT date.
@@ -1510,6 +1518,33 @@ export default function StatsPanel({
             </div>
             }
         </div>{/* end stats card + legend */}
+
+        {/* OWNER REQUEST (Dec 20 2026): "the route editing notification that pops
+            up for drivers when their route is complete but it's before 9:00 p.m.
+            is blocking the map fabs and a few other controls just above the stop
+            cards. We need to either move it to the top of the screen just below
+            the driver's legend which would then mean we need to increase the top
+            padding so that everything still displays out from underneath this
+            notification on the map for the markers."
+            It now lives at the TOP, under the driver/store legend, inside the
+            stats CONTAINER. That container's measured height (offsetTop +
+            offsetHeight) is exactly what buildMapPadding reserves as the map's
+            TOP padding on every device, so moving it here grows the reserved
+            space by the banner's own height and the markers stay below it by
+            construction - no second measurement, no new prop, one rule.
+            Deliberately OUTSIDE statsCardRef: statsCardBaseHeight also feeds
+            immersiveTopOffset (the fridge temp badge), and the banner is hidden
+            in immersive mode anyway.
+            Width is pinned to the stats column so this shrink-to-fit container
+            does not widen and shift the card on narrow screens. */}
+        <div className="mt-1" style={{ width: statsColumnWidth, maxWidth: statsColumnWidth, pointerEvents: 'none' }}>
+          <RouteLockBanner
+            deliveries={deliveries}
+            currentUser={currentUser}
+            isDriver={isDriver}
+            isAdmin={isAdmin}
+            isDispatcher={isDispatcher} />
+        </div>
 
         {/* TravelModeDialog rendered OUTSIDE AnimatePresence so it survives StatsCard collapse */}
         {isDriver && !isAllDriversMode && travelModeDialogOpen &&
