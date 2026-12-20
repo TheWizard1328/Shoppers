@@ -23,7 +23,12 @@
  * earlier attempts changed nothing.
  */
 export const OVERLAY_SELECTORS = [
+  // The whole stats container: the card AND the driver/store legend row live
+  // inside this element (measured on the owner's device: container 8,3-392,178
+  // with the legend occupying 115-178 of it), so one box covers both. The
+  // legend selector is listed too so it is still watched if it ever moves out.
   '[data-dashboard-stats-container]',
+  '[data-stats-legend]',
   '[data-map-banner-overlay]',
   '[data-map-cycle-fab]',
   // OWNER SPEC (Dec 20 2026): markers hidden behind ANY higher element count,

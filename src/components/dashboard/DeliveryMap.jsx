@@ -2182,7 +2182,14 @@ function DeliveryMap({
           if (settled) return;
           settled = true;
           if (safetyTimer) clearTimeout(safetyTimer);
-          if (occlusionTimer) clearTimeout(occlusionTimer);
+          // OWNER REPORT (Dec 20 2026): "I see the mapcycleFAB reactivating but
+          // now nothing is happening, no rezoom or repan now."
+          // settle() runs on moveend, i.e. when the FIRST fit's animation ends
+          // (~600-900ms), which is BEFORE the post-fit check is due (animMs+140,
+          // ~1400ms). Clearing it here cancelled every occlusion pass that has
+          // ever been scheduled - the device log proved it: 6 markers reported
+          // under the stats container and not one MapOcclusion line. The timer
+          // must survive the settle; it guards itself with the fit generation.
           map.off('moveend', settle);
           fitBoundsInFlightRef.current = false;
           const latest = latestFitBoundsRef.current;
