@@ -11,15 +11,16 @@
  *   2. delivery_time_start — decided by the shared corridor rule in routeRules.js
  *      (09:00 lead, a pickup window + 5, or the tail pickup + 5).
  *   3. delivery_time_end — always cleared; it belongs to the old date's window.
- *   4. Driver note — "Delivery Transferred from [Driver] on [Date]" when the
- *      driver changes, "Delivery Transferred from [Date]" otherwise, appended on
- *      a new line when the stop already carries a note.
+ *   4. Driver note — "Trans [From] to [To] on [Date]" when the driver changes,
+ *      "Trans [Driver] [oldDate] to [newDate]" when only the date moves, appended
+ *      on a new line when the stop already carries a note (see transferNote.js).
  *
  * The geometry itself lives in routeRules.js (resolveTransferStart) so the client
  * and server engines stay on one rule base. This file only does data plumbing.
  */
 import { base44 } from '@/api/base44Client';
 import { resolveTransferStart } from '../../../base44/functions/rxServerRouteOptimizer/routeRules.js';
+import { buildTransferNoteLine } from './transferNote';
 
 const TERMINAL_STATUSES = ['completed', 'failed', 'cancelled'];
 const BOOKED_OFF = '__booked_off__';
@@ -436,15 +437,26 @@ export async function resolveTransferPlacement({
   }
 
   // ── 6. driver note ─────────────────────────────────────────────────────────
+  // OWNER SPEC (Dec 20 2026): "Trans Sharuk to Mathew on 2026-12-18" — the words
+  // "Delivery" and "Transferred from" are gone and the line now names both sides.
+  // Grammar lives in transferNote.js so the patient-portal parser reads exactly
+  // what this writes.
   const oldDriverName = delivery.driver_name || driverLabel(drivers, delivery.driver_id, '');
+  const toDriverName = driverLabel(drivers, targetDriverId, targetDriverName || '');
   const fromDate = prevDate || dayOf(delivery.created_date);
-  const line = driverChanged && oldDriverName
-    ? `Delivery Transferred from ${oldDriverName} on ${fromDate}`
-    : `Delivery Transferred from ${fromDate}`;
+  const line = buildTransferNoteLine({
+    driverChanged,
+    oldDriverName,
+    toDriverName,
+    fromDate,
+    nextDate,
+  });
   const existingNote = String(delivery.delivery_notes || '').trim();
-  const nextNotes = existingNote && !existingNote.includes(line)
-    ? `${existingNote}\n${line}`
-    : (existingNote ? existingNote : line);
+  const nextNotes = !line
+    ? existingNote
+    : existingNote && !existingNote.includes(line)
+      ? `${existingNote}\n${line}`
+      : (existingNote || line);
 
   return {
     dateChanged,

@@ -1,3 +1,5 @@
+import { isTransferNoteLine, parseTransferNoteLine } from '@/components/utils/transferNote';
+
 /**
  * Shared props builder for PatientDeliveryCard.
  *
@@ -229,16 +231,18 @@ export function buildDeliveryCardProps(delivery, { pickupStops, puidGroups, stor
   }
 
   // ── TRANSFER HISTORY ─────────────────────────────────────────────────────
-  // A moved stop carries a driver note: "Delivery Transferred from <driver> on
-  // <date>" (or "...from <date>" when the driver did not change).
+  // A moved stop carries a driver note. Current wording (owner spec Dec 20 2026):
+  // "Trans <from> to <to> on <date>" for a driver move, "Trans <driver> <oldDate>
+  // to <newDate>" for a date move. Older records still say "Delivery Transferred
+  // from ...", so both grammars are accepted via the shared transferNote parser.
   const noteLines = String(delivery.delivery_notes || '')
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => line.startsWith('Delivery Transferred'));
+    .filter((line) => isTransferNoteLine(line));
   const lastTransfer = noteLines.length > 0 ? noteLines[noteLines.length - 1] : null;
-  const transferMatch = lastTransfer ? lastTransfer.match(/^Delivery Transferred from (.+?)(?: on (.+))?$/) : null;
-  const transferredFrom = transferMatch && transferMatch[2] ? transferMatch[1] : null;
-  const transferredOn = transferMatch ? (transferMatch[2] || transferMatch[1]) : null;
+  const transferMatch = lastTransfer ? parseTransferNoteLine(lastTransfer) : null;
+  const transferredFrom = transferMatch ? transferMatch.from : null;
+  const transferredOn = transferMatch ? transferMatch.on : null;
 
   // OWNER REPORT (Nov 26 2026): "Lothar's home marker and the today drop-down
   // show 5 stops before his delivery yet everywhere else shows he's next." The
