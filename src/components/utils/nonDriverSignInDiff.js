@@ -39,6 +39,24 @@
  */
 export const PRESENCE_GAP_MS = 5 * 60 * 1000;
 
+/**
+ * The role half of the rule, shared by the in-app toast (below) and the push
+ * notification that goes out from the device that opened the app
+ * (presenceStamp.js). One implementation, so the two can never disagree about
+ * who is announced:
+ *  • a plain driver is silent;
+ *  • an admin who also drives is announced;
+ *  • any dispatcher is silent, even a dispatcher+admin or dispatcher+store_owner.
+ * The App Owner's own account and the watching account are excluded by the
+ * callers, which know those ids.
+ */
+export function isAnnounceableRoles(roles) {
+  const r = Array.isArray(roles) ? roles : [];
+  if (r.includes('dispatcher')) return false;
+  if (r.includes('driver') && !r.includes('admin')) return false;
+  return true;
+}
+
 export function pickNonDriverAnnouncements(rows, seen, selfUserId, primed, excludeUserIds = []) {
   const next = new Map();
   const announcements = [];
@@ -56,12 +74,9 @@ export function pickNonDriverAnnouncements(rows, seen, selfUserId, primed, exclu
     const roles = Array.isArray(u.app_roles) ? u.app_roles : [];
     const isDriver = roles.includes('driver');
     const isAdmin = roles.includes('admin');
-    // A driver who is not an admin never announces. An admin who also drives does.
-    if (isDriver && !isAdmin) continue;
-    // Dispatchers are in the app constantly during a shift, so their opens are
-    // noise rather than news. An account holding dispatcher plus admin or
-    // store_owner is still silenced, which is the literal reading of the request.
-    if (roles.includes('dispatcher')) continue;
+    // A plain driver never announces, an admin who also drives does, and any
+    // dispatcher stays silent (shared with the push path).
+    if (!isAnnounceableRoles(roles)) continue;
     const ownerUserId = String(u.user_id || '');
     if (ownerUserId && excluded.has(ownerUserId)) continue;
     const stamp = u.last_seen_at;

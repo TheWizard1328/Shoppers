@@ -23,12 +23,77 @@
  * a full app restart.
  *
  * Drivers are deliberately not stamped here: their location tracker is already
- * their heartbeat (and writes last_seen_at constantly).
+ * their heartbeat (and writes last_seen_at constantly). An admin who also drives
+ * IS stamped by the callers, and a successful stamp is what sends the App Owner
+ * the "<User Name> has just signed in." push.
  */
 import { base44 } from '@/api/base44Client';
 import { getAppShellLabel, getUserAgentInfo } from '@/components/utils/deviceUtils';
+import { isAnnounceableRoles } from '@/components/utils/nonDriverSignInDiff';
+import { APP_OWNER_PLATFORM_USER_ID } from '@/components/utils/userRoles';
 
 export const PRESENCE_GAP_MS = 5 * 60 * 1000;
+
+// OWNER REQUEST (Dec 20 2026): "can i also get a push notification for these non
+// driver only notifications???" The in-app toast can only be drawn by a viewer
+// who has the app open, so it can never reach the owner's phone when nobody is
+// watching. This pushes from the device that ACTUALLY OPENED the app instead,
+// which is online by definition at that moment, so the phone buzzes whether or
+// not any admin has the app open.
+//
+// One push per genuine open: this only runs after stampAppOpen has passed the
+// 5-minute presence gap. The short in-memory window below is a second guard for
+// the cold-boot and foreground paths racing each other on the same device (the
+// appUsers row can still read off_duty right after the cold-boot write, which
+// forces a second stamp a moment later).
+const PUSH_DEDUPE_MS = 90 * 1000;
+const lastSignInPushAt = new Map();
+
+/**
+ * Same audience as the in-app toast (one shared role rule), minus the App Owner
+ * himself: store owners, admins - INCLUDING an admin who also drives - and other
+ * staff accounts. A plain driver and any dispatcher never alert, and the owner's
+ * own sign-in is never announced back to him.
+ */
+export function isOwnerAlertSignIn(appUser) {
+  if (!appUser?.id) return false;
+  if (!isAnnounceableRoles(appUser.app_roles)) return false;
+  if (String(appUser.user_id || '') === String(APP_OWNER_PLATFORM_USER_ID)) return false;
+  return true;
+}
+
+/**
+ * Push "<User Name> has just signed in." to the App Owner's devices. Fire and
+ * forget: a failed push must never affect the stamp or the app open.
+ */
+export async function notifyOwnerOfSignIn({ appUser, deviceLabel, now = Date.now() }) {
+  if (!isOwnerAlertSignIn(appUser)) return { sent: false, reason: 'not-announceable' };
+  const last = lastSignInPushAt.get(appUser.id) || 0;
+  if (now - last < PUSH_DEDUPE_MS) return { sent: false, reason: 'duplicate-window' };
+  lastSignInPushAt.set(appUser.id, now);
+  const name = appUser.user_name || appUser.full_name || 'A staff account';
+  try {
+    // No `force`: the owner's per-device notification settings are respected, so
+    // a device where he muted notifications stays quiet. No `exclude_device`
+    // either - this fires from the OPENER's device, never from his own.
+    await base44.functions.invoke('sendPushNotification', {
+      user_id: APP_OWNER_PLATFORM_USER_ID,
+      title: `${name} has just signed in.`,
+      body: deviceLabel || 'Opened the app',
+      url: '/AppUsers',
+      tag: 'rx-signin-watch',
+      data: {
+        type: 'signin_watch',
+        app_user_id: appUser.id,
+        signed_in_at: new Date(now).toISOString(),
+      },
+    });
+    return { sent: true, reason: 'sent' };
+  } catch (err) {
+    console.warn('⚠️ [presence] Sign-in push failed:', err?.message || err);
+    return { sent: false, reason: 'invoke-failed' };
+  }
+}
 
 const STAMP_KEY_PREFIX = 'rx_presence_open_';
 
@@ -101,5 +166,7 @@ export async function stampAppOpen({
     return { stamped: false, reason: 'write-failed', patch: null };
   }
   writePresenceStamp(appUser.id, now);
+  // Fire and forget so the push never delays a cold boot or a foreground return.
+  notifyOwnerOfSignIn({ appUser, deviceLabel: patch.last_seen_device, now }).catch(() => {});
   return { stamped: true, reason: 'stamped', patch };
 }
