@@ -16,6 +16,15 @@ import { MobileNavigationProvider } from '@/components/navigation/MobileNavigati
 import MobileTabScrollManager from '@/components/navigation/MobileTabScrollManager';
 import UserNotRegisteredError from '@/components/UserNotRegisteredError';
 import { DeviceProvider } from '@/components/utils/DeviceContext';
+// ROOT CAUSE (Dec 20 2026, owner: "still no visible toast messages"): the sonner
+// <Toaster /> was never mounted anywhere in the app. 36 files call toast() from
+// sonner and every one of those calls rendered into nothing, which is why the
+// non-driver sign-in alert could never be seen even once the stamping was fixed.
+// Mounted here, above the router, so a toast shows on every page, the login
+// screen and the error screens alike. Top-centre because the bottom of a phone
+// is taken by the stop cards, the map FABs and the bottom nav, and the APK
+// safe-area CSS already reserves the status bar for a top-positioned toaster.
+import { Toaster } from '@/components/ui/sonner';
 import ProtectedRoute from '@/components/ProtectedRoute';
 // OWNER DIRECTIVE (Dec 15 2026): Riyaz must not see any Square link or page.
 // Every Square route renders through this gate, so a bookmark or typed URL is refused.
@@ -233,6 +242,7 @@ function App() {
               <MobileNavigationProvider>
                 <NavigationTracker />
                 <MobileTabScrollManager />
+                <Toaster position="top-center" closeButton={false} />
                 <AuthenticatedApp />
               </MobileNavigationProvider>
             </Router>

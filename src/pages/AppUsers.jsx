@@ -13,6 +13,35 @@ import { formatPhoneNumber } from '../components/utils/phoneFormatter';
 import SmartRefreshIndicator from '../components/layout/SmartRefreshIndicator';
 import { resolveDeliveryCompanyId } from '../components/utils/deliveryIdentity';
 
+// OWNER REQUEST (Dec 20 2026): "on the users page I am not seeing the new
+// columns for the users login dates and times." AppUser.last_seen_at and
+// last_seen_device have been recorded since the presence work but nothing ever
+// displayed them, so the table could not answer "who is actually using the app".
+// These two columns surface both, split so the date and the time are each
+// readable at a glance.
+const lastSeenParts = (iso) => {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return {
+    date: d.toLocaleDateString('en-US', sameYear
+      ? { month: 'short', day: 'numeric' }
+      : { month: 'short', day: 'numeric', year: 'numeric' }),
+    time: d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
+    relative: (() => {
+      const mins = Math.floor((Date.now() - d.getTime()) / 60000);
+      if (mins < 1) return 'just now';
+      if (mins < 60) return `${mins} min ago`;
+      const hours = Math.floor(mins / 60);
+      if (hours < 24) return `${hours} h ago`;
+      const days = Math.floor(hours / 24);
+      return days === 1 ? '1 day ago' : `${days} days ago`;
+    })(),
+    full: d.toLocaleString('en-US'),
+  };
+};
+
 export default function AppUsers() {
   const [appUsers, setAppUsers] = useState([]);
   const [authUsers, setAuthUsers] = useState([]);
@@ -239,16 +268,18 @@ export default function AppUsers() {
           <Card>
             <CardContent className="p-0">
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[1000px] table-fixed">
+                <table className="w-full min-w-[1180px] table-fixed">
                   <colgroup>
-                    <col style={{ width: '15%' }} />
                     <col style={{ width: '13%' }} />
-                    <col style={{ width: '18%' }} />
+                    <col style={{ width: '11%' }} />
                     <col style={{ width: '15%' }} />
+                    <col style={{ width: '11%' }} />
+                    <col style={{ width: '8%' }} />
+                    <col style={{ width: '7%' }} />
                     <col style={{ width: '13%' }} />
+                    <col style={{ width: '9%' }} />
                     <col style={{ width: '8%' }} />
-                    <col style={{ width: '10%' }} />
-                    <col style={{ width: '8%' }} />
+                    <col style={{ width: '5%' }} />
                   </colgroup>
                   <thead className="sticky top-0 z-10 bg-white dark:bg-slate-900 border-b">
                     <tr>
@@ -258,6 +289,8 @@ export default function AppUsers() {
                       <th className="text-left px-3 py-3 font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300">Company</th>
                       <th className="text-left px-3 py-3 font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300">App Roles</th>
                       <th className="text-left px-3 py-3 font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300">Status</th>
+                      <th className="text-left px-3 py-3 font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300">Last Seen</th>
+                      <th className="text-left px-3 py-3 font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300">Device</th>
                       <th className="text-left px-3 py-3 font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300">Phone</th>
                       <th className="text-right px-3 py-3 font-semibold whitespace-nowrap text-slate-700 dark:text-slate-300">Actions</th>
                     </tr>
@@ -310,6 +343,38 @@ export default function AppUsers() {
                           <Badge className={getStatusBadgeColor(user.status)}>
                             {user.status || 'active'}
                           </Badge>
+                        </td>
+                        <td className="px-3 py-3 align-middle whitespace-nowrap">
+                          {(() => {
+                            const seen = lastSeenParts(user.last_seen_at);
+                            if (!seen) {
+                              return (
+                                <span
+                                  className="text-slate-400 dark:text-slate-500"
+                                  title="No app open recorded since presence tracking began"
+                                >
+                                  Never
+                                </span>
+                              );
+                            }
+                            return (
+                              <div title={`${seen.full} (${seen.relative})`}>
+                                <div className="text-slate-700 dark:text-slate-200">{seen.date}</div>
+                                <div className="text-xs text-slate-500 dark:text-slate-400">
+                                  {seen.time} · {seen.relative}
+                                </div>
+                              </div>
+                            );
+                          })()}
+                        </td>
+                        <td className="px-3 py-3 align-middle">
+                          {user.last_seen_device ? (
+                            <div className="truncate text-slate-600 dark:text-slate-400" title={user.last_seen_device}>
+                              {user.last_seen_device}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400 dark:text-slate-500">—</span>
+                          )}
                         </td>
                         <td className="px-3 py-3 align-middle whitespace-nowrap">
                           {user.phone ? (
