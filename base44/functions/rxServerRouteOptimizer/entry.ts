@@ -1990,6 +1990,102 @@ Deno.serve(async (req) => {
       console.warn(`[rxServerRouteOptimizer] driving-tail ladder skipped: ${_ladderErr?.message || _ladderErr}`);
     }
 
+    // ── 4e. BAND 2-OPT (owner report Dec 21 2026) ───────────────────────────
+    // "Nothing changed it's still creating the exact same loop with stops number
+    // 29 30 and 31 being in the wrong order." The client repair pass shipped in
+    // w512 cannot reach this route: when server mode is armed the coordinator runs
+    // runServerSideOptimization and NEVER calls the client engine, so the client's
+    // repairClosingLoops never executes. Every log line for this route reads
+    // [ApiBudget] here=0 google=0, i.e. the client made no sequencing call at all
+    // and simply wrote the order this function returned. So the rule has to live
+    // on the engine that actually produces the order.
+    // Same rule as the client pass: the WINDOWS decide the bands and distance
+    // decides inside a band. A stop may only be reversed or relocated among stops
+    // carrying the SAME window (start and end), so no move can carry a stop across
+    // a window it has to respect. Slot 0 (the pinned next stop) and every cycling
+    // marker keep their slots, and a candidate order is rejected outright if any
+    // pickup would end up behind one of its own deliveries.
+    try {
+      const _bandKey = (st: any) => {
+        const s = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart);
+        const e = parseTimeToMinutes(st?.windowEnd ?? st?.windowEndRaw);
+        return `${Number.isFinite(s) ? s : ''}|${Number.isFinite(e) ? e : ''}`;
+      };
+      const _bandMovable = (st: any) => st?.isCyclingMarker !== true;
+      const _orderLegal = (arr: any[]) => {
+        const firstPickup = new Map<string, number>();
+        arr.forEach((st: any, i: number) => {
+          const pu = String(st?.puid || '');
+          if (!st?.patientId && pu && !firstPickup.has(pu)) firstPickup.set(pu, i);
+        });
+        for (let i = 0; i < arr.length; i += 1) {
+          const st: any = arr[i];
+          if (!st?.patientId) continue;
+          const p = firstPickup.get(String(st?.puid || ''));
+          if (p != null && p > i) return false;
+        }
+        return true;
+      };
+      const _tourKm = (arr: any[]) => {
+        let total = 0;
+        let prev: any = null;
+        for (const st of arr) {
+          const la = Number(st?.lat), ln = Number(st?.lng);
+          if (!Number.isFinite(la) || !Number.isFinite(ln)) return Infinity;
+          if (prev) total += crowFliesKm(prev.lat, prev.lng, la, ln);
+          prev = { lat: la, lng: ln };
+        }
+        return total;
+      };
+      const _bandKeys = orderedStops.map(_bandKey);
+      let _bandBest = _tourKm(orderedStops);
+      if (Number.isFinite(_bandBest)) {
+        const _bandKmBefore = _bandBest;
+        let _bandMoves = 0;
+        for (let pass = 0; pass < 12; pass += 1) {
+          let _cand: any[] | null = null;
+          let _candKm = _bandBest;
+          for (let i = 1; i < orderedStops.length - 1; i += 1) {
+            if (!_bandMovable(orderedStops[i])) continue;
+            for (let j = i + 1; j < orderedStops.length; j += 1) {
+              if (!_bandMovable(orderedStops[j])) continue;
+              let _same = true;
+              for (let k = i; k <= j; k += 1) {
+                if (_bandKeys[k] !== _bandKeys[i] || !_bandMovable(orderedStops[k])) { _same = false; break; }
+              }
+              if (_same) {
+                const _span = orderedStops.slice(i, j + 1);
+                const _rev = [...orderedStops.slice(0, i), ..._span.slice().reverse(), ...orderedStops.slice(j + 1)];
+                const _revKm = _tourKm(_rev);
+                if (_revKm < _candKm - 0.05 && _orderLegal(_rev)) { _candKm = _revKm; _cand = _rev; }
+              }
+              let _relOk = true;
+              for (let k = i; k < j; k += 1) {
+                if (_bandKeys[k] !== _bandKeys[j] || !_bandMovable(orderedStops[k])) { _relOk = false; break; }
+              }
+              if (_relOk) {
+                const _cp = orderedStops.slice();
+                const [_moved] = _cp.splice(j, 1);
+                _cp.splice(i, 0, _moved);
+                const _cpKm = _tourKm(_cp);
+                if (_cpKm < _candKm - 0.05 && _orderLegal(_cp)) { _candKm = _cpKm; _cand = _cp; }
+              }
+            }
+          }
+          if (!_cand) break;
+          orderedStops = _cand;
+          for (let i = 0; i < orderedStops.length; i += 1) _bandKeys[i] = _bandKey(orderedStops[i]);
+          _bandBest = _candKm;
+          _bandMoves += 1;
+        }
+        if (_bandMoves > 0) {
+          console.warn(`[rxServerRouteOptimizer] band 2-opt: ${_bandMoves} pass(es), ${_bandKmBefore.toFixed(2)}km -> ${_bandBest.toFixed(2)}km (saved ${(_bandKmBefore - _bandBest).toFixed(2)}km) order=${orderedStops.map((st: any) => String(st?.puid || st?.id || '').slice(-3)).join(',')}`);
+        }
+      }
+    } catch (_bandErr: any) {
+      console.warn(`[rxServerRouteOptimizer] band 2-opt skipped: ${_bandErr?.message || _bandErr}`);
+    }
+
     // ── 5. ETA chain — SHARED LADDER (routeRules.buildEtaChain) ─────────────
     // OWNER REPORT (Nov 16 2026): back-to-back re-optimizations of the same
     // route from the same stop produced completely different ETAs for every
