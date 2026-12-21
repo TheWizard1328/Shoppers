@@ -35,7 +35,7 @@ import { exportPayrollPdf } from './payrollPdfExport';
 import PayrollSummaryRangeDialog from './PayrollSummaryRangeDialog';
 import { getDefaultPaidAmount, getPeriodNetAmount, sumDeductionAmounts, roundCurrency } from './payrollSummaryCalculations';
 import { applyStillOwedToNotes } from './stillOwedNote';
-import { applyForwardedVarianceToNotes, applyRolloverToNotes, nextPayPeriodFor } from './forwardPayrollNote';
+import { applyRolloverToNotes, nextPayPeriodFor } from './forwardPayrollNote';
 import { toDateOnlyStr } from '@/components/utils/dateOnly';
 import { isAfterHoursPickupStop, isAfterHoursDeliveryStop } from './payrollDeliveryUnits';
 import { getActiveDeductionsForPeriod, formatDeductionDateRange, normalizeDate, recurringDeductionKey, applyRecurringOverrides } from '../utils/deductionHelpers';
@@ -274,6 +274,13 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
   const [isFinalizing, setIsFinalizing] = useState(false);
   const [payrollRecords, setPayrollRecords] = useState([]);
+  // OWNER CORRECTION (Dec 20 2026): Forward no longer settles the cycle, so the
+  // variance - and therefore the Forward button - stay on the card after a tap.
+  // This remembers which cycles were already carried over, so a second tap cannot
+  // pay the same money twice. Session-scoped on purpose: it is a duplicate-tap
+  // guard, not a payroll record.
+  const forwardedKeysRef = useRef(new Set());
+  const [forwardedVarianceKeys, setForwardedVarianceKeys] = useState(() => new Set());
   const [driverEdits, setDriverEdits] = useState({});
   const [deductionOverlayDriverId, setDeductionOverlayDriverId] = useState(null);
   const [bonusOverlayDriverId, setBonusOverlayDriverId] = useState(null);
@@ -849,20 +856,26 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   // $[amount]' and for the next cycle add: 'Rolled over from last pay:
   // $[amount]' or 'Over paid from last pay: $[amount]'."
   //
-  // One tap does three things: this cycle is SETTLED (Paid becomes exactly the
-  // Net, so the variance is gone because it moved, not because it was written
-  // off), its note records the move, and the amount lands on the next cycle's
-  // record as a SIGNED bonus. The sign matters: money the driver was short goes
-  // on as a bonus, money they were already given comes back off the next pay,
-  // so nothing is ever paid twice.
-  const forwardPayrollVariance = async (driverId, variance, netAmount) => {
+  // CORRECTED Dec 20 2026: "When I click the button, it suddenly sets the paid
+  // field to the Net amount, which it should not do. Then it inserts 'Unpaid/Over
+  // paid from last pay: $[Unpaid Amount]' on the current pay notes. It should not
+  // do this on the current cycles notes. But on the next cycles notes it should
+  // show, 'Under paid from last pay: $[Amount]' or 'Over paid from last pay:
+  // $[Amount]'."
+  //
+  // So a tap now writes NOTHING on this cycle (no Paid change, no note) and only
+  // carries the amount onto the NEXT cycle's record as a SIGNED bonus with its
+  // note. The sign matters: money the driver was short goes on as a bonus, money
+  // they were already given comes back off the next pay, so nothing is paid twice.
+  const forwardPayrollVariance = async (driverId, variance, _netAmount) => {
     const amount = Math.round(Math.abs(Number(variance) || 0) * 100) / 100;
     if (!(amount > 0)) return { success: false };
     const overPaid = Number(variance) > 0;
     const signedBonus = overPaid ? -amount : amount;
-    // The cycle being left. When no record exists yet for it, savePayrollChanges
-    // creates one, and the cycle type/company for the rollover come from the
-    // page's own state so Forward still works on a card nobody has saved.
+    // The cycle being left, read only to work out the NEXT period (cycle type,
+    // company, city). Nothing is written to it. When no record exists yet the
+    // page's own period state stands in, so Forward still works on a card nobody
+    // has saved.
     const currentRecord = getDriverPayrollRecord(driverId) || {
       pay_period_start: periodStartStr,
       pay_period_end: periodEndStr,
@@ -876,13 +889,16 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
       return { success: false };
     }
 
-    // 1) Settle this cycle and stamp its note in the same write.
-    skipNextAutoSyncRef.current = true;
-    await savePayrollChanges(
-      driverId,
-      { paid_amount: roundCurrency(Number(netAmount) || 0) },
-      { transformNotes: (notes) => applyForwardedVarianceToNotes(notes, amount).notes }
-    );
+    const forwardKey = `${driverId}|${String(periodEndStr || '')}`;
+    if (forwardedKeysRef.current.has(forwardKey)) {
+      toast.error('Already forwarded', {
+        description: "This cycle's variance was already carried onto the next pay cycle."
+      });
+      return { success: false, alreadyForwarded: true };
+    }
+
+    // 1) NOTHING is written on this cycle any more (owner Dec 20 2026): Paid keeps
+    //    whatever the admin entered and the notes are left exactly as they are.
 
     // 2) Carry the amount onto the next cycle (its record is created if the
     //    cycle has not been opened yet).
@@ -948,6 +964,13 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
         const { offlineDB } = await import('../utils/offlineDatabase');
         await offlineDB.save(offlineDB.STORES.PAYROLL, nextRecord);
       } catch (e) {/* ignore */}
+
+      forwardedKeysRef.current.add(forwardKey);
+      setForwardedVarianceKeys((prev) => {
+        const next = new Set(prev);
+        next.add(forwardKey);
+        return next;
+      });
 
       toast.success(
         `${overPaid ? 'Overpay' : 'Unpaid'} ${formatPayrollAmount(amount)} forwarded to the next pay cycle`,
@@ -2603,7 +2626,8 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                       skipNextAutoSyncRef.current = true;
                       await savePayrollChanges(driverId, { paid_amount: paidAmount });
                     }}
-                    onForwardVariance={forwardPayrollVariance} />);
+                    onForwardVariance={forwardPayrollVariance}
+                    isVarianceForwarded={forwardedVarianceKeys.has(`${data.driver.id}|${String(periodEndStr || '')}`)} />);
 
 
               }
@@ -2849,18 +2873,23 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                               if (paidMatchesNet(paidNow, owedNow)) return null;
                               const canForwardNow = paidNow > 0 && paidNow < owedNow - 0.005;
                               if (!canForwardNow) return null;
+                              // Forward leaves this cycle alone now, so the pill stays on the
+                              // card after a tap. Disable it once this cycle was carried over.
+                              const alreadyForwarded = forwardedVarianceKeys.has(`${driverKey}|${String(periodEndStr || '')}`);
                               return (
                                 <button
                                   type="button"
+                                  disabled={alreadyForwarded}
                                   onClick={() => {
-                                    skipNextAutoSyncRef.current = true;
                                     forwardPayrollVariance(driverKey, roundCurrency(paidNow - owedNow), owedNow);
                                   }}
-                                  title={`Forward the ${formatPayrollAmount(owedNow - paidNow)} unpaid to the next pay cycle as a bonus`}
+                                  title={alreadyForwarded ?
+                                  'Already forwarded to the next pay cycle' :
+                                  `Forward the ${formatPayrollAmount(owedNow - paidNow)} unpaid to the next pay cycle as a bonus`}
                                   aria-label="Forward the unpaid amount to the next pay cycle"
-                                  className="h-5 w-full whitespace-nowrap rounded border bg-surface flex items-center justify-center font-semibold leading-none cursor-pointer hover:bg-slate-100 px-0.5 text-xs"
+                                  className={`h-5 w-full whitespace-nowrap rounded border bg-surface flex items-center justify-center font-semibold leading-none px-0.5 text-xs ${alreadyForwarded ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-slate-100'}`}
                                   style={{ borderColor: 'var(--border-slate-300)', color: 'var(--text-slate-600)' }}>
-                                  Forward
+                                  {alreadyForwarded ? 'Forwarded' : 'Forward'}
                                 </button>);
 
                             })() :

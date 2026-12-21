@@ -115,7 +115,18 @@ export const APK_SUCCESS_BASELINE = 316;
 // which fires zoomstart again - re-entering forever while _zoom != maxZoom. The
 // stop() call is now re-entrancy guarded and the completed-route lock clamps the
 // view down to the overview zoom, so the zoom-above-max state cannot exist.
-export const WEB_VERSION = 448;
+// w449 (Dec 20 2026): the payroll Forward button now only carries the variance to
+// the NEXT cycle. Owner: "When I click the button, it suddenly sets the paid field
+// to the Net amount, which it should not do. Then it inserts 'Unpaid/Over paid from
+// last pay: $[Unpaid Amount]' on the current pay notes. It should not do this on the
+// current cycles notes. But on the next cycles notes it should show, 'Under paid
+// from last pay: $[Amount]' or 'Over paid from last pay: $[Amount]'." This cycle is
+// no longer written at all (no Paid change, no note); the next cycle's record gets
+// the signed bonus plus the new "Under paid from last pay" / "Over paid from last
+// pay" line. Because the variance now stays on the card, the pill disables itself
+// after one tap so the same money cannot be forwarded twice. The notes "Saving..."
+// line also moved above its box, on the label row, right aligned.
+export const WEB_VERSION = 450;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

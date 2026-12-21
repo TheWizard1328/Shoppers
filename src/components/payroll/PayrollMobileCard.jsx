@@ -4,7 +4,6 @@ import { base44 } from '@/api/base44Client';
 import { useUser } from '../utils/UserContext';
 import { getPeriodNetAmount, sumDeductionAmounts } from './payrollSummaryCalculations';
 import { applyStillOwedToNotes } from './stillOwedNote';
-import { applyForwardedVarianceToNotes } from './forwardPayrollNote';
 import { formatPayrollAmount } from '@/components/utils/currencyFormat';
 import AddToPaidDialog from './AddToPaidDialog';
 import { projectDriverPayroll, loadProjectionHistory, monthlyFeeProjectionFactor } from './payrollProjection';
@@ -75,6 +74,7 @@ export default function PayrollMobileCard({
   onNotesClick,
   onPaidAmountSave,
   onForwardVariance,
+  isVarianceForwarded = false,
   appUsers = []
 }) {
   const [expandedSection, setExpandedSection] = useState(null);
@@ -510,6 +510,10 @@ export default function PayrollMobileCard({
             const over = variance > 0;
             const amount = Math.abs(variance);
             // Forward only exists for a confirmed pay that is actually SHORT.
+            // OWNER CORRECTION (Dec 20 2026): Forward no longer settles this cycle,
+            // so the variance and this pill stay after a tap. Disable it once the
+            // page says this cycle's variance was already carried over.
+            const alreadyForwarded = !!isVarianceForwarded;
             const canForward = !!onForwardVariance && !!payrollRecordId &&
               (isAdmin || currentUser?.id === data.driver.id) &&
               driverHasConfirmed && variance < -0.005;
@@ -525,28 +529,26 @@ export default function PayrollMobileCard({
                   {canForward ? (
                     <button
                       type="button"
-                      disabled={forwardingVariance}
+                      disabled={forwardingVariance || alreadyForwarded}
                       onClick={async () => {
                         setForwardingVariance(true);
                         try {
-                          const result = await onForwardVariance(data.driver.id, variance, periodNet);
-                          if (result?.success) {
-                            const settled = (Number(periodNet) || 0).toFixed(2);
-                            setPaidDraft(settled);
-                            setPayrollRecord((prev) => prev ? { ...prev, paid_amount: Number(periodNet) || 0 } : prev);
-                            const forwarded = applyForwardedVarianceToNotes(driverNotes, amount);
-                            if (forwarded.changed) setDriverNotes(forwarded.notes);
-                          }
+                          // Nothing changes on THIS card any more: Paid keeps its value
+                          // and the driver notes are left alone (owner Dec 20 2026). The
+                          // amount and its note land on the NEXT cycle's record.
+                          await onForwardVariance(data.driver.id, variance, periodNet);
                         } finally {
                           setForwardingVariance(false);
                         }
                       }}
-                      title={`Forward the ${formatPayrollAmount(amount)} unpaid to the next pay cycle as a bonus`}
+                      title={alreadyForwarded ?
+                      'Already forwarded to the next pay cycle' :
+                      `Forward the ${formatPayrollAmount(amount)} unpaid to the next pay cycle as a bonus`}
                       aria-label="Forward the unpaid amount to the next pay cycle"
                       className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-1 text-[11px] font-semibold leading-none disabled:opacity-50"
                       style={{ borderColor: '#2563eb', background: 'rgba(37, 99, 235, 0.10)', color: '#1d4ed8' }}>
                       <ArrowRight className="h-3 w-3 shrink-0" strokeWidth={3} />
-                      {forwardingVariance ? 'Forwarding…' : 'Forward'}
+                      {forwardingVariance ? 'Forwarding…' : alreadyForwarded ? 'Forwarded' : 'Forward'}
                     </button>
                   ) : null}
                 </div>
@@ -574,7 +576,13 @@ export default function PayrollMobileCard({
           <div data-notes-section="true" className="mt-3 space-y-3">
             {isAdmin &&
             <div>
-                <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Admin Notes</div>
+                {/* OWNER REQUEST (Dec 20 2026): the "Saving..." line belongs ABOVE the
+                    notes box, on the same row as the Admin/Driver Notes label and right
+                    aligned, not below the box. */}
+                <div className="mb-1 flex items-baseline justify-between gap-2">
+                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">Admin Notes</div>
+                  {isSavingAdmin && <div className="text-[10px] text-slate-500 dark:text-slate-400">Saving...</div>}
+                </div>
                 <textarea
                 value={adminNotes}
                 onChange={(e) => setAdminNotes(e.target.value)}
@@ -582,21 +590,20 @@ export default function PayrollMobileCard({
                 disabled={!canEditAdminNotes || !payrollRecordId}
                 className="w-full min-h-[64px] text-xs p-2 rounded border border-slate-200 bg-white text-slate-900 placeholder-slate-400 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100 dark:placeholder-slate-500 disabled:opacity-60"
                 placeholder={payrollRecordId ? "Private notes (admins only)" : "Notes unavailable (no record yet)"} />
-              
-                {isSavingAdmin && <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">Saving...</div>}
               </div>
             }
             <div>
-              <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Driver Notes</div>
-              <textarea
+                <div className="mb-1 flex items-baseline justify-between gap-2">
+                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">Driver Notes</div>
+                  {isSavingDriver && <div className="text-[10px] text-slate-500 dark:text-slate-400">Saving...</div>}
+                </div>
+                <textarea
                 value={driverNotes}
                 onChange={(e) => setDriverNotes(e.target.value)}
                 onBlur={() => saveDriverNotes(driverNotes)}
                 disabled={!canEditDriverNotes || !payrollRecordId}
                 className="w-full min-h-[64px] text-xs p-2 rounded border border-slate-200 bg-white text-slate-900 placeholder-slate-400 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100 dark:placeholder-slate-500 disabled:opacity-60"
                 placeholder={payrollRecordId ? "Visible to driver + admins" : "Notes unavailable (no record yet)"} />
-              
-              {isSavingDriver && <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">Saving...</div>}
             </div>
           </div>
         </div>

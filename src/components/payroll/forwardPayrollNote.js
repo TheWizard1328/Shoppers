@@ -5,17 +5,28 @@
 // last pay: $[amount]' and for the next cycle add: 'Rolled over from last pay:
 // $[amount]' or 'Over paid from last pay: $[amount]'."
 //
-// So one tap does three things:
-//   1. settles THIS cycle by setting Paid to what was owed, so the variance the
-//      card was showing is gone (it moved, it was not forgiven);
-//   2. stamps the current record's driver notes with the exact wording above;
-//   3. carries the amount into the NEXT cycle as a signed bonus (underpaid →
-//      +amount, overpaid → −amount) with the rollover note on that record.
+// OWNER CORRECTION (Dec 20 2026): "When I click the button, it suddenly sets the
+// paid field to the Net amount, which it should not do. Then it inserts
+// 'Unpaid/Over paid from last pay: $[Unpaid Amount]' on the current pay notes. It
+// should not do this on the current cycles notes. But on the next cycles notes it
+// should show, 'Under paid from last pay: $[Amount]' or 'Over paid from last pay:
+// $[Amount]'."
+//
+// So a Forward tap now does exactly ONE thing: it carries the variance onto the
+// NEXT cycle as a signed bonus (underpaid → +amount, overpaid → −amount) and
+// writes the matching note on THAT record. This cycle is left completely alone —
+// no Paid change, no note — because the money did not settle here, it moved.
 //
 // Pure helpers so the card, the page and any later export all read one wording.
 
+/** The wording this cycle used to get. Kept so the cleanup below recognises and
+ *  removes lines written by older builds; nothing writes it any more. */
 export const FORWARDED_VARIANCE_LABEL = 'Unpaid/Over paid from last pay';
+/** The wording the next cycle used to get for underpaid money. Legacy only. */
 export const ROLLED_OVER_LABEL = 'Rolled over from last pay';
+/** Underpaid money landing on the next cycle. */
+export const UNDER_PAID_FROM_LAST_LABEL = 'Under paid from last pay';
+/** Money the driver was already given, coming back off the next cycle. */
 export const OVER_PAID_FROM_LAST_LABEL = 'Over paid from last pay';
 
 const escapeRx = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -32,8 +43,9 @@ const setNoteLine = (notes, label, amount) => {
   const lines = current.length ? current.split('\n') : [];
   const rx = lineRxFor(label);
   // A record can only carry one rollover line: clear the other wording first.
-  const otherLabels = [FORWARDED_VARIANCE_LABEL, ROLLED_OVER_LABEL, OVER_PAID_FROM_LAST_LABEL]
-    .filter((l) => l !== label);
+  const otherLabels = [
+    FORWARDED_VARIANCE_LABEL, ROLLED_OVER_LABEL, UNDER_PAID_FROM_LAST_LABEL, OVER_PAID_FROM_LAST_LABEL
+  ].filter((l) => l !== label);
   const cleaned = lines.filter((l) => !otherLabels.some((other) => lineRxFor(other).test(l.trim())));
   const idx = cleaned.findIndex((l) => rx.test(l.trim()));
   if (idx >= 0) {
@@ -45,17 +57,18 @@ const setNoteLine = (notes, label, amount) => {
   return { notes: cleaned.join('\n'), changed: true };
 };
 
-/** Note for the pay cycle the money is leaving: "Unpaid/Over paid from last pay: $X". */
+/** LEGACY, no longer written: the current cycle keeps its notes untouched
+ *  (owner Dec 20 2026). Exported only so old call sites keep compiling. */
 export const applyForwardedVarianceToNotes = (notes, amount) =>
   setNoteLine(notes, FORWARDED_VARIANCE_LABEL, amount);
 
 /**
  * Note for the pay cycle the money lands on. Underpaid money reads
- * "Rolled over from last pay: $X"; money the driver was already given reads
+ * "Under paid from last pay: $X"; money the driver was already given reads
  * "Over paid from last pay: $X".
  */
 export const applyRolloverToNotes = (notes, signedAmount) =>
-  setNoteLine(notes, Number(signedAmount) < 0 ? OVER_PAID_FROM_LAST_LABEL : ROLLED_OVER_LABEL, signedAmount);
+  setNoteLine(notes, Number(signedAmount) < 0 ? OVER_PAID_FROM_LAST_LABEL : UNDER_PAID_FROM_LAST_LABEL, signedAmount);
 
 const parseDateOnly = (value) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));

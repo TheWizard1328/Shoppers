@@ -34,7 +34,14 @@ export default function DriverNotesInline({
     <div data-notes-section="true" className="mt-2 flex flex-col gap-2 md:flex-row md:gap-3">
       {showAdmin &&
       <div className="md:flex-1">
-          <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Admin Notes</div>
+          {/* OWNER REQUEST (Dec 20 2026): "when the Admin or drivers notes are being
+              updated and saved that 'Saving...' that shows up below the affected Notes
+              box should be moved to above the affected notes box in line with the
+              Admin/Drivers Notes labels and right aligned." */}
+          <div className="mb-1 flex items-baseline justify-between gap-2">
+            <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">Admin Notes</div>
+            {savingAdmin && <div className="text-[10px] text-slate-500 dark:text-slate-400">Saving...</div>}
+          </div>
           <textarea
           value={adminNotes}
           onChange={(e) => setAdminNotes(e.target.value)}
@@ -42,13 +49,14 @@ export default function DriverNotesInline({
           disabled={!canEditAdmin} className="w-full min-h-[75px] text-xs p-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:opacity-60"
 
           placeholder="Private notes (admins only)" />
-        
-          {savingAdmin && <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">Saving...</div>}
         </div>
       }
 
       <div className="md:flex-1">
-        <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">Driver Notes</div>
+        <div className="mb-1 flex items-baseline justify-between gap-2">
+          <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">Driver Notes</div>
+          {savingDriver && <div className="text-[10px] text-slate-500 dark:text-slate-400">Saving...</div>}
+        </div>
         <textarea
           value={driverNotes}
           onChange={(e) => setDriverNotes(e.target.value)}
@@ -56,8 +64,6 @@ export default function DriverNotesInline({
           disabled={!canEditDriver} className="w-full min-h-[75px] text-xs p-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 disabled:opacity-60"
 
           placeholder="Visible to driver + admins" />
-        
-        {savingDriver && <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">Saving...</div>}
       </div>
     </div>);
 
