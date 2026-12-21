@@ -22,7 +22,16 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     // written to --native-safe-bottom (folded into --app-inset-bottom by index.css) and
     // to a .app-container rule that uses max(), never addition, so it can never stack
     // on top of a device where env() already resolves.
-    private let bufferPoints: CGFloat = 6
+    // OWNER REPORT (Dec 20 2026, after build 11): "better but now too much dead space."
+    // Measured from the device's own [IOSSafeArea] log: env=34 (the phone already reports
+    // the home-indicator band), native=34, reserve=40, navGap=40. The 6pt buffer I added
+    // on top of the real inset is the surplus, so it is zero now: the reserve is the
+    // OS-reported inset and nothing more.
+    private let bufferPoints: CGFloat = 0
+    // The nav only has to end above the home-indicator pill, not above the whole 34pt
+    // band the OS reserves: the pill is ~5pt tall and its top edge sits ~14pt above the
+    // screen edge (measured from the owner's photo), so 20pt leaves ~6pt of air over it.
+    private let maxReservePoints: CGFloat = 20
     private var installedUserScript = false
     private var appliedBottom: CGFloat = -1
 
@@ -91,7 +100,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let webView = webViewInstance() else { return }
         let inset = measuredBottomInset()
         guard inset > 0 else { return }
-        let bottom = inset + bufferPoints
+        let bottom = min(inset + bufferPoints, maxReservePoints)
         let js = SceneDelegate.bottomInsetScript(bottom, inset: inset)
 
         if !installedUserScript {
@@ -130,9 +139,16 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             // max(), never addition: if env() already resolves on this device the rule
             // is a no-op instead of doubling the reserve.
             style.textContent =
-              'html body .app-container[class]{padding-bottom:max(env(safe-area-inset-bottom, 0px), ' + px + ') !important;}' +
-              'html body .app-container[class]::after{height:max(env(safe-area-inset-bottom, 0px), ' + px + ') !important;}' +
-              'html body .ios-safe-area-bottom[class]{padding-bottom:max(env(safe-area-inset-bottom, 0px), ' + px + ') !important;}';
+              'html body .app-container[class]{padding-bottom:' + px + ' !important;}' +
+              'html body .app-container[class]::after{height:' + px + ' !important;}' +
+              'html body .ios-safe-area-bottom[class]{padding-bottom:' + px + ' !important;}' +
+              ':root{--app-inset-bottom:' + px + ' !important;}';
+            // NOT max(env(), px): on this phone env() resolves to the full 34px home-indicator
+            // band, and max() let that win over the 20px reserve, so the nav never came down
+            // (owner: 'better but now too much dead space'). The native layer measured the
+            // real inset, so its number is authoritative and REPLACES env(). It is the same
+            // single value for the container, its ::after strip and every surface that reads
+            // --app-inset-bottom, so nothing can add a second reserve on top.
             var probe = document.createElement('div');
             probe.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;pointer-events:none;opacity:0;height:env(safe-area-inset-bottom,0px)';
             (document.body || root).appendChild(probe);

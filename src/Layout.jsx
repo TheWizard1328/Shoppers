@@ -1065,8 +1065,14 @@ export default function Layout({ children, currentPageName }) {
           const gap = Math.round(window.innerHeight - navEl.getBoundingClientRect().bottom);
           const injected = parseFloat(getComputedStyle(document.documentElement)
             .getPropertyValue('--native-safe-bottom')) || 0;
-          // 34px is the iPhone home-indicator band; a real injected value wins when present.
-          const need = injected > 0 ? injected : 34;
+          // OWNER REPORT (Dec 20 2026, after build 11): "better but now too much dead space."
+          // The phone's OS inset is 34px, but the home-indicator pill itself is only ~5px tall
+          // and its top edge sits ~14px above the screen edge (measured from the owner's photo
+          // at 2.74 photo px per CSS px). Reserving the whole 34px band, plus the native
+          // layer's 6px buffer, left ~44px between the nav and the screen edge. The nav only
+          // has to end above the pill, so the floor is 20px: ~6px of air over the pill, ~20px
+          // less dead space. A real value injected by the native layer still wins.
+          const need = injected > 0 ? injected : 20;
           if (gap < need - 1) {
             const target = Math.max(need, need - Math.min(0, gap));
             if (target !== appliedIosReserve) {

@@ -198,6 +198,17 @@ export const APK_SUCCESS_BASELINE = 316;
 // device where env() genuinely resolves is untouched. The iOS SceneDelegate also installs a
 // WKUserScript at document start so its rule survives every navigation, and logs
 // [IOSSafeArea] native/reserve/env/innerH/navGap/host so the next report is measured, not guessed.
+// web update after APK 424 (Dec 20 2026, third pass): the iPhone bottom gap is sized to the home-indicator pill,
+// not the whole OS band. Owner after build 11: "better but now too much dead space." Measured
+// from his photo (2.74 photo px per CSS px, scale taken from the nav's own 46px height) and from
+// the device's [IOSSafeArea] log (env=34 native=34 reserve=40 navGap=40): the nav sat ~44px above
+// the screen edge, but the pill is ~5px tall with its top ~14px above the edge. Two causes of the
+// surplus: the native layer added a 6pt buffer to the full 34pt inset, and its CSS used
+// max(env(), reserve), so env()'s 34px always beat any smaller reserve and the nav could never
+// come down. Now the native reserve is min(inset, 20pt) with no buffer, and it REPLACES env()
+// (container padding, its ::after strip and --app-inset-bottom) so there is exactly one value;
+// the web-side measured guard floors at 20px instead of 34px. Net: ~20px less dead space with
+// ~6px of air over the pill. [IOSSafeArea] logging is kept so the next report is measured.
 export const WEB_VERSION = 0;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
