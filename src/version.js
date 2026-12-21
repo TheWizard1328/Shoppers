@@ -209,6 +209,18 @@ export const APK_SUCCESS_BASELINE = 316;
 // (container padding, its ::after strip and --app-inset-bottom) so there is exactly one value;
 // the web-side measured guard floors at 20px instead of 34px. Net: ~20px less dead space with
 // ~6px of air over the pill. [IOSSafeArea] logging is kept so the next report is measured.
+// w460 (Dec 20 2026): the native top and bottom buffer bars paint the app surface instead of
+// showing the container's slate background. Owner: "now on both the Android and iOS native apps
+// the top and bottom buffer bars are a grayish color instead of using the same black background
+// as the apps dark mode same goes for the lite mode these buffer bars are a light gray instead of
+// the apps white background color." The bands (.app-container::before/::after) were deliberately
+// transparent since Nov 5 2026, so they showed .app-container's own --bg-slate-50 through them:
+// #f8fafc in light (light grey beside the white header) and #1e293b in dark (blue-grey beside the
+// navy header and nav). --safe-area-bg is now var(--bg-white) in all three theme blocks - the
+// exact colour the mobile header and the bottom nav already paint (bg-surface) - so the top band
+// joins the header and the bottom band joins the nav in light and dark with nothing per-platform.
+// The Nov 5 fear that an opaque band hides the Android clock/battery does not apply: those icons
+// are drawn by the system above the app window and the activity runs setDecorFitsSystemWindows(true).
 export const WEB_VERSION = 0;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────

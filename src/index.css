@@ -622,13 +622,23 @@ html.auto-theme.dark .blink-new-message { animation: blink-new-message-dark 1.2s
   --primary-color: ${branding.primary_color};
   --secondary-color: ${branding.secondary_color};
   --accent-color: ${branding.accent_color};
-  /* SAFE-AREA BANDS ARE TRANSPARENT (owner test Nov 5 2026): these two bands
-     sit over the system status/navigation bars when the Android WebView runs
-     edge to edge. Painting them opaque slate used to hide the clock, battery
-     and notification icons until the app was backgrounded and resumed. Fully
-     transparent means the bars stay readable whether the app draws over them
-     or under them, and the reserved height keeps the layout unchanged. */
-  --safe-area-bg: transparent;
+  /* SAFE-AREA BANDS PAINT THE APP SURFACE (owner, Dec 20 2026).
+     "now on both the Android and iOS native apps the top and bottom buffer bars
+     are a grayish color instead of using the same black background as the apps
+     dark mode same goes for the lite mode these buffer bars are a light gray
+     instead of the apps white background color."
+     They were transparent (Nov 5 2026), so what showed through was .app-container's
+     own background - --bg-slate-50, #f8fafc in light and #1e293b in dark - which reads
+     as light grey beside the white mobile header and as blue-grey beside the navy
+     header/nav in dark mode. The bands now use --bg-white, the exact surface the
+     mobile header and the bottom nav already paint (bg-surface), so the top band
+     joins the header, the bottom band joins the nav, and light/dark both match with
+     nothing to tune per platform. The Nov 5 note feared an opaque band would hide the
+     Android clock and battery icons; those are drawn by the system ABOVE the app
+     window (the activity also runs setDecorFitsSystemWindows(true)), so the band's
+     colour cannot cover them - and the band is now the same colour the app already
+     paints there, so nothing about icon contrast changes. */
+  --safe-area-bg: var(--bg-white);
   --bg-indigo-50: #eef2ff;
   --border-indigo-200: #c7d2fe;
   --text-indigo-700: #4338ca;
@@ -653,7 +663,7 @@ html.dark-theme body {
   --image-filter: invert(1) hue-rotate(180deg);
   --menu-border: #e2e8f0;
   --form-error-bg: #450a0a;
-  --safe-area-bg: transparent;
+  --safe-area-bg: var(--bg-white);
   --bg-indigo-50: #1e2540;
   --border-indigo-200: #3730a3;
   --text-indigo-700: #c7d2fe;
@@ -702,7 +712,7 @@ html.auto-theme.dark body {
     --image-filter: invert(1) hue-rotate(180deg);
     --menu-border: #e2e8f0;
     --form-error-bg: #450a0a;
-    --safe-area-bg: transparent;
+    --safe-area-bg: var(--bg-white);
     --bg-indigo-50: #1e2540;
     --border-indigo-200: #3730a3;
     --text-indigo-700: #c7d2fe;
