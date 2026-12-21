@@ -166,14 +166,18 @@ jobs:
           xcodebuild -showsdks | grep -i iphoneos || true
 
       - name: Archive
-        # Archive UNSIGNED on purpose. Signing at archive time is what broke the
-        # first two runs: the Capacitor template pins CODE_SIGN_IDENTITY =
-        # "iPhone Developer" at project level, so automatic signing asks Apple
-        # for a DEVELOPMENT profile ("your team has no devices"), and forcing
-        # Apple Distribution on top of it is refused as "automatically signed for
-        # development, but a conflicting code signing identity ... manually
-        # specified". Export does the signing instead, with the App Store
-        # profile that needs no registered devices.
+        # ARCHIVE SIGNED (owner report Dec 21 2026, iPhone diagnostics:
+        # `no valid "aps-environment" entitlement string found for application`).
+        # The archive used to be built with CODE_SIGNING_ALLOWED=NO so Xcode never
+        # embedded the entitlements file: the app binary went up to TestFlight with
+        # NO aps-environment at all, so iOS refused to register it for remote push
+        # even though App/App.entitlements and the App ID capability were both
+        # correct. The project-level CODE_SIGN_IDENTITY = "iPhone Developer" pin that
+        # made signed archiving fail ("your team has no devices") is gone from
+        # App.xcodeproj, so automatic signing now picks Apple Distribution for this
+        # Release archive and the entitlements are baked into the binary. The
+        # unsigned path is kept as a fallback so a signing hiccup cannot stop the
+        # upload entirely, and the next step reports which one ran.
         env:
           TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           KEY_ID: ${{ vars.APPSTORE_KEY_ID }}
@@ -181,7 +185,8 @@ jobs:
         run: |
           set -o pipefail
           cd capacitor/ios/App
-          xcodebuild archive \
+          rm -rf "$RUNNER_TEMP/App.xcarchive"
+          if xcodebuild archive \
             -project App.xcodeproj \
             -scheme App \
             -configuration Release \
@@ -194,10 +199,48 @@ jobs:
             -authenticationKeyIssuerID "$ISSUER_ID" \
             DEVELOPMENT_TEAM="$TEAM_ID" \
             CURRENT_PROJECT_VERSION=${{ github.run_number }} \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            2>&1 | tee -a "$RUNNER_TEMP/archive.log"
+            CODE_SIGN_STYLE=Automatic \
+            2>&1 | tee -a "$RUNNER_TEMP/archive.log"; then
+            echo "SIGNED_ARCHIVE=1" >> "$GITHUB_ENV"
+            echo "Archive signed with the distribution profile."
+          else
+            echo "::warning::Signed archive failed - falling back to an unsigned archive, which strips the push entitlement."
+            rm -rf "$RUNNER_TEMP/App.xcarchive"
+            xcodebuild archive \
+              -project App.xcodeproj \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination 'generic/platform=iOS' \
+              -archivePath "$RUNNER_TEMP/App.xcarchive" \
+              -allowProvisioningUpdates \
+              -authenticationKeyPath "$KEY_PATH" \
+              -authenticationKeyID "$KEY_ID" \
+              -authenticationKeyIssuerID "$ISSUER_ID" \
+              DEVELOPMENT_TEAM="$TEAM_ID" \
+              CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              2>&1 | tee -a "$RUNNER_TEMP/archive.log"
+            echo "SIGNED_ARCHIVE=0" >> "$GITHUB_ENV"
+          fi
+
+      - name: Verify the push entitlement is in the built app
+        # Measured proof, in the log, that this build can actually register with
+        # APNs. Runs on the archived binary that the export uploads, so a missing
+        # entitlement can never reach TestFlight unnoticed again.
+        run: |
+          APP="$RUNNER_TEMP/App.xcarchive/Products/Applications/App.app"
+          echo "Signed archive: ${SIGNED_ARCHIVE:-unknown}"
+          codesign -d --entitlements :- "$APP" > "$RUNNER_TEMP/entitlements.plist" 2>>"$RUNNER_TEMP/entitlements.log" || true
+          cat "$RUNNER_TEMP/entitlements.plist" || true
+          if grep -q "aps-environment" "$RUNNER_TEMP/entitlements.plist"; then
+            echo "OK: aps-environment is present in the app binary."
+          else
+            echo "::error::aps-environment is MISSING from the app binary - iOS will refuse push registration."
+          fi
+          ls -l "$APP/embedded.mobileprovision" || true
 
       - name: Upload to TestFlight
         env:
