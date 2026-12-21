@@ -90,7 +90,15 @@ let _registrationTimeout = null;
  * Check if native FCM push is available (Capacitor native + Android).
  */
 export function isNativePushAvailable() {
-  return isCapacitorNativeApp() && getCapacitorPlatform() === 'android';
+  if (!isCapacitorNativeApp()) return false;
+  const p = getCapacitorPlatform();
+  // iOS IS A PUSH PLATFORM (owner report Dec 21 2026: "I can not activate the
+  // push notifications for it in app and I can not activate the notifications in
+  // the phones settings"). Gating on android alone meant the iOS app never asked
+  // iOS for permission, so it never appeared in Settings > RxDeliver >
+  // Notifications and there was no switch to turn on. iOS now runs the same init:
+  // request authorization, register, and persist the APNs device token.
+  return p === 'android' || p === 'ios';
 }
 
 /**
@@ -131,7 +139,10 @@ function _notifyUserPushBlocked() {
     if (window.__rxPushBlockedWarned) return;
     window.__rxPushBlockedWarned = true;
     import('sonner').then(({ toast }) => {
-      toast.error('Notifications are blocked on this device. Open Android Settings > Apps > RxDeliver > Notifications and allow them, then reopen the app.');
+      const where = _pushPlatformTag() === 'ios'
+        ? 'Settings > RxDeliver > Notifications'
+        : 'Android Settings > Apps > RxDeliver > Notifications';
+      toast.error(`Notifications are blocked on this device. Open ${where} and allow them, then reopen the app.`);
     }).catch(() => {});
   } catch (_) { /* a warning must never break boot */ }
 }
@@ -397,6 +408,7 @@ export async function initNativePushNotifications(userId) {
     // that no other app setting can quietly silence. Creating a channel is
     // idempotent and Android keeps the user's own choice once it exists.
     try {
+      if (_pushPlatformTag() !== 'android') throw new Error('not_android');
       const { LocalNotifications } = await import('@capacitor/local-notifications');
       await LocalNotifications.createChannel({
         id: PUSH_CHANNEL_ID,
@@ -432,7 +444,7 @@ export async function initNativePushNotifications(userId) {
       // which is stripped from production builds. It now logs a single parseable
       // PushState line (warn survives Terser and reaches RemoteLogEntry) and
       // tells the user, because only they can flip the OS switch.
-      console.warn(`[PushState] BLOCKED platform=${_pushPlatformTag()} perm=${permStatus.receive} — the OS is refusing to draw cards for this app; enable notifications in Android Settings > Apps > RxDeliver > Notifications`);
+      console.warn(`[PushState] BLOCKED platform=${_pushPlatformTag()} perm=${permStatus.receive} — the OS is refusing to draw cards for this app; enable notifications for RxDeliver in the device settings`);
       _lastRegistrationResult = { ok: false, reason: 'permission_denied', ts: Date.now() };
       _notifyUserPushBlocked();
       return { ok: false, reason: 'permission_denied' };
@@ -533,7 +545,11 @@ export async function runPushDiagnostics(userId) {
 async function persistNativeSubscription(userId, fcmToken) {
   if (!userId || !fcmToken) return null;
 
-  const endpoint = `fcm://${fcmToken}`;
+  // Android tokens are FCM (fcm://), iOS tokens are raw APNs device tokens
+  // (apns://) because the iOS build carries no Firebase SDK - the Capacitor
+  // plugin hands back the APNs token directly.
+  const _isIos = (() => { try { return getCapacitorPlatform() === 'ios'; } catch (_) { return false; } })();
+  const endpoint = `${_isIos ? 'apns' : 'fcm'}://${fcmToken}`;
   const deviceIdentifier = localStorage.getItem('rxdeliver_device_identifier') || null;
 
   let userName = null;

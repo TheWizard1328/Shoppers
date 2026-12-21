@@ -129,6 +129,57 @@ async function getFcmAccessToken(serviceAccountJson: string): Promise<string | n
   return tokenData.access_token;
 }
 
+// ── APNs (native iOS) ──────────────────────────────────────────────────────
+// The iOS build carries no Firebase SDK, so its subscription endpoint is the raw
+// APNs device token ("apns://<hex>"). Sending needs an Apple push key: the .p8
+// contents plus its key id and the team id, all held as function secrets.
+// Nothing here runs until those secrets exist, and a failure only ever costs the
+// iOS card - every other platform keeps sending.
+const APNS_TOPIC = 'com.rxdeliver.driver';
+let apnsJwtCache = { jwt: '', at: 0, keyId: '' };
+
+function b64urlBytes(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function b64urlJson(obj: any): string {
+  return b64urlBytes(new TextEncoder().encode(JSON.stringify(obj)));
+}
+function pemToDer(pem: string): Uint8Array {
+  const body = String(pem || '')
+    .replace(/-----BEGIN[^-]+-----/g, '')
+    .replace(/-----END[^-]+-----/g, '')
+    .replace(/\s+/g, '');
+  const raw = atob(body);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+async function getApnsJwt(p8: string, keyId: string, teamId: string): Promise<string> {
+  const now = Date.now();
+  if (apnsJwtCache.jwt && apnsJwtCache.keyId === keyId && now - apnsJwtCache.at < 40 * 60 * 1000) {
+    return apnsJwtCache.jwt;
+  }
+  const signingInput = `${b64urlJson({ alg: 'ES256', kid: keyId })}.${b64urlJson({ iss: teamId, iat: Math.floor(now / 1000) })}`;
+  const key = await crypto.subtle.importKey(
+    'pkcs8',
+    pemToDer(p8),
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign(
+    { name: 'ECDSA', hash: 'SHA-256' },
+    key,
+    new TextEncoder().encode(signingInput),
+  );
+  const jwt = `${signingInput}.${b64urlBytes(new Uint8Array(sig))}`;
+  apnsJwtCache = { jwt, at: now, keyId };
+  return jwt;
+}
+
 Deno.serve(async (req) => {
   try {
     const base44 = createClientFromRequest(req);
@@ -191,6 +242,11 @@ Deno.serve(async (req) => {
 
     // Pre-fetch FCM access token ONCE if we have any FCM subscriptions
     const hasFcmSub = subscriptions.some((s: any) => s.endpoint?.startsWith('fcm://'));
+    // APNs (iOS) secrets — optional; without them only iOS is affected.
+    const apnsKeyP8 = Deno.env.get('APNS_KEY_P8') || '';
+    const apnsKeyId = Deno.env.get('APNS_KEY_ID') || '';
+    const apnsTeamId = Deno.env.get('APNS_TEAM_ID') || '';
+    const hasApnsSub = subscriptions.some((s: any) => s.endpoint?.startsWith('apns://'));
     let fcmAccessToken: string | null = null;
     if (hasFcmSub && fcmServiceAccountJson && fcmProjectId) {
       fcmAccessToken = await getFcmAccessToken(fcmServiceAccountJson);
@@ -218,7 +274,8 @@ Deno.serve(async (req) => {
       // filtering only applies to web push subscriptions. This ensures
       // WEB-to-APK notifications always go through regardless of any
       // stale device settings profiles from other devices.
-      if (!force && !isFCM) {
+      const isApns = sub.endpoint?.startsWith('apns://');
+      if (!force && !isFCM && !isApns) {
         let deviceEnabled = true;
         if (sub.device_identifier && deviceProfiles[sub.device_identifier]) {
           deviceEnabled = deviceProfiles[sub.device_identifier].notifications_enabled ?? true;
@@ -360,6 +417,66 @@ Deno.serve(async (req) => {
         } catch (err) {
           errors.push({ endpoint: sub.endpoint, error: err.message || String(err) });
           devices.push({ device: deviceLabelFor(sub), kind: 'fcm', ok: false, reason: 'fcm_request_failed' });
+        }
+      } else if (sub.endpoint?.startsWith('apns://')) {
+        // ── NATIVE iOS ────────────────────────────────────────────────────────
+        const apnsToken = sub.endpoint.replace('apns://', '');
+        if (!apnsToken) {
+          skipped++;
+          devices.push({ device: deviceLabelFor(sub), kind: 'apns', ok: false, reason: 'empty_token' });
+          return;
+        }
+        if (!apnsKeyP8 || !apnsKeyId || !apnsTeamId) {
+          errors.push({ endpoint: sub.endpoint, error: 'APNs key not configured (APNS_KEY_P8 / APNS_KEY_ID / APNS_TEAM_ID)' });
+          devices.push({ device: deviceLabelFor(sub), kind: 'apns', ok: false, reason: 'no_apns_key' });
+          return;
+        }
+        try {
+          const jwt = await getApnsJwt(apnsKeyP8, apnsKeyId, apnsTeamId);
+          const aps: any = { alert: { title, body }, sound: 'default' };
+          // Interactive pushes keep their buttons through the category the app
+          // registers; the data block below carries the same payload Android gets.
+          if (isInteractive) aps.category = 'AVAILABILITY_ACTIONS';
+          const apnsPayload: any = { aps };
+          for (const [k, v] of Object.entries(notifData || {})) {
+            if (k === 'title' || k === 'body') continue;
+            apnsPayload[k] = v;
+          }
+          const apnsResponse = await fetch(`https://api.push.apple.com/3/device/${apnsToken}`, {
+            method: 'POST',
+            headers: {
+              'authorization': `bearer ${jwt}`,
+              'apns-topic': APNS_TOPIC,
+              'apns-push-type': 'alert',
+              'apns-priority': '10',
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify(apnsPayload),
+          });
+          if (apnsResponse.ok) {
+            sent++;
+            devices.push({ device: deviceLabelFor(sub), kind: 'apns', ok: true });
+            await base44.asServiceRole.entities.PushSubscription
+              .update(sub.id, { last_used_at: new Date().toISOString() })
+              .catch(() => {});
+          } else {
+            const detail = await apnsResponse.text().catch(() => '');
+            const reason = /BadDeviceToken|Unregistered|DeviceTokenNotForTopic/.test(detail)
+              ? 'token_dead'
+              : `apns_${apnsResponse.status}`;
+            console.log('[sendPush] APNs FAILED:', apnsResponse.status, String(detail).slice(0, 200));
+            if (reason === 'token_dead') {
+              await base44.asServiceRole.entities.PushSubscription.delete(sub.id).catch(() => {});
+              removed++;
+              devices.push({ device: deviceLabelFor(sub), kind: 'apns', ok: false, reason: 'token_dead' });
+            } else {
+              errors.push({ endpoint: sub.endpoint, error: `APNs HTTP ${apnsResponse.status}: ${String(detail).slice(0, 200)}` });
+              devices.push({ device: deviceLabelFor(sub), kind: 'apns', ok: false, reason });
+            }
+          }
+        } catch (err) {
+          errors.push({ endpoint: sub.endpoint, error: err.message || String(err) });
+          devices.push({ device: deviceLabelFor(sub), kind: 'apns', ok: false, reason: 'apns_request_failed' });
         }
       } else {
         if (!vapidPublicKey || !vapidPrivateKey || !vapidSubject) {
