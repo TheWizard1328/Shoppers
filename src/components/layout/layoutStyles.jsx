@@ -89,13 +89,21 @@ export const getLayoutStyles = ({ branding, sidebarWidth }) => `
              included. Pinning the container to the dynamic viewport height (and
              refusing to grow past it) makes the layout independent of whatever
              html/body/#root report on iOS. */
-          .app-container { display:flex; flex-direction:row; height:100vh; height:100dvh; max-height:100vh; max-height:100dvh; min-height:0; width:100%; overflow:hidden; background:var(--bg-slate-50); padding-top:env(safe-area-inset-top, 0px); padding-bottom:env(safe-area-inset-bottom, 0px); padding-left:env(safe-area-inset-left, 0px); padding-right:env(safe-area-inset-right, 0px); box-sizing:border-box; position:relative; }
+          /* OWNER REPORT (Dec 20 2026): on the iPhone app the bottom nav sat under the
+             home-indicator gesture bar and its buttons could not be tapped. This rule
+             used env(safe-area-inset-*) DIRECTLY, so the reserve existed only if the
+             WKWebView reported safe areas - and in the Capacitor iOS shell it reports
+             0, so the nav landed on the last pixel of the screen. It now reads the same
+             --app-inset-* variables as everything else (index.css: max of
+             --native-safe-*, env() and any injected floor), so the native layer can
+             supply the real inset. The iOS app injects it from SceneDelegate. */
+          .app-container { display:flex; flex-direction:row; height:100vh; height:100dvh; max-height:100vh; max-height:100dvh; min-height:0; width:100%; overflow:hidden; background:var(--bg-slate-50); padding-top:var(--app-inset-top); padding-bottom:var(--app-inset-bottom); padding-left:var(--app-inset-left); padding-right:var(--app-inset-right); box-sizing:border-box; position:relative; }
           /* Flex children must be allowed to shrink, or page content pushes the
              bottom nav out of the container instead of scrolling inside main. */
           .app-container .main-content-area { min-height:0 !important; }
           .app-container main { min-height:0 !important; }
           .app-container::before { content:''; position:absolute; top:0; left:0; right:0; height:var(--app-inset-top); background:var(--safe-area-bg); z-index:0; pointer-events:none; }
-          .app-container::after { content:''; position:absolute; bottom:0; left:0; right:0; height:env(safe-area-inset-bottom, 0px); background:var(--safe-area-bg); z-index:0; pointer-events:none; }
+          .app-container::after { content:''; position:absolute; bottom:0; left:0; right:0; height:var(--app-inset-bottom); background:var(--safe-area-bg); z-index:0; pointer-events:none; }
           main { overscroll-behavior-y: contain !important; -webkit-overflow-scrolling: touch !important; max-height:100%; }
           .leaflet-container, .leaflet-tile-pane, .leaflet-map-pane { background: var(--bg-slate-50) !important; }
           .leaflet-container { z-index:1 !important; height:100% !important; width:100% !important; }

@@ -173,7 +173,20 @@ export const APK_SUCCESS_BASELINE = 316;
 // app/src/debug/res/mipmap-* - the grey #D2D2D6 set, which is the icon the owner
 // means by "the grey icon used for the GitHub APK build". The iOS 1024 asset is
 // now that debug foreground over #D2D2D6.
-export const WEB_VERSION = 455;
+// w456 (Dec 20 2026): the iPhone app's bottom nav no longer sits under the home-indicator
+// gesture bar. Owner: "add a slight buffer to the bottom of the iOS app to account for the
+// navigation gesture bar. It is preventing the user from using the in app bottom nav
+// buttons." ROOT CAUSE: .app-container reserved its bottom with env(safe-area-inset-bottom)
+// directly, and the Capacitor WKWebView (ios.contentInset "never") reports that as 0, so the
+// reserve was zero and the nav landed on the last pixel of the screen. Android never hit this
+// because MainActivity injects --native-safe-* into the page; iOS had no equivalent. The
+// container now reads the shared --app-inset-* variables (index.css: max of --native-safe-*,
+// env() and any injected floor), and the iOS SceneDelegate measures view.safeAreaInsets.bottom,
+// adds a 6pt buffer and writes it to --native-safe-bottom (34 fallback when layout reports 0 on
+// a home-indicator-sized screen), plus a direct .app-container rule so bundles published before
+// this change are fixed too. Re-applied on become-active/foreground and over the first 20s of a
+// load, idempotently, because the page is a remote SPA that reloads on updates.
+export const WEB_VERSION = 456;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
