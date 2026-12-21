@@ -266,6 +266,11 @@ export const getDeliveryCoords = (delivery, patientMap, storeMap) => {
 // _handleFutureRoute both call it so current/future polyline generation is
 // identical — only ordering + leg origin differ between the paths.
 
+// Delivery stops may be served up to this many minutes BEFORE their window
+// opens (owner spec Nov 3 2026: windows "can sway about 30 minutes if need be to
+// optimize better"). The CLOSE side is never widened by this.
+const DELIVERY_EARLY_ARRIVAL_SWAY_MIN = 30;
+
 // ─── HERE API: findsequence2 (waypoint sequencing) ────────────────────────────
 
 
@@ -629,6 +634,7 @@ async function callHereSequence({ sequenceStart, stopsToSequence, resolvedHomePo
   const _activePickupCount = stopsToSequence.filter((s) => s?.isPickup === true || s?.delivery?.is_pickup === true).length;
   const _pickupOrdersPickups = pickupWindowOrdersPickups(_activePickupCount);
 
+  const _gatedSummary = [];
   stopsToSequence.forEach((stop, index) => {
     const segments = [`${stop.delivery.stop_id || stop.delivery.delivery_id || stop.delivery.id};${stop.lat},${stop.lng}`];
     if (includeTimeWindows) {
@@ -677,7 +683,20 @@ async function callHereSequence({ sequenceStart, stopsToSequence, resolvedHomePo
         if (Number.isFinite(openMin) && Number.isFinite(nowMin) && openMin < nowMin) {
           openMin = null;
         }
-        if (Number.isFinite(openMin)) openMin = Math.max(0, openMin - WINDOW_SWAY_MINUTES);
+        // OWNER SPEC (Nov 3 2026): "most delivery and time windows can sway about
+        // 30 minutes if need be to optimize better". The sway ladder only ever ran
+        // AFTER HERE rejected a request, so an accepted first attempt always sent
+        // EXACT start gates and a nearby "not before 13:30" stop could only be
+        // served by WAITING. HERE then deferred it and the driver backtracked.
+        // Measured on Robert's own route Dec 21 2026: Rajan Talwar (opens 13:30,
+        // 2 km from where he already was) was sequenced after Care Pro's (9.8 km
+        // east) and Beverly (11.6 km north-east), so he drove 17.7 km back south
+        // and then 18.4 km north again: 96 km of straight-line driving where the
+        // same stops and windows fit in 59.5 km. The OPEN side now always carries
+        // at least 30 minutes of early leeway; the CLOSE side keeps the ladder's
+        // sway so a real deadline stays exact.
+        const _earlySway = Math.max(WINDOW_SWAY_MINUTES, DELIVERY_EARLY_ARRIVAL_SWAY_MIN);
+        if (Number.isFinite(openMin)) openMin = Math.max(0, openMin - _earlySway);
         let closeMin = parseTimeToMinutes(stop.windowEnd);
         if (Number.isFinite(closeMin)) closeMin = Math.min(23 * 60 + 59, closeMin + WINDOW_SWAY_MINUTES);
         // OWNER REPORT (Nov 4 2026): a store pickup is a "not before" collection
@@ -743,6 +762,7 @@ async function callHereSequence({ sequenceStart, stopsToSequence, resolvedHomePo
           Number.isFinite(openMin) ? formatMinutesToTime(openMin) : null,
           Number.isFinite(closeMin) ? formatMinutesToTime(closeMin) : null,
         );
+        _gatedSummary.push(`${String(stop.delivery.stop_id || stop.delivery.id).slice(-3)}:${Number.isFinite(openMin) ? formatMinutesToTime(openMin) : '-'}/${Number.isFinite(closeMin) ? formatMinutesToTime(closeMin) : '-'}`);
         if (accessConstraint) segments.push(accessConstraint);
       }
     }
@@ -750,6 +770,11 @@ async function callHereSequence({ sequenceStart, stopsToSequence, resolvedHomePo
     params.set(`destination${index + 1}`, segments.join(';'));
   });
 
+  if (includeTimeWindows) {
+    // console.log is stripped from release builds, so the gates that actually
+    // reached HERE were invisible when a route came back badly ordered.
+    console.warn(`[HereGate] sway=±${windowSway} ${_gatedSummary.join(' ')}`);
+  }
   const response = await fetch(`https://wps.hereapi.com/v8/findsequence2?${params.toString()}`, {
     signal: AbortSignal.timeout(25000)
   });
@@ -1656,6 +1681,7 @@ let _inheritedWindowCount = 0;
     const _existingOrder = seqStops.map(s => s.delivery.stop_id || s.delivery.delivery_id || s.delivery.id);
     const _orderChanged = _seqOrder.length === _existingOrder.length && _seqOrder.some((id, i) => id !== _existingOrder[i]);
     console.log(`[clientRouteEngine] ${source} — HERE seq order: [${_seqOrder.join(',')}] vs existing: [${_existingOrder.join(',')}] changed=${_orderChanged}`);
+    console.warn(`[HereOrder] ${source} — sway=±${_acceptedSway} changed=${_orderChanged} order=${_seqOrder.map((id) => String(id).slice(-3)).join(',')}`);
     const ordered = waypoints
       .filter(wp => wp.id !== 'driverStart' && wp.id !== 'driverEnd')
       .sort((a, b) => (a.sequence || 0) - (b.sequence || 0))
