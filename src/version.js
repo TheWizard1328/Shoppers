@@ -198,7 +198,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // device where env() genuinely resolves is untouched. The iOS SceneDelegate also installs a
 // WKUserScript at document start so its rule survives every navigation, and logs
 // [IOSSafeArea] native/reserve/env/innerH/navGap/host so the next report is measured, not guessed.
-export const WEB_VERSION = 457;
+export const WEB_VERSION = 0;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
@@ -206,7 +206,7 @@ export const WEB_VERSION = 457;
 // published bundle is the APK version that existed when it went live. The live
 // site therefore keeps reading v2.[BAKED_APK_DIGIT].[its WEB digit] even after a
 // new APK run bumps the live success count, until the next web publish.
-export const BAKED_APK_DIGIT = 55;
+export const BAKED_APK_DIGIT = 56;
 
 
 /** Successful build-apk.yml run count → APK release count under this scheme. */
