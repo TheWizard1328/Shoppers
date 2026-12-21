@@ -89,6 +89,7 @@ const HorizontalPickupCards = React.forwardRef((props, ref) => {
   // iOS therefore drives the scroll itself from the touch handlers below.
   const touchStartScrollRef = React.useRef(0);
   const swipeDrivenRef = React.useRef(false);
+  const swipeStartIndexRef = React.useRef(-1);
   const suppressCardClickUntilRef = React.useRef(0);
   const isIosTouch = React.useMemo(() => {
     if (typeof navigator === 'undefined') return false;
@@ -453,6 +454,42 @@ const HorizontalPickupCards = React.forwardRef((props, ref) => {
     return nextIndex >= 0 ? nextIndex : 0;
   }, [sortedPickupCards, desktopCenteredCardId]);
 
+  // ── iOS SWIPE TARGETING (owner report Dec 21 2026) ────────────────────────
+  // "we need to reduce the amount we need to swipe on iOS in order to have the
+  // card lock to the next card ... right now the user has to swipe more than 50%
+  // of the screen in order for it to lock to the next card otherwise it bounces
+  // back". The first cut snapped to whichever card centre was nearest on
+  // release, so a card only advanced once the finger had travelled past the
+  // half-way point. A short flick now counts: past IOS_SWIPE_ADVANCE_PX the card
+  // moves a full card, a longer drag still lands on the nearest card, and
+  // anything shorter springs back to where it started.
+  const IOS_SWIPE_ADVANCE_PX = 40;
+  const nearestCardIndexAtCenter = React.useCallback(() => {
+    const rail = containerRef.current;
+    if (!rail || !rail.children?.length) return -1;
+    const railRect = rail.getBoundingClientRect();
+    const centerX = railRect.left + railRect.width / 2;
+    let best = -1;
+    let bestDist = Infinity;
+    Array.from(rail.children).forEach((child, index) => {
+      const r = child.getBoundingClientRect();
+      const d = Math.abs((r.left + r.width / 2) - centerX);
+      if (d < bestDist) { bestDist = d; best = index; }
+    });
+    return best;
+  }, []);
+  const centerCardAtIndex = React.useCallback((index) => {
+    const rail = containerRef.current;
+    const child = rail?.children?.[index];
+    if (!rail || !child) return;
+    const railRect = rail.getBoundingClientRect();
+    const childRect = child.getBoundingClientRect();
+    const delta = (childRect.left + childRect.width / 2) - (railRect.left + railRect.width / 2);
+    if (Math.abs(delta) < 1) return;
+    try { rail.scrollTo({ left: rail.scrollLeft + delta, behavior: 'smooth' }); }
+    catch (_) { rail.scrollLeft = rail.scrollLeft + delta; }
+  }, []);
+
   const handleTouchStart = React.useCallback((e) => {
     const touch = e.touches?.[0];
     if (!touch) return;
@@ -460,6 +497,7 @@ const HorizontalPickupCards = React.forwardRef((props, ref) => {
     touchStartYRef.current = touch.clientY;
     touchStartScrollRef.current = containerRef.current?.scrollLeft || 0;
     swipeDrivenRef.current = false;
+    swipeStartIndexRef.current = nearestCardIndexAtCenter();
     fabInteractionLockRef.current = 0;
     manualSwipeUnlockUntilRef.current = Date.now() + 3500;
     if (typeof window !== 'undefined') {
@@ -528,25 +566,26 @@ const HorizontalPickupCards = React.forwardRef((props, ref) => {
     // suppresses that click for us on Android; a JS-driven one does not).
     if (swipeDrivenRef.current) {
       const rail = containerRef.current;
-      if (rail && rail.children?.length) {
-        const railRect = rail.getBoundingClientRect();
-        const centerX = railRect.left + railRect.width / 2;
-        let bestChild = null;
-        let bestDist = Infinity;
-        Array.from(rail.children).forEach((child) => {
-          const r = child.getBoundingClientRect();
-          const d = Math.abs((r.left + r.width / 2) - centerX);
-          if (d < bestDist) { bestDist = d; bestChild = child; }
-        });
-        if (bestChild) {
-          const r = bestChild.getBoundingClientRect();
-          const delta = (r.left + r.width / 2) - centerX;
-          try { rail.scrollTo({ left: rail.scrollLeft + delta, behavior: 'smooth' }); }
-          catch (_) { rail.scrollLeft = rail.scrollLeft + delta; }
+      const startIndex = swipeStartIndexRef.current;
+      const dx = (Number.isFinite(touch?.clientX) && startX !== null) ? (touch.clientX - startX) : 0;
+      const cardCount = rail?.children?.length || 0;
+      if (rail && cardCount > 0 && startIndex >= 0) {
+        // Distance between neighbouring card centres, so a long drag advances as
+        // many cards as it travelled; a flick advances exactly one.
+        let step = 0;
+        if (cardCount > 1) {
+          const a = rail.children[0].getBoundingClientRect();
+          const b = rail.children[1].getBoundingClientRect();
+          step = Math.abs((b.left + b.width / 2) - (a.left + a.width / 2));
         }
+        let move = step > 0 ? Math.round(-dx / step) : 0;
+        if (move === 0 && Math.abs(dx) >= IOS_SWIPE_ADVANCE_PX) move = dx < 0 ? 1 : -1;
+        const targetIndex = Math.max(0, Math.min(cardCount - 1, startIndex + move));
+        centerCardAtIndex(targetIndex);
       }
       suppressCardClickUntilRef.current = Date.now() + 500;
       swipeDrivenRef.current = false;
+      swipeStartIndexRef.current = -1;
     }
     manualSwipeUnlockUntilRef.current = Date.now() + 1500;
     if (typeof window !== 'undefined') {
