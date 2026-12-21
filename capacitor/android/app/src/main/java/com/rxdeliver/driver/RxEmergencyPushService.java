@@ -28,8 +28,30 @@ public class RxEmergencyPushService extends FirebaseMessagingService {
     public void onMessageReceived(RemoteMessage message) {
         try {
             Map<String, String> data = message.getData();
-            if (data == null) return;
-            if (!"emergency".equals(data.get("type"))) return;
+            if (data == null || !"emergency".equals(data.get("type"))) {
+                // ── EVERY NON-EMERGENCY PUSH MUST STILL REACH THE APP ────────
+                // OWNER REPORT (Dec 21 2026): "Absolutely no push notifications
+                // at all coming to me", while the server logged every FCM send as
+                // accepted and the PWA still received its pushes.
+                //
+                // ROOT CAUSE: FCM resolves ONE com.google.firebase.MESSAGING_EVENT
+                // service per app (ServiceStarter uses resolveService, not
+                // queryIntentServices), and this class is the one it finds, so the
+                // Capacitor plugin's MessagingService never ran. This method used
+                // to `return` for anything that was not an emergency, which threw
+                // away the plugin's pushNotificationReceived event: the WebView
+                // never drew its card in the foreground, and data-only pushes
+                // (chat messages, assigned stops) were dropped in EVERY state.
+                // Emergency pushes are unchanged; everything else is handed to the
+                // plugin exactly as if its own service had received it.
+                try {
+                    com.capacitorjs.plugins.pushnotifications.PushNotificationsPlugin.sendRemoteMessage(message);
+                    Log.i(TAG, "forwarded non-emergency push to the Capacitor plugin");
+                } catch (Throwable fwd) {
+                    Log.e(TAG, "forward to push plugin failed: " + fwd.getMessage());
+                }
+                return;
+            }
 
             String title = data.get("title");
             String body = data.get("body");

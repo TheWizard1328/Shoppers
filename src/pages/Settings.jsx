@@ -358,13 +358,20 @@ function SendTestPush({ userId }) {
     setSending(true);
     setDevices(null);
     try {
-      const result = await base44.functions.invoke('sendPushNotification', {
+      const res = await base44.functions.invoke('sendPushNotification', {
         user_id: userId,
         title: '🧪 RxDeliver Test Push',
         body: 'If you can see this, push notifications are working!',
         url: '/',
         force: true,
       });
+      // UNWRAP THE AXIOS BODY (owner screenshot Dec 21 2026: "No subscriptions
+      // found — ensure you have registered and logged in" on every device, while
+      // the server had in fact sent to all three FCM registrations). The SDK's
+      // functions.invoke resolves to the WHOLE axios response, so the function's
+      // JSON is on .data; reading result.sent was always undefined, so this panel
+      // blamed a missing subscription every single time it was used.
+      const result = res?.data ?? res;
       if (Array.isArray(result?.devices)) setDevices(result.devices);
       if (result?.sent > 0) {
         toast.success(`✅ ${result.sent} notification(s) sent (${result.fcmSent || 0} FCM, ${result.webSent || 0} Web Push)`);
