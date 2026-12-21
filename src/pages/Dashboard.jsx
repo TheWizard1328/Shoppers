@@ -1416,7 +1416,16 @@ function Dashboard() {
   // CRITICAL: Read phase and lock state from REFS, not closure values.
   // ── handleMapViewCycle — the ONLY source of phase advancement ────────────
   const handleMapViewCycle = useCallback(() => {
-    if (!isDriver && !isDispatcher && !isAdmin) return; if (isDispatcher && !isAdmin && _autoPhaseController) _autoPhaseController.setManualOverride();
+    // OWNER REPORT (Dec 20 2026): "why is the MapCycleFAB not working for the
+    // StoreOwner Account user. It is on phase 1 and nothing is happening when I
+    // click it." This guard was driver/dispatcher/admin only, so a store owner's
+    // click returned here and nothing moved, even though the FAB was painted,
+    // enabled and blue. MapSection's immersive tap path already treated a store
+    // owner as a legitimate cycler, so the FAB's own handler was the omission.
+    // Store owners cycle phases 1/3 (and 2 once they pick a driver with a next
+    // stop) like any other store-scoped viewer.
+    if (!isDriver && !isDispatcher && !isAdmin && !isStoreOwnerViewer) return;
+    if (isDispatcher && !isAdmin && _autoPhaseController) _autoPhaseController.setManualOverride();
 
     // OWNER REQUEST (Nov 26 2026): north-up must happen FIRST in the click, not on
     // the next 120ms tick after the phase change. Snap the bearing now so the map
@@ -1509,7 +1518,7 @@ function Dashboard() {
       goPhase(3, true); return;
     }
     goPhase(1, true, p1LockMs);
-  }, [isDriver, isDispatcher, isAdmin, currentUser, deliveriesWithStopOrder,
+  }, [isDriver, isDispatcher, isAdmin, isStoreOwnerViewer, currentUser, deliveriesWithStopOrder,
       selectedDriverId, appUsers, driverLocation, allDriverLocations, isPrimaryDevice]);
 
   const lastAppliedTriggerRef = useRef(0);

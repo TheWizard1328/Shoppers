@@ -367,7 +367,7 @@ export default function ApiUsageBadge({ currentUser, stopCardsHeight = 0, showRo
                   <div className="space-y-1"><div className="text-sm font-medium text-body">Show Breadcrumbs</div></div>
                 </label>
               </RadioGroup>
-              <ResetPolylinesButton selectedDriverIds={selectedDriverIds} selectedDate={selectedDate} selectedPolylineOption={selectedPolylineOption} />
+              <ResetPolylinesButton currentUser={currentUser} selectedDriverIds={selectedDriverIds} selectedDate={selectedDate} selectedPolylineOption={selectedPolylineOption} />
             </div>
           </div>
         </div>

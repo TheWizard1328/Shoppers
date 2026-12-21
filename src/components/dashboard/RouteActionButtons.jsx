@@ -7,7 +7,7 @@ import { Navigation } from "lucide-react";
 import { toast } from 'sonner';
 import { format } from "date-fns";
 import { base44 } from "@/api/base44Client";
-import { isAppOwner } from "@/components/utils/userRoles";
+import { isAppOwner, isStoreAccountViewer } from "@/components/utils/userRoles";
 import { pauseOfflineMutations, resumeOfflineMutations } from "@/components/utils/offlineMutations";
 import { pauseOfflineSync, resumeOfflineSync } from "@/components/utils/offlineSync";
 import RouteOptimizationCompareDialog from "@/components/dashboard/RouteOptimizationCompareDialog";
@@ -364,7 +364,12 @@ export default function RouteActionButtons({
     return () => window.removeEventListener('triggerReoptimizeRoute', handler);
   }, [selectedDriverId, appUsers, selectedDate]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!isAppOwner(currentUser) || selectedDriverId === 'all') return null;
+  // OWNER DIRECTIVE (Dec 20 2026): "Also the Store owners should not have access
+  // to the Manual Route Optimization FAB too." A store account must never
+  // re-order a driver's route, so this button is not rendered for one at all -
+  // hidden, not disabled. The pinned App Owner is exempt (see
+  // isStoreAccountViewer); the owner-test Store Owner login is not.
+  if (!isAppOwner(currentUser) || isStoreAccountViewer(currentUser) || selectedDriverId === 'all') return null;
 
   const fabPosition = 'absolute';
 

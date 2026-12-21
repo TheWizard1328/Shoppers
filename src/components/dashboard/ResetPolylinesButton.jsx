@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { toValidRecordIds } from '@/components/utils/recordIdUtils';
 import { base44 } from "@/api/base44Client";
+import { isStoreAccountViewer } from '@/components/utils/userRoles';
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/use-toast";
 import { offlineDB } from "@/components/utils/offlineDatabase";
@@ -380,6 +381,7 @@ export default function ResetPolylinesButton({
   className = "",
   appUsers = [],
   onBreadcrumbsReloaded,
+  currentUser = null,
 }) {
   const [isResetting, setIsResetting] = useState(false);
 
@@ -1397,6 +1399,13 @@ export default function ResetPolylinesButton({
       loadCoverage(); // refresh the sealed/total badge
     }
   };
+
+  // OWNER DIRECTIVE (Dec 20 2026): "Nor should they have access to the Repolyline
+  // panel and FAB." The panel that hosts this button is already hidden for a
+  // store account; this is the belt-and-braces guard on the button itself, so no
+  // future surface can hand a store login a route rewrite. Placed after every
+  // hook so the hook order stays unconditional.
+  if (isStoreAccountViewer(currentUser)) return null;
 
   if (mode === "fab") {
     return (

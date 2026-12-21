@@ -1,6 +1,6 @@
 import React from 'react';
 import { format } from 'date-fns';
-import { isAppOwner } from '@/components/utils/userRoles';
+import { isAppOwner, isStoreAccountViewer } from '@/components/utils/userRoles';
 import { loadBreadcrumbsForDriver as fetchBreadcrumbsForDriver } from '@/components/utils/breadcrumbsManager';
 import ResetPolylinesButton from '@/components/dashboard/ResetPolylinesButton';
 
@@ -20,6 +20,11 @@ export default function CompletedRouteControls({
 }) {
   if (isMobile) return null;
   if (!isAppOwner(currentUser)) return null;
+  // OWNER DIRECTIVE (Dec 20 2026): "Nor should they have access to the Repolyline
+  // panel and FAB." This panel IS the repolyline panel on a completed route - the
+  // Show Polylines / Show Breadcrumbs radios plus the Refresh polylines button -
+  // so a store account gets none of it.
+  if (isStoreAccountViewer(currentUser)) return null;
   if (!selectedDriverId || selectedDriverId === 'all') return null;
   if (!isRouteComplete) return null;
 
@@ -78,6 +83,7 @@ export default function CompletedRouteControls({
 
           <div className="border-l flex items-start justify-center p-2 border-surface">
             <ResetPolylinesButton
+              currentUser={currentUser}
               selectedDriverIds={[selectedDriverId]}
               selectedDate={format(selectedDate, 'yyyy-MM-dd')}
               selectedPolylineOption={showBreadcrumbs ? 'breadcrumbs' : 'polylines'}

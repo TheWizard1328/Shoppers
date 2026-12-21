@@ -98,6 +98,30 @@ export const APP_OWNER_PLATFORM_USER_IDS = [
  * Requires BOTH platform admin role and the pinned owner account id, so a
  * platform administrator who is not the owner no longer gets owner-only UI.
  */
+/**
+ * STORE-ACCOUNT TOOL RESTRICTION (owner directive Dec 20 2026): "Also the Store
+ * owners should not have access to the Manual Route Optimization FAB too. ...
+ * Nor should they have access to the Repolyline panel and FAB."
+ *
+ * A store account gets the store dashboard, its stops, the map and the map-view
+ * cycle, but it must not be able to rewrite a driver's route: no manual route
+ * optimization FAB, and no completed-route polyline panel with its Refresh
+ * polylines button.
+ *
+ * The pinned App Owner is EXEMPT even though his account carries the store_owner
+ * role on every store for testing (owner directive Dec 14 2026): he is the owner,
+ * not a store account. The owner-test "Store Owner" login is deliberately NOT
+ * exempt - that is the account used to prove a real store login has no route
+ * tools - so this exempts the pinned id only, never APP_OWNER_PLATFORM_USER_IDS.
+ */
+export const isStoreAccountViewer = (user) => {
+  if (!user) return false;
+  const roles = Array.isArray(user.app_roles) ? user.app_roles : [];
+  if (!roles.includes('store_owner')) return false;
+  const ids = [user.id, user.user_id].filter(Boolean).map(String);
+  return !ids.includes(APP_OWNER_PLATFORM_USER_ID);
+};
+
 export const isAppOwner = (user) => {
   if (!user) return false;
   if (user.role !== 'admin') return false;
