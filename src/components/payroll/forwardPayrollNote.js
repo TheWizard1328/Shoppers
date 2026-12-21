@@ -70,6 +70,19 @@ export const applyForwardedVarianceToNotes = (notes, amount) =>
 export const applyRolloverToNotes = (notes, signedAmount) =>
   setNoteLine(notes, Number(signedAmount) < 0 ? OVER_PAID_FROM_LAST_LABEL : UNDER_PAID_FROM_LAST_LABEL, signedAmount);
 
+/**
+ * Does this record already carry a "from last pay" line? Only a Forward tap ever
+ * writes one, so the NEXT cycle's own note is a durable marker that a variance
+ * was already carried over - it survives a reload, another device and a new
+ * session, unlike the in-memory guard on the page.
+ */
+export const hasRolloverLine = (notes) => {
+  const labels = [FORWARDED_VARIANCE_LABEL, ROLLED_OVER_LABEL, UNDER_PAID_FROM_LAST_LABEL, OVER_PAID_FROM_LAST_LABEL];
+  return String(notes || '')
+    .split('\n')
+    .some((line) => labels.some((label) => lineRxFor(label).test(line.trim())));
+};
+
 const parseDateOnly = (value) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
   if (!m) return null;

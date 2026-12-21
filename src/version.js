@@ -126,7 +126,17 @@ export const APK_SUCCESS_BASELINE = 316;
 // pay" line. Because the variance now stays on the card, the pill disables itself
 // after one tap so the same money cannot be forwarded twice. The notes "Saving..."
 // line also moved above its box, on the label row, right aligned.
-export const WEB_VERSION = 450;
+// w452 (Dec 20 2026): one net per payroll card. Owner: "On the Dec 1-15 cycle it
+// shows $1392.20 Underpaid but once it takes it and sets it to the next pay cycle
+// it enters $1392.19." The Underpaid row used getPeriodNetAmount (every component
+// rounded to cents before summing) while Forward and the green check used the raw
+// float sum of the same components, so one half-cent component split them by a
+// cent. Reproduced exactly: a raw net of 1990.195 prints as 1990.20 but rounds the
+// variance to 1392.19. The variance row, Forward, the green check, the + dialog and
+// the Paid box fill now all read one cardNet, so the number on screen is the number
+// that moves. A durable duplicate guard also reads the next cycle's own "from last
+// pay" line, because Forward no longer settles the cycle.
+export const WEB_VERSION = 453;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

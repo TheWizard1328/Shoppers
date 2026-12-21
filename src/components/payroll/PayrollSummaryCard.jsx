@@ -35,7 +35,7 @@ import { exportPayrollPdf } from './payrollPdfExport';
 import PayrollSummaryRangeDialog from './PayrollSummaryRangeDialog';
 import { getDefaultPaidAmount, getPeriodNetAmount, sumDeductionAmounts, roundCurrency } from './payrollSummaryCalculations';
 import { applyStillOwedToNotes } from './stillOwedNote';
-import { applyRolloverToNotes, nextPayPeriodFor } from './forwardPayrollNote';
+import { applyRolloverToNotes, nextPayPeriodFor, hasRolloverLine } from './forwardPayrollNote';
 import { toDateOnlyStr } from '@/components/utils/dateOnly';
 import { isAfterHoursPickupStop, isAfterHoursDeliveryStop } from './payrollDeliveryUnits';
 import { getActiveDeductionsForPeriod, formatDeductionDateRange, normalizeDate, recurringDeductionKey, applyRecurringOverrides } from '../utils/deductionHelpers';
@@ -911,6 +911,25 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
       const existingNext = (matches || []).sort((a, b) =>
       new Date(b.updated_date || b.created_date) - new Date(a.updated_date || a.created_date)
       )[0];
+
+      // DURABLE duplicate guard (Dec 20 2026): the session guard above cannot see
+      // a forward done on another device or in an earlier session, and since
+      // Forward no longer settles the cycle the pill stays available forever. The
+      // next cycle's own "from last pay" line is the marker - only Forward writes
+      // it - so a second carry-over of the same variance is refused outright
+      // instead of silently paying the money twice.
+      if (existingNext && hasRolloverLine(existingNext.driver_notes)) {
+        forwardedKeysRef.current.add(forwardKey);
+        setForwardedVarianceKeys((prev) => {
+          const next = new Set(prev);
+          next.add(forwardKey);
+          return next;
+        });
+        toast.error('Already forwarded', {
+          description: `This cycle's variance is already on the ${nextPeriod.start} to ${nextPeriod.end} cycle.`
+        });
+        return { success: false, alreadyForwarded: true };
+      }
 
       let nextRecord;
       if (existingNext) {
@@ -2650,6 +2669,27 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
               const canEditPaid = canFinalize && driverHasConfirmed && (isAdmin || selectedDriverId === currentUser?.id);
               const paidFallbackForCard = (data.grandTotal || 0) + (data.taxAmount || 0) - sumDeductionAmounts(edit.deductions || []) + (edit.bonusPay || 0) + (isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0);
 
+              // ── ONE NET PER CARD (owner report Dec 20 2026) ─────────────────────
+              // "On the Dec 1-15 cycle it shows $1392.20 Underpaid but once it takes
+              // it and sets it to the next pay cycle it enters $1392.19."
+              // The Underpaid row has always used getPeriodNetAmount, which rounds
+              // EVERY component to cents before adding them, while the Forward pill
+              // and the green check used paidFallbackForCard above - the same
+              // components summed as raw floats. One sub-cent component (km math,
+              // tax, a deduction) is enough to land those two sums one cent apart,
+              // so the row read $1392.20 and the amount that travelled was $1392.19.
+              // Everything on this card that talks about what is owed (the variance
+              // row, Forward, the green check, the + dialog and the Paid box fill)
+              // now reads this single value, so the number on screen is exactly the
+              // number that is paid or forwarded.
+              const cardNet = getPeriodNetAmount({
+                grandTotal: data.grandTotal || 0,
+                taxAmount: data.taxAmount || 0,
+                deductions: edit.deductions || [],
+                bonusPay: edit.bonusPay || 0,
+                appFeeAmount: isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0
+              });
+
               const driverAppUser = appUsers.find((au) => au && (au.user_id === data.driver.id || au.id === data.driver.id));
               const eTransEmail = driverAppUser?.ETrans_Email || data.driver?.ETrans_Email || null;
               return (
@@ -2807,7 +2847,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                               const rawPaid = String(e.target.value ?? '').trim();
                                               await persistPaidAmount(driverKey, rawPaid === '' ? 0 : parsePaidAmount(rawPaid, 0));
                                             }}
-                                            style={paidFillStyle(paidValue, paidFallbackForCard)}
+                                            style={paidFillStyle(paidValue, cardNet)}
                                             className="flex rounded-md border px-1 py-1 shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 h-[20px] min-h-0 w-full px-1 py-0 text-[17px] leading-none text-right font-semibold" />
                                         </div>);
 
@@ -2833,12 +2873,8 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                   const paidFieldRaw = String(edit.paidAmount ?? '').trim();
                                   const paidFieldValue = parsePaidAmount(edit.paidAmount, 0);
                                   if (!paidFieldRaw || !Number.isFinite(paidFieldValue) || paidFieldValue === 0) return null;
-                                  const computedNet = getPeriodNetAmount({
-                                    grandTotal: data.grandTotal || 0, taxAmount: data.taxAmount || 0,
-                                    deductions: edit.deductions || [], bonusPay: edit.bonusPay || 0,
-                                    appFeeAmount: isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0
-                                  });
-                                  const variance = paidFieldValue - computedNet;
+                                  // Same net Forward will use, to the cent (Dec 20 2026).
+                                  const variance = roundCurrency(paidFieldValue - cardNet);
                                   if (!Number.isFinite(variance) || Math.abs(variance) < 0.005) return null;
                                   return (
                                     <tr data-paid-variance="true" style={{ color: variance > 0 ? '#b45309' : '#b91c1c' }}>
@@ -2867,8 +2903,13 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                               // Same gating as before the split: a confirmed pay, a value
                               // actually entered in Paid, and that value SHORT of the Net
                               // (owner rules Dec 11 and Dec 18 2026).
-                              const paidNow = parsePaidAmount(getPaidDraftValue(driverKey, paidFallbackForCard), paidFallbackForCard);
-                              const owedNow = paidFallbackForCard;
+                              // Read the SAME paid value the Underpaid row reads, so the
+                              // amount this pill forwards is the row's variance to the cent
+                              // (the draft is only a fallback for a card nobody typed into).
+                              const rowPaidNow = parsePaidAmount(edit.paidAmount, 0);
+                              const paidNow = rowPaidNow > 0 ? rowPaidNow :
+                                parsePaidAmount(getPaidDraftValue(driverKey, paidFallbackForCard), paidFallbackForCard);
+                              const owedNow = cardNet;
                               if (!driverHasConfirmed) return null;
                               if (paidMatchesNet(paidNow, owedNow)) return null;
                               const canForwardNow = paidNow > 0 && paidNow < owedNow - 0.005;
@@ -2881,6 +2922,8 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                   type="button"
                                   disabled={alreadyForwarded}
                                   onClick={() => {
+                                    // owedNow is cardNet, so this is exactly the variance
+                                    // the Underpaid row prints.
                                     forwardPayrollVariance(driverKey, roundCurrency(paidNow - owedNow), owedNow);
                                   }}
                                   title={alreadyForwarded ?
@@ -2902,7 +2945,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                               // exactly what is owed. Both buttons disappear once Paid
                               // matches the Net to the cent.
                               const paidNow = parsePaidAmount(getPaidDraftValue(driverKey, paidFallbackForCard), paidFallbackForCard);
-                              const owedNow = paidFallbackForCard;
+                              const owedNow = cardNet;
                               // OWNER RULE (Dec 11 2026): the +, the green check and
                               // Forward are payroll actions on a settled pay.
                               // OWNER RULE (Dec 18 2026): "the plus button and the check
@@ -2924,7 +2967,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                 <button
                                     type="button"
                                     disabled={coversNow}
-                                    onClick={() => setAddPaidTarget({ driverKey, driverName: data.driver?.full_name || data.driver?.user_name || 'this driver', fallback: paidFallbackForCard })}
+                                    onClick={() => setAddPaidTarget({ driverKey, driverName: data.driver?.full_name || data.driver?.user_name || 'this driver', fallback: cardNet })}
                                     title={coversNow ?
                                     'Paid in full — nothing left to add' :
                                     'Add an amount to what has already been paid'}
