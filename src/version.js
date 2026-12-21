@@ -209,7 +209,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // (container padding, its ::after strip and --app-inset-bottom) so there is exactly one value;
 // the web-side measured guard floors at 20px instead of 34px. Net: ~20px less dead space with
 // ~6px of air over the pill. [IOSSafeArea] logging is kept so the next report is measured.
-export const WEB_VERSION = 459;
+export const WEB_VERSION = 0;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
@@ -217,7 +217,7 @@ export const WEB_VERSION = 459;
 // published bundle is the APK version that existed when it went live. The live
 // site therefore keeps reading v2.[BAKED_APK_DIGIT].[its WEB digit] even after a
 // new APK run bumps the live success count, until the next web publish.
-export const BAKED_APK_DIGIT = 56;
+export const BAKED_APK_DIGIT = 57;
 
 
 /** Successful build-apk.yml run count → APK release count under this scheme. */
