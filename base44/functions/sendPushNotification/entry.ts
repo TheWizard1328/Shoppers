@@ -147,10 +147,30 @@ function b64urlJson(obj: any): string {
   return b64urlBytes(new TextEncoder().encode(JSON.stringify(obj)));
 }
 function pemToDer(pem: string): Uint8Array {
-  const body = String(pem || '')
+  // OWNER REPORT Dec 21 2026: Test Push listed the iPhone as "apns request failed"
+  // while a direct send from outside the app was ACCEPTED by Apple (HTTP 200 on
+  // api.push.apple.com for the very same token, key and topic), so the device and
+  // the key are fine and the failure is in this function. The old parser only
+  // stripped the BEGIN/END lines and whitespace: a .p8 pasted into a dashboard
+  // field usually arrives with LITERAL backslash-n escapes or wrapped in quotes,
+  // and atob() throws InvalidCharacterError on either, which surfaced as the
+  // generic "apns_request_failed". The body is now rebuilt from the base64
+  // characters only, so proper PEM, escaped PEM, quoted PEM, CRLF and headerless
+  // base64 all parse to the same DER.
+  let s = String(pem || '');
+  s = s.replace(/\\r/g, '').replace(/\\n/g, '\n');
+  s = s.trim().replace(/^["']/, '').replace(/["']$/, '');
+  // ORDER MATTERS: the marker lines must go BEFORE the base64 filter, because
+  // "BEGIN"/"END" are letters and the filter would otherwise glue them into the
+  // key body ("...BEGINPRIVATEKEY...") and hand crypto.subtle a corrupt DER.
+  // Checked against openssl pkey -outform DER for this key: 150 bytes starting
+  // 3081930201003013, identical for proper PEM, escaped-newline PEM and quoted
+  // PEM once the markers are removed first.
+  const body = s
     .replace(/-----BEGIN[^-]+-----/g, '')
     .replace(/-----END[^-]+-----/g, '')
-    .replace(/\s+/g, '');
+    .replace(/[^A-Za-z0-9+/=]/g, '');
+  if (!body) throw new Error('APNS_KEY_P8 is empty after stripping non-base64 characters');
   const raw = atob(body);
   const out = new Uint8Array(raw.length);
   for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
@@ -435,8 +455,21 @@ Deno.serve(async (req) => {
           devices.push({ device: deviceLabelFor(sub), kind: 'apns', ok: false, reason: 'no_apns_key' });
           return;
         }
+        // Shape only, never the key: enough to tell a mangled paste from a wrong key.
+        console.log('[sendPush] APNs key shape:', JSON.stringify({
+          p8Len: String(apnsKeyP8).length,
+          hasBegin: String(apnsKeyP8).includes('BEGIN'),
+          hasLiteralBackslashN: String(apnsKeyP8).includes('\\n'),
+          keyIdLen: String(apnsKeyId).length,
+          teamIdLen: String(apnsTeamId).length,
+          topic: APNS_TOPIC,
+        }));
         try {
           const jwt = await getApnsJwt(apnsKeyP8, apnsKeyId, apnsTeamId);
+          // Splits the two possible failures apart in the log: a JWT that never
+          // builds (key/secret problem) versus a request that never leaves
+          // (transport problem). Only one of them can appear per send.
+          console.log('[sendPush] APNs JWT ok, len', jwt.length, '| sending to token', apnsToken.slice(0, 8) + '…');
           const aps: any = { alert: { title, body }, sound: 'default' };
           // Interactive pushes keep their buttons through the category the app
           // registers; the data block below carries the same payload Android gets.
@@ -479,8 +512,12 @@ Deno.serve(async (req) => {
             }
           }
         } catch (err) {
-          errors.push({ endpoint: sub.endpoint, error: err.message || String(err) });
-          devices.push({ device: deviceLabelFor(sub), kind: 'apns', ok: false, reason: 'apns_request_failed' });
+          // Name the real cause in the log AND on the device row, so the panel
+          // shows why instead of the useless "apns request failed".
+          const msg = (err && (err.message || String(err))) || 'unknown';
+          console.log('[sendPush] APNs THREW:', msg.slice(0, 300));
+          errors.push({ endpoint: sub.endpoint, error: msg });
+          devices.push({ device: deviceLabelFor(sub), kind: 'apns', ok: false, reason: `apns_failed:${msg.slice(0, 80)}` });
         }
       } else {
         if (!vapidPublicKey || !vapidPrivateKey || !vapidSubject) {
