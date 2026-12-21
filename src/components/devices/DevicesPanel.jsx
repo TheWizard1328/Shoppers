@@ -43,7 +43,14 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
   const [currentDeviceId, setCurrentDeviceId] = useState(null);
   const [editingSettings, setEditingSettings] = useState({});
   const [deviceSettings, setDeviceSettings] = useState({});
-  const [showChangeSettings, setShowChangeSettings] = useState(false);
+  // OWNER REQUEST (Dec 20 2026): "as an admin I should still be able to see the
+  // Copy From button when I view other users devices profiles." Copy From used to
+  // key on currentDeviceId, which only ever matches the viewer's OWN device, so on
+  // another user's profile the button was hidden and the panel would have refused
+  // with "Current device not found". The target is now the card the button was
+  // tapped on, which works identically for your own devices and for a user you are
+  // inspecting as an admin.
+  const [settingsTargetId, setSettingsTargetId] = useState(null);
   const [isRequestingLocationAccess, setIsRequestingLocationAccess] = useState(false);
 
   // ── Admin "manage another user's devices" (owner request Oct 29 2026) ──
@@ -353,17 +360,17 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
 
   const handleApplyDeviceSettings = async (sourceDevice) => {
     try {
-      const cur = devices.find((d) => d.id === currentDeviceId);
-      if (!cur) { toast.error('Current device not found'); return; }
+      const target = devices.find((d) => d.id === settingsTargetId);
+      if (!target) { toast.error('Device not found'); return; }
       const updates = {
-        device_identifier: cur.device_identifier,
-        device_name: cur.device_name,
+        device_identifier: target.device_identifier,
+        device_name: target.device_name,
         device_type: sourceDevice.device_info?.device_type,
         device_info: sourceDevice.device_info,
       };
-      await updateDeviceRecord(currentDeviceId, updates);
-      setDevices((prev) => prev.map((d) => d.id === currentDeviceId ? { ...d, ...updates } : d));
-      setShowChangeSettings(false);
+      await updateDeviceRecord(settingsTargetId, updates);
+      setDevices((prev) => prev.map((d) => d.id === settingsTargetId ? { ...d, ...updates } : d));
+      setSettingsTargetId(null);
       toast.success(`Applied settings from ${sourceDevice.device_name}`);
     } catch { toast.error('Failed to apply device settings'); }
   };
@@ -747,8 +754,26 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
                   </div>
                 </div>
               ) : (
-                <div className="text-sm px-2 py-1.5 rounded-lg text-label" style={{ background: 'var(--bg-slate-50)' }}>
-                  Status: <span className="font-semibold">{device.status === 'active' ? 'Active' : 'Inactive'}</span>
+                <div className="flex items-center justify-between gap-2 text-sm px-2 py-1 rounded-lg text-label" style={{ background: 'var(--bg-slate-50)' }}>
+                  <span>Status: <span className="font-semibold">{device.status === 'active' ? 'Active' : 'Inactive'}</span></span>
+                  {/* OWNER REQUEST (Dec 20 2026): "Maybe we can strip it down to just
+                      the Trashcan icon no text and place it far right on the same row
+                      as the Status label." Delete used to sit in its own row under the
+                      action grid, which pushed it onto a second line on desktop. It is
+                      now an icon-only button at the right end of the Status row, so the
+                      four action buttons keep one row on desktop and a 2x2 grid on
+                      phones. Disabled when it is the only device on the account. */}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 w-7 shrink-0 p-0 text-red-600 hover:bg-red-50 hover:text-red-700 dark:text-red-400 dark:hover:bg-red-950/40 disabled:opacity-40"
+                    title={devices.length === 1 ? 'The only device on this account cannot be deleted' : 'Delete device'}
+                    aria-label="Delete device"
+                    onClick={() => handleDeleteDevice(device)}
+                    disabled={devices.length === 1}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </Button>
                 </div>
               )}
 
@@ -766,8 +791,10 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
                 ) : (
                   <>
                     {/* Owner spec Oct 29 2026: the four action buttons share ONE row
-                        and stretch evenly to fill the card; Delete keeps its own
-                        row, aligned bottom-right. */}
+                        and stretch evenly to fill the card. Owner Dec 20 2026 moved
+                        Delete up into the Status row as an icon-only button, so this
+                        grid is the whole action row: one row of four on desktop, a
+                        2x2 block on phones. */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 w-full min-w-0">
                       <Button variant="outline" size="sm" className="gap-1 w-full !min-w-0 px-1.5 h-8 text-[11px] border-slate-300 dark:border-slate-600 bg-surface hover:bg-slate-100 dark:hover:bg-slate-700 text-body" onClick={() => setEditingSettings((p) => ({ ...p, [device.id]: true }))}>
                         <Edit2 className="w-3 h-3 shrink-0" /> <span className="truncate">Edit</span>
@@ -777,8 +804,8 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
                           <CheckCircle className="w-3 h-3 shrink-0" /> <span className="truncate">Use Here</span>
                         </Button>
                       )}
-                      {isOwnDevices && isCurrent && devices.length > 1 && (
-                        <Button variant="outline" size="sm" className="gap-1 w-full !min-w-0 px-1.5 h-8 text-[11px] border-slate-300 dark:border-slate-600 bg-surface hover:bg-slate-100 dark:hover:bg-slate-700 text-body" onClick={() => setShowChangeSettings(true)}>
+                      {devices.length > 1 && (isOwnDevices ? isCurrent : isAdminViewer) && (
+                        <Button variant="outline" size="sm" className="gap-1 w-full !min-w-0 px-1.5 h-8 text-[11px] border-slate-300 dark:border-slate-600 bg-surface hover:bg-slate-100 dark:hover:bg-slate-700 text-body" onClick={() => setSettingsTargetId(device.id)}>
                           <Edit2 className="w-3 h-3 shrink-0" /> <span className="truncate">Copy From</span>
                         </Button>
                       )}
@@ -795,19 +822,14 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
                         <span className="truncate">{device.status === 'inactive' ? 'Enable' : 'Disable'}</span>
                       </Button>
                     </div>
-                    <div className="flex justify-end w-full">
-                      <Button size="sm" className="gap-1 shrink-0 h-8 text-[11px] bg-red-600 hover:bg-red-700 text-white" onClick={() => handleDeleteDevice(device)} disabled={devices.length === 1}>
-                        <Trash2 className="w-3 h-3" /> Delete
-                      </Button>
-                    </div>
                   </>
                 )}
               </div>
 
-              {isCurrent && showChangeSettings && (
+              {settingsTargetId === device.id && (
                 <div className="rounded-lg border p-3 space-y-2 border-slate-300 dark:border-slate-600" style={{ background: 'var(--bg-slate-50)' }}>
                   <p className="text-sm font-semibold text-body">Apply settings from:</p>
-                  {devices.filter((d) => d.id !== currentDeviceId).map((d) => (
+                  {devices.filter((d) => d.id !== settingsTargetId).map((d) => (
                     <div key={d.id} className="flex items-center justify-between p-2 rounded border bg-surface border-slate-300 dark:border-slate-600">
                       <div>
                         <p className="text-sm font-medium text-body">{d.device_name}</p>
@@ -816,7 +838,7 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
                       <Button size="sm" className="bg-blue-600 hover:bg-blue-700" onClick={() => handleApplyDeviceSettings(d)}>Apply</Button>
                     </div>
                   ))}
-                  <Button variant="outline" size="sm" className="w-full border-slate-300 dark:border-slate-600 bg-surface hover:bg-slate-100 dark:hover:bg-slate-700 text-body" onClick={() => setShowChangeSettings(false)}>Cancel</Button>
+                  <Button variant="outline" size="sm" className="w-full border-slate-300 dark:border-slate-600 bg-surface hover:bg-slate-100 dark:hover:bg-slate-700 text-body" onClick={() => setSettingsTargetId(null)}>Cancel</Button>
                 </div>
               )}
             </CardContent>

@@ -2,6 +2,7 @@ import { base44 } from '@/api/base44Client';
 import { createMergedUser } from './driverUtils';
 import { pickCanonicalAppUser } from './appUserDedupe';
 import { offlineDB } from './offlineDatabase';
+import { stampAppOpen } from './presenceStamp';
 
 const clearLegacyHereLocalStorageCache = () => {
   try {
@@ -304,31 +305,36 @@ export const getEffectiveUser = async () => {
 
                 // OWNER REQUEST (Dec 19 2026): "some kind of visual or app
                 // notification whenever a non driver has opened the app or signed
-                // in." last_seen_at is now stamped on the FIRST auth resolve of
-                // each browser session, not only when the account was off_duty,
-                // so an already-online dispatcher or store account is still
-                // stamped on every fresh open and NonDriverSignInAlerts can
-                // announce it. The once-per-session guard keeps a page that
-                // resolves auth repeatedly from writing on every pass. Drivers are
-                // untouched — their location tracker is their heartbeat — and the
-                // off_duty -> online transition keeps its original behaviour.
-                const staffOpenKey = `rx_staff_open_stamp_${appUser?.id || 'unknown'}`;
-                let alreadyStampedThisSession = false;
-                try { alreadyStampedThisSession = sessionStorage.getItem(staffOpenKey) === '1'; } catch { /* no sessionStorage */ }
+                // in." last_seen_at is stamped on a genuine app open so an
+                // already-online dispatcher, store owner or admin is announced by
+                // NonDriverSignInAlerts.
+                //
+                // OWNER RULE (Dec 20 2026): "only updating the last seen, last
+                // active only if they were out of the app more then 5 min."
+                // The guard used to be a sessionStorage flag, which meant ONE
+                // stamp per browser session: a store tablet left open all day was
+                // stamped at boot and never again, so opening the app wrote
+                // nothing and the toast never fired. The guard is now the 5-minute
+                // presence gap from presenceStamp.js, kept in localStorage so it
+                // survives reloads and restarts. PresenceStamp.jsx covers the
+                // foreground return; this covers the cold boot. Drivers are
+                // untouched — their location tracker is their heartbeat.
                 const needsStatusOnline = !currentStatus || currentStatus === 'off_duty';
 
-                if (!isDriver && appUser && (!alreadyStampedThisSession || needsStatusOnline)) {
+                if (!isDriver && appUser) {
                   try {
-                    console.log(`🟢 [auth.js] Stamping app open for non-driver user: ${mergedUser.user_name}`);
-                    const nowIso = new Date().toISOString();
-                    const appOpenPatch = { last_seen_at: nowIso };
-                    if (needsStatusOnline) appOpenPatch.driver_status = 'online';
-                    await base44.entities.AppUser.update(appUser.id, appOpenPatch);
-                    mergedUser.last_seen_at = nowIso;
-                    if (needsStatusOnline) mergedUser.driver_status = 'online';
-                    await offlineDB.save(offlineDB.STORES.APP_USERS, { ...appUser, ...appOpenPatch });
-                    persistEffectiveUser(mergedUser);
-                    try { sessionStorage.setItem(staffOpenKey, '1'); } catch { /* no sessionStorage */ }
+                    const res = await stampAppOpen({
+                      appUser,
+                      extraPatch: needsStatusOnline ? { driver_status: 'online' } : null,
+                      force: needsStatusOnline,
+                    });
+                    if (res.stamped) {
+                      mergedUser.last_seen_at = res.patch.last_seen_at;
+                      mergedUser.last_seen_device = res.patch.last_seen_device;
+                      if (res.patch.driver_status) mergedUser.driver_status = res.patch.driver_status;
+                      await offlineDB.save(offlineDB.STORES.APP_USERS, { ...appUser, ...res.patch });
+                      persistEffectiveUser(mergedUser);
+                    }
                   } catch (statusError) {
                     console.warn('⚠️ [auth.js] Failed to set online status:', statusError.message);
                   }

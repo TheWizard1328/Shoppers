@@ -100,7 +100,10 @@ export default function NonDriverSignInAlerts({ currentUser }) {
     const poll = async () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       try {
-        const rows = await base44.entities.AppUser.list();
+        const res = await base44.entities.AppUser.list();
+        // SDK 0.8.49+ can return a page object instead of a bare array, and an
+        // object here would silently skip every announcement. Accept both shapes.
+        const rows = Array.isArray(res) ? res : (res?.items || []);
         if (!cancelled) check(rows);
       } catch { /* silent — an alert is not worth a console error */ }
     };

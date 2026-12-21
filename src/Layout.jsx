@@ -82,6 +82,7 @@ import MobileBottomNav from './components/layout/MobileBottomNav';
 // TEMPORARY iOS/PWA layout diagnostics (owner request Nov 15 2026).
 import GuideAssistant from './components/guide/GuideAssistant';
 import NonDriverSignInAlerts from './components/common/NonDriverSignInAlerts';
+import PresenceStamp from './components/common/PresenceStamp';
 import AutoIdleDetector from './components/utils/autoIdleDetector';
 import SidebarUserFooter from './components/layout/SidebarUserFooter';
 import AdminNavigationSection from './components/layout/AdminNavigationSection';
@@ -2308,6 +2309,10 @@ export default function Layout({ children, currentPageName }) {
             {/* OWNER REQUEST (Dec 19 2026): an in-app toast whenever a non-driver
                 account opens the app or signs in. Owner/admin viewers only. */}
             <NonDriverSignInAlerts currentUser={currentUser} />
+            {/* OWNER RULE (Dec 20 2026): last_seen_at is stamped on a genuine app
+                open, at most once per 5 minutes away, so an already-open store
+                tablet or PWA still announces itself. Drivers are skipped. */}
+            <PresenceStamp currentUser={currentUser} appUsers={appUsers} />
             {/* Automatic break / off-duty detector — App Owner only for testing (Nov 6 2026) */}
             <AutoIdleDetector currentUser={currentUser} />
             {/* Emergency system (crash prompt + 5 s map long-press SOS).
