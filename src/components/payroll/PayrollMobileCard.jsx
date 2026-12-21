@@ -437,7 +437,9 @@ export default function PayrollMobileCard({
                       const formatted = nextPaidAmount.toFixed(2);
                       setPaidDraft(formatted);
                       if (payrollRecordId && onPaidAmountSave) {
-                        await onPaidAmountSave(data.driver.id, nextPaidAmount);
+                        // periodNet rides along so the page can keep a forwarded
+                        // next cycle in step with the new Paid amount (Dec 20 2026).
+                        await onPaidAmountSave(data.driver.id, nextPaidAmount, periodNet);
                         setPayrollRecord((prev) => prev ? { ...prev, paid_amount: nextPaidAmount } : prev);
                         // Keep the local notes textarea in sync with the
                         // "Still Owed" line the save just wrote server-side —
@@ -513,8 +515,11 @@ export default function PayrollMobileCard({
             // OWNER CORRECTION (Dec 20 2026): Forward no longer settles this cycle,
             // so the variance and this pill stay after a tap. Disable it once the
             // page says this cycle's variance was already carried over.
+            // OWNER REQUEST (Dec 20 2026): the pill is HIDDEN once this cycle's
+            // variance is carried onto the next cycle, and comes back when that
+            // cycle's forwarded note and bonus are cleared.
             const alreadyForwarded = !!isVarianceForwarded;
-            const canForward = !!onForwardVariance && !!payrollRecordId &&
+            const canForward = !alreadyForwarded && !!onForwardVariance && !!payrollRecordId &&
               (isAdmin || currentUser?.id === data.driver.id) &&
               driverHasConfirmed && variance < -0.005;
             return (
@@ -529,7 +534,7 @@ export default function PayrollMobileCard({
                   {canForward ? (
                     <button
                       type="button"
-                      disabled={forwardingVariance || alreadyForwarded}
+                      disabled={forwardingVariance}
                       onClick={async () => {
                         setForwardingVariance(true);
                         try {
@@ -541,14 +546,12 @@ export default function PayrollMobileCard({
                           setForwardingVariance(false);
                         }
                       }}
-                      title={alreadyForwarded ?
-                      'Already forwarded to the next pay cycle' :
-                      `Forward the ${formatPayrollAmount(amount)} unpaid to the next pay cycle as a bonus`}
+                      title={`Forward the ${formatPayrollAmount(amount)} unpaid to the next pay cycle as a bonus`}
                       aria-label="Forward the unpaid amount to the next pay cycle"
                       className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-1 text-[11px] font-semibold leading-none disabled:opacity-50"
                       style={{ borderColor: '#2563eb', background: 'rgba(37, 99, 235, 0.10)', color: '#1d4ed8' }}>
                       <ArrowRight className="h-3 w-3 shrink-0" strokeWidth={3} />
-                      {forwardingVariance ? 'Forwarding…' : alreadyForwarded ? 'Forwarded' : 'Forward'}
+                      {forwardingVariance ? 'Forwarding…' : 'Forward'}
                     </button>
                   ) : null}
                 </div>

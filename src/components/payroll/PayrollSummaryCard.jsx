@@ -35,7 +35,7 @@ import { exportPayrollPdf } from './payrollPdfExport';
 import PayrollSummaryRangeDialog from './PayrollSummaryRangeDialog';
 import { getDefaultPaidAmount, getPeriodNetAmount, sumDeductionAmounts, roundCurrency } from './payrollSummaryCalculations';
 import { applyStillOwedToNotes } from './stillOwedNote';
-import { applyRolloverToNotes, nextPayPeriodFor, hasRolloverLine } from './forwardPayrollNote';
+import { applyRolloverToNotes, nextPayPeriodFor, hasRolloverLine, rolloverSignedAmount, clearRolloverLines } from './forwardPayrollNote';
 import { toDateOnlyStr } from '@/components/utils/dateOnly';
 import { isAfterHoursPickupStop, isAfterHoursDeliveryStop } from './payrollDeliveryUnits';
 import { getActiveDeductionsForPeriod, formatDeductionDateRange, normalizeDate, recurringDeductionKey, applyRecurringOverrides } from '../utils/deductionHelpers';
@@ -281,6 +281,14 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   // guard, not a payroll record.
   const forwardedKeysRef = useRef(new Set());
   const [forwardedVarianceKeys, setForwardedVarianceKeys] = useState(() => new Set());
+  // OWNER REQUEST (Dec 20 2026): "once the under/over paid amount has been
+  // forwarded to the next cycle, the Forward button should be hidden. if the next
+  // pay cycle has the forwarded notes and bonus amounts cleared the Forward button
+  // should be visible again."
+  // So the pill is now driven by the NEXT cycle's own record: its "from last pay"
+  // line means the variance is already carried. Loading that record is what lets
+  // the pill come back after the line is cleared on the next period.
+  const [nextCycleRecords, setNextCycleRecords] = useState([]);
   const [driverEdits, setDriverEdits] = useState({});
   const [deductionOverlayDriverId, setDeductionOverlayDriverId] = useState(null);
   const [bonusOverlayDriverId, setBonusOverlayDriverId] = useState(null);
@@ -322,6 +330,51 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   // Format period dates for querying
   const periodStartStr = currentPeriod?.start ? edmontonTodayKey(currentPeriod.start) : null;
   const periodEndStr = currentPeriod?.end ? edmontonTodayKey(currentPeriod.end) : null;
+
+  // ── The pay cycle AFTER this one (owner request Dec 20 2026) ───────────────
+  // Every cycle type runs contiguously, so the next cycle starts the day after
+  // this one ends. Its records are loaded separately because payrollRecords stops
+  // at this period, and the Forward pill is now driven by what is actually on that
+  // cycle: its "from last pay" line hides the pill, and clearing it brings the
+  // pill back.
+  const nextCycleStartStr = useMemo(() => {
+    if (!periodEndStr) return null;
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(periodEndStr));
+    if (!m) return null;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
+    d.setDate(d.getDate() + 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }, [periodEndStr]);
+
+  const reloadNextCycleRecords = useCallback(async () => {
+    if (!nextCycleStartStr) {
+      setNextCycleRecords([]);
+      return;
+    }
+    try {
+      const records = await base44.entities.Payroll.filter({ pay_period_start: nextCycleStartStr });
+      setNextCycleRecords(records || []);
+      // The server now reflects every carry-over, so the optimistic bridge set
+      // from a tap made this session is no longer needed.
+      forwardedKeysRef.current = new Set();
+      setForwardedVarianceKeys(new Set());
+    } catch (e) {/* offline: keep whatever we already have */}
+  }, [nextCycleStartStr]);
+
+  useEffect(() => {
+    reloadNextCycleRecords();
+  }, [reloadNextCycleRecords]);
+
+  const nextCycleRecordFor = (driverId) =>
+  nextCycleRecords.find((r) => r && r.driver_id === driverId) || null;
+
+  // True when THIS cycle's variance is already carried onto the next one.
+  const isVarianceForwardedFor = (driverId) => {
+    const rec = nextCycleRecordFor(driverId);
+    if (rec && hasRolloverLine(rec.driver_notes)) return true;
+    // Bridge for the moment between a tap and the reload landing.
+    return forwardedVarianceKeys.has(`${driverId}|${String(periodEndStr || '')}`);
+  };
 
   const payrollData = useMemo(() => {
     if (!deliveries || !drivers || !appUsers || !currentPeriod) return [];
@@ -991,6 +1044,10 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
         return next;
       });
 
+      // The next cycle now carries the line, so re-read it: from here the pill is
+      // hidden by that record itself, and it comes back if the line is cleared.
+      reloadNextCycleRecords();
+
       toast.success(
         `${overPaid ? 'Overpay' : 'Unpaid'} ${formatPayrollAmount(amount)} forwarded to the next pay cycle`,
         { description: overPaid ?
@@ -1303,7 +1360,70 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   // ONE writer for the Paid box (owner Nov 29 2026): the input's onBlur and the
   // + Add-to-Paid dialog both land here, so the draft, the edit overlay, the
   // refresh pause and the server save stay identical on both paths.
-  const persistPaidAmount = async (key, nextPaidAmount) => {
+  // OWNER REQUEST (Dec 20 2026): "Also changing the Paid amount should also update
+  // the next pay cycles bonus and notes."
+  // When this cycle's variance was already forwarded, a new Paid amount REPLACES
+  // the carry-over instead of leaving the old number behind: the amount already on
+  // the next cycle is read back off its own note, swapped for the new one, and the
+  // bonus and net move by the difference only - so a bonus that also carries other
+  // money is never overwritten. A variance that reaches zero (Paid now equals the
+  // Net) removes the line and takes the money back off the next cycle.
+  const syncForwardedVariance = async (driverId, variance) => {
+    const magnitude = roundCurrency(Math.abs(Number(variance) || 0));
+    // Underpaid money is a POSITIVE bonus on the next cycle, overpaid NEGATIVE.
+    const newSigned = magnitude < 0.005 ? 0 : roundCurrency(Number(variance) > 0 ? -magnitude : magnitude);
+    const currentRecord = getDriverPayrollRecord(driverId) || {
+      pay_period_start: periodStartStr,
+      pay_period_end: periodEndStr,
+      pay_period_type: payPeriod,
+      company_id: LOGISTICS_COMPANY_ID,
+      city_id: selectedCityId && selectedCityId !== 'all' ? selectedCityId : currentUser?.city_id || null
+    };
+    const nextPeriod = nextPayPeriodFor(currentRecord);
+    if (!nextPeriod) return { synced: false };
+    try {
+      const matches = await base44.entities.Payroll.filter({
+        driver_id: driverId,
+        pay_period_start: nextPeriod.start,
+        pay_period_end: nextPeriod.end
+      });
+      const next = (matches || []).sort((a, b) =>
+      new Date(b.updated_date || b.created_date) - new Date(a.updated_date || a.created_date)
+      )[0];
+      // Nothing was forwarded for this cycle, so there is nothing to keep in step.
+      if (!next || !hasRolloverLine(next.driver_notes)) return { synced: false };
+      const oldSigned = rolloverSignedAmount(next.driver_notes);
+      // A hand-written older wording ("Rolled over from last pay") has no reliable
+      // sign, so its amount is left alone rather than risk moving the wrong way.
+      if (oldSigned === null) return { synced: false, reason: 'legacy-wording' };
+      const delta = roundCurrency(newSigned - oldSigned);
+      if (Math.abs(delta) < 0.005) return { synced: false, reason: 'unchanged' };
+      const updates = {
+        bonus_pay: roundCurrency((Number(next.bonus_pay) || 0) + delta),
+        net_pay: roundCurrency((Number(next.net_pay) || 0) + delta),
+        driver_notes: newSigned === 0 ?
+        clearRolloverLines(next.driver_notes) :
+        applyRolloverToNotes(next.driver_notes, newSigned).notes
+      };
+      const saved = await base44.entities.Payroll.update(next.id, updates);
+      const merged = { ...next, ...updates, ...(saved || {}) };
+      setNextCycleRecords((prev) => prev.map((r) => r.id === next.id ? merged : r));
+      try {
+        const { broadcastMutation } = await import('../utils/realtimeSync');
+        await broadcastMutation('Payroll', 'update', next.id, merged);
+      } catch (e) {/* ignore */}
+      try {
+        const { offlineDB } = await import('../utils/offlineDatabase');
+        await offlineDB.save(offlineDB.STORES.PAYROLL, merged);
+      } catch (e) {/* ignore */}
+      return { synced: true, newSigned, delta, nextPeriod };
+    } catch (e) {
+      console.error('[Payroll] Forward sync failed:', e);
+      return { synced: false, error: e };
+    }
+  };
+
+  const persistPaidAmount = async (key, nextPaidAmount, netForCard) => {
     const amount = Number(nextPaidAmount) || 0;
     const formattedPaidAmount = amount.toFixed(2);
     setPaidDrafts((prev) => ({ ...prev, [key]: formattedPaidAmount }));
@@ -1314,6 +1434,12 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
     paidRefreshPauseRef.current[key] = false;
     skipNextAutoSyncRef.current = true;
     await savePayrollChanges(key, { paid_amount: amount });
+    // Changing Paid after a Forward updates the next cycle's bonus and notes
+    // (owner Dec 20 2026). netForCard is the card's own net, so the variance here
+    // is the same one the Underpaid/Overpaid row prints.
+    if (Number.isFinite(netForCard)) {
+      await syncForwardedVariance(key, roundCurrency(amount - netForCard));
+    }
   };
   const roundPayrollData = (data) => {
     const rounded = { ...data };
@@ -2160,7 +2286,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
           onConfirm={async (amountToAdd) => {
             const base = parsePaidAmount(getPaidDraftValue(addPaidTarget.driverKey, addPaidTarget.fallback), addPaidTarget.fallback);
             const next = Math.round((base + Number(amountToAdd || 0)) * 100) / 100;
-            await persistPaidAmount(addPaidTarget.driverKey, next);
+            await persistPaidAmount(addPaidTarget.driverKey, next, addPaidTarget.fallback);
             toast.success(`Added $${formatPayrollAmount(amountToAdd)} — paid is now $${formatPayrollAmount(next)}`);
           }} />
         }
@@ -2641,12 +2767,16 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                     onBonusClick={setBonusOverlayDriverId}
                     payrollRecord={driverPayrollRecord}
                     appUsers={appUsers}
-                    onPaidAmountSave={async (driverId, paidAmount) => {
+                    onPaidAmountSave={async (driverId, paidAmount, netForCard) => {
                       skipNextAutoSyncRef.current = true;
                       await savePayrollChanges(driverId, { paid_amount: paidAmount });
+                      // Changing Paid after a Forward updates the next cycle too.
+                      if (Number.isFinite(netForCard)) {
+                        await syncForwardedVariance(driverId, roundCurrency(paidAmount - netForCard));
+                      }
                     }}
                     onForwardVariance={forwardPayrollVariance}
-                    isVarianceForwarded={forwardedVarianceKeys.has(`${data.driver.id}|${String(periodEndStr || '')}`)} />);
+                    isVarianceForwarded={isVarianceForwardedFor(data.driver.id)} />);
 
 
               }
@@ -2845,7 +2975,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                               // An explicitly cleared box is a real $0, not
                                               // "pay the full net" (owner report Dec 2 2026).
                                               const rawPaid = String(e.target.value ?? '').trim();
-                                              await persistPaidAmount(driverKey, rawPaid === '' ? 0 : parsePaidAmount(rawPaid, 0));
+                                              await persistPaidAmount(driverKey, rawPaid === '' ? 0 : parsePaidAmount(rawPaid, 0), cardNet);
                                             }}
                                             style={paidFillStyle(paidValue, cardNet)}
                                             className="flex rounded-md border px-1 py-1 shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 h-[20px] min-h-0 w-full px-1 py-0 text-[17px] leading-none text-right font-semibold" />
@@ -2914,25 +3044,25 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                               if (paidMatchesNet(paidNow, owedNow)) return null;
                               const canForwardNow = paidNow > 0 && paidNow < owedNow - 0.005;
                               if (!canForwardNow) return null;
-                              // Forward leaves this cycle alone now, so the pill stays on the
-                              // card after a tap. Disable it once this cycle was carried over.
-                              const alreadyForwarded = forwardedVarianceKeys.has(`${driverKey}|${String(periodEndStr || '')}`);
+                              // OWNER REQUEST (Dec 20 2026): "once the under/over paid amount
+                              // has been forwarded to the next cycle, the Forward button
+                              // should be hidden." Hidden, not disabled - and it comes back
+                              // on its own when the next cycle's forwarded note and bonus are
+                              // cleared, because this reads that record, not a local flag.
+                              if (isVarianceForwardedFor(driverKey)) return null;
                               return (
                                 <button
                                   type="button"
-                                  disabled={alreadyForwarded}
                                   onClick={() => {
                                     // owedNow is cardNet, so this is exactly the variance
                                     // the Underpaid row prints.
                                     forwardPayrollVariance(driverKey, roundCurrency(paidNow - owedNow), owedNow);
                                   }}
-                                  title={alreadyForwarded ?
-                                  'Already forwarded to the next pay cycle' :
-                                  `Forward the ${formatPayrollAmount(owedNow - paidNow)} unpaid to the next pay cycle as a bonus`}
+                                  title={`Forward the ${formatPayrollAmount(owedNow - paidNow)} unpaid to the next pay cycle as a bonus`}
                                   aria-label="Forward the unpaid amount to the next pay cycle"
-                                  className={`h-5 w-full whitespace-nowrap rounded border bg-surface flex items-center justify-center font-semibold leading-none px-0.5 text-xs ${alreadyForwarded ? 'cursor-not-allowed opacity-50' : 'cursor-pointer hover:bg-slate-100'}`}
+                                  className="h-5 w-full whitespace-nowrap rounded border bg-surface flex items-center justify-center font-semibold leading-none cursor-pointer hover:bg-slate-100 px-0.5 text-xs"
                                   style={{ borderColor: 'var(--border-slate-300)', color: 'var(--text-slate-600)' }}>
-                                  {alreadyForwarded ? 'Forwarded' : 'Forward'}
+                                  Forward
                                 </button>);
 
                             })() :
@@ -2980,7 +3110,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                   <button
                                     type="button"
                                     data-pay-exact-owed="true"
-                                    onClick={() => persistPaidAmount(driverKey, Math.round(owedNow * 100) / 100)}
+                                    onClick={() => persistPaidAmount(driverKey, Math.round(owedNow * 100) / 100, cardNet)}
                                     title={`Set Paid to the ${formatPayrollAmount(owedNow)} that is owed`}
                                     aria-label="Set paid to the amount owed"
                                     className="h-5 w-5 shrink-0 rounded border flex items-center justify-center cursor-pointer hover:brightness-95"

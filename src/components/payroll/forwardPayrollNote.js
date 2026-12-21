@@ -83,6 +83,40 @@ export const hasRolloverLine = (notes) => {
     .some((line) => labels.some((label) => lineRxFor(label).test(line.trim())));
 };
 
+/**
+ * The signed bonus a "from last pay" line already represents, so a changed
+ * variance can be swapped for the old one instead of stacking on top of it:
+ * underpaid money is a POSITIVE bonus on the next cycle, money the driver was
+ * already given is NEGATIVE. Returns null for the older, sign-ambiguous wordings
+ * ("Unpaid/Over paid from last pay", "Rolled over from last pay") so callers can
+ * leave a hand-written amount alone.
+ */
+export const rolloverSignedAmount = (notes) => {
+  const lines = String(notes || '').split('\n');
+  const amountOn = (line) => {
+    const m = /\$?\s*(-?[\d,]+(?:\.\d+)?)\s*$/.exec(line);
+    return m ? Math.round(Math.abs(Number(m[1].replace(/,/g, ''))) * 100) / 100 : null;
+  };
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (lineRxFor(UNDER_PAID_FROM_LAST_LABEL).test(line)) return amountOn(line);
+    if (lineRxFor(OVER_PAID_FROM_LAST_LABEL).test(line)) {
+      const amount = amountOn(line);
+      return amount === null ? null : -amount;
+    }
+  }
+  return null;
+};
+
+/** Remove every rollover line, leaving the record's other notes untouched. */
+export const clearRolloverLines = (notes) => {
+  const labels = [FORWARDED_VARIANCE_LABEL, ROLLED_OVER_LABEL, UNDER_PAID_FROM_LAST_LABEL, OVER_PAID_FROM_LAST_LABEL];
+  return String(notes || '')
+    .split('\n')
+    .filter((line) => !labels.some((label) => lineRxFor(label).test(line.trim())))
+    .join('\n');
+};
+
 const parseDateOnly = (value) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
   if (!m) return null;

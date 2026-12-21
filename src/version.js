@@ -136,7 +136,22 @@ export const APK_SUCCESS_BASELINE = 316;
 // the Paid box fill now all read one cardNet, so the number on screen is the number
 // that moves. A durable duplicate guard also reads the next cycle's own "from last
 // pay" line, because Forward no longer settles the cycle.
-export const WEB_VERSION = 453;
+// w454 (Dec 20 2026): the Forward pill is hidden by the NEXT cycle's record, and a
+// changed Paid amount keeps that cycle in step. Owner: "once the under/over paid
+// amount has bee forwarded to the next cycle, the Forward button should be hidden.
+// if the next pay cycle has the forwarded notes and bonus amounts cleared the
+// Forward button should be visible again. Also changing the Paid amount should also
+// update the next pay cycles bonus and notes." The page now loads the next cycle's
+// records (pay_period_start = day after this period ends, for every cycle type) and
+// hasRolloverLine on that record is what hides the pill - so it hides on a reload or
+// another device, and clearing the line brings it back. Changing Paid on a cycle
+// whose variance was already forwarded replaces the carry-over: the amount already
+// on the next cycle is read back off its own note, swapped for the new one, and the
+// bonus/net move by the difference only, so a bonus carrying other money is never
+// overwritten; a variance that reaches zero removes the line and takes the money
+// back off. Legacy "Rolled over from last pay" lines have no reliable sign and are
+// left alone.
+export const WEB_VERSION = 454;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
