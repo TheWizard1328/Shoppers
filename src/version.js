@@ -168,7 +168,11 @@ export const APK_SUCCESS_BASELINE = 316;
 // (2) The iOS app icon was the white-background/blue-green mark while Android is
 // the near-black #0A0A0B launcher with the white mark, so the iOS 1024 asset is now
 // rendered from Android's own ic_launcher_foreground over #0A0A0B at the same 66%
-// adaptive-icon proportions.
+// adaptive-icon proportions. CORRECTION (same day): that was the RELEASE (black)
+// set. The GitHub APK is a DEBUG build, so its launcher comes from
+// app/src/debug/res/mipmap-* - the grey #D2D2D6 set, which is the icon the owner
+// means by "the grey icon used for the GitHub APK build". The iOS 1024 asset is
+// now that debug foreground over #D2D2D6.
 export const WEB_VERSION = 455;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
