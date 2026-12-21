@@ -91,7 +91,7 @@ export async function sendPushForNotification({ receiverId, senderName, content,
     }
     // Unwrap axios .data if present
     const data = res?.data ?? res;
-    console.warn(`[PushClient] ${event || 'event'} result → sent=${data?.sent ?? '?'} apns=${(data?.devices || []).filter((x) => x?.kind === 'apns').length} devices=${(data?.devices || []).length} err=${data?.error || data?.message || '-'}`);
+    console.warn(`[PushClient] ${event || 'event'} result → ver=${data?.ver || 'NONE'} sent=${data?.sent ?? '?'} apns=${(data?.devices || []).filter((x) => x?.kind === 'apns').length} devices=${(data?.devices || []).length} err=${data?.error || data?.message || '-'} raw=${JSON.stringify(data).slice(0, 160)}`);
     if (data?.sent > 0) {
       console.log(`🔔 [deliveryMessaging] Push sent to ${receiverId}: "${title}"`);
     } else {

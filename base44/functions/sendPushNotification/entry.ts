@@ -136,6 +136,9 @@ async function getFcmAccessToken(serviceAccountJson: string): Promise<string | n
 // Nothing here runs until those secrets exist, and a failure only ever costs the
 // iOS card - every other platform keeps sending.
 const APNS_TOPIC = 'com.rxdeliver.driver';
+
+// Bumped on every behaviour change so a stale deployment instance is provable.
+const PUSH_FN_VERSION = 'w490-apns-actions';
 let apnsJwtCache = { jwt: '', at: 0, keyId: '' };
 
 function b64urlBytes(bytes: Uint8Array): string {
@@ -510,7 +513,17 @@ Deno.serve(async (req) => {
           const aps: any = { alert: { title, body }, sound: 'default' };
           // Interactive pushes keep their buttons through the category the app
           // registers; the data block below carries the same payload Android gets.
-          if (actionsPresent) aps.category = 'AVAILABILITY_ACTIONS';
+          // iOS only draws buttons for a category whose action ids match the
+          // registered ones, so the category is chosen from the action ids we are
+          // actually sending. The probe push arrived with no Acknowledge button
+          // (owner report Dec 21 2026) because it carried action 'acknowledge'
+          // under AVAILABILITY_ACTIONS, which registers availability_yes/no.
+          if (actionsPresent) {
+            const actionIds = actions.map((a: any) => a?.action).filter(Boolean);
+            if (actionIds.includes('acknowledge')) aps.category = 'STOPS_ACTIONS';
+            else if (actionIds.includes('mark_read')) aps.category = 'MESSAGE_ACTIONS';
+            else aps.category = 'AVAILABILITY_ACTIONS';
+          }
           const apnsPayload: any = { aps };
           for (const [k, v] of Object.entries(notifData || {})) {
             if (k === 'title' || k === 'body') continue;
@@ -601,7 +614,11 @@ Deno.serve(async (req) => {
       null,
       { user_id, title, subs: subscriptions.length, apnsRows: apnsTried, sent, fcmSent, webSent, errors: errors.slice(0, 3), devices },
     );
-    return Response.json({ sent, removed, skipped, fcmSent, webSent, errors, devices });
+    // VERSION STAMP: the owner's desktop keeps receiving a {sent:3} body with no
+    // devices[] while a direct call to the same function name returns sent:4 with
+    // four device rows and writes trace rows, so more than one code version is
+    // answering under this name. 'ver' makes that visible in the client trace.
+    return Response.json({ ver: PUSH_FN_VERSION, sent, removed, skipped, fcmSent, webSent, errors, devices });
   } catch (error) {
     return Response.json({ error: error.message || 'Unknown error' }, { status: 500 });
   }

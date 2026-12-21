@@ -175,6 +175,22 @@ export async function initNativePushNotifications(userId) {
                 { id: 'availability_no', title: 'Unavailable' },
               ],
             },
+            // Stops and chat need their own categories: iOS only draws a button
+            // whose action id is registered under the SAME category the push names,
+            // so an 'acknowledge' button under AVAILABILITY_ACTIONS (which lists
+            // availability_yes/no) rendered nothing at all. Owner report Dec 21 2026.
+            {
+              id: 'STOPS_ACTIONS',
+              actions: [
+                { id: 'acknowledge', title: 'Acknowledge' },
+              ],
+            },
+            {
+              id: 'MESSAGE_ACTIONS',
+              actions: [
+                { id: 'mark_read', title: 'Mark as Read' },
+              ],
+            },
             // Idle alerts (owner request, Sep 28 2026)
             {
               id: 'OFFDUTY_IDLE_ACTIONS',
