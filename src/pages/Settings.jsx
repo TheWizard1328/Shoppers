@@ -529,8 +529,23 @@ export function SettingsDialog({
         // grow past the screen; the cap is now the last class so it always wins.
         // (2) 85vh on a phone WebView leaves the bottom row (Delete) outside the
         // visible area, so the height is capped in dvh and the body scrolls.
-        className={`w-full min-w-0 max-h-[85dvh] overflow-y-auto overflow-x-hidden overscroll-contain px-3 sm:px-4 py-4 ${contentClassName} max-w-[calc(100vw-1rem)]`}
+        className={`w-full min-w-0 max-h-[85dvh] overflow-y-auto overflow-x-hidden overscroll-contain px-3 sm:px-4 py-4 ${contentClassName} max-w-[calc(100vw-1rem)] z-[10200]`}
         style={{
+          // ── SAFE-AREA FIT (owner report Dec 21 2026, iOS: "the entire panel
+          // for the notification settings is too low of a Z level. it is getting
+          // hidden behind the apps mobile top bar and bottom nav bar") ──
+          // Two things are true on the native iOS shell: the WebView's 100dvh is
+          // TALLER than the painted screen (the same 848 vs 930 mismatch already
+          // logged for the iPhone PWA), and the dialog was centred with
+          // translate-y-[-50%] inside that taller box. So its top slid under the
+          // mobile header and its bottom under the bottom nav, which reads as
+          // "hidden behind the bars" no matter how high the z-index is. The
+          // dialog is now centred on the VISIBLE band between the two safe-area
+          // insets and can never be taller than that band. z-[10200] on top of
+          // the primitive's z-[10001] keeps it above the header (z-50), the
+          // bottom nav (z-150) and the 10000/10001 dialog layer.
+          top: 'calc(var(--app-inset-top, 0px) + (100dvh - var(--app-inset-top, 0px) - var(--app-inset-bottom, 0px)) / 2)',
+          maxHeight: 'calc(100dvh - var(--app-inset-top, 0px) - var(--app-inset-bottom, 0px) - 1rem)',
           ...(mainAreaCentered && leftInset > 0
             ? { left: `calc(${leftInset}px + (100vw - ${leftInset}px) / 2)` }
             : {}),
