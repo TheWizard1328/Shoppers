@@ -104,6 +104,35 @@ export function getRegistrationDiagnostics() {
  *
  * Returns { ok, token } or { ok: false, reason }.
  */
+/**
+ * Short platform tag for the PushState log lines: android / ios / web.
+ */
+function _pushPlatformTag() {
+  try {
+    return getCapacitorPlatform() || 'unknown';
+  } catch (_) {
+    return 'unknown';
+  }
+}
+
+/**
+ * One visible warning when the OS is blocking this device's notifications.
+ *
+ * A blocked permission is invisible from the inside: the app looks healthy, the
+ * server reports every push as sent, and nothing ever appears. The owner spent a
+ * night chasing exactly that, so the app now says it out loud, once per session,
+ * instead of failing quietly. Only a native device can be in this state.
+ */
+function _notifyUserPushBlocked() {
+  try {
+    if (window.__rxPushBlockedWarned) return;
+    window.__rxPushBlockedWarned = true;
+    import('sonner').then(({ toast }) => {
+      toast.error('Notifications are blocked on this device. Open Android Settings > Apps > RxDeliver > Notifications and allow them, then reopen the app.');
+    }).catch(() => {});
+  } catch (_) { /* a warning must never break boot */ }
+}
+
 export async function initNativePushNotifications(userId) {
   if (!userId) return { ok: false, reason: 'no_user_id' };
   if (!isNativePushAvailable()) return { ok: false, reason: 'not_native' };
@@ -240,8 +269,23 @@ export async function initNativePushNotifications(userId) {
           }
         }
 
+        // ARRIVAL LOG (owner report Dec 21 2026): the only way to tell "FCM never
+        // reached this device" apart from "it arrived and the OS hid it" is to
+        // record the arrival itself. warn, not log, because console.log is
+        // stripped from production builds.
+        console.warn(`[PushState] ARRIVED platform=${_pushPlatformTag()} title="${String(notifTitle).slice(0, 40)}" type=${extraData?.type || '-'} interactive=${isInteractive} vis=${document.visibilityState}`);
+
         try {
           const { LocalNotifications } = await import('@capacitor/local-notifications');
+          // The fallback card is worthless without the display permission, and
+          // schedule() used to be called without ever asking for it.
+          try {
+            let lp = await LocalNotifications.checkPermissions();
+            if (lp?.display === 'prompt') lp = await LocalNotifications.requestPermissions();
+            if (lp?.display !== 'granted') {
+              console.warn(`[PushState] LOCAL_BLOCKED display=${lp?.display || 'unknown'} — the app cannot draw its own card either`);
+            }
+          } catch (_) { /* permission probe is best effort */ }
           const notifId = Math.floor(Math.random() * 100000) + 1;
           const notifConfig = {
             id: notifId,
@@ -265,9 +309,9 @@ export async function initNativePushNotifications(userId) {
             notifConfig.actionTypeId = 'AVAILABILITY_ACTIONS';
           }
           await LocalNotifications.schedule({ notifications: [notifConfig] });
-          console.log('[NativePush] Local notification displayed:', notifId, notifTitle, 'interactive:', isInteractive);
+          console.warn(`[PushState] LOCAL_SHOWN id=${notifId} title="${String(notifTitle).slice(0, 40)}"`);
         } catch (err) {
-          console.error('[NativePush] Failed to display local notification:', err?.message);
+          console.warn(`[PushState] LOCAL_FAILED ${err?.message || String(err)}`);
         }
       });
 
@@ -345,10 +389,23 @@ export async function initNativePushNotifications(userId) {
     }
 
     if (permStatus.receive !== 'granted') {
-      console.warn('[NativePush] Permission not granted');
+      // OWNER REPORT (Dec 21 2026): "in app messages are coming in but no Push
+      // notifications are working now. Not even any push notification are
+      // coming to any of my devises." A denied notification permission is the
+      // one state that silences EVERY path at once while the server keeps
+      // reporting success: FCM still accepts the send (a token exists without
+      // the permission), Android then refuses to draw the card, and this init
+      // returns before registering the JS listener, so the app's own fallback
+      // card never runs either. It used to leave one vague line in the console,
+      // which is stripped from production builds. It now logs a single parseable
+      // PushState line (warn survives Terser and reaches RemoteLogEntry) and
+      // tells the user, because only they can flip the OS switch.
+      console.warn(`[PushState] BLOCKED platform=${_pushPlatformTag()} perm=${permStatus.receive} — the OS is refusing to draw cards for this app; enable notifications in Android Settings > Apps > RxDeliver > Notifications`);
       _lastRegistrationResult = { ok: false, reason: 'permission_denied', ts: Date.now() };
+      _notifyUserPushBlocked();
       return { ok: false, reason: 'permission_denied' };
     }
+    console.warn(`[PushState] OK platform=${_pushPlatformTag()} perm=granted — registering FCM token`);
 
     await PushNotifications.register();
     _nativePushInitialized = true;
