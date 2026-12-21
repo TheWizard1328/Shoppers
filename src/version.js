@@ -209,7 +209,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // (container padding, its ::after strip and --app-inset-bottom) so there is exactly one value;
 // the web-side measured guard floors at 20px instead of 34px. Net: ~20px less dead space with
 // ~6px of air over the pill. [IOSSafeArea] logging is kept so the next report is measured.
-export const WEB_VERSION = 0;
+export const WEB_VERSION = 459;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
