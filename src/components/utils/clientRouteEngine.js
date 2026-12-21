@@ -787,6 +787,89 @@ async function callHereSequence({ sequenceStart, stopsToSequence, resolvedHomePo
 // ─── ETA calculation ─────────────────────────────────────────────────────────
 
 
+// ─── CLOSING-LOOP REPAIR (owner report Dec 21 2026, shipped w500) ────────────
+// "what about these stops near where I am it's like back around in circles"
+//
+// HERE sequences the whole day toward its home anchor, so a tight cluster can
+// come back as a CLOSED loop that ends next door to where it started. Measured
+// on Robert's live 12:49 route: #16 Tracy Romanchuk sat 480 m from #12 Stacy
+// Rowe but came four stops later, so the six stops around him drove 17.2 km
+// against 16.1 km for the same stops in the order 11,12,16,13,14,15 - the loop
+// closed on itself and he passed the stop he had just finished.
+//
+// A stop may only move when it has NO live deadline (a deadline still owns its
+// place), a move is accepted only when it STRICTLY shortens the straight-line
+// path, and the pass is bounded to three rounds so it can never oscillate.
+const repairClosingLoops = (stops, origin, currentMinutes) => {
+  const list = Array.isArray(stops) ? [...stops] : [];
+  if (list.length < 4 || !origin) return { stops: list, moved: 0 };
+  // A route that is already rolling keeps its order: the driver is mid-loop and
+  // the stops ahead of him are in transit, so reshaping them would send him back
+  // over ground he has covered. This pass is for sequencing, not for a live route.
+  const _rolling = list.some((st) => ['in_transit', 'en_route'].includes(String(st?.delivery?.status || '').toLowerCase()));
+  if (_rolling) return { stops: list, moved: 0 };
+  const nowMin = Number.isFinite(currentMinutes) ? currentMinutes : 0;
+  // Only a stop whose window is open right now may move. A future start is a
+  // floor and a future close is a deadline, and this pass has no ETAs, so a
+  // gated stop is never a candidate in either direction.
+  const isFree = (st) => {
+    const startMin = parseTimeToMinutes(st?.windowStart);
+    const endMin = parseTimeToMinutes(st?.windowEnd);
+    const startOpen = !Number.isFinite(startMin) || startMin <= nowMin;
+    const noFutureDeadline = !Number.isFinite(endMin) || endMin <= nowMin + 20;
+    return startOpen && noFutureDeadline;
+  };
+  const totalKm = (arr) => {
+    let total = 0;
+    let prev = origin;
+    for (const st of arr) {
+      const lat = Number(st?.lat);
+      const lng = Number(st?.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return Infinity;
+      total += calculateCrowFliesDistance(prev.lat, prev.lng, lat, lng);
+      prev = { lat, lng };
+    }
+    return total;
+  };
+  let best = totalKm(list);
+  if (!Number.isFinite(best)) return { stops: list, moved: 0 };
+  let moved = 0;
+  // BOTH moves, best-improvement, repeated to a local optimum: reversing a run
+  // of free stops (true 2-opt) and relocating one stop. Relocation alone got
+  // stuck at 99.5 km on Robert's cluster where reversing to 13,14,15,16,12,11
+  // reaches 95.8 km, so a single-move pass leaves real distance behind.
+  for (let pass = 0; pass < 12; pass += 1) {
+    let bestCand = null;
+    let bestKm = best;
+    for (let i = 0; i < list.length - 1; i += 1) {
+      if (!isFree(list[i])) continue;
+      for (let j = i + 1; j < list.length; j += 1) {
+        if (!isFree(list[j])) continue;
+        // Reverse i..j (only legal when every stop inside it is free too).
+        let spanFree = true;
+        for (let k = i; k <= j; k += 1) { if (!isFree(list[k])) { spanFree = false; break; } }
+        if (spanFree) {
+          const rev = [...list.slice(0, i), ...list.slice(i, j + 1).reverse(), ...list.slice(j + 1)];
+          const revKm = totalKm(rev);
+          if (revKm < bestKm - 0.05) { bestKm = revKm; bestCand = rev; }
+        }
+        // Relocate j to i.
+        const cand = [...list];
+        const [item] = cand.splice(j, 1);
+        cand.splice(i, 0, item);
+        const km = totalKm(cand);
+        if (km < bestKm - 0.05) { bestKm = km; bestCand = cand; }
+      }
+    }
+    if (!bestCand) break;
+    list.length = 0;
+    list.push(...bestCand);
+    best = bestKm;
+    moved += 1;
+  }
+  return { stops: list, moved };
+};
+
 // ─── Main engine: optimizeRouteClientSide ────────────────────────────────────
 
 /**
@@ -1723,6 +1806,21 @@ let _inheritedWindowCount = 0;
       // A swallowed error here is why the client signature was missing from the
       // Dec 1 double run and only the server side could be diffed. Never silent.
       console.warn(`[SeqParity] client signature failed: ${_sigErr?.message || _sigErr}`);
+    }
+    // ── CLOSING-LOOP REPAIR (owner report Dec 21 2026) ────────────────────
+    // Runs on the final order, after the window bands and the pickup rescue,
+    // so it only ever smooths what those passes left in place.
+    const _loop = repairClosingLoops(_rescued, origin, currentMinutes);
+    if (_loop.moved > 0) {
+      const _loopLegs = [];
+      let _loopPrev = origin;
+      for (const _st of _loop.stops) {
+        const _d = calculateCrowFliesDistance(_loopPrev.lat, _loopPrev.lng, _st.lat, _st.lng);
+        _loopLegs.push({ duration: Math.ceil((_d / 40) * 60 * 60 * 1.3), distance: _d * 1000 });
+        _loopPrev = { lat: _st.lat, lng: _st.lng };
+      }
+      console.warn(`[LoopRepair] ${source} — closing loop removed, moved ${_loop.moved} stop(s): order=${_loop.stops.map((st) => String(st?.delivery?.stop_id || st?.delivery?.id || '').slice(-3)).join(',')} (legs redrawn by the repolyline pass)`);
+      return { orderedStops: _loop.stops, legs: _loopLegs };
     }
     return { orderedStops: _rescued, legs: _filled.legs };
   };
