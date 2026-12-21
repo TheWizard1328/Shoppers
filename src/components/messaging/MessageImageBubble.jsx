@@ -22,7 +22,7 @@ function MessageImageBubble({ message, isOwnMessage, showSenderName }) {
   return (
     <>
       <div
-        className="rounded-2xl px-2 py-2 rounded-bl-sm max-w-[80%] shadow-sm"
+        className="rounded-2xl px-2 py-2 rounded-bl-sm max-w-[85%] shadow-sm"
         style={bubbleStyle}
       >
         {showSenderName && !isOwnMessage && (

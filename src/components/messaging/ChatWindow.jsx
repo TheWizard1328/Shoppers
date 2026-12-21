@@ -609,7 +609,7 @@ function ChatWindow({
 
 
               <div
-                className="rounded-2xl px-4 py-2 rounded-bl-sm max-w-[80%] shadow-sm"
+                className="rounded-2xl px-4 py-2 rounded-bl-sm max-w-[85%] shadow-sm"
                 style={{
                   background: isOwnMessage ? '#10b981' : 'var(--bg-white)',
                   color: isOwnMessage ? '#ffffff' : 'var(--text-slate-900)',

@@ -494,7 +494,7 @@ export default function PatientMessaging({ patient, open, onClose, onUnreadChang
         >
           {deletingId === m.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
         </button>
-        <div className={`max-w-[80%] rounded-2xl px-3 py-2 text-sm shadow-sm ${
+        <div className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm shadow-sm ${
           mine
             ? 'bg-green-600 text-white rounded-br-sm'
             : 'bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-bl-sm'
