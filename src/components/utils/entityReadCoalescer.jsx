@@ -358,7 +358,11 @@ export function installEntityReadCoalescer(base44, options = {}) {
               // answer for the exact same read. Failing here would blank a panel
               // AND invite an immediate retry into the same closed window.
               if (isRateLimitError(error)) {
+                // A 429 still spent a request against the caller-wide cap, so it
+                // counts toward this device's window too: otherwise a device in a
+                // storm keeps firing because only successes were being counted.
                 noteRateLimit(Date.now());
+                noteServerRead(key, Date.now());
                 const good = lastGood.get(key);
                 if (good && Date.now() - good.at <= staleMaxMs) {
                   stats.servedStale += 1;
