@@ -10,6 +10,7 @@ import { initEncryption } from "@/components/utils/idbCrypto";
 import { PatientSessionManager } from '@/components/patient-portal/PatientSessionManager';
 import GoogleIcon from "@/components/GoogleIcon";
 import { isCapacitorNativeApp } from '@/components/utils/locationProviders/capacitorRuntime';
+import { shouldUseInAppAuthSheet, openAuthSheet } from '@/components/utils/nativeOAuth';
 import { shouldAutoFocus } from '@/components/utils/touchDevice';
 
 // When running inside the native APK, OAuth must redirect back to the app.
@@ -146,10 +147,23 @@ export default function Login() {
     }
   };
 
-  const handleGoogle = () => base44.auth.loginWithProvider("google", OAUTH_REDIRECT);
-  const handleMicrosoft = () => base44.auth.loginWithProvider("microsoft", OAUTH_REDIRECT);
-  const handleFacebook = () => base44.auth.loginWithProvider("facebook", OAUTH_REDIRECT);
-  const handleApple = () => base44.auth.loginWithProvider("apple", OAUTH_REDIRECT);
+  // iOS: sign in inside an in-app browser sheet so the whole round trip stays in
+  // the app (owner report Dec 20 2026 — see nativeOAuth.jsx). Android and the
+  // web keep the existing full-page flow, which is proven there.
+  const startProviderLogin = (provider) => {
+    if (shouldUseInAppAuthSheet()) {
+      openAuthSheet(provider, OAUTH_REDIRECT).catch((e) => {
+        console.warn('[Auth] In-app sign-in sheet failed, using the web flow:', e?.message || e);
+        base44.auth.loginWithProvider(provider, OAUTH_REDIRECT);
+      });
+      return;
+    }
+    base44.auth.loginWithProvider(provider, OAUTH_REDIRECT);
+  };
+  const handleGoogle = () => startProviderLogin("google");
+  const handleMicrosoft = () => startProviderLogin("microsoft");
+  const handleFacebook = () => startProviderLogin("facebook");
+  const handleApple = () => startProviderLogin("apple");
 
   // OWNER DECISION (Nov 15 2026): the "Don't have an account? Create one"
   // footer is gone. /register only works with an invite token, so that link

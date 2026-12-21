@@ -201,6 +201,12 @@ export const AuthProvider = ({ children }) => {
           }).catch(() => {});
         }
 
+        // The in-app sign-in sheet (iOS) has done its job: close it so the user
+        // lands straight on the dashboard instead of back on the sheet.
+        import('@/components/utils/nativeOAuth')
+          .then(({ closeAuthSheet }) => closeAuthSheet())
+          .catch(() => {});
+
         console.log('[Auth] Token set from deep link, redirecting to dashboard...');
 
         // Navigate to the dashboard — use a full reload to ensure

@@ -151,7 +151,25 @@ export const APK_SUCCESS_BASELINE = 316;
 // overwritten; a variance that reaches zero removes the line and takes the money
 // back off. Legacy "Rolled over from last pay" lines have no reliable sign and are
 // left alone.
-export const WEB_VERSION = 454;
+// w455 (Dec 20 2026): iPhone sign-in stays inside the app, and the iPhone icon is
+// the dark one. Owner: "when I try to use the app on the iPhone ... the app is on
+// is the white icon and not the gray icon like on the Android APK." (1) His screen
+// recording shows Continue with Google leaving for Chrome, signing in, and "Return
+// to RxDeliver App" bouncing back to Google and the login screen. Capacitor only
+// keeps a navigation inside the WebView for allowNavigation hosts, so Base44's
+// same-origin broker loaded in-app, its 302 to accounts.google.com did not, and iOS
+// handed the flow to the system browser - where the last hop (rxdeliver://auth) is
+// a custom scheme from a web page, which Chrome on iPhone will not follow. iOS now
+// opens the sign-in in an in-app browser sheet (@capacitor/browser, SFSafariVC):
+// Google accepts that context, the user never leaves the app, and the callback's
+// custom-scheme hop closes the sheet and hands the URL to the app, which AuthContext
+// already consumes. Android keeps its proven external-Chrome flow untouched; if the
+// plugin is ever missing the sheet call rejects and falls back to the web flow.
+// (2) The iOS app icon was the white-background/blue-green mark while Android is
+// the near-black #0A0A0B launcher with the white mark, so the iOS 1024 asset is now
+// rendered from Android's own ic_launcher_foreground over #0A0A0B at the same 66%
+// adaptive-icon proportions.
+export const WEB_VERSION = 455;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
