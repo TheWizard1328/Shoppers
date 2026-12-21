@@ -302,7 +302,13 @@ Deno.serve(async (req) => {
               tag: tag || 'rxdeliver',
               // CHANNEL ROUTING (owner request Oct 26 2026): event-specific
               // channels get their own Android sound/vibration settings.
-              channel_id: channel || 'default',
+              // DEFAULT CHANNEL MOVED (owner report Dec 21 2026): every push
+              // with no explicit channel used to land on Android's 'default',
+              // which the app creates at IMPORTANCE_DEFAULT — no heads-up, no
+              // sound of its own. The app now creates 'rx_general' at HIGH
+              // importance with sound and vibration at start-up, so an OS-drawn
+              // card is loud instead of quietly filing itself away.
+              channel_id: channel || 'rx_general',
               icon: 'ic_stat_notify',
               color: '#22c55e',
             };

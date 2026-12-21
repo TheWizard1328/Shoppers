@@ -79,6 +79,9 @@ export function getKnownFcmToken() {
     return localStorage.getItem(FCM_TOKEN_STORE) || '';
   } catch { return _lastFcmToken || ''; }
 }
+// Dedicated Android notification channel (see the createChannel call in init).
+const PUSH_CHANNEL_ID = 'rx_general';
+
 let _registrationListenerAdded = false;
 let _lastRegistrationResult = null;
 let _registrationTimeout = null;
@@ -300,6 +303,8 @@ export async function initNativePushNotifications(userId) {
             // Small status-bar icon stays — monochrome silhouette, tinted brand green.
             smallIcon: 'ic_stat_notify',
             iconColor: '#22c55e',
+            // The loud channel created at init, not the plugin's quiet 'default'.
+            channelId: PUSH_CHANNEL_ID,
             // Cancellations are silent: the app plays its own soft chime.
             ...(extraData?.type === 'emergency_cancelled' ? { sound: null } : {}),
           };
@@ -379,6 +384,33 @@ export async function initNativePushNotifications(userId) {
           }
         });
       } catch (_) { /* non-critical */ }
+    }
+
+    // ── LOUD ALERT CHANNEL (owner report Dec 21 2026: "in app messages are
+    // coming in but no Push notifications are working now") ────────────────
+    // Every card the app raises went to Android's channel id 'default', which
+    // the plugin creates at IMPORTANCE_DEFAULT: no heads-up, no sound of its
+    // own, and if that channel is ever muted or turned down on a device, every
+    // push from every path disappears at once while the server still reports
+    // success. A dedicated channel is created here, at app start, with HIGH
+    // importance, sound and vibration, so pushes have a loud home of their own
+    // that no other app setting can quietly silence. Creating a channel is
+    // idempotent and Android keeps the user's own choice once it exists.
+    try {
+      const { LocalNotifications } = await import('@capacitor/local-notifications');
+      await LocalNotifications.createChannel({
+        id: PUSH_CHANNEL_ID,
+        name: 'RxDeliver alerts',
+        description: 'Messages, assigned stops and account alerts',
+        importance: 5,
+        visibility: 1,
+        sound: 'default',
+        vibration: true,
+        lights: true,
+      });
+      console.warn(`[PushState] CHANNEL_READY id=${PUSH_CHANNEL_ID}`);
+    } catch (err) {
+      console.warn(`[PushState] CHANNEL_FAILED ${err?.message || String(err)}`);
     }
 
     let permStatus = await PushNotifications.checkPermissions();
