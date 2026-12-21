@@ -33,6 +33,27 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // Called when the application is about to terminate. Save data if appropriate. See also applicationDidEnterBackground:.
     }
 
+    // ── REMOTE NOTIFICATIONS (owner report Dec 21 2026) ─────────────────────
+    // This AppDelegate is a plain UIResponder, not Capacitor's CAPAppDelegate,
+    // so nothing forwarded the APNs registration result to the push plugin.
+    // iOS called these two methods on the delegate, they did not exist, and the
+    // device token was dropped on the floor: the plugin's `registration` event
+    // never fired, so the app sat on "Waiting for token" and then logged
+    // "FCM did not return a token within 15s" even though iOS had already
+    // approved notifications. These two forwarders are exactly what
+    // CAPAppDelegate does, and they are what the plugin listens for.
+    func application(_ application: UIApplication,
+                     didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        NotificationCenter.default.post(name: .capacitorDidRegisterForRemoteNotifications,
+                                        object: deviceToken)
+    }
+
+    func application(_ application: UIApplication,
+                     didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        NotificationCenter.default.post(name: .capacitorDidFailToRegisterForRemoteNotifications,
+                                        object: error)
+    }
+
     func application(_ application: UIApplication,
                      configurationForConnecting connectingSceneSession: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {

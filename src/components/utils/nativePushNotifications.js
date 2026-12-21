@@ -408,7 +408,9 @@ export async function initNativePushNotifications(userId) {
     // that no other app setting can quietly silence. Creating a channel is
     // idempotent and Android keeps the user's own choice once it exists.
     try {
-      if (_pushPlatformTag() !== 'android') throw new Error('not_android');
+      // Channels are an Android concept; iOS has nothing to create here and
+      // must not log a failure for it.
+      if (_pushPlatformTag() !== 'android') throw { silent: true };
       const { LocalNotifications } = await import('@capacitor/local-notifications');
       await LocalNotifications.createChannel({
         id: PUSH_CHANNEL_ID,
@@ -422,7 +424,7 @@ export async function initNativePushNotifications(userId) {
       });
       console.warn(`[PushState] CHANNEL_READY id=${PUSH_CHANNEL_ID}`);
     } catch (err) {
-      console.warn(`[PushState] CHANNEL_FAILED ${err?.message || String(err)}`);
+      if (!err?.silent) console.warn(`[PushState] CHANNEL_FAILED ${err?.message || String(err)}`);
     }
 
     let permStatus = await PushNotifications.checkPermissions();
@@ -458,8 +460,23 @@ export async function initNativePushNotifications(userId) {
     if (_registrationTimeout) clearTimeout(_registrationTimeout);
     _registrationTimeout = setTimeout(() => {
       if (_lastRegistrationResult?.reason === 'waiting_for_token') {
-        _lastRegistrationResult = { ok: false, reason: 'token_timeout', error: 'FCM did not return a token within 15 seconds', ts: Date.now() };
-        console.error('[NativePush] FCM token timeout - registration did not complete within 15s');
+        const _ios = _pushPlatformTag() === 'ios';
+        _lastRegistrationResult = {
+          ok: false,
+          reason: 'token_timeout',
+          // The old wording always blamed FCM, which is Android-only. On iOS the
+          // token comes from APNs, and a timeout there means iOS never handed
+          // one back - a push entitlement or delegate-forwarding problem, not
+          // an FCM one (owner report Dec 21 2026: "token timeout, Error: FCM did
+          // not return a token within 15 sec" on the iPhone).
+          error: _ios
+            ? 'APNs did not return a device token within 15 seconds'
+            : 'FCM did not return a token within 15 seconds',
+          ts: Date.now(),
+        };
+        console.error(_ios
+          ? '[NativePush] APNs token timeout - iOS did not hand back a device token within 15s'
+          : '[NativePush] FCM token timeout - registration did not complete within 15s');
       }
     }, 15000);
 
