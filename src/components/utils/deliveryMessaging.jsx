@@ -74,7 +74,19 @@ export async function sendPushForNotification({ receiverId, senderName, content,
       if (reply_to) payload.data.reply_to = reply_to;
       if (reply_to_name) payload.data.reply_to_name = reply_to_name;
     }
-    const res = await base44.functions.invoke('sendPushNotification', payload);
+    // ONE RETRY. A transient 500 from the send function used to lose the push
+    // outright: the owner saw the in-app message banner and no notification while
+    // the client logged "Push notification failed: Request failed with status code
+    // 500" (Dec 21 2026). The work is idempotent from the caller's side (same tag,
+    // same payload), so a single retry after 800ms is safe and covers a cold-start
+    // or rate-limited function.
+    let res;
+    try {
+      res = await base44.functions.invoke('sendPushNotification', payload);
+    } catch (firstError) {
+      await new Promise((r) => setTimeout(r, 800));
+      res = await base44.functions.invoke('sendPushNotification', payload);
+    }
     // Unwrap axios .data if present
     const data = res?.data ?? res;
     if (data?.sent > 0) {

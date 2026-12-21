@@ -255,6 +255,13 @@ Deno.serve(async (req) => {
     // back online, FCM delivers the whole queued backlog at once; other devices
     // already showed/cleared those, so the device must not re-flood. The default
     // tag also makes same-age pushes collapse to the newest one on screen.
+    // HANDLER-SCOPE flag. The per-subscription callback had its own copy, and the
+    // summary line below referenced that inner name, so EVERY invocation threw
+    // "actionsPresent is not defined" AFTER the sends had already gone out: the client
+    // saw HTTP 500 (owner's log 07:54:30 "[deliveryMessaging] Push notification
+    // failed: Request failed with status code 500") even though Apple and FCM had
+    // accepted the push. Declared once here, used by both the callback and the summary.
+    const actionsPresent = Array.isArray(actions) && actions.length > 0;
     const notifData = { title, body, url: absUrl(url), tag: tag || 'rxdeliver', timestamp: Date.now(), requireInteraction: !!requireInteraction };
     if (actions) notifData.actions = actions;
     if (data) notifData.data = data;
@@ -316,7 +323,11 @@ Deno.serve(async (req) => {
       } catch { /* tracing must never break a send */ }
     };
 
-    await Promise.all(subscriptions.map(async (sub) => {
+    // allSettled, not all: with Promise.all one rejecting device rejected the whole
+    // response, so the client got a 500 and any device still in flight (the iPhone
+    // APNs send among them) could be abandoned. Each subscription now settles
+    // independently and a rejection is recorded as that device's failure.
+    const settled = await Promise.allSettled(subscriptions.map(async (sub) => {
       const isFCM = sub.endpoint?.startsWith('fcm://');
 
       // FCM (APK) subscriptions ALWAYS receive pushes — device profile
@@ -333,13 +344,6 @@ Deno.serve(async (req) => {
         }
         if (!deviceEnabled) { skipped++; devices.push({ device: deviceLabelFor(sub), kind: 'web', ok: false, reason: 'disabled_on_device' }); return; }
       }
-
-      // Hoisted out of the FCM branch: the APNs branch reads this too, and when it
-      // was declared inside the FCM block the iOS send threw
-      // "isInteractive is not defined" on EVERY push, which is exactly what the
-      // owner's iPhone row reported as "apns failed:isInteractive is not defined"
-      // (Dec 21 2026). One flag for both transports.
-      const hasActions = Array.isArray(actions) && actions.length > 0;
 
       if (isFCM) {
         const fcmToken = sub.endpoint.replace('fcm://', '');
@@ -497,6 +501,7 @@ Deno.serve(async (req) => {
           topic: APNS_TOPIC,
         }));
         try {
+          await tracePush('info', `[APNS] ATTEMPT token=${apnsToken.slice(0, 8)} title="${String(title).slice(0, 40)}" interactive=${actionsPresent} channel=${channel || '-'}`, sub, { title, interactive: actionsPresent, channel: channel || null });
           const jwt = await getApnsJwt(apnsKeyP8, apnsKeyId, apnsTeamId);
           // Splits the two possible failures apart in the log: a JWT that never
           // builds (key/secret problem) versus a request that never leaves
@@ -505,7 +510,7 @@ Deno.serve(async (req) => {
           const aps: any = { alert: { title, body }, sound: 'default' };
           // Interactive pushes keep their buttons through the category the app
           // registers; the data block below carries the same payload Android gets.
-          if (hasActions) aps.category = 'AVAILABILITY_ACTIONS';
+          if (actionsPresent) aps.category = 'AVAILABILITY_ACTIONS';
           const apnsPayload: any = { aps };
           for (const [k, v] of Object.entries(notifData || {})) {
             if (k === 'title' || k === 'body') continue;
@@ -525,7 +530,7 @@ Deno.serve(async (req) => {
           if (apnsResponse.ok) {
             sent++;
             devices.push({ device: deviceLabelFor(sub), kind: 'apns', ok: true });
-            await tracePush('warn', `[APNS] SENT 200 token=${apnsToken.slice(0, 8)} title="${String(title).slice(0, 40)}" interactive=${hasActions}`, sub, { status: 200, title, interactive: hasActions });
+            await tracePush('warn', `[APNS] SENT 200 token=${apnsToken.slice(0, 8)} title="${String(title).slice(0, 40)}" interactive=${actionsPresent}`, sub, { status: 200, title, interactive: actionsPresent });
             await base44.asServiceRole.entities.PushSubscription
               .update(sub.id, { last_used_at: new Date().toISOString() })
               .catch(() => {});
@@ -578,11 +583,21 @@ Deno.serve(async (req) => {
       }
     }));
 
+    settled.forEach((r: any, i: number) => {
+      if (r?.status === 'rejected') {
+        const sub = subscriptions[i];
+        const msg = r.reason?.message || String(r.reason);
+        console.log('[sendPush] SUBSCRIPTION REJECTED:', deviceLabelFor(sub), msg.slice(0, 200));
+        errors.push({ endpoint: sub?.endpoint, error: msg });
+        devices.push({ device: deviceLabelFor(sub), kind: 'unknown', ok: false, reason: `rejected:${msg.slice(0, 60)}` });
+      }
+    });
+
     console.log('[sendPush] === SUMMARY === sent:', sent, 'fcmSent:', fcmSent, 'webSent:', webSent, 'skipped:', skipped, 'removed:', removed, 'errors:', errors.length);
     const apnsTried = devices.filter((d: any) => d.kind === 'apns').length;
     await tracePush(
       errors.length ? 'warn' : 'info',
-      `[APNS] SEND user=${user_id} title="${String(title).slice(0, 40)}" subs=${subscriptions.length} apnsRows=${apnsTried} sent=${sent} fcm=${fcmSent} errors=${errors.length} interactive=${hasActions} channel=${channel || '-'}`,
+      `[APNS] SEND user=${user_id} title="${String(title).slice(0, 40)}" subs=${subscriptions.length} apnsRows=${apnsTried} sent=${sent} fcm=${fcmSent} errors=${errors.length} interactive=${actionsPresent} channel=${channel || '-'}`,
       null,
       { user_id, title, subs: subscriptions.length, apnsRows: apnsTried, sent, fcmSent, webSent, errors: errors.slice(0, 3), devices },
     );
