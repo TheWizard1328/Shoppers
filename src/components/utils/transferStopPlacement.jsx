@@ -257,7 +257,19 @@ export async function resolveTransferPlacement({
   try {
     const serverPickups = await fetchPickupsForDay(nextDate, targetDriverId);
     existingPickups = dedupePickups([...existingPickups, ...serverPickups]);
-    if (existingPickups.length === 0) {
+    // OWNER REPORT (Dec 21 2026): "when a driver transfers a delivery to another
+    // driver the transfer is creating a pickup and it should not create a pickup".
+    // Both owner rules above are about another DATE (Nov 9: "transferred to
+    // another driver and they have default pickups for that day"; Nov 25: "the
+    // date the stops are being moved to has no pickups yet"), but the branch ran
+    // on a same-date driver move too, so handing one stop to another driver built
+    // that driver's whole default pickup skeleton on a route that never asked for
+    // it. A same-date transfer keeps the pickup the stop was collected on (see
+    // section 2: the PUID never changes), so it creates nothing. Pickups are read
+    // either way, because the start-time corridor still needs the skeleton.
+    if (!dateChanged) {
+      console.log(`[transferPlacement] same-date driver transfer to ${targetDriverName || targetDriverId}: ${existingPickups.length} pickup(s) read, none created`);
+    } else if (existingPickups.length === 0) {
       createdPickups = await createDefaultPickups({ stores, targetDate: nextDate, targetDriverId, targetDriverName, patients });
       console.log(`[transferPlacement] created ${createdPickups.length} default pickup(s) for ${targetDriverName || targetDriverId} on ${nextDate} before transferring the stop (the date had none)`);
     } else {
@@ -279,7 +291,10 @@ export async function resolveTransferPlacement({
     return (Number(m[1]) * 60 + Number(m[2])) >= 15 * 60 ? 'PM' : 'AM';
   };
   const movedSlot = slotOfStart(delivery.delivery_time_start) || slotOfStart(delivery.delivery_time_eta);
-  if (movedSlot && delivery.store_id) {
+  // Same owner report: the Bonnie Doon rule is a DATE rule (a PM stop landing on
+  // a day that already had its AM pickups). A same-date driver transfer creates
+  // nothing, so this stays behind the date test too.
+  if (dateChanged && movedSlot && delivery.store_id) {
     const _hasOwn = [...existingPickups, ...createdPickups].some((p) => String(p.store_id || '') === String(delivery.store_id)
       && String(slotOfStart(p.delivery_time_start) || '') === movedSlot);
     if (!_hasOwn) {
