@@ -6,7 +6,8 @@
  *
  * What this does: while the App Owner or an app admin has the app open, a small
  * toast announces every store owner, admin or other staff account that opens the
- * app or signs in, naming the account, its role and how long ago. It is an in-app
+ * app or signs in: "<User Name> has just signed in." with the device type right
+ * justified on the same row (owner's wording, Dec 20 2026). It is an in-app
  * notification only — no push, no sound, nothing stored.
  *
  * How it learns about an open:
@@ -66,23 +67,6 @@ const announcedOpens = new Set();
 // device with a badly skewed clock cannot produce a burst later.
 const STALE_MS = 10 * 60 * 1000;
 
-// Drivers and dispatchers never reach the toast (see nonDriverSignInDiff.js), so
-// the only roles that can appear here are admin, store owner and plain staff.
-const roleLabel = (roles) => {
-  if (roles.includes('admin')) return 'Admin';
-  if (roles.includes('store_owner')) return 'Store account';
-  return 'Staff account';
-};
-
-const timeLabel = (iso) => {
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return 'just now';
-  const mins = Math.floor((Date.now() - ms) / 60000);
-  if (mins < 1) return 'just now';
-  if (mins === 1) return '1 min ago';
-  return `${mins} min ago`;
-};
-
 export default function NonDriverSignInAlerts({ currentUser }) {
   const { appUsers } = useAppData() || {};
   const seenRef = useRef(new Map());
@@ -111,22 +95,39 @@ export default function NonDriverSignInAlerts({ currentUser }) {
       primedRef.current = true;
       return;
     }
-    announcements.forEach(({ user, roles }) => {
+    announcements.forEach(({ user }) => {
       const stampMs = Date.parse(user.last_seen_at);
       if (!Number.isFinite(stampMs) || Date.now() - stampMs > STALE_MS) return;
       const key = `${user.id}|${user.last_seen_at}`;
       if (announcedOpens.has(key)) return;
       announcedOpens.add(key);
       if (announcedOpens.size > 200) announcedOpens.clear();
-      toast(`${user.user_name || 'A staff account'} opened the app`, {
-        // The id doubles as the toast's data-testid, which is how a tap finds it
-        // (see src/components/ui/sonner.jsx). Passing an id also makes sonner
-        // collapse a repeat of the same open instead of stacking another toast.
-        id: key,
-        testId: key,
-        description: `${roleLabel(roles)} · ${timeLabel(user.last_seen_at)}`,
-        duration: TOAST_MS,
-      });
+      // OWNER REQUEST (Dec 20 2026): the wording is now "<User Name> has just
+      // signed in." on the left with the device type right justified on the same
+      // row, replacing the old "opened the app" line plus a role/elapsed
+      // description underneath. Passing JSX makes sonner render the toast
+      // UNSTYLED (its card look is gated on data-styled), so the card's own
+      // padding, border, radius, background, width and row layout are supplied
+      // by className here, using the app's theme tokens so dark mode follows.
+      const device = user.last_seen_device || '';
+      toast(
+        <>
+          <span className="truncate">{`${user.user_name || 'A staff account'} has just signed in.`}</span>
+          {device ? (
+            <span className="shrink-0 pl-3 text-xs opacity-60">{device}</span>
+          ) : null}
+        </>,
+        {
+          // The id doubles as the toast's data-testid, which is how a tap finds it
+          // (see src/components/ui/sonner.jsx). Passing an id also makes sonner
+          // collapse a repeat of the same open instead of stacking another toast.
+          id: key,
+          testId: key,
+          duration: TOAST_MS,
+          className:
+            'pointer-events-auto flex w-[var(--width)] items-center justify-between gap-2 rounded-lg border border-border bg-background px-4 py-3 text-sm text-foreground shadow-lg',
+        }
+      );
       // Hard backstop: dismiss on our own clock so hovering the stack cannot
       // keep an alert on screen. Dismissing an already-gone toast is a no-op.
       setTimeout(() => toast.dismiss(key), TOAST_MS);
