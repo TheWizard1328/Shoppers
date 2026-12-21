@@ -79,6 +79,22 @@ const HorizontalPickupCards = React.forwardRef((props, ref) => {
   const autoScrollEnabledRef = React.useRef(true);
   const touchStartXRef = React.useRef(null);
   const touchStartYRef = React.useRef(null);
+  // iOS SWIPE (owner report Dec 21 2026): "whether it's the pwa or the IOS app
+  // they cannot swipe the stop cards we can touch to expand we can access the
+  // buttons and the menus on the stop card but they stop cards won't swipe left
+  // or right". The rail pages with NATIVE horizontal scrolling, and on WebKit
+  // that never starts: the rail is pointer-events-none (w436, so the map beside
+  // an expanded card stays tappable), so the touch that begins on a card is
+  // never picked up as a scroll on the scrolling box. Android is unaffected.
+  // iOS therefore drives the scroll itself from the touch handlers below.
+  const touchStartScrollRef = React.useRef(0);
+  const swipeDrivenRef = React.useRef(false);
+  const suppressCardClickUntilRef = React.useRef(0);
+  const isIosTouch = React.useMemo(() => {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }, []);
   const { isMobile } = useDevice();
   const { deviceType } = useDevice();
   const isTabletPortrait = deviceType === 'Tablet' && getOrientation() === 'portrait';
@@ -442,6 +458,8 @@ const HorizontalPickupCards = React.forwardRef((props, ref) => {
     if (!touch) return;
     touchStartXRef.current = touch.clientX;
     touchStartYRef.current = touch.clientY;
+    touchStartScrollRef.current = containerRef.current?.scrollLeft || 0;
+    swipeDrivenRef.current = false;
     fabInteractionLockRef.current = 0;
     manualSwipeUnlockUntilRef.current = Date.now() + 3500;
     if (typeof window !== 'undefined') {
@@ -470,6 +488,20 @@ const HorizontalPickupCards = React.forwardRef((props, ref) => {
 
     const deltaX = touch.clientX - startX;
     const deltaY = touch.clientY - startY;
+
+    // iOS: move the rail with the finger. 1:1, no momentum — the release snaps
+    // to the nearest card centre, which is what the snap points did natively.
+    if (isIosTouch && !isDesktopFanLayout) {
+      if (Math.abs(deltaX) > 6 && Math.abs(deltaX) > Math.abs(deltaY)) {
+        const rail = containerRef.current;
+        if (rail) {
+          rail.scrollLeft = touchStartScrollRef.current - deltaX;
+          swipeDrivenRef.current = true;
+        }
+      }
+      if (Math.abs(deltaX) <= Math.abs(deltaY)) return;
+    }
+
     if (Math.abs(deltaX) < 16 || Math.abs(deltaX) <= Math.abs(deltaY)) return;
     if (fabInteractionLockRef.current) return;
 
@@ -490,6 +522,32 @@ const HorizontalPickupCards = React.forwardRef((props, ref) => {
     touchStartXRef.current = null;
     touchStartYRef.current = null;
     fabInteractionLockRef.current = 0;
+
+    // iOS: snap to the nearest card and swallow the click a swipe would
+    // otherwise deliver to the card underneath the finger (a native scroll
+    // suppresses that click for us on Android; a JS-driven one does not).
+    if (swipeDrivenRef.current) {
+      const rail = containerRef.current;
+      if (rail && rail.children?.length) {
+        const railRect = rail.getBoundingClientRect();
+        const centerX = railRect.left + railRect.width / 2;
+        let bestChild = null;
+        let bestDist = Infinity;
+        Array.from(rail.children).forEach((child) => {
+          const r = child.getBoundingClientRect();
+          const d = Math.abs((r.left + r.width / 2) - centerX);
+          if (d < bestDist) { bestDist = d; bestChild = child; }
+        });
+        if (bestChild) {
+          const r = bestChild.getBoundingClientRect();
+          const delta = (r.left + r.width / 2) - centerX;
+          try { rail.scrollTo({ left: rail.scrollLeft + delta, behavior: 'smooth' }); }
+          catch (_) { rail.scrollLeft = rail.scrollLeft + delta; }
+        }
+      }
+      suppressCardClickUntilRef.current = Date.now() + 500;
+      swipeDrivenRef.current = false;
+    }
     manualSwipeUnlockUntilRef.current = Date.now() + 1500;
     if (typeof window !== 'undefined') {
       // Do NOT re-arm __isUserCardSwipe here (Oct 8 2026 bug fix): this ran
@@ -611,9 +669,13 @@ const HorizontalPickupCards = React.forwardRef((props, ref) => {
         scrollbarWidth: 'none',
         msOverflowStyle: 'none',
         WebkitOverflowScrolling: 'touch',
-        touchAction: 'pan-x',
-        scrollSnapType: isMobile ? 'x mandatory' : 'none',
-        scrollSnapStop: isMobile ? 'always' : 'normal',
+        // pan-x hands the horizontal gesture to the browser, which is what
+        // Android wants. iOS needs pan-y so the horizontal gesture reaches the
+        // touch handlers above, and no mandatory snap so the finger-driven
+        // scrollLeft is not fought by the engine mid-drag.
+        touchAction: isIosTouch ? 'pan-y' : 'pan-x',
+        scrollSnapType: isMobile && !isIosTouch ? 'x mandatory' : 'none',
+        scrollSnapStop: isMobile && !isIosTouch ? 'always' : 'normal',
         paddingLeft: isMobile ? scrollPadding : '16px',
         paddingRight: isMobile ? scrollPadding : '16px',
         paddingBottom: 0
@@ -621,7 +683,14 @@ const HorizontalPickupCards = React.forwardRef((props, ref) => {
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
       onClickCapture={(e) => {
+        // A finger that swiped the rail must not also open the card it left on.
+        if (Date.now() < suppressCardClickUntilRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         const actionButton = e.target?.closest?.('[data-stopcard-action="start"], [data-stopcard-action="complete"], [data-stopcard-action="restart"]');
         if (!actionButton) return;
 
