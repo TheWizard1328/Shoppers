@@ -874,7 +874,11 @@ async function _performRouteOptimizationInner({
           }
         }
       }
-      const _isStartRun = source === 'start_button' || source === 'terminal_out_of_order';
+      // OWNER SPEC Dec 21 2026: a Start used to force the full repolyline repair
+      // even when the engine had already drawn every active leg, so one optimize
+      // spent TWO Google Directions calls. The engine's own single chain is now
+      // trusted on a Start too, which keeps the budget at one call.
+      const _isStartRun = false;
       const _engineCoveredRoute = _enginePolyLegs >= _activeStopsNeedingLeg && _misStampedLegs === 0;
       const _engineDrewFullSet = engineResult?.polylinesDrawn === true && _enginePolyLegs > 0
         && _engineCoveredRoute && !_isStartRun;
@@ -919,6 +923,16 @@ async function _performRouteOptimizationInner({
         console.warn(`[RouteOptimization] ${source} — full repolyline skipped:`, _relineErr?.message || _relineErr);
       }
       }
+
+      // ── API CALL BUDGET (owner spec Dec 21 2026) ─────────────────────────
+      try {
+        const { getApiBudget } = await import('./apiCallBudget');
+        const _b = getApiBudget();
+        const _cycling = (resolvedDeliveries || []).some((d) => d?.is_cycling_marker === true);
+        const _want = _cycling ? '2 and 2' : '1 and 1';
+        const _ok = _cycling ? (_b.here <= 2 && _b.google <= 2) : (_b.here <= 1 && _b.google <= 1);
+        console.warn(`[ApiBudget] ${source} — here=${_b.here} google=${_b.google} cycling=${_cycling ? 'yes' : 'no'} target=${_want}${_ok ? '' : ' OVER BUDGET'}`);
+      } catch (_) {}
 
       // ── Step 1b: Recalculate tracking numbers into writeBatch (Accept All only) ─
       // Runs AFTER the engine assigns stop_order but BEFORE the bulk DB write,
@@ -1334,6 +1348,12 @@ const _transferQuietUntil = new Map();
 
 export async function performRouteOptimization(params) {
   const _t0 = Date.now();
+  // Owner spec Dec 21 2026: one Google and one HERE call per optimize (two and
+  // two with a cycling loop). Reset here so [ApiBudget] reports THIS run.
+  try {
+    const { resetApiBudget } = await import('./apiCallBudget');
+    resetApiBudget(params?.source || 'optimize');
+  } catch (_) {}
   const _traceRetry = String(params?.source || '') === 'retry';
   // WS-PULSE (owner report Nov 30 2026: "multiple UI updates during server-path
   // optimizations, like one WS notification per changed item"): count every

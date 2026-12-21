@@ -35,6 +35,7 @@ import { generateRoutePolylines, decodeGooglePolyline } from '@/components/utils
 import { filterDeleted } from './deletedDeliveryRegistry';
 import { getWinterModeSettings, winterAdjustedTravelMode } from '@/components/utils/winterModeSettings';
 import { getPolylineRoutePrefs } from '@/components/utils/polylineRoutePrefs';
+import { bumpApiCall } from '@/components/utils/apiCallBudget';
 /**
  * clientRouteEngine.js
  *
@@ -270,6 +271,8 @@ export const getDeliveryCoords = (delivery, patientMap, storeMap) => {
 // opens (owner spec Nov 3 2026: windows "can sway about 30 minutes if need be to
 // optimize better"). The CLOSE side is never widened by this.
 const DELIVERY_EARLY_ARRIVAL_SWAY_MIN = 30;
+// Deadlines are not swayed: a window END is the promise the dispatcher typed.
+const DELIVERY_DEADLINE_SWAY_MIN = 0;
 
 // ─── HERE API: findsequence2 (waypoint sequencing) ────────────────────────────
 
@@ -698,7 +701,12 @@ async function callHereSequence({ sequenceStart, stopsToSequence, resolvedHomePo
         const _earlySway = Math.max(WINDOW_SWAY_MINUTES, DELIVERY_EARLY_ARRIVAL_SWAY_MIN);
         if (Number.isFinite(openMin)) openMin = Math.max(0, openMin - _earlySway);
         let closeMin = parseTimeToMinutes(stop.windowEnd);
-        if (Number.isFinite(closeMin)) closeMin = Math.min(23 * 60 + 59, closeMin + WINDOW_SWAY_MINUTES);
+        // The CLOSE side is the promise and now goes out EXACT: one call means
+        // no ladder, and widening a deadline by the same 30 minutes the open side
+        // gets would quietly let a 15:30 stop run to 16:00 (owner spec Nov 3
+        // 2026: "if there is a delivery end time the optimizer should be able to
+        // place that stop anywhere prior to that end time").
+        if (Number.isFinite(closeMin)) closeMin = Math.min(23 * 60 + 59, closeMin + DELIVERY_DEADLINE_SWAY_MIN);
         // OWNER REPORT (Nov 4 2026): a store pickup is a "not before" collection
         // appointment, never a deadline. Handing HERE a close side for a pickup
         // makes Beverly (14:00-15:30) and Londonderry (16:00-17:00) overlap once
@@ -775,6 +783,7 @@ async function callHereSequence({ sequenceStart, stopsToSequence, resolvedHomePo
     // reached HERE were invisible when a route came back badly ordered.
     console.warn(`[HereGate] sway=±${windowSway} ${_gatedSummary.join(' ')}`);
   }
+  try { bumpApiCall('here'); } catch (_) {}
   const response = await fetch(`https://wps.hereapi.com/v8/findsequence2?${params.toString()}`, {
     signal: AbortSignal.timeout(25000)
   });
@@ -1627,118 +1636,28 @@ let _inheritedWindowCount = 0;
   // Helper: run callHereSequence with time-window fallback, return ordered stops + directionsLegs
   const runHereSequence = async ({ sequenceStart, stops: seqStops, origin, hereMode, withHome, destination }) => {
     if (seqStops.length === 0) return { orderedStops: [], legs: [] };
-    // WIDENED SWAY LADDER (owner report Nov 4 2026): before windows are EVER
-    // dropped, give HERE room — 30 min, then 60, then 90. Previously the first
-    // rejection silently re-ran with no windows at all, which is how a 5:00 PM
-    // stop ended up ahead of a 2:00 PM pickup.
-    let attempt = null;
-    let result = null;
-    let waypoints = [];
-    let interconnections = []; let _acceptedSway = 0;
-    for (const _sway of [0, 30, 60]) {
-      attempt = await callHereSequence({
-        sequenceStart, stopsToSequence: seqStops,
-        resolvedHomePosition: destination || (withHome ? resolvedHomePosition : null),
-        hereApiKey, hereTransportMode: hereMode,
-        deliveryDate, currentLocalTime, currentMinutes, includeTimeWindows: true,
-        windowSway: _sway,
-        driverId, userName: _driverUserName
-      });
-      _acceptedSway = _sway; result = Array.isArray(attempt.data?.results) ? attempt.data.results[0] : null;
-      waypoints = Array.isArray(result?.waypoints) ? result.waypoints : [];
-      interconnections = Array.isArray(result?.interconnections) ? result.interconnections : [];
-      if (attempt.response.ok && result && waypoints.length > 0) break;
-      console.warn(`⚠️ [clientRouteEngine] ${source} — windowed HERE attempt rejected (status=${attempt.response.status}) at ±${_sway} min sway`);
-    }
-
-    // ── DEADLINE-ONLY RETRY (owner report Nov 25 2026, third pass) ─────────
-    // "with 11:50 and then 1:00 PM to a 3:30 end it still optimized the stop
-    // after every other stop, past 6:00 PM." Start gates force HERE to WAIT,
-    // and one conflicting wait makes the whole windowed request infeasible —
-    // HERE then rejects it and the old code re-ran with no windows at all, so
-    // the 3:30 deadline was lost. Owner spec (Nov 3 2026): a delivery END is
-    // the promise, a start only says "not before". Retry with the deadlines
-    // kept and the start gates released BEFORE any window is thrown away.
-    if ((!attempt.response.ok || !result || waypoints.length === 0) && attempt.includeTimeWindows) {
-      const _hasDeadline = seqStops.some((st) => Number.isFinite(parseTimeToMinutes(st.windowEnd)));
-      if (_hasDeadline) {
-        console.warn(`⚠️ [clientRouteEngine] ${source} — HERE rejected the start+end windows; retrying with DEADLINES ONLY (start gates released)`);
-        const _deadlineStops = seqStops.map((st) => (st.windowStart ? { ...st, windowStart: null } : st));
-        const _dlAttempt = await callHereSequence({
-          sequenceStart, stopsToSequence: _deadlineStops,
-          resolvedHomePosition: destination || (withHome ? resolvedHomePosition : null),
-          hereApiKey, hereTransportMode: hereMode,
-          deliveryDate, currentLocalTime, currentMinutes, includeTimeWindows: true,
-          windowSway: 30,
-          driverId, userName: _driverUserName
-        });
-        const _dlResult = Array.isArray(_dlAttempt.data?.results) ? _dlAttempt.data.results[0] : null;
-        const _dlWaypoints = Array.isArray(_dlResult?.waypoints) ? _dlResult.waypoints : [];
-        if (_dlAttempt.response.ok && _dlResult && _dlWaypoints.length > 0) {
-          attempt = _dlAttempt;
-          result = _dlResult;
-          waypoints = _dlWaypoints;
-          interconnections = Array.isArray(_dlResult.interconnections) ? _dlResult.interconnections : [];
-          console.log(`✅ [clientRouteEngine] ${source} — deadline-only sequencing accepted`);
-        }
-      }
-    }
-
-    // ── GRACEFUL DEGRADATION BEFORE DROPPING WINDOWS (owner report Nov 25 2026)
-    // "with 11:50 and then 1:00 PM to a 3:30 end, the optimizer still put Care
-    // Pro's after every other stop, past 6:00 PM." ONE unsatisfiable window makes
-    // HERE reject the ENTIRE windowed request; the old code then re-ran with NO
-    // windows at all, so pure geography decided and a 3:30 deadline could land
-    // dead last. Before windows are thrown away, retry with only the windows
-    // that are still LIVE (close more than 20 min ahead). Expired windows carry
-    // no information anyway — their stops are servable now.
-    if ((!attempt.response.ok || !result || waypoints.length === 0) && attempt.includeTimeWindows) {
-      const _nowMin = Number.isFinite(currentMinutes) ? currentMinutes : 0;
-      let _droppedWindows = 0;
-      const _liveStops = seqStops.map((st) => {
-        const closeMin = parseTimeToMinutes(st.windowEnd);
-        const isLive = Number.isFinite(closeMin) && closeMin > _nowMin + 20;
-        if (isLive) return st;
-        if (st.windowStart || st.windowEnd) _droppedWindows++;
-        return { ...st, windowStart: null, windowEnd: null, windowStartExpired: true };
-      });
-      if (_droppedWindows > 0) {
-        console.warn(`⚠️ [clientRouteEngine] ${source} — HERE rejected the full window set; retrying with ${seqStops.length - _droppedWindows} live window(s), ${_droppedWindows} expired window(s) released`);
-        const _liveAttempt = await callHereSequence({
-          sequenceStart, stopsToSequence: _liveStops,
-          resolvedHomePosition: destination || (withHome ? resolvedHomePosition : null),
-          hereApiKey, hereTransportMode: hereMode,
-          deliveryDate, currentLocalTime, currentMinutes, includeTimeWindows: true,
-          windowSway: 30,
-          driverId, userName: _driverUserName
-        });
-        const _liveResult = Array.isArray(_liveAttempt.data?.results) ? _liveAttempt.data.results[0] : null;
-        const _liveWaypoints = Array.isArray(_liveResult?.waypoints) ? _liveResult.waypoints : [];
-        if (_liveAttempt.response.ok && _liveResult && _liveWaypoints.length > 0) {
-          attempt = _liveAttempt;
-          result = _liveResult;
-          waypoints = _liveWaypoints;
-          interconnections = Array.isArray(_liveResult.interconnections) ? _liveResult.interconnections : [];
-        }
-      }
-    }
-
-    if ((!attempt.response.ok || !result || waypoints.length === 0) && attempt.includeTimeWindows) {
-      console.warn(`⚠️ [clientRouteEngine] ${source} — HERE time-window attempt FAILED (status=${attempt.response.status}), retrying WITHOUT time windows`);
-      usedTimeWindows = false;
-      attempt = await callHereSequence({
-        sequenceStart, stopsToSequence: seqStops,
-        resolvedHomePosition: destination || (withHome ? resolvedHomePosition : null),
-        hereApiKey, hereTransportMode: hereMode,
-        deliveryDate, currentLocalTime, currentMinutes, includeTimeWindows: false,
-        driverId, userName: _driverUserName
-      });
-      result = Array.isArray(attempt.data?.results) ? attempt.data.results[0] : null;
-      waypoints = Array.isArray(result?.waypoints) ? result.waypoints : [];
-      interconnections = Array.isArray(result?.interconnections) ? result.interconnections : [];
-    } else {
-      console.log(`✅ [clientRouteEngine] ${source} — HERE sequencing ${usedTimeWindows ? 'WITH time windows' : 'WITHOUT time windows'} (status=${attempt.response.status}, ${waypoints.length} waypoints)`);
-    }
+    // ── ONE HERE CALL PER LEG (owner spec Dec 21 2026) ─────────────────────
+    // "a route with no cycling markers should only have one Google and one here
+    // API call with a cycling loop it should be two and two".
+    //
+    // The old code climbed a sway ladder (0, then 30, then 60), then retried with
+    // deadlines only, then with live windows only, then with no windows at all:
+    // up to SIX findsequence2 calls for a single optimize. Windows are the only
+    // ordering input now. They go out ONCE with the 30-minute early leeway the
+    // owner already allows (DELIVERY_EARLY_ARRIVAL_SWAY_MIN), and a rejection
+    // falls straight to the crow-flies order instead of spending more calls.
+    const _acceptedSway = DELIVERY_EARLY_ARRIVAL_SWAY_MIN;
+    const attempt = await callHereSequence({
+      sequenceStart, stopsToSequence: seqStops,
+      resolvedHomePosition: destination || (withHome ? resolvedHomePosition : null),
+      hereApiKey, hereTransportMode: hereMode,
+      deliveryDate, currentLocalTime, currentMinutes, includeTimeWindows: true,
+      windowSway: _acceptedSway,
+      driverId, userName: _driverUserName
+    });
+    let result = Array.isArray(attempt.data?.results) ? attempt.data.results[0] : null;
+    let waypoints = Array.isArray(result?.waypoints) ? result.waypoints : [];
+    let interconnections = Array.isArray(result?.interconnections) ? result.interconnections : [];
 
     if (!attempt.response.ok || !result || waypoints.length === 0) {
       console.warn(`[clientRouteEngine] ${source} — HERE sequencing FAILED (mode=${hereMode}, status=${attempt.response.status}), crow-flies fallback`);
@@ -1783,13 +1702,17 @@ let _inheritedWindowCount = 0;
       }
       return { duration: Number(ic?.time || 0), distance: Number(ic?.distance || 0) };
     });
-    // OWNER RULE (Nov 26 2026): a start time is a floor, never an appointment —
-    // fill the idle wait at a not-yet-open stop with the stops behind it.
-    const _banded = enforceWindowBands(ordered.map(i => i.stop), currentMinutes, true);
-    const _filled = fillUnopenedWindowWait(_banded, legs, currentMinutes);
-    // A pickup must never be pushed past its own window close by stops whose
-    // floors are later than the pickup's start (owner report Nov 30 2026).
-    const _rescued = rescueLatePickups(_filled.stops, currentMinutes);
+    // ── ONE ORDERING PASS (owner directive Dec 21 2026) ────────────────────
+    // "Why do we have to keep adding all these extra rules when the time windows
+    // should suffice?" Three local re-sorters used to run right here, and they
+    // could undo both each other and HERE: enforceWindowBands re-sorted by window
+    // bands, fillUnopenedWindowWait pulled stops forward past a not-yet-open
+    // floor, and rescueLatePickups dragged pickups back ahead of later floors.
+    // The windows ARE the ordering input (they ride to HERE as gates), so the
+    // sequence HERE returns now stands as-is. Only the single 2-opt pass below
+    // may touch it, and only for stops whose window is already open.
+    const _rescued = ordered.map((i) => i.stop);
+    const _filled = { stops: _rescued, legs };
     // ── ENGINE PARITY PROBE (owner report Dec 1 2026) ──────────────────────
     // "both engines produced two completely different route optimizations with
     // the exact same stops and time windows". The two engines build their own
@@ -1808,8 +1731,8 @@ let _inheritedWindowCount = 0;
       console.warn(`[SeqParity] client signature failed: ${_sigErr?.message || _sigErr}`);
     }
     // ── CLOSING-LOOP REPAIR (owner report Dec 21 2026) ────────────────────
-    // Runs on the final order, after the window bands and the pickup rescue,
-    // so it only ever smooths what those passes left in place.
+    // The only post-HERE pass left. It smooths the order HERE returned and never
+    // touches a stop whose window is still gated.
     const _loop = repairClosingLoops(_rescued, origin, currentMinutes);
     if (_loop.moved > 0) {
       const _loopLegs = [];

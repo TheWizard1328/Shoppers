@@ -20,6 +20,7 @@ import { haversineKm } from './geoUtils';
 import { getMultiStopRouteGoogle } from '@/components/utils/clientRouteGoogle';
 import { pickDeviationVias } from '@/components/utils/deviationViaPicker';
 import { getPolylineRoutePrefs } from '@/components/utils/polylineRoutePrefs';
+import { bumpApiCall } from '@/components/utils/apiCallBudget';
 import { winterAdjustedTravelMode } from '@/components/utils/winterModeSettings';
 import { getCyclingMarkerDisplayInfo } from '@/components/utils/deliveryTypeUtils';
 
@@ -282,6 +283,7 @@ export async function getMultiStopRouteByProvider(points, transportMode, {
   logPurpose = null,
 } = {}) {
   const _useGoogle = provider === 'google' && !!polylineApiKey;
+  try { bumpApiCall(_useGoogle ? 'google' : 'here'); } catch (_) {}
   if (_useGoogle) {
     return getMultiStopRouteGoogle(points, transportMode, polylineApiKey, {
       driverId,
