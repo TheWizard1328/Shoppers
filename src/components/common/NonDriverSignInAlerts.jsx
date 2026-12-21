@@ -5,9 +5,9 @@
  * notification whenever a non driver has opened the app or signed in."
  *
  * What this does: while the App Owner or an app admin has the app open, a small
- * toast announces every NON-DRIVER account (dispatcher, store owner, admin) that
- * opens the app or signs in, naming the account, its role and how long ago. It is
- * an in-app notification only — no push, no sound, nothing stored.
+ * toast announces every store owner, admin or other staff account that opens the
+ * app or signs in, naming the account, its role and how long ago. It is an in-app
+ * notification only — no push, no sound, nothing stored.
  *
  * How it learns about an open:
  *   1. auth.jsx now stamps `last_seen_at` on EVERY app open / sign-in by a
@@ -20,8 +20,12 @@
  *      layer deliberately treats as a location-only change and never rewrites
  *      appUsers state with (see AppDataContext), so the live array would miss it.
  *
- * Why drivers are excluded: driver opens are constant and already visible through
- * the dashboard, so the owner asked for non-drivers only.
+ * Why drivers and dispatchers are excluded: their opens are constant - drivers
+ * already show on the dashboard, and a dispatcher lives in the app all shift - so
+ * the toast would be noise rather than news. Owner Dec 19 2026 asked for
+ * non-drivers only, then Dec 20 2026: "yes do not show the sign in toast for
+ * drivers or dispatchers." The toast now covers store owners, admins and other
+ * staff accounts.
  *
  * Nothing is announced on mount: the first pass only records the current stamps,
  * so a reload never re-announces an earlier sign-in.
@@ -35,9 +39,10 @@ import { pickNonDriverAnnouncements } from '@/components/utils/nonDriverSignInDi
 
 const POLL_MS = 60000;
 
+// Drivers and dispatchers never reach the toast (see nonDriverSignInDiff.js), so
+// the only roles that can appear here are admin, store owner and plain staff.
 const roleLabel = (roles) => {
   if (roles.includes('admin')) return 'Admin';
-  if (roles.includes('dispatcher')) return 'Dispatcher';
   if (roles.includes('store_owner')) return 'Store account';
   return 'Staff account';
 };

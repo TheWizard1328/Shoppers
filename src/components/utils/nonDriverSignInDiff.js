@@ -6,6 +6,10 @@
  *
  * Rules:
  *  • drivers are never announced (owner asked for non-drivers only);
+ *  • dispatchers are never announced either (owner, Dec 20 2026: "yes do not show
+ *    the sign in toast for drivers or dispatchers"), so the toast is now store
+ *    owners, admins and any other staff account - not the store floor staff who
+ *    work in the app all day;
  *  • the viewer's own account is never announced;
  *  • a row without last_seen_at is ignored;
  *  • the FIRST pass only records stamps (priming) so a reload never re-announces;
@@ -30,6 +34,11 @@ export function pickNonDriverAnnouncements(rows, seen, selfUserId, primed) {
     if (!u || !u.id) continue;
     const roles = Array.isArray(u.app_roles) ? u.app_roles : [];
     if (roles.includes('driver')) continue;
+    // Dispatchers are in the app constantly during a shift, so their opens are
+    // noise rather than news. Owner, Dec 20 2026: no toast for drivers or
+    // dispatchers. An account holding both dispatcher and admin/store_owner is
+    // still silenced by this line, which is the literal reading of the request.
+    if (roles.includes('dispatcher')) continue;
     const ownerUserId = String(u.user_id || '');
     if (ownerUserId && ownerUserId === selfId) continue;
     const stamp = u.last_seen_at;
