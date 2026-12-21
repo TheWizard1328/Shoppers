@@ -812,21 +812,38 @@ async function callHereSequence({ sequenceStart, stopsToSequence, resolvedHomePo
 const repairClosingLoops = (stops, origin, currentMinutes) => {
   const list = Array.isArray(stops) ? [...stops] : [];
   if (list.length < 4 || !origin) return { stops: list, moved: 0 };
-  // A route that is already rolling keeps its order: the driver is mid-loop and
-  // the stops ahead of him are in transit, so reshaping them would send him back
-  // over ground he has covered. This pass is for sequencing, not for a live route.
-  const _rolling = list.some((st) => ['in_transit', 'en_route'].includes(String(st?.delivery?.status || '').toLowerCase()));
-  if (_rolling) return { stops: list, moved: 0 };
-  const nowMin = Number.isFinite(currentMinutes) ? currentMinutes : 0;
-  // Only a stop whose window is open right now may move. A future start is a
-  // floor and a future close is a deadline, and this pass has no ETAs, so a
-  // gated stop is never a candidate in either direction.
-  const isFree = (st) => {
-    const startMin = parseTimeToMinutes(st?.windowStart);
-    const endMin = parseTimeToMinutes(st?.windowEnd);
-    const startOpen = !Number.isFinite(startMin) || startMin <= nowMin;
-    const noFutureDeadline = !Number.isFinite(endMin) || endMin <= nowMin + 20;
-    return startOpen && noFutureDeadline;
+  // OWNER REPORT (Dec 21 2026): "the issue isn't just the start button it's also
+  // the accept all and the manual route optimization that seems to be failing and
+  // creating a lot of looping and backtracking. So it's not just clicking the
+  // start, it's the optimizer itself." Two gates had turned this pass into a no-op
+  // on almost every real route, on ALL THREE paths:
+  //   1. A stop could only move if its window was ALREADY OPEN and its window end
+  //      was within 20 minutes of now. An afternoon optimize of an evening route
+  //      (windows at 16:00-18:00, run at 14:43) therefore could not touch a single
+  //      stop, which is why Robert's 26-27-28-29-30-31-32 stood with 1.17 km of
+  //      avoidable backtracking in the southern band.
+  //   2. It abandoned the whole route the moment any stop was in_transit, and
+  //      Start AND Accept All stamp in_transit on every remaining stop, so the pass
+  //      was off for the rest of the day. Finished stops never enter this pool, and
+  //      the pinned next stop is held first below, so that guard protected nothing.
+  // What replaces them is the owner's own rule: the WINDOWS decide the bands, and
+  // inside a band every stop is interchangeable, so distance decides. A stop may
+  // only move among stops carrying the SAME window (start and end), so a reversal
+  // can never carry a stop across a window it has to respect, and the answer no
+  // longer depends on what time the optimize happened to run.
+  const winKey = (st) => {
+    const s = parseTimeToMinutes(st?.windowStart);
+    const e = parseTimeToMinutes(st?.windowEnd);
+    return `${Number.isFinite(s) ? s : ''}|${Number.isFinite(e) ? e : ''}`;
+  };
+  const keys = list.map(winKey);
+  // A pickup must never be separated from its own delivery: reversing or moving a
+  // span that holds both would let the delivery be visited before its pickup.
+  const mixesPickup = (arr) => {
+    let pickups = 0;
+    let deliveries = 0;
+    for (const st of arr) { if (st?.delivery?.patient_id) deliveries += 1; else pickups += 1; }
+    return pickups > 0 && deliveries > 0;
   };
   const totalKm = (arr) => {
     let total = 0;
@@ -842,32 +859,41 @@ const repairClosingLoops = (stops, origin, currentMinutes) => {
   };
   let best = totalKm(list);
   if (!Number.isFinite(best)) return { stops: list, moved: 0 };
+  const kmBefore = best;
+  // The pinned next delivery is the stop the driver is already committed to, so it
+  // stays first. Anything else in the pool may move.
+  const firstMovable = (list[0]?.delivery?.isNextDelivery === true || list[0]?.isNextDelivery === true) ? 1 : 0;
   let moved = 0;
-  // BOTH moves, best-improvement, repeated to a local optimum: reversing a run
-  // of free stops (true 2-opt) and relocating one stop. Relocation alone got
-  // stuck at 99.5 km on Robert's cluster where reversing to 13,14,15,16,12,11
-  // reaches 95.8 km, so a single-move pass leaves real distance behind.
+  // BOTH moves, best-improvement, repeated to a local optimum: reversing a run of
+  // same-window stops (true 2-opt) and relocating one stop inside its own band.
   for (let pass = 0; pass < 12; pass += 1) {
     let bestCand = null;
     let bestKm = best;
-    for (let i = 0; i < list.length - 1; i += 1) {
-      if (!isFree(list[i])) continue;
+    for (let i = firstMovable; i < list.length - 1; i += 1) {
       for (let j = i + 1; j < list.length; j += 1) {
-        if (!isFree(list[j])) continue;
-        // Reverse i..j (only legal when every stop inside it is free too).
-        let spanFree = true;
-        for (let k = i; k <= j; k += 1) { if (!isFree(list[k])) { spanFree = false; break; } }
-        if (spanFree) {
-          const rev = [...list.slice(0, i), ...list.slice(i, j + 1).reverse(), ...list.slice(j + 1)];
-          const revKm = totalKm(rev);
-          if (revKm < bestKm - 0.05) { bestKm = revKm; bestCand = rev; }
+        // Reverse i..j, legal only when every stop in the span shares one window.
+        let spanSame = true;
+        for (let k = i; k <= j; k += 1) { if (keys[k] !== keys[i]) { spanSame = false; break; } }
+        if (spanSame) {
+          const span = list.slice(i, j + 1);
+          if (!mixesPickup(span)) {
+            const rev = [...list.slice(0, i), ...span.slice().reverse(), ...list.slice(j + 1)];
+            const revKm = totalKm(rev);
+            if (revKm < bestKm - 0.05) { bestKm = revKm; bestCand = rev; }
+          }
         }
-        // Relocate j to i.
-        const cand = [...list];
-        const [item] = cand.splice(j, 1);
-        cand.splice(i, 0, item);
-        const km = totalKm(cand);
-        if (km < bestKm - 0.05) { bestKm = km; bestCand = cand; }
+        // Relocate j to i, legal only across stops that share j's window.
+        let relSame = true;
+        for (let k = i; k < j; k += 1) { if (keys[k] !== keys[j]) { relSame = false; break; } }
+        if (relSame) {
+          const cand = [...list];
+          const [item] = cand.splice(j, 1);
+          cand.splice(i, 0, item);
+          if (!mixesPickup(cand.slice(i, j + 1))) {
+            const km = totalKm(cand);
+            if (km < bestKm - 0.05) { bestKm = km; bestCand = cand; }
+          }
+        }
       }
     }
     if (!bestCand) break;
@@ -876,7 +902,7 @@ const repairClosingLoops = (stops, origin, currentMinutes) => {
     best = bestKm;
     moved += 1;
   }
-  return { stops: list, moved };
+  return { stops: list, moved, kmBefore, kmAfter: best };
 };
 
 // ─── Main engine: optimizeRouteClientSide ────────────────────────────────────
@@ -1742,7 +1768,7 @@ let _inheritedWindowCount = 0;
         _loopLegs.push({ duration: Math.ceil((_d / 40) * 60 * 60 * 1.3), distance: _d * 1000 });
         _loopPrev = { lat: _st.lat, lng: _st.lng };
       }
-      console.warn(`[LoopRepair] ${source} — closing loop removed, moved ${_loop.moved} stop(s): order=${_loop.stops.map((st) => String(st?.delivery?.stop_id || st?.delivery?.id || '').slice(-3)).join(',')} (legs redrawn by the repolyline pass)`);
+      console.warn(`[LoopRepair] ${source} — closing loop removed, moved ${_loop.moved} stop(s), ${Number(_loop.kmBefore || 0).toFixed(2)}km -> ${Number(_loop.kmAfter || 0).toFixed(2)}km (saved ${(Number(_loop.kmBefore || 0) - Number(_loop.kmAfter || 0)).toFixed(2)}km): order=${_loop.stops.map((st) => String(st?.delivery?.stop_id || st?.delivery?.id || '').slice(-3)).join(',')} (legs redrawn by the repolyline pass)`);
       return { orderedStops: _loop.stops, legs: _loopLegs };
     }
     return { orderedStops: _rescued, legs: _filled.legs };
