@@ -30,6 +30,26 @@
  *      429 and the same read succeeded recently, the last good value is served
  *      (up to 5 minutes) instead of throwing. A rate limit then costs freshness,
  *      not a broken panel or a retry storm.
+ *   6. PER-DEVICE SHARE + 429 BACKOFF (owner report Dec 21 2026): "why am I
+ *      getting all these bloody rate limit errors all of a sudden this morning".
+ *      The platform's 210 reads/60s cap is per CALLER, and every device and tab
+ *      signed in as the same user draws on that one budget. The old 150/device
+ *      allowance was safe for one machine and guaranteed an overflow once six or
+ *      seven of the owner's devices ran at once: measured that morning, 60
+ *      rate-limit errors, 59 of them his own login spread over eight devices
+ *      (desktop editor 20, tablet 12, phone 10, iOS test phone 9, desktop PWA 6,
+ *      laptop 1), and the entities rejected were always the small tail ones
+ *      (UserSettings, CyclingLocation, AppSettings) because the budget was
+ *      already spent when they asked. Each device now takes a third of the cap,
+ *      and a real 429 halves this device's allowance for 90s, so competition
+ *      between devices costs freshness instead of an error storm.
+ *   7. LONGER TTL FOR CONFIG (owner request Dec 21 2026): "a reload stops
+ *      costing twenty reads". Settings, cities, companies, notification
+ *      templates and the logging switches are read by several consumers on every
+ *      boot and change only when an admin edits them, so they get a one-minute
+ *      TTL instead of four seconds. Writes still invalidate their own entity
+ *      instantly, and a settings save through a backend function flushes
+ *      everything, so an edit is never served from cache.
  *
  * OWNER REPORT (Dec 18 2026): "the desktop hit the API cap reading Square ledger
  * data". The digest showed entity_list 429s on three devices at once (Desktop /
@@ -110,6 +130,20 @@ export function installEntityReadCoalescer(base44, options = {}) {
   if (base44.__entityReadCoalescerInstalled) return base44.__entityReadCoalescerTeardown || (() => {});
 
   const ttlMs = Number.isFinite(options.ttlMs) ? options.ttlMs : 4000;
+  // Rarely changing config entities (see note 7 above): read on every boot by
+  // several consumers, edited only by an admin. One minute instead of four
+  // seconds, and a write to the entity still clears it immediately.
+  const CONFIG_TTL_ENTITIES = new Set([
+    'AppSettings',
+    'City',
+    'Company',
+    'NotificationTemplate',
+    'UserSettings',
+    'CyclingLocation',
+    'RemoteLoggingSettings',
+  ]);
+  const configTtlMs = Number.isFinite(options.configTtlMs) ? options.configTtlMs : 60_000;
+  const ttlFor = (entityName) => (CONFIG_TTL_ENTITIES.has(entityName) ? Math.max(ttlMs, configTtlMs) : ttlMs);
   const maxEntries = Number.isFinite(options.maxEntries) ? options.maxEntries : 400;
   // How long a last-good value may stand in for a read that is being rate
   // limited. Long enough to ride out a 60s window, short enough that nobody is
@@ -143,8 +177,27 @@ export function installEntityReadCoalescer(base44, options = {}) {
   // Bounded staleness (budgetMaxAgeMs, well under the 429 fallback's 5 minutes), and
   // reads with no recent answer always go through, so nothing new is ever blocked.
   const budgetWindowMs = 60_000;
-  const budgetSoft = Number.isFinite(options.budgetSoft) ? options.budgetSoft : 150;
+  // Per-DEVICE share of the platform's per-caller 210/60s cap (see note 6 above).
+  // Three devices coexist inside the cap; the adaptive backoff below covers the
+  // fourth and beyond instead of letting them fight.
+  const budgetSoftBase = Number.isFinite(options.budgetSoft) ? options.budgetSoft : 70;
   const budgetMaxAgeMs = Number.isFinite(options.budgetMaxAgeMs) ? options.budgetMaxAgeMs : 90_000;
+  // A 429 is proof the caller-wide cap is spent, whatever this device believes.
+  // Each one halves this device's allowance for 90s, so a machine competing with
+  // five others stops spending inside the window rather than earning errors.
+  let penaltyUntil = 0;
+  let penaltyFactor = 1;
+  const effectiveSoft = (now) => {
+    if (now > penaltyUntil) {
+      if (penaltyFactor !== 1) penaltyFactor = 1;
+      return budgetSoftBase;
+    }
+    return Math.max(12, Math.round(budgetSoftBase * penaltyFactor));
+  };
+  const noteRateLimit = (now) => {
+    penaltyFactor = Math.max(0.25, penaltyFactor * 0.5);
+    penaltyUntil = now + 90_000;
+  };
   /** timestamps of reads that went to the server */
   const readStamps = [];
   /** key -> count inside the current window (diagnostics only) */
@@ -283,7 +336,7 @@ export function installEntityReadCoalescer(base44, options = {}) {
           // Over budget: answer a repeat read from its recent good value instead of
           // spending another request on a question already answered this minute.
           trimWindow(now);
-          if (readStamps.length >= budgetSoft) {
+          if (readStamps.length >= effectiveSoft(now)) {
             const good = lastGood.get(key);
             if (good && now - good.at <= budgetMaxAgeMs) {
               stats.budgetServed += 1;
@@ -305,6 +358,7 @@ export function installEntityReadCoalescer(base44, options = {}) {
               // answer for the exact same read. Failing here would blank a panel
               // AND invite an immediate retry into the same closed window.
               if (isRateLimitError(error)) {
+                noteRateLimit(Date.now());
                 const good = lastGood.get(key);
                 if (good && Date.now() - good.at <= staleMaxMs) {
                   stats.servedStale += 1;
@@ -316,7 +370,7 @@ export function installEntityReadCoalescer(base44, options = {}) {
             }
           );
 
-          const entry = { promise, settled: false, expires: now + ttlMs };
+          const entry = { promise, settled: false, expires: now + ttlFor(entityName) };
           cache.set(key, entry);
           // The TTL restarts when the call settles, so a burst that piles up behind one
           // slow read all lands on that single result instead of firing again after it.
@@ -324,7 +378,7 @@ export function installEntityReadCoalescer(base44, options = {}) {
             () => {
               if (cache.get(key) === entry) {
                 entry.settled = true;
-                entry.expires = Date.now() + ttlMs;
+                entry.expires = Date.now() + ttlFor(entityName);
               }
             },
             () => {}
