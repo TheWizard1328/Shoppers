@@ -499,6 +499,64 @@ export function SettingsDialog({
 }) {
   const [leftInset, setLeftInset] = useState(0);
 
+  // ── Mobile sheet (owner report Dec 21 2026, iOS AND Android) ───────────────
+  // "I can not get to the x to close the dialogue because dialogue is still
+  // behind the mobile header and mobile bottom nav bar. This is the same for
+  // the dialogue on Android too. When the dialogue expands taller it is
+  // partially hidden behind other elements. It needs its z level raised or
+  // needs to be made full screen with a static header and footer between the
+  // mobile header and bottom nav bar."
+  // On a phone the panels are now a full-height sheet that lives EXACTLY in the
+  // band between the real mobile header and the real bottom nav: static header
+  // with the title and close X, scrolling body. Both edges are measured from
+  // the live DOM (the bars are sticky/in-flow, so their heights change with the
+  // safe-area insets and with the immersive header), which means the close X
+  // can never end up under a bar again, and nothing can be cut off when the
+  // panel grows taller - the body scrolls inside the band instead.
+  const [isMobile, setIsMobile] = useState(() => {
+    try { return window.matchMedia('(max-width: 767px)').matches; } catch { return false; }
+  });
+  const [band, setBand] = useState(null);
+
+  useEffect(() => {
+    let mq;
+    try { mq = window.matchMedia('(max-width: 767px)'); } catch { return undefined; }
+    const onChange = () => setIsMobile(mq.matches);
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+    else if (mq.addListener) mq.addListener(onChange);
+    return () => {
+      if (mq.removeEventListener) mq.removeEventListener('change', onChange);
+      else if (mq.removeListener) mq.removeListener(onChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open || !isMobile) { setBand(null); return undefined; }
+    const measure = () => {
+      try {
+        const hdr = document.querySelector('.mobile-header');
+        const nav = document.querySelector('[data-mobile-bottom-nav]');
+        const hdrRect = hdr ? hdr.getBoundingClientRect() : null;
+        const navRect = nav ? nav.getBoundingClientRect() : null;
+        const vh = window.innerHeight || 0;
+        const top = hdrRect && hdrRect.height > 10 ? Math.round(hdrRect.bottom) : 0;
+        const bottom = navRect && navRect.height > 10 ? Math.round(navRect.top) : vh;
+        setBand({ top, height: Math.max(220, bottom - top) });
+      } catch { setBand(null); }
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    // Radix's scroll lock and the bars' own settle can shift the layout, so
+    // re-measure once the sheet is on screen.
+    const t1 = setTimeout(measure, 250);
+    const t2 = setTimeout(measure, 700);
+    return () => {
+      window.removeEventListener('resize', measure);
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [open, isMobile]);
+
   useEffect(() => {
     if (!open || !mainAreaCentered) { setLeftInset(0); return undefined; }
     const measure = () => {
@@ -529,8 +587,19 @@ export function SettingsDialog({
         // grow past the screen; the cap is now the last class so it always wins.
         // (2) 85vh on a phone WebView leaves the bottom row (Delete) outside the
         // visible area, so the height is capped in dvh and the body scrolls.
-        className={`w-full min-w-0 max-h-[85dvh] overflow-y-auto overflow-x-hidden overscroll-contain px-3 sm:px-4 py-4 ${contentClassName} max-w-[calc(100vw-1rem)] z-[10200]`}
-        style={{
+        overlayClassName={isMobile ? 'z-[10299]' : undefined}
+        className={isMobile
+          ? `min-w-0 w-full max-w-none rounded-none p-0 flex flex-col overflow-hidden translate-x-0 translate-y-0 left-0 right-0 z-[10300] ${contentClassName}`
+          : `w-full min-w-0 max-h-[85dvh] overflow-y-auto overflow-x-hidden overscroll-contain px-3 sm:px-4 py-4 ${contentClassName} max-w-[calc(100vw-1rem)] z-[10200]`}
+        style={isMobile ? {
+          // Pinned to the measured band: top edge on the mobile header's bottom
+          // edge, height down to the bottom nav's top edge. No translate, so the
+          // header row (and its close X) is always on screen and reachable.
+          top: band ? `${band.top}px` : 'var(--app-inset-top, 0px)',
+          height: band ? `${band.height}px` : 'calc(100dvh - var(--app-inset-top, 0px) - var(--app-inset-bottom, 0px) - 64px)',
+          maxHeight: 'none',
+          ...(contentStyle || {}),
+        } : {
           // ── SAFE-AREA FIT (owner report Dec 21 2026, iOS: "the entire panel
           // for the notification settings is too low of a Z level. it is getting
           // hidden behind the apps mobile top bar and bottom nav bar") ──
@@ -552,14 +621,18 @@ export function SettingsDialog({
           ...(contentStyle || {}),
         }}
       >
-        <DialogHeader className="pb-4 border-b border-slate-100 dark:border-slate-700 mb-2">
-          <DialogTitle className="flex items-center gap-2 text-base">
+        <DialogHeader className={isMobile
+          ? 'flex-none px-4 pt-3 pb-2 space-y-0.5 text-left border-b border-slate-100 dark:border-slate-700'
+          : 'pb-4 border-b border-slate-100 dark:border-slate-700 mb-2'}>
+          <DialogTitle className={`flex items-center gap-2 text-base ${isMobile ? 'pr-10' : ''}`}>
             {Icon && <Icon className="w-4 h-4" />}
             {title}
           </DialogTitle>
           {description && <DialogDescription className="text-xs">{description}</DialogDescription>}
         </DialogHeader>
-        {children}
+        {isMobile
+          ? <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-3">{children}</div>
+          : children}
       </DialogContent>
     </Dialog>
   );
