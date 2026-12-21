@@ -22,6 +22,19 @@ allprojects {
         google()
         mavenCentral()
     }
+    // @capacitor/browser (added Dec 20 2026 for the iOS in-app sign-in sheet) brings in
+    // androidx.browser 1.9.0, which declares that anything depending on it must compile
+    // against Android API 36. This project compiles against 35, so every APK build from
+    // run 420 to 423 died in CheckAarMetadataWorkAction with "Dependency
+    // 'androidx.browser:browser:1.9.0' requires ... version 36 or later". The plugin is
+    // never used on Android (it is gated to iOS), so pinning the last androidx.browser
+    // that supports API 35 is enough to keep the Android build green. Remove this force
+    // when compileSdkVersion/targetSdkVersion move to 36 for Play.
+    configurations.all {
+        resolutionStrategy {
+            force 'androidx.browser:browser:1.8.0'
+        }
+    }
 }
 
 task clean(type: Delete) {
