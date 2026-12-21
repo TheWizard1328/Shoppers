@@ -1,11 +1,11 @@
 {
-  "buildId": "b134.w492-0f7b8f99",
+  "buildId": "b134.w494-50d713eb",
   "buildNumber": 134,
-  "webVersion": 492,
+  "webVersion": 494,
   "apkDigit": 60,
-  "pushCount": 7662,
-  "bundleHash": "cdb39624ac0ca20e",
-  "webSourceHash": "2e3d573f5260f7a6",
-  "sha": "0f7b8f99",
-  "generatedAt": "2026-12-21T14:46:10.316Z"
+  "pushCount": 7663,
+  "bundleHash": "f4dc02c02f8a1b74",
+  "webSourceHash": "153e2ff3f735e15e",
+  "sha": "50d713eb",
+  "generatedAt": "2026-12-21T14:53:15.786Z"
 }

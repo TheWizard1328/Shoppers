@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { base44 } from '@/api/base44Client';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -154,6 +154,16 @@ export default function ConversationsList({
   // counts from a fresh read. ChatWindow now fires this event 10 seconds after
   // a thread is opened (the read-stamp moment) and the badge clears at once.
   const [readCleared, setReadCleared] = useState({});
+  // iOS FIRST-TAP FIX (owner report Dec 21 2026): "when an iPhone user opens the
+  // messaging page and clicks on a message thread it takes 2 taps to select then
+  // open the thread". iOS turns the first tap on an element that has a hover-only
+  // child (the trash button is opacity-0 until group-hover) into a hover reveal, so
+  // the click never arrives and the second tap is the one that opens the thread.
+  // Rows now activate on pointerup for touch/pen input and onClick still serves a
+  // mouse or keyboard, with this timestamp stopping the click from firing twice.
+  const lastActivationRef = useRef(0);
+  const claimActivation = () => { lastActivationRef.current = Date.now(); };
+  const activationAlreadyHandled = () => Date.now() - lastActivationRef.current < 700;
   useEffect(() => {
     const onMarkedRead = (event) => {
       const cid = event?.detail?.conversationId;
@@ -386,6 +396,18 @@ export default function ConversationsList({
           const isBlinking = conv.id === pendingBlinkConversationId && conv.unreadCount > 0 && selectedConversationId !== conv.id;
           const isGroup = conv.type === 'group';
 
+          const activateConversation = () => {
+            // Second tap on the open thread closes it (owner request Nov 4 2026).
+            if (selectedConversationId === conv.id) { onDeselectConversation?.(); return; }
+            // Opening a group clears its badge locally too, so the cached
+            // previews (20s TTL) never leave unread showing after a read.
+            if (isGroup) {
+              const cleared = clearGroupUnread(conv.id);
+              if (cleared) setGroupPreviews(cleared);
+            }
+            onSelectConversation(conv.id, conv.otherUserId, conv.otherUserName, isGroup ? conv.group : undefined);
+          };
+
           // Avatar rendering
           let avatar;
           if (isGroup) {
@@ -419,16 +441,24 @@ export default function ConversationsList({
           return (
             <div
               key={conv.id}
+              role="button"
+              tabIndex={0}
+              onPointerUp={(e) => {
+                if (e.pointerType === 'mouse') return;
+                // The trash button lives inside the row and is invisible until
+                // group-hover, so a tap on it must not also open the thread.
+                if (e.target?.closest?.('button')) return;
+                claimActivation();
+                activateConversation();
+              }}
               onClick={() => {
-                // Second tap on the open thread closes it (owner request Nov 4 2026).
-                if (selectedConversationId === conv.id) { onDeselectConversation?.(); return; }
-                // Opening a group clears its badge locally too, so the cached
-                // previews (20s TTL) never leave unread showing after a read.
-                if (isGroup) {
-                  const cleared = clearGroupUnread(conv.id);
-                  if (cleared) setGroupPreviews(cleared);
-                }
-                onSelectConversation(conv.id, conv.otherUserId, conv.otherUserName, isGroup ? conv.group : undefined);
+                if (activationAlreadyHandled()) return;
+                activateConversation();
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
+                activateConversation();
               }}
               aria-pressed={selectedConversationId === conv.id}
               className={`p-3 cursor-pointer transition-colors group border-l-2${isBlinking ? ' blink-new-message' : ''}`}
@@ -489,7 +519,17 @@ export default function ConversationsList({
             {availableUsers.map(user => (
               <div
                 key={user.id}
+                role="button"
+                tabIndex={0}
+                onPointerUp={(e) => {
+                  if (e.pointerType === 'mouse') return;
+                  claimActivation();
+                  const convId = [currentUser.id, user.id].sort().join('_');
+                  onSelectConversation(convId, user.id, user.user_name || user.full_name);
+                  setSearchQuery('');
+                }}
                 onClick={() => {
+                  if (activationAlreadyHandled()) return;
                   const convId = [currentUser.id, user.id].sort().join('_');
                   onSelectConversation(convId, user.id, user.user_name || user.full_name);
                   setSearchQuery('');
