@@ -70,6 +70,15 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
   const isAdminViewer = !!currentUser &&
     (currentUser.app_roles?.includes?.('admin') || currentUser.role === 'admin');
 
+  // OWNER REQUEST (Dec 20 2026): "only the App Owner should have access to the
+  // users list on the Devices editor." The roster of accounts used to open for
+  // every admin; it is now App Owner only, using the same isAppOwner definition
+  // as the rest of the app (platform admin PLUS the pinned owner account), so a
+  // plain admin like Riyaz sees only their own devices. The backend function
+  // userDevicesAdmin enforces the same rule, so this is not just a hidden
+  // dropdown.
+  const canPickUsers = isAppOwner(currentUser);
+
   // Owner directive Oct 30 2026: "Set Primary" / "Remove Primary" is a DRIVER
   // and App Owner control only — dispatchers (and store accounts) must not see
   // it. The same rule hides the primary checkbox on the device form, otherwise
@@ -116,9 +125,9 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
   const isNativeBackgroundTrackingAvailable =
     locationProvider?.backgroundCapable === true && locationProvider?.isAvailable();
 
-  // Admin: user picker data (only fetched when an admin opens this panel)
+  // App Owner: user picker data (only fetched when the App Owner opens this panel)
   useEffect(() => {
-    if (!isAdminViewer) return undefined;
+    if (!canPickUsers) return undefined;
     let cancelled = false;
     (async () => {
       try {
@@ -139,11 +148,11 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
       } catch { /* picker stays limited to "me" */ }
     })();
     return () => { cancelled = true; };
-  }, [isAdminViewer]);
+  }, [canPickUsers]);
 
-  // Admin-wide domain roll-up for the picker (owner request Oct 29 2026).
+  // App-Owner-wide domain roll-up for the picker (owner request Oct 29 2026).
   useEffect(() => {
-    if (!isAdminViewer) { setUserDomainStatus({}); return undefined; }
+    if (!canPickUsers) { setUserDomainStatus({}); return undefined; }
     let cancelled = false;
     const loadAll = async () => {
       try {
@@ -164,7 +173,7 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
     };
     loadAll();
     return () => { cancelled = true; };
-  }, [isAdminViewer, refreshTick]);
+  }, [canPickUsers, refreshTick]);
 
   // Live updates (owner request Oct 29 2026) — FLICKER FIX (owner report
   // Oct 29 2026, 23:11): the first version bumped a refresh tick, which re-ran
@@ -532,10 +541,10 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
 
   return (
     <div className="space-y-4">
-      {/* Toolbar: user picker (admin only) + Add Device + Refresh share one row
+      {/* Toolbar: user picker (App Owner only) + Add Device + Refresh share one row
           (owner request Oct 29 2026 — the picker no longer spans the panel). */}
       <div className="flex flex-wrap items-center gap-2 w-full min-w-0 max-w-full">
-        {isAdminViewer && (() => {
+        {canPickUsers && (() => {
           // Owner request Oct 29 2026: the "View devices for" list is colour
           // coded by domain migration — green (all devices on the new domain),
           // yellow (more than one device, at least one not migrated), red (none

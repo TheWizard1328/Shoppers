@@ -1,14 +1,21 @@
-// userDevicesAdmin — admin-only device management for OTHER users' devices.
+// userDevicesAdmin — APP OWNER ONLY device management for OTHER users' devices.
 //
 // WHY THIS EXISTS (owner report Oct 29 2026): "I am not getting any device data
 // for all other users." The UserDevice entity carries row-level security keyed
 // on created_by === {{user.email}}, so a client-side read as an admin returns
 // only the rows that admin personally created — every other user's devices are
 // invisible. Rather than opening the entity up to every authenticated user
-// (which would let a driver read/edit/delete another driver's devices), the
-// admin path runs here under the service role after an explicit admin check.
+// (which would let a driver read/edit/delete another driver's devices), this
+// path runs here under the service role after an explicit owner check.
 //
-// Actions: list | update | delete | create
+// OWNER REQUEST (Dec 20 2026): "only the App Owner should have access to the
+// users list on the Devices editor." The gate used to be "any AppUser with the
+// admin role"; it is now the App Owner only, matching isAppOwner in
+// src/components/utils/userRoles.jsx (pinned owner email or platform user id).
+// A plain admin like Riyaz gets a 403 here and never sees the roster, so the
+// restriction is real access control rather than a hidden dropdown.
+//
+// Actions: list | listAll | update | delete | create
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.6';
 
 // Fields an admin may write through this function. Anything else is dropped so
@@ -38,10 +45,22 @@ Deno.serve(async (req) => {
     const user = await base44.auth.me().catch(() => null);
     if (!user) return Response.json({ error: 'Not authenticated' }, { status: 401 });
 
-    const appUsers = await base44.asServiceRole.entities.AppUser.filter({ user_id: user.id }).catch(() => []);
-    const me = appUsers?.[0];
-    const isAdmin = Array.isArray(me?.app_roles) && me.app_roles.includes('admin');
-    if (!isAdmin) return Response.json({ error: 'Admin only' }, { status: 403 });
+    // App Owner only (owner request Dec 20 2026). Keep this list in sync with
+    // APP_OWNER_EMAILS / APP_OWNER_PLATFORM_USER_IDS in userRoles.jsx.
+    const OWNER_EMAILS = [
+      'tauberr1328@gmail.com',   // Robert, the pinned app owner
+      'the.wizard@live.ca',      // second owner login
+      'wizardworxx@gmail.com',   // owner-test account (AppUser "Store Owners")
+    ];
+    const OWNER_PLATFORM_USER_IDS = [
+      '68570f3cd01bfa2d2408a9d7', // pinned app owner (Robert)
+      '6858c6e23c5db36f32c5f278', // wizardworxx@gmail.com
+    ];
+    const requesterEmail = String(user.email || '').toLowerCase();
+    const isAppOwner =
+      (requesterEmail && OWNER_EMAILS.includes(requesterEmail)) ||
+      OWNER_PLATFORM_USER_IDS.includes(String(user.id || ''));
+    if (!isAppOwner) return Response.json({ error: 'App Owner only' }, { status: 403 });
 
     const body = await req.json().catch(() => ({}));
     const action = String(body?.action || '').trim();
