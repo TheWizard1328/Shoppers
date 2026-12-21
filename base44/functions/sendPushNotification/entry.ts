@@ -309,6 +309,13 @@ Deno.serve(async (req) => {
         if (!deviceEnabled) { skipped++; devices.push({ device: deviceLabelFor(sub), kind: 'web', ok: false, reason: 'disabled_on_device' }); return; }
       }
 
+      // Hoisted out of the FCM branch: the APNs branch reads this too, and when it
+      // was declared inside the FCM block the iOS send threw
+      // "isInteractive is not defined" on EVERY push, which is exactly what the
+      // owner's iPhone row reported as "apns failed:isInteractive is not defined"
+      // (Dec 21 2026). One flag for both transports.
+      const hasActions = Array.isArray(actions) && actions.length > 0;
+
       if (isFCM) {
         const fcmToken = sub.endpoint.replace('fcm://', '');
         console.log('[sendPush] FCM send attempt — token prefix:', fcmToken?.substring(0, 20), 'hasAccessToken:', !!fcmAccessToken, 'projectId:', fcmProjectId);
@@ -473,7 +480,7 @@ Deno.serve(async (req) => {
           const aps: any = { alert: { title, body }, sound: 'default' };
           // Interactive pushes keep their buttons through the category the app
           // registers; the data block below carries the same payload Android gets.
-          if (isInteractive) aps.category = 'AVAILABILITY_ACTIONS';
+          if (hasActions) aps.category = 'AVAILABILITY_ACTIONS';
           const apnsPayload: any = { aps };
           for (const [k, v] of Object.entries(notifData || {})) {
             if (k === 'title' || k === 'body') continue;

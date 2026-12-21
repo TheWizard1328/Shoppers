@@ -590,7 +590,7 @@ export function SettingsDialog({
         overlayClassName={isMobile ? 'z-[10299]' : undefined}
         className={isMobile
           ? `min-w-0 w-full max-w-none rounded-none p-0 flex flex-col overflow-hidden translate-x-0 translate-y-0 left-0 right-0 z-[10300] ${contentClassName}`
-          : `w-full min-w-0 max-h-[85dvh] overflow-y-auto overflow-x-hidden overscroll-contain px-3 sm:px-4 py-4 ${contentClassName} max-w-[calc(100vw-1rem)] z-[10200]`}
+          : `w-full min-w-0 max-h-[85dvh] overflow-y-auto overflow-x-hidden overscroll-contain px-3 sm:px-4 py-4 max-w-[calc(100vw-1rem)] z-[10200] ${contentClassName}`}
         style={isMobile ? {
           // Pinned to the measured band: top edge on the mobile header's bottom
           // edge, height down to the bottom nav's top edge. No translate, so the
