@@ -1,6 +1,6 @@
 "use client";
 import React, { useEffect, useState } from "react";
-import { Toaster as Sonner } from "sonner"
+import { Toaster as Sonner, toast } from "sonner"
 import { isAppDarkTheme } from "@/lib/utils"
 
 const Toaster = ({
@@ -34,10 +34,36 @@ const Toaster = ({
     };
   }, []);
 
+  // OWNER REQUEST (Dec 20 2026): "A top on these toast messages should also
+  // clear them" (a tap). Sonner does not dismiss on click - it only offers a
+  // close button, swipe, and its own timer - so a tap on the toast body did
+  // nothing and the only way to get rid of one was to wait or swipe. A document
+  // listener (the toaster is portaled to <body>, so a wrapper element cannot see
+  // these clicks) dismisses the tapped toast by its data-testid, which is the id
+  // we pass when creating it. Clicks on a toast's own action, cancel or close
+  // button are left alone so those keep working.
+  useEffect(() => {
+    const onDocumentClick = (event) => {
+      const target = event.target;
+      if (!target || typeof target.closest !== "function") return;
+      const el = target.closest("[data-sonner-toast]");
+      if (!el) return;
+      if (target.closest("[data-button]") || target.closest("[data-close-button]")) return;
+      const id = el.getAttribute("data-testid");
+      if (id) toast.dismiss(id);
+      else toast.dismiss();
+    };
+    document.addEventListener("click", onDocumentClick);
+    return () => document.removeEventListener("click", onDocumentClick);
+  }, []);
+
+  // Keep the stack compact: three visible at a time, no close button needed now
+  // that a tap dismisses.
   return (
     (<Sonner
       theme={theme}
       className="toaster group"
+      visibleToasts={3}
       toastOptions={{
         classNames: {
           toast:

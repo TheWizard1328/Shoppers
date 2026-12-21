@@ -38,6 +38,31 @@ import { isAppOwner, userHasRole } from '@/components/utils/userRoles';
 import { pickNonDriverAnnouncements } from '@/components/utils/nonDriverSignInDiff';
 
 const POLL_MS = 60000;
+const TOAST_MS = 8000;
+
+// OWNER REPORT (Dec 20 2026): "I got maybe 4 when Store Owner logged in, after
+// 30+ sec 2 are still visible and i can not clear them." Two separate problems.
+//
+// (1) DUPLICATES. Every genuine open writes a new last_seen_at, so several test
+// opens of the same account legitimately produce several alerts - but the same
+// open must never announce twice. This set is module level, so it survives the
+// component remounting on a route change, and it is keyed on account + stamp:
+// one toast per stamped open, ever, for the life of the page.
+//
+// (2) THEY WOULD NOT GO AWAY. Sonner pauses a toast's own timer while the
+// pointer is anywhere over the stack (which is exactly where a top-centre toast
+// lands on a desktop), so a toast could sit there indefinitely with no close
+// button to click. Each alert is now also dismissed by our own timer, which
+// sonner cannot pause.
+const announcedOpens = new Set();
+
+// An alert is only worth showing while the open is still news. The first check
+// after a mount primes from the live appUsers array, which can be a stale IDB
+// copy, so the poll that follows can see several accounts whose server stamp is
+// newer than that copy and announce them all at once - a backlog, not news. Any
+// stamp older than this at announcement time is dropped, which also means a
+// device with a badly skewed clock cannot produce a burst later.
+const STALE_MS = 10 * 60 * 1000;
 
 // Drivers and dispatchers never reach the toast (see nonDriverSignInDiff.js), so
 // the only roles that can appear here are admin, store owner and plain staff.
@@ -79,10 +104,24 @@ export default function NonDriverSignInAlerts({ currentUser }) {
       return;
     }
     announcements.forEach(({ user, roles }) => {
+      const stampMs = Date.parse(user.last_seen_at);
+      if (!Number.isFinite(stampMs) || Date.now() - stampMs > STALE_MS) return;
+      const key = `${user.id}|${user.last_seen_at}`;
+      if (announcedOpens.has(key)) return;
+      announcedOpens.add(key);
+      if (announcedOpens.size > 200) announcedOpens.clear();
       toast(`${user.user_name || 'A staff account'} opened the app`, {
+        // The id doubles as the toast's data-testid, which is how a tap finds it
+        // (see src/components/ui/sonner.jsx). Passing an id also makes sonner
+        // collapse a repeat of the same open instead of stacking another toast.
+        id: key,
+        testId: key,
         description: `${roleLabel(roles)} · ${timeLabel(user.last_seen_at)}`,
-        duration: 8000,
+        duration: TOAST_MS,
       });
+      // Hard backstop: dismiss on our own clock so hovering the stack cannot
+      // keep an alert on screen. Dismissing an already-gone toast is a no-op.
+      setTimeout(() => toast.dismiss(key), TOAST_MS);
     });
   }, [allowed]);
 
