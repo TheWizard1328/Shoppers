@@ -247,6 +247,10 @@ Deno.serve(async (req) => {
     const apnsKeyId = Deno.env.get('APNS_KEY_ID') || '';
     const apnsTeamId = Deno.env.get('APNS_TEAM_ID') || '';
     const hasApnsSub = subscriptions.some((s: any) => s.endpoint?.startsWith('apns://'));
+    // APNs DIAGNOSTIC (owner set the secrets Dec 21 2026): one line per send so
+    // "the key is in Secrets" can be proven from the function log instead of
+    // assumed, and a missing keyId/teamId shows up as a failed send with a reason.
+    console.log('[sendPush] APNs key set:', !!apnsKeyP8, '| keyId:', apnsKeyId || '(none)', '| teamId:', apnsTeamId || '(none)', '| apns subscriptions:', subscriptions.filter((s: any) => s.endpoint?.startsWith('apns://')).length);
     let fcmAccessToken: string | null = null;
     if (hasFcmSub && fcmServiceAccountJson && fcmProjectId) {
       fcmAccessToken = await getFcmAccessToken(fcmServiceAccountJson);
