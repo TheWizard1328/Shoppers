@@ -18,9 +18,9 @@ export const uploadImageFile = async (file) => {
 // the one question the server trace cannot: did the client even fire the invoke,
 // and what did the function answer. Without them a silent early return and a
 // never-called push look identical from the outside.
-const firePushToRecipient = (recipientId, title, body, tag, url, messageId) => {
+const firePushToRecipient = async (recipientId, title, body, tag, url, messageId) => {
   console.warn(`[PushClient] invoke message → user=${recipientId} title="${String(title || '').slice(0, 40)}" interactive=true`);
-  base44.functions.invoke('sendPushNotification', {
+  const payload = {
     user_id: recipientId,
     title,
     body,
@@ -29,10 +29,22 @@ const firePushToRecipient = (recipientId, title, body, tag, url, messageId) => {
     actions: [{ action: 'mark_read', title: 'Mark as Read' }],
     data: { message_id: messageId },
     force: true,
-  }).then((res) => {
-    const d = res?.data ?? res;
-    console.warn(`[PushClient] message result → sent=${d?.sent ?? '?'} apns=${(d?.devices || []).filter((x) => x?.kind === 'apns').length} devices=${(d?.devices || []).length} err=${d?.error || d?.message || '-'}`);
-  }).catch((error) => console.warn('Push notification failed:', error?.message || error));
+  };
+  // Same stale-container guard as deliveryMessaging: a reply with no version stamp
+  // came from an old build still resident on the user-facing path, so retry until a
+  // current one answers instead of losing the iPhone.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await base44.functions.invoke('sendPushNotification', payload);
+      const d = res?.data ?? res;
+      console.warn(`[PushClient] message result → ver=${d?.ver || 'NONE'} sent=${d?.sent ?? '?'} apns=${(d?.devices || []).filter((x) => x?.kind === 'apns').length} devices=${(d?.devices || []).length} err=${d?.error || d?.message || '-'} raw=${JSON.stringify(d).slice(0, 600)}`);
+      if (d?.ver) return;
+      await new Promise((r) => setTimeout(r, 600));
+    } catch (error) {
+      console.warn('Push notification failed:', error?.message || error);
+      await new Promise((r) => setTimeout(r, 800));
+    }
+  }
 };
 
 /**

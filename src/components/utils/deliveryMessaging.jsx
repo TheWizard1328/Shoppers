@@ -81,17 +81,31 @@ export async function sendPushForNotification({ receiverId, senderName, content,
     // same payload), so a single retry after 800ms is safe and covers a cold-start
     // or rate-limited function.
     console.warn(`[PushClient] invoke ${event || 'event'} → user=${receiverId} title="${String(title || '').slice(0, 40)}" interactive=${Array.isArray(actions) && actions.length > 0} channel=${channel || '-'}`);
+    // STALE-CONTAINER RETRY. Measured Dec 21 2026: the same function name answers
+    // with two different builds depending on which container serves the call. A
+    // direct call returns ver=w490 with four device rows and the iPhone accepted,
+    // while the desktop's own stop push came back as ver=NONE, sent=3, no devices
+    // and an apns error, i.e. a pre-APNs-fix build still resident on the
+    // user-facing path. A response without the version stamp is therefore a stale
+    // container, and re-invoking lands on a current one, so retry rather than
+    // silently losing the iPhone.
     let res;
-    try {
-      res = await base44.functions.invoke('sendPushNotification', payload);
-    } catch (firstError) {
-      console.warn(`[PushClient] first invoke failed (${firstError?.message || firstError}) — retrying once`);
-      await new Promise((r) => setTimeout(r, 800));
-      res = await base44.functions.invoke('sendPushNotification', payload);
+    let data;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        res = await base44.functions.invoke('sendPushNotification', payload);
+      } catch (firstError) {
+        console.warn(`[PushClient] invoke failed (${firstError?.message || firstError}) — retrying`);
+        await new Promise((r) => setTimeout(r, 800));
+        continue;
+      }
+      // Unwrap axios .data if present
+      data = res?.data ?? res;
+      if (data?.ver) break;
+      console.warn(`[PushClient] stale sender (no version stamp, attempt ${attempt + 1}) — re-invoking`);
+      await new Promise((r) => setTimeout(r, 600));
     }
-    // Unwrap axios .data if present
-    const data = res?.data ?? res;
-    console.warn(`[PushClient] ${event || 'event'} result → ver=${data?.ver || 'NONE'} sent=${data?.sent ?? '?'} apns=${(data?.devices || []).filter((x) => x?.kind === 'apns').length} devices=${(data?.devices || []).length} err=${data?.error || data?.message || '-'} raw=${JSON.stringify(data).slice(0, 160)}`);
+    console.warn(`[PushClient] ${event || 'event'} result → ver=${data?.ver || 'NONE'} sent=${data?.sent ?? '?'} apns=${(data?.devices || []).filter((x) => x?.kind === 'apns').length} devices=${(data?.devices || []).length} err=${data?.error || data?.message || '-'} raw=${JSON.stringify(data).slice(0, 600)}`);
     if (data?.sent > 0) {
       console.log(`🔔 [deliveryMessaging] Push sent to ${receiverId}: "${title}"`);
     } else {
