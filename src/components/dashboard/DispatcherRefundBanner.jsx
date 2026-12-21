@@ -9,7 +9,14 @@ import { isAppOwner } from "@/components/utils/userRoles";
 import { refundBadgeScope } from "@/components/utils/refundBadgeVisibility";
 import { isPinnedAppOwnerViewer } from "@/components/utils/portalWatchers";
 import { useAppData } from "@/components/utils/AppDataContext";
-import { loadFailedRefundMarksMap, markFailedCodRefunded } from "@/components/square/useSquareBalancesSummary";
+import { markFailedCodRefunded } from "@/components/square/useSquareBalancesSummary";
+import {
+  getRefundInputs,
+  getPatientDeliveriesForRefund,
+  getPatientNameForRefund,
+  subscribeRefundRefresh,
+  invalidateRefundBannerReads,
+} from "@/components/utils/refundBannerReads";
 import { refundCodDelivery } from "@/components/square/codTenderActions";
 import { toast } from "sonner";
 
@@ -121,11 +128,11 @@ export default function DispatcherRefundBanner({ currentUser, inline = false, fl
         // needed." A driver picking the Refund collection type stamps
         // cod_refund_requested on the delivery, so the same badge picks it up
         // with one extra query.
-        const [failed, marks, refundReqs] = await Promise.all([
-          base44.entities.Delivery.filter({ status: 'failed' }, '-delivery_date', 200).catch(() => []),
-          loadFailedRefundMarksMap().catch(() => ({})),
-          base44.entities.Delivery.filter({ cod_refund_requested: true }, '-delivery_date', 200).catch(() => []),
-        ]);
+        // OWNER REPORT (Dec 21 2026): reads are offline-first again. These three
+        // used to be fetched by every mounted copy of this banner on every write
+        // event; they now come from the shared reader (one read pair per minute
+        // for the whole app, one in-flight promise shared by simultaneous mounts).
+        const { failed, marks, refundReqs } = await getRefundInputs();
         const floor = new Date();
         floor.setDate(floor.getDate() - LOOKBACK_DAYS);
         const floorKey = dayKey(floor);
@@ -162,7 +169,7 @@ export default function DispatcherRefundBanner({ currentUser, inline = false, fl
           const pid = d.patient_id;
           if (!pid) return false;
           try {
-            const list = await base44.entities.Delivery.filter({ patient_id: pid }, '-delivery_date', 20);
+            const list = await getPatientDeliveriesForRefund(pid, 20);
             const base = String(d.delivery_date || '').slice(0, 10);
             if (!base) return false;
             const limit = new Date(base + 'T00:00:00');
@@ -233,10 +240,7 @@ export default function DispatcherRefundBanner({ currentUser, inline = false, fl
         const fetched = {};
         const missingIds = [...new Set(combined.filter((d) => !localName(d)).map((d) => d.patient_id).filter(Boolean))];
         await Promise.all(missingIds.slice(0, 40).map(async (pid) => {
-          try {
-            const p = await base44.entities.Patient.get(pid);
-            fetched[pid] = p?.full_name || [p?.first_name, p?.last_name].filter(Boolean).join(' ') || '';
-          } catch { /* leave blank */ }
+          fetched[pid] = await getPatientNameForRefund(pid);
         }));
         if (!cancelled) {
           setRows(combined.map((d) => ({ ...d, _patientLabel: localName(d) || fetched[d.patient_id] || '' })));
@@ -247,17 +251,17 @@ export default function DispatcherRefundBanner({ currentUser, inline = false, fl
     const id = setInterval(load, 120000);
     // OWNER RULE (Nov 29 2026): the warning and its dialog stay live over the
     // websocket — any delivery change or a refund mark on Square Balances
-    // (AppSettings write) reloads the list immediately.
-    const onWs = () => { if (!cancelled) load(); };
-    window.addEventListener('deliveriesUpdated', onWs);
-    window.addEventListener('appSettingsUpdated', onWs);
-    window.addEventListener('squareBalancesChanged', onWs);
+    // (AppSettings write) reloads the list.
+    // OWNER REPORT (Dec 21 2026): that rule is why the read storm happened. Five
+    // mounted copies each added three window listeners, so one delivery write ran
+    // fifteen reloads and up to thirty Delivery queries. The store now owns the
+    // single subscription, debounces the burst, and hands every copy the same
+    // cached answer — the banner is still live, it just asks once.
+    const unsubscribe = subscribeRefundRefresh(() => { if (!cancelled) load(); });
     return () => {
       cancelled = true;
       clearInterval(id);
-      window.removeEventListener('deliveriesUpdated', onWs);
-      window.removeEventListener('appSettingsUpdated', onWs);
-      window.removeEventListener('squareBalancesChanged', onWs);
+      unsubscribe();
     };
   }, [allowed, (myStoreIds || []).join(',')]);
 
@@ -341,6 +345,9 @@ export default function DispatcherRefundBanner({ currentUser, inline = false, fl
         await markFailedCodRefunded(id, currentUser?.id || null);
       }
       setRows((prev) => prev.filter((r) => String(r?.id || '') !== id));
+      // The write just changed the answer, so every mounted copy drops its shared
+      // copy of the list now instead of waiting out the one-minute TTL.
+      invalidateRefundBannerReads();
       try {
         window.dispatchEvent(new CustomEvent('deliveriesUpdated'));
         window.dispatchEvent(new CustomEvent('squareBalancesChanged'));

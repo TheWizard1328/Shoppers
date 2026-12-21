@@ -19,6 +19,15 @@ export function usePullToSyncDataReadyEffect({
         deliveries: freshDeliveries,
         appUsers: freshAppUsers,
         deliveryDate: eventDeliveryDate,
+        // OWNER REPORT (Dec 21 2026): only a completed sync's server set may heal
+        // the cache. The priority payload that arrives mid-sync is a partial read,
+        // and healing from it rewrote whole days down to the handful of rows that
+        // read returned (83 stored vs 1 from the server, 82 "extra", twice on
+        // Robert's phone and twice on Sharuk's tablet). The next refresh then had
+        // to re-read the day to refill what the heal had just deleted, which is
+        // part of why the app kept hammering the online DB.
+        serverDeliveries: eventServerDeliveries,
+        fullDateSet: eventFullDateSet,
       } = event.detail || {};
       const hasDeliveryPayload = Array.isArray(freshDeliveries);
       try {
@@ -72,8 +81,15 @@ export function usePullToSyncDataReadyEffect({
         // can make the local store match it. Without this the store kept whatever
         // handful of rows its last delta wrote, every load repainted that short slice
         // first, and no refresh could ever fix it.
-        if (hasDeliveryPayload && Array.isArray(freshDeliveries) && freshDeliveries.length > 0) {
-          const _healDate = eventDeliveryDate || freshDeliveries[0]?.delivery_date;
+        // The heal runs only on a payload the sender has marked as the COMPLETE
+        // server set for that date (PullToSync's final dispatch). A partial set can
+        // only ever look like "the server no longer has these rows", and rewriting
+        // the cache to it destroys good offline data.
+        const healSet = (eventFullDateSet === true && Array.isArray(eventServerDeliveries))
+          ? eventServerDeliveries
+          : null;
+        if (healSet && healSet.length > 0) {
+          const _healDate = eventDeliveryDate || healSet[0]?.delivery_date;
           if (_healDate) {
             try {
               const { offlineDB } = await import('@/components/utils/offlineDatabase');
@@ -84,7 +100,7 @@ export function usePullToSyncDataReadyEffect({
               // printed as ids: missingFromIdb is data the cache never held,
               // onlyInIdb is data the server no longer has.
               try {
-                const _srvIds = freshDeliveries.map((d) => d?.id).filter(Boolean);
+                const _srvIds = healSet.map((d) => d?.id).filter(Boolean);
                 const _idbIds = (Array.isArray(_localRows) ? _localRows : []).map((d) => d?.id).filter(Boolean);
                 const _idbSet = new Set(_idbIds);
                 const _srvSet = new Set(_srvIds);
@@ -99,14 +115,14 @@ export function usePullToSyncDataReadyEffect({
               // plus one missing real row is the same size, so it never healed and
               // the calendar dots for that date stayed wrong. Heal whenever the SETS
               // differ, using the id comparison already computed above.
-              const _srvIdList = freshDeliveries.map((d) => d?.id).filter(Boolean);
+              const _srvIdList = healSet.map((d) => d?.id).filter(Boolean);
               const _idbIdList = (Array.isArray(_localRows) ? _localRows : []).map((d) => d?.id).filter(Boolean);
               const _srvIdSet = new Set(_srvIdList);
               const _idbIdSet = new Set(_idbIdList);
               const _setDiffers = _srvIdList.some((id) => !_idbIdSet.has(id)) || _idbIdList.some((id) => !_srvIdSet.has(id));
               if (_setDiffers) {
-                const heal = await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, freshDeliveries);
-                console.warn(`[OfflineDB] ${_healDate} store out of step — ${_localCount} stored vs ${freshDeliveries.length} from the server (${_srvIdList.filter((id) => !_idbIdSet.has(id)).length} missing, ${_idbIdList.filter((id) => !_srvIdSet.has(id)).length} extra); rewrite ${heal?.success ? 'OK ' + (heal.count || 0) : 'FAILED ' + (heal?.error || 'unknown')}`);
+                const heal = await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, healSet);
+                console.warn(`[OfflineDB] ${_healDate} store out of step — ${_localCount} stored vs ${healSet.length} from the server (${_srvIdList.filter((id) => !_idbIdSet.has(id)).length} missing, ${_idbIdList.filter((id) => !_srvIdSet.has(id)).length} extra); rewrite ${heal?.success ? 'OK ' + (heal.count || 0) : 'FAILED ' + (heal?.error || 'unknown')}`);
               }
             } catch (healError) {
               console.warn('[OfflineDB] server-set store rewrite failed:', healError?.message || healError);

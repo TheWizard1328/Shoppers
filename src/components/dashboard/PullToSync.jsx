@@ -216,7 +216,14 @@ export default function PullToSync({
           triggeredBy: 'pullToSyncDataReady',
           batchedUiUpdate: true,
           preserveLocalState: false,
-          syncRunId
+          syncRunId,
+          // OWNER REPORT (Dec 21 2026): a completed sync is the only moment a
+          // COMPLETE server set for the date is in hand, so it is the only moment
+          // the offline cache may be healed against it. The mid-sync priority
+          // dispatch above deliberately carries neither field: its payload is a
+          // partial read, and healing from it rewrote whole days down to one row.
+          serverDeliveries: freshDeliveries,
+          fullDateSet: true
         }
       }));
 
