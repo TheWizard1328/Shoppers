@@ -1,5 +1,5 @@
 import { Badge } from "@/components/ui/badge";
-import { Phone, Bell, BellOff, Mailbox, StickyNote, PenLine, DoorClosed } from "lucide-react";
+import { Phone, Bell, BellOff, Mailbox, StickyNote, PenLine, DoorClosed, Thermometer } from "lucide-react";
 import HelpTooltip, { HELP_CONTENT } from "../common/HelpTooltip";
 import { isFirstDeliveryPatient } from '@/components/utils/patientHistoryUtils';
 
@@ -64,7 +64,7 @@ export function getCodSymbolColorClass(delivery) {
 /**
  * SpecialSymbolsBadges - Centralized single badge for all special delivery symbols
  * 
- * Displays characters ($ N O F S) and icons (Phone, Bell, BellOff, Mailbox, StickyNote) in ONE badge
+ * Displays characters ($ N O S) and icons (Thermometer, Phone, Bell, BellOff, Mailbox, StickyNote) in ONE badge
  * Only shown for patient deliveries (not pickups)
  * 
  * @param {Object} props
@@ -167,11 +167,17 @@ export default function SpecialSymbolsBadges({
     <div className="inline-flex items-center gap-1">
       <Badge className={badgeBaseClass}>
 
-        {/* Special flags: $ N O F S AH */}
+        {/* Special flags: $ N O S AH, plus the fridge thermometer */}
         {hasCOD && <span className={isCardSize ? config.text : ''} style={{ color: getCodSymbolColor(delivery) === 'inherit' ? '#0f172a' : getCodSymbolColor(delivery) }}>$</span>}
         {isFirstDelivery && <span className={`${isCardSize ? config.text : ''}`} style={{ color: '#1e40af' }}>N</span>}
         {hasOversized && <span className={`${isCardSize ? config.text : ''}`} style={{ color: '#9a3412' }}>O</span>}
-        {hasFridgeItem && size !== 'card' && <span className={`${isCardSize ? config.text : ''}`} style={{ color: '#0369a1' }}>F</span>}
+        {/* OWNER (Dec 21 2026): "It used to be the letter f for fridge items but we
+            got rid of the f and we're just using the thermometer badge now." The F is
+            retired on every surface: the fridge marker is the thermometer icon, the
+            same one StopCardHeader puts beside the stop number. Card size still omits
+            it because the stop card and the immersive top panel each draw their own
+            dedicated cyan thermometer badge beside the stop number. */}
+        {hasFridgeItem && size !== 'card' && <Thermometer className={config.icon} style={{ color: '#0369a1' }} />}
         {hasSignature && <PenLine className={config.icon} style={{ color: '#15803d' }} />}
         
         {/* Preference icons - intuitive colors, always forced (no dark mode) */}

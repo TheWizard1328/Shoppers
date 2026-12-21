@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
 import { Badge } from "@/components/ui/badge";
+import { Thermometer } from "lucide-react";
 import SpecialSymbolsBadges from "../utils/SpecialSymbolsBadges";
 import { getCurrentEtaForDelivery, primeEtaTrendBus } from "../utils/etaTrendBus";
 import { stopNumber } from '@/components/utils/stopNumber';
@@ -160,7 +161,26 @@ export default function ImmersiveMapTopOverlay({ delivery, store, patient, isPic
             ) : (
               <div aria-hidden="true" className="h-6 w-[3.5rem] shrink-0" />
             )}
-            <div ref={specialsRef} className="flex shrink-0 items-center">
+            {/* OWNER REPORT (Dec 21 2026): "the special symbols badge for the
+                thermometer for fridge items is missing off of the immersive mode top
+                panel" / "it used to be the letter f for fridge items but we got rid of
+                the f and we're just using the thermometer badge now". SpecialSymbolsBadges
+                omits the fridge symbol at card size because the stop card draws its own
+                cyan thermometer badge beside the stop number, and this panel never got
+                that badge, so the indicator vanished here entirely. Same badge, same
+                guard as StopCardHeader: fridge item, not a pickup, no temp kill switch
+                (the icon is a static fridge marker, only the live temperature value is
+                gated). It sits INSIDE specialsRef so the centring mirror measures it
+                together with the special-symbols pill. */}
+            <div ref={specialsRef} className="flex shrink-0 items-center gap-1.5">
+              {delivery.fridge_item && !isPickup && (
+                <Badge
+                  className="px-1 py-0 h-6 rounded-full bg-cyan-100 text-cyan-700 border border-cyan-300 font-bold inline-flex items-center"
+                  title="Fridge item"
+                >
+                  <Thermometer className="w-3 h-3.5 text-cyan-700 dark:text-slate-950" />
+                </Badge>
+              )}
               <SpecialSymbolsBadges delivery={delivery} patient={patient} isPickup={isPickup} size="card" />
             </div>
           </div>
