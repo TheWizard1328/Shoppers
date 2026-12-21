@@ -291,6 +291,31 @@ Deno.serve(async (req) => {
     const devices: any[] = [];
     const deviceLabelFor = (sub: any) => String(sub?.device_identifier || sub?.user_agent || 'unknown').slice(0, 60);
 
+    // DURABLE APNs TRACE (owner report Dec 21 2026: "a test push works but not the
+    // stop added pushes, or the in app messages"). The function log endpoint only
+    // returns the last ~40 lines, so a real event can scroll out of view before it
+    // can be read, and Test Push and a stop push look identical there. Every send
+    // now writes ONE RemoteLogEntry row with the per-transport outcome, so the
+    // question "did this event reach the function at all, and what did Apple say"
+    // is answered from the database instead of guessed.
+    const tracePush = async (level: string, message: string, sub: any, extra: any = {}) => {
+      try {
+        await base44.asServiceRole.entities.RemoteLogEntry.create({
+          level,
+          message: String(message).slice(0, 900),
+          event_type: 'APNS_SEND',
+          timestamp: new Date().toISOString(),
+          user_id: sub?.user_id,
+          user_name: sub?.user_name,
+          device_identifier: sub?.device_identifier,
+          device_type: sub?.endpoint?.startsWith('apns://') ? 'ios' : 'other',
+          os: sub?.endpoint?.startsWith('apns://') ? 'ios' : 'other',
+          page: 'sendPushNotification',
+          metadata: extra,
+        });
+      } catch { /* tracing must never break a send */ }
+    };
+
     await Promise.all(subscriptions.map(async (sub) => {
       const isFCM = sub.endpoint?.startsWith('fcm://');
 
@@ -500,6 +525,7 @@ Deno.serve(async (req) => {
           if (apnsResponse.ok) {
             sent++;
             devices.push({ device: deviceLabelFor(sub), kind: 'apns', ok: true });
+            await tracePush('warn', `[APNS] SENT 200 token=${apnsToken.slice(0, 8)} title="${String(title).slice(0, 40)}" interactive=${hasActions}`, sub, { status: 200, title, interactive: hasActions });
             await base44.asServiceRole.entities.PushSubscription
               .update(sub.id, { last_used_at: new Date().toISOString() })
               .catch(() => {});
@@ -509,6 +535,7 @@ Deno.serve(async (req) => {
               ? 'token_dead'
               : `apns_${apnsResponse.status}`;
             console.log('[sendPush] APNs FAILED:', apnsResponse.status, String(detail).slice(0, 200));
+            await tracePush('error', `[APNS] FAILED ${apnsResponse.status} ${String(detail).slice(0, 120)} token=${apnsToken.slice(0, 8)} title="${String(title).slice(0, 40)}"`, sub, { status: apnsResponse.status, detail: String(detail).slice(0, 400), title });
             if (reason === 'token_dead') {
               await base44.asServiceRole.entities.PushSubscription.delete(sub.id).catch(() => {});
               removed++;
@@ -523,6 +550,7 @@ Deno.serve(async (req) => {
           // shows why instead of the useless "apns request failed".
           const msg = (err && (err.message || String(err))) || 'unknown';
           console.log('[sendPush] APNs THREW:', msg.slice(0, 300));
+          await tracePush('error', `[APNS] THREW ${msg.slice(0, 160)} token=${apnsToken.slice(0, 8)} title="${String(title).slice(0, 40)}"`, sub, { error: msg.slice(0, 400), title });
           errors.push({ endpoint: sub.endpoint, error: msg });
           devices.push({ device: deviceLabelFor(sub), kind: 'apns', ok: false, reason: `apns_failed:${msg.slice(0, 80)}` });
         }
@@ -551,6 +579,13 @@ Deno.serve(async (req) => {
     }));
 
     console.log('[sendPush] === SUMMARY === sent:', sent, 'fcmSent:', fcmSent, 'webSent:', webSent, 'skipped:', skipped, 'removed:', removed, 'errors:', errors.length);
+    const apnsTried = devices.filter((d: any) => d.kind === 'apns').length;
+    await tracePush(
+      errors.length ? 'warn' : 'info',
+      `[APNS] SEND user=${user_id} title="${String(title).slice(0, 40)}" subs=${subscriptions.length} apnsRows=${apnsTried} sent=${sent} fcm=${fcmSent} errors=${errors.length} interactive=${hasActions} channel=${channel || '-'}`,
+      null,
+      { user_id, title, subs: subscriptions.length, apnsRows: apnsTried, sent, fcmSent, webSent, errors: errors.slice(0, 3), devices },
+    );
     return Response.json({ sent, removed, skipped, fcmSent, webSent, errors, devices });
   } catch (error) {
     return Response.json({ error: error.message || 'Unknown error' }, { status: 500 });

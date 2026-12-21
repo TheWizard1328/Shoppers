@@ -540,7 +540,12 @@ export async function runPushDiagnostics(userId) {
     const subs = await base44.entities.PushSubscription.filter({ user_id: userId });
     report.subscriptions.total = subs?.length || 0;
     report.subscriptions.fcm = subs?.filter(s => s.endpoint?.startsWith('fcm://')).length || 0;
-    report.subscriptions.web = subs?.filter(s => !s.endpoint?.startsWith('fcm://')).length || 0;
+    // iOS APNs tokens were being counted as "Web Push" because the old line was
+    // "everything that is not fcm://". That made the panel say 3 FCM + 1 Web Push
+    // while the iPhone token was sitting there registered (owner report Dec 21
+    // 2026), which reads as "iOS never registered". Counted separately now.
+    report.subscriptions.apns = subs?.filter(s => s.endpoint?.startsWith('apns://')).length || 0;
+    report.subscriptions.web = subs?.filter(s => !s.endpoint?.startsWith('fcm://') && !s.endpoint?.startsWith('apns://')).length || 0;
   } catch (e) {
     report.errors.push('Subscription check: ' + e.message);
   }
