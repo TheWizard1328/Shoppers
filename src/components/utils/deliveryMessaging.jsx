@@ -80,15 +80,18 @@ export async function sendPushForNotification({ receiverId, senderName, content,
     // 500" (Dec 21 2026). The work is idempotent from the caller's side (same tag,
     // same payload), so a single retry after 800ms is safe and covers a cold-start
     // or rate-limited function.
+    console.warn(`[PushClient] invoke ${event || 'event'} → user=${receiverId} title="${String(title || '').slice(0, 40)}" interactive=${Array.isArray(actions) && actions.length > 0} channel=${channel || '-'}`);
     let res;
     try {
       res = await base44.functions.invoke('sendPushNotification', payload);
     } catch (firstError) {
+      console.warn(`[PushClient] first invoke failed (${firstError?.message || firstError}) — retrying once`);
       await new Promise((r) => setTimeout(r, 800));
       res = await base44.functions.invoke('sendPushNotification', payload);
     }
     // Unwrap axios .data if present
     const data = res?.data ?? res;
+    console.warn(`[PushClient] ${event || 'event'} result → sent=${data?.sent ?? '?'} apns=${(data?.devices || []).filter((x) => x?.kind === 'apns').length} devices=${(data?.devices || []).length} err=${data?.error || data?.message || '-'}`);
     if (data?.sent > 0) {
       console.log(`🔔 [deliveryMessaging] Push sent to ${receiverId}: "${title}"`);
     } else {

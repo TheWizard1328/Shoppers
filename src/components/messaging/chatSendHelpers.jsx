@@ -13,7 +13,13 @@ export const uploadImageFile = async (file) => {
   return fileUrl;
 };
 
+// CLIENT TRACE (owner report Dec 21 2026: "no push for the in app message I sent
+// from Hamptons"). console.warn ships to RemoteLogEntry, so these two lines settle
+// the one question the server trace cannot: did the client even fire the invoke,
+// and what did the function answer. Without them a silent early return and a
+// never-called push look identical from the outside.
 const firePushToRecipient = (recipientId, title, body, tag, url, messageId) => {
+  console.warn(`[PushClient] invoke message → user=${recipientId} title="${String(title || '').slice(0, 40)}" interactive=true`);
   base44.functions.invoke('sendPushNotification', {
     user_id: recipientId,
     title,
@@ -23,6 +29,9 @@ const firePushToRecipient = (recipientId, title, body, tag, url, messageId) => {
     actions: [{ action: 'mark_read', title: 'Mark as Read' }],
     data: { message_id: messageId },
     force: true,
+  }).then((res) => {
+    const d = res?.data ?? res;
+    console.warn(`[PushClient] message result → sent=${d?.sent ?? '?'} apns=${(d?.devices || []).filter((x) => x?.kind === 'apns').length} devices=${(d?.devices || []).length} err=${d?.error || d?.message || '-'}`);
   }).catch((error) => console.warn('Push notification failed:', error?.message || error));
 };
 
