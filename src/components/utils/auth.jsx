@@ -321,12 +321,23 @@ export const getEffectiveUser = async () => {
                 // untouched — their location tracker is their heartbeat.
                 const needsStatusOnline = !currentStatus || currentStatus === 'off_duty';
 
-                if (!isDriver && appUser) {
+                // OWNER REQUEST (Dec 20 2026): "I also need to see the toast
+                // notification when Admins, that are also drivers, login or open
+                // the app that are not me the App Owner." An admin who also drives
+                // must therefore be STAMPED like staff - before this, isDriver
+                // skipped him entirely and his last_seen_at stayed null, so no
+                // alert could ever fire for him. He still never has his duty
+                // status flipped: going online is the driver tracker's job.
+                const isAdminRole = Array.isArray(mergedUser.app_roles) && mergedUser.app_roles.includes('admin');
+                const stampsPresence = !isDriver || isAdminRole;
+                const mayFlipDuty = !isDriver;
+
+                if (stampsPresence && appUser) {
                   try {
                     const res = await stampAppOpen({
                       appUser,
-                      extraPatch: needsStatusOnline ? { driver_status: 'online' } : null,
-                      force: needsStatusOnline,
+                      extraPatch: mayFlipDuty && needsStatusOnline ? { driver_status: 'online' } : null,
+                      force: mayFlipDuty && needsStatusOnline,
                     });
                     if (res.stamped) {
                       mergedUser.last_seen_at = res.patch.last_seen_at;

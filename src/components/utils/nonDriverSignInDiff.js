@@ -5,42 +5,65 @@
  * non-driver?" can be tested without React, sonner or the Base44 SDK.
  *
  * Rules:
- *  • drivers are never announced (owner asked for non-drivers only);
- *  • dispatchers are never announced either (owner, Dec 20 2026: "yes do not show
- *    the sign in toast for drivers or dispatchers"), so the toast is now store
- *    owners, admins and any other staff account - not the store floor staff who
- *    work in the app all day;
- *  • the viewer's own account is never announced;
+ *  • a plain driver (driver and nothing else) is never announced;
+ *  • an ADMIN who is also a driver IS announced (owner, Dec 20 2026: "I also need
+ *    to see the toast notification when Admins, that are also drivers, login or
+ *    open the app that are not me the App Owner"), because an admin opening the
+ *    app is news even when that admin also drives;
+ *  • dispatchers are never announced (owner, Dec 20 2026: "yes do not show the
+ *    sign in toast for drivers or dispatchers"), and a dispatcher stays silent
+ *    even when the account also holds admin or store_owner - that part of the
+ *    earlier instruction was explicit and is unchanged;
+ *  • the viewer's own account and the App Owner's account are never announced;
  *  • a row without last_seen_at is ignored;
  *  • the FIRST pass only records stamps (priming) so a reload never re-announces;
  *  • after priming, only a strictly NEWER last_seen_at is an announcement;
  *  • a row seen for the very first time after priming is recorded, not announced.
  *
+ * HEARTBEAT FILTER for admin+driver accounts. last_seen_at is NOT a clean app-open
+ * signal for anyone whose GPS tracker is running: locationTracker.jsx writes
+ * last_seen_at on every heartbeat, so an on-duty admin+driver would announce
+ * every poll. A genuine open is always at least PRESENCE_GAP_MS newer than the
+ * previous stamp, because presenceStamp.js refuses to write a second stamp
+ * inside that window, while a heartbeat only ever advances it by seconds. So for
+ * an account that is both admin and driver, a jump shorter than the presence gap
+ * is treated as a heartbeat and never announced. Non-drivers are unaffected:
+ * their last_seen_at only moves on a real open.
+ *
  * @param {Array<object>} rows AppUser rows
  * @param {Map<string,string>} seen previous userId -> last_seen_at
  * @param {string} selfUserId the viewer's user_id
  * @param {boolean} primed whether the first pass already happened
+ * @param {Array<string>} excludeUserIds extra user_ids never to announce (the App Owner)
  * @returns {{next: Map<string,string>, announcements: Array<{user: object, roles: string[]}>}}
  */
-export function pickNonDriverAnnouncements(rows, seen, selfUserId, primed) {
+export const PRESENCE_GAP_MS = 5 * 60 * 1000;
+
+export function pickNonDriverAnnouncements(rows, seen, selfUserId, primed, excludeUserIds = []) {
   const next = new Map();
   const announcements = [];
   const previous = seen instanceof Map ? seen : new Map();
-  const selfId = String(selfUserId || '');
+  const excluded = new Set(
+    [String(selfUserId || ''), ...(Array.isArray(excludeUserIds) ? excludeUserIds : [])]
+      .map((id) => String(id || ''))
+      .filter(Boolean)
+  );
 
   if (!Array.isArray(rows)) return { next, announcements };
 
   for (const u of rows) {
     if (!u || !u.id) continue;
     const roles = Array.isArray(u.app_roles) ? u.app_roles : [];
-    if (roles.includes('driver')) continue;
+    const isDriver = roles.includes('driver');
+    const isAdmin = roles.includes('admin');
+    // A driver who is not an admin never announces. An admin who also drives does.
+    if (isDriver && !isAdmin) continue;
     // Dispatchers are in the app constantly during a shift, so their opens are
-    // noise rather than news. Owner, Dec 20 2026: no toast for drivers or
-    // dispatchers. An account holding both dispatcher and admin/store_owner is
-    // still silenced by this line, which is the literal reading of the request.
+    // noise rather than news. An account holding dispatcher plus admin or
+    // store_owner is still silenced, which is the literal reading of the request.
     if (roles.includes('dispatcher')) continue;
     const ownerUserId = String(u.user_id || '');
-    if (ownerUserId && ownerUserId === selfId) continue;
+    if (ownerUserId && excluded.has(ownerUserId)) continue;
     const stamp = u.last_seen_at;
     if (!stamp) continue;
 
@@ -52,9 +75,11 @@ export function pickNonDriverAnnouncements(rows, seen, selfUserId, primed) {
     // correct stamp would look like a brand new sign-in and double-announce.
     next.set(u.id, Number.isFinite(prevMs) && Number.isFinite(nowMs) && prevMs > nowMs ? prev : stamp);
     if (!primed || !prev) continue;
-    if (Number.isFinite(nowMs) && Number.isFinite(prevMs) && nowMs > prevMs) {
-      announcements.push({ user: u, roles });
-    }
+    if (!Number.isFinite(nowMs) || !Number.isFinite(prevMs) || nowMs <= prevMs) continue;
+    // Admin+driver: only a jump at least as large as the presence gap can be a
+    // real open; anything smaller is the GPS heartbeat.
+    if (isDriver && isAdmin && nowMs - prevMs < PRESENCE_GAP_MS) continue;
+    announcements.push({ user: u, roles });
   }
 
   return { next, announcements };

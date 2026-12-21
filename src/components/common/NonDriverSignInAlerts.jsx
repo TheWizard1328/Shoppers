@@ -20,12 +20,14 @@
  *      layer deliberately treats as a location-only change and never rewrites
  *      appUsers state with (see AppDataContext), so the live array would miss it.
  *
- * Why drivers and dispatchers are excluded: their opens are constant - drivers
- * already show on the dashboard, and a dispatcher lives in the app all shift - so
- * the toast would be noise rather than news. Owner Dec 19 2026 asked for
- * non-drivers only, then Dec 20 2026: "yes do not show the sign in toast for
- * drivers or dispatchers." The toast now covers store owners, admins and other
- * staff accounts.
+ * Who is announced: store owners, admins (INCLUDING an admin who also drives -
+ * owner, Dec 20 2026: "I also need to see the toast notification when Admins,
+ * that are also drivers, login or open the app that are not me the App Owner")
+ * and other staff accounts. A plain driver and any dispatcher stay silent: their
+ * opens are constant, so the toast would be noise rather than news (owner Dec 19
+ * 2026 asked for non-drivers only, then Dec 20 2026: "yes do not show the sign in
+ * toast for drivers or dispatchers"). The App Owner's own account is never
+ * announced, and neither is whichever account is doing the watching.
  *
  * Nothing is announced on mount: the first pass only records the current stamps,
  * so a reload never re-announces an earlier sign-in.
@@ -34,7 +36,7 @@ import React, { useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { base44 } from '@/api/base44Client';
 import { useAppData } from '@/components/utils/AppDataContext';
-import { isAppOwner, userHasRole } from '@/components/utils/userRoles';
+import { isAppOwner, userHasRole, APP_OWNER_PLATFORM_USER_ID } from '@/components/utils/userRoles';
 import { pickNonDriverAnnouncements } from '@/components/utils/nonDriverSignInDiff';
 
 const POLL_MS = 60000;
@@ -96,7 +98,13 @@ export default function NonDriverSignInAlerts({ currentUser }) {
       rows,
       seenRef.current,
       selfIdRef.current,
-      primedRef.current
+      primedRef.current,
+      // Owner, Dec 20 2026: announce admins who also drive, "that are not me the
+      // App Owner". The pinned App Owner account is never announced, whichever
+      // device is watching. Only the pinned id is excluded - the owner-test
+      // 'Store Owner' account is deliberately left announcing, since it is the
+      // account the owner uses to test this toast.
+      [APP_OWNER_PLATFORM_USER_ID]
     );
     seenRef.current = next;
     if (!primedRef.current) {
