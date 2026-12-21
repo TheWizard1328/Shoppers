@@ -201,6 +201,15 @@ Deno.serve(async (req) => {
 
     let sent = 0, removed = 0, skipped = 0, fcmSent = 0, webSent = 0;
     const errors = [];
+    // PER-DEVICE RESULT (owner report Dec 20 2026: "only my tablet is receiving
+    // the push notifications for the user just signed in messages"). The summary
+    // counts alone cannot answer WHICH device took the push, so every send now
+    // records one row per subscription. This is what the Settings "Send test
+    // push" button prints, so a phone that is silent can be proven to be either
+    // not reached by FCM (a row with an error) or reached and then hidden by the
+    // OS (a row with ok:true and still no card on screen).
+    const devices: any[] = [];
+    const deviceLabelFor = (sub: any) => String(sub?.device_identifier || sub?.user_agent || 'unknown').slice(0, 60);
 
     await Promise.all(subscriptions.map(async (sub) => {
       const isFCM = sub.endpoint?.startsWith('fcm://');
@@ -216,15 +225,16 @@ Deno.serve(async (req) => {
         } else if (hasAnyExplicitFalse) {
           deviceEnabled = false;
         }
-        if (!deviceEnabled) { skipped++; return; }
+        if (!deviceEnabled) { skipped++; devices.push({ device: deviceLabelFor(sub), kind: 'web', ok: false, reason: 'disabled_on_device' }); return; }
       }
 
       if (isFCM) {
         const fcmToken = sub.endpoint.replace('fcm://', '');
         console.log('[sendPush] FCM send attempt — token prefix:', fcmToken?.substring(0, 20), 'hasAccessToken:', !!fcmAccessToken, 'projectId:', fcmProjectId);
-        if (!fcmToken) { skipped++; console.log('[sendPush] FCM skipped: empty token'); return; }
+        if (!fcmToken) { skipped++; devices.push({ device: deviceLabelFor(sub), kind: 'fcm', ok: false, reason: 'empty_token' }); console.log('[sendPush] FCM skipped: empty token'); return; }
         if (!fcmAccessToken || !fcmProjectId) {
           errors.push({ endpoint: sub.endpoint, error: 'FCM_SERVICE_ACCOUNT_JSON not configured or token exchange failed' });
+          devices.push({ device: deviceLabelFor(sub), kind: 'fcm', ok: false, reason: 'no_fcm_access_token' });
           console.log('[sendPush] FCM FAILED: no access token or project ID');
           return;
         }
@@ -314,6 +324,14 @@ Deno.serve(async (req) => {
 
           if (fcmResponse.ok) {
             sent++; fcmSent++;
+            devices.push({ device: deviceLabelFor(sub), kind: 'fcm', ok: true });
+            // DELIVERY STAMP: last_used_at used to be written only when the
+            // device re-registered, so a device that silently stopped showing
+            // notifications still looked fresh. FCM accepting the message is the
+            // last thing the server can prove, so that is what gets stamped.
+            await base44.asServiceRole.entities.PushSubscription
+              .update(sub.id, { last_used_at: new Date().toISOString() })
+              .catch(() => {});
             console.log('[sendPush] FCM SUCCESS for token prefix:', fcmToken.substring(0, 20));
           } else {
             const errBody = await fcmResponse.json().catch(() => ({}));
@@ -327,12 +345,15 @@ Deno.serve(async (req) => {
             if (errStatus === 'NOT_FOUND' || errStatus === 'UNREGISTERED') {
               await base44.asServiceRole.entities.PushSubscription.delete(sub.id).catch(() => {});
               removed++;
+              devices.push({ device: deviceLabelFor(sub), kind: 'fcm', ok: false, reason: 'token_dead' });
             } else {
               errors.push({ endpoint: sub.endpoint, error: `FCM v1 HTTP ${fcmResponse.status}: ${JSON.stringify(errBody).slice(0, 300)}` });
+              devices.push({ device: deviceLabelFor(sub), kind: 'fcm', ok: false, reason: `fcm_${errStatus || fcmResponse.status}` });
             }
           }
         } catch (err) {
           errors.push({ endpoint: sub.endpoint, error: err.message || String(err) });
+          devices.push({ device: deviceLabelFor(sub), kind: 'fcm', ok: false, reason: 'fcm_request_failed' });
         }
       } else {
         if (!vapidPublicKey || !vapidPrivateKey || !vapidSubject) {
@@ -344,19 +365,22 @@ Deno.serve(async (req) => {
           const pushSubscription = { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh_key, auth: sub.auth_key } };
           await webpush.sendNotification(pushSubscription, JSON.stringify(notifData));
           sent++; webSent++;
+          devices.push({ device: deviceLabelFor(sub), kind: 'web', ok: true });
         } catch (err) {
           if (err?.statusCode === 410 || err?.statusCode === 404) {
             await base44.asServiceRole.entities.PushSubscription.delete(sub.id).catch(() => {});
             removed++;
+            devices.push({ device: deviceLabelFor(sub), kind: 'web', ok: false, reason: 'subscription_gone' });
           } else {
             errors.push({ endpoint: sub.endpoint, error: err.message || String(err) });
+            devices.push({ device: deviceLabelFor(sub), kind: 'web', ok: false, reason: `web_${err?.statusCode || 'failed'}` });
           }
         }
       }
     }));
 
     console.log('[sendPush] === SUMMARY === sent:', sent, 'fcmSent:', fcmSent, 'webSent:', webSent, 'skipped:', skipped, 'removed:', removed, 'errors:', errors.length);
-    return Response.json({ sent, removed, skipped, fcmSent, webSent, errors });
+    return Response.json({ sent, removed, skipped, fcmSent, webSent, errors, devices });
   } catch (error) {
     return Response.json({ error: error.message || 'Unknown error' }, { status: 500 });
   }

@@ -99,6 +99,12 @@
        the iPhone home-screen app trims 10px (below) so the HERE attribution in
        the map's bottom-right corner clears the home indicator. */
     --portal-map-shrink: 0px;
+
+    /* Distance from the top of the screen to the sonner toast stack (owner
+       report Dec 20 2026: toasts rendered "way up in the phones notification
+       area" on iOS). Built on the same safe-area variable as every other fixed
+       overlay, with a 32px floor so desktop keeps the spacing it had. */
+    --app-toast-top: max(32px, calc(var(--app-inset-top, 0px) + 12px));
   }
 
   /* Edge-to-edge APK only: if MainActivity ever fails to inject a status bar
@@ -106,6 +112,14 @@
   body.is-native-apk {
     --app-inset-top: max(30px, var(--native-safe-top, 0px), env(safe-area-inset-top, 0px));
     --app-inset-bottom: max(14px, var(--native-safe-bottom, 0px), env(safe-area-inset-bottom, 0px));
+  }
+
+  /* iOS app shell (body.is-native-ios is added by SceneDelegate). The WKWebView
+     reports its bottom safe area as 0 and is not reliable at the top either, so
+     the toast keeps a 72px floor: that clears the status bar / Dynamic Island on
+     every notched iPhone and stays put when env() does resolve. */
+  body.is-native-ios {
+    --app-toast-top: max(72px, calc(var(--app-inset-top, 0px) + 12px));
   }
 
   /* iPhone home-screen app: size full-page routes to the whole painted screen and

@@ -81,7 +81,19 @@ export async function notifyOwnerOfSignIn({ appUser, deviceLabel, now = Date.now
       title: `${name} has just signed in.`,
       body: deviceLabel || 'Opened the app',
       url: '/AppUsers',
-      tag: 'rx-signin-watch',
+      // PER-EVENT TAG (owner report Dec 20 2026: "only my tablet is receiving
+      // the push notifications for the user just signed in messages"). The tag
+      // was the constant 'rx-signin-watch', and on Android a notification with
+      // the same tag REPLACES the existing card WITHOUT re-alerting: if an
+      // earlier sign-in card was still sitting in that device's shade, every
+      // later push updated it silently - no sound, no heads-up, nothing that
+      // reads as "received". A device whose card had been tapped or swiped away
+      // (the tablet) popped fresh every time, which is exactly the asymmetry the
+      // owner saw. The tag now carries the account and a two-minute bucket, so
+      // separate sign-ins are separate alerts while the cold-boot and foreground
+      // paths racing on the same open (bounded by the 90s window above) still
+      // collapse into one card.
+      tag: `rx-signin-watch-${appUser.id}-${Math.floor(now / 120000)}`,
       data: {
         type: 'signin_watch',
         app_user_id: appUser.id,

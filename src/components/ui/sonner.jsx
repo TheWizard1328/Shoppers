@@ -59,11 +59,26 @@ const Toaster = ({
 
   // Keep the stack compact: three visible at a time, no close button needed now
   // that a tap dismisses.
+  //
+  // SAFE-AREA OFFSET (owner report Dec 20 2026): "these toast messages are too
+  // high on the screens for iOS devices it is rendered way up in the phones
+  // notification area." Sonner's default top offset is a flat 32px from the top
+  // of the VIEWPORT, and this app's WebView is edge-to-edge - the viewport starts
+  // under the notch and the status bar - so on an iPhone the card landed in the
+  // clock/notification band. The offset now comes from --app-toast-top, which is
+  // the same safe-area variable every other fixed overlay in the app uses
+  // (max of the native inset, env(safe-area-inset-top) and a sensible floor).
+  // Both offset and mobileOffset must be passed: below 600px Sonner switches to
+  // --mobile-offset-* and would otherwise fall back to its own 16px constant and
+  // ignore the desktop value entirely.
+  const toastOffset = { top: 'var(--app-toast-top, 1.5rem)' };
   return (
     (<Sonner
       theme={theme}
       className="toaster group"
       visibleToasts={3}
+      offset={toastOffset}
+      mobileOffset={toastOffset}
       toastOptions={{
         classNames: {
           toast:

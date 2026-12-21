@@ -337,9 +337,26 @@ function PushDiagnosticsPanel({ userId }) {
 // ── Send Test Push ────────────────────────────────────────────────────────────
 function SendTestPush({ userId }) {
   const [sending, setSending] = useState(false);
+  // OWNER REPORT (Dec 20 2026: "only my tablet is receiving the push
+  // notifications for the user just signed in messages"): the counts alone
+  // cannot say WHICH device took a push, so the test now prints one line per
+  // registered device. A device marked "accepted" that shows no card is being
+  // silenced by its own OS settings; a device with a reason is not being reached
+  // at all, which is a registration problem we can fix.
+  const [devices, setDevices] = useState(null);
+
+  const reasonLabel = (reason) => ({
+    token_dead: 'token dead — will re-register next open',
+    disabled_on_device: 'notifications off on this device',
+    empty_token: 'no token',
+    no_fcm_access_token: 'FCM not configured',
+    subscription_gone: 'subscription gone',
+    fcm_request_failed: 'FCM request failed',
+  }[reason] || String(reason || 'failed').replace(/_/g, ' '));
 
   const handleTest = async () => {
     setSending(true);
+    setDevices(null);
     try {
       const result = await base44.functions.invoke('sendPushNotification', {
         user_id: userId,
@@ -348,6 +365,7 @@ function SendTestPush({ userId }) {
         url: '/',
         force: true,
       });
+      if (Array.isArray(result?.devices)) setDevices(result.devices);
       if (result?.sent > 0) {
         toast.success(`✅ ${result.sent} notification(s) sent (${result.fcmSent || 0} FCM, ${result.webSent || 0} Web Push)`);
       } else if (result?.errors?.length > 0) {
@@ -363,16 +381,37 @@ function SendTestPush({ userId }) {
   };
 
   return (
-    <div className="flex items-center justify-between py-4 border-t border-slate-100 dark:border-slate-800">
-      <div>
-        <p className="text-sm font-medium text-body">Send Test Push</p>
-        <p className="text-xs mt-0.5 text-soft">
-          Send a test notification to this device
-        </p>
+    <div className="py-4 border-t border-slate-100 dark:border-slate-800">
+      <div className="flex items-center justify-between">
+        <div>
+          <p className="text-sm font-medium text-body">Send Test Push</p>
+          <p className="text-xs mt-0.5 text-soft">
+            Send a test notification to every device on this account
+          </p>
+        </div>
+        <Button variant="outline" size="sm" onClick={handleTest} disabled={sending}>
+          {sending ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Test'}
+        </Button>
       </div>
-      <Button variant="outline" size="sm" onClick={handleTest} disabled={sending}>
-        {sending ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Test'}
-      </Button>
+      {devices && devices.length > 0 && (
+        <div className="mt-2 space-y-1">
+          {devices.map((d, i) => (
+            <div key={`${d.device}-${i}`} className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="truncate text-soft" title={d.device}>
+                {d.kind === 'fcm' ? 'APK' : 'Browser'} · {String(d.device).slice(0, 22)}
+              </span>
+              <span className={`shrink-0 font-medium ${d.ok ? 'text-emerald-600' : 'text-red-600'}`}>
+                {d.ok ? 'accepted' : reasonLabel(d.reason)}
+              </span>
+            </div>
+          ))}
+          {devices.every((d) => d.ok) && (
+            <p className="text-[10px] text-soft pt-1">
+              Every device was accepted. A device with no card on screen has notifications blocked in its own OS settings.
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 }
