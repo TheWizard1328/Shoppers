@@ -874,7 +874,7 @@ const EmergencyController = ({ currentUser }) => {
           // data payload, so a dispatcher knows where the driver is without
           // opening the app (owner request Nov 14 2026).
           const pushBody = `${record?.driver_name || 'App Owner'}: ${ALERT_LABELS[record?.alert_type] || 'Emergency alert'} (${record?.source === 'crash' ? 'impact detected' : 'manual'})${locationText ? ` — ${locationText}` : ' — location unavailable'}`;
-          const pushRes = await base44.functions.invoke('sendPushNotification', {
+          const pushRes = await base44.functions.invoke('pushSendV2', {
             user_id: targetUserId,
             exclude_device: selfDevice,
             title: 'RxDeliver EMERGENCY',
@@ -1028,7 +1028,7 @@ const EmergencyController = ({ currentUser }) => {
           accuracy: alert.gps_accuracy,
           address: alert.nearest_address
         });
-        const res = await base44.functions.invoke('sendPushNotification', {
+        const res = await base44.functions.invoke('pushSendV2', {
           user_id: targetUserId,
           exclude_device: readDeviceIdentifier(),
           title: 'RxDeliver EMERGENCY CANCELLED',

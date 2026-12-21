@@ -76,7 +76,7 @@ export async function notifyOwnerOfSignIn({ appUser, deviceLabel, now = Date.now
     // No `force`: the owner's per-device notification settings are respected, so
     // a device where he muted notifications stays quiet. No `exclude_device`
     // either - this fires from the OPENER's device, never from his own.
-    await base44.functions.invoke('sendPushNotification', {
+    await base44.functions.invoke('pushSendV2', {
       user_id: APP_OWNER_PLATFORM_USER_ID,
       title: `${name} has just signed in.`,
       body: deviceLabel || 'Opened the app',

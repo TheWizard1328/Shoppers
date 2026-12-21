@@ -113,7 +113,7 @@ export async function notifyOwnerOfEscalation(escalation, currentUser) {
         .map((a) => a.user_id || a.id)
         .filter(Boolean)
         .map((uid) =>
-          base44.functions.invoke('sendPushNotification', {
+          base44.functions.invoke('pushSendV2', {
             user_id: uid,
             title,
             body: bodyText,

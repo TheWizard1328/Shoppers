@@ -30,19 +30,20 @@ const firePushToRecipient = async (recipientId, title, body, tag, url, messageId
     data: { message_id: messageId },
     force: true,
   };
-  // Same stale-container guard as deliveryMessaging: a reply with no version stamp
-  // came from an old build still resident on the user-facing path, so retry until a
-  // current one answers instead of losing the iPhone.
-  for (let attempt = 0; attempt < 3; attempt++) {
+  // One attempt, one retry only on a failed call. Retrying to escape a stale sender
+  // re-sent the notification to every device, so the duplicate guard lives in the
+  // function name (pushSendV2 has no old build behind it), not in a retry loop.
+  try {
+    const res = await base44.functions.invoke('pushSendV2', payload);
+    const d = res?.data ?? res;
+    console.warn(`[PushClient] message result → ver=${d?.ver || 'NONE'} sent=${d?.sent ?? '?'} apns=${(d?.devices || []).filter((x) => x?.kind === 'apns').length} devices=${(d?.devices || []).length} err=${d?.error || d?.message || '-'} raw=${JSON.stringify(d).slice(0, 600)}`);
+  } catch (error) {
+    console.warn('Push notification failed:', error?.message || error);
+    await new Promise((r) => setTimeout(r, 800));
     try {
-      const res = await base44.functions.invoke('sendPushNotification', payload);
-      const d = res?.data ?? res;
-      console.warn(`[PushClient] message result → ver=${d?.ver || 'NONE'} sent=${d?.sent ?? '?'} apns=${(d?.devices || []).filter((x) => x?.kind === 'apns').length} devices=${(d?.devices || []).length} err=${d?.error || d?.message || '-'} raw=${JSON.stringify(d).slice(0, 600)}`);
-      if (d?.ver) return;
-      await new Promise((r) => setTimeout(r, 600));
-    } catch (error) {
-      console.warn('Push notification failed:', error?.message || error);
-      await new Promise((r) => setTimeout(r, 800));
+      await base44.functions.invoke('pushSendV2', payload);
+    } catch (retryError) {
+      console.warn('Push notification retry failed:', retryError?.message || retryError);
     }
   }
 };

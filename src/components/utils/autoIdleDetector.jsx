@@ -433,7 +433,7 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
   const push = useCallback(async ({ title, body, actions = null, tag, data = {} }) => {
     if (!currentUser?.id) return;
     try {
-      await base44.functions.invoke('sendPushNotification', {
+      await base44.functions.invoke('pushSendV2', {
         user_id: currentUser.id,
         title,
         body,

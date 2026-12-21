@@ -154,7 +154,7 @@ export default function NotificationFormatPanel({ records, setRecords, currentUs
       }
 
       // 3. Send push notification
-      const pushRes = await base44.functions.invoke('sendPushNotification', {
+      const pushRes = await base44.functions.invoke('pushSendV2', {
         user_id: currentUser.id, title: `[TEST] ${eventLabel}`, body: preview, url: '/', force: true
       }).catch(e => ({ error: e?.message || String(e) }));
 

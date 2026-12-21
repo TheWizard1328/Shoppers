@@ -799,7 +799,7 @@ export default function MessageRuleBuilder() {
         if (testMessageId && (ruleActions || []).some(a => a.action === 'mark_read' || a.action === 'update_now')) testData.message_id = testMessageId;
         if ((ruleActions || []).some(a => a.action === 'acknowledge')) testData.delivery_ids = ['test_did'];
         if ((ruleActions || []).some(a => a.action === 'reply')) { testData.reply_to = currentUser.id; testData.reply_to_name = currentUser.full_name || 'You'; }
-        const pushRes = await base44.functions.invoke('sendPushNotification', {
+        const pushRes = await base44.functions.invoke('pushSendV2', {
           user_id: currentUser.id,
           title: `[TEST] ${eventLabel}`,
           body: preview,

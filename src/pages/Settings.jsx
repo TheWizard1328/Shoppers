@@ -358,7 +358,7 @@ function SendTestPush({ userId }) {
     setSending(true);
     setDevices(null);
     try {
-      const res = await base44.functions.invoke('sendPushNotification', {
+      const res = await base44.functions.invoke('pushSendV2', {
         user_id: userId,
         title: '🧪 RxDeliver Test Push',
         body: 'If you can see this, push notifications are working!',

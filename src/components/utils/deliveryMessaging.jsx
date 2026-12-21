@@ -89,22 +89,21 @@ export async function sendPushForNotification({ receiverId, senderName, content,
     // user-facing path. A response without the version stamp is therefore a stale
     // container, and re-invoking lands on a current one, so retry rather than
     // silently losing the iPhone.
+    // ONE ATTEMPT, plus a single retry only when the call itself fails. Retrying a
+    // stale reply re-sent the push to every device: the owner got three 'Stops
+    // Assigned' notifications per stop on both APKs (Dec 21 2026). The stale sender
+    // is avoided by calling pushSendV2, a function name with no old build behind it,
+    // so a missing version stamp is now only reported, never retried.
     let res;
-    let data;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        res = await base44.functions.invoke('sendPushNotification', payload);
-      } catch (firstError) {
-        console.warn(`[PushClient] invoke failed (${firstError?.message || firstError}) — retrying`);
-        await new Promise((r) => setTimeout(r, 800));
-        continue;
-      }
-      // Unwrap axios .data if present
-      data = res?.data ?? res;
-      if (data?.ver) break;
-      console.warn(`[PushClient] stale sender (no version stamp, attempt ${attempt + 1}) — re-invoking`);
-      await new Promise((r) => setTimeout(r, 600));
+    try {
+      res = await base44.functions.invoke('pushSendV2', payload);
+    } catch (firstError) {
+      console.warn(`[PushClient] invoke failed (${firstError?.message || firstError}) — retrying once`);
+      await new Promise((r) => setTimeout(r, 800));
+      res = await base44.functions.invoke('pushSendV2', payload);
     }
+    // Unwrap axios .data if present
+    const data = res?.data ?? res;
     console.warn(`[PushClient] ${event || 'event'} result → ver=${data?.ver || 'NONE'} sent=${data?.sent ?? '?'} apns=${(data?.devices || []).filter((x) => x?.kind === 'apns').length} devices=${(data?.devices || []).length} err=${data?.error || data?.message || '-'} raw=${JSON.stringify(data).slice(0, 600)}`);
     if (data?.sent > 0) {
       console.log(`🔔 [deliveryMessaging] Push sent to ${receiverId}: "${title}"`);
