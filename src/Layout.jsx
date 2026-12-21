@@ -1018,6 +1018,7 @@ export default function Layout({ children, currentPageName }) {
   // globally shifts every one of those layouts. Only components that
   // explicitly opt in (like BulkEditStopsPanel) should read the real value.
   useEffect(() => {
+    let appliedIosReserve = 0;
     const measureNav = () => {
       const nav = bottomNavRef.current;
       const h = nav ? nav.offsetHeight : 0;
@@ -1042,6 +1043,37 @@ export default function Layout({ children, currentPageName }) {
         }
         if (navEl) {
           document.documentElement.style.setProperty('--drawer-bottom', `${Math.max(0, Math.round(vh - navEl.getBoundingClientRect().top))}px`);
+        }
+      } catch {}
+      // OWNER REPORT (Dec 20 2026, second pass): "The bottom Nav bar is still partially
+      // blocked by the iPhones bottom gesture bar." Measured, not assumed: this device's
+      // own logs (RemoteLogEntry, iOS 18 WKWebView UA, device_shell "apk") show the iPhone
+      // app runs the PREVIEW bundle, and inside a Capacitor WKWebView
+      // env(safe-area-inset-bottom) resolves to 0 - so .app-container reserved nothing and
+      // the nav sat on the last pixel of the screen. Guessing at a padding was wrong twice;
+      // this reads the REAL gap between the nav's bottom edge and the bottom of the viewport
+      // and raises --native-safe-bottom by exactly the shortfall, which .app-container and
+      // every other bottom-anchored surface already fold into --app-inset-bottom. Because
+      // that variable is max()'d with env(), a device where env() already works is untouched,
+      // and the value is applied once per distinct target so it can never creep.
+      try {
+        const navEl = bottomNavRef.current;
+        const cap = typeof window !== 'undefined' ? window.Capacitor : null;
+        const isNativeIOS = !!(cap && cap.isNativePlatform && cap.isNativePlatform()
+          && cap.getPlatform && cap.getPlatform() === 'ios');
+        if (isNativeIOS && navEl) {
+          const gap = Math.round(window.innerHeight - navEl.getBoundingClientRect().bottom);
+          const injected = parseFloat(getComputedStyle(document.documentElement)
+            .getPropertyValue('--native-safe-bottom')) || 0;
+          // 34px is the iPhone home-indicator band; a real injected value wins when present.
+          const need = injected > 0 ? injected : 34;
+          if (gap < need - 1) {
+            const target = Math.max(need, need - Math.min(0, gap));
+            if (target !== appliedIosReserve) {
+              appliedIosReserve = target;
+              document.documentElement.style.setProperty('--native-safe-bottom', `${target}px`);
+            }
+          }
         }
       } catch {}
       // --bottom-nav-height stays 0px: the nav is back in normal flow (Nov 15 2026

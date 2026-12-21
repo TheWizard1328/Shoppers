@@ -1,28 +1,30 @@
 import UIKit
 import Capacitor
+import WebKit
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
 
-    // OWNER REPORT (Dec 20 2026): "add a slight buffer to the bottom of the iOS app
-    // to account for the navigation gesture bar. It is preventing the user from using
-    // the in app bottom nav buttons."
+    // OWNER REPORT (Dec 20 2026): the in-app bottom nav stays partly under the iPhone
+    // home-indicator gesture bar. Why the web CSS cannot fix it alone: the Capacitor
+    // WKWebView (ios.contentInset "never") reports env(safe-area-inset-bottom) as 0, so
+    // nothing above reserved the band. Android never had this because MainActivity
+    // injects --native-safe-*; iOS had no equivalent.
     //
-    // WHY the web CSS could not do this on its own: .app-container reserved the bottom
-    // with env(safe-area-inset-bottom), and the Capacitor WKWebView (contentInset
-    // "never") reports that as 0, so the in-app bottom nav landed on the very last
-    // pixel of the screen and the home indicator sat on top of its buttons. Android
-    // never had this problem because MainActivity injects --native-safe-* into the
-    // page; iOS had no equivalent. This is that equivalent.
+    // FIRST ATTEMPT (build 10) used evaluateJavaScript only, and it did not hold: this
+    // page is a remote SPA that navigates (live -> preview hop for the owner) and
+    // reloads on foreground, and every navigation threw the injected <style> and the
+    // CSS variable away. This version installs a WKUserScript at .atDocumentStart, so
+    // the rule is present in EVERY document before the app's own CSS runs, and it still
+    // evaluates immediately for the document already on screen.
     //
-    // The value is the REAL safe-area inset measured by UIKit plus a small breathing
-    // buffer, written into --native-safe-bottom (which src/index.css already folds
-    // into --app-inset-bottom, so every bottom-anchored surface benefits, not just
-    // the nav) and, for older published bundles whose .app-container still hardcodes
-    // env(), into a style rule as well. Both are max()-free on purpose: the measured
-    // inset is authoritative, so nothing can double up.
-    private var insetRetries: [Double] = [0.5, 1.5, 3.0, 6.0, 10.0, 20.0]
+    // The value is the real safe-area inset measured by UIKit plus a small buffer,
+    // written to --native-safe-bottom (folded into --app-inset-bottom by index.css) and
+    // to a .app-container rule that uses max(), never addition, so it can never stack
+    // on top of a device where env() already resolves.
     private let bufferPoints: CGFloat = 6
+    private var installedUserScript = false
+    private var appliedBottom: CGFloat = -1
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
@@ -31,11 +33,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window?.rootViewController = CAPBridgeViewController()
         window?.makeKeyAndVisible()
 
-        // The page is a remote SPA, so the DOM appears well after this point and a
-        // reload (update flow) replaces it. Re-applying is idempotent, so a handful
-        // of retries over the first 20 seconds plus the lifecycle hooks below cover
-        // every load without a timer that runs forever.
-        for delay in insetRetries {
+        applyBottomInset()
+        // The remote SPA mounts well after this point; these re-apply for the document
+        // already on screen (the user script covers every later navigation).
+        for delay in [0.5, 1.5, 3.0, 6.0, 10.0, 20.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 self?.applyBottomInset()
             }
@@ -60,27 +61,54 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         applyBottomInset()
     }
 
-    private func applyBottomInset() {
-        guard let root = window?.rootViewController as? CAPBridgeViewController,
-              let webView = root.webView else { return }
+    /// The bridge's webView, or the first one in the hierarchy if the bridge is wrapped.
+    private func webViewInstance() -> WKWebView? {
+        if let root = window?.rootViewController as? CAPBridgeViewController,
+           let webView = root.webView {
+            return webView
+        }
+        guard let rootView = window?.rootViewController?.view else { return nil }
+        var stack: [UIView] = [rootView]
+        while let view = stack.popLast() {
+            if let webView = view as? WKWebView { return webView }
+            stack.append(contentsOf: view.subviews)
+        }
+        return nil
+    }
 
-        var inset = root.view.safeAreaInsets.bottom
-        if inset <= 0 { inset = webView.safeAreaInsets.bottom }
+    private func measuredBottomInset() -> CGFloat {
+        var inset = window?.rootViewController?.view.safeAreaInsets.bottom ?? 0
+        if inset <= 0 { inset = webViewInstance()?.safeAreaInsets.bottom ?? 0 }
         // Layout can report 0 before the view settles. Every iPhone that HAS a home
-        // indicator is 800pt or taller in portrait; shorter screens (SE, 8) have a
-        // home button and need no reserve at all.
+        // indicator is 800pt or taller in portrait; shorter screens (SE, 8) have a home
+        // button and need no reserve at all.
         let screenHeight = window?.windowScene?.screen.bounds.height ?? 0
         if inset <= 0 && screenHeight >= 800 { inset = 34 }
+        return inset
+    }
 
-        let bottom = inset > 0 ? inset + bufferPoints : 0
-        let js = SceneDelegate.bottomInsetScript(bottom)
+    private func applyBottomInset() {
+        guard let webView = webViewInstance() else { return }
+        let inset = measuredBottomInset()
+        guard inset > 0 else { return }
+        let bottom = inset + bufferPoints
+        let js = SceneDelegate.bottomInsetScript(bottom, inset: inset)
+
+        if !installedUserScript {
+            let script = WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+            webView.configuration.userContentController.addUserScript(script)
+            installedUserScript = true
+        }
+        // Re-evaluating the same value is harmless, but skip the churn.
+        if appliedBottom != bottom { appliedBottom = bottom }
         DispatchQueue.main.async {
             webView.evaluateJavaScript(js, completionHandler: nil)
         }
     }
 
-    private static func bottomInsetScript(_ bottom: CGFloat) -> String {
+    private static func bottomInsetScript(_ bottom: CGFloat, inset: CGFloat) -> String {
         let px = String(format: "%.1f", Double(bottom))
+        let native = String(format: "%.1f", Double(inset))
         return """
         (function () {
           try {
@@ -99,12 +127,23 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
               style.id = id;
               (document.head || root).appendChild(style);
             }
-            // Fallback for bundles published before .app-container started reading
-            // --app-inset-bottom: the same number, applied straight to the container.
+            // max(), never addition: if env() already resolves on this device the rule
+            // is a no-op instead of doubling the reserve.
             style.textContent =
-              '.app-container{padding-bottom:' + px + ' !important;}' +
-              '.app-container::after{height:' + px + ' !important;}' +
-              '.ios-safe-area-bottom{padding-bottom:' + px + ' !important;}';
+              'html body .app-container[class]{padding-bottom:max(env(safe-area-inset-bottom, 0px), ' + px + ') !important;}' +
+              'html body .app-container[class]::after{height:max(env(safe-area-inset-bottom, 0px), ' + px + ') !important;}' +
+              'html body .ios-safe-area-bottom[class]{padding-bottom:max(env(safe-area-inset-bottom, 0px), ' + px + ') !important;}';
+            var probe = document.createElement('div');
+            probe.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;pointer-events:none;opacity:0;height:env(safe-area-inset-bottom,0px)';
+            (document.body || root).appendChild(probe);
+            var envPx = Math.round(probe.getBoundingClientRect().height);
+            probe.parentNode.removeChild(probe);
+            var nav = document.querySelector('[data-mobile-bottom-nav]');
+            var gap = nav ? Math.round(window.innerHeight - nav.getBoundingClientRect().bottom) : null;
+            console.warn('[IOSSafeArea] native=\(native) reserve=\(px) env=' + envPx +
+              ' innerH=' + window.innerHeight + ' navGap=' + gap +
+              ' applied=' + (style.textContent.indexOf(px) >= 0) +
+              ' host=' + location.host);
           } catch (e) {}
         })();
         """

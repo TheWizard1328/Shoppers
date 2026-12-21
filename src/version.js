@@ -186,7 +186,19 @@ export const APK_SUCCESS_BASELINE = 316;
 // a home-indicator-sized screen), plus a direct .app-container rule so bundles published before
 // this change are fixed too. Re-applied on become-active/foreground and over the first 20s of a
 // load, idempotently, because the page is a remote SPA that reloads on updates.
-export const WEB_VERSION = 456;
+// w457 (Dec 20 2026, second pass): the iPhone bottom nav is lifted by a MEASURED reserve.
+// Owner: "The bottom Nav bar is still partially blocked by the iPhones bottom gesture bar."
+// Build 10's native injection did not hold because this page is a remote SPA that navigates
+// (live -> preview hop) and reloads, and each navigation discarded the injected style; it also
+// trusted a CSS variable instead of measuring. Now Layout's existing nav measurement reads the
+// REAL gap between the nav's bottom edge and window.innerHeight and, on native iOS only, raises
+// --native-safe-bottom by exactly the shortfall (34px home-indicator band, or the value the
+// native layer injected when there is one), once per distinct target so it cannot creep. Every
+// bottom-anchored surface already folds that variable into --app-inset-bottom via max(), so a
+// device where env() genuinely resolves is untouched. The iOS SceneDelegate also installs a
+// WKUserScript at document start so its rule survives every navigation, and logs
+// [IOSSafeArea] native/reserve/env/innerH/navGap/host so the next report is measured, not guessed.
+export const WEB_VERSION = 457;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
