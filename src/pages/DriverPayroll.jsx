@@ -1,6 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useCompanyStoreScope, filterRowsByCompany, scopePayrollDataToCompany } from '@/components/utils/companyScope';
-import CompanyFilterSelect from '@/components/common/CompanyFilterSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { DollarSign, Share2, Loader2, RefreshCw, User } from "lucide-react";
@@ -2498,7 +2497,11 @@ export default function DriverPayroll() {
             
             {/* Mobile/Tablet Portrait: City filter + Refresh and Share buttons next to title */}
             <div className="flex lg:hidden items-center gap-1 flex-shrink-0">
-              <CompanyFilterSelect currentUser={currentUser} triggerClassName="w-[92px] text-xs px-1.5 text-body bg-surface" className="!border-[var(--border-slate-300)]" />
+              {/* OWNER DIRECTIVE (Dec 22 2026): "on the payroll page I can see two
+                  filters for the companies. I think we can remove them both because
+                  the payroll page should just be able to follow the selected company
+                  filter on the sidebars pop down menu." Payroll has no company pick of
+                  its own any more — useCompanyStoreScope reads the sidebar pick. */}
               {/* City Filter (mobile) — sits next to the header title */}
               <Select value={selectedCityId} onValueChange={(v) => {
               if (!v || v === 'all') return;
@@ -2565,9 +2568,8 @@ export default function DriverPayroll() {
           <div className="flex flex-row items-center gap-2 justify-center w-full min-[480px]:w-auto min-[480px]:justify-start lg:w-full lg:justify-center">
             {/* City, Year, Driver Dropdowns */}
             <div className="flex items-center gap-2">
-              {/* COMPANY FILTER (owner report Dec 19 2026): the pick that used to
-                  live only in the sidebar menu, here on the page itself. */}
-              <CompanyFilterSelect currentUser={currentUser} triggerClassName="w-[130px] md:w-[150px] text-body bg-surface" className="!border-[var(--border-slate-300)]" />
+              {/* The page-level COMPANY FILTER is gone (owner directive Dec 22 2026):
+                  it duplicated the sidebar pick, and payroll simply follows that one. */}
               {/* City Filter — desktop only now; mobile version moved next to header title above */}
               <div className="hidden lg:block">
               <Select value={selectedCityId} onValueChange={(v) => {
