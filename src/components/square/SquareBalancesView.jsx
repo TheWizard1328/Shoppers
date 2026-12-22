@@ -1735,6 +1735,11 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           // exactly like a refunded row keeps it.
           hasCardSpend: isCard || !!refundedAt || settledOnSquare,
           manualCardSpend: !!(mark?.touchedAt || mark?.at),
+          // OWNER SPEC (Dec 22 2026): a row switched to Card Spend today keeps
+          // its place in Collected until the 05:00 rollover. carriedOver is what
+          // dropStaleCollectedRows honours, so without it this row was built and
+          // then thrown away for carrying a past collection moment.
+          carriedOver: switchedToCardToday,
           // OWNER RULE (Nov 3 2026): the Card Spend pill on a COLLECTED row is
           // a toggle again (tap => Not Tapped) and a Not Tapped mark NEVER
           // removes the row from Collected Today - the money really was

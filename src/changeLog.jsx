@@ -26,7 +26,7 @@
 // Add one entry per shipped change, with the build number of the push that
 // carried it. Keep it to one short sentence.
 
-export const BUILD_NUMBER = 137;
+export const BUILD_NUMBER = 138;
 
 /**
  * PUSH COUNT — the monotonic per-push counter (git commit count), injected by
@@ -162,6 +162,7 @@ export const CHANGE_LOG = [
   { build: 135, area: 'Card Balances', audience: 'admins', summary: 'Switching a COD from Not Tapped to Card Spend now keeps that item in the collected list for the rest of the day and takes its amount off the card balance, instead of the row vanishing with no deduction.' },
   { build: 136, area: 'Card Balances', audience: 'admins', summary: 'Fixed the real cause of the vanishing row: the Collected list only looked up Not Tapped marks, so flipping one to Card Spend stopped the delivery being fetched at all and it fell off the card. A row switched to Card Spend today now stays in Collected until the 05:00 rollover.' },
   { build: 137, area: 'Card Balances', audience: 'admins', summary: 'Marking an old Not Tapped COD as Card Spend now takes its amount off the card balance even when the COD is older than the last true-up, because a Not Tapped tag means it was never deducted in the first place.' },
+  { build: 138, area: 'Card Balances', audience: 'admins', summary: 'A COD switched to Card Spend now really does stay in Collected until the 05:00 rollover: the row was being built and then discarded as stale because it carried a past collection date.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The north needle now follows the GPS direction of travel whenever the vehicle or driver is moving, so a magnetic mount or magnets in a phone case can no longer drag it off north.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The compass learns its correction from the real course even when the phone does not report a speed or heading, so it stops pointing north while the driver travels another way.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'Holding the compass for a moment clears its stored calibration, for a phone that has been sitting on a magnet.' },
