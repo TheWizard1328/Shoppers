@@ -23,7 +23,14 @@ import { loadFailedRefundMarksMap } from "@/components/square/useSquareBalancesS
 // it is asked for. Reads still refresh from the server, but on one schedule for
 // the whole app instead of one per mounted copy.
 
-const INPUTS_TTL_MS = 60 * 1000;          // one read pair per minute, app-wide
+// OWNER REPORT (Dec 22 2026, 11:36): a reload still hit the rate limit. These two
+// filters were the loudest repeat in the device log (80 and 78 asks in one minute)
+// because the shared copy only stood for 60s and the banner reloads on every
+// deliveriesUpdated event. The inputs only change when a delivery fails, a COD is
+// refunded, or a refund mark is written - all three call
+// invalidateRefundBannerReads/notifyRefundInputsStale - so the standing answer can
+// hold for five minutes instead of one.
+const INPUTS_TTL_MS = 5 * 60 * 1000;      // one read pair per five minutes, app-wide
 const PATIENT_DELIVERY_TTL_MS = 5 * 60 * 1000;
 const PATIENT_NAME_TTL_MS = 10 * 60 * 1000;
 const EVENT_DEBOUNCE_MS = 2500;           // a burst of writes costs one reload

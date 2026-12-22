@@ -154,7 +154,15 @@ export function installEntityReadCoalescer(base44, options = {}) {
   if (!base44 || !base44.entities) return () => {};
   if (base44.__entityReadCoalescerInstalled) return base44.__entityReadCoalescerTeardown || (() => {});
 
-  const ttlMs = Number.isFinite(options.ttlMs) ? options.ttlMs : 4000;
+  // OWNER REPORT (Dec 22 2026, 11:36): "I'm still getting a ton of rate limiters
+  // whenever the app reloads." The in-memory TTL was FOUR SECONDS, so every refresh
+  // cycle more than four seconds apart asked the server the same question again -
+  // the refund banner's two Delivery filters alone were asked 80 and 78 times in one
+  // minute (measured in the device log). A write to an entity still clears that
+  // entity's answers immediately (see invalidateEntity below), and the app's own WS
+  // events invalidate too, so holding a settled read for a minute cannot show stale
+  // data after a change - it only stops the same question being re-asked.
+  const ttlMs = Number.isFinite(options.ttlMs) ? options.ttlMs : 60_000;
   // Rarely changing config entities (see note 7 above): read on every boot by
   // several consumers, edited only by an admin. One minute instead of four
   // seconds, and a write to the entity still clears it immediately.

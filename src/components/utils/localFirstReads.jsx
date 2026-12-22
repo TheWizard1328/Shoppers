@@ -56,7 +56,11 @@ const CONFIG_ENTITIES = new Set([
   'DriverScheduleOverride',
   'StatHoliday',
   'SquareLocationConfig',
-  'MessageRule'
+  'MessageRule',
+  // OWNER REPORT (Dec 22 2026, 11:36): the reload balloons named DemoSettings, which
+  // was in neither list, so every boot read it from the server. It only changes when
+  // someone flips the demo toggle, and that fires demoModeChanged.
+  'DemoSettings'
 ]);
 
 // Operational data: cached, but with a short TTL and dropped on every write/WS
@@ -64,7 +68,15 @@ const CONFIG_ENTITIES = new Set([
 const DATA_ENTITIES = new Set([
   'Delivery',
   'Patient',
-  'AppUser'
+  'AppUser',
+  // OWNER REPORT (Dec 22 2026, 11:36): Payroll and SquareBalancesSnapshot were never
+  // cached here, so the sidebar payroll badge and every Square Balances pass re-read
+  // them on each reload - both appeared in the rate-limit balloon. A payroll row and
+  // a balance snapshot only move when a stop completes or a sync lands, and both
+  // paths announce themselves, so a 5-minute answer is safe.
+  'Payroll',
+  'SquareBalancesSnapshot',
+  'SquareLedgerEntry'
 ]);
 
 const CONFIG_TTL_MS = 30 * 60 * 1000;
@@ -170,6 +182,24 @@ export async function invalidateOperationalAnswers() {
   }
 }
 
+/** Drop only operational answers that are already older than the boot grace. */
+export async function invalidateStaleDataAnswers(maxAgeMs = 15 * 60 * 1000) {
+  for (const entityName of DATA_ENTITIES) {
+    try {
+      const removed = await offlineDB.deleteReadCacheForEntityOlderThan?.(entityName, maxAgeMs);
+      if (typeof removed !== 'number') {
+        // Older offlineDatabase builds have no age-scoped delete: drop the entity's
+        // answers only when the whole set is past the grace window.
+        const entries = await offlineDB.getReadCacheEntriesForEntity?.(entityName);
+        if (Array.isArray(entries) && entries.length) {
+          const newest = Math.max(...entries.map((e) => Number(e?.at || 0)));
+          if (!newest || Date.now() - newest > maxAgeMs) await invalidateLocalEntity(entityName);
+        }
+      }
+    } catch {}
+  }
+}
+
 export async function invalidateAllLocalAnswers() {
   try {
     for (const entityName of new Set([...CONFIG_ENTITIES, ...DATA_ENTITIES])) {
@@ -211,7 +241,14 @@ export function installLocalReadInvalidation() {
   try {
     if (bootFlushTimer) clearTimeout(bootFlushTimer);
     bootFlushTimer = setTimeout(() => {
-      invalidateAllLocalAnswers();
+      // OWNER REPORT (Dec 22 2026, 11:36): this flush used to clear EVERY stored
+      // answer one minute after boot, so the very next refresh cycle re-read the whole
+      // boot wave from the server - a self-inflicted burst exactly when the app looks
+      // settled. Only operational answers that the first sync has already had time to
+      // refresh are dropped now; config answers (settings, stores, cities) survive
+      // their full TTL because only an admin edits them, and every write or WS event
+      // still drops its own entity the moment it lands.
+      invalidateStaleDataAnswers();
       offlineDB.pruneReadCache?.(PRUNE_AFTER_MS, MAX_ENTRIES);
       const summary = getLocalReadStats();
       if (summary.served || summary.saved) {

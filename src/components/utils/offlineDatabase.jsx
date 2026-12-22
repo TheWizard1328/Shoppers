@@ -2429,6 +2429,38 @@ const deleteReadCacheForEntity = async (entityName) => {
   }
 };
 
+/**
+ * Drop only the stored answers for ONE entity that are already older than maxAgeMs.
+ * Used by the boot flush: an answer the last session left behind and this session's
+ * first sync has had time to replace is dropped, while a fresh one survives instead
+ * of being thrown away and re-read from the server a minute after boot (owner report
+ * Dec 22 2026 - the flush was re-spending the whole boot wave).
+ */
+const deleteReadCacheForEntityOlderThan = async (entityName, maxAgeMs = 15 * 60 * 1000) => {
+  if (!entityName) return 0;
+  try {
+    const db = await openDatabase();
+    const cutoff = Date.now() - maxAgeMs;
+    const transaction = db.transaction([STORES.ENTITY_READ_CACHE], 'readwrite');
+    const store = transaction.objectStore(STORES.ENTITY_READ_CACHE);
+    const index = store.index('entity');
+    let removed = 0;
+    await new Promise((resolve) => {
+      const req = index.openCursor(IDBKeyRange.only(entityName));
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) { resolve(); return; }
+        if (Number(cursor.value?.at || 0) < cutoff) { cursor.delete(); removed += 1; }
+        cursor.continue();
+      };
+      req.onerror = () => resolve();
+    });
+    return removed;
+  } catch {
+    return 0;
+  }
+};
+
 const pruneReadCache = async (maxAgeMs = 24 * 60 * 60 * 1000, maxEntries = 160) => {
   try {
     const db = await openDatabase();
@@ -2835,6 +2867,7 @@ export const offlineDB = {
   putReadCacheEntry,
   getReadCacheEntry,
   deleteReadCacheForEntity,
+  deleteReadCacheForEntityOlderThan,
   pruneReadCache,
   CACHE_SCHEMA_VERSION
 };
