@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Label } from '@/components/ui/label';
 import { ChevronDown, Check } from 'lucide-react';
 import { getPickupStopIdForDelivery } from '../utils/ampmUtils';
+import { getStoreColor } from '../utils/colorGenerator';
 import { userHasRole } from '../utils/userRoles';
 
 export default function PickupLocationMultiSelect({
@@ -117,30 +118,43 @@ export default function PickupLocationMultiSelect({
   // spaced across the row. ie: Hamptons(HS) - Callingwood(CW) - Beverly(BS) -
   // Londonderry(LD). all separated by the dots." Name plus abbreviation, four to a
   // row, a dot between each pair; a store with both slots ticked prints once.
-  const selectedNameLabels = (() => {
+  // OWNER SPEC (Dec 22 2026): "make sure these store names are color coded correctly and
+  // sorted via their pickup times. and remove the store abreviations on each item bellow
+  // the filter." Each name now prints in that store's own colour (getStoreColor, the same
+  // colour its stop cards use), the AM / PM pickup slot is ordered AM first and then by
+  // store name, and the (ABBR) suffix is gone. The slot tag keeps the form's own AM (sky) /
+  // PM (indigo) colours so the pickup time is readable at a glance.
+  const selectedNameItems = (() => {
     if (selectedCount === 0) return [];
     const selectedIds = selectedPickupStoreIds.size > 0 ? selectedPickupStoreIds : new Set([selectedPickupOption]);
     const seenBase = new Set();
-    const labels = [];
+    const items = [];
     activeStores.forEach((s) => {
       if (!selectedIds.has(s.id)) return;
       const baseId = String(s._originalStoreId || s.id || '');
       if (!baseId) return;
       const slot = String(s._timeSlot || '').toUpperCase();
-      // OWNER SPEC (Dec 22 2026): show the [AM] or [PM] status with each name, so a
-      // store with both slots ticked prints once per slot instead of collapsing.
+      // A store with both slots ticked prints once per slot instead of collapsing.
       if (seenBase.has(`${baseId}_${slot}`)) return;
       seenBase.add(`${baseId}_${slot}`);
       const baseName = String(s._originalStoreId ? s.name.replace(/ \[AM\]| \[PM\]/, '') : s.name || '').trim();
-      const abbr = String(s.abbreviation || '').trim();
-      const slotLabel = slot === 'AM' || slot === 'PM' ? ` [${slot}]` : '';
-      labels.push(`${baseName}${abbr ? `(${abbr})` : ''}${slotLabel}`);
+      items.push({
+        key: `${baseId}_${slot}`,
+        name: baseName,
+        slot: slot === 'AM' || slot === 'PM' ? slot : '',
+        // Colour the STORE, not the slot variant: the generated palette keys off the store
+        // name, and the variant's name carries a " [AM]" suffix.
+        color: getStoreColor({ color: s.color, name: baseName, id: baseId })
+      });
     });
-    return labels;
+    // Pickup times first: AM before PM, then by store name so the order never jitters.
+    const slotRank = (slot) => (slot === 'AM' ? 0 : slot === 'PM' ? 1 : 2);
+    items.sort((a, b) => (slotRank(a.slot) - slotRank(b.slot)) || a.name.localeCompare(b.name));
+    return items;
   })();
   const selectedNameRows = [];
-  for (let i = 0; i < selectedNameLabels.length; i += 4) {
-    selectedNameRows.push(selectedNameLabels.slice(i, i + 4));
+  for (let i = 0; i < selectedNameItems.length; i += 4) {
+    selectedNameRows.push(selectedNameItems.slice(i, i + 4));
   }
   // The trigger counts STORES, not slot rows: a store with both AM and PM ticked is
   // still one store in "N Stores selected".
@@ -153,7 +167,7 @@ export default function PickupLocationMultiSelect({
     });
     return base.size;
   })();
-  const showSelectedNames = selectedStoreCount > 1 || selectedNameLabels.length > 1;
+  const showSelectedNames = selectedStoreCount > 1 || selectedNameItems.length > 1;
 
   // Build display label for the trigger
   const getLabel = () => {
@@ -191,9 +205,21 @@ export default function PickupLocationMultiSelect({
           <div className="mt-1 space-y-0.5">
             {selectedNameRows.map((row, rowIndex) => (
               <div key={`sel-names-${rowIndex}`} className="grid gap-x-2" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
-                {row.map((label, cellIndex) => (
-                  <span key={`sel-name-${rowIndex}-${cellIndex}`} className="truncate text-center text-[11px] leading-tight text-soft" title={label}>
-                    {label}
+                {row.map((item, cellIndex) => (
+                  <span
+                    key={`sel-name-${rowIndex}-${cellIndex}`}
+                    className="truncate text-center text-[11px] leading-tight font-medium"
+                    style={{ color: item.color }}
+                    title={`${item.name}${item.slot ? ` [${item.slot}]` : ''}`}
+                  >
+                    {item.name}
+                    {item.slot && (
+                      <span
+                        className={`ml-0.5 font-semibold ${item.slot === 'AM' ? 'text-sky-700 dark:text-sky-300' : 'text-indigo-700 dark:text-indigo-300'}`}
+                      >
+                        [{item.slot}]
+                      </span>
+                    )}
                   </span>
                 ))}
               </div>
