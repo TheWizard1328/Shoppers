@@ -130,30 +130,37 @@ function LocationPanel({ title, color, locations, loading, selectedId, onSelect,
     if (el) el.scrollIntoView({ block: 'nearest' });
   }, [matchedId]);
 
-  // Scroll selected item into view whenever selectedId changes OR the list
-  // finishes loading (selectedId may be set from a marker prefill before the
-  // list items are rendered, so we must retry once they appear).
+  // OWNER REQUEST (Dec 22 2026): "the two selected stores on the interstore ... when they edit form
+  // opens or the add interstore opens as well these two items should automatically scroll to the
+  // center of each of their lists visual Center." The old code only nudged the row into sight when it
+  // was out of view (and did nothing at all when it was already visible but sitting at the top), so an
+  // opened form left each pick wherever the list happened to be. Each column now centres its picked
+  // store in its OWN list box — never the dialog, which scrollIntoView would also move — once per
+  // selection, retrying while the panel animates in and the list fills.
+  const centeredForRef = useRef(null);
   useEffect(() => {
     if (!selectedId || loading) return;
-    const scrollSelected = () => {
+    const key = `${selectedId}|${locations.length}`;
+    if (centeredForRef.current === key) return; // already centred and the user may have scrolled since
+    const centerSelected = () => {
       const list = listRef.current;
       if (!list) return;
       const el = list.querySelector(`[data-loc-id="${selectedId}"]`);
       if (!el) return;
-      // OWNER SPEC Nov 17 2026: the selected store must ALWAYS be visible in the
-      // From / To lists. scrollIntoView also scrolls the dialog itself and is a
-      // no-op while the panel is still animating in, so scroll the list box
-      // directly and repeat once the layout has settled.
       const listRect = list.getBoundingClientRect();
       const elRect = el.getBoundingClientRect();
-      if (elRect.top >= listRect.top && elRect.bottom <= listRect.bottom) return;
-      list.scrollTop += elRect.top - listRect.top - (listRect.height - elRect.height) / 2;
+      // A list shorter than its box cannot centre anything: scrollTop clamps to 0.
+      const delta = elRect.top - listRect.top - (listRect.height - elRect.height) / 2;
+      if (Math.abs(delta) < 2) {centeredForRef.current = key; return;}
+      list.scrollTop += delta;
+      centeredForRef.current = key;
     };
-    scrollSelected();
-    const raf = requestAnimationFrame(scrollSelected);
-    const t1 = setTimeout(scrollSelected, 60);
-    const t2 = setTimeout(scrollSelected, 250);
-    return () => {cancelAnimationFrame(raf);clearTimeout(t1);clearTimeout(t2);};
+    centerSelected();
+    const raf = requestAnimationFrame(centerSelected);
+    const t1 = setTimeout(centerSelected, 60);
+    const t2 = setTimeout(centerSelected, 250);
+    const t3 = setTimeout(centerSelected, 500);
+    return () => {cancelAnimationFrame(raf);clearTimeout(t1);clearTimeout(t2);clearTimeout(t3);};
   }, [selectedId, loading, locations]);
 
   const isFrom = color === 'emerald';
