@@ -56,6 +56,22 @@ const SETTING_KEY = 'square_balances';
 // carried over just because the stored mark also carries notTapped:true.
 const isTrueNotTappedMark = (mark) => !!mark && mark.notTapped === true && mark.mode !== 'driver_tapped';
 
+// OWNER SPEC (Dec 21 2026): "When we finally change the Not Swiped to Card
+// Spend I need these items to remain in the collected items list till the end
+// of the current day and the amount should be deducted from the card balance."
+// The Not Tapped lookback below is what keeps a past collection on the card, so
+// switching the pill to Card Spend used to remove the row outright: the id was
+// no longer a Not Tapped mark, the delivery was never fetched, and its own
+// collection day had already passed. A row switched to Card Spend TODAY is kept
+// for the rest of the business day and drops off at the 05:00 rollover.
+const isSwitchedToCardToday = (mark) => {
+  if (!mark || mark.mode !== 'card' || mark.notTapped === true) return false;
+  if (!mark.touchedAt) return false;
+  const t = parseAnyTimestamp(mark.touchedAt);
+  if (!t) return false;
+  return edmontonBusinessDayKey(t) === edmontonBusinessDayKey(new Date());
+};
+
 const SPEND_MARKS_KEY = 'square_card_spend_marks';
 // DEFAULT_FOLDER_RATE + fee-sheet math now come from useSquareBalancesSummary.
 
@@ -1496,7 +1512,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       // has passed. Look back a hard 7 days for marked rows and never further.
       const weekAgoEdm = edmontonBusinessDayKey(new Date(Date.now() - 7 * 86400000));
       const notTappedIds = Object.entries(manualSpendMarksRef.current || {}).
-      filter(([, v]) => isTrueNotTappedMark(v)).
+      filter(([, v]) => isTrueNotTappedMark(v) || isSwitchedToCardToday(v)).
       map(([k]) => String(k)).
       filter((id) => !seenDelIds.has(id));
       if (notTappedIds.length) {
@@ -1555,6 +1571,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         const doneDay = doneAt ? edmontonBusinessDayKey(parseAnyTimestamp(doneAt)) : null;
         const spentToday = spendDay === today;
         const markedNotTapped = isTrueNotTappedMark(manualSpendMarksRef.current?.[String(d.id)]);
+        const switchedToCardToday = isSwitchedToCardToday(manualSpendMarksRef.current?.[String(d.id)]);
         const inKeepWindow = String(d.delivery_date || '') >= weekAgoEdm ||
         spendDay && spendDay >= weekAgoEdm ||
         doneDay && doneDay >= weekAgoEdm;
@@ -1584,7 +1601,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         const settledToday = settledOnSquare &&
         edmontonBusinessDayKey(parseAnyTimestamp(swipedEntry.occurred_at)) === today;
         const ledgerSettledC = settledOnSquare ? Math.round(Number(swipedEntry.settled_cents) || 0) : 0;
-        if (!spentToday && doneDay !== today && !settledToday && !(markedNotTapped && inKeepWindow) && !refundKeepOk) continue;
+        if (!spentToday && doneDay !== today && !settledToday && !((markedNotTapped && inKeepWindow) || switchedToCardToday) && !refundKeepOk) continue;
         const collectionMoment = spentToday ? spendAt :
         settledOnSquare && swipedEntry?.occurred_at ? swipedEntry.occurred_at : doneAt;
         const required = centsOf(d?.cod_total_amount_required);
