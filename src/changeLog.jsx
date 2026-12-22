@@ -26,7 +26,7 @@
 // Add one entry per shipped change, with the build number of the push that
 // carried it. Keep it to one short sentence.
 
-export const BUILD_NUMBER = 145;
+export const BUILD_NUMBER = 146;
 
 /**
  * PUSH COUNT — the monotonic per-push counter (git commit count), injected by
@@ -170,6 +170,7 @@ export const CHANGE_LOG = [
   { build: 143, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'The Add Pickup tab only ticks a store when it actually has patients waiting that day, so a driver default store with an empty day no longer gets added.' },
   { build: 144, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'Fixed the empty Add Pickup tab: the store-has-work check is skipped when the form cannot see that day, and a store with its own pickup stop on the day counts as having work.' },
   { build: 145, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'The Add Pickup tab can no longer come up blank: when the has-work trim would leave nothing it falls back to the driver defaults. The selected stores are now also listed under the filter, four to a row, name plus abbreviation, separated by dots.' },
+  { build: 146, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'The Add Pickup tab now reads the day straight from the local mirror before ticking, so a store with no patients that day (My Store) is never ticked, and a default pickup row no longer counts as work. The filter reads "N Stores selected" and the names sit underneath in four even columns, only when more than one store is ticked.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The north needle now follows the GPS direction of travel whenever the vehicle or driver is moving, so a magnetic mount or magnets in a phone case can no longer drag it off north.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The compass learns its correction from the real course even when the phone does not report a speed or heading, so it stops pointing north while the driver travels another way.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'Holding the compass for a moment clears its stored calibration, for a phone that has been sitting on a magnet.' },

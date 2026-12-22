@@ -612,6 +612,30 @@ export default function DeliveryFormView({
     });
   };
 
+  // OWNER REPORT (Dec 22 2026): "I am still seeing the My Store being auto selected
+  // even though My Store has no patients yet." allDeliveries is the dashboard's list
+  // and can be blind to this date, which is why the has-work test kept falling back
+  // to the whole roster. The form now reads the selected day straight out of the
+  // offline mirror (offline-first, no server call), so the test has the real day to
+  // judge by. null means the read has not landed yet: while it is in flight the full
+  // roster is shown rather than an empty tab.
+  const [pickupDayRows, setPickupDayRows] = React.useState(null);
+  React.useEffect(() => {
+    const day = String(formData.delivery_date || '').slice(0, 10);
+    if (!isPickupMode || !day) { setPickupDayRows(null); return; }
+    let cancelled = false;
+    (async () => {
+      try {
+        const { offlineDB } = await import('../utils/offlineDatabase');
+        const rows = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, day);
+        if (!cancelled) setPickupDayRows(Array.isArray(rows) ? rows : []);
+      } catch {
+        if (!cancelled) setPickupDayRows(null);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [isPickupMode, formData.delivery_date]);
+
   const driverDefaultPickupVariants = (driverId) => {
     if (!driverId) return [];
     const date = formData.delivery_date;
@@ -623,24 +647,21 @@ export default function DeliveryFormView({
     // date. A store with an empty day is skipped, so the tick list is the driver's
     // real work, not their whole default roster.
     const DEAD = ['completed', 'failed', 'cancelled'];
-    const dayRows = [...(allDeliveries || []), ...(stagedDeliveries || [])].filter((d) =>
+    const dayRows = [
+      ...(allDeliveries || []),
+      ...(stagedDeliveries || []),
+      ...(pickupDayRows || []),
+    ].filter((d) =>
       d && d.is_cycling_marker !== true && day
       && String(d.delivery_date || '').slice(0, 10) === day
       && !DEAD.includes(String(d.status || 'pending')));
-    // A store earns a tick when it has something on that day: a live patient
-    // delivery, or a live pickup stop of its own.
+    // A store earns a tick when it really has patients on that day. A patient-less
+    // stop (a pickup record) does NOT count: every store with a scheduled driver
+    // gets a default pickup row, so counting it ticked stores like My Store that
+    // have never had a patient.
     const hasPatientsToCollect = (storeId) => {
       if (!storeId) return false;
-      return dayRows.some((d) => {
-        if (String(d.store_id || '') !== String(storeId)) return false;
-        if (d.patient_id) {
-          const st = String(d.status || 'pending');
-          return !['in_transit', 'en_route'].includes(st);
-        }
-        // A patient-less stop is a pickup: its presence means the store is on the
-        // day even when every patient row has already been collected onto it.
-        return true;
-      });
+      return dayRows.some((d) => d.patient_id && String(d.store_id || '') === String(storeId));
     };
     // OWNER REPORT (Dec 22 2026, after the first attempt at this): "there are no
     // stores being selected at all." The gate above is only trustworthy when the
@@ -652,15 +673,11 @@ export default function DeliveryFormView({
       .map((variantId) => (availableStores || []).find((s) => s && s.id === variantId))
       .filter(Boolean)
       .filter((variant) => !pickupAlreadyInDriverRoute(variant._originalStoreId || variant.id, driverId, date));
-    // OWNER REPORT (Dec 22 2026, twice): "the store filter is still blank when I open
-    // the Add Pickup tab and when I select different driver while on the Tab." A
-    // has-work test that can only see part of the day (allDeliveries is the
-    // dashboard's list, scoped to that page's date and company) must never empty the
-    // tab. When the day yields no working stores the driver's defaults are used
-    // unchanged, so the tab always shows their real roster; the trim only ever
-    // narrows a list that still has something in it.
-    const withWork = defaults.filter((variant) => hasPatientsToCollect(variant._originalStoreId || variant.id));
-    return withWork.length > 0 ? withWork : defaults;
+    // The local day read is authoritative once it lands, so the trim is exact: a
+    // store with no patients that day is not ticked. Before it lands the roster is
+    // shown in full so the tab is never empty while the read is in flight.
+    if (pickupDayRows === null) return defaults;
+    return defaults.filter((variant) => hasPatientsToCollect(variant._originalStoreId || variant.id));
   };
 
   const autoCheckDriverDefaultPickups = (driverId, { reset = false } = {}) => {
@@ -701,6 +718,11 @@ export default function DeliveryFormView({
   // coming back to the SAME driver keeps the manual ticks, while a different driver
   // or date clears the previous driver's ticks before filling.
   const pickupAutoFillOwnerRef = React.useRef({ driverId: null, date: null });
+  // The local day read the last fill used. When it lands the fill re-runs against
+  // the real day and REPLACES the ticks, so the first pass (which can only show the
+  // full roster while the read is in flight) cannot leave a store ticked that has
+  // no patients.
+  const pickupDayDataRef = React.useRef(undefined);
   React.useEffect(() => {
     if (!isPickupMode || isInterStoreMode || delivery) {
       if (!isPickupMode) pickupAutoFillKeyRef.current = null;
@@ -711,15 +733,17 @@ export default function DeliveryFormView({
     if (!driverId || !date) return;
     const day = String(date).slice(0, 10);
     const key = `${driverId}|${day}`;
-    if (pickupAutoFillKeyRef.current === key) return;
+    const dataChanged = pickupDayDataRef.current !== pickupDayRows;
+    if (pickupAutoFillKeyRef.current === key && !dataChanged) return;
     if (!(availableStores || []).length) return;
     const owner = pickupAutoFillOwnerRef.current;
-    // Only a real change of driver or date clears what is already ticked.
+    // A real change of driver or date, or the day read landing, clears what is ticked.
     const changed = !!(owner.driverId || owner.date) && (owner.driverId !== driverId || owner.date !== day);
     pickupAutoFillKeyRef.current = key;
     pickupAutoFillOwnerRef.current = { driverId, date: day };
-    autoCheckDriverDefaultPickups(driverId, { reset: changed });
-  }, [isPickupMode, isInterStoreMode, delivery, formData.driver_id, formData.delivery_date, availableStores]);
+    pickupDayDataRef.current = pickupDayRows;
+    autoCheckDriverDefaultPickups(driverId, { reset: changed || dataChanged });
+  }, [isPickupMode, isInterStoreMode, delivery, formData.driver_id, formData.delivery_date, availableStores, pickupDayRows]);
 
   // NOTE: Driver auto-set from patient selection is handled in DeliveryForm's handlePatientSelect
   // (which uses scheduledDriverMap with schedule overrides). This view-level effect is intentionally

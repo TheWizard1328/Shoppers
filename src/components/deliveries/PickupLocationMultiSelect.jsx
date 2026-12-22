@@ -137,10 +137,14 @@ export default function PickupLocationMultiSelect({
   for (let i = 0; i < selectedNameLabels.length; i += 4) {
     selectedNameRows.push(selectedNameLabels.slice(i, i + 4));
   }
+  const selectedStoreCount = selectedNameLabels.length;
 
   // Build display label for the trigger
   const getLabel = () => {
     if (selectedCount === 0) return 'Select store(s)';
+    // OWNER SPEC (Dec 22 2026): with more than one store ticked the filter itself
+    // just reads "N Stores selected."; the names live in the row underneath.
+    if (selectedStoreCount > 1) return `${selectedStoreCount} Stores selected`;
     const selectedIds = selectedPickupStoreIds.size > 0 ? selectedPickupStoreIds : new Set([selectedPickupOption]);
     const names = activeStores
       .filter((s) => selectedIds.has(s.id))
@@ -167,13 +171,13 @@ export default function PickupLocationMultiSelect({
           <span className="truncate">{getLabel()}</span>
           <ChevronDown className={`ml-2 h-4 w-4 flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''} text-soft`} />
         </button>
-        {selectedNameRows.length > 0 && (
+        {selectedStoreCount > 1 && (
           <div className="mt-1 space-y-0.5">
             {selectedNameRows.map((row, rowIndex) => (
               <div key={`sel-names-${rowIndex}`} className="grid gap-x-2" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
                 {row.map((label, cellIndex) => (
-                  <span key={`sel-name-${rowIndex}-${cellIndex}`} className="truncate text-[11px] leading-tight text-soft" title={label}>
-                    {label}{cellIndex < row.length - 1 ? ' -' : ''}
+                  <span key={`sel-name-${rowIndex}-${cellIndex}`} className="truncate text-center text-[11px] leading-tight text-soft" title={label}>
+                    {label}
                   </span>
                 ))}
               </div>
