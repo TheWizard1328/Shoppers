@@ -32,14 +32,20 @@ function invokeWithTimeout(payload) {
  * The hints are IDs matched locally (scoped) — the backend re-validates them
  * against the user's own permissions before fetching anything.
  */
-export async function askRxAssist({ question, page, patientId, patientName, deliveryId, storeId, date } = {}) {
+export async function askRxAssist({ question, page, patientId, patientName, deliveryId, storeId, date, imageUrl } = {}) {
   const trimmed = String(question || '').trim();
-  if (!trimmed) return { unavailable: true, message: 'Empty question' };
+  // OWNER REQUEST (Dec 21 2026): users must be able to upload a screenshot and
+  // have the assistant explain what they are looking at. A screenshot on its own
+  // is a valid question ("what am I looking at?"), so an image is enough to send.
+  if (!trimmed && !imageUrl) return { unavailable: true, message: 'Empty question' };
 
   const payload = {
-    question: trimmed,
+    question: trimmed || 'What am I looking at on this screen?',
     page: page || 'App',
   };
+  // Screenshot for the vision pass. The proxy re-validates the host before it
+  // fetches anything, so a tampered URL cannot make it read an arbitrary address.
+  if (imageUrl) payload.imageUrl = String(imageUrl);
   if (patientId) payload.patientId = patientId;
   if (patientName) payload.patientName = patientName; // context label only — backend resolves by id
   if (deliveryId) payload.deliveryId = deliveryId;

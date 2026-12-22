@@ -72,6 +72,31 @@
       "type": "string",
       "format": "date-time",
       "description": "When the owner push notification was fired"
+    },
+    "user_words": {
+      "type": "string",
+      "description": "What the user actually typed with the report, scrubbed of patient identifiers (owner request Dec 21 2026)"
+    },
+    "image_url": {
+      "type": "string",
+      "description": "The screenshot the user uploaded with the report, so the issue can be seen without asking them again"
+    },
+    "screen_context": {
+      "type": "string",
+      "description": "Which screen and regions the vision pass identified in the screenshot"
+    },
+    "vision_findings": {
+      "type": "string",
+      "description": "Visual anomalies the vision pass found in the screenshot"
+    },
+    "owner_assessment": {
+      "type": "string",
+      "description": "The owner's assessment of a forwarded bug report and what needs fixing"
+    },
+    "forwarded_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the report was forwarded to the owner for assessment"
     }
   },
   "required": [

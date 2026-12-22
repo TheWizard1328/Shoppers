@@ -10,7 +10,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Sparkles, X, Send, ChevronRight, RotateCcw, Lightbulb, Navigation, ChevronDown, ChevronUp } from 'lucide-react';
+import { Sparkles, X, Send, ChevronRight, RotateCcw, Lightbulb, Navigation, ChevronDown, ChevronUp, ImagePlus, Loader2 } from 'lucide-react';
 import { useAppData } from '@/components/utils/AppDataContext';
 import { isAppOwner, userHasRole, getPrimaryRole } from '@/components/utils/userRoles';
 import { QUICK_ACTIONS, FLOWS, PAGE_TIPS, PAGE_CONTEXT, matchIntent } from './guideFlows';
@@ -609,11 +609,14 @@ export default function GuideAssistant() {
   }, []);
 
   // ── Add a user message ───────────────────────────────────────────
-  const addUserMessage = useCallback((text) => {
+  const addUserMessage = useCallback((text, imageUrl = null) => {
     setMessages(prev => [...prev, {
       id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       role: 'user',
       text,
+      // OWNER REQUEST (Dec 21 2026): the screenshot the user attached stays in
+      // the transcript so they can see exactly what they asked about.
+      imageUrl: imageUrl || null,
       timestamp: Date.now(),
     }]);
   }, []);
@@ -1091,8 +1094,54 @@ export default function GuideAssistant() {
     }
   }, [addBotMessage]);
 
-  const handleSend = useCallback(() => {
+  // ── Screenshot attachment (owner request Dec 21 2026) ─────────────
+  // The picked file is uploaded to the app's file store and only the resulting
+  // URL travels to the proxy, exactly like the prescription scanner does, so the
+  // phone never posts a multi-megabyte body through the function gateway.
+  const [pendingImage, setPendingImage] = useState(null);
+  const [imageUploading, setImageUploading] = useState(false);
+  const fileInputRef = useRef(null);
+
+  const handlePickImage = useCallback(async (event) => {
+    const file = event?.target?.files?.[0];
+    if (event?.target) event.target.value = '';
+    if (!file) return;
+    if (!String(file.type || '').startsWith('image/')) {
+      addBotMessage('That file is not an image. Attach a screenshot or a photo (PNG or JPG).');
+      return;
+    }
+    setImageUploading(true);
+    try {
+      const uploaded = await base44.integrations.Core.UploadFile({ file });
+      const url = uploaded?.file_url || uploaded?.file_uri || null;
+      if (!url) throw new Error('no file url');
+      setPendingImage({ url, name: file.name || 'screenshot' });
+    } catch (err) {
+      addBotMessage(`I could not attach that image (${err?.message || 'upload failed'}). Try again.`);
+    } finally {
+      setImageUploading(false);
+    }
+  }, [addBotMessage]);
+
+  const handleSend = useCallback(async () => {
     const text = inputValue.trim();
+    const shot = pendingImage?.url || null;
+    // OWNER REQUEST (Dec 21 2026): "users can upload images and somehow have the
+    // assistant explain what the user is seeing on the screen". A screenshot goes
+    // straight to RxAssist: the local patient/intent matchers below answer from
+    // route data and know nothing about what is on the screen, so they are
+    // skipped whenever an image is attached. A screenshot with no typed question
+    // is still a complete question.
+    if (shot) {
+      const question = text || 'What am I looking at on this screen?';
+      addUserMessage(question, shot);
+      setInputValue('');
+      setPendingImage(null);
+      setShowQuickActions(false);
+      setIsQuickActionsCollapsed(true);
+      await handleAiAsk(question, { imageUrl: shot });
+      return;
+    }
     if (!text) return;
 
     addUserMessage(text);
@@ -1500,19 +1549,50 @@ export default function GuideAssistant() {
                   backgroundColor: 'var(--bg-white)',
                 }}
               >
+                {pendingImage && (
+                  <div className="mb-2 flex items-center gap-2 rounded-lg p-1.5" style={{ backgroundColor: 'var(--bg-slate-100)', border: '1px solid var(--border-slate-200)' }}>
+                    <img src={pendingImage.url} alt="Attached screenshot" className="h-10 w-10 rounded object-cover" />
+                    <span className="min-w-0 flex-1 truncate text-xs text-soft">{pendingImage.name}</span>
+                    <button
+                      onClick={() => setPendingImage(null)}
+                      className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full"
+                      style={{ backgroundColor: 'var(--bg-white)', border: '1px solid var(--border-slate-200)' }}
+                      aria-label="Remove attachment"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
                 <div className="flex items-center gap-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={handlePickImage}
+                  />
+                  <button
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={imageUploading || isAiThinking}
+                    className="flex items-center justify-center w-9 h-9 rounded-lg transition-colors flex-shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                    style={{ backgroundColor: 'var(--bg-slate-100)', border: '1px solid var(--border-slate-200)', color: 'var(--text-slate-900)' }}
+                    title="Attach a screenshot"
+                    aria-label="Attach a screenshot"
+                  >
+                    {imageUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" />}
+                  </button>
                   <input
                     ref={inputRef}
                     type="text"
                     value={inputValue}
                     onChange={(e) => setInputValue(e.target.value)}
                     onKeyDown={handleKeyDown}
-                    placeholder="Ask me anything..."
+                    placeholder={pendingImage ? 'Ask about this screenshot...' : 'Ask me anything or attach a screenshot...'}
                     className="flex-1 px-3 py-2 rounded-lg text-sm focus:outline-none focus:ring-2 text-body" style={{ backgroundColor: 'var(--bg-slate-100)', border: '1px solid var(--border-slate-200)', '--tw-ring-color': 'var(--primary-color)' }}
                   />
                   <button
                     onClick={handleSend}
-                    disabled={!inputValue.trim() || isAiThinking}
+                    disabled={(!inputValue.trim() && !pendingImage) || isAiThinking || imageUploading}
                     className="flex items-center justify-center w-9 h-9 rounded-lg transition-colors flex-shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
                     style={{ backgroundColor: 'var(--primary-color)', color: '#fff' }}
                   >
@@ -1547,6 +1627,14 @@ function MessageBubble({ message, onAction, onActionProposal }) {
   return (
     <div className={`flex ${isBot ? 'justify-start' : 'justify-end'}`}>
       <div className="max-w-[85%]">
+        {message.imageUrl && (
+          <img
+            src={message.imageUrl}
+            alt="Attached screenshot"
+            className="mb-1.5 max-h-64 w-full rounded-xl object-contain"
+            style={{ border: '1px solid var(--border-slate-200)' }}
+          />
+        )}
         <div
           className="px-3.5 py-2.5 text-sm whitespace-pre-wrap leading-relaxed"
           style={

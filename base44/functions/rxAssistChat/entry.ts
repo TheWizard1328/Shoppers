@@ -332,6 +332,86 @@ function parseEscalation(reply: string): { reply: string; escalation: Escalation
   return { reply: reply.replace(block, '').trim(), escalation };
 }
 
+// ── SCREENSHOT SUPPORT (owner request Dec 21 2026) ─────────────────────────
+// "users can upload images and somehow have the assistant explain what the user
+// is seeing on the screen... and if the image uploaded is something to do with a
+// bug report then we can have it set up so that that bug report is forwarded for
+// you to assess."
+//
+// The RxAssist agent is text-only, so the screenshot is read here first, in this
+// proxy, by the same vision path the prescription scanner uses (UploadFile URL ->
+// InvokeLLM file_urls). The result is a structured description that rides into the
+// agent's context block. That keeps the agent's own prompt untouched and means a
+// model swap can never silently drop image support.
+
+/** Only ever fetch an image the app itself could have produced. */
+function sanitizeImageUrl(raw: any): string | null {
+  const value = String(raw || '').trim();
+  if (!value || value.length > 2000) return null;
+  let url: URL;
+  try { url = new URL(value); } catch { return null; }
+  if (url.protocol !== 'https:') return null;
+  const host = url.hostname.toLowerCase();
+  const allowed = host === 'base44.com' || host.endsWith('.base44.com') ||
+    host.endsWith('.base44.app') || host.endsWith('.amazonaws.com') ||
+    host.endsWith('.cloudfront.net') || host.endsWith('.googleusercontent.com');
+  return allowed ? url.toString() : null;
+}
+
+// The screen map. Every region name here is the name the app itself uses, so the
+// agent can answer "what is this panel" in the user's own language instead of
+// inventing labels.
+const RX_SCREEN_MAP = `RxDeliver SCREEN MAP (name these regions when you explain a screenshot):
+• Top bar (mobile header): back arrow, notifications bell with count, RxDeliver mark, overflow (three dots) menu, the Live/Preview switch (owner only), QR button, battery percent, avatar initial.
+• Immersive top panel (the floating card over the map): stop-number badge (coloured per store), batch/tracking badge (two-letter store code + number), patient or store name, ETA badge, address line, remaining-distance badge, the special-symbols pill and the cyan fridge thermometer badge.
+• Special-symbols pill: $ COD due (colour = collected state), N first delivery, O oversized, pen = signature, phone = call on arrival, bell = ring bell, bell-off = do not ring, mailbox = mailbox OK, door = back door, sticky note = a note on the stop or the patient.
+• Stats card: stops done/remaining, packages, van, COD total, km, on-duty time, route progress, driver status toggle (on duty / break / off duty), temperature badge.
+• Stop cards rail (bottom sheet): stop order, patient name, address, ETA, status buttons (Start / Complete / Fail / Return / Retry / Restart), crosshair (update GPS), Navigate, Call, and the expand chevron.
+• Map: numbered stop markers, the route polyline, the live driver marker, store markers, cluster balloons when stops overlap.
+• Floating buttons (right/bottom): RxAssist (sparkle), route optimization, cycling mode, repolyline, compass/recentre.
+• Bottom FAB row: compass, fridge temperature badge (live sensor), call store, navigate, cycling FAB with its stop count.
+• Bottom navigation: Menu, Dashboard, COD total, Patients, Routes, Scanner.
+• Dialogs and sheets: stop details, patient, temp log, payroll, invoices, settings.`;
+
+/**
+ * Read the screenshot. Returns null when the image cannot be read, so a vision
+ * failure never blocks the text answer the user was going to get anyway.
+ */
+async function describeScreen(base44: any, imageUrl: string, role: string, page: string): Promise<any | null> {
+  try {
+    const res = await base44.integrations.Core.InvokeLLM({
+      prompt: `You are reading ONE screenshot taken inside RxDeliver, a pharmacy delivery app used by drivers, dispatchers and store owners.
+Describe ONLY what is visible in the image. Never use a name, phone number, address or value from any other source, including the app user's own profile.
+
+${RX_SCREEN_MAP}
+
+Return ONLY this JSON, nothing else:
+{"screen":"","mode":"","panels":[{"area":"","label":"","contents":""}],"values":{},"anomalies":[],"looks_like_bug":false,"bug_summary":""}
+Rules:
+- "screen" is the surface you see: "driver dashboard in immersive map mode", "dashboard stop card list", "patients page", "payroll", "invoices", "temp log", "settings", or "not RxDeliver" when it clearly is not this app.
+- "mode" is "immersive", "dashboard", "admin" or "unknown".
+- "panels": one entry per visible region, using the SCREEN MAP names, with the actual text/numbers you can read in "contents". Cover the top panel, the stats card, the stop cards, the floating buttons, the bottom navigation and any open dialog.
+- "values": flat object of the readable facts, e.g. {"stop":"#34","tracking":"BS25","name":"Betty Gillis","eta":"18:37","distance":"6.0 km","cod_total":"$189.89"}.
+- "anomalies": only real visual defects or inconsistencies you can SEE: overlapping or clipped text, a missing badge where the panel clearly expects one, an element covering another, a stuck spinner, an error banner, an empty or blank map, misaligned or cut-off buttons, a count that contradicts another count. Empty array when nothing is wrong.
+- "looks_like_bug": true only when an anomaly is present or the screen clearly shows a failure state.
+- "bug_summary": one short sentence naming the defect when looks_like_bug is true, otherwise "".
+- If the image is not a screenshot of this app at all, return {"screen":"not RxDeliver","mode":"unknown","panels":[],"values":{},"anomalies":[],"looks_like_bug":false,"bug_summary":""}.
+Caller context: role ${role}, page ${page}.`,
+      file_urls: [imageUrl],
+    });
+    if (!res) return null;
+    if (typeof res === 'object' && res.screen !== undefined) return res;
+    const text = typeof res === 'string' ? res : JSON.stringify(res);
+    const cleaned = String(text).replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
+    const match = cleaned.match(/\{[\s\S]*\}/);
+    if (!match) return null;
+    return JSON.parse(match[0]);
+  } catch (err: any) {
+    console.warn('[rxAssistChat] screen read failed:', err?.message || err);
+    return null;
+  }
+}
+
 // ── [ACTION] block parsing (write actions, v1) ──────────────────────────────
 // The model NEVER writes. It proposes one action; this proxy validates it
 // against a whitelist and the caller's scope, logs the proposal with the value
@@ -984,7 +1064,14 @@ Deno.serve(async (req) => {
     let body: any = {};
     try { body = await req.json(); } catch (_) {}
     const question = String(body?.question || '').trim().slice(0, 2000);
-    if (!question) {
+    // OWNER REQUEST (Dec 21 2026): an uploaded screenshot on its own is a valid
+    // question ("what am I looking at?"), so a missing typed question is only an
+    // error when there is no image either.
+    const imageUrl = sanitizeImageUrl(body?.imageUrl);
+    if (body?.imageUrl && !imageUrl) {
+      return Response.json({ error: 'bad_request', message: 'imageUrl must be an https URL from the app file store' }, { status: 400 });
+    }
+    if (!question && !imageUrl) {
       return Response.json({ error: 'bad_request', message: 'question is required' }, { status: 400 });
     }
 
@@ -1055,8 +1142,26 @@ Deno.serve(async (req) => {
       `TEACHING SET — pair the spoken phrase with the tap whenever you explain one:\n` +
       `"what is the address" / "what is the phone number" / "what are the notes" / "who is this stop" read the stop card aloud. "call the store" dials the pickup store; "call <name>" dials a store or person by name. "optimize my route" is the route optimization floating button. "start this stop", "complete this stop", "fail this stop", "return this stop", "retry this stop", "restart this stop" and "delete this stop" match the buttons on the stop card, and Fail and Delete open their own dialogs. "navigate" opens maps, "update my GPS" is the crosshair on the card, and "go on duty", "go off duty" and "take a break" are the duty toggle. For values: "update the phone number to ...", "set the patient note to ...", "update the delivery note to ...", "update the unit number to 101 Buzz 123" (the buzzer lives inside the unit number field with the word Buzz between them), "add five dollars to the COD", "change the collected COD type to debit", "turn on call on arrival", "remove the fridge item". Each of those is also a field on the stop's edit form or the patient form. "create a support ticket" files a ticket to the app owner.\n` +
       `If a request is not in your power, say which side does it and stop there. Never guess a value on the user's behalf.`;
+    // ── Read the uploaded screenshot (owner request Dec 21 2026) ──
+    // Runs before the agent call so the agent sees the screen as text. A vision
+    // failure never blocks the answer: the question still goes through.
+    const screen = imageUrl ? await describeScreen(base44, imageUrl, role, String(body?.page || 'App')) : null;
+    const screenBlock = imageUrl
+      ? (screen
+        ? `\n\n[SCREEN CAPTURE — read from the screenshot the user just uploaded]\n${JSON.stringify(screen)}\n[/SCREEN CAPTURE]`
+        : `\n\n[SCREEN CAPTURE — the user uploaded a screenshot but it could not be read. Say that in one line, then answer from their words alone.]`)
+      : '';
+    const screenshotProtocol = imageUrl
+      ? `\n\n[SCREENSHOT RULES — the user attached a picture of their own screen]\n` +
+        `1. Open by naming the screen you are looking at (use the SCREEN MAP names) and then walk the regions in plain words: the top panel, the stats card, the stop cards, the floating buttons, the bottom navigation, and any open dialog. Quote the real values you can read (stop number, tracking code, name, ETA, distance, COD total, counts) and say what each one means.\n` +
+        `2. Only describe what is in the SCREEN CAPTURE block. Never invent a panel, a badge or a number that is not there. If the capture is empty or unreadable, say so in one line.\n` +
+        `3. Then answer the user's question about that screen, and teach the tap or the spoken phrase for anything they want to change.\n` +
+        `4. BUG REPORT: when the capture lists an anomaly, or the user's words describe something broken, missing, wrong or stuck, treat the message as a bug report. Say in one sentence what looks wrong and what should happen instead, then END the reply with this block and nothing after it:\n` +
+        `[ESCALATE]\ncategory: bug\npriority: low|medium|high|urgent\nsummary: <the user's own words, one line, no patient name or address>\ndetails: <what the screenshot shows, the page, the role, and what you believe is broken>\n` +
+        `5. A normal "how do I" or "what is this" question is NOT a bug report. Do not emit the block for it.`
+      : '';
     const messageBody =
-      `STANDALONE REQUEST — ignore the platform conversation history; treat this message as a brand-new session. Answer ONLY from the context block below, plus the prior-conversation block if one is present.\n\n[RXDELIVER CONTEXT — user-scoped, use only this]\n${contextJson}\n[/RXDELIVER CONTEXT]${priorBlock}${actionProtocol}\n\nUser question: ${question}`;
+      `STANDALONE REQUEST — ignore the platform conversation history; treat this message as a brand-new session. Answer ONLY from the context block below, plus the prior-conversation block if one is present.\n\n[RXDELIVER CONTEXT — user-scoped, use only this]\n${contextJson}\n[/RXDELIVER CONTEXT]${screenBlock}${priorBlock}${actionProtocol}${screenshotProtocol}\n\nUser question: ${question || 'What am I looking at on this screen?'}`;
 
     let replyRaw: string | null = null;
     try {
@@ -1123,9 +1228,27 @@ Deno.serve(async (req) => {
           requester_name: userLabel,
           requester_role: role,
           page: body?.page || undefined,
+          // OWNER REQUEST (Dec 21 2026): a bug report arrives with the user's own
+          // words and the screenshot that shows the problem, so the report can be
+          // read and assessed without asking the user to repeat themselves.
+          user_words: question ? scrubPhi(question.slice(0, 800)) : undefined,
+          image_url: imageUrl || undefined,
+          screen_context: screen
+            ? String([screen?.screen, ...(Array.isArray(screen?.panels) ? screen.panels.map((x: any) => x?.label) : [])].filter(Boolean).join(' | ')).slice(0, 500)
+            : undefined,
+          vision_findings: screen && Array.isArray(screen?.anomalies) && screen.anomalies.length
+            ? String(screen.anomalies.join(' | ')).slice(0, 800)
+            : undefined,
           escalated_at: new Date().toISOString(),
         });
-        escalationOut = { id: ticket?.id, category: escalation.category, priority: escalation.priority, summary: escalation.summary };
+        escalationOut = {
+          id: ticket?.id,
+          category: escalation.category,
+          priority: escalation.priority,
+          summary: escalation.summary,
+          has_image: !!imageUrl,
+          image_url: imageUrl || null,
+        };
       } catch (err: any) {
         console.warn('[rxAssistChat] SupportTicket create failed:', err?.message || err);
       }
