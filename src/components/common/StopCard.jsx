@@ -869,32 +869,6 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
   // OWNER DIRECTIVE (Dec 22 2026): Cancel Pickup is offered even before the driver
   // reaches the store, so the confirm dialog names how many of this store's
   // deliveries would be left without a pickup.
-  // OWNER REQUEST (Dec 22 2026): tap-and-hold Complete is a ONE-TOUCH action, no
-  // dialog. A delivery marks itself failed with the reason 'Patient Unavailable';
-  // a store pickup cancels with 'No Deliveries'; an InterStore pickup or drop-off
-  // cancels the transfer. A pickup that still has pending deliveries at its store
-  // is NOT cancellable this way either — the owner corrected that rule the same
-  // day, so the same count that hides the menu item blocks the hold.
-  const handleCompleteHoldQuick = useCallback(() => {
-    const status = String(delivery?.status || '');
-    if (['completed', 'cancelled', 'failed'].includes(status)) return;
-    if (isISPorISD) {
-      cancelInterStoreStop({ delivery, currentUser, appUsers, rows: allDeliveries }).catch((err) => {
-        console.warn('[StopCard] hold-to-cancel InterStore failed', err?.message || err);
-      });
-      return;
-    }
-    if (isPickup) {
-      if (pendingStoreDeliveryCount > 0) {
-        toast.warning(`Cancel unavailable: ${pendingStoreDeliveryCount} pending deliver${pendingStoreDeliveryCount === 1 ? 'y' : 'ies'} at this store.`);
-        return;
-      }
-      handleFailureConfirmWithBle('No Deliveries', 'cancelled');
-      return;
-    }
-    handleFailureConfirmWithBle('Patient Unavailable', 'failed');
-  }, [delivery, isISPorISD, isPickup, pendingStoreDeliveryCount, currentUser, appUsers, allDeliveries, handleFailureConfirmWithBle]);
-
   const pendingStoreDeliveryCount = useMemo(() => (allDeliveries || []).filter((d) =>
     d && d.id !== delivery?.id
     && d.store_id === delivery?.store_id
@@ -1095,6 +1069,37 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
   const handleStartActionWithBle    = useCallback((e) => handleStartAction(e), [handleStartAction]);
   const handleCompleteActionWithBle = useCallback((e) => { dispatchBleReconnect(); return handleCompleteAction(e); }, [dispatchBleReconnect, handleCompleteAction]);
   const handleFailureConfirmWithBle = useCallback((...args) => { dispatchBleReconnect(); return handleFailureConfirm(...args); }, [dispatchBleReconnect, handleFailureConfirm]);
+  // OWNER BUG (Dec 22 2026, w580): this handler sat ABOVE both
+  // pendingStoreDeliveryCount and handleFailureConfirmWithBle. A useCallback's
+  // dependency array is evaluated at render time, so naming a later `const` there
+  // threw "Cannot access 'pendingStoreDeliveryCount' before initialization" and the
+  // dashboard died into the "Something went wrong" boundary on every load. It now
+  // lives below every value it reads.
+  // OWNER REQUEST (Dec 22 2026): tap-and-hold Complete is a ONE-TOUCH action, no
+  // dialog. A delivery marks itself failed with the reason 'Patient Unavailable';
+  // a store pickup cancels with 'No Deliveries'; an InterStore pickup or drop-off
+  // cancels the transfer. A pickup that still has pending deliveries at its store
+  // is NOT cancellable this way either — the owner corrected that rule the same
+  // day, so the same count that hides the menu item blocks the hold.
+  const handleCompleteHoldQuick = useCallback(() => {
+    const status = String(delivery?.status || '');
+    if (['completed', 'cancelled', 'failed'].includes(status)) return;
+    if (isISPorISD) {
+      cancelInterStoreStop({ delivery, currentUser, appUsers, rows: allDeliveries }).catch((err) => {
+        console.warn('[StopCard] hold-to-cancel InterStore failed', err?.message || err);
+      });
+      return;
+    }
+    if (isPickup) {
+      if (pendingStoreDeliveryCount > 0) {
+        toast.warning(`Cancel unavailable: ${pendingStoreDeliveryCount} pending deliver${pendingStoreDeliveryCount === 1 ? 'y' : 'ies'} at this store.`);
+        return;
+      }
+      handleFailureConfirmWithBle('No Deliveries', 'cancelled');
+      return;
+    }
+    handleFailureConfirmWithBle('Patient Unavailable', 'failed');
+  }, [delivery, isISPorISD, isPickup, pendingStoreDeliveryCount, currentUser, appUsers, allDeliveries, handleFailureConfirmWithBle]);
   // OWNER BUG (Nov 30 2026): this wrapper only forwarded the event, so the
   // confirm dialog's { targetDate } option never reached handleRetryDelivery —
   // Retry Tomorrow fell back to the original failed date (today). Forward
