@@ -597,14 +597,22 @@ export function SettingsDialog({
           // header row (and its close X) is always on screen and reachable.
           //
           // OWNER REPORT (Dec 22 2026): "now the Update Android App Update
-          // Available panel is full screen". The band was applied as a fixed
-          // `height`, so a short panel (a title, one button, one line of help)
-          // was stretched across the whole screen with a huge empty area. The
-          // band is now a `maxHeight` only: a short panel hugs its content, a
-          // tall one grows to the band and its body scrolls inside it. The top
-          // edge stays on the header either way, so the close X is never
-          // covered.
-          top: band ? `${band.top}px` : 'var(--app-inset-top, 0px)',
+          // Available panel is full screen", then "yesterday this panel was
+          // fully centered on the screen and now it is top aligned on mobile
+          // and centered on tablets and with a huge padding top and bottom".
+          // The panel is CENTERED in the band exactly like the tablet/desktop
+          // dialog: `top` is the band's midpoint and the element is shifted up
+          // by half its own height, hugging its content when short and capped at
+          // the band with a scrolling body when tall, so it can never cover the
+          // close X or slide under the bottom bar. The shift uses the standalone
+          // `translate` property, not `transform`, so the dialog's own open and
+          // close animation is untouched. (Setting `bottom` together with
+          // `height: auto` did NOT centre it: both insets made the browser fill
+          // the band, which is the "huge padding top and bottom" he saw.)
+          top: band
+            ? `${band.top + Math.round(band.height / 2)}px`
+            : 'calc(var(--app-inset-top, 0px) + (100dvh - var(--app-inset-top, 0px) - var(--app-inset-bottom, 0px) - 64px) / 2)',
+          translate: '0 -50%',
           height: 'auto',
           maxHeight: band ? `${band.height}px` : 'calc(100dvh - var(--app-inset-top, 0px) - var(--app-inset-bottom, 0px) - 64px)',
           ...(contentStyle || {}),
