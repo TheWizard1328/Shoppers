@@ -1474,7 +1474,10 @@ export default function DeliveryFormView({
                 {/* Date + Driver + Travel Mode row (same as pickup mode).
                     Static at the top while the form scrolls, and (owner spec Nov 15 2026) the
                     Travel Mode control now sits next to the driver on the InterStore path too. */}
-                <div className={`flex gap-3 ${useMobileLayout ? 'sticky top-0 z-30 -mx-3 -mt-3 px-3 pt-3 pb-2 bg-surface' : ''}`}>
+                {/* OWNER REPORT (Dec 22 2026): form content scrolled into view ABOVE this pinned row.
+                    The scroller has p-3 and `top-0` pins to its padding edge, so a pinned row with -mt-3
+                    sat 12px down with a see-through strip over it. `-top-3` pins it flush to the top. */}
+                <div className={`flex gap-3 ${useMobileLayout ? 'sticky -top-3 z-30 -mx-3 -mt-3 px-3 pt-3 pb-2 bg-surface' : ''}`}>
                   <div className="flex-1 space-y-1 p-3 rounded-lg border border-surface" style={{ background: 'var(--bg-slate-50)' }}>
                     <Label className="text-sm font-semibold text-body">Transfer Date *</Label>
                     <Input type="date" value={formData.delivery_date} onChange={(e) => setFormData((prev) => ({ ...prev, delivery_date: e.target.value }))} disabled={isSaving} onClick={(e) => { try { e.currentTarget.showPicker?.(); } catch {} }} className="h-9" />
@@ -1548,7 +1551,7 @@ export default function DeliveryFormView({
             {isCyclingMarkerMode && !delivery &&
             <div className="flex flex-col gap-3">
                 {/* Date + Driver row (pinned on mobile, same as the other edit paths) */}
-                <div className={`flex gap-3 ${useMobileLayout ? 'sticky top-0 z-30 -mx-3 -mt-3 px-3 pt-3 pb-2 bg-surface' : ''}`}>
+                <div className={`flex gap-3 ${useMobileLayout ? 'sticky -top-3 z-30 -mx-3 -mt-3 px-3 pt-3 pb-2 bg-surface' : ''}`}>
                   <div className="flex-1 space-y-1 p-3 rounded-lg border border-surface" style={{ background: 'var(--bg-slate-50)' }}>
                     <Label className="text-sm font-semibold text-body">Date *</Label>
                     <Input type="date" value={formData.delivery_date} onChange={(e) => setFormData((prev) => ({ ...prev, delivery_date: e.target.value }))} disabled={isSaving} onClick={(e) => { try { e.currentTarget.showPicker?.(); } catch {} }} className="h-9" />
@@ -1841,7 +1844,7 @@ export default function DeliveryFormView({
                      static at the top while the rest of the form scrolls. It is sticky inside the
                      CardContent scroller, bled to the card edges (-mx-3) so scrolling content passes
                      underneath a solid bg-surface band rather than through it. */
-                  <div className={`${useMobileLayout ? 'flex flex-col gap-3 sticky top-0 z-30 -mx-3 -mt-3 px-3 pt-3 pb-2 bg-surface' : 'flex gap-3 flex-row w-full'}`}>
+                  <div className={`${useMobileLayout ? 'flex flex-col gap-3 sticky -top-3 z-30 -mx-3 -mt-3 px-3 pt-3 pb-2 bg-surface' : 'flex gap-3 flex-row w-full'}`}>
                     <div className={`${useMobileLayout ? userHasRole(currentUser, 'driver') && (delivery || editingStagedId || isPickupMode || isInterStoreMode) ? 'flex gap-3' : 'grid grid-cols-2 gap-2 w-full' : 'flex gap-3 flex-row w-full'}`}>
                       <div className={`flex-1 space-y-1 rounded-lg border border-surface ${useMobileLayout ? 'p-3' : 'px-1 py-1'}`} style={{ background: 'var(--bg-slate-50)' }}>
                         <Label className="peer-disabled:cursor-not-allowed peer-disabled:opacity-70 text-sm font-semibold leading-tight text-body">Delivery Date *</Label>
