@@ -15,7 +15,68 @@ on:
   workflow_dispatch:
 
 jobs:
+  decide:
+    # WHY THIS EXISTS (owner report Dec 22 2026): the Base44 builder bot commits
+    # "Update base44 packages" whenever the owner opens the editor and the platform has
+    # a newer SDK (0.8.70 -> 0.8.71 on Dec 22, twice on Dec 21). That commit touches
+    # package.json and package-lock.json, both listed above, so every SDK patch fired a
+    # full APK build: builds 430, 431 and 433 landed that way, and each one's publish
+    # step also reset WEB_VERSION to 0. An @base44/sdk patch does not change the native
+    # shell (the WebView loads the web bundle), so a package-only change now builds ONLY
+    # when a Capacitor dependency actually moved.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Decide whether this change needs an APK
+        id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"; echo "Manual run - building."; exit 0
+          fi
+          BASE="$BEFORE"
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            BASE="$(git rev-parse "$AFTER^" 2>/dev/null || echo '')"
+          fi
+          if [ -z "$BASE" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"; echo "No base commit to compare - building."; exit 0
+          fi
+          CHANGED="$(git diff --name-only "$BASE" "$AFTER")"
+          echo "Changed files:"; echo "$CHANGED"
+          # Native shell or the build pipeline itself always builds.
+          if echo "$CHANGED" | grep -qE '^(capacitor/|vite\.config\.|\.github/workflows/build-apk\.yml)'; then
+            echo "build=true" >> "$GITHUB_OUTPUT"; echo "Native shell or pipeline changed - building."; exit 0
+          fi
+          # Package files only: build only when a Capacitor package actually moved.
+          # Comparing resolved versions beats grepping the diff, because a lock-only bump
+          # shows up as a bare "version" line with the package name in unchanged context.
+          native_deps() {
+            git show "$1:package.json" > /tmp/nd-pkg.json 2>/dev/null || echo '{}' > /tmp/nd-pkg.json
+            git show "$1:package-lock.json" > /tmp/nd-lock.json 2>/dev/null || echo '{}' > /tmp/nd-lock.json
+            python3 scripts/native-deps.py /tmp/nd-pkg.json /tmp/nd-lock.json || true
+          }
+          if [ "$(native_deps "$BASE")" != "$(native_deps "$AFTER")" ]; then
+            echo "Capacitor dependency change detected:"
+            diff <(native_deps "$BASE") <(native_deps "$AFTER") || true
+            echo "build=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "build=false" >> "$GITHUB_OUTPUT"
+          echo "Only non-native package changes (e.g. an @base44/sdk patch) - skipping the APK build."
+
   build:
+    needs: decide
+    if: needs.decide.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
