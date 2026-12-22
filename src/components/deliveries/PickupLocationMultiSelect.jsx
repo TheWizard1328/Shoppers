@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Label } from '@/components/ui/label';
 import { ChevronDown, Check } from 'lucide-react';
 import { getPickupStopIdForDelivery } from '../utils/ampmUtils';
+import { formatPickupTime } from '@/components/deliveries/pickupSelectionHelpers';
 import { getStoreColor } from '../utils/colorGenerator';
 import { userHasRole } from '../utils/userRoles';
 
@@ -120,10 +121,48 @@ export default function PickupLocationMultiSelect({
   // row, a dot between each pair; a store with both slots ticked prints once.
   // OWNER SPEC (Dec 22 2026): "make sure these store names are color coded correctly and
   // sorted via their pickup times. and remove the store abreviations on each item bellow
-  // the filter." Each name now prints in that store's own colour (getStoreColor, the same
-  // colour its stop cards use), the AM / PM pickup slot is ordered AM first and then by
-  // store name, and the (ABBR) suffix is gone. The slot tag keeps the form's own AM (sky) /
-  // PM (indigo) colours so the pickup time is readable at a glance.
+  // the filter." Each name prints in that store's own colour (getStoreColor, the same colour
+  // its stop cards use) and the (ABBR) suffix is gone. The slot tag keeps the form's own AM
+  // (sky) / PM (indigo) colours so the pickup time is readable at a glance.
+  //
+  // OWNER BUG REPORT (Dec 22 2026): "I am seeing an issue with the sorting order of the
+  // stores on the Add Pickup tab Bonnie Doon and Kingsway for Sharuk are in the wrong order
+  // according to their pickup times." / "same with Sherwood Pk Mall and Lakeland AM
+  // pickups." The first cut of this list sorted AM before PM and then ALPHABETICALLY, so
+  // Bonnie Doon always beat Kingsway and Lakeland Ridge beat Sherwood Pk Mall no matter what
+  // the schedule said. The order is now the real pickup time for the store's day-and-slot
+  // window (weekday_am_start, saturday_pm_start, sunday_am_start, ...), which is the same
+  // field the store card, the route engine and the pickup dropdown label all read.
+  const pickupStartMinutesForSlot = (store, slot) => {
+    if (!store) return null;
+    const rawDate = String(formData?.delivery_date || '').slice(0, 10);
+    let dayKey = 'weekday';
+    if (rawDate) {
+      const parsed = new Date(`${rawDate}T00:00:00`);
+      if (!Number.isNaN(parsed.getTime())) {
+        dayKey = parsed.getDay() === 0 ? 'sunday' : parsed.getDay() === 6 ? 'saturday' : 'weekday';
+      }
+    }
+    const slotKey = String(slot || '').toLowerCase();
+    // Slot-strict fallbacks only. An earlier pass also fell back to weekday_am_start for
+    // every slot, which handed a store with no PM window its 09:15 AM time and shot its
+    // [PM] entry to the top of the list (caught in the harness: Kingsway [PM] sat second).
+    // A slot with no start time of its own now sorts last instead of borrowing the other
+    // slot's clock.
+    const candidates = [
+      dayKey && slotKey ? store[`${dayKey}_${slotKey}_start`] : null,
+      slotKey ? store[`weekday_${slotKey}_start`] : null,
+      slotKey === 'am' ? store.am_start : null,
+      store.delivery_time_start
+    ];
+    for (const value of candidates) {
+      const label = formatPickupTime(value);
+      if (!label) continue;
+      const [hours, minutes] = label.split(':').map(Number);
+      if (Number.isFinite(hours) && Number.isFinite(minutes)) return hours * 60 + minutes;
+    }
+    return null;
+  };
   const selectedNameItems = (() => {
     if (selectedCount === 0) return [];
     const selectedIds = selectedPickupStoreIds.size > 0 ? selectedPickupStoreIds : new Set([selectedPickupOption]);
@@ -142,14 +181,24 @@ export default function PickupLocationMultiSelect({
         key: `${baseId}_${slot}`,
         name: baseName,
         slot: slot === 'AM' || slot === 'PM' ? slot : '',
+        startMinutes: pickupStartMinutesForSlot(s, slot),
         // Colour the STORE, not the slot variant: the generated palette keys off the store
         // name, and the variant's name carries a " [AM]" suffix.
         color: getStoreColor({ color: s.color, name: baseName, id: baseId })
       });
     });
-    // Pickup times first: AM before PM, then by store name so the order never jitters.
+    // Chronological by real pickup start. A store with no schedule at all sorts last rather
+    // than jumping to the front, and AM before PM plus the name only break exact ties so the
+    // order never jitters between renders.
     const slotRank = (slot) => (slot === 'AM' ? 0 : slot === 'PM' ? 1 : 2);
-    items.sort((a, b) => (slotRank(a.slot) - slotRank(b.slot)) || a.name.localeCompare(b.name));
+    items.sort((a, b) => {
+      const aTime = a.startMinutes;
+      const bTime = b.startMinutes;
+      if (aTime !== null && bTime !== null && aTime !== bTime) return aTime - bTime;
+      if (aTime === null && bTime !== null) return 1;
+      if (aTime !== null && bTime === null) return -1;
+      return (slotRank(a.slot) - slotRank(b.slot)) || a.name.localeCompare(b.name);
+    });
     return items;
   })();
   const selectedNameRows = [];
