@@ -226,7 +226,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // are drawn by the system above the app window and the activity runs setDecorFitsSystemWindows(true).
 // The APK publish (build 435) reset the web counter to 0 in the commit this one
 // rebased onto, so the next web build starts from 1.
-export const WEB_VERSION = 566;
+export const WEB_VERSION = 0;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
@@ -234,7 +234,7 @@ export const WEB_VERSION = 566;
 // published bundle is the APK version that existed when it went live. The live
 // site therefore keeps reading v2.[BAKED_APK_DIGIT].[its WEB digit] even after a
 // new APK run bumps the live success count, until the next web publish.
-export const BAKED_APK_DIGIT = 64;
+export const BAKED_APK_DIGIT = 65;
 
 
 /** Successful build-apk.yml run count → APK release count under this scheme. */
