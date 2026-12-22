@@ -34,6 +34,11 @@ const DEFAULT_SETTINGS = {
   // OWNER-ONLY (Oct 16 2026): route optimization runs SERVER-SIDE (duplicated
   // engine in rxServerRouteOptimizer) on the app owner's devices while armed.
   serverSideOptimization: false,
+  // OWNER REQUEST (Dec 22 2026): the engine is now a three-state choice, and the
+  // press-and-hold on the re-optimize FAB walks the same three: client -> server
+  // -> ai -> client. 'ai' is owner-only in serverOptimizationMode.resolveOptimizationEngine,
+  // so saving it here still leaves every other user on the server engine.
+  optimizationEngine: 'client',
   // OWNER REQUEST (Oct 29 2026): polyline routing preferences — live traffic and
   // one (and only one) route preference: fastest | shortest | best.
   polylineTrafficAware: false,
@@ -74,7 +79,12 @@ const saveSettings = async (settings) => {
       routeDeviationCooldownMinutes: settings.routeDeviationCooldownMinutes,
       locationUpdateIntervalSeconds: settings.locationUpdateIntervalSeconds,
       minMovementDistanceMeters: settings.minMovementDistanceMeters,
-      serverSideOptimization: settings.serverSideOptimization === true,
+      optimizationEngine: ['client', 'server', 'ai'].includes(settings.optimizationEngine)
+        ? settings.optimizationEngine
+        : (settings.serverSideOptimization === true ? 'server' : 'client'),
+      serverSideOptimization: ['server', 'ai'].includes(settings.optimizationEngine)
+        ? true
+        : (settings.optimizationEngine === 'client' ? false : settings.serverSideOptimization === true),
       polylineTrafficAware: settings.polylineTrafficAware === true,
       polylineRoutePreference: ['fastest', 'shortest', 'best'].includes(settings.polylineRoutePreference)
         ? settings.polylineRoutePreference
@@ -530,16 +540,40 @@ export default function RouteOptimizationSettings({ onClose, currentUser , fullB
           <div className="flex items-center justify-between">
             <div className="space-y-1">
               <Label htmlFor="serverSideOptimization" className="text-sm">
-                Server-side optimization (owner testing)
+                Optimization engine (owner only)
               </Label>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Owner devices only: route optimization + polylines run in the rxServerRouteOptimizer backend function. Blue + S badge when active, green + C when client-side.
+                Client runs on this device (green, C). Server runs in rxServerRouteOptimizer (blue, S). AI model (violet, A) is your test path and resolves for the App Owner only — every other user stays on the server engine. Holding the re-optimize FAB 2s walks the same three.
               </p>
             </div>
-            <Switch
-              id="serverSideOptimization"
-              checked={settings.serverSideOptimization === true}
-              onCheckedChange={(checked) => handleSettingChange('serverSideOptimization', checked)} />
+            <div className="flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 p-1">
+              {[
+                { value: 'client', label: 'Client', hint: 'Green, C — runs on this device' },
+                { value: 'server', label: 'Server', hint: 'Blue, S — rxServerRouteOptimizer' },
+                { value: 'ai', label: 'AI model', hint: 'Violet, A — owner test only' },
+              ].map((opt) => {
+                const active = (['client', 'server', 'ai'].includes(settings.optimizationEngine)
+                  ? settings.optimizationEngine
+                  : (settings.serverSideOptimization === true ? 'server' : 'client')) === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    title={opt.hint}
+                    onClick={() => handleSettingChange('optimizationEngine', opt.value)}
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                      active
+                        ? (opt.value === 'ai'
+                          ? 'bg-violet-600 text-white'
+                          : opt.value === 'server'
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-emerald-600 text-white')
+                        : 'bg-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}>
+                    {opt.label}
+                  </button>);
+              })}
+            </div>
           </div>
           )}
 

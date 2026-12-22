@@ -1391,7 +1391,7 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
                   className="relative inline-flex h-14 w-14 items-center justify-center rounded-full transition-colors bg-[#00A3FF] text-white hover:bg-[#0090E0]">
                   <Navigation className="w-6 h-6" />
                   <span className="absolute top-2 left-2 font-bold text-[10px] pointer-events-none text-white/90">
-                    {optimizationEngineMode === 'server' ? 'S' : 'C'}
+                    {optimizationEngineMode === 'ai' ? 'A' : optimizationEngineMode === 'server' ? 'S' : 'C'}
                   </span>
                 </button>)
 

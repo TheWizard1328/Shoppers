@@ -882,6 +882,25 @@ Deno.serve(async (req) => {
     // had been optimized entirely on Google. Precedence is now: the key the
     // client resolved from the route_optimization slot first, then the
     // feature-resolved secret, then the env var as a last resort.
+    // ── ENGINE SEAM: AI MODEL (owner request Dec 22 2026) ──────────────────
+    // "give me the option to have a third phase of the tap and hold ... to switch
+    // between client side server side and AI model. But until it's fully tested I
+    // would need the AI model to only be app owner accessible while I test."
+    // The client stamps the engine it resolved. 'ai' arrives ONLY from the App
+    // Owner's device (resolveOptimizationEngine downgrades it to 'server' for
+    // everyone else), so this flag is a test-path marker, never a security
+    // boundary on its own.
+    //
+    // This is the seam the AI sequencing drops into: when aiEngine is true the
+    // learned ordering (self-hosted router + duration model) replaces the HERE
+    // findsequence2 pass below. Until that model exists the run deliberately
+    // continues on the existing pipeline so the switch is testable end to end,
+    // and the log line says so.
+    const aiEngine = String(payload?.optimizationEngine || '').toLowerCase() === 'ai';
+    if (aiEngine) {
+      console.log('[AiOptimizer] AI engine requested by the client — AI sequencing not wired yet, running the existing HERE pipeline for this pass');
+    }
+
     let apiKey = (typeof payload?.hereApiKey === 'string' && payload.hereApiKey.length > 10) ? payload.hereApiKey : '';
     if (!apiKey) {
       try { apiKey = (await resolveFeatureApiKey(base44, 'route_optimization')) || ''; } catch (_) { apiKey = ''; }

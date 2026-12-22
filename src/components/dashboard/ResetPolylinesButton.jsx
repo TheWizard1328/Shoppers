@@ -1429,7 +1429,7 @@ export default function ResetPolylinesButton({
           <span className={`absolute top-0.5 left-0.5 font-bold text-[10px] pointer-events-none ${
             optimizationEngineMode === 'server' ? 'text-blue-100' : 'text-emerald-100'
           }`}>
-            {optimizationEngineMode === 'server' ? 'S' : 'C'}
+            {optimizationEngineMode === 'ai' ? 'A' : optimizationEngineMode === 'server' ? 'S' : 'C'}
           </span>
         )}
       </Button>
@@ -1461,7 +1461,7 @@ export default function ResetPolylinesButton({
           <span className={`absolute top-0.5 left-1 font-bold text-[9px] pointer-events-none ${
             optimizationEngineMode === 'server' ? 'text-blue-500' : 'text-emerald-500'
           }`}>
-            {optimizationEngineMode === 'server' ? 'S' : 'C'}
+            {optimizationEngineMode === 'ai' ? 'A' : optimizationEngineMode === 'server' ? 'S' : 'C'}
           </span>
         )}
       </Button>

@@ -208,7 +208,7 @@ export default function FABControls({
           >
             <Navigation className="w-5 h-5" />
             <span className="absolute top-1.5 left-1.5 font-bold text-[10px] pointer-events-none text-white/90">
-              {optimizationEngineMode === 'server' ? 'S' : 'C'}
+              {optimizationEngineMode === 'ai' ? 'A' : optimizationEngineMode === 'server' ? 'S' : 'C'}
             </span>
           </button>
         </motion.div>

@@ -487,7 +487,10 @@ async function _performRouteOptimizationInner({
           return d;
         });
       }
-      if (_activeEngine === 'server' && !forceClientEngine
+      // THREE ENGINES (Dec 22 2026): 'ai' runs through the same server call for
+      // now, carrying optimizationEngine: 'ai' so the backend can branch. Both
+      // states are server-shaped, so both take this gate.
+      if ((_activeEngine === 'server' || _activeEngine === 'ai') && !forceClientEngine
         && !cyclingSegmentOnly && !drivingSegmentOnly && !skipPolyline
         && !(excludeStopIds || []).length && !orderedDeliveryIds) {
         try {

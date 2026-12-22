@@ -41,6 +41,36 @@ import { pickPolylineOrigin, polylineEndPoint, seedNearestNeighborOrder as share
 
 const MODE_CACHE_TTL_MS = 60 * 1000;
 
+// ── THREE ENGINES (owner request Dec 22 2026) ──────────────────────────────
+// "give me the option to have a third phase of the tap and hold on the map cycle
+// Fab to switch between client side server side and AI model. But until it's
+// fully tested I would need the AI model to only be app owner accessible while I
+// test."
+//
+// The stored value is `optimizationEngine` on the same 'route_optimization' row;
+// `serverSideOptimization` is kept in step so every older reader (and the
+// settings panel) still sees a sane boolean. 'ai' resolves ONLY for the App
+// Owner: if the row ever reaches another signed-in user it resolves to the
+// SERVER engine, so an untested path can never reach a driver.
+export const OPTIMIZATION_ENGINES = ['client', 'server', 'ai'];
+
+export const resolveOptimizationEngine = (value, user) => {
+  const raw = String(value?.optimizationEngine || '').toLowerCase();
+  if (raw === 'ai') return isAppOwner(user) ? 'ai' : 'server';
+  if (raw === 'server') return 'server';
+  if (raw === 'client') return 'client';
+  return value?.serverSideOptimization === true ? 'server' : 'client';
+};
+
+/** Badge letter + colour for the FABs and the Navigate buttons. */
+export const getEngineBadge = (mode) => (
+  mode === 'ai'
+    ? { letter: 'A', label: 'AI model (owner test)', fab: 'bg-violet-600 hover:bg-violet-700', tone: 'violet' }
+    : mode === 'server'
+      ? { letter: 'S', label: 'Server engine', fab: 'bg-blue-600 hover:bg-blue-700', tone: 'blue' }
+      : { letter: 'C', label: 'Client engine', fab: 'bg-emerald-600 hover:bg-emerald-700', tone: 'emerald' }
+);
+
 /**
  * WEAK-SIGNAL FALLBACK (owner directive, Dec 11 2026). The server engine costs a
  * round trip to the Deno function plus a server-side HERE call; on a dead or
@@ -123,8 +153,8 @@ export const getActiveOptimizationEngine = async (currentUser = null) => {
   try {
     const rows = await getAppSettingRows('route_optimization');
     const value = pickRouteOptimizationRow(rows)?.setting_value || {};
-    const armed = value?.serverSideOptimization === true;
-    _cachedMode = { mode: armed ? 'server' : 'client', at: Date.now(), checked: true };
+    const mode = resolveOptimizationEngine(value, user);
+    _cachedMode = { mode, at: Date.now(), checked: true };
     return _cachedMode.mode;
   } catch (_) {
     return 'client';
@@ -139,33 +169,65 @@ export const getActiveOptimizationEngine = async (currentUser = null) => {
  * 'route_optimization' AppSettings row and the device cache), then clears the
  * mode cache so the blue/green S/C badges flip immediately.
  */
-export const toggleActiveOptimizationEngine = async (currentUser = null) => {
+const readEngineFresh = async (user) => {
+  try {
+    const rows = await refreshAppSetting('route_optimization');
+    const value = pickRouteOptimizationRow(rows)?.setting_value || {};
+    return resolveOptimizationEngine(value, user);
+  } catch (_) {
+    return 'client';
+  }
+};
+
+/** Write one engine (client | server | ai) to the settings row + device cache. */
+export const setActiveOptimizationEngine = async (mode, currentUser = null) => {
   const user = currentUser || (await resolveAuthUser());
   if (!user || !isAppOwner(user)) return null;
+  const next = OPTIMIZATION_ENGINES.includes(String(mode || '').toLowerCase())
+    ? String(mode).toLowerCase()
+    : 'client';
   try {
     const rows = await refreshAppSetting('route_optimization');
     const row = pickRouteOptimizationRow(rows);
     if (!row?.id) return null;
     const value = { ...(row.setting_value || {}) };
-    const nextArmed = value.serverSideOptimization !== true;
-    value.serverSideOptimization = nextArmed;
+    value.optimizationEngine = next;
+    value.serverSideOptimization = next !== 'client';
     await base44.entities.AppSettings.update(row.id, { setting_value: value });
-    // Keep the device cache in step so the settings panel shows the new state.
     try {
       const raw = localStorage.getItem('rxdeliver_route_optimization_settings');
       const cached = raw ? (JSON.parse(raw) || {}) : {};
-      cached.serverSideOptimization = nextArmed;
+      cached.optimizationEngine = next;
+      cached.serverSideOptimization = next !== 'client';
       localStorage.setItem('rxdeliver_route_optimization_settings', JSON.stringify(cached));
     } catch (_) {}
     invalidateOptimizationModeCache();
-    const mode = await forceResolveOptimizationMode(user);
-    try { window.dispatchEvent(new CustomEvent('optimizationEngineChanged', { detail: { mode } })); } catch (_) {}
-    return mode;
+    const resolved = await forceResolveOptimizationMode(user);
+    try { window.dispatchEvent(new CustomEvent('optimizationEngineChanged', { detail: { mode: resolved } })); } catch (_) {}
+    return resolved;
   } catch (err) {
-    console.warn('[serverOptimizationMode] toggleActiveOptimizationEngine failed:', err?.message || err);
+    console.warn('[serverOptimizationMode] setActiveOptimizationEngine failed:', err?.message || err);
     return null;
   }
 };
+
+/**
+ * Owner press-and-hold cycle (owner request Dec 22 2026): client -> server -> AI
+ * -> client. The current value is read fresh (never the 60s cache and never the
+ * weak-network short-circuit) so a slow connection cannot make the cycle skip a
+ * state or start over.
+ */
+export const cycleActiveOptimizationEngine = async (currentUser = null) => {
+  const user = currentUser || (await resolveAuthUser());
+  if (!user || !isAppOwner(user)) return null;
+  const current = await readEngineFresh(user);
+  const idx = OPTIMIZATION_ENGINES.indexOf(current);
+  const next = OPTIMIZATION_ENGINES[(idx + 1) % OPTIMIZATION_ENGINES.length];
+  return setActiveOptimizationEngine(next, user);
+};
+
+/** Kept for older bundles that still call the two-state name. */
+export const toggleActiveOptimizationEngine = (currentUser = null) => cycleActiveOptimizationEngine(currentUser);
 
 export const invalidateOptimizationModeCache = () => {
   _cachedMode = { mode: 'client', at: 0, checked: false };
@@ -185,8 +247,7 @@ export const forceResolveOptimizationMode = async (currentUser = null) => {
   try {
     const rows = await refreshAppSetting('route_optimization');
     const value = pickRouteOptimizationRow(rows)?.setting_value || {};
-    const armed = value?.serverSideOptimization === true;
-    const mode = armed ? 'server' : 'client';
+    const mode = resolveOptimizationEngine(value, user);
     _cachedMode = { mode, at: Date.now(), checked: true };
     return mode;
   } catch (_) {
@@ -989,6 +1050,17 @@ export const runServerSideOptimization = async (buildArgs) => {
   }
   const { supported, reason, request } = await buildServerOptimizeRequest(buildArgs);
   if (!supported) return { supported: false, reason };
+
+  // THREE ENGINES (Dec 22 2026): name the engine in the payload so the AI path
+  // can branch inside rxServerRouteOptimizer without another client release.
+  try {
+    request.optimizationEngine = (await getActiveOptimizationEngine()) === 'ai' ? 'ai' : 'server';
+  } catch (_) {
+    request.optimizationEngine = 'server';
+  }
+  if (request.optimizationEngine === 'ai') {
+    console.log('[AiOptimizer] AI engine armed — asking rxServerRouteOptimizer for AI sequencing');
+  }
 
   // HERE key (Oct 20 2026): tool-deployed functions don't get the app's
   // HERE_API_KEY env var, so the client passes its already-resolved

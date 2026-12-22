@@ -125,7 +125,7 @@ export default function RouteActionButtons({
     if (!isAppOwner(currentUser)) return;
     pressHoldFiredRef.current = false;
     clearTimeout(pressHoldTimerRef.current);
-    showHoldBalloon(`Hold ${HOLD_MS / 1000}s to switch engine`, 'hold');
+    showHoldBalloon(`Hold ${HOLD_MS / 1000}s: client > server > AI`, 'hold');
     setHoldBarOn(false);
     requestAnimationFrame(() => setHoldBarOn(true));
     pressHoldTimerRef.current = setTimeout(async () => {
@@ -140,10 +140,17 @@ export default function RouteActionButtons({
       // pre-toggle copy of serverOptimizationMode.js (bundle/PWA staleness).
       // A dynamic import always reads the current module and simply reports
       // "unavailable" when the export is missing.
+      // OWNER REQUEST (Dec 22 2026): "give me the option to have a third phase of
+      // the tap and hold ... to switch between client side server side and AI
+      // model." The hold now walks client -> server -> AI -> client. The AI state
+      // is owner-only in the resolver, so a non-owner can never arm it even if
+      // the settings row is left on 'ai'.
       let mode = null;
       try {
         const mod = await import('@/components/utils/serverOptimizationMode');
-        if (typeof mod.toggleActiveOptimizationEngine === 'function') {
+        if (typeof mod.cycleActiveOptimizationEngine === 'function') {
+          mode = await mod.cycleActiveOptimizationEngine(currentUser);
+        } else if (typeof mod.toggleActiveOptimizationEngine === 'function') {
           mode = await mod.toggleActiveOptimizationEngine(currentUser);
         }
       } catch (err) {
@@ -151,13 +158,23 @@ export default function RouteActionButtons({
       }
       setEngineFlipping(false);
       if (mode) {
-        showHoldBalloon(mode === 'server' ? 'Server engine ON' : 'Client engine ON', 'done', 2400);
-        toast.success(mode === 'server' ? 'Server optimizer ON (blue, S)' : 'Client optimizer ON (green, C)', {
-          description: mode === 'server'
-            ? 'Route optimization + polylines now run in rxServerRouteOptimizer.'
-            : 'Route optimization + polylines now run on this device.',
-          duration: 3000,
-        });
+        const holdLabel = mode === 'ai' ? 'AI model ON (owner test)' : mode === 'server' ? 'Server engine ON' : 'Client engine ON';
+        showHoldBalloon(holdLabel, 'done', 2600);
+        toast.success(
+          mode === 'ai'
+            ? 'AI optimizer ON (violet, A) — owner test only'
+            : mode === 'server'
+              ? 'Server optimizer ON (blue, S)'
+              : 'Client optimizer ON (green, C)',
+          {
+            description: mode === 'ai'
+              ? 'Held for the AI model path. Owner-only until it is tested; everyone else stays on the server engine.'
+              : mode === 'server'
+                ? 'Route optimization + polylines now run in rxServerRouteOptimizer.'
+                : 'Route optimization + polylines now run on this device.',
+            duration: 3400,
+          }
+        );
       } else {
         showHoldBalloon('Switch failed', 'done', 2600);
         toast.error('Could not switch optimizer engine');
@@ -622,13 +639,15 @@ export default function RouteActionButtons({
               (d) => d && (d.status === 'in_transit' || d.status === 'en_route')
             )
           }
-          title={isAppOwner(currentUser) ? "Re-optimize entire route (press and hold 3s to switch engine)" : "Re-optimize entire route"}
+          title={isAppOwner(currentUser) ? "Re-optimize entire route (hold 2s: client > server > AI)" : "Re-optimize entire route"}
           className={`relative inline-flex items-center justify-center h-10 w-10 rounded-lg shadow-2xl p-0 transition-all duration-200 ${
             isReoptimizing
               ? 'bg-amber-500 hover:bg-amber-600'
-              : optimizationEngineMode === 'server'
-                ? 'bg-blue-600 hover:bg-blue-700'
-                : 'bg-emerald-600 hover:bg-emerald-700'
+              : optimizationEngineMode === 'ai'
+                ? 'bg-violet-600 hover:bg-violet-700'
+                : optimizationEngineMode === 'server'
+                  ? 'bg-blue-600 hover:bg-blue-700'
+                  : 'bg-emerald-600 hover:bg-emerald-700'
           } ${engineFlipping ? 'ring-2 ring-white ring-offset-2 ring-offset-slate-900 animate-pulse' : ''}`}
           style={{ pointerEvents: 'auto', touchAction: 'manipulation', WebkitTouchCallout: 'none', WebkitUserSelect: 'none', userSelect: 'none' }}
         >
@@ -637,16 +656,20 @@ export default function RouteActionButtons({
           ) : (
             <Navigation className="w-5 h-5 text-white" />
           )}
-          {/* S/C engine badge — same corner as the map cycle FAB's 1/2/3 */}
+          {/* C/S/A engine badge — same corner as the map cycle FAB's 1/2/3 */}
           <span className="absolute top-1 left-1 font-bold text-[10px] text-white pointer-events-none">
-            {optimizationEngineMode === 'server' ? 'S' : 'C'}
+            {optimizationEngineMode === 'ai' ? 'A' : optimizationEngineMode === 'server' ? 'S' : 'C'}
           </span>
           {/* Hold balloon — sits ABOVE the button so the finger cannot hide it */}
           {holdBalloon && (
             <span
               className={`pointer-events-none absolute bottom-[calc(100%+10px)] right-0 z-[120] w-max max-w-[220px] rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-semibold shadow-xl ${
                 holdBalloon.tone === 'done'
-                  ? (optimizationEngineMode === 'server' ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-emerald-300 bg-emerald-50 text-emerald-800')
+                  ? (optimizationEngineMode === 'ai'
+                    ? 'border-violet-300 bg-violet-50 text-violet-800'
+                    : optimizationEngineMode === 'server'
+                      ? 'border-blue-300 bg-blue-50 text-blue-800'
+                      : 'border-emerald-300 bg-emerald-50 text-emerald-800')
                   : holdBalloon.tone === 'work'
                     ? 'border-amber-300 bg-amber-50 text-amber-800'
                     : 'border-slate-300 bg-white text-slate-800'
