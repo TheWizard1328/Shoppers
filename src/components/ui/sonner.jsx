@@ -57,8 +57,10 @@ const Toaster = ({
     return () => document.removeEventListener("click", onDocumentClick);
   }, []);
 
-  // Keep the stack compact: TWO visible at a time (owner report Dec 22 2026: too
-  // many toasts on screen at once), no close button needed now that a tap dismisses.
+  // Success and info toasts are silenced app-wide (see src/lib/toastGuard.js), so the
+  // banner only ever draws errors and warnings now - the three-card stack is just the
+  // ceiling for a burst of real failures, and no close button is needed since a tap
+  // dismisses.
   //
   // SAFE-AREA OFFSET (owner report Dec 20 2026): "these toast messages are too
   // high on the screens for iOS devices it is rendered way up in the phones
@@ -76,7 +78,7 @@ const Toaster = ({
     (<Sonner
       theme={theme}
       className="toaster group"
-      visibleToasts={2}
+      visibleToasts={3}
       offset={toastOffset}
       mobileOffset={toastOffset}
       toastOptions={{
