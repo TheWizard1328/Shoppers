@@ -2192,7 +2192,63 @@ Deno.serve(async (req) => {
         });
       },
     });
-    _etaRows.forEach((row) => { if (row?.id) stageEtaMap.set(row.id, row.eta); });
+    // ── 5b. AI MODEL: CALIBRATED ETA LADDER (owner request Dec 22 2026) ────
+    // Only in AI mode. The model comes from rxRouteLearner, fitted from this
+    // app's own history — no provider call, ever.
+    //
+    // WHY THIS IS THE FIRST AI BEHAVIOUR: measured over 5,587 real stops, the
+    // promised ETA was a median 4.0 min LATER than the driver actually arrived,
+    // 31% of stops arrived more than 10 min early, and the first stop was a
+    // median 18.9 min early. The provider estimate is not the problem (median
+    // 2.0 min error); the ladder built on top of it is, because it assumes the
+    // route starts the moment it is planned and pads every stop by a dwell the
+    // drivers do not take. So AI mode shifts each stop's ETA by the learned
+    // median offset for that stop position, clamped so it can never promise a
+    // time before the stop's own window opens or before the current clock.
+    let aiLadderApplied = null;
+    if (aiEngine) {
+      try {
+        const _modelRows = await base44.asServiceRole.entities.AppSettings.filter({ setting_key: 'ai_route_model' });
+        const _modelRow = (_modelRows || []).slice().sort((a, b) => {
+          const ta = Date.parse(a?.updated_date || a?.created_date || 0) || 0;
+          const tb = Date.parse(b?.updated_date || b?.created_date || 0) || 0;
+          return tb - ta;
+        })[0];
+        const _model = _modelRow?.setting_value || null;
+        const _byIndex = _model?.ladderOffsetMinutesByStopIndex || {};
+        const _globalOffset = Number(_model?.ladderOffsetMinutesGlobal);
+        if (_model && (Number.isFinite(_globalOffset) || Object.keys(_byIndex).length)) {
+          const shifted = [];
+          _etaRows.forEach((row, i) => {
+            if (!row?.id) return;
+            const raw = _byIndex[String(Math.min(i + 1, 20))];
+            const offset = Number.isFinite(Number(raw)) ? Number(raw) : (Number.isFinite(_globalOffset) ? _globalOffset : 0);
+            const cfg = _etaStops[i] || {};
+            const floor = Number(cfg.windowFloorMinutes);
+            let minutes = Number(row.minutes) + offset;
+            if (Number.isFinite(floor) && floor > 0 && minutes < floor) minutes = floor;
+            if (Number.isFinite(currentMinutes) && minutes < currentMinutes) minutes = currentMinutes;
+            const clamped = Math.round(minutes);
+            const eta = formatMinutesToTime(clamped);
+            stageEtaMap.set(row.id, eta);
+            shifted.push({ order: i + 1, offset: Math.round(offset), from: row.eta, to: eta });
+          });
+          aiLadderApplied = {
+            stops: shifted.length,
+            totalShiftMinutes: shifted.reduce((sum, r) => sum + r.offset, 0),
+            sample: shifted.slice(0, 6),
+            fittedAt: _model?.fittedAt || null,
+          };
+          console.log(`[AiOptimizer] ladder calibrated from own history (fitted ${_model?.fittedAt || 'unknown'}, ${_model?.samples?.stops || 0} stops): ` +
+            shifted.slice(0, 6).map((r) => `#${r.order} ${r.from}->${r.to} (${r.offset > 0 ? '+' : ''}${r.offset}m)`).join(' , '));
+        } else {
+          console.log('[AiOptimizer] AI mode is on but no fitted model row yet — run rxRouteLearner to fit one. Ladder left as-is.');
+        }
+      } catch (err) {
+        console.warn('[AiOptimizer] ladder calibration skipped:', err?.message || err);
+      }
+    }
+    _etaRows.forEach((row) => { if (row?.id && !aiLadderApplied) stageEtaMap.set(row.id, row.eta); });
 
     // ── 6. stop_order + isNextDelivery + writeBatch ─────────────────────────
     // OWNER RULE (Nov 30 2026): a pickup and a return/retry sitting at the SAME
@@ -2406,6 +2462,10 @@ Deno.serve(async (req) => {
       routeChanged: routeOrderChanged,
       usedFallbackOrdering,
       usedFallbackPolyline,
+      // AI MODE ONLY (Dec 22 2026): what the own-history ladder calibration did
+      // to this route's ETAs, so the client log shows the shift instead of the
+      // owner having to trust it.
+      aiLadder: aiLadderApplied,
       // SINGLE POLYLINE PASS (owner directive Dec 14 2026): this run already
       // fetched every leg's geometry AND its per-leg durations (which feed the
       // ETA ladder below), so the client must NOT run its own full repolyline on

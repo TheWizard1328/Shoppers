@@ -203,6 +203,26 @@ export const setActiveOptimizationEngine = async (mode, currentUser = null) => {
     } catch (_) {}
     invalidateOptimizationModeCache();
     const resolved = await forceResolveOptimizationMode(user);
+
+    // FITTING THE AI MODEL (owner request Dec 22 2026): switching to the AI
+    // engine is the moment its model should be current, so the fit runs here,
+    // owner-only and fire-and-forget — the switch never waits on it. The fit
+    // reads the app's own delivery history and calls no provider at all.
+    if (next === 'ai') {
+      Promise.resolve()
+        .then(async () => {
+          const { base44: sdk } = await import('@/api/base44Client');
+          const res = await sdk.functions.invoke('rxRouteLearner', { days: 60 });
+          const model = res?.data?.model;
+          if (model?.samples) {
+            console.log(`[AiOptimizer] model fitted from ${model.samples.legs} legs / ${model.samples.stops} stops: ETA offset ${model.ladderOffsetMinutesGlobal} min, service ${model.serviceMinutesGlobal} min, speed ${model.speedKmhGlobal} km/h`);
+          } else {
+            console.warn('[AiOptimizer] model fit returned no samples:', res?.data?.reason || res?.data?.error || 'unknown');
+          }
+        })
+        .catch((err) => console.warn('[AiOptimizer] model fit failed (AI mode still on):', err?.message || err));
+    }
+
     try { window.dispatchEvent(new CustomEvent('optimizationEngineChanged', { detail: { mode: resolved } })); } catch (_) {}
     return resolved;
   } catch (err) {
