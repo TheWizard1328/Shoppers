@@ -300,7 +300,11 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
     && (String(delivery.delivery_id || '').toUpperCase().startsWith('ISP-')
       || String(delivery.delivery_id || '').toUpperCase().startsWith('ISD-')
       || delivery._interstore_source_id
-      || delivery._interstore_dest_id)
+      || delivery._interstore_dest_id
+      // The transfer flow can rewrite delivery_id to a plain DID- value, so the
+      // loaded form's own transfer fields count too.
+      || formData?._interstore_source_id
+      || formData?._interstore_dest_id)
     && !['completed', 'failed', 'cancelled'].includes(String(delivery.status || '')));
   // OWNER SPEC Nov 17 2026: no-mobile rows for the time fields, and the GPS
   // badge needs the interstore endpoint (To wins, else From) to draw its map.
@@ -732,13 +736,32 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
                     disabled={isSaving}
                     mapOnly />
             </div>
-            <Select value={formData.status || ''} onValueChange={(s) => setFormData((prev) => ({ ...prev, status: s }))} disabled={isSaving || statusLockedToInTransit}>
+            <Select
+              value={formData.status || ''}
+              onValueChange={(s) => {
+                // OWNER REQUEST (Dec 22 2026): "there is still no Cancel option in
+                // the Edit ISP form status options." Cancelling is not a plain
+                // status write — it cancels the paired leg, suppresses the drop-off
+                // prompt and still pays — so picking it opens the same confirm
+                // dialog the card menu uses and leaves the dropdown value alone.
+                if (s === 'cancelled') {
+                  if (isOpenInterStoreEdit) setShowCancelDialog(true);
+                  return;
+                }
+                setFormData((prev) => ({ ...prev, status: s }));
+              }}
+              disabled={isSaving || statusLockedToInTransit}>
               <SelectTrigger className="h-9 text-sm w-full bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600">
                 <SelectValue placeholder="Select..." />
               </SelectTrigger>
               <SelectContent className="z-[999999]">
                 <SelectItem value="in_transit">In Transit</SelectItem>
                 <SelectItem value="completed">Completed</SelectItem>
+                {/* Only an existing transfer can be cancelled; a brand new one is
+                    abandoned by closing the form. */}
+                {(isOpenInterStoreEdit || String(formData.status || '') === 'cancelled') &&
+                <SelectItem value="cancelled" className="text-red-600 dark:text-red-400 font-medium">Cancelled</SelectItem>
+                }
               </SelectContent>
             </Select>
           </div>

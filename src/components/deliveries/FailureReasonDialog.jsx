@@ -72,7 +72,7 @@ export default function FailureReasonDialog({
   // panel uses (AppBottomSheet): slides from the bottom, floats above the nav,
   // fade covers only the header-to-nav band, no dead padding under the buttons.
   return (
-    <AppBottomSheet open={isOpen} onOpenChange={(v) => { if (!v) handleClose(); }} zIndex={10020} className="border-t" style={{ borderColor: 'var(--border-slate-300)' }}>
+    <AppBottomSheet open={isOpen} onOpenChange={(v) => { if (!v) handleClose(); }} zIndex={10020} className="border-t" style={{ borderColor: 'var(--border-slate-300)' }} centeredOnDesktop desktopMaxWidth="26rem">
       <div className="flex flex-col min-h-0">
         <div className="px-4 pt-4 pb-2 flex-shrink-0">
           <h2 className="flex items-center gap-2 text-red-600 text-body font-semibold">

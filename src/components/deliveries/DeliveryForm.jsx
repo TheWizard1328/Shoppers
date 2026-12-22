@@ -58,6 +58,7 @@ import { resolveProjectedDeliveryDriver, buildProjectedStagedItem } from './proj
 import { prepareDeliverySaveData, buildPickupSnapshot, getDeliverySubmitFlags, shouldInheritSlotFromPickup } from './deliverySubmitHelpers';
 import { resolveDistanceFromStore, buildPickupStagedDelivery, buildPatientStagedDelivery } from './deliveryStagingHelpers';
 import { closeDeliveryFormAfterSave, flushPendingInterStoreOptimizations } from '../utils/deliveryFormActionHelpers';
+import { cancelInterStoreStop } from '../common/cancelInterStoreStop';
 import { resolveDefaultDriverForNewDelivery, expandStoresForTimeSlots } from './deliveryStoreResolutionHelpers';
 import { resolveInterStoreDriver } from './interStoreDriverResolver';
 import { loadStatHolidays, getStatHoliday } from '../utils/statHolidayResolver';
@@ -1557,6 +1558,29 @@ export default function DeliveryForm({
 
   // ── InterStore transfer handler — delegates to interStoreTransferHandler.js ──
   const handleAddInterStoreTransfer = useCallback(async () => {
+    // OWNER REQUEST (Dec 22 2026): the InterStore edit form's Status options now
+    // include Cancelled. If a save ever arrives carrying that status for an
+    // existing transfer, it must run the real cancel path — paired leg cancelled,
+    // no drop-off prompt, still paid — never a bare status write, which would
+    // leave the partner leg live and the payroll rule unapplied.
+    const _istIdUpper = String(delivery?.delivery_id || '').toUpperCase();
+    const _isInterStoreLeg = !!delivery && (
+      _istIdUpper.startsWith('ISP-') || _istIdUpper.startsWith('ISD-')
+      || !!(delivery._interstore_source_id || delivery._interstore_dest_id));
+    if (_isInterStoreLeg && formData.status === 'cancelled' && delivery.status !== 'cancelled') {
+      setIsSaving(true);
+      setError(null);
+      try {
+        await cancelInterStoreStop({ delivery, currentUser, appUsers });
+        closeDeliveryFormAfterSave({ handleClearForm, onCancel });
+      } catch (err) {
+        setError(err?.message || 'Failed to cancel inter-store transfer.');
+      } finally {
+        setIsSaving(false);
+      }
+      return;
+    }
+
     setIsSaving(true);
     setError(null);
     try {

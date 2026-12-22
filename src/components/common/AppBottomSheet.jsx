@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Drawer, DrawerContent } from '@/components/ui/drawer';
 import { useChrome } from '@/components/utils/appChrome';
+import { useDevice } from '@/components/utils/DeviceContext';
 
 /**
  * AppBottomSheet — the ONE slide-up panel for the app.
@@ -30,9 +31,55 @@ export default function AppBottomSheet({
   style,
   zIndex = 11000,
   showHandle = false,
+  // OWNER REPORT (Dec 22 2026): "the Cancel pickup dialogue on non mobile and
+  // wider screened devices is displaying at the bottom and full screen width,
+  // but on mobile it is ok." A slide-up sheet pinned to the bottom edge is right
+  // on a phone and wrong on a 1400px desktop, so a caller can opt into a normal
+  // centred card there. Mobile behaviour is untouched: the drawer below still
+  // runs on every phone and tablet-portrait layout.
+  centeredOnDesktop = false,
+  desktopMaxWidth = '28rem',
 }) {
   const chrome = useChrome();
   const band = chrome.band;
+  const { isDesktop } = useDevice();
+
+  const isCenteredDialog = centeredOnDesktop && isDesktop;
+
+  // Escape closes the centred variant (the drawer gets this from vaul).
+  useEffect(() => {
+    if (!isCenteredDialog || !open) return;
+    const onKey = (e) => { if (e.key === 'Escape') onOpenChange?.(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isCenteredDialog, open, onOpenChange]);
+
+  if (isCenteredDialog) {
+    if (!open) return null;
+    return createPortal(
+      <>
+        <div
+          className="fixed inset-0 bg-black/70"
+          style={{ zIndex }}
+          onClick={() => onOpenChange?.(false)} />
+        <div
+          role="dialog"
+          aria-modal="true"
+          className={`menu-edge fixed flex flex-col overflow-y-auto rounded-xl bg-surface shadow-2xl ${className}`}
+          style={{
+            zIndex: zIndex + 1,
+            left: '50%',
+            top: '50%',
+            transform: 'translate(-50%, -50%)',
+            width: `min(${desktopMaxWidth}, calc(100vw - 3rem))`,
+            maxHeight: '85vh',
+            ...style,
+          }}>
+          {children}
+        </div>
+      </>,
+      document.body);
+  }
 
   const overlayStyle = band
     ? { top: band.top, bottom: Math.max(0, chrome.viewportH - band.bottom), left: 0, right: 0 }
