@@ -519,8 +519,9 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
     <div className={`flex flex-col gap-3 ${wide ? 'flex-1 min-h-0' : ''}`}>
 
       {/* OWNER SPEC (Dec 22 2026): the pickup -> destination summary sits on the SAME
-           row as the Pickup / Drop Off selector, on every device. */}
-      <div className="flex items-center gap-3 flex-wrap">
+           row as the Pickup / Drop Off selector on wide screens. On a narrow phone it goes
+           back to two rows, both centered: the selector on top, the summary bar under it. */}
+      <div className={wide ? 'flex items-center gap-3 flex-wrap' : 'flex flex-col items-center gap-2'}>
           <div className="flex rounded-lg border overflow-hidden shrink-0" style={{ borderColor: 'var(--border-slate-300)' }}>
             {['pickup', 'dropoff'].map((type) => {
             const isActive = (formData._interstore_stop_type || 'pickup') === type;
@@ -548,7 +549,7 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
             OWNER REPORT (Dec 22 2026): the est distance chip and the Route Set badge made this
             bar 44px tall while it was 38px without them, so the whole row jumped when the
             second store was picked. The bar now always reserves the taller height. */}
-        <div className="flex-1 min-w-[240px] min-h-[44px] flex items-center gap-2 px-3 py-2 rounded-lg border text-sm border-surface" style={{ background: 'var(--bg-slate-50)' }}>
+        <div className={`${wide ? 'flex-1 min-w-[240px]' : 'w-full justify-center'} min-h-[44px] flex items-center gap-2 px-3 py-2 rounded-lg border text-sm border-surface`} style={{ background: 'var(--bg-slate-50)' }}>
           <span className={`font-semibold truncate max-w-[30%] ${sourceId ? 'text-emerald-700' : 'text-slate-400 dark:text-slate-400 italic'}`}>
             {sourceLocation ? sourceLocation.store_name : 'Select Pickup'}
           </span>
@@ -556,7 +557,7 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
           <span className={`font-semibold truncate max-w-[30%] ${destId ? 'text-blue-700' : 'text-slate-400 dark:text-slate-400 italic'}`}>
             {destLocation ? destLocation.store_name : 'Select Destination'}
           </span>
-          <div className="ml-auto flex items-center gap-1.5 shrink-0">
+          <div className={`${wide ? 'ml-auto' : ''} flex items-center gap-1.5 shrink-0`}>
             {bothSelected && (
             distanceLoading ?
             <span className="text-[10px] text-slate-400 dark:text-slate-400 animate-pulse">Calculating...</span> :
