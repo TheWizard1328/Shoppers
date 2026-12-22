@@ -924,6 +924,45 @@ async function _performRouteOptimizationInner({
       }
       }
 
+      // ── BLANK-LEG AUDIT (owner report Dec 22 2026, 11:18) ────────────────
+      // "all my polylines got cleared to the fallback straight lines including
+      // stops that already had polylines ... everything else from stop 8 onward
+      // failed to generate." Robert's records after adding the cycling loop had
+      // every active stop past the end marker with encoded_polyline = null and
+      // the stamp/distance/duration cleared with it — a leg that was CLEARED and
+      // never redrawn, so the map painted its straight fallback.
+      //
+      // The gate above counts LEGS, and the repair silently drops stops whose
+      // coordinates do not resolve, so a partial chain could still read as
+      // "covered" and the repair never ran. This audit asks the exact question
+      // instead — does every ACTIVE stop have a leg after this run? — and closes
+      // the gap either way: a stop with no geometry gets a straight placeholder
+      // from its real predecessor (so the map is never left blank) and the log
+      // names every stop that needed one, so the next report comes with the
+      // culprit named instead of a guess.
+      try {
+        const { fillBlankActiveLegs } = await import('./blankLegAudit');
+        const _audit = fillBlankActiveLegs({
+          deliveries: resolvedDeliveries || [],
+          writeBatch: optimizeData?.writeBatch || [],
+          patients: resolvedPatients || [],
+          stores: resolvedStores || [],
+          source,
+        });
+        if (_audit.patches.size > 0) {
+          for (const [id, patch] of _audit.patches) {
+            const entry = (optimizeData.writeBatch || []).find((w) => w?.id === id);
+            if (entry) entry.data = { ...(entry.data || {}), ...patch };
+            else (optimizeData.writeBatch = optimizeData.writeBatch || []).push({ id, data: { ...patch } });
+            const rec = (resolvedDeliveries || []).find((d) => d?.id === id);
+            if (rec) Object.assign(rec, patch);
+          }
+          console.log(`[RouteOptimization] ${source} — leg audit filled ${_audit.patches.size} blank active leg(s)`);
+        }
+      } catch (_auditErr) {
+        console.warn(`[RouteOptimization] ${source} — leg audit skipped:`, _auditErr?.message || _auditErr);
+      }
+
       // ── API CALL BUDGET (owner spec Dec 21 2026) ─────────────────────────
       try {
         const { getApiBudget } = await import('./apiCallBudget');

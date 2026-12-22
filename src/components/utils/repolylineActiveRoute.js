@@ -58,8 +58,23 @@ export async function repolylineActiveRoute({
   (writeBatch || []).forEach((w) => { if (w?.id) patchById.set(w.id, w.data || {}); });
   const merged = deliveries.map((d) => ({ ...d, ...(patchById.get(d.id) || {}), id: d.id }));
 
+  // OWNER REPORT (Dec 22 2026, 11:18): "everything else from stop 8 onward failed
+  // to generate". The chain below used to DROP every stop whose coordinates did
+  // not resolve and say nothing, so when a patient/store record was missing from
+  // the local cache the pass quietly redrew a couple of legs and left the rest of
+  // the route blank (the map then paints its straight fallback). getDeliveryCoords
+  // returns null for a patient stop with an unknown patient on purpose (w30 — it
+  // must never re-address the stop to its store), so the fallback is the record's
+  // OWN coordinates when it carries them, never the store's.
   const coordsOf = (d) => {
-    try { return getDeliveryCoords(d, patientMap, storeMap) || null; } catch (_) { return null; }
+    try {
+      const c = getDeliveryCoords(d, patientMap, storeMap);
+      if (c && Number.isFinite(Number(c.lat))) return { lat: Number(c.lat), lng: Number(c.lng ?? c.lon) };
+    } catch (_) { /* fall through to the record's own coords */ }
+    const lat = Number(d?.latitude ?? d?.lat);
+    const lng = Number(d?.longitude ?? d?.lng);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) return { lat, lng };
+    return null;
   };
 
   // 1. The sequenced order — stop_order as the optimizer just wrote it.
@@ -116,14 +131,20 @@ export async function repolylineActiveRoute({
   // status still reads pending - blanking it is what made the blue current leg
   // vanish after a break return (owner report Dec 2 2026).
   const _pendingToClear = active.filter((d) => _isPendingStatus(d) && d?.isNextDelivery !== true);
+  // Unresolvable stops are NAMED, never silently dropped (owner report Dec 22 2026).
+  const _unresolved = [];
   const chain = active
     .filter((d) => !_isPendingStatus(d))
     .map((d) => {
       const c = coordsOf(d);
-      if (!c) return null;
+      if (!c) { _unresolved.push(d); return null; }
       return { delivery: d, lat: Number(c.lat), lng: Number(c.lon ?? c.lng) };
     })
     .filter(Boolean);
+  out.unresolved = _unresolved.map((d) => String(d?.id));
+  if (_unresolved.length > 0) {
+    console.warn(`[FullRepolyline] ${source} — ${_unresolved.length} active stop(s) have NO resolvable coordinates (missing patient/store record in the local cache) and cannot be chained: ${_unresolved.map((d) => `#${d?.stop_order ?? '?'} (${String(d?.id || '').slice(0, 8)})`).join(', ')} — their stored legs are kept, nothing is cleared`);
+  }
   // Pending stops carry no leg: wipe any stale geometry they still hold.
   _pendingToClear.forEach((d) => {
     if (d.encoded_polyline || d.polyline_from_order != null) {
