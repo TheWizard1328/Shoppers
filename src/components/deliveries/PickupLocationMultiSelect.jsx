@@ -112,6 +112,32 @@ export default function PickupLocationMultiSelect({
 
   const selectedCount = selectedPickupStoreIds.size || (selectedPickupOption ? 1 : 0);
 
+  // OWNER SPEC (Dec 22 2026): "when there are multiple stores selected in the filter
+  // lets show the stores names bellow the filter with at least 4 on each row evenly
+  // spaced across the row. ie: Hamptons(HS) - Callingwood(CW) - Beverly(BS) -
+  // Londonderry(LD). all separated by the dots." Name plus abbreviation, four to a
+  // row, a dot between each pair; a store with both slots ticked prints once.
+  const selectedNameLabels = (() => {
+    if (selectedCount === 0) return [];
+    const selectedIds = selectedPickupStoreIds.size > 0 ? selectedPickupStoreIds : new Set([selectedPickupOption]);
+    const seen = new Set();
+    const labels = [];
+    activeStores.forEach((s) => {
+      if (!selectedIds.has(s.id)) return;
+      const baseId = String(s._originalStoreId || s.id || '');
+      if (!baseId || seen.has(baseId)) return;
+      seen.add(baseId);
+      const baseName = String(s._originalStoreId ? s.name.replace(/ \[AM\]| \[PM\]/, '') : s.name || '').trim();
+      const abbr = String(s.abbreviation || '').trim();
+      labels.push(`${baseName}${abbr ? `(${abbr})` : ''}`);
+    });
+    return labels;
+  })();
+  const selectedNameRows = [];
+  for (let i = 0; i < selectedNameLabels.length; i += 4) {
+    selectedNameRows.push(selectedNameLabels.slice(i, i + 4));
+  }
+
   // Build display label for the trigger
   const getLabel = () => {
     if (selectedCount === 0) return 'Select store(s)';
@@ -141,6 +167,19 @@ export default function PickupLocationMultiSelect({
           <span className="truncate">{getLabel()}</span>
           <ChevronDown className={`ml-2 h-4 w-4 flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''} text-soft`} />
         </button>
+        {selectedNameRows.length > 0 && (
+          <div className="mt-1 space-y-0.5">
+            {selectedNameRows.map((row, rowIndex) => (
+              <div key={`sel-names-${rowIndex}`} className="grid gap-x-2" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
+                {row.map((label, cellIndex) => (
+                  <span key={`sel-name-${rowIndex}-${cellIndex}`} className="truncate text-[11px] leading-tight text-soft" title={label}>
+                    {label}{cellIndex < row.length - 1 ? ' -' : ''}
+                  </span>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Dropdown */}
         {open && (

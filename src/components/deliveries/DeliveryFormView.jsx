@@ -648,12 +648,19 @@ export default function DeliveryFormView({
     // is scoped to whatever date and company that page is showing, so an empty
     // look at the form's own date says nothing about the store. When the day is
     // invisible the gate is skipped rather than blanking every tick.
-    const canJudgeDay = dayRows.length > 0;
-    return getDefaultPickupVariantIdsForDriver(driverId, date)
+    const defaults = getDefaultPickupVariantIdsForDriver(driverId, date)
       .map((variantId) => (availableStores || []).find((s) => s && s.id === variantId))
       .filter(Boolean)
-      .filter((variant) => !canJudgeDay || hasPatientsToCollect(variant._originalStoreId || variant.id))
       .filter((variant) => !pickupAlreadyInDriverRoute(variant._originalStoreId || variant.id, driverId, date));
+    // OWNER REPORT (Dec 22 2026, twice): "the store filter is still blank when I open
+    // the Add Pickup tab and when I select different driver while on the Tab." A
+    // has-work test that can only see part of the day (allDeliveries is the
+    // dashboard's list, scoped to that page's date and company) must never empty the
+    // tab. When the day yields no working stores the driver's defaults are used
+    // unchanged, so the tab always shows their real roster; the trim only ever
+    // narrows a list that still has something in it.
+    const withWork = defaults.filter((variant) => hasPatientsToCollect(variant._originalStoreId || variant.id));
+    return withWork.length > 0 ? withWork : defaults;
   };
 
   const autoCheckDriverDefaultPickups = (driverId, { reset = false } = {}) => {
