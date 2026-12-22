@@ -490,7 +490,7 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
 
       {/* OWNER SPEC (Dec 22 2026): the pickup -> destination summary sits on the SAME
            row as the Pickup / Drop Off selector, on every device. */}
-      <div className="flex items-center gap-3 lex-wrap">
+      <div className="flex items-center gap-3 flex-wrap">
           <div className="flex rounded-lg border overflow-hidden shrink-0" style={{ borderColor: 'var(--border-slate-300)' }}>
             {['pickup', 'dropoff'].map((type) => {
             const isActive = (formData._interstore_stop_type || 'pickup') === type;
