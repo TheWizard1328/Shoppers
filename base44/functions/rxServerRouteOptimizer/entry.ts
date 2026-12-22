@@ -64,6 +64,7 @@ import {
   pickupWindowOrdersPickups,
   pickupFlexCloseMinutes,
 } from './routeRules.js';
+import { sequenceStops as aiSequenceStops } from './aiSequencer.js';
 
 const TIME_ZONE = 'America/Edmonton';
 
@@ -897,8 +898,35 @@ Deno.serve(async (req) => {
     // continues on the existing pipeline so the switch is testable end to end,
     // and the log line says so.
     const aiEngine = String(payload?.optimizationEngine || '').toLowerCase() === 'ai';
+
+    // ── THE AI MODEL (owner design Dec 22 2026) ─────────────────────────────
+    // "I just want the new AI model to help optimize and organize the route. We
+    // still need to polyline it using the Google or here apis which then gives
+    // us our current etas and distance between stops."
+    //
+    // So the model's ONLY job is the ORDER. Everything the driver sees as
+    // geometry, kilometres, durations and ETAs still comes from the provider
+    // pass further down, which runs exactly as it does in server mode. The model
+    // is fitted by rxRouteLearner from this app's own history; it is read once
+    // here and reused by the sequencing branch and the ETA calibration.
+    let aiModel: any = null;
     if (aiEngine) {
-      console.log('[AiOptimizer] AI engine requested by the client — AI sequencing not wired yet, running the existing HERE pipeline for this pass');
+      try {
+        const _modelRows = await base44.asServiceRole.entities.AppSettings.filter({ setting_key: 'ai_route_model' });
+        const _modelRow = (_modelRows || []).slice().sort((a: any, b: any) => {
+          const ta = Date.parse(a?.updated_date || a?.created_date || 0) || 0;
+          const tb = Date.parse(b?.updated_date || b?.created_date || 0) || 0;
+          return tb - ta;
+        })[0];
+        aiModel = _modelRow?.setting_value || null;
+        if (aiModel) {
+          console.log(`[AiOptimizer] model loaded (fitted ${aiModel?.fittedAt || 'unknown'}, ${aiModel?.samples?.legs || 0} legs): speed ${aiModel?.speedKmhGlobal} km/h, detour x${aiModel?.detourFactorGlobal}, service ${aiModel?.serviceMinutesGlobal} min`);
+        } else {
+          console.warn('[AiOptimizer] no fitted model row yet — run rxRouteLearner. Falling back to built-in defaults for ordering.');
+        }
+      } catch (err: any) {
+        console.warn('[AiOptimizer] model read failed, using built-in defaults:', err?.message || err);
+      }
     }
 
     let apiKey = (typeof payload?.hereApiKey === 'string' && payload.hereApiKey.length > 10) ? payload.hereApiKey : '';
@@ -1271,6 +1299,14 @@ Deno.serve(async (req) => {
       throw lastErr;
     };
 
+    // ── AI ENGINE: THE MODEL ORDERS, THE PROVIDER STILL DRAWS ──────────────
+    // Placed before the mixed-mode branch: a cycling route has two pools and
+    // its own anchoring rules, so it keeps the existing path and says so.
+    let aiSequenceInfo: any = null;
+    if (aiEngine && !preserveExistingOrder && mixedMode) {
+      console.log('[AiOptimizer] cycling route: AI ordering skips the two-pool case for now, using the existing sequencing path');
+    }
+
     if (preserveExistingOrder) {
       // MANUAL REORDER (owner spec Oct 26 2026): keep the CALLER's order.
       // Chain = currentStopOrder sort; NO HERE sequencing, NO window-band
@@ -1283,6 +1319,96 @@ Deno.serve(async (req) => {
       orderedStops = sharedEnforcePickupBeforePending(orderedStops, {});
       orderedStops = sharedEnforceIspBeforeIsd(orderedStops, {});
       console.log(`[rxServerRouteOptimizer] manual reorder: preserving caller order for ${orderedStops.length} stop(s)`);
+    } else if (aiEngine) {
+      // The model decides the order; nothing else about the run changes. The
+      // provider pass below still produces every polyline, kilometre and leg
+      // duration, and section 5 still builds the ETA ladder from those.
+      const _aiTime = (value: any) => {
+        const parsed = parseTimeToMinutes(value);
+        return Number.isFinite(parsed) ? (parsed as number) : null;
+      };
+      const _aiStops = (routeStops as any[]).map((st) => {
+        const isPickup = _isPickupStopOf(st);
+        const openMin = _aiTime(st.deliveryTimeStart || st.windowStart);
+        return {
+          id: String(st.id),
+          lat: Number(st.lat),
+          lon: Number((st as any).lon ?? (st as any).lng),
+          isPickup,
+          storeId: st.storeId || (st as any).store_id || null,
+          windowStartMinutes: openMin,
+          windowEndMinutes: _aiTime((st as any).windowEnd ?? (st as any).windowEndRaw),
+          pickupStartMinutes: isPickup ? openMin : null,
+          transportMode: String(st.transportMode || 'driving'),
+        };
+      });
+      // ── BEST / FASTEST / SHORTEST (owner, Dec 22 2026) ──────────────────
+      // "it needs to follow the same rules from the app settings for best,
+      // fastest and shortest route options too." The SAME resolved routePrefs the
+      // provider pass uses below are handed to the model, so the order is weighed
+      // the way the owner set it. The preference and trafficAware are NOT
+      // consumed here: the polyline pass further down still applies both exactly
+      // as before, which is why traffic awareness is unaffected.
+      const _aiObjective = String(routePrefs?.routePreference || 'fastest').toLowerCase();
+      const _aiStart = origin && Number.isFinite(Number((origin as any).lat))
+        ? { lat: Number((origin as any).lat), lon: Number((origin as any).lon ?? (origin as any).lng) }
+        : { lat: _aiStops[0].lat, lon: _aiStops[0].lon };
+      try {
+        const aiSeq: any = aiSequenceStops({
+          stops: _aiStops,
+          model: aiModel,
+          startPoint: _aiStart,
+          startMinutes: currentMinutes,
+          objective: _aiObjective,
+        });
+        const _aiRank = new Map<string, number>();
+        (aiSeq.order || []).forEach((id: string, i: number) => _aiRank.set(String(id), i));
+        orderedStops = routeStops.slice().sort((a: any, b: any) =>
+          (_aiRank.get(String(a.id)) ?? 9999) - (_aiRank.get(String(b.id)) ?? 9999));
+        orderedStops = sharedEnforcePickupBeforePending(orderedStops, {});
+        orderedStops = sharedEnforceIspBeforeIsd(orderedStops, {});
+        aiSequenceInfo = {
+          stops: orderedStops.length,
+          objective: aiSeq.objective || _aiObjective,
+          // Recorded, never applied: traffic-aware durations are the provider's
+          // to return on the polyline pass, so the model only notes the setting.
+          trafficAwareProviderSide: routePrefs?.trafficAware === true,
+          seed: aiSeq.seedUsed || null,
+          unplaceable: (aiSeq.unplaceable || []).length,
+          before: aiSeq.before ? {
+            km: Number(aiSeq.before.km.toFixed(1)),
+            finishMinutes: Math.round(aiSeq.before.clock),
+            lateStops: aiSeq.before.lateStops.length,
+            lateMinutes: Math.round(aiSeq.before.lateMinutes),
+          } : null,
+          after: aiSeq.after ? {
+            km: Number(aiSeq.after.km.toFixed(1)),
+            finishMinutes: Math.round(aiSeq.after.clock),
+            lateStops: aiSeq.after.lateStops.length,
+            lateMinutes: Math.round(aiSeq.after.lateMinutes),
+          } : null,
+        };
+        const _b = aiSequenceInfo.before;
+        const _a = aiSequenceInfo.after;
+        console.log(`[AiOptimizer] sequenced ${orderedStops.length} stops with the learned model (objective ${_aiObjective}, seed ${aiSequenceInfo.seed}): ` +
+          `est ${_b ? _b.km : '?'} -> ${_a ? _a.km : '?'} km, finish ${_b ? formatMinutesToTime(_b.finishMinutes) : '?'} -> ${_a ? formatMinutesToTime(_a.finishMinutes) : '?'}, ` +
+          `late stops ${_b ? _b.lateStops : '?'} -> ${_a ? _a.lateStops : '?'} — polylines, distances and ETAs still come from the provider pass` +
+          (routePrefs?.trafficAware === true
+            ? '; traffic-aware durations stay provider-side on that pass'
+            : ''));
+      } catch (err: any) {
+        // Never let the model break a route: fall back to the provider sequencer.
+        console.warn(`[AiOptimizer] sequencing failed, falling back to the provider sequencer: ${err?.message || err}`);
+        const _seq = await sequenceWithRetry({
+          stops: routeStops,
+          origin,
+          currentMinutes,
+          deliveryDate,
+          includeTimeWindows: true,
+          windowSway: 0,
+        });
+        orderedStops = _seq?.orderedStops || routeStops.slice();
+      }
     } else if (mixedMode) {
       // ── Mixed-mode two-leg sequencing (client engine parity) ─────────────
       // Leg 1 (bicycle): origin → cycling stops → END marker anchor.
@@ -2466,6 +2592,10 @@ Deno.serve(async (req) => {
       // to this route's ETAs, so the client log shows the shift instead of the
       // owner having to trust it.
       aiLadder: aiLadderApplied,
+      // AI MODE ONLY: what the model did to the ORDER (objective, estimated
+      // before/after km and finish, seed used). Polylines, real distances and
+      // durations in this same response still come from the provider pass.
+      aiSequencing: aiSequenceInfo,
       // SINGLE POLYLINE PASS (owner directive Dec 14 2026): this run already
       // fetched every leg's geometry AND its per-leg durations (which feed the
       // ETA ladder below), so the client must NOT run its own full repolyline on
