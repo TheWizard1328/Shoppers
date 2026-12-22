@@ -120,16 +120,21 @@ export default function PickupLocationMultiSelect({
   const selectedNameLabels = (() => {
     if (selectedCount === 0) return [];
     const selectedIds = selectedPickupStoreIds.size > 0 ? selectedPickupStoreIds : new Set([selectedPickupOption]);
-    const seen = new Set();
+    const seenBase = new Set();
     const labels = [];
     activeStores.forEach((s) => {
       if (!selectedIds.has(s.id)) return;
       const baseId = String(s._originalStoreId || s.id || '');
-      if (!baseId || seen.has(baseId)) return;
-      seen.add(baseId);
+      if (!baseId) return;
+      const slot = String(s._timeSlot || '').toUpperCase();
+      // OWNER SPEC (Dec 22 2026): show the [AM] or [PM] status with each name, so a
+      // store with both slots ticked prints once per slot instead of collapsing.
+      if (seenBase.has(`${baseId}_${slot}`)) return;
+      seenBase.add(`${baseId}_${slot}`);
       const baseName = String(s._originalStoreId ? s.name.replace(/ \[AM\]| \[PM\]/, '') : s.name || '').trim();
       const abbr = String(s.abbreviation || '').trim();
-      labels.push(`${baseName}${abbr ? `(${abbr})` : ''}`);
+      const slotLabel = slot === 'AM' || slot === 'PM' ? ` [${slot}]` : '';
+      labels.push(`${baseName}${abbr ? `(${abbr})` : ''}${slotLabel}`);
     });
     return labels;
   })();
@@ -137,7 +142,18 @@ export default function PickupLocationMultiSelect({
   for (let i = 0; i < selectedNameLabels.length; i += 4) {
     selectedNameRows.push(selectedNameLabels.slice(i, i + 4));
   }
-  const selectedStoreCount = selectedNameLabels.length;
+  // The trigger counts STORES, not slot rows: a store with both AM and PM ticked is
+  // still one store in "N Stores selected".
+  const selectedStoreCount = (() => {
+    const ids = selectedPickupStoreIds.size > 0 ? selectedPickupStoreIds : new Set(selectedPickupOption ? [selectedPickupOption] : []);
+    const base = new Set();
+    activeStores.forEach((s) => {
+      if (!ids.has(s.id)) return;
+      base.add(String(s._originalStoreId || s.id || ''));
+    });
+    return base.size;
+  })();
+  const showSelectedNames = selectedStoreCount > 1 || selectedNameLabels.length > 1;
 
   // Build display label for the trigger
   const getLabel = () => {
@@ -171,7 +187,7 @@ export default function PickupLocationMultiSelect({
           <span className="truncate">{getLabel()}</span>
           <ChevronDown className={`ml-2 h-4 w-4 flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''} text-soft`} />
         </button>
-        {selectedStoreCount > 1 && (
+        {showSelectedNames && (
           <div className="mt-1 space-y-0.5">
             {selectedNameRows.map((row, rowIndex) => (
               <div key={`sel-names-${rowIndex}`} className="grid gap-x-2" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
