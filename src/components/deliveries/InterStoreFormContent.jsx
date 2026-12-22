@@ -315,14 +315,24 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
     return { origin: srcAddr, destination: dstAddr };
   };
 
-  // Show saved distance immediately when it's already in formData (edit mode)
+  // OWNER REPORT (Dec 22 2026): "look into the est dist being calculated between the selected
+  // stores, it is calculating once but then always showing 3.35 km for all other combinations of
+  // 2 stores." The old code treated ANY _interstore_distance_km on the form as belonging to the
+  // current pair, so once one distance had been computed it was re-displayed for every later pair
+  // and no further lookup ever ran (and that stale number was what got saved as
+  // estimated_distance_km). A distance now belongs to an explicit pair key and is cached per pair.
+  const distanceCacheRef = useRef(new Map()); // "srcId__destId" -> { km, duration }
+
+  // Show a saved distance immediately when it's already in formData (edit mode). The pair it
+  // belongs to is the one the form opened with, because the stores were loaded from the delivery.
   useEffect(() => {
-    if (formData._interstore_distance_km != null) {
-      setDrivingDistance({ text: `${formData._interstore_distance_km} km`, duration: null });
-    }
+    const savedKm = formData._interstore_distance_km;
+    if (savedKm == null || !sourceId || !destId) return;
+    distanceCacheRef.current.set(`${sourceId}__${destId}`, { km: savedKm, duration: null });
+    setDrivingDistance({ text: `${savedKm} km`, duration: null });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Fetch driving distance when both stores are selected — skip if we already have a saved value
+  // Fetch the driving distance for the currently selected pair of stores
   useEffect(() => {
     if (!bothSelected || !sourceLocation || !destLocation) {
       // Only clear distance display if user has deselected a store
@@ -331,30 +341,37 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
     }
 
     const pairKey = `${sourceId}__${destId}`;
-
-    // If formData already has a distance for this pair (edit mode), just display it without calling API
-    if (formData._interstore_distance_km != null && lastFetchedPairRef.current !== pairKey) {
-      lastFetchedPairRef.current = pairKey;
-      setDrivingDistance({ text: `${formData._interstore_distance_km} km`, duration: null });
+    const known = distanceCacheRef.current.get(pairKey);
+    if (known) {
+      setDrivingDistance({ text: `${known.km} km`, duration: known.duration || null });
+      // Coming back to a pair we already know: the form must carry THAT pair's km again, otherwise
+      // the transfer would save the number belonging to the pair the user just left.
+      setFormData((prev) => Number(prev._interstore_distance_km) === Number(known.km) ? prev : { ...prev, _interstore_distance_km: known.km });
       return;
     }
 
-    // Already fetched for this pair
+    // A pair we have no distance for yet: drop the previous pair's number from the display and
+    // from the form, so the transfer never saves a km that belongs to other stores.
+    setDrivingDistance(null);
+    setFormData((prev) => (prev._interstore_distance_km != null ? { ...prev, _interstore_distance_km: null } : prev));
+
+    // Already attempted for this pair (a failure must not turn into a retry loop)
     if (lastFetchedPairRef.current === pairKey) return;
 
     const payload = getDistancePayload(sourceLocation, destLocation);
-    if (!payload) {setDrivingDistance(null);return;}
+    if (!payload) return;
 
     let cancelled = false;
     lastFetchedPairRef.current = pairKey;
     const fetchDist = async () => {
       setDistanceLoading(true);
-      setDrivingDistance(null);
       try {
         const res = await getGoogleDrivingDistance(payload);
         if (!cancelled && res?.data?.distance_km != null) {
           const distKm = res.data.distance_km;
-          setDrivingDistance({ text: `${distKm} km`, duration: res.data.duration_text || null });
+          const duration = res.data.duration_text || null;
+          distanceCacheRef.current.set(pairKey, { km: distKm, duration });
+          setDrivingDistance({ text: `${distKm} km`, duration });
           setFormData((prev) => ({ ...prev, _interstore_distance_km: distKm }));
         }
       } catch {
@@ -497,8 +514,11 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
           })}
           </div>
 
-        {/* Route summary — pickup -> destination, right of the selector */}
-        <div className="flex-1 min-w-[240px] flex items-center gap-2 px-3 py-2 rounded-lg border text-sm border-surface" style={{ background: 'var(--bg-slate-50)' }}>
+        {/* Route summary — pickup -> destination, right of the selector.
+            OWNER REPORT (Dec 22 2026): the est distance chip and the Route Set badge made this
+            bar 44px tall while it was 38px without them, so the whole row jumped when the
+            second store was picked. The bar now always reserves the taller height. */}
+        <div className="flex-1 min-w-[240px] min-h-[44px] flex items-center gap-2 px-3 py-2 rounded-lg border text-sm border-surface" style={{ background: 'var(--bg-slate-50)' }}>
           <span className={`font-semibold truncate max-w-[30%] ${sourceId ? 'text-emerald-700' : 'text-slate-400 dark:text-slate-400 italic'}`}>
             {sourceLocation ? sourceLocation.store_name : 'Select Pickup'}
           </span>
@@ -527,6 +547,9 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
           To panels. Phones keep one stacked column. */}
       <div className={wide ? 'flex gap-3 flex-1 min-h-0' : 'flex flex-col gap-3'}>
       <div className={`flex flex-col gap-3 flex-1 min-w-0 ${wide ? 'min-h-0' : ''}`}>
+      {/* OWNER SPEC (Dec 22 2026): the From and To section sits in a single container panel,
+          matching the Status and Delivery Options cards. */}
+      <div className={`flex flex-col gap-2 px-3 py-3 rounded-lg border border-surface ${wide ? 'flex-1 min-h-0' : ''}`} style={{ background: 'var(--bg-slate-50)' }}>
       {/* From / To columns */}
       <div className={`flex gap-3 ${wide ? 'flex-1 min-h-0' : ''}`}>
         <LocationPanel
@@ -558,6 +581,7 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
           userLng={currentUser?.current_longitude}
           wide={wide} />
         
+      </div>
       </div>
       </div>
 
