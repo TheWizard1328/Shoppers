@@ -622,21 +622,37 @@ export default function DeliveryFormView({
     // one pending patient delivery (saved or staged) for that store on the chosen
     // date. A store with an empty day is skipped, so the tick list is the driver's
     // real work, not their whole default roster.
+    const DEAD = ['completed', 'failed', 'cancelled'];
+    const dayRows = [...(allDeliveries || []), ...(stagedDeliveries || [])].filter((d) =>
+      d && d.is_cycling_marker !== true && day
+      && String(d.delivery_date || '').slice(0, 10) === day
+      && !DEAD.includes(String(d.status || 'pending')));
+    // A store earns a tick when it has something on that day: a live patient
+    // delivery, or a live pickup stop of its own.
     const hasPatientsToCollect = (storeId) => {
-      if (!storeId || !day) return false;
-      const rows = [...(allDeliveries || []), ...(stagedDeliveries || [])];
-      return rows.some((d) => {
-        if (!d || !d.patient_id || d.is_cycling_marker === true) return false;
+      if (!storeId) return false;
+      return dayRows.some((d) => {
         if (String(d.store_id || '') !== String(storeId)) return false;
-        if (String(d.delivery_date || '').slice(0, 10) !== day) return false;
-        const st = String(d.status || 'pending');
-        return !['completed', 'failed', 'cancelled', 'in_transit', 'en_route'].includes(st);
+        if (d.patient_id) {
+          const st = String(d.status || 'pending');
+          return !['in_transit', 'en_route'].includes(st);
+        }
+        // A patient-less stop is a pickup: its presence means the store is on the
+        // day even when every patient row has already been collected onto it.
+        return true;
       });
     };
+    // OWNER REPORT (Dec 22 2026, after the first attempt at this): "there are no
+    // stores being selected at all." The gate above is only trustworthy when the
+    // form can actually see that day. allDeliveries is the dashboard's list, which
+    // is scoped to whatever date and company that page is showing, so an empty
+    // look at the form's own date says nothing about the store. When the day is
+    // invisible the gate is skipped rather than blanking every tick.
+    const canJudgeDay = dayRows.length > 0;
     return getDefaultPickupVariantIdsForDriver(driverId, date)
       .map((variantId) => (availableStores || []).find((s) => s && s.id === variantId))
       .filter(Boolean)
-      .filter((variant) => hasPatientsToCollect(variant._originalStoreId || variant.id))
+      .filter((variant) => !canJudgeDay || hasPatientsToCollect(variant._originalStoreId || variant.id))
       .filter((variant) => !pickupAlreadyInDriverRoute(variant._originalStoreId || variant.id, driverId, date));
   };
 
