@@ -19,8 +19,8 @@
 // OWNER SPEC (Dec 22 2026): one app icon everywhere. Same-origin bundle copies of the
 // transparent globe mark, so notifications show the same icon and still work offline.
 const ICON_192 = '/icons/icon-192-v2.png';
-// Status-bar badge: the mark drawn for 24dp, monochrome and borderless (owner report Dec 22 2026).
-const BADGE = '/icons/notify-badge.png';
+// Status-bar badge: the app icon itself as a monochrome stencil, borderless (owner report Dec 22 2026).
+const BADGE = '/icons/notify-badge-v2.png';
 const ICON_512 = '/icons/icon-512-v2.png';
 
 const SW_VERSION = 'v20';

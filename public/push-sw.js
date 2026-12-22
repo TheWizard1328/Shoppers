@@ -6,9 +6,12 @@ const ICON_512 = '/icons/icon-512-v2.png';
 // border and a black itty bitty image of our app icon'. Chrome draws that slot as a
 // MONOCHROME mask of the badge, and the badge used to be the full colour app icon whose
 // mark only fills 49% of its canvas - so the mark came out tiny inside Chrome's chip.
-// notify-badge.png is the mark drawn for 24dp (globe ring + pharmacy cross) filling the
-// canvas edge to edge: no border, no padding, and it is the same file the APK uses.
-const BADGE = '/icons/notify-badge.png';
+// OWNER REPORT (Dec 22 2026, later the same day): the interim hand-drawn badge ('cross
+// inside of a circle') did not read as this app - "I would prefer it to be the actual app
+// icon even if it's in black and white". notify-badge-v2.png is the app mark itself as a
+// single-colour stencil (globe with widened meridians, swoosh, RxDeliver wordmark),
+// filling the canvas edge to edge: no border, no padding, no box. Same file as the APK.
+const BADGE = '/icons/notify-badge-v2.png';
 
 /**
  * Resolve a notification URL relative to the service worker's scope (the PWA root),

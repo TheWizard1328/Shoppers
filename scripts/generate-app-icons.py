@@ -19,7 +19,7 @@ is exactly how the Beverly / Londonderry shortcut looks today.
 Run:  python3 scripts/generate-app-icons.py
 """
 from pathlib import Path
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -96,36 +96,60 @@ for res in ANDROID_RES:
         written.append(save(render(size, LAUNCHER_ART_FRACTION), res / f'mipmap-{density}' / 'ic_launcher_foreground.png'))
 
 # --- Status-bar / notification small icon ------------------------------------------------
-# OWNER REPORT (Dec 22 2026): "the actual little mini icon in the collapsed notification
-# shade ... it's a white box with a black border and a black itty bitty image of our app
-# icon ... at least enlarge it a bit without the border."
+# OWNER REPORT (Dec 22 2026, 11:29): "that cross inside the circle icon inside the
+# notification shade doesn't work for me I would prefer it to be the actual app icon even
+# if it's in black and white or grayscale so at least the user knows that that icon
+# belongs to this app right now they see this cross inside of a circle or like what's that
+# for."
 #
-# The Android status-bar slot is ~24dp and the system draws it as a MONOCHROME silhouette,
-# so the full mark (globe + swoosh + wordmark) downscales to an unreadable blob: the
-# wordmark is 20% of the art and the swoosh disappears. The badge is therefore the mark's
-# ESSENCE drawn for that size - the globe ring with the pharmacy cross inside - filling the
-# canvas edge to edge with no border and no padding, which is the enlargement the owner
-# asked for. Same file feeds Chrome's web-push badge and the APK's ic_stat_notify, so both
-# surfaces show one thing.
-NOTIFY_CANVAS = 384
+# The slot is ~24dp and Android draws it as a MONOCHROME mask of this file's alpha (the
+# system tints it, so on the shade it takes the notification's accent colour - green for
+# stops, red for app issues). A hand-drawn badge is therefore out: the glyph has to be the
+# app's OWN mark, simplified only where the downscale would smear it:
+#   * the mark fills the canvas edge to edge - no white box, no border, no padding, which
+#     is the enlargement the owner asked for earlier the same day;
+#   * the globe's white meridians are widened before the downscale, otherwise the sphere
+#     closes into a solid disc and the mark stops reading as a globe;
+#   * the "RxDeliver" wordmark stays solid, so the bottom of the icon reads as text rather
+#     than a smudge.
+# Same file feeds Chrome's web-push badge and the APK's ic_stat_notify, so both surfaces
+# show the one app icon.
+NOTIFY_ART_FRACTION = 1.0
+NOTIFY_MERIDIAN_DILATE = 9   # px on the 494px master art (~1px at 24dp)
+
+
+def _notify_mask():
+    """The app mark as a single-colour stencil: alpha = ink, no background, no border."""
+    ar = np.array(ART).astype(float)
+    r, g, b, al = ar[:, :, 0], ar[:, :, 1], ar[:, :, 2], ar[:, :, 3]
+    ink = np.where(al > 60, 255.0, 0.0)
+    white = ((r > 185) & (g > 185) & (b > 185) & (al > 60)).astype('uint8') * 255
+    widened = np.array(
+        Image.fromarray(white).filter(ImageFilter.MaxFilter(NOTIFY_MERIDIAN_DILATE))
+    ).astype(float)
+    mask = ink.copy()
+    wordmark_top = int(al.shape[0] * 0.80)   # the wordmark band keeps its solid letters
+    mask[:wordmark_top] = np.where(widened[:wordmark_top] > 60, 0.0, ink[:wordmark_top])
+    return Image.fromarray(mask.astype('uint8'))
+
+
+NOTIFY_MASK = _notify_mask()
 
 
 def render_notify(size):
-    canvas = Image.new('RGBA', (NOTIFY_CANVAS, NOTIFY_CANVAS), (0, 0, 0, 0))
-    d = ImageDraw.Draw(canvas)
-    ring = int(NOTIFY_CANVAS * 0.085)
-    d.ellipse((ring // 2, ring // 2, NOTIFY_CANVAS - ring // 2, NOTIFY_CANVAS - ring // 2),
-              outline=(255, 255, 255, 255), width=ring)
-    arm = int(NOTIFY_CANVAS * 0.26)
-    thick = int(NOTIFY_CANVAS * 0.17)
-    cx = cy = NOTIFY_CANVAS // 2
-    d.rectangle((cx - arm, cy - thick // 2, cx + arm, cy + thick // 2), fill=(255, 255, 255, 255))
-    d.rectangle((cx - thick // 2, cy - arm, cx + thick // 2, cy + arm), fill=(255, 255, 255, 255))
-    return canvas.resize((size, size), Image.LANCZOS)
+    canvas = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+    target = max(1, round(size * NOTIFY_ART_FRACTION))
+    scale = target / max(NOTIFY_MASK.size)
+    glyph = NOTIFY_MASK.resize(
+        (max(1, round(NOTIFY_MASK.width * scale)), max(1, round(NOTIFY_MASK.height * scale))),
+        Image.LANCZOS,
+    )
+    canvas.paste(Image.new('RGBA', glyph.size, WHITE), ((size - glyph.width) // 2, (size - glyph.height) // 2), glyph)
+    return canvas
 
 
 # Chrome (web push) draws this as the status-bar badge.
-written.append(save(render_notify(96), ROOT / 'public' / 'icons' / 'notify-badge.png'))
+written.append(save(render_notify(96), ROOT / 'public' / 'icons' / 'notify-badge-v2.png'))
 
 # Android APK small icon, one per density (24dp).
 NOTIFY_DENSITIES = {'mdpi': 24, 'hdpi': 36, 'xhdpi': 48, 'xxhdpi': 72, 'xxxhdpi': 96}
