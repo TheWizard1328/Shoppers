@@ -217,6 +217,16 @@ export default function DeliveryFormView({
     && !userHasRole(currentUser, 'dispatcher')
     && !userHasRole(currentUser, 'store_owner')
     && !isAppOwner(currentUser));
+  // OWNER SPEC (Dec 22 2026): "the Add Pickup Tab should not be visible for
+  // dispatchers since adding a delivery also adds the pickup if one is needed."
+  // A dispatcher (or store owner) who adds a delivery already gets its pickup, so the
+  // manual tab is noise and a way to create duplicate pickups. Drivers keep it (they
+  // can only pick up for themselves), and admins / the app owner keep it for fixes.
+  const canUseAddPickupTab = !(
+    (userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner'))
+    && !userHasRole(currentUser, 'admin')
+    && !isAppOwner(currentUser)
+  );
   const assignableDrivers = React.useMemo(() => {
     const list = allDrivers || [];
     if (!isDriverOnlyUser) return list;
@@ -717,6 +727,12 @@ export default function DeliveryFormView({
     }
     return candidates;
   };
+
+  // If the form is opened straight into pickup mode (openMode) by someone who cannot use
+  // the tab, fall back to Add Delivery instead of showing a tab they cannot leave.
+  React.useEffect(() => {
+    if (!canUseAddPickupTab && isPickupMode) setIsPickupMode(false);
+  }, [canUseAddPickupTab, isPickupMode]);
 
   // A driver-only user cannot be given a driver choice: the pickup tab's driver field is
   // pinned to them the moment the tab opens.
@@ -1385,9 +1401,11 @@ export default function DeliveryFormView({
                 <Button type="button" size="sm" className={`${useMobileLayout && isMobileDevice ? 'flex-1 px-2 text-[11px]' : ''} ${isInterStoreMode ? "bg-emerald-600 hover:bg-emerald-700 !text-white" : ""}`} onClick={() => {setIsPickupMode(false);setIsInterStoreMode?.(true);setIsCyclingMarkerMode?.(false);}} style={!isInterStoreMode ? { background: 'var(--bg-white)', borderColor: 'rgba(148, 163, 184, 0.85)', color: 'var(--text-slate-900)' } : {}}>
                   InterStores
                 </Button>
+                {canUseAddPickupTab &&
                 <Button type="button" size="sm" className={`${useMobileLayout && isMobileDevice ? 'flex-1 px-2 text-[11px]' : ''} ${isPickupMode && !isInterStoreMode ? "bg-emerald-600 hover:bg-emerald-700 !text-white" : ""}`} onClick={() => {setIsPickupMode(true);setIsInterStoreMode?.(false);setIsCyclingMarkerMode?.(false);}} style={!isPickupMode || isInterStoreMode ? { background: 'var(--bg-white)', borderColor: 'rgba(148, 163, 184, 0.85)', color: 'var(--text-slate-900)' } : {}}>
                   Add Pickup
                 </Button>
+                }
                 {userHasRole(currentUser, 'driver') &&
               <Button type="button" size="sm" className={`${useMobileLayout && isMobileDevice ? 'flex-1 px-2 text-[11px]' : ''} ${isCyclingMarkerMode ? "bg-emerald-600 hover:bg-emerald-700 !text-white" : ""}`} onClick={() => {
                 setIsPickupMode(false);
