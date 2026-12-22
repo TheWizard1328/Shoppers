@@ -171,6 +171,33 @@ async function computeSummary(b44, userId) {
   const allDeliveries = [...pendingRows, ...transitRows, ...enRouteRows, ...failedRows, ...completedWindowRows, ...completedTail];
   const completedAll = [...completedWindowRows, ...completedTail];
 
+  // OWNER-SWITCHED CODs (owner spec Dec 21 2026: "When we finally change the
+  // Not Swiped to Card Spend I need these items ... and the amount should be
+  // deducted from the card balance"). A COD the owner touched since the last
+  // true-up must take its amount off the card even when its delivery date is
+  // older than every window read above, and the date-based reads above can
+  // never find it (Bonnie Doon 12/18, switched 12/21). Those deliveries are
+  // fetched BY ID from the marks, so the snapshot agrees with the page.
+  const touchedIds = Object.keys(marksMap).filter((id) => {
+    const m: any = (marksMap as any)[id];
+    const t = m?.touchedAt ? new Date(m.touchedAt).getTime() : null;
+    if (t == null || !Number.isFinite(t)) return false;
+    if (tuMs != null && t < tuMs) return false;
+    return !completedAll.some((d) => String(d?.id) === id);
+  });
+  const touchedCompleted: any[] = [];
+  for (let i = 0; i < touchedIds.length && i < 200; i += 50) {
+    const chunk = touchedIds.slice(i, i + 50);
+    const rows = await b44.asServiceRole.entities.Delivery
+      .filter({ id: { $in: chunk } }, '-delivery_date', 50)
+      .catch(() => []);
+    for (const d of rows || []) {
+      if (String(d?.status || '') !== 'completed') continue;
+      if (Number(d?.cod_total_amount_required || 0) <= 0) continue;
+      touchedCompleted.push(d);
+    }
+  }
+
   // ── delivery card credits (loadDeliveryCardCredits port) ──
   const folderRate = Number(config?.folder_rate ?? DEFAULT_FOLDER_RATE);
   const loanRateByLoc = new Map();
@@ -569,11 +596,19 @@ async function computeSummary(b44, userId) {
   // collected-charge / cash-awaiting-card deduction items (owner rules Oct 7/Oct 9)
   const deductByLoc = new Map();
   const seenDeduct = new Set();
-  for (const d of completedAll) {
+  for (const d of [...completedAll, ...touchedCompleted]) {
     if (!d?.id || seenDeduct.has(String(d.id))) continue;
     seenDeduct.add(String(d.id));
     const required = Number(d?.cod_total_amount_required || 0);
-    if (required <= 0 || !isCountedDate(d)) continue;
+    // A delivery the owner explicitly touched since the true-up, or one whose
+    // card spend landed after it, stays in the deduction pool whatever its
+    // date (client parity: inBalanceScope / isCountedCredits).
+    const _markTouch = (marksMap as any)[String(d.id)]?.touchedAt
+      ? new Date((marksMap as any)[String(d.id)].touchedAt).getTime() : null;
+    const touchedAfterTrueUp = _markTouch != null && Number.isFinite(_markTouch) && (tuMs == null || _markTouch >= tuMs);
+    const _spendT = d?.cod_card_spend_at ? new Date(d.cod_card_spend_at).getTime() : null;
+    const spentAfterTrueUp = _spendT != null && Number.isFinite(_spendT) && (tuMs == null || _spendT >= tuMs);
+    if (required <= 0 || !(isCountedDate(d) || touchedAfterTrueUp || spentAfterTrueUp)) continue;
     const locId = storeToLoc.get(String(d?.store_id || ''));
     if (!locId) continue;
     const pays = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
