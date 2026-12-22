@@ -26,7 +26,7 @@
 // Add one entry per shipped change, with the build number of the push that
 // carried it. Keep it to one short sentence.
 
-export const BUILD_NUMBER = 134;
+export const BUILD_NUMBER = 135;
 
 /**
  * PUSH COUNT — the monotonic per-push counter (git commit count), injected by
@@ -159,6 +159,7 @@ export const CHANGE_LOG = [
   { build: 130, area: 'Square Balances', audience: 'admins', summary: 'Fees by Day months start at January 2026, and the card checkboxes colour the store name green or red instead of saying Active/Inactive.' },
   { build: 134, area: 'Route Optimization', audience: 'drivers+dispatchers', summary: 'A re-optimization no longer buys the polylines twice: one cycling route now costs two Google calls (drive plus loop) instead of four.' },
   { build: 134, area: 'Route Optimization', audience: 'drivers+dispatchers', summary: 'A stop whose time window opens later can no longer be sequenced in front of one whose window closes earlier, so the Londonderry pickup stops jumping ahead of Beverly and causing the backtrack.' },
+  { build: 135, area: 'Card Balances', audience: 'admins', summary: 'Switching a COD from Not Tapped to Card Spend now keeps that item in the collected list for the rest of the day and takes its amount off the card balance, instead of the row vanishing with no deduction.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The north needle now follows the GPS direction of travel whenever the vehicle or driver is moving, so a magnetic mount or magnets in a phone case can no longer drag it off north.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The compass learns its correction from the real course even when the phone does not report a speed or heading, so it stops pointing north while the driver travels another way.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'Holding the compass for a moment clears its stored calibration, for a phone that has been sitting on a magnet.' },

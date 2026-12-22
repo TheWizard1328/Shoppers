@@ -2270,6 +2270,16 @@ export function computePendingCodDeduction(outstandingItems, marksMap, excludeId
     // double-count, and the card moves by exactly that COD on the click.
     const clickedT = mark?.touchedAt ? new Date(mark.touchedAt).getTime() : null;
     const clickedNow = clickedT != null && Number.isFinite(clickedT) && (tu == null || clickedT >= tu);
+    // SWITCHED TO CARD SPEND TODAY (owner spec Dec 21 2026): "When we finally
+    // change the Not Swiped to Card Spend I need these items to remain in the
+    // collected items list till the end of the current day and the amount
+    // should be deducted from the card balance." A COD the owner switches to
+    // Card Spend today is authoritative for TODAY: it deducts now even when
+    // the true-up snapshot already counted it, because the click is newer
+    // evidence than the snapshot. The rule expires with the business day, so
+    // the next true-up picks the COD up under the normal rules.
+    const switchedToCardToday = mark?.mode === 'card' && clickedT != null && Number.isFinite(clickedT) &&
+      edmontonBusinessDayKey(new Date(clickedT)) === edmontonBusinessDayKey(new Date());
     // MONEY IDENTITY (owner report Dec 2 2026: the Londonderry true-up to
     // $100.88 kept reading $29.03, exactly $71.85 short, even though the saved
     // snapshot already listed that delivery's id). A device whose LOCAL mirror
@@ -2282,6 +2292,8 @@ export function computePendingCodDeduction(outstandingItems, marksMap, excludeId
       ? `${it.store_id}|${it.patient_id}|${cents}`
       : null;
     const countedByMoney = !!(moneyKey && countedKeys && countedKeys.has(moneyKey));
+    // Switched to Card Spend today: deduct it now, whatever the snapshot says.
+    if (switchedToCardToday) {deductCents += cents;count += 1;continue;}
     if (id && excludeIds && excludeIds.has(id) && !clickedNow) continue;
     if (countedByMoney && !clickedNow) continue;
     const createdT = it?.created_date ? new Date(it.created_date).getTime() : null;

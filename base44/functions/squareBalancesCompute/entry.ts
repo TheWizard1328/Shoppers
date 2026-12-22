@@ -754,22 +754,38 @@ async function computeSummary(b44, userId) {
     for (const it of outstandingItems) {
       if (!['pending', 'in_transit', 'en_route', 'failed', 'completed'].includes(String(it?.status || ''))) continue;
       const id = it?.delivery_id ? String(it.delivery_id) : null;
-      if (id && countedSnapshot.has(id)) continue;
       const cents = Math.round(Number(it?.amount || 0) * 100);
       if (!(cents > 0)) continue;
       deductedCents.add(cents);
       const mark = id ? marksMap[id] : null;
+      // CLICK BEATS SNAPSHOT (owner report Dec 21 2026, James Grant / Bonnie
+      // Doon: "I just marked a Not swiped Bonnie Doon COD to Card Spend ... it
+      // did not deduct the amount from the Card balance"). The client has always
+      // let an explicit badge click outrank the true-up snapshot's neutral set
+      // (`countedIds.has(id) && !clickedNow`); this compute skipped every counted
+      // id outright, so the shared snapshot, the sidebar badge and the low
+      // balance alerts kept reading the card exactly one COD high after the
+      // click. Same escape here.
+      const clickedT = mark?.touchedAt ? new Date(mark.touchedAt).getTime() : null;
+      const clickedNow = clickedT != null && Number.isFinite(clickedT) && (tuMs == null || clickedT >= tuMs);
+      // SWITCHED TO CARD SPEND TODAY (owner spec Dec 21 2026): a COD switched
+      // from Not Swiped to Card Spend today deducts today, whatever the
+      // snapshot says; the rule expires with the business day.
+      const switchedToCardToday = mark?.mode === 'card' && clickedT != null && Number.isFinite(clickedT) &&
+        edmontonBusinessDayKey(new Date(clickedT)) === edmontonBusinessDayKey(new Date());
+      if (id && countedSnapshot.has(id) && !clickedNow) continue;
       const createdT = it?.created_date ? new Date(it.created_date).getTime() : null;
       const isNewSinceTrueUp = tuMs != null && createdT != null && createdT >= tuMs;
       const inScopeAtTrueUp = tuCutoffDate != null && String(it?.date || '') >= tuCutoffDate;
       const amountAddedSinceTrueUp = !isNewSinceTrueUp && inScopeAtTrueUp;
       const touchedT = mark?.touchedAt ? new Date(mark.touchedAt).getTime() : null;
-      const isTouchedSinceTrueUp = tuMs != null && touchedT != null && touchedT >= tuMs;
+      const isTouchedSinceTrueUp = touchedT != null && Number.isFinite(touchedT) && (tuMs == null || touchedT >= tuMs);
       // CARD CHARGED SINCE TRUE-UP (client parity, fixed there Nov 1 2026):
       // a card-spend stamp after the true-up is NEW card activity, so its
       // charge deducts even when the delivery itself predates the true-up.
       const spendT = it?.spend_at ? new Date(it.spend_at).getTime() : null;
       const isChargedSinceTrueUp = tuMs != null && spendT != null && Number.isFinite(spendT) && spendT >= tuMs;
+      if (switchedToCardToday) {pendingDeductCents += cents;pendingDeductCount += 1;continue;}
       if (!isNewSinceTrueUp && !amountAddedSinceTrueUp && !isTouchedSinceTrueUp && !isChargedSinceTrueUp) continue;
       // NOT TAPPED — UNLESS THE CARD WAS CHARGED AFTERWARDS (owner report
       // Nov 3 2026, the $97.97 Callingwood/Scona COD): the mark claims the COD

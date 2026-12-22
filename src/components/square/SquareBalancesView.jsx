@@ -4767,19 +4767,35 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                     }
                     for (const it of ded) {
                       if (String(it?.status || '') !== 'completed') continue;
-                      if (String(it?.reason || '') !== 'collected_charge') continue;
+                      const reason = String(it?.reason || '');
+                      if (reason !== 'collected_charge' && reason !== 'cash_awaiting_card') continue;
                       const id = it?.delivery_id ? String(it.delivery_id) : null;
                       if (!id || alreadyListed.has(id)) continue;
                       const mark = manualSpendMarksRef.current?.[id];
-                      if (!isTrueNotTappedMark(mark)) continue;
                       const markAt = mark?.touchedAt ? new Date(mark.touchedAt).getTime() : null;
                       const spendAt = it?.spend_at ? new Date(it.spend_at).getTime() : null;
                       const superseded = spendAt != null && Number.isFinite(spendAt) && (markAt == null || !Number.isFinite(markAt) || spendAt >= markAt);
-                      if (superseded) continue;
+                      // OWNER SPEC (Dec 21 2026): "When we finally change the
+                      // Not Swiped to Card Spend I need these items to remain in
+                      // the collected items list till the end of the current
+                      // day." A completed charge the owner switched to Card
+                      // Spend TODAY is carried into Collected for the rest of
+                      // the business day even though its own date has passed,
+                      // so the row does not vanish the moment the pill flips.
+                      // Tomorrow the switch stops being "today" and the row
+                      // leaves with the rest of the past days.
+                      const switchedToday = mark?.mode === 'card' && markAt != null && Number.isFinite(markAt) &&
+                        edmontonBusinessDayKey(new Date(markAt)) === todayStr;
+                      const trueNotTapped = isTrueNotTappedMark(mark) && !superseded && reason === 'collected_charge';
+                      if (!trueNotTapped && !switchedToday) continue;
                       const day = String(it?.date || '').slice(0, 10);
-                      if (!day || day >= todayStr) continue; // today's rows are already listed
+                      if (!day) continue;
+                      // Not Tapped rows only carry over from PAST days (today's
+                      // are already listed); a today-switched row carries for
+                      // this day whatever its own date is.
+                      if (trueNotTapped && day >= todayStr) continue;
                       out.push({
-                        key: `nt-${id}`,
+                        key: `${switchedToday ? 'cs' : 'nt'}-${id}`,
                         delivery_id: id,
                         driver_id: it.driver_id || null,
                         driverName: it.driver_name || null,
@@ -4791,7 +4807,8 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                         collected: true,
                         hasCardSpend: false,
                         manualCardSpend: true,
-                        notTapped: true,
+                        notTapped: !switchedToday,
+                        switchedToCardToday: switchedToday,
                         collectedLabel: 'COD',
                         carriedOver: true
                       });
