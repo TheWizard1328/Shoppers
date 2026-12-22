@@ -66,7 +66,30 @@
  * Subscriptions, singletons and anything that is not a read pass straight
  * through untouched, and errors are never cached (a failed read is dropped so
  * the next caller retries for real).
+ *
+ * 8. INDEXEDDB FIRST (owner spec Dec 22 2026): "we do need to get the reads to the
+ *    offline DB first. with WS and background syncs to do the work to keep the IDB
+ *    updated. There are still way too many Rate limits happening every time the app
+ *    loads." The in-memory cache above starts EMPTY on every reload, so the boot
+ *    wave still spent the whole read budget each time. Every successful read of a
+ *    cacheable entity is now also written to IndexedDB under a signature of the
+ *    exact question (localFirstReads.jsx), and a later boot answers that question
+ *    from disk instead of spending an entity_list call. Freshness comes from the
+ *    app's own WS/background-sync events and from writes, which drop the stored
+ *    answer for that entity; a verification read (withFreshEntityReads) and any
+ *    read issued after a write never see a stored answer.
  */
+
+import {
+  isLocalFirstEntity,
+  buildLocalReadKey,
+  readLocalAnswer,
+  saveLocalAnswer,
+  invalidateLocalEntity,
+  invalidateAllLocalAnswers,
+  invalidateOperationalAnswers,
+  installLocalReadInvalidation,
+} from './localFirstReads';
 
 const READ_METHODS = new Set([
   'list',
@@ -112,6 +135,8 @@ const stableKey = (value, depth = 0) => {
 let installedInvalidate = null;
 export function invalidateEntityReads() {
   try { installedInvalidate?.(); } catch (_) {}
+  // An explicit "the next read must see the server" also empties the on-disk answers.
+  try { invalidateAllLocalAnswers(); } catch (_) {}
 }
 
 // While this runs, entity reads skip the cache entirely (no TTL hit, no
@@ -158,7 +183,7 @@ export function installEntityReadCoalescer(base44, options = {}) {
   const cache = new Map();
   /** key -> { value, at } — last successfully settled read, for stale-on-429. */
   const lastGood = new Map();
-  const stats = { coalesced: 0, cached: 0, misses: 0, invalidations: 0, entityInvalidations: 0, servedStale: 0, budgetServed: 0 };
+  const stats = { coalesced: 0, cached: 0, misses: 0, invalidations: 0, entityInvalidations: 0, servedStale: 0, budgetServed: 0, localServed: 0 };
 
   // ── READ BUDGET (owner request Dec 19 2026) ───────────────────────────────
   // "find what keeps re-reading the same records on that machine and slow it down."
@@ -235,6 +260,9 @@ export function installEntityReadCoalescer(base44, options = {}) {
     // leaving them behind would let a post-write read be served a pre-write value.
     lastGood.clear();
     stats.invalidations += 1;
+    // The stored answers in IndexedDB are handled by the caller: a forced flush
+    // (invalidateEntityReads) drops them all, while the function-invoke path drops
+    // only the operational ones (see invalidateAfterFunction).
   };
   installedInvalidate = invalidateAll;
 
@@ -250,6 +278,8 @@ export function installEntityReadCoalescer(base44, options = {}) {
     for (const key of Array.from(lastGood.keys())) {
       if (key.startsWith(prefix)) lastGood.delete(key);
     }
+    // Same rule for the on-disk answers of this entity (see note 8).
+    invalidateLocalEntity(entityName);
     stats.entityInvalidations += 1;
     return dropped;
   };
@@ -333,27 +363,37 @@ export function installEntityReadCoalescer(base44, options = {}) {
           }
           if (hit) cache.delete(key);
 
-          // Over budget: answer a repeat read from its recent good value instead of
-          // spending another request on a question already answered this minute.
-          trimWindow(now);
-          if (readStamps.length >= effectiveSoft(now)) {
-            const good = lastGood.get(key);
-            if (good && now - good.at <= budgetMaxAgeMs) {
-              stats.budgetServed += 1;
-              warnBudgetHot(key, readStamps.length, now - good.at);
-              return Promise.resolve(good.value);
+          // ── INDEXEDDB FIRST (owner spec Dec 22 2026, see note 8) ───────────
+          // Before spending a request: is this exact question already answered on
+          // disk from an earlier session? The stored answer is dropped whenever the
+          // entity is written or a WS update lands, so this is the sync's data, not
+          // a second copy that has to be "confirmed" by re-reading the server.
+          const localEligible = isLocalFirstEntity(entityName) && (prop === 'list' || prop === 'filter');
+          const localKey = localEligible ? buildLocalReadKey(entityName, prop, args) : null;
+          const holder = {};
+          const runServerRead = () => {
+            // Over budget: answer a repeat read from its recent good value instead
+            // of spending another request on a question already answered this minute.
+            trimWindow(Date.now());
+            if (readStamps.length >= effectiveSoft(Date.now())) {
+              const good = lastGood.get(key);
+              if (good && Date.now() - good.at <= budgetMaxAgeMs) {
+                stats.budgetServed += 1;
+                warnBudgetHot(key, readStamps.length, Date.now() - good.at);
+                return Promise.resolve(good.value);
+              }
             }
-          }
-
-          const promise = coercePromise(original.apply(target, args)).then(
-            (value) => {
-              rememberGood(key, value);
-              noteServerRead(key, Date.now());
-              return value;
-            },
-            (error) => {
+            return coercePromise(original.apply(target, args)).then(
+              (value) => {
+                rememberGood(key, value);
+                noteServerRead(key, Date.now());
+                // Keep the answer on disk so the next boot costs no read at all.
+                if (localKey) saveLocalAnswer(localKey, entityName, value);
+                return value;
+              },
+              (error) => {
               // Never cache a failure — the next caller must retry for real.
-              if (cache.get(key)?.promise === promise) cache.delete(key);
+              if (holder.entry && cache.get(key) === holder.entry) cache.delete(key);
               // …unless the failure is a rate limit and we have a recent good
               // answer for the exact same read. Failing here would blank a panel
               // AND invite an immediate retry into the same closed window.
@@ -370,11 +410,27 @@ export function installEntityReadCoalescer(base44, options = {}) {
                   return good.value;
                 }
               }
-              throw error;
-            }
+                throw error;
+              }
+            );
+          };
+
+          const promise = (localKey
+            ? readLocalAnswer(localKey, entityName).then((localValue) => {
+                if (localValue) {
+                  stats.localServed += 1;
+                  // Seed the in-memory cache too, so the rest of this session's
+                  // repeats are as cheap as they are for a server answer.
+                  rememberGood(key, localValue);
+                  return localValue;
+                }
+                return runServerRead();
+              })
+            : runServerRead()
           );
 
           const entry = { promise, settled: false, expires: now + ttlFor(entityName) };
+          holder.entry = entry;
           cache.set(key, entry);
           // The TTL restarts when the call settles, so a burst that piles up behind one
           // slow read all lands on that single result instead of firing again after it.
@@ -452,6 +508,8 @@ export function installEntityReadCoalescer(base44, options = {}) {
   }
   if (!installed) base44.__entityReadCoalescerSkipped = true;
   base44.__entityReadCoalescerInstalled = true;
+  // WS / background-sync events drop the stored answers they just made stale.
+  installLocalReadInvalidation();
 
   // ── BACKEND FUNCTIONS ARE WRITES (owner report Dec 14 2026) ───────────────
   // The transition/accept path writes through base44.functions.invoke
@@ -468,15 +526,23 @@ export function installEntityReadCoalescer(base44, options = {}) {
     const fnApi = base44.functions;
     const originalInvoke = fnApi?.invoke;
     if (typeof originalInvoke === 'function' && fnApi.__readCacheInvalidating !== true) {
+      // A function call clears the IN-MEMORY cache entirely (unchanged: it may have
+      // written anything). On disk it only drops the operational answers — a function
+      // never edits AppSettings/City/Company/Store, and wiping those on every invoke
+      // would empty the cache before the next boot could ever use it.
+      const invalidateAfterFunction = () => {
+        invalidateAll();
+        invalidateOperationalAnswers();
+      };
       const wrappedInvoke = function (...args) {
         const result = originalInvoke.apply(fnApi, args);
         if (result && typeof result.then === 'function') {
           return result.then(
-            (value) => { invalidateAll(); return value; },
-            (error) => { invalidateAll(); throw error; },
+            (value) => { invalidateAfterFunction(); return value; },
+            (error) => { invalidateAfterFunction(); throw error; },
           );
         }
-        invalidateAll();
+        invalidateAfterFunction();
         return result;
       };
       try {

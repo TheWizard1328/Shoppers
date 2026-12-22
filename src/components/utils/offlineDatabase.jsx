@@ -10,7 +10,7 @@ import { isEntityDead } from './deadEntityGuard';
  */
 
 const DB_NAME = 'rxdeliver_persistent_offline_v2';
-const DB_VERSION = 27; // v27: Added messages store (offline-first chat, zero reads per tab switch)
+const DB_VERSION = 28; // v28: Added entity_read_cache store (entity reads served from IDB first)
 const CACHE_SCHEMA_VERSION = 1;
 const DEFAULT_CACHE_SCOPE = 'global';
 const IDB_OPERATION_TIMEOUT_MS = 8000;
@@ -46,7 +46,8 @@ const STORES = {
   CRYPTO_META: 'crypto_meta', // v25: idbCrypto key-material backup (survives localStorage eviction)
   DRIVER_SCHEDULE_OVERRIDES: 'driver_schedule_overrides', // v26: offline-first DriverScheduleOverride mirror (boot must not burn entity_list reads)
   MESSAGES: 'messages', // v27: offline-first chat mirror (staff + patient threads)
-  PAYROLL_PAGE_CACHE: 'payroll_page_cache' // v24: offline-first DriverPayroll full-year payload snapshot per year+city
+  PAYROLL_PAGE_CACHE: 'payroll_page_cache', // v24: offline-first DriverPayroll full-year payload snapshot per year+city
+  ENTITY_READ_CACHE: 'entity_read_cache' // v28: last answer per exact entity read, so a boot/reload costs no entity_list calls
 };
 
 // PHI-bearing stores — these get encrypted at rest via AES-GCM
@@ -59,6 +60,7 @@ const PHI_STORES = new Set([
   STORES.RX_TEMP_LOGS,
   STORES.PAYROLL_PAGE_CACHE, // contains patient names/addresses from the payroll payload
   STORES.MESSAGES, // chat bodies + patient names
+  STORES.ENTITY_READ_CACHE, // cached answers can contain whole Delivery/Patient/AppUser rows
 ]);
 
 const isPHIStore = (storeName) => PHI_STORES.has(storeName);
@@ -507,6 +509,20 @@ const openDatabase = async () => {
       if (!db.objectStoreNames.contains(STORES.DRIVER_SCHEDULE_OVERRIDES)) {
         const soStore = db.createObjectStore(STORES.DRIVER_SCHEDULE_OVERRIDES, { keyPath: 'id' });
         soStore.createIndex('driver_id', 'driver_id', { unique: false });
+      }
+
+      // v28: entity_read_cache — the LAST ANSWER for each exact entity read
+      // (entity + method + arguments), keyed by that signature. OWNER SPEC
+      // (Dec 22 2026): "we do need to get the reads to the offline DB first. with
+      // WS and background syncs to do the work to keep the IDB updated. There are
+      // still way too many Rate limits happening every time the app loads."
+      // A reload asks the same questions again; with this store those are answered
+      // from disk instead of spending entity_list calls, and the answer is dropped
+      // the moment that entity is written or a WS update lands for it.
+      if (!db.objectStoreNames.contains(STORES.ENTITY_READ_CACHE)) {
+        const readCacheStore = db.createObjectStore(STORES.ENTITY_READ_CACHE, { keyPath: 'key' });
+        readCacheStore.createIndex('entity', 'entity', { unique: false });
+        readCacheStore.createIndex('at', 'at', { unique: false });
       }
 
       // v19: stat_holidays — statutory holidays for offline date lookups
@@ -2373,6 +2389,76 @@ const updateCacheSnapshot = async (entityName, records = [], options = {}) => {
 /**
  * Clear all data from all stores (emergency recovery)
  */
+// ── ENTITY READ CACHE (v28) ────────────────────────────────────────────────
+// Small key/value surface used by localFirstReads.jsx. Entries are
+// { key, entity, at, value } and go through the normal save/getByIds path, so the
+// whole value is encrypted at rest like every other PHI store.
+const putReadCacheEntry = async (entry) => {
+  if (!entry?.key) return { success: false, error: 'no-key' };
+  return save(STORES.ENTITY_READ_CACHE, entry);
+};
+
+const getReadCacheEntry = async (key) => {
+  if (!key) return null;
+  const [entry] = await getByIds(STORES.ENTITY_READ_CACHE, [key]);
+  return entry || null;
+};
+
+const deleteReadCacheForEntity = async (entityName) => {
+  if (!entityName) return 0;
+  try {
+    const db = await openDatabase();
+    const transaction = db.transaction([STORES.ENTITY_READ_CACHE], 'readwrite');
+    const store = transaction.objectStore(STORES.ENTITY_READ_CACHE);
+    const index = store.index('entity');
+    let removed = 0;
+    await new Promise((resolve) => {
+      const req = index.openCursor(IDBKeyRange.only(entityName));
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) { resolve(); return; }
+        cursor.delete();
+        removed += 1;
+        cursor.continue();
+      };
+      req.onerror = () => resolve();
+    });
+    return removed;
+  } catch {
+    return 0;
+  }
+};
+
+const pruneReadCache = async (maxAgeMs = 24 * 60 * 60 * 1000, maxEntries = 160) => {
+  try {
+    const db = await openDatabase();
+    const cutoff = Date.now() - maxAgeMs;
+    const survivors = [];
+    const transaction = db.transaction([STORES.ENTITY_READ_CACHE], 'readwrite');
+    const store = transaction.objectStore(STORES.ENTITY_READ_CACHE);
+    await new Promise((resolve) => {
+      const req = store.openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) { resolve(); return; }
+        const at = Number(cursor.value?.at || 0);
+        if (at < cutoff) cursor.delete(); else survivors.push({ key: cursor.value.key, at });
+        cursor.continue();
+      };
+      req.onerror = () => resolve();
+    });
+    // Still over the cap: drop the oldest answers, newest kept.
+    if (survivors.length > maxEntries) {
+      survivors.sort((a, b) => a.at - b.at);
+      const doomed = survivors.slice(0, survivors.length - maxEntries);
+      const tx2 = db.transaction([STORES.ENTITY_READ_CACHE], 'readwrite');
+      const store2 = tx2.objectStore(STORES.ENTITY_READ_CACHE);
+      doomed.forEach((row) => { try { store2.delete(row.key); } catch {} });
+      await new Promise((resolve) => { tx2.oncomplete = () => resolve(); tx2.onerror = () => resolve(); tx2.onabort = () => resolve(); });
+    }
+  } catch {}
+};
+
 const clearAllData = async () => {
   try {
     const db = await openDatabase();
@@ -2746,5 +2832,9 @@ export const offlineDB = {
   updateSyncMetadata,
   getCacheValidation,
   updateCacheSnapshot,
+  putReadCacheEntry,
+  getReadCacheEntry,
+  deleteReadCacheForEntity,
+  pruneReadCache,
   CACHE_SCHEMA_VERSION
 };
