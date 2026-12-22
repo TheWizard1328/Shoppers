@@ -2524,7 +2524,17 @@ export default function DeliveryForm({
   // following the form's driver) so nothing a user might select again ever vanishes.
   const sortedStagedDeliveriesAll = useMemo(() => sortStagedDeliveries({ stagedDeliveries, stores, selectedDriverId: null }), [stagedDeliveries, stores]);
   const isDispatcherOnly = userHasRole(currentUser, 'dispatcher') && !userHasRole(currentUser, 'admin');
-  const sortedProjectedDeliveries = useMemo(() => sortProjectedDeliveries({ projectedDeliveries, allDeliveries, stores, patients, selectedDriverId: formData.driver_id, deliveryDate: formData.delivery_date, isDispatcher: isDispatcherOnly, scheduledDriverMap, calculateDistance, currentUser }), [projectedDeliveries, allDeliveries, stores, patients, formData.driver_id, formData.delivery_date, isDispatcherOnly, scheduledDriverMap, currentUser]);
+  // OWNER SPEC (Dec 22 2026): projections (the suppressed "No delivery in 2
+  // rotations" group included) are filtered to the selected driver's OWN stores,
+  // which is their AppUser store_ids, not only the stores where they happen to be
+  // the scheduled default. Read here so the sort helper stays a pure function.
+  const selectedDriverStoreIds = useMemo(() => {
+    const id = formData.driver_id;
+    if (!id || id === 'all') return [];
+    const u = (appUsers || []).find((a) => a && String(a.id) === String(id));
+    return Array.isArray(u?.store_ids) ? u.store_ids : [];
+  }, [formData.driver_id, appUsers]);
+  const sortedProjectedDeliveries = useMemo(() => sortProjectedDeliveries({ projectedDeliveries, allDeliveries, stores, patients, selectedDriverId: formData.driver_id, deliveryDate: formData.delivery_date, isDispatcher: isDispatcherOnly, scheduledDriverMap, calculateDistance, currentUser, selectedDriverStoreIds }), [projectedDeliveries, allDeliveries, stores, patients, formData.driver_id, formData.delivery_date, isDispatcherOnly, scheduledDriverMap, currentUser, selectedDriverStoreIds]);
   const handleConfirmDelete = useConfirmDelete({ deleteConfirmation, setDeleteConfirmation, sortedStagedDeliveries, stagedDeliveries, editingStagedId, handleClearForm, setStagedDeliveries, setProjectedDeliveries, fullPredictionListRef, allDeliveries, formData, setHasChanges, setHasPendingDeletes, setEditingStagedId, setError, setIsDeletingPending, setAllDeletedWerePending, patientSearchInputRef, shouldAutoFocusFields, registerDeletedDeliveryId });
 
   // Stat holiday enforcement — on a stat holiday the driver is NOT pre-selected at

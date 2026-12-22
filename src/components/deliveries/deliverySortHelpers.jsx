@@ -68,7 +68,7 @@ export function sortDeliveriesByTime(deliveries) {
   return [...incomplete, ...completed];
 }
 
-export function sortProjectedDeliveries({ projectedDeliveries, allDeliveries, stores, patients, selectedDriverId, deliveryDate, isDispatcher = false, scheduledDriverMap = {}, calculateDistance, currentUser = null }) {
+export function sortProjectedDeliveries({ projectedDeliveries, allDeliveries, stores, patients, selectedDriverId, deliveryDate, isDispatcher = false, scheduledDriverMap = {}, calculateDistance, currentUser = null, selectedDriverStoreIds = [] }) {
   const scheduledPatientIds = new Set(
     (allDeliveries || [])
       .filter((delivery) => delivery && delivery.delivery_date === deliveryDate && delivery.patient_id)
@@ -79,7 +79,27 @@ export function sortProjectedDeliveries({ projectedDeliveries, allDeliveries, st
 
   // Dispatchers see all projections for their store regardless of which driver is selected
   if (selectedDriverId && !isDispatcher) {
+    // OWNER SPEC (Dec 22 2026): "the No Deliveries in 2 rotations section ... is part
+    // of the projections data so it should be visible and accessible even for
+    // individual driver selections and filtered for that drivers stores." The old
+    // test only kept a store when the selected driver was that store's SCHEDULED
+    // default, so a driver who is assigned to a store but is not its default lost
+    // every projection from it, the suppressed group included. A projection now also
+    // survives when the store is the driver's own: one of their AppUser store_ids,
+    // or a store they already have a stop on for the selected date.
+    const _driverOwnStoreIds = new Set((selectedDriverStoreIds || []).filter(Boolean).map(String));
+    const _dateStoreIds = new Set(
+      (allDeliveries || [])
+        .filter((d) => d && String(d.driver_id || '') === String(selectedDriverId) && d.delivery_date === deliveryDate && d.store_id)
+        .map((d) => String(d.store_id))
+    );
+    const _ownsStore = (storeId) => {
+      if (!storeId) return false;
+      const id = String(storeId);
+      return _driverOwnStoreIds.has(id) || _dateStoreIds.has(id);
+    };
     filtered = filtered.filter((projected) => {
+      if (_ownsStore(projected.store_id)) return true;
       const store = stores?.find((item) => item && item.id === projected.store_id);
       if (!store) return false;
 
