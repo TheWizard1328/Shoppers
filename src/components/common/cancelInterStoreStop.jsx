@@ -174,18 +174,40 @@ export async function cancelInterStoreStop({ delivery, currentUser, appUsers = [
     } catch (_) { /* messaging is best effort */ }
   }
 
-  // Refresh the route so polylines, ETAs and the next flag follow the cancel.
+  // OWNER DIRECTIVE (Dec 22 2026): "there seems to be a route optimization
+  // happening when I cancel an IPS. There should not be." The cancel used to run
+  // performRouteOptimization(preserveExistingOrder) purely to move the next flag,
+  // and that re-sequenced the whole route and spent provider calls. Cancelling a
+  // transfer now touches the NEXT FLAG ONLY: the dead leg is already 'cancelled'
+  // (a finished status), so the local pass cannot elect it, and stop_order, the
+  // polylines and the ETAs are all left exactly as they were. The next leg's
+  // polyline redraws itself the normal way as the driver moves.
   if (driverId && driverDate) {
     try {
-      const { performRouteOptimization } = await import('@/components/utils/routeOptimizationCoordinator');
-      await performRouteOptimization({
-        driverId,
-        deliveryDate: driverDate,
-        preserveExistingOrder: true,
-        bypassDriverStatus: true,
-        source: 'cancel_interstore',
-      }).catch(() => {});
-    } catch (_) { /* the write already landed */ }
+      const { computeNextDeliveryState } = await import('@/components/utils/clientNextDelivery');
+      const dayRows = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, driverDate).catch(() => []);
+      const driverRows = (dayRows || []).filter((row) => row?.driver_id === driverId);
+      if (driverRows.length) {
+        // Only elect a next stop for a driver who is actually on duty; an off-duty
+        // driver's route shows no next stop, so leave the flags cleared.
+        const driverAppUser = (appUsers || []).find((u) => u?.user_id === driverId || u?.id === driverId);
+        const driverStatus = driverAppUser?.driver_status === 'off_duty' ? 'off_duty' : 'on_duty';
+        const { changedDeliveries = [] } = computeNextDeliveryState({
+          deliveries: driverRows,
+          driverStatus,
+          targetDeliveryId: null,
+        }) || {};
+        if (changedDeliveries.length) {
+          await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, changedDeliveries).catch(() => null);
+          for (const row of changedDeliveries) {
+            if (row?.isNextDelivery === undefined) continue;
+            updateDelivery(row.id, { isNextDelivery: row.isNextDelivery === true }, { skipSmartRefresh: true }).catch(() => null);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[InterStoreCancel] next-stop repair failed', err?.message || err);
+    }
   }
 
   window.dispatchEvent(new CustomEvent('deliveriesUpdated', {
