@@ -57,8 +57,8 @@ const Toaster = ({
     return () => document.removeEventListener("click", onDocumentClick);
   }, []);
 
-  // Keep the stack compact: three visible at a time, no close button needed now
-  // that a tap dismisses.
+  // Keep the stack compact: TWO visible at a time (owner report Dec 22 2026: too
+  // many toasts on screen at once), no close button needed now that a tap dismisses.
   //
   // SAFE-AREA OFFSET (owner report Dec 20 2026): "these toast messages are too
   // high on the screens for iOS devices it is rendered way up in the phones
@@ -76,7 +76,7 @@ const Toaster = ({
     (<Sonner
       theme={theme}
       className="toaster group"
-      visibleToasts={3}
+      visibleToasts={2}
       offset={toastOffset}
       mobileOffset={toastOffset}
       toastOptions={{

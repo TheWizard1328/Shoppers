@@ -3697,7 +3697,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       await base44.entities.AppSettings.update(rec.id, { setting_value: newConfig });
       setConfig(newConfig);
       const totalGross = appliedNow.reduce((a, x) => a + x.gross, 0);
-      toast.success(`Top-up detected in Square: ${fmtMoney(totalGross)} applied (${appliedNow.map((x) => `+${fmtMoney(x.net)}`).join(', ')} to card)`);
+      // OWNER REPORT (Dec 22 2026): automatic detection, fired on every sync pass.
+      // The balance cards already show the result, so this no longer pops a toast.
+      console.log(`[SquareBalances] top-up detected: ${fmtMoney(totalGross)} applied (${appliedNow.map((x) => `+${fmtMoney(x.net)}`).join(', ')} to card)`);
     } catch (err) {
       console.error('auto top-up apply failed:', err);
     } finally {

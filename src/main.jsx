@@ -1,6 +1,10 @@
 // Installed first so the ResizeObserver guard wraps the global before any
 // component or third-party module creates an observer.
 import '@/components/utils/suppressResizeObserverWarning'
+// Installed next so every toast() call in the app goes through the repeat guard
+// (owner report Dec 22 2026: too many toasts, the same one re-popping while the
+// app worked). See src/lib/toastGuard.js.
+import '@/lib/toastGuard'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from '@/App.jsx'

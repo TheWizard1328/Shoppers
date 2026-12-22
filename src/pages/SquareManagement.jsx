@@ -459,7 +459,12 @@ const finalDataHasCompleteTxMirror = (res, rows) =>
         }
       }
 
-      if (addedCount > 0) {
+      // OWNER REPORT (Dec 22 2026): the auto trigger runs from every sync, so these
+      // two toasts fired on their own. Auto passes log; a manual Update Catalog tap
+      // still confirms on screen.
+      if (trigger === 'auto' || trigger === 'auto-retry') {
+        console.log(`[SquareManagement] Catalog ${addedCount > 0 ? `updated: ${addedCount} item(s) added to Square` : 'synced — no new items to add'} (${trigger}, silent)`);
+      } else if (addedCount > 0) {
         toast.success(`Catalog updated: ${addedCount} item(s) added to Square`);
       } else {
         toast.success('Catalog synced — no new items to add');
@@ -528,7 +533,10 @@ const finalDataHasCompleteTxMirror = (res, rows) =>
       setAllTransactions([...(offlineTransactions || [])]);
       setSoldCatalogItems([...(offlineTransactions || []).filter((tx) => ['completed', 'refunded'].includes(tx.status))]);
 
-      toast.success('Reconciliation list updated');
+      // OWNER REPORT (Dec 22 2026): this fired on EVERY sync/reconcile pass, so
+      // 'Reconciliation list updated' kept re-appearing while the app worked. The
+      // lists are on screen already - the rebuild is background bookkeeping, not an
+      // outcome, so it stays silent. Failures still toast (the catch below).
       console.log('[SquareManagement] RECONCILE list rebuilt from IDB:', {
         deliveries: allOfflineDeliveries?.length || 0,
         catalogItems: offlineCatalog?.length || 0,
@@ -863,7 +871,15 @@ const finalDataHasCompleteTxMirror = (res, rows) =>
       const totalSec = Math.round((Date.now() - syncStartMs) / 1000);
       parts.push(`${totalSec}s total (server ${Math.round((serverMs || totalSec * 1000) / 1000)}s + device ${Math.max(0, totalSec - Math.round((serverMs || 0) / 1000))}s)`);
       console.log('[SquareManagement] SYNC STAGE TIMINGS (server):', codData?.timings);
-      toast.success(`Sync complete — ${parts.join(', ')}`);
+      // OWNER REPORT (Dec 22 2026): the page-load auto sync toasted 'Sync complete'
+      // every time the COD page opened (and on every background pass), which is part
+      // of the toast flood. A sync nobody asked for now reports to the console only;
+      // a sync the owner tapped still confirms on screen.
+      if (silent) {
+        console.log(`[SquareManagement] SYNC COMPLETE (silent) — ${parts.join(', ')}`);
+      } else {
+        toast.success(`Sync complete — ${parts.join(', ')}`);
+      }
       console.log(`[SquareManagement] SYNC COMPLETE at ${new Date().toLocaleTimeString()} — ${transactionRecords.length} txs, ${catalogRecords.length} catalog, ${deletedCount} deleted`);
     } else {
       // Silent background pass: IDB, lists and broadcast events were already
@@ -901,7 +917,7 @@ const finalDataHasCompleteTxMirror = (res, rows) =>
       }
     })();
   };
-  const syncFromSquare = async ({ force = false } = {}) => {
+  const syncFromSquare = async ({ force = false, silent = false } = {}) => {
     const now = Date.now();
     // SHARED guards (localStorage-level): page load fired the sync TWICE even
     // with window-global guards (owner log 12:24 AM, Sep 28) — the builder
@@ -1477,7 +1493,7 @@ const finalDataHasCompleteTxMirror = (res, rows) =>
       // would be empty when the filter chain evaluates — filtering out every delivery row.
       // Wait until either the offline DB or appDataStores has produced configs.
       const configsReady = (locationConfigsRef.current || []).length > 0 || (appDataStores || []).length > 0;if (!configsReady) return; // re-runs when appDataStores arrives
-      initialLoadKeyRef.current = true;(async () => {const result = await syncLookupData();if (!result) return;try {const { offlineDB } = result;const { startDateStr, endDateStr } = getSourceWindow();await loadReconciliationFromOffline(offlineDB, startDateStr, endDateStr);await loadSquareViewFromOffline();setIsLoading(false);setHasInitialLoadCompleted(true);await syncFromSquare();setBgSyncProgress({ stage: 'idle' });
+      initialLoadKeyRef.current = true;(async () => {const result = await syncLookupData();if (!result) return;try {const { offlineDB } = result;const { startDateStr, endDateStr } = getSourceWindow();await loadReconciliationFromOffline(offlineDB, startDateStr, endDateStr);await loadSquareViewFromOffline();setIsLoading(false);setHasInitialLoadCompleted(true);await syncFromSquare({ silent: true });setBgSyncProgress({ stage: 'idle' });
         } catch (err) {
           console.error('Failed to load COD data:', err);
           setIsLoading(false);
