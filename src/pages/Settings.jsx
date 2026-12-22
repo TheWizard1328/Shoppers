@@ -648,7 +648,14 @@ export function SettingsDialog({
           {description && <DialogDescription className="text-xs">{description}</DialogDescription>}
         </DialogHeader>
         {isMobile
-          ? <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-3">{children}</div>
+          // OWNER REPORT (Dec 22 2026): "it is centered now but there is still a huge
+          // dead space top and bottom of the dialogue panel". The body was `flex-1`
+          // (flex: 1 1 0%). Under a column container whose height is `auto` with only a
+          // max-height, a zero flex-basis makes the browser resolve the container to
+          // its FULL max-height, so a short panel was still band-tall with the card
+          // floating in the middle. `flex-initial` (0 1 auto) makes the body take its
+          // own content height and only shrink, and scroll, when the band caps it.
+          ? <div className="flex-initial min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-2">{children}</div>
           : children}
       </DialogContent>
     </Dialog>
@@ -929,7 +936,12 @@ function ApkDownloadPanel({ updateAvailable = false, buildInfo = {}, onClose, do
   };
 
   return (
-    <div className="py-4 space-y-4">
+    // OWNER REPORT (Dec 22 2026): "still a huge dead space top and bottom of the
+    // dialogue panel". The panel added its own py-4 on top of the sheet body's py-3,
+    // so the card sat ~28px in from the header and the same from the bottom edge.
+    // On phones the sheet body already pads, so the panel adds none of its own;
+    // desktop (where there is no sheet body) keeps the old py-4.
+    <div className="py-0 md:py-4 space-y-3 md:space-y-4">
       <div className="flex items-center gap-3 p-3 rounded-lg" style={{ background: 'var(--bg-slate-10)' }}>
         <div className="w-12 h-12 rounded-xl overflow-hidden flex-shrink-0 flex items-center justify-center" style={{ background: 'rgba(0, 0, 0, 0.08)' }}>
           <img
