@@ -26,7 +26,7 @@
 // Add one entry per shipped change, with the build number of the push that
 // carried it. Keep it to one short sentence.
 
-export const BUILD_NUMBER = 155;
+export const BUILD_NUMBER = 156;
 
 /**
  * PUSH COUNT — the monotonic per-push counter (git commit count), injected by
@@ -181,6 +181,7 @@ export const CHANGE_LOG = [
   { build: 153, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'On the InterStores tab a dispatcher store fills the To side for a Pickup and the From side for a Drop Off, clearing the opposite side. On wider screens the form widens with Status, Delivery Options and Transfer Notes beside the From and To panels, and the pickup to destination summary sits on the same row as the Pickup / Drop Off selector on every device.' },
   { build: 154, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'On the wide InterStores form the From and To store lists fill the remaining height of their column instead of stopping at 220px, and the Transfer Notes box takes the height left under the cards so both columns end level.' },
   { build: 155, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'The InterStores est distance is now per store pair instead of repeating the first result, the Pickup / Drop Off row keeps one height whether or not the distance and Route Set badge show, and From and To sit together in one container panel like Status and Delivery Options.' },
+  { build: 156, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'InterStores store-card distances are now crow flies from the driver picked on the tab (live GPS, else their home base) and re-measure when the driver changes, and the selected From and To cards use a bolder green and blue with a matching ring.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The north needle now follows the GPS direction of travel whenever the vehicle or driver is moving, so a magnetic mount or magnets in a phone case can no longer drag it off north.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The compass learns its correction from the real course even when the phone does not report a speed or heading, so it stops pointing north while the driver travels another way.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'Holding the compass for a moment clears its stored calibration, for a phone that has been sitting on a magnet.' },

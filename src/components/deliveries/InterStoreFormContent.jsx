@@ -57,7 +57,7 @@ import { getGoogleDrivingDistance } from '@/functions/getGoogleDrivingDistance';
 import { formatPhoneNumber } from '@/components/utils/phoneFormatter';
 import { backfillInterStoreCoords } from '@/components/utils/interStoreGeocode';
 
-function LocationPanel({ title, color, locations, loading, selectedId, onSelect, isSaving, dispatcherLocation, onDispatcherShortcut, userLat, userLng, wide = false }) {
+function LocationPanel({ title, color, locations, loading, selectedId, onSelect, isSaving, dispatcherLocation, onDispatcherShortcut, originLat, originLng, originLabel, wide = false }) {
   const [searchQuery, setSearchQuery] = useState('');
   const listRef = useRef(null);
 
@@ -115,9 +115,11 @@ function LocationPanel({ title, color, locations, loading, selectedId, onSelect,
   }, [selectedId, loading, locations]);
 
   const isFrom = color === 'emerald';
+  // OWNER SPEC (Dec 22 2026): the green (From) and blue (To) selected stores read a shade
+  // bolder than before, with a matching ring so the picked card stands out at a glance.
   const selectedStyle = isFrom ?
-  { bg: 'bg-emerald-50 dark:bg-emerald-950', header: 'text-emerald-700 dark:text-emerald-300', highlight: 'bg-yellow-50 dark:bg-yellow-950 ring-1 ring-yellow-300' } :
-  { bg: 'bg-blue-50 dark:bg-blue-950', header: 'text-blue-700 dark:text-blue-300', highlight: 'bg-yellow-50 dark:bg-yellow-950 ring-1 ring-yellow-300' };
+  { bg: 'bg-emerald-100 dark:bg-emerald-900 ring-1 ring-inset ring-emerald-400 dark:ring-emerald-600', header: 'text-emerald-800 dark:text-emerald-200', highlight: 'bg-yellow-50 dark:bg-yellow-950 ring-1 ring-yellow-300' } :
+  { bg: 'bg-blue-100 dark:bg-blue-900 ring-1 ring-inset ring-blue-400 dark:ring-blue-600', header: 'text-blue-800 dark:text-blue-200', highlight: 'bg-yellow-50 dark:bg-yellow-950 ring-1 ring-yellow-300' };
 
   return (
     <div className={`flex flex-col gap-2 flex-1 min-w-0 ${wide ? 'min-h-0' : ''}`}>
@@ -180,9 +182,9 @@ function LocationPanel({ title, color, locations, loading, selectedId, onSelect,
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <span className="font-semibold text-sm text-body">{loc.store_name}</span>
                   {loc.store_number && <span className="text-slate-400 dark:text-slate-400 text-xs">#{loc.store_number}</span>}
-                  {userLat != null && userLng != null && loc.store_latitude != null && loc.store_longitude != null &&
-                  <span className="text-[12px] text-slate-400 dark:text-slate-400 font-mono">
-                      {crowFliesKm(userLat, userLng, loc.store_latitude, loc.store_longitude).toFixed(1)} km
+                  {originLat != null && originLng != null && loc.store_latitude != null && loc.store_longitude != null &&
+                  <span className="text-[12px] text-slate-400 dark:text-slate-400 font-mono" title={`Crow flies from ${originLabel || 'your device'}`}>
+                      {crowFliesKm(originLat, originLng, loc.store_latitude, loc.store_longitude).toFixed(1)} km
                     </span>
                   }
                 </div>
@@ -213,10 +215,50 @@ function crowFliesKm(lat1, lng1, lat2, lng2) {
   return haversineKm(lat1, lng1, lat2, lng2);
 }
 
-export default function InterStoreFormContent({ formData, setFormData, isSaving, currentUser, stores, onReady, delivery, isAddToRouteMode, wide = false }) {
+// Company order, then store number, then crow-flies from the driver picked on this tab.
+// OWNER SPEC (Dec 22 2026): the distance origin is the selected driver, so this runs again
+// whenever the driver changes instead of only once at load.
+function sortLocations(list, sortMap, originLat, originLng) {
+  const map = sortMap || {};
+  const hasOrigin = originLat != null && originLng != null;
+  return (list || []).slice().sort((a, b) => {
+    const aCompany = map[(a.store_name || '').toLowerCase()] ?? 9999;
+    const bCompany = map[(b.store_name || '').toLowerCase()] ?? 9999;
+    if (aCompany !== bCompany) return aCompany - bCompany;
+    const aNum = parseInt(a.store_number || '9999999', 10);
+    const bNum = parseInt(b.store_number || '9999999', 10);
+    if (aNum !== bNum) return aNum - bNum;
+    if (hasOrigin && a.store_latitude != null && b.store_latitude != null) {
+      return crowFliesKm(originLat, originLng, a.store_latitude, a.store_longitude) -
+        crowFliesKm(originLat, originLng, b.store_latitude, b.store_longitude);
+    }
+    return 0;
+  });
+}
+
+export default function InterStoreFormContent({ formData, setFormData, isSaving, currentUser, stores, onReady, delivery, isAddToRouteMode, selectedDriver = null, wide = false }) {
   // OWNER SPEC Nov 17 2026: no-mobile rows for the time fields, and the GPS
   // badge needs the interstore endpoint (To wins, else From) to draw its map.
   const { isMobile: interStoreIsMobile } = useDevice();
+
+  // OWNER SPEC (Dec 22 2026): the km on every store card is crow-flies from the DRIVER picked
+  // on this tab, not from whoever is signed in, so changing the driver re-measures every card.
+  // A driver with no live fix falls back to their home base; with no driver picked at all the
+  // signed-in user's own position is used, which is what the cards showed before.
+  const driverHasLiveFix = selectedDriver?.current_latitude != null && selectedDriver?.current_longitude != null;
+  const originLat = selectedDriver
+    ? (driverHasLiveFix ? selectedDriver.current_latitude : selectedDriver.home_latitude ?? null)
+    : (currentUser?.current_latitude ?? null);
+  const originLng = selectedDriver
+    ? (driverHasLiveFix ? selectedDriver.current_longitude : selectedDriver.home_longitude ?? null)
+    : (currentUser?.current_longitude ?? null);
+  const originLabel = selectedDriver
+    ? `${selectedDriver.user_name || 'the driver'}${driverHasLiveFix ? ' (live GPS)' : ' (home base)'}`
+    : 'your device';
+  // Read by the one-time load effect, which runs before any later driver change.
+  const originRef = useRef({ lat: originLat, lng: originLng });
+  originRef.current = { lat: originLat, lng: originLng };
+  const storeSortMapRef = useRef({});
   const [locations, setLocations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [drivingDistance, setDrivingDistance] = useState(null);
@@ -248,29 +290,10 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
             if (s.name) storeSortMap[s.name.toLowerCase()] = s.sort_order ?? 9999;
           });
 
-          // User coords for crow-flies distance sort (tertiary)
-          const userLat = currentUser?.current_latitude;
-          const userLng = currentUser?.current_longitude;
-          const hasUserCoords = userLat != null && userLng != null;
-
-          const sorted = (data || []).slice().sort((a, b) => {
-            // Primary: company/store sort_order
-            const aCompany = storeSortMap[(a.store_name || '').toLowerCase()] ?? 9999;
-            const bCompany = storeSortMap[(b.store_name || '').toLowerCase()] ?? 9999;
-            if (aCompany !== bCompany) return aCompany - bCompany;
-            // Secondary: store_number numerically
-            const aNum = parseInt(a.store_number || '9999999', 10);
-            const bNum = parseInt(b.store_number || '9999999', 10);
-            if (aNum !== bNum) return aNum - bNum;
-            // Tertiary: crow-flies distance from user's current location
-            if (hasUserCoords && a.store_latitude != null && b.store_latitude != null) {
-              const aDist = crowFliesKm(userLat, userLng, a.store_latitude, a.store_longitude);
-              const bDist = crowFliesKm(userLat, userLng, b.store_latitude, b.store_longitude);
-              return aDist - bDist;
-            }
-            return 0;
-          });
-          setLocations(sorted);
+          storeSortMapRef.current = storeSortMap;
+          // Tertiary key: crow-flies from the driver picked on the tab (the signed-in user
+          // when no driver is picked yet).
+          setLocations(sortLocations(data, storeSortMap, originRef.current.lat, originRef.current.lng));
         }
       } catch {
         if (!cancelled) setLocations([]);
@@ -283,6 +306,13 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
     backfillInterStoreCoords().catch(() => null);
     return () => {cancelled = true;};
   }, []);
+
+  // A different driver means a different distance origin, so the cards re-sort by that
+  // driver's distances without refetching the list.
+  useEffect(() => {
+    if (originLat == null || originLng == null) return;
+    setLocations((prev) => (prev.length ? sortLocations(prev, storeSortMapRef.current, originLat, originLng) : prev));
+  }, [originLat, originLng]);
 
   const sourceId = formData._interstore_source_id || '';
   const destId = formData._interstore_dest_id || '';
@@ -562,8 +592,9 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
               isSaving={isSaving}
               dispatcherLocation={dispatcherLocation}
               onDispatcherShortcut={handleFromShortcut}
-              userLat={currentUser?.current_latitude}
-              userLng={currentUser?.current_longitude}
+              originLat={originLat}
+              originLng={originLng}
+              originLabel={originLabel}
               wide={wide} />
         
         <div className="w-px bg-slate-200 dark:bg-slate-700 self-stretch" />
@@ -577,8 +608,9 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
               isSaving={isSaving}
               dispatcherLocation={dispatcherLocation}
               onDispatcherShortcut={handleToShortcut}
-              userLat={currentUser?.current_latitude}
-              userLng={currentUser?.current_longitude}
+              originLat={originLat}
+              originLng={originLng}
+              originLabel={originLabel}
               wide={wide} />
         
       </div>

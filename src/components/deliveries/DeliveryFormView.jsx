@@ -1540,7 +1540,7 @@ export default function DeliveryFormView({
                 updatePatientLocal,
                 originalPidRef
               })}
-                <InterStoreFormContent formData={formData} setFormData={setFormData} isSaving={isSaving} currentUser={currentUser} stores={stores} onReady={setInterStoreReady} delivery={delivery} isAddToRouteMode={!delivery} wide={!useMobileLayout} />
+                <InterStoreFormContent formData={formData} setFormData={setFormData} isSaving={isSaving} currentUser={currentUser} stores={stores} onReady={setInterStoreReady} delivery={delivery} isAddToRouteMode={!delivery} selectedDriver={allDrivers.find((d) => d.id === formData.driver_id) || null} wide={!useMobileLayout} />
               </div>
             }
 
