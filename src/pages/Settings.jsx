@@ -595,9 +595,18 @@ export function SettingsDialog({
           // Pinned to the measured band: top edge on the mobile header's bottom
           // edge, height down to the bottom nav's top edge. No translate, so the
           // header row (and its close X) is always on screen and reachable.
+          //
+          // OWNER REPORT (Dec 22 2026): "now the Update Android App Update
+          // Available panel is full screen". The band was applied as a fixed
+          // `height`, so a short panel (a title, one button, one line of help)
+          // was stretched across the whole screen with a huge empty area. The
+          // band is now a `maxHeight` only: a short panel hugs its content, a
+          // tall one grows to the band and its body scrolls inside it. The top
+          // edge stays on the header either way, so the close X is never
+          // covered.
           top: band ? `${band.top}px` : 'var(--app-inset-top, 0px)',
-          height: band ? `${band.height}px` : 'calc(100dvh - var(--app-inset-top, 0px) - var(--app-inset-bottom, 0px) - 64px)',
-          maxHeight: 'none',
+          height: 'auto',
+          maxHeight: band ? `${band.height}px` : 'calc(100dvh - var(--app-inset-top, 0px) - var(--app-inset-bottom, 0px) - 64px)',
           ...(contentStyle || {}),
         } : {
           // ── SAFE-AREA FIT (owner report Dec 21 2026, iOS: "the entire panel

@@ -26,7 +26,7 @@
 // Add one entry per shipped change, with the build number of the push that
 // carried it. Keep it to one short sentence.
 
-export const BUILD_NUMBER = 169;
+export const BUILD_NUMBER = 170;
 
 /**
  * PUSH COUNT — the monotonic per-push counter (git commit count), injected by
@@ -195,6 +195,7 @@ export const CHANGE_LOG = [
   { build: 167, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'The store names under the Add Pickup filter are now in real pickup-time order for the selected day instead of alphabetical, so Kingsway (9:15 AM) comes before Bonnie Doon (11:00 AM), and Sherwood Pk Mall (12:00) before Lakeland Ridge (12:30).' },
   { build: 168, area: 'Offline first', audience: 'everyone', summary: 'Reads are answered from the offline database first: a reload no longer re-reads settings, stores, deliveries or patients from the server, and the websocket plus background syncs keep those local answers current. Boot no longer burns the read budget, so the rate limit errors on load stop.' },
   { build: 169, area: 'Build pipeline', audience: 'everyone', summary: 'An SDK patch from Base44 no longer fires a full Android build: a package bump only rebuilds the APK when a Capacitor dependency actually moved, so opening the editor stops producing a new APK and resetting the version number.' },
+  { build: 170, area: 'Settings panels', audience: 'everyone', summary: 'On phones the Update Android App panel (and other short Settings panels) now fit their content instead of stretching full screen; taller panels still fill the space between the header and bottom bar and scroll inside it.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The north needle now follows the GPS direction of travel whenever the vehicle or driver is moving, so a magnetic mount or magnets in a phone case can no longer drag it off north.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The compass learns its correction from the real course even when the phone does not report a speed or heading, so it stops pointing north while the driver travels another way.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'Holding the compass for a moment clears its stored calibration, for a phone that has been sitting on a magnet.' },
