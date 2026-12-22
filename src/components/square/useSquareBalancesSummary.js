@@ -1578,12 +1578,25 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
   const scopeMarkTouchedAt = await (async () => {
     try {
       const rows = await getAppSettingRows(SPEND_MARKS_KEY).catch(() => []);
-      const val = Array.isArray(rows) && rows.length ? rows[0]?.setting_value : null;
+      // TWO RECORDS SHARE THIS KEY (the stale 2-mark row from Nov 1 and the live
+      // one). Reading rows[0] picked the stale record on some devices, so this
+      // map came back EMPTY, no delivery ever entered the pool by touch, and a
+      // Card Spend click moved nothing on the card. Read every row oldest-first
+      // and let the newest value win per delivery, the same way the marks reader
+      // above resolves duplicates.
+      const ordered = (Array.isArray(rows) ? rows : [])
+        .filter(Boolean)
+        .sort((a, b) => String(a?.updated_date || '').localeCompare(String(b?.updated_date || '')));
       const out = {};
-      for (const [k, v] of Object.entries(val && typeof val === 'object' ? val : {})) {
-        if (!v || typeof v !== 'object' || !v.touchedAt) continue;
-        const t = new Date(v.touchedAt).getTime();
-        if (Number.isFinite(t)) out[k] = t;
+      for (const rec of ordered) {
+        const val = rec?.setting_value;
+        for (const [k, v] of Object.entries(val && typeof val === 'object' ? val : {})) {
+          if (!v || typeof v !== 'object') continue;
+          const raw = v.touchedAt || v.notTappedAt;
+          if (!raw) continue;
+          const t = new Date(raw).getTime();
+          if (Number.isFinite(t)) out[k] = t;
+        }
       }
       return out;
     } catch { return {}; }
