@@ -231,15 +231,21 @@ export const createOfflineSyncPriorityHelpers = ({
     notifySyncStatus({ status: 'loading_priority', date: selectedDateStr });
 
     try {
-      const [existingAppUsers, existingPatients, existingDeliveries, existingCities] = await Promise.all([
-        offlineDB.getAll(offlineDB.STORES.APP_USERS),
-        offlineDB.getAll(offlineDB.STORES.PATIENTS),
-        offlineDB.getAll(offlineDB.STORES.DELIVERIES),
-        offlineDB.getAll(offlineDB.STORES.CITIES)
+      // OWNER REPORT (Dec 22 2026): the tablet's APK and PWA crash all day, the
+      // WebView renderer killed 58 times. This boot probe read EVERY delivery and
+      // every patient out of IndexedDB (decrypted, months of rows) only to print the
+      // counts and ask whether the DB is underpopulated — two full copies of the
+      // largest tables, on every boot, on both shells at once. Counts come from the
+      // store index now, so the same decision is made without materialising the rows.
+      const [userCount, patientCount, deliveryCount, cityCount] = await Promise.all([
+        offlineDB.countStore(offlineDB.STORES.APP_USERS).catch(() => 0),
+        offlineDB.countStore(offlineDB.STORES.PATIENTS).catch(() => 0),
+        offlineDB.countStore(offlineDB.STORES.DELIVERIES).catch(() => 0),
+        offlineDB.countStore(offlineDB.STORES.CITIES).catch(() => 0),
       ]);
 
-      const isUnderPopulated = !existingAppUsers || existingAppUsers.length === 0 || !existingCities || existingCities.length === 0;
-      console.log(`📊 [LoadPriorityData] DB Status: Users=${existingAppUsers?.length || 0}, Cities=${existingCities?.length || 0}, Patients=${existingPatients?.length || 0}, Deliveries=${existingDeliveries?.length || 0}, ForceSync=${isUnderPopulated}`);
+      const isUnderPopulated = !userCount || !cityCount;
+      console.log(`📊 [LoadPriorityData] DB Status: Users=${userCount || 0}, Cities=${cityCount || 0}, Patients=${patientCount || 0}, Deliveries=${deliveryCount || 0}, ForceSync=${isUnderPopulated}`);
 
       if (isUnderPopulated) {
         console.warn('⚠️ [LoadPriorityData] Offline DB underpopulated, initiating comprehensive restore...');

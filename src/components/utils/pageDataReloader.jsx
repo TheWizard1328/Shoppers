@@ -13,28 +13,30 @@ export const pageDataReloader = {
       const mod = await import('./offlineDatabase');
       const { offlineDB } = mod;
 
-      // Always ensure the key stores are readable; pages filter locally
-      const [deliveries, patients, stores, appUsers] = await Promise.all([
-        offlineDB.getAll(offlineDB.STORES.DELIVERIES).catch(() => []),
-        offlineDB.getAll(offlineDB.STORES.PATIENTS).catch(() => []),
-        offlineDB.getAll(offlineDB.STORES.STORES).catch(() => []),
-        offlineDB.getAll(offlineDB.STORES.APP_USERS).catch(() => []),
-      ]);
-
       // Optionally derive a small page-facing snapshot (non-destructive)
       const selectedDate = typeof filters?.selectedDate === 'string' ? filters.selectedDate : format(new Date(), 'yyyy-MM-dd');
 
-      if (pageName === 'Dashboard') {
-        // Minimal prep: confirm we have some data for the selected date (no network calls)
-        const hasToday = deliveries?.some(d => d?.delivery_date === selectedDate);
-        result.prepared = true;
-        result.meta = { hasSelectedDateData: !!hasToday };
-      } else if (pageName === 'Deliveries') {
-        // Provide a tiny filtered list for immediate UX (pages still use global state)
-        const quick = (deliveries || []).filter(d => d?.delivery_date === selectedDate).slice(0, 50);
-        result.prepared = true;
-        result.preview = { deliveries: quick };
+      // OWNER REPORT (Dec 22 2026): the tablet's APK and PWA "keep crashing all day"
+      // — the WebView renderer is killed 58 times (native crash log) and both shells
+      // restart within seconds of each other. This reloader was a pure memory cost:
+      // it read the ENTIRE delivery store plus every patient, store and app user on
+      // every page change (months of rows, decrypted) to answer "does this date have
+      // data?" and to hand back a 50-row preview. Two app instances doing that at
+      // once on a tablet is exactly the spike that gets a renderer killed.
+      // It now reads only the selected date's deliveries (date index) and only the
+      // patients store when the Patients page asks for it. Nothing else used the
+      // store or app-user arrays, so they are no longer read at all.
+      if (pageName === 'Dashboard' || pageName === 'Deliveries') {
+        const dayRows = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDate).catch(() => []);
+        if (pageName === 'Dashboard') {
+          result.prepared = true;
+          result.meta = { hasSelectedDateData: (dayRows || []).length > 0 };
+        } else {
+          result.prepared = true;
+          result.preview = { deliveries: (dayRows || []).slice(0, 50) };
+        }
       } else if (pageName === 'Patients') {
+        const patients = await offlineDB.getAll(offlineDB.STORES.PATIENTS).catch(() => []);
         result.prepared = true;
         result.preview = { patients: (patients || []).slice(0, 50) };
       } else {

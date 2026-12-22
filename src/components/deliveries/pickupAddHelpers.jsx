@@ -4,7 +4,7 @@
  * Called from DeliveryForm.jsx when isPickupMode is true.
  */
 
-import { resolvePickupTimeWindow } from './deliveryAddHelpers';
+import { resolvePickupDefaultWindow } from './pickupWindowDefaults';
 import { buildPickupStagedDelivery } from './deliveryStagingHelpers';
 import { loadStatHolidays, isStatHoliday } from '../utils/statHolidayResolver';
 import { executeOfflineBatchAction } from '../utils/offlineBatchAction';
@@ -71,7 +71,21 @@ export const addPickupToRoute = async ({
     ? formData.cod_total_amount_required / 100
     : 0;
 
-  const timeSlot = formData.ampm_deliveries || 'AM';
+  // OWNER SPEC (Dec 22 2026): the Add Pickup tab now shows the pickup's start and
+  // end time. When the user has typed his own times they win; otherwise the window
+  // comes from the store's AM/PM slot for that date, skipping a slot the store has
+  // already completed and landing on 18:00-19:00 when both are done.
+  const formHasTimes = formData._pickupTimesTouched === true && !!String(formData.delivery_time_start || '').trim();
+  const defaultWindow = formHasTimes
+    ? null
+    : resolvePickupDefaultWindow({
+        store,
+        deliveryDate: formData.delivery_date,
+        allDeliveries,
+        stagedDeliveries,
+      });
+
+  const timeSlot = formHasTimes ? (formData.ampm_deliveries || 'AM') : (defaultWindow?.slot || formData.ampm_deliveries || 'AM');
 
   const pickupToCreate = buildPickupStagedDelivery({
     formData,
@@ -84,11 +98,15 @@ export const addPickupToRoute = async ({
     ],
   });
 
-  const pickupTimes = resolvePickupTimeWindow({
-    store,
-    deliveryDate: formData.delivery_date,
-    timeSlot,
-  });
+  const pickupTimes = formHasTimes
+    ? {
+        delivery_time_start: String(formData.delivery_time_start || '').trim(),
+        delivery_time_end: String(formData.delivery_time_end || '').trim(),
+      }
+    : {
+        delivery_time_start: defaultWindow.start,
+        delivery_time_end: defaultWindow.end,
+      };
 
   // Build list of all pickups (existing + newly created in this batch) to avoid tracking number collisions
   const routeDeliveriesForDriver = [

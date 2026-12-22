@@ -55,6 +55,7 @@ import CyclingLocationSearch from './CyclingLocationSearch';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
 import { useWinterModeEnabled } from '@/components/utils/travelModeDisplay';
 import { resolveModeSwitchStart } from '@/components/utils/cyclingAcceptAnchor';
+import { resolvePickupDefaultWindow } from './pickupWindowDefaults';
 
 
 const CheckboxField = ({ id, label, checked, onChange, disabled, tooltip }) =>
@@ -665,6 +666,45 @@ export default function DeliveryFormView({
     }
     return filterRowsByCompany(base, formCompanyIds);
   }, [availableStores, formCompanyStoreIds, formCompanyIds]);
+
+  // ── PICKUP START / END TIME DEFAULTS (owner spec Dec 22 2026) ──────────────
+  // "have delivery start time and delivery end time options right above the pickup
+  // note section ... a default set of times entered in once a pickup location has
+  // been selected based on the current time of day using the stores default a.m. or
+  // p.m. pickup times if available. If that selected store has already been
+  // completed for the a.m. then it will use the PM times if the PM time is already
+  // completed then we will use a 6:00 p.m. to 7:00 p.m. time."
+  //
+  // Fires once per store+date, so a time the user typed by hand is never overwritten
+  // by a re-render, and switching store or date re-defaults. The touched flag rides
+  // on formData so the save path (pickupAddHelpers) knows the typed window wins.
+  const pickupWindowKeyRef = useRef('');
+  useEffect(() => {
+    if (!isPickupMode || delivery) return;
+    const activeStoreId = String(formData.store_id || '').split('_')[0];
+    if (!activeStoreId) return;
+    const store = (pickupScopedStores || []).find(
+      (s) => s && (String(s.id) === activeStoreId || String(s._originalStoreId || '') === activeStoreId)
+    );
+    if (!store) return;
+    const key = `${activeStoreId}|${formData.delivery_date || ''}`;
+    if (pickupWindowKeyRef.current === key) return;
+    const win = resolvePickupDefaultWindow({
+      store,
+      deliveryDate: formData.delivery_date,
+      allDeliveries,
+      stagedDeliveries,
+    });
+    pickupWindowKeyRef.current = key;
+    setFormData((prev) => ({
+      ...prev,
+      delivery_time_start: win.start,
+      delivery_time_end: win.end,
+      ampm_deliveries: win.slot,
+      _pickupTimesTouched: false,
+      _pickupWindowAuto: win.bothCompleted ? 'late' : 'slot',
+    }));
+  }, [isPickupMode, delivery, formData.store_id, formData.delivery_date, pickupScopedStores, allDeliveries, stagedDeliveries, setFormData]);
 
   const driverDefaultPickupVariants = (driverId) => {
     if (!driverId) return [];
@@ -2268,10 +2308,36 @@ export default function DeliveryFormView({
                           </div>
                         </div> :
 
+                      <>
+                      {isPickupMode &&
+                      <div className="flex gap-3">
+                        <div className="flex-1 space-y-1">
+                          <Label className="text-sm font-semibold text-body">Delivery Start Time</Label>
+                          <Input
+                            type="time"
+                            value={formData.delivery_time_start || ''}
+                            onChange={(e) => setFormData((prev) => ({ ...prev, delivery_time_start: e.target.value, _pickupTimesTouched: true }))}
+                            onClick={(e) => { try { e.currentTarget.showPicker?.(); } catch {} }}
+                            disabled={isSaving}
+                            className="h-9" />
+                        </div>
+                        <div className="flex-1 space-y-1">
+                          <Label className="text-sm font-semibold text-body">Delivery End Time</Label>
+                          <Input
+                            type="time"
+                            value={formData.delivery_time_end || ''}
+                            onChange={(e) => setFormData((prev) => ({ ...prev, delivery_time_end: e.target.value, _pickupTimesTouched: true }))}
+                            onClick={(e) => { try { e.currentTarget.showPicker?.(); } catch {} }}
+                            disabled={isSaving}
+                            className="h-9" />
+                        </div>
+                      </div>
+                      }
                       <div className="space-y-1">
                           <Label className="text-sm font-semibold text-body">Pickup Notes</Label>
                           <Textarea value={formData.delivery_notes || ''} onChange={(e) => setFormData((prev) => ({ ...prev, delivery_notes: e.target.value }))} placeholder="Notes for this pickup..." className="flex w-full rounded-md border border-input bg-transparent px-3 py-2 shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 md:text-sm text-sm resize-none min-h-[85px]" disabled={isSaving} />
                         </div>
+                      </>
                       }
                     </div>
                     }
