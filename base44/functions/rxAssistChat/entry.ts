@@ -1246,6 +1246,14 @@ Deno.serve(async (req) => {
           category: escalation.category,
           priority: escalation.priority,
           summary: escalation.summary,
+          // OWNER REQUEST (Dec 21 2026): the push has to say what the user
+          // actually reported and what the screenshot showed, so the owner can
+          // judge it from the notification instead of opening the ticket blind.
+          user_words: question ? question.slice(0, 300) : null,
+          screen: screen?.screen || null,
+          vision_findings: screen && Array.isArray(screen?.anomalies) && screen.anomalies.length
+            ? String(screen.anomalies.join('; ')).slice(0, 300)
+            : null,
           has_image: !!imageUrl,
           image_url: imageUrl || null,
         };

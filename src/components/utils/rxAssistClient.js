@@ -112,8 +112,19 @@ export async function notifyOwnerOfEscalation(escalation, currentUser) {
     const admins = (typeof window !== 'undefined' && Array.isArray(window.__appUsers))
       ? window.__appUsers.filter((u) => u && ((Array.isArray(u.app_roles) && u.app_roles.includes('admin')) || u.role === 'admin'))
       : [];
-    const title = `RxAssist escalation (${escalation.priority})`;
-    const bodyText = `${String(escalation.category || 'issue').replace(/_/g, ' ')}: ${escalation.summary || 'New support ticket'} — from ${currentUser?.user_name || 'a user'}`;
+    const title = `RxAssist ${escalation.category === 'bug' ? 'bug report' : 'escalation'} (${escalation.priority})`;
+    // OWNER REQUEST (Dec 21 2026): a forwarded bug report must say what the user
+    // reported and what the screenshot showed, not just "new support ticket".
+    // The screenshot itself is stored on the ticket (image_url) and shows in the
+    // triage list; the notification carries the readable part.
+    const parts = [
+      escalation.user_words ? `They said: ${escalation.user_words}` : (escalation.summary || 'New support ticket'),
+      escalation.screen ? `Screen: ${escalation.screen}` : null,
+      escalation.vision_findings ? `Screenshot shows: ${escalation.vision_findings}` : null,
+      escalation.has_image ? 'Screenshot attached to the ticket.' : null,
+      `From ${currentUser?.user_name || 'a user'}`,
+    ].filter(Boolean);
+    const bodyText = parts.join(' · ').slice(0, 900);
     await Promise.all(
       admins
         .map((a) => a.user_id || a.id)
