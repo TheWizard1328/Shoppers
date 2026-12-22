@@ -15,6 +15,14 @@
  *                         navigating to `data.url` if provided (deep link)
  */
 
+// Icons are declared before ANY function so no handler can hit a TDZ on them.
+// OWNER SPEC (Dec 22 2026): one app icon everywhere. Same-origin bundle copies of the
+// transparent globe mark, so notifications show the same icon and still work offline.
+const ICON_192 = '/icons/icon-192-v2.png';
+// Status-bar badge: the mark drawn for 24dp, monochrome and borderless (owner report Dec 22 2026).
+const BADGE = '/icons/notify-badge.png';
+const ICON_512 = '/icons/icon-512-v2.png';
+
 const SW_VERSION = 'v20';
 const CACHE_PREFIX = 'here-tiles';
 
@@ -583,7 +591,7 @@ async function showTrackingNotification(data = {}) {
   const options = {
     body,
     icon: ICON_192,
-    badge: ICON_192,
+    badge: BADGE,
     tag: TRACKING_TAG,
     requireInteraction: true, // Persistent — won't auto-dismiss
     silent: true, // No sound — this is a status indicator, not an alert
@@ -641,10 +649,6 @@ async function hideTrackingNotification() {
 // or the event may not fire at all. Consolidating into one SW eliminates this
 // race entirely.
 
-// OWNER SPEC (Dec 22 2026): one app icon everywhere. Same-origin bundle copies of the
-// transparent globe mark, so notifications show the same icon and still work offline.
-const ICON_192 = '/icons/icon-192-v2.png';
-const ICON_512 = '/icons/icon-512-v2.png';
 
 // OWNER REPORT (Dec 19 2026): notifications were opening "wizardworxx.com"
 // instead of rxdeliver.wizardworxx.com. The bare and www hosts still serve the
@@ -846,7 +850,7 @@ self.addEventListener('push', (event) => {
   const options = {
     body: payload.body || '',
     icon: payload.icon || ICON_192,
-    badge: payload.badge || ICON_192,
+    badge: BADGE,
     tag: payload.tag || undefined,
     renotify: !!payload.tag,
     requireInteraction: payload.requireInteraction != null ? !!payload.requireInteraction : true,
@@ -970,7 +974,7 @@ self.addEventListener('notificationclick', (event) => {
             ? `Thanks. Your payroll${periodEnd ? ` for the period ending ${periodEnd}` : ''} is confirmed.`
             : 'Open RxDeliver and confirm from the payroll page.',
           icon: ICON_192,
-          badge: ICON_192,
+          badge: BADGE,
           tag: 'payroll-confirm-result',
           data: { url: '/DriverPayroll' }
         }

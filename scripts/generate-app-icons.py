@@ -19,7 +19,7 @@ is exactly how the Beverly / Londonderry shortcut looks today.
 Run:  python3 scripts/generate-app-icons.py
 """
 from pathlib import Path
-from PIL import Image
+from PIL import Image, ImageDraw
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -94,6 +94,45 @@ for res in ANDROID_RES:
     for density, size in FOREGROUND_DENSITIES.items():
         # Adaptive foreground: transparent, sits over the white background layer.
         written.append(save(render(size, LAUNCHER_ART_FRACTION), res / f'mipmap-{density}' / 'ic_launcher_foreground.png'))
+
+# --- Status-bar / notification small icon ------------------------------------------------
+# OWNER REPORT (Dec 22 2026): "the actual little mini icon in the collapsed notification
+# shade ... it's a white box with a black border and a black itty bitty image of our app
+# icon ... at least enlarge it a bit without the border."
+#
+# The Android status-bar slot is ~24dp and the system draws it as a MONOCHROME silhouette,
+# so the full mark (globe + swoosh + wordmark) downscales to an unreadable blob: the
+# wordmark is 20% of the art and the swoosh disappears. The badge is therefore the mark's
+# ESSENCE drawn for that size - the globe ring with the pharmacy cross inside - filling the
+# canvas edge to edge with no border and no padding, which is the enlargement the owner
+# asked for. Same file feeds Chrome's web-push badge and the APK's ic_stat_notify, so both
+# surfaces show one thing.
+NOTIFY_CANVAS = 384
+
+
+def render_notify(size):
+    canvas = Image.new('RGBA', (NOTIFY_CANVAS, NOTIFY_CANVAS), (0, 0, 0, 0))
+    d = ImageDraw.Draw(canvas)
+    ring = int(NOTIFY_CANVAS * 0.085)
+    d.ellipse((ring // 2, ring // 2, NOTIFY_CANVAS - ring // 2, NOTIFY_CANVAS - ring // 2),
+              outline=(255, 255, 255, 255), width=ring)
+    arm = int(NOTIFY_CANVAS * 0.26)
+    thick = int(NOTIFY_CANVAS * 0.17)
+    cx = cy = NOTIFY_CANVAS // 2
+    d.rectangle((cx - arm, cy - thick // 2, cx + arm, cy + thick // 2), fill=(255, 255, 255, 255))
+    d.rectangle((cx - thick // 2, cy - arm, cx + thick // 2, cy + arm), fill=(255, 255, 255, 255))
+    return canvas.resize((size, size), Image.LANCZOS)
+
+
+# Chrome (web push) draws this as the status-bar badge.
+written.append(save(render_notify(96), ROOT / 'public' / 'icons' / 'notify-badge.png'))
+
+# Android APK small icon, one per density (24dp).
+NOTIFY_DENSITIES = {'mdpi': 24, 'hdpi': 36, 'xhdpi': 48, 'xxhdpi': 72, 'xxxhdpi': 96}
+for density, size in NOTIFY_DENSITIES.items():
+    written.append(save(render_notify(size),
+                        ROOT / 'capacitor' / 'android' / 'app' / 'src' / 'main' / 'res'
+                        / f'drawable-{density}' / 'ic_stat_notify.png'))
 
 # --- iOS app icon (opaque, 1024) --------------------------------------------------------
 written.append(save(
