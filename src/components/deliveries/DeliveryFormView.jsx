@@ -612,27 +612,39 @@ export default function DeliveryFormView({
     });
   };
 
-  const autoCheckDriverDefaultPickups = (driverId) => {
-    if (!driverId) return;
+  const driverDefaultPickupVariants = (driverId) => {
+    if (!driverId) return [];
     const date = formData.delivery_date;
-    const candidates = getDefaultPickupVariantIdsForDriver(driverId, date)
+    return getDefaultPickupVariantIdsForDriver(driverId, date)
       .map((variantId) => (availableStores || []).find((s) => s && s.id === variantId))
       .filter(Boolean)
       .filter((variant) => !pickupAlreadyInDriverRoute(variant._originalStoreId || variant.id, driverId, date));
-    if (candidates.length === 0) return;
-    const first = candidates[0];
+  };
+
+  const autoCheckDriverDefaultPickups = (driverId, { reset = false } = {}) => {
+    if (!driverId) return [];
+    const candidates = driverDefaultPickupVariants(driverId);
+    if (candidates.length === 0 && !reset) return [];
+    const first = candidates[0] || null;
     setSelectedPickupStoreIds((prev) => {
-      const next = new Set(prev);
+      // RESET (owner report Dec 22 2026): "when a user selects the Add Pickup tab it
+      // is remembering any prior checked stores if the tab was selected then changed
+      // and selected again with a different driver". A driver change now clears the
+      // previous driver's ticks and leaves ONLY this driver's missing stores.
+      const next = reset ? new Set() : new Set(prev);
       candidates.forEach((variant) => next.add(variant.id));
       return next;
     });
     // Fill the pickup slot fields only when nothing is chosen yet, so a manual pick wins.
-    setSelectedPickupOption((prev) => prev || first.id);
-    setFormData((prev) => (prev.store_id ? prev : {
-      ...prev,
-      store_id: first._originalStoreId || first.id,
-      ampm_deliveries: first._timeSlot || 'AM',
-    }));
+    if (first) {
+      setSelectedPickupOption((prev) => (reset ? first.id : (prev || first.id)));
+      setFormData((prev) => ((!reset && prev.store_id) ? prev : {
+        ...prev,
+        store_id: first._originalStoreId || first.id,
+        ampm_deliveries: first._timeSlot || 'AM',
+      }));
+    }
+    return candidates;
   };
 
   // OWNER SPEC (Dec 22 2026): "if a driver selects the Add Pickup tab on the Add to
@@ -643,6 +655,10 @@ export default function DeliveryFormView({
   // the first paint would mark the pair done and leave the tab blank. Leaving the tab
   // clears the guard so coming back fills again.
   const pickupAutoFillKeyRef = React.useRef(null);
+  // Which driver+date the current ticks were filled for. Kept across tab exits so
+  // coming back to the SAME driver keeps the manual ticks, while a different driver
+  // or date clears the previous driver's ticks before filling.
+  const pickupAutoFillOwnerRef = React.useRef({ driverId: null, date: null });
   React.useEffect(() => {
     if (!isPickupMode || isInterStoreMode || delivery) {
       if (!isPickupMode) pickupAutoFillKeyRef.current = null;
@@ -651,11 +667,16 @@ export default function DeliveryFormView({
     const driverId = formData.driver_id;
     const date = formData.delivery_date;
     if (!driverId || !date) return;
-    const key = `${driverId}|${String(date).slice(0, 10)}`;
+    const day = String(date).slice(0, 10);
+    const key = `${driverId}|${day}`;
     if (pickupAutoFillKeyRef.current === key) return;
     if (!(availableStores || []).length) return;
+    const owner = pickupAutoFillOwnerRef.current;
+    // Only a real change of driver or date clears what is already ticked.
+    const changed = !!(owner.driverId || owner.date) && (owner.driverId !== driverId || owner.date !== day);
     pickupAutoFillKeyRef.current = key;
-    autoCheckDriverDefaultPickups(driverId);
+    pickupAutoFillOwnerRef.current = { driverId, date: day };
+    autoCheckDriverDefaultPickups(driverId, { reset: changed });
   }, [isPickupMode, isInterStoreMode, delivery, formData.driver_id, formData.delivery_date, availableStores]);
 
   // NOTE: Driver auto-set from patient selection is handled in DeliveryForm's handlePatientSelect
@@ -1576,7 +1597,7 @@ export default function DeliveryFormView({
                         setFormData((prev) => ({ ...prev, driver_id: newDriverId, driver_name: newDriverName }));
                         // Auto-check this driver's default pickup locations (never one already
                         // in their route) — owner rule Nov 19 2026.
-                        autoCheckDriverDefaultPickups(newDriverId);
+                        autoCheckDriverDefaultPickups(newDriverId, { reset: isPickupMode });
                         setForceOpenDriverSelect(false);
                       }} disabled={isSaving}>
                         <SelectTrigger className="h-9"><SelectValue placeholder="Select driver" /></SelectTrigger>
