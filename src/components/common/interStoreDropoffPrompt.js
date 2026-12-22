@@ -30,6 +30,15 @@ export function promptInterStoreDropoff({
     return Promise.resolve({ confirmed: false });
   }
 
+  // OWNER RULE (Dec 22 2026): "a canceled interstore pickup does not show the
+  // confirmation dialog for creating an interstore drop off." A cancelled
+  // pickup has nothing to hand over, so the dialog must never open for it, no
+  // matter which path reaches this helper (menu Complete, inline Complete, a
+  // stale card that still had the stop mounted, or a retried action).
+  if (String(delivery?.status || '') === 'cancelled') {
+    return Promise.resolve({ confirmed: false, skippedBecauseCancelled: true });
+  }
+
   // Open the dialog right away so the user sees a prompt (not a frozen spinner).
   // The "Yes, create" button stays disabled until a matching ISD patient is
   // resolved by the backend lookup below — the empty state already shows the

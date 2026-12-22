@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { setImmersiveUiBlocker, clearImmersiveUiBlocker } from "../dashboard/immersiveUiBlockers";
 import RestartConfirmDialog from "./RestartConfirmDialog";
+import InterStoreCancelDialog from "./InterStoreCancelDialog";
+import { interStoreLegLabel } from "./cancelInterStoreStop";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -138,6 +140,14 @@ export default function StopCardFooterMenu(props) {
     canManageStop
   );
 
+  // ── INTERSTORE CANCEL (owner request Dec 22 2026) ────────────────────────
+  // An inter-store stop is a DELIVERY, not a store pickup, so the Fail/Cancel
+  // item above deliberately excludes it (!isInterStore) and it had no cancel
+  // path at all. This one covers it: available while the leg is still open, on
+  // either leg, and it cancels the paired leg with it.
+  const isOpenInterStoreStop = !!(isInterStore && !['completed', 'failed', 'cancelled'].includes(String(delivery?.status || '')));
+  const canShowInterStoreCancel = !!(isOpenInterStoreStop && canManageStop);
+
   const canShowFailCancel = !!(!isDispatcherOnly && onStatusUpdate && canManageStop && (
     isActivePickup || (isActiveDelivery && (isNextDelivery || canShowComplete))
   ) && !isInterStore);
@@ -173,6 +183,7 @@ export default function StopCardFooterMenu(props) {
   const hasPendingStoreDeliveries = pendingStoreDeliveryCount > 0;
 
   const [open, setOpen] = useState(false);
+  const [showInterStoreCancelDialog, setShowInterStoreCancelDialog] = useState(false);
   // IMMERSIVE GATE (owner rule Dec 3 2026): an open stop-card menu keeps
   // immersive mode off so the popup cannot be yanked away mid-tap.
   useEffect(() => {
@@ -204,6 +215,14 @@ export default function StopCardFooterMenu(props) {
 
   return (
     <>
+      <InterStoreCancelDialog
+        open={showInterStoreCancelDialog}
+        onClose={() => setShowInterStoreCancelDialog(false)}
+        delivery={delivery}
+        currentUser={currentUser}
+        appUsers={props.appUsers || []}
+        allDeliveries={allDeliveries}
+      />
       <RestartConfirmDialog
         open={showRestartDialog}
         onClose={() => setShowRestartDialog(false)}
@@ -262,6 +281,11 @@ export default function StopCardFooterMenu(props) {
                 <CheckCircle className="w-5 h-5 mr-2" />Complete
               </DropdownMenuItem>
             </>
+          )}
+          {canShowInterStoreCancel && (
+            <DropdownMenuItem inset={false} onPointerDownCapture={(e) => { closeMenu(); dispatchBleReconnect?.(); blockCardToggle(e); e.stopPropagation(); setShowInterStoreCancelDialog(true); }} onClick={(e) => { e.preventDefault(); e.stopPropagation(); }} className="flex cursor-pointer items-center text-red-500 dark:text-red-400 text-base py-2.5 md:py-1.5 focus:bg-red-50 dark:bg-red-950 dark:focus:bg-red-950 focus:text-red-700 dark:focus:text-red-300">
+              <XCircle className="w-5 h-5 mr-2" />Cancel InterStore {interStoreLegLabel(delivery)}
+            </DropdownMenuItem>
           )}
           {/* Owner rule (Sep 19, 2026): Cancel Pickup is HIDDEN (not disabled) when the store has pending
               deliveries; patient stops still show Mark as Failed. Delete stays ENABLED — the confirm dialog

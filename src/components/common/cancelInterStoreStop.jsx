@@ -1,0 +1,176 @@
+/**
+ * cancelInterStoreStop.jsx
+ * OWNER REQUEST (Dec 22 2026): "I now need a cancel option for interstore
+ * pickups. Not only in the pop-up menu on the stock card but also in the edit
+ * form." Plus two follow-ups: "a canceled interstore pickup does not show the
+ * confirmation dialog for creating an interstore drop off" and "a canceled
+ * interstore pickup also counts as a paid delivery as though it was completed".
+ *
+ * A CANCEL is not a DELETE. The transfer record stays on the route (status
+ * 'cancelled', a terminal state the rest of the app already understands, and
+ * Restart can revive it), because a deleted inter-store leg would leave the
+ * paired leg and the payroll trail pointing at nothing.
+ *
+ * THE PAIR: an inter-store transfer is two Delivery rows. ISD.puid ===
+ * ISP.stop_id (the same link enforceIspBeforeIsd uses to keep the drop-off after
+ * its pickup). Cancelling one leg cancels the other unfinished leg too, so the
+ * driver is never sent to drop off something that was never picked up.
+ *
+ * PAY: the pickup leg is paid as though it had been completed (the driver still
+ * drove to the source store). The drop-off leg is NOT paid, otherwise a
+ * cancelled transfer would bill two deliveries for one trip; the payroll side
+ * pays only cancelled PICKUP legs.
+ */
+import { base44 } from '@/api/base44Client';
+import { offlineDB } from '@/components/utils/offlineDatabase';
+import { updateDelivery } from '@/components/utils/entityMutations';
+import { sendDeliveryMessage } from '@/components/utils/deliveryMessaging';
+import { getDeliveryType } from '@/components/utils/deliveryTypeUtils';
+
+const TERMINAL = ['completed', 'failed', 'cancelled'];
+
+/** 'Pickup' or 'Drop Off' — the wording used on every button and message. */
+export const interStoreLegLabel = (delivery) =>
+  (getDeliveryType(delivery) === 'ISD' ? 'Drop Off' : 'Pickup');
+
+/** Human name for the transfer, e.g. "Kingsway to Bonnie Doon". */
+export const interStoreTransferName = (delivery) => {
+  const from = delivery?._interstore_source_name || '';
+  const to = delivery?._interstore_dest_name || '';
+  if (from && to) return `${from} to ${to}`;
+  return delivery?.patient_name || 'InterStore transfer';
+};
+
+/** Reads the cached deliveries offline-first so no network call is needed. */
+async function cachedDeliveries(delivery) {
+  let rows = [];
+  try {
+    rows = (await offlineDB.getAll(offlineDB.STORES.DELIVERIES)) || [];
+  } catch (_) { rows = []; }
+  if (rows.length) return rows;
+  try {
+    rows = await base44.entities.Delivery.filter(
+      { delivery_date: delivery?.delivery_date }, '-created_date', 500,
+    );
+  } catch (_) { rows = []; }
+  return rows || [];
+}
+
+/**
+ * The other leg of the same transfer, or null.
+ *
+ * THE LINK IS THE SHARED puid, NOT ISD.puid === ISP.stop_id. routeRules.js
+ * documents that stop_id link, but it does not hold in the real data: of 66
+ * inter-store drop-offs in Oct-Dec 2026 only 2 matched an ISP that way. What the
+ * records actually share is `puid` plus the same source/destination pair
+ * (e.g. ISP puid 'vUs' and its ISD both carry Lakeland Ridge -> Sherwood Pk
+ * Mall). puid alone is not unique either (two unrelated transfers on Dec 17 both
+ * used 'Wkm' from different sources), so the source/destination pair is required
+ * whenever both sides carry it. Same-day is preferred; a next-day drop-off
+ * created for the same transfer still matches, because cancelling the pickup
+ * means those bags never leave.
+ */
+export async function findInterStorePartner(delivery, rows = null) {
+  const type = getDeliveryType(delivery);
+  if (type !== 'ISP' && type !== 'ISD') return null;
+  const selfPuid = String(delivery?.puid || '');
+  if (!selfPuid) return null;
+
+  const list = rows || await cachedDeliveries(delivery);
+  const wantType = type === 'ISP' ? 'ISD' : 'ISP';
+  const selfSource = String(delivery?._interstore_source_id || '');
+  const selfDest = String(delivery?._interstore_dest_id || '');
+
+  const candidates = (list || []).filter((d) => {
+    if (!d || d.id === delivery.id) return false;
+    if (getDeliveryType(d) !== wantType) return false;
+    if (String(d.puid || '') !== selfPuid) return false;
+    const source = String(d._interstore_source_id || '');
+    const dest = String(d._interstore_dest_id || '');
+    // Both sides carry the pair: it must be the SAME pair.
+    if (selfSource && source && selfSource !== source) return false;
+    if (selfDest && dest && selfDest !== dest) return false;
+    return true;
+  });
+  if (!candidates.length) return null;
+  const sameDay = candidates.filter((d) => d.delivery_date === delivery.delivery_date);
+  return (sameDay.length ? sameDay : candidates)[0];
+}
+
+/**
+ * Cancel an inter-store stop (and its unfinished partner leg).
+ * Returns { cancelled: [ids], partner, leg } — or null when there was nothing
+ * to cancel.
+ */
+export async function cancelInterStoreStop({ delivery, currentUser, appUsers = [], rows = null }) {
+  if (!delivery?.id) return null;
+  const type = getDeliveryType(delivery);
+  if (type !== 'ISP' && type !== 'ISD') return null;
+  if (TERMINAL.includes(String(delivery.status || ''))) return null;
+
+  const partner = await findInterStorePartner(delivery, rows);
+  const leg = interStoreLegLabel(delivery);
+  const transfer = interStoreTransferName(delivery);
+
+  const targets = [delivery];
+  if (partner && !TERMINAL.includes(String(partner.status || ''))) targets.push(partner);
+
+  const cancelled = [];
+  for (const target of targets) {
+    const patch = {
+      status: 'cancelled',
+      // A cancelled stop must never stay the route's next stop. The optimizer
+      // run below re-elects the real next stop; this only drops the dead one.
+      ...(target.isNextDelivery === true ? { isNextDelivery: false } : {}),
+    };
+    try {
+      await updateDelivery(target.id, patch, { skipSmartRefresh: true });
+      cancelled.push(target.id);
+    } catch (err) {
+      console.warn('[InterStoreCancel] update failed', target?.id, err?.message || err);
+    }
+  }
+
+  // Tell the assigned driver, in-app, the same way a cancelled store pickup does.
+  const driverId = delivery.driver_id || partner?.driver_id;
+  const driverDate = delivery.delivery_date;
+  if (driverId) {
+    try {
+      const driverAppUser = (appUsers || []).find((u) => u?.user_id === driverId || u?.id === driverId);
+      const senderId = currentUser?.id || 'system';
+      const senderName = currentUser?.user_name || currentUser?.full_name || 'Dispatcher';
+      await sendDeliveryMessage({
+        senderId,
+        senderName,
+        receiverId: driverId,
+        receiverName: driverAppUser?.user_name || driverAppUser?.full_name || 'Driver',
+        content: `🚫 InterStore ${leg.toLowerCase()} cancelled: ${transfer}. No drop off needed.`,
+      }).catch(() => {});
+    } catch (_) { /* messaging is best effort */ }
+  }
+
+  // Refresh the route so polylines, ETAs and the next flag follow the cancel.
+  if (driverId && driverDate) {
+    try {
+      const { performRouteOptimization } = await import('@/components/utils/routeOptimizationCoordinator');
+      await performRouteOptimization({
+        driverId,
+        deliveryDate: driverDate,
+        preserveExistingOrder: true,
+        bypassDriverStatus: true,
+        source: 'cancel_interstore',
+      }).catch(() => {});
+    } catch (_) { /* the write already landed */ }
+  }
+
+  window.dispatchEvent(new CustomEvent('deliveriesUpdated', {
+    detail: {
+      triggeredBy: 'cancelInterStore',
+      driverId,
+      deliveryDate: driverDate,
+      updatedDeliveryIds: cancelled,
+    },
+  }));
+
+  return { cancelled, partner, leg, transfer };
+}

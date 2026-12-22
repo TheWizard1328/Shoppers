@@ -1191,10 +1191,17 @@ export function useStopCardCompletionActions({
           || String(delivery?._interstore_stop_type || '').toLowerCase() === 'pickup'
           || !!delivery?._interstore_source_id
         );
-        if (pickupDeliveryIsISP) {
+        // OWNER RULE (Dec 22 2026): a cancelled interstore pickup never prompts for
+        // a drop off — there is nothing to hand over. Guarded here as well as in
+        // promptInterStoreDropoff so no completion path can reach the dialog.
+        const _ispIsCancelled = String(delivery?.status || '') === 'cancelled';
+        if (pickupDeliveryIsISP && _ispIsCancelled) {
+          console.log('[ISP] drop-off prompt skipped: this inter-store pickup is cancelled');
+        }
+        if (pickupDeliveryIsISP && !_ispIsCancelled) {
           console.warn(`[ISP] completion prompt armed for ${String(delivery?.delivery_id || delivery?.id)} (id=${_ispIdUpper.startsWith('ISP') ? 'ISP' : 'no'} notes=${_ispSaysPickup ? 'yes' : 'no'} nameTag=${/\(\s*ISP\s*\)/i.test(_ispNameText) ? 'yes' : 'no'} patient=${_ispPatient?.full_name || 'none'})`);
         }
-        if (pickupDeliveryIsISP) {
+        if (pickupDeliveryIsISP && !_ispIsCancelled) {
           const ispPromptOutcome = await promptInterStoreDropoff({
             delivery,
             setInterStoreMatch,

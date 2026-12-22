@@ -8,7 +8,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
-import { Search, ArrowRight, MapPin, Phone, Route, X } from 'lucide-react';
+import { Search, ArrowRight, MapPin, Phone, Route, X, XCircle } from 'lucide-react';
+import InterStoreCancelDialog from '@/components/common/InterStoreCancelDialog';
+import { interStoreLegLabel } from '@/components/common/cancelInterStoreStop';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
@@ -288,7 +290,18 @@ function sortLocations(list, sortMap, originLat, originLng) {
   });
 }
 
-export default function InterStoreFormContent({ formData, setFormData, isSaving, currentUser, stores, onReady, delivery, isAddToRouteMode, selectedDriver = null, searchClearTick = 0, wide = false }) {
+export default function InterStoreFormContent({ formData, setFormData, isSaving, currentUser, stores, onReady, delivery, isAddToRouteMode, selectedDriver = null, searchClearTick = 0, wide = false, allDeliveries = null, appUsers = [], onCancelled = null }) {
+  // OWNER REQUEST (Dec 22 2026): the InterStore edit form needs its own cancel
+  // option, not just the stop card's pop-up menu. Same dialog, same behaviour, so
+  // the two surfaces cannot drift. Only for an existing, still-open inter-store
+  // stop — a brand new transfer is abandoned by closing the form.
+  const [showCancelDialog, setShowCancelDialog] = useState(false);
+  const isOpenInterStoreEdit = !!(delivery
+    && (String(delivery.delivery_id || '').toUpperCase().startsWith('ISP-')
+      || String(delivery.delivery_id || '').toUpperCase().startsWith('ISD-')
+      || delivery._interstore_source_id
+      || delivery._interstore_dest_id)
+    && !['completed', 'failed', 'cancelled'].includes(String(delivery.status || '')));
   // OWNER SPEC Nov 17 2026: no-mobile rows for the time fields, and the GPS
   // badge needs the interstore endpoint (To wins, else From) to draw its map.
   const { isMobile: interStoreIsMobile } = useDevice();
@@ -812,6 +825,32 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
               disabled={isSaving} />
         
       </div>
+
+      {/* OWNER REQUEST (Dec 22 2026): cancel this inter-store stop from the edit
+          form. Red outline, separate from the save button, and it confirms first
+          because it also cancels the paired leg. */}
+      {isOpenInterStoreEdit &&
+      <div className="flex justify-end pt-1">
+          <button
+          type="button"
+          onClick={() => setShowCancelDialog(true)}
+          disabled={isSaving}
+          className="inline-flex items-center gap-1.5 rounded-md border border-red-300 dark:border-red-800 px-3 py-2 text-sm font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950 disabled:opacity-50">
+            <XCircle className="w-4 h-4" />
+            Cancel InterStore {interStoreLegLabel(delivery)}
+          </button>
+        </div>
+      }
+      {isOpenInterStoreEdit &&
+      <InterStoreCancelDialog
+        open={showCancelDialog}
+        onClose={() => setShowCancelDialog(false)}
+        delivery={delivery}
+        currentUser={currentUser}
+        appUsers={appUsers}
+        allDeliveries={allDeliveries}
+        onCancelled={() => { onCancelled?.(); }} />
+      }
       </div>
       </div>
     </div>);

@@ -87,6 +87,28 @@ Deno.serve(async (req) => {
       return String(patient?.address || '').toUpperCase().includes('(RTN)');
     };
 
+
+    // OWNER RULE (Dec 22 2026): "a canceled interstore pickup also counts as a
+    // paid delivery as though it was completed." The driver still drove to the
+    // source store, so a cancelled PICKUP leg is payable exactly like a
+    // completed one. Only the pickup leg counts: a cancelled transfer cancels
+    // its paired drop-off too, and paying both would bill two deliveries for one
+    // trip that never happened.
+    const isInterStorePickupLeg = (d) => {
+      if (!isInterStore(d)) return false;
+      const id = String(d?.delivery_id || '').toUpperCase();
+      if (id.startsWith('ISP-')) return true;
+      if (id.startsWith('ISD-')) return false;
+      const stopType = String(d?._interstore_stop_type || d?.interstore_stop_type || '').toLowerCase();
+      if (stopType === 'pickup') return true;
+      if (stopType === 'dropoff' || stopType === 'drop_off' || stopType === 'drop-off') return false;
+      const hasSource = !!(d?.interstore_source_id || d?._interstore_source_id);
+      const hasDest = !!(d?.interstore_dest_id || d?._interstore_dest_id);
+      if (hasSource && !hasDest) return true;
+      if (hasDest && !hasSource) return false;
+      return /interstore\s*pick\s*-?\s*up|inter-store\s*pick\s*-?\s*up/.test(String(d?.delivery_notes || '').toLowerCase());
+    };
+
     // Count completed deliveries
     // CRITICAL: Patient deliveries count when completed OR failed
     // ISD/ISP inter-store deliveries are also driver-payable (completed or failed)
@@ -94,7 +116,7 @@ Deno.serve(async (req) => {
     // N/C (no_charge) deliveries are still counted as deliveries — they keep
     // oversized and extra km pay — only the BASE delivery pay is excluded.
     const completedPatientDeliveries = deliveries.filter(d => 
-      (d.patient_id || isInterStore(d)) && ((d.status === 'completed' || d.status === 'failed') || (d.status === 'cancelled' && isPatientReturn(d)))
+      (d.patient_id || isInterStore(d)) && ((d.status === 'completed' || d.status === 'failed') || (d.status === 'cancelled' && (isPatientReturn(d) || isInterStorePickupLeg(d))))
     );
 
     const completedAfterHoursPickups = deliveries.filter(d => 

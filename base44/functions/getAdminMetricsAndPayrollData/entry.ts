@@ -149,13 +149,33 @@ const isInterStoreDelivery = (delivery) => {
 const isStandardOrInterStoreDelivery = (delivery) => isPatientOrTransferDelivery(delivery) || isInterStoreDelivery(delivery);
 const isRegularPickupDelivery = (delivery) => !isAfterHoursPickupDelivery(delivery) && !isStandardOrInterStoreDelivery(delivery);
 
+// OWNER RULE (Dec 22 2026): "a canceled interstore pickup also counts as a paid
+// delivery as though it was completed." Only the PICKUP leg pays — cancelling a
+// transfer cancels its paired drop-off too, and paying both would bill two
+// deliveries for a trip that never happened.
+const isInterStorePickupLeg = (delivery) => {
+  if (!isInterStoreDelivery(delivery)) return false;
+  const id = String(delivery?.delivery_id || '').toUpperCase();
+  if (id.startsWith('ISP-')) return true;
+  if (id.startsWith('ISD-')) return false;
+  const stopType = String(delivery?._interstore_stop_type || delivery?.interstore_stop_type || '').toLowerCase();
+  if (stopType === 'pickup') return true;
+  if (stopType === 'dropoff' || stopType === 'drop_off' || stopType === 'drop-off') return false;
+  const hasSource = !!(delivery?.interstore_source_id || delivery?._interstore_source_id);
+  const hasDest = !!(delivery?.interstore_dest_id || delivery?._interstore_dest_id);
+  if (hasSource && !hasDest) return true;
+  if (hasDest && !hasSource) return false;
+  return /interstore\s*pick\s*-?\s*up|inter-store\s*pick\s*-?\s*up/.test(String(delivery?.delivery_notes || '').toLowerCase());
+};
+
 const isDriverPayableDelivery = (delivery) => {
   if (!delivery) return false;
   if (isAfterHoursPickupDelivery(delivery)) {
     return isCompletedStatus(delivery) || isCancelledStatus(delivery);
   }
   if (isStandardOrInterStoreDelivery(delivery)) {
-    return isCompletedStatus(delivery) || isFailedStatus(delivery);
+    return isCompletedStatus(delivery) || isFailedStatus(delivery)
+      || (isCancelledStatus(delivery) && isInterStorePickupLeg(delivery));
   }
   return false;
 };
