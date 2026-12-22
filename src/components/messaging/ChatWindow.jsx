@@ -492,9 +492,12 @@ function ChatWindow({
   const groupMemberCount = isGroupMode ? resolveGroupMemberIds(resolvedGroup, users).length : 0;
 
   return (
-    <div className="flex flex-col h-full bg-surface">
+    /* OWNER REPORT (Dec 22 2026): "when an image is attached it stretches everything
+       off the screen I can't even hit the send button." min-w-0 + overflow-x-hidden
+       pin the panel to its parent's width so no child row can widen it. */
+    <div className="flex flex-col h-full bg-surface min-w-0 overflow-x-hidden">
       {/* Header */}
-      <div className="p-3 flex items-center gap-3 bg-surface" style={{ borderBottom: '1px solid var(--border-slate-200)' }}>
+      <div className="p-3 flex items-center gap-3 min-w-0 bg-surface" style={{ borderBottom: '1px solid var(--border-slate-200)' }}>
         {onBack &&
         <Button
           variant="ghost"
@@ -646,10 +649,10 @@ function ChatWindow({
 
       {/* Pending image preview bar */}
       {pendingImage &&
-      <div className="px-3 pt-2 bg-surface">
-          <div className="flex items-center gap-2 rounded-xl border p-2" style={{ borderColor: 'var(--border-slate-200)', background: 'var(--bg-slate-50)' }}>
-            <img src={pendingImage.previewUrl} alt="preview" className="w-12 h-12 rounded-lg object-cover" />
-            <span className="text-xs text-label flex-1 truncate">Image ready to send{newMessage.trim() ? ` — caption: ${newMessage.trim().slice(0, 40)}` : ''}</span>
+      <div className="px-3 pt-2 bg-surface min-w-0">
+          <div className="flex items-center gap-2 rounded-xl border p-2 min-w-0" style={{ borderColor: 'var(--border-slate-200)', background: 'var(--bg-slate-50)' }}>
+            <img src={pendingImage.previewUrl} alt="preview" className="w-12 h-12 flex-shrink-0 rounded-lg object-cover" />
+            <span className="text-xs text-label flex-1 min-w-0 truncate">Image ready to send{newMessage.trim() ? ` — caption: ${newMessage.trim().slice(0, 40)}` : ''}</span>
             <Button variant="ghost" size="icon" onClick={removePendingImage} disabled={isSending} className="h-8 w-8">
               <X className="w-4 h-4 text-body-2" />
             </Button>
@@ -667,7 +670,7 @@ function ChatWindow({
         {/* OWNER SPEC (Nov 19 2026): as the composer grows taller the attach and
             send buttons stay pinned to the bottom edge of the footer instead of
             floating up with the text. */}
-        <div className="flex items-end gap-2">
+        <div className="flex items-end gap-2 min-w-0">
           <input
             ref={fileInputRef}
             type="file"
@@ -710,7 +713,7 @@ function ChatWindow({
               if (recentlyFocused || isSending) {shouldRestoreFocusRef.current = true;restoreInputFocus(isMobileRef.current ? 80 : 0);} else
               {shouldRestoreFocusRef.current = false;}
             }}
-            className="flex-1 resize-none rounded-md border border-input bg-transparent px-3 py-2 text-sm leading-5 shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex-1 min-w-0 resize-none rounded-md border border-input bg-transparent px-3 py-2 text-sm leading-5 shadow-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
             style={{ maxHeight: '140px', overflowY: 'auto', minHeight: '36px' }}
             disabled={isSending || isSystemUpdatesConversation} />
           
@@ -718,7 +721,7 @@ function ChatWindow({
             onMouseDown={() => {intentionalBlurRef.current = false;}}
             onClick={handleSend}
             disabled={!canSend}
-            className="bg-emerald-500 hover:bg-emerald-600">
+            className="flex-shrink-0 bg-emerald-500 hover:bg-emerald-600">
             
             {isSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
           </Button>

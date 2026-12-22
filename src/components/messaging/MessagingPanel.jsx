@@ -320,7 +320,7 @@ function MessagingPanel({ currentUser, users, onClose, initialConversation, onUn
           </div>
 
           {/* Chat window */}
-          <div className={`flex-1 ${
+          <div className={`flex-1 min-w-0 ${
             selectedConversation ? 'flex flex-col' : 'hidden lg:flex lg:flex-col'
           }`}>
             {selectedConversation ? (
