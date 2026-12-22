@@ -105,13 +105,13 @@ function LocationPanel({ title, color, locations, loading, selectedId, onSelect,
       const listRect = list.getBoundingClientRect();
       const elRect = el.getBoundingClientRect();
       if (elRect.top >= listRect.top && elRect.bottom <= listRect.bottom) return;
-      list.scrollTop += (elRect.top - listRect.top) - (listRect.height - elRect.height) / 2;
+      list.scrollTop += elRect.top - listRect.top - (listRect.height - elRect.height) / 2;
     };
     scrollSelected();
     const raf = requestAnimationFrame(scrollSelected);
     const t1 = setTimeout(scrollSelected, 60);
     const t2 = setTimeout(scrollSelected, 250);
-    return () => { cancelAnimationFrame(raf); clearTimeout(t1); clearTimeout(t2); };
+    return () => {cancelAnimationFrame(raf);clearTimeout(t1);clearTimeout(t2);};
   }, [selectedId, loading, locations]);
 
   const isFrom = color === 'emerald';
@@ -153,8 +153,8 @@ function LocationPanel({ title, color, locations, loading, selectedId, onSelect,
       </div>
 
       {/* List — always shows all locations, matched one is highlighted.
-          OWNER SPEC (Dec 22 2026): on a wide InterStore form the list fills the
-          remaining height of its column instead of stopping at 220px. */}
+           OWNER SPEC (Dec 22 2026): on a wide InterStore form the list fills the
+           remaining height of its column instead of stopping at 220px. */}
       <div className={`rounded-lg border overflow-hidden border-surface ${wide ? 'flex-1 min-h-0 flex flex-col' : ''}`}>
         <div ref={listRef} className={`${wide ? 'flex-1 min-h-0' : 'max-h-[220px]'} overflow-y-auto divide-y`} style={{ borderColor: 'var(--border-slate-100)' }}>
           {loading &&
@@ -290,14 +290,14 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
   const destLocation = locations.find((l) => l.id === destId);
   const bothSelected = !!(sourceId && destId);
   // The GPS badge maps the interstore endpoint: To store when picked, else From.
-  const interStoreBadgeStore = destLocation || sourceLocation
-    ? {
-        id: (destLocation || sourceLocation).id,
-        store_name: (destLocation || sourceLocation).store_name,
-        latitude: Number((destLocation || sourceLocation).store_latitude),
-        longitude: Number((destLocation || sourceLocation).store_longitude),
-      }
-    : null;
+  const interStoreBadgeStore = destLocation || sourceLocation ?
+  {
+    id: (destLocation || sourceLocation).id,
+    store_name: (destLocation || sourceLocation).store_name,
+    latitude: Number((destLocation || sourceLocation).store_latitude),
+    longitude: Number((destLocation || sourceLocation).store_longitude)
+  } :
+  null;
 
   // Notify parent when both stores are selected
   useEffect(() => {
@@ -377,9 +377,9 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
       } catch {
 
 
+
         // silent fail — distance is informational only
-      } finally {if (!cancelled) setDistanceLoading(false);}
-    };
+      } finally {if (!cancelled) setDistanceLoading(false);}};
     fetchDist();
     return () => {cancelled = true;};
   }, [sourceId, destId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -430,7 +430,7 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
           _interstore_source_id: '', _interstore_source_name: '', _interstore_source_number: '',
           _interstore_dest_id: dispatcherLocation.id,
           _interstore_dest_name: dispatcherLocation.store_name,
-          _interstore_dest_number: dispatcherLocation.store_number || dispatcherLocation.store_name,
+          _interstore_dest_number: dispatcherLocation.store_number || dispatcherLocation.store_name
         };
       }
       if (same(prev._interstore_source_id, dispatcherLocation.id) && !prev._interstore_dest_id) return prev;
@@ -439,7 +439,7 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
         _interstore_dest_id: '', _interstore_dest_name: '', _interstore_dest_number: '',
         _interstore_source_id: dispatcherLocation.id,
         _interstore_source_name: dispatcherLocation.store_name,
-        _interstore_source_number: dispatcherLocation.store_number || dispatcherLocation.store_name,
+        _interstore_source_number: dispatcherLocation.store_number || dispatcherLocation.store_name
       };
     });
   }, [isAddToRouteMode, delivery, isDispatcher, dispatcherLocation, formData._interstore_stop_type]);
@@ -489,8 +489,8 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
     <div className={`flex flex-col gap-3 ${wide ? 'flex-1 min-h-0' : ''}`}>
 
       {/* OWNER SPEC (Dec 22 2026): the pickup -> destination summary sits on the SAME
-          row as the Pickup / Drop Off selector, on every device. */}
-      <div className="flex items-center gap-3 flex-wrap">
+           row as the Pickup / Drop Off selector, on every device. */}
+      <div className="flex items-center gap-3 lex-wrap">
           <div className="flex rounded-lg border overflow-hidden shrink-0" style={{ borderColor: 'var(--border-slate-300)' }}>
             {['pickup', 'dropoff'].map((type) => {
             const isActive = (formData._interstore_stop_type || 'pickup') === type;
@@ -528,23 +528,23 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
           </span>
           <div className="ml-auto flex items-center gap-1.5 shrink-0">
             {bothSelected && (
-          distanceLoading ?
-          <span className="text-[10px] text-slate-400 dark:text-slate-400 animate-pulse">Calculating...</span> :
-          drivingDistance ?
-          <span className="flex items-center gap-1 text-[10px] font-medium text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded px-1.5 py-0.5">
+            distanceLoading ?
+            <span className="text-[10px] text-slate-400 dark:text-slate-400 animate-pulse">Calculating...</span> :
+            drivingDistance ?
+            <span className="flex items-center gap-1 text-[10px] font-medium text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded px-1.5 py-0.5">
                      <Route className="w-3 h-3" />
                      {drivingDistance.text}{drivingDistance.duration ? ` · ${drivingDistance.duration}` : ''}
                    </span> :
-          null)
-          }
+            null)
+            }
             {bothSelected && <Badge variant="outline" className="text-[10px] shrink-0">Route Set</Badge>}
           </div>
         </div>
       </div>
 
       {/* OWNER SPEC (Dec 22 2026): on non-mobile, wider screens the form widens and
-          Status, Delivery Options and Transfer Notes move to the RIGHT of the From and
-          To panels. Phones keep one stacked column. */}
+           Status, Delivery Options and Transfer Notes move to the RIGHT of the From and
+           To panels. Phones keep one stacked column. */}
       <div className={wide ? 'flex gap-3 flex-1 min-h-0' : 'flex flex-col gap-3'}>
       <div className={`flex flex-col gap-3 flex-1 min-w-0 ${wide ? 'min-h-0' : ''}`}>
       {/* OWNER SPEC (Dec 22 2026): the From and To section sits in a single container panel,
@@ -553,33 +553,33 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
       {/* From / To columns */}
       <div className={`flex gap-3 ${wide ? 'flex-1 min-h-0' : ''}`}>
         <LocationPanel
-          title="From:"
-          color="emerald"
-          locations={locations}
-          loading={loading}
-          selectedId={sourceId}
-          onSelect={selectSource}
-          isSaving={isSaving}
-          dispatcherLocation={dispatcherLocation}
-          onDispatcherShortcut={handleFromShortcut}
-          userLat={currentUser?.current_latitude}
-          userLng={currentUser?.current_longitude}
-          wide={wide} />
+              title="From:"
+              color="emerald"
+              locations={locations}
+              loading={loading}
+              selectedId={sourceId}
+              onSelect={selectSource}
+              isSaving={isSaving}
+              dispatcherLocation={dispatcherLocation}
+              onDispatcherShortcut={handleFromShortcut}
+              userLat={currentUser?.current_latitude}
+              userLng={currentUser?.current_longitude}
+              wide={wide} />
         
         <div className="w-px bg-slate-200 dark:bg-slate-700 self-stretch" />
         <LocationPanel
-          title="To:"
-          color="blue"
-          locations={locations}
-          loading={loading}
-          selectedId={destId}
-          onSelect={selectDest}
-          isSaving={isSaving}
-          dispatcherLocation={dispatcherLocation}
-          onDispatcherShortcut={handleToShortcut}
-          userLat={currentUser?.current_latitude}
-          userLng={currentUser?.current_longitude}
-          wide={wide} />
+              title="To:"
+              color="blue"
+              locations={locations}
+              loading={loading}
+              selectedId={destId}
+              onSelect={selectDest}
+              isSaving={isSaving}
+              dispatcherLocation={dispatcherLocation}
+              onDispatcherShortcut={handleToShortcut}
+              userLat={currentUser?.current_latitude}
+              userLng={currentUser?.current_longitude}
+              wide={wide} />
         
       </div>
       </div>
@@ -587,23 +587,23 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
 
       <div className={wide ? 'flex flex-col gap-3 w-[320px] shrink-0 min-h-0' : 'flex flex-col gap-3 flex-1 min-w-0'}>
       {/* Status & Timing + Delivery Options. Stacked in the right column when wide,
-          two up under the From / To panels on a phone. */}
+               two up under the From / To panels on a phone. */}
       <div className={wide ? 'flex flex-col gap-3' : 'grid grid-cols-2 gap-3'}>
         {/* Left: Status + Time fields */}
         <div className="flex flex-col gap-2 px-3 py-3 rounded-lg border border-surface" style={{ background: 'var(--bg-slate-50)' }}>
           <div className="flex flex-col gap-1 min-w-0">
             {/* OWNER SPEC Nov 17 2026: the GPS badge (breadcrumb / polyline map)
-                sits INLINE with the Status label, on that same row. */}
+                     sits INLINE with the Status label, on that same row. */}
             <div className="flex items-center justify-between gap-2">
               <Label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Status</Label>
               <AddressActionBadges
-                patient={null}
-                store={interStoreBadgeStore}
-                polylineDelivery={delivery || null}
-                delivery={delivery ? { id: delivery.id, delivery_date: formData?.delivery_date || delivery.delivery_date, paid_km_override: formData?.paid_km_override } : null}
-                currentUser={currentUser}
-                disabled={isSaving}
-                mapOnly />
+                    patient={null}
+                    store={interStoreBadgeStore}
+                    polylineDelivery={delivery || null}
+                    delivery={delivery ? { id: delivery.id, delivery_date: formData?.delivery_date || delivery.delivery_date, paid_km_override: formData?.paid_km_override } : null}
+                    currentUser={currentUser}
+                    disabled={isSaving}
+                    mapOnly />
             </div>
             <Select value={formData.status || ''} onValueChange={(s) => setFormData((prev) => ({ ...prev, status: s }))} disabled={isSaving || statusLockedToInTransit}>
               <SelectTrigger className="h-9 text-sm w-full bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600">
@@ -618,48 +618,48 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
 
           {/* Time Window (In Transit) */}
           {formData.status === 'in_transit' &&
-          <div className="flex gap-2">
+              <div className="flex gap-2">
               <TimePickerField
-              label="Start"
-              value={formData.delivery_time_start || ''}
-              onChange={(v) => setFormData((prev) => ({ ...prev, delivery_time_start: v }))}
-              disabled={isSaving} />
+                  label="Start"
+                  value={formData.delivery_time_start || ''}
+                  onChange={(v) => setFormData((prev) => ({ ...prev, delivery_time_start: v }))}
+                  disabled={isSaving} />
             
               <TimePickerField
-              label="End"
-              value={formData.delivery_time_end || ''}
-              onChange={(v) => setFormData((prev) => ({ ...prev, delivery_time_end: v }))}
-              disabled={isSaving} />
+                  label="End"
+                  value={formData.delivery_time_end || ''}
+                  onChange={(v) => setFormData((prev) => ({ ...prev, delivery_time_end: v }))}
+                  disabled={isSaving} />
             
             </div>
-          }
+              }
 
           {/* Arrival & Completed times (Completed) */}
           {formData.status === 'completed' &&
-          <div className={interStoreIsMobile ? 'flex flex-col gap-2' : 'flex gap-2'}>
+              <div className={interStoreIsMobile ? 'flex flex-col gap-2' : 'flex gap-2'}>
               <TimePickerField
-              label="Arrival Time"
-              value={(() => {
-                const v = formData.arrival_time || '';
-                if (v.includes('T')) return v.slice(11, 16);
-                return v.slice(0, 5);
-              })()}
-              onChange={(v) => setFormData((prev) => ({ ...prev, arrival_time: v ? `${prev.delivery_date}T${v}:00` : '' }))}
-              disabled={isSaving} />
+                  label="Arrival Time"
+                  value={(() => {
+                    const v = formData.arrival_time || '';
+                    if (v.includes('T')) return v.slice(11, 16);
+                    return v.slice(0, 5);
+                  })()}
+                  onChange={(v) => setFormData((prev) => ({ ...prev, arrival_time: v ? `${prev.delivery_date}T${v}:00` : '' }))}
+                  disabled={isSaving} />
             
               <TimePickerField
-              label="Completed At"
-              required
-              value={(() => {
-                const v = formData.actual_delivery_time || '';
-                if (v.includes('T')) return v.slice(11, 16);
-                return v.slice(0, 5);
-              })()}
-              onChange={(v) => setFormData((prev) => ({ ...prev, actual_delivery_time: v ? `${prev.delivery_date}T${v}:00` : '' }))}
-              disabled={isSaving} />
+                  label="Completed At"
+                  required
+                  value={(() => {
+                    const v = formData.actual_delivery_time || '';
+                    if (v.includes('T')) return v.slice(11, 16);
+                    return v.slice(0, 5);
+                  })()}
+                  onChange={(v) => setFormData((prev) => ({ ...prev, actual_delivery_time: v ? `${prev.delivery_date}T${v}:00` : '' }))}
+                  disabled={isSaving} />
             
             </div>
-          }
+              }
         </div>
 
         {/* Right: Delivery Options */}
@@ -667,35 +667,35 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
           <Label className="text-xs font-semibold text-slate-600 dark:text-slate-400">Delivery Options</Label>
           <div className="flex flex-col gap-3">
             {[
-            { id: 'fridge_item', label: 'Fridge Item', field: 'fridge_item' },
-            { id: 'oversized', label: 'Oversized', field: 'oversized' },
-            { id: 'signature_needed', label: 'Signature Needed', field: 'signature_needed' },
-            { id: 'no_charge', label: 'No Charge', field: 'no_charge' }].
-            map(({ id, label, field }) =>
-            <div key={id} className="flex items-center gap-2">
+                { id: 'fridge_item', label: 'Fridge Item', field: 'fridge_item' },
+                { id: 'oversized', label: 'Oversized', field: 'oversized' },
+                { id: 'signature_needed', label: 'Signature Needed', field: 'signature_needed' },
+                { id: 'no_charge', label: 'No Charge', field: 'no_charge' }].
+                map(({ id, label, field }) =>
+                <div key={id} className="flex items-center gap-2">
                 <Checkbox
-                id={`interstore_${id}`}
-                checked={!!formData[field]}
-                onCheckedChange={(c) => setFormData((prev) => ({ ...prev, [field]: c }))}
-                disabled={isSaving} />
+                    id={`interstore_${id}`}
+                    checked={!!formData[field]}
+                    onCheckedChange={(c) => setFormData((prev) => ({ ...prev, [field]: c }))}
+                    disabled={isSaving} />
               
                 <Label htmlFor={`interstore_${id}`} className="text-sm font-medium leading-none">{label}</Label>
               </div>
-            )}
+                )}
           </div>
         </div>
       </div>
 
       {/* Transfer Notes. On the wide form it takes the height left under the cards so
-          the column ends level with the From / To lists. */}
+               the column ends level with the From / To lists. */}
       <div className={`flex flex-col gap-1 px-3 py-2 rounded-lg border border-surface ${wide ? 'flex-1 min-h-0' : ''}`} style={{ background: 'var(--bg-slate-50)' }}>
         <Label className="text-sm font-semibold text-body">Transfer Notes</Label>
         <Textarea
-          value={formData._interstore_notes || ''}
-          onChange={(e) => setFormData((prev) => ({ ...prev, _interstore_notes: e.target.value }))}
-          placeholder="Notes for this inter-store transfer..."
-          className={`resize-none text-sm ${wide ? 'flex-1 min-h-[60px]' : 'min-h-[60px]'}`}
-          disabled={isSaving} />
+              value={formData._interstore_notes || ''}
+              onChange={(e) => setFormData((prev) => ({ ...prev, _interstore_notes: e.target.value }))}
+              placeholder="Notes for this inter-store transfer..."
+              className={`resize-none text-sm ${wide ? 'flex-1 min-h-[60px]' : 'min-h-[60px]'}`}
+              disabled={isSaving} />
         
       </div>
       </div>
