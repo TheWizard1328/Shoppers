@@ -865,6 +865,18 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
   // Derived: driver has physically arrived at this pickup stop AND there are pending deliveries to accept.
   // Triggers on arrival_time (30s stationary) OR immediately when within 100m (same
   // proximity threshold as the Navigate→GPS button swap).
+  // OWNER DIRECTIVE (Dec 22 2026): Cancel Pickup is offered even before the driver
+  // reaches the store, so the confirm dialog names how many of this store's
+  // deliveries would be left without a pickup.
+  const pendingStoreDeliveryCount = useMemo(() => (allDeliveries || []).filter((d) =>
+    d && d.id !== delivery?.id
+    && d.store_id === delivery?.store_id
+    && d.delivery_date === delivery?.delivery_date
+    && d.status === 'pending'
+    && !!d.patient_id
+    && !d.is_cycling_marker
+  ).length, [allDeliveries, delivery?.id, delivery?.store_id, delivery?.delivery_date]);
+
   const hasPendingPickups = Array.isArray(pendingPickups) && pendingPickups.length > 0;
   const isAtPickupLocation = Boolean(
     isPickup &&
@@ -1479,6 +1491,7 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
             onConfirm={handleFailureConfirmWithBle}
             deliveryName={displayName}
             isPickup={isPickup}
+            pendingCount={isPickup ? pendingStoreDeliveryCount : 0}
             statusType={pendingFailureStatus} />
 
           <AccessCodeDialog

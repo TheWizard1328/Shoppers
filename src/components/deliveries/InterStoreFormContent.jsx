@@ -296,7 +296,13 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
   // the two surfaces cannot drift. Only for an existing, still-open inter-store
   // stop — a brand new transfer is abandoned by closing the form.
   const [showCancelDialog, setShowCancelDialog] = useState(false);
-  const isOpenInterStoreEdit = !!(delivery
+  // OWNER REPORT (Dec 22 2026): "There is still no Canceled option here in the
+  // status filter when I edit an interstore pickup" — his screenshot was a
+  // COMPLETED transfer (Robert, Cromdale -> Beverly). The old gate only counted
+  // OPEN transfers, so the Cancelled item vanished exactly when a dispatcher
+  // needed to correct a finished one. Being an existing transfer is now the
+  // whole test; only an already-cancelled record has nothing left to cancel.
+  const isInterStoreTransferRecord = !!(delivery
     && (String(delivery.delivery_id || '').toUpperCase().startsWith('ISP-')
       || String(delivery.delivery_id || '').toUpperCase().startsWith('ISD-')
       || delivery._interstore_source_id
@@ -304,8 +310,9 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
       // The transfer flow can rewrite delivery_id to a plain DID- value, so the
       // loaded form's own transfer fields count too.
       || formData?._interstore_source_id
-      || formData?._interstore_dest_id)
-    && !['completed', 'failed', 'cancelled'].includes(String(delivery.status || '')));
+      || formData?._interstore_dest_id));
+  const isOpenInterStoreEdit = isInterStoreTransferRecord
+    && String(delivery.status || '') !== 'cancelled';
   // OWNER SPEC Nov 17 2026: no-mobile rows for the time fields, and the GPS
   // badge needs the interstore endpoint (To wins, else From) to draw its map.
   const { isMobile: interStoreIsMobile } = useDevice();

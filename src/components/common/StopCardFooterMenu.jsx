@@ -287,10 +287,14 @@ export default function StopCardFooterMenu(props) {
               <XCircle className="w-5 h-5 mr-2" />Cancel InterStore {interStoreLegLabel(delivery)}
             </DropdownMenuItem>
           )}
-          {/* Owner rule (Sep 19, 2026): Cancel Pickup is HIDDEN (not disabled) when the store has pending
-              deliveries; patient stops still show Mark as Failed. Delete stays ENABLED — the confirm dialog
-              already warns and offers transfer/delete-all for the pending stops. */}
-          {canShowFailCancel && !(isPickupForMenu && hasPendingStoreDeliveries) && (
+          {/* OWNER DIRECTIVE (Dec 22 2026): "the pickup cards pop-up menu has no cancel
+              option either anymore unless the driver's at the store. Cancel option should
+              still be there even if the driver is not at the store." The old Sep 19 2026
+              rule hid Cancel Pickup while the store still had pending deliveries, and the
+              pending count only drops once the driver reaches the store and accepts them —
+              which is exactly why it looked proximity-gated. The item is now always shown;
+              the confirm dialog carries the pending-stop warning instead. */}
+          {canShowFailCancel && (
             <>
               <DropdownMenuSeparator className="dark:bg-slate-600" />
               <DropdownMenuItem inset={false} onPointerDownCapture={(e) => { closeMenu(); dispatchBleReconnect?.(); blockCardToggle(e); e.stopPropagation(); setPendingFailureStatus(isPickup ? 'cancelled' : 'failed'); setShowFailureReasonDialog(true); }} onClick={(e) => { e.preventDefault(); e.stopPropagation(); }} className="flex cursor-pointer items-center text-red-500 dark:text-red-400 text-base py-2.5 md:py-1.5 focus:bg-red-50 dark:bg-red-950 dark:focus:bg-red-950 focus:text-red-700 dark:focus:text-red-300 data-[disabled]:pointer-events-none data-[disabled]:opacity-40">

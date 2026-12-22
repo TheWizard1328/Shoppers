@@ -106,7 +106,11 @@ export async function cancelInterStoreStop({ delivery, currentUser, appUsers = [
   if (!delivery?.id) return null;
   const type = getDeliveryType(delivery);
   if (type !== 'ISP' && type !== 'ISD') return null;
-  if (TERMINAL.includes(String(delivery.status || ''))) return null;
+  // OWNER REPORT (Dec 22 2026): a COMPLETED transfer still needs cancelling —
+  // he edits the finished pickup to correct it. Only an already-cancelled leg
+  // has nothing left to do. A completed/failed leg is still payable as a pickup
+  // (the payroll rule counts cancelled pickups), so no pay is lost by this.
+  if (String(delivery.status || '') === 'cancelled') return null;
 
   const partner = await findInterStorePartner(delivery, rows);
   const leg = interStoreLegLabel(delivery);
