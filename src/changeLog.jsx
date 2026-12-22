@@ -26,7 +26,7 @@
 // Add one entry per shipped change, with the build number of the push that
 // carried it. Keep it to one short sentence.
 
-export const BUILD_NUMBER = 161;
+export const BUILD_NUMBER = 162;
 
 /**
  * PUSH COUNT — the monotonic per-push counter (git commit count), injected by
@@ -187,6 +187,7 @@ export const CHANGE_LOG = [
   { build: 159, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'On phones the InterStore From and To search fields now scroll fully clear of the pinned Transfer Date / Driver row when tapped, and stay visible while the keyboard opens.' },
   { build: 160, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'InterStore store cards drop the store number and distance together onto the row under the store name when they do not fit on one row, and the Clear button now empties the From and To store-filter searches.' },
   { build: 161, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'The green map badge on the InterStore tab opens a map of the chosen From and To stores in green and blue, plus the selected driver when they are on duty.' },
+  { build: 162, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'InterStore map pins now read P (pickup, green) and D (drop off, blue) and the map centres in the space right of the sidebar. On phones the From / To panel scrolls up under the pinned Transfer Date row when its search opens, and the Add Pickup tab keeps retrying its default-store ticks until the schedule data has loaded.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The north needle now follows the GPS direction of travel whenever the vehicle or driver is moving, so a magnetic mount or magnets in a phone case can no longer drag it off north.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The compass learns its correction from the real course even when the phone does not report a speed or heading, so it stops pointing north while the driver travels another way.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'Holding the compass for a moment clears its stored calibration, for a phone that has been sitting on a magnet.' },

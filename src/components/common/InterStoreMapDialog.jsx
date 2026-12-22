@@ -7,6 +7,7 @@ import { CachedTileLayer } from '@/components/utils/hereTileCache';
 import HereTileUsageTracker from '@/components/dashboard/HereTileUsageTracker';
 import { getHereApiKey, getOrFetchHereApiKey } from '@/components/utils/hereApiKeyStore';
 import '@/components/utils/leafletPatch';
+import useVisibleSidebarWidth from '@/components/utils/useVisibleSidebarWidth';
 
 /**
  * InterStore From / To / driver map (owner spec Dec 22 2026).
@@ -44,9 +45,10 @@ const createCircleIcon = (color, size = 22, label = '') => {
   });
 };
 
-// Green = From, blue = To: the same two shades the selected store cards use.
-const FROM_ICON = createCircleIcon('#16a34a', 24, 'F');
-const TO_ICON = createCircleIcon('#2563eb', 24, 'T');
+// Green = Pickup (the From store), blue = Drop Off (the To store): the same two shades
+// the selected store cards use. OWNER SPEC (Dec 22 2026): the letters read P and D, not F and T.
+const FROM_ICON = createCircleIcon('#16a34a', 24, 'P');
+const TO_ICON = createCircleIcon('#2563eb', 24, 'D');
 const DRIVER_ICON = createCircleIcon('#f97316', 20, 'D');
 
 const num = (v) => {
@@ -74,6 +76,14 @@ function FitBoundsEffect({ points }) {
 
 export default function InterStoreMapDialog({ open, onClose, fromStore = null, toStore = null, driverPin = null }) {
   const [hereApiKey, setHereApiKey] = useState(() => getHereApiKey() || null);
+  // Centre over the Add to Route form: in the space right of the sidebar when it is
+  // visible, on the whole screen when it is not (owner spec Dec 22 2026).
+  const sidebarPx = useVisibleSidebarWidth(open);
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return undefined;
+    document.documentElement.style.setProperty('--interstore-map-sidebar', `${sidebarPx || 0}px`);
+    return () => { document.documentElement.style.removeProperty('--interstore-map-sidebar'); };
+  }, [open, sidebarPx]);
 
   useEffect(() => {
     if (!open || hereApiKey) return;
@@ -96,9 +106,9 @@ export default function InterStoreMapDialog({ open, onClose, fromStore = null, t
 
   const legend = [
     fromLat !== null && fromLng !== null ?
-    { key: 'from', color: '#16a34a', label: fromStore?.store_name || fromStore?.name || 'From store', tag: 'From' } : null,
+    { key: 'from', color: '#16a34a', label: fromStore?.store_name || fromStore?.name || 'Pickup store', tag: 'Pickup' } : null,
     toLat !== null && toLng !== null ?
-    { key: 'to', color: '#2563eb', label: toStore?.store_name || toStore?.name || 'To store', tag: 'To' } : null,
+    { key: 'to', color: '#2563eb', label: toStore?.store_name || toStore?.name || 'Drop Off store', tag: 'Drop Off' } : null,
     driverLat !== null && driverLng !== null ?
     { key: 'driver', color: '#f97316', label: driverPin?.name || 'Driver', tag: driverPin?.statusLabel || 'Driver' } : null
   ].filter(Boolean);
@@ -108,7 +118,8 @@ export default function InterStoreMapDialog({ open, onClose, fromStore = null, t
       {/* The forms sit at z-[10020]..[60000], so the map layers are raised above
           them exactly like the patient/store map. */}
       <DialogContent
-        overlayClassName="z-[70500] bg-black/60"
+        overlayClassName={`z-[70500] bg-black/60 ${sidebarPx ? 'interstore-map-overlay-offset' : ''}`}
+        style={sidebarPx ? { left: `calc(${sidebarPx}px + (100vw - ${sidebarPx}px) / 2)`, width: `min(620px, calc(100vw - ${sidebarPx}px - 32px))`, maxWidth: `min(620px, calc(100vw - ${sidebarPx}px - 32px))` } : undefined}
         className="p-0 overflow-hidden w-[92vw] max-w-[620px] rounded-xl z-[70600]">
         <DialogHeader className="px-3 pt-3 pb-1">
           <DialogTitle className="text-sm font-semibold text-body">
@@ -131,7 +142,7 @@ export default function InterStoreMapDialog({ open, onClose, fromStore = null, t
         <div className="relative w-full" style={{ height: 'min(78vw, 520px)' }}>
           {points.length === 0 ?
           <div className="h-full flex items-center justify-center text-sm text-soft px-6 text-center">
-              No store coordinates to map yet. Pick a From and To store, or refresh their addresses first.
+              No store coordinates to map yet. Pick a Pickup and Drop Off store, or refresh their addresses first.
             </div> :
 
           <MapContainer
@@ -157,8 +168,8 @@ export default function InterStoreMapDialog({ open, onClose, fromStore = null, t
             <Marker position={[fromLat, fromLng]} icon={FROM_ICON}>
                   <Popup autoPan={false}>
                     <div className="text-xs">
-                      <div className="font-bold text-emerald-700 mb-0.5">From store</div>
-                      <div>{fromStore?.store_name || fromStore?.name || 'From store'}</div>
+                      <div className="font-bold text-emerald-700 mb-0.5">Pickup</div>
+                      <div>{fromStore?.store_name || fromStore?.name || 'Pickup store'}</div>
                       {fromStore?.address && <div className="text-slate-500">{fromStore.address}</div>}
                     </div>
                   </Popup>
@@ -169,8 +180,8 @@ export default function InterStoreMapDialog({ open, onClose, fromStore = null, t
             <Marker position={[toLat, toLng]} icon={TO_ICON}>
                   <Popup autoPan={false}>
                     <div className="text-xs">
-                      <div className="font-bold text-blue-700 mb-0.5">To store</div>
-                      <div>{toStore?.store_name || toStore?.name || 'To store'}</div>
+                      <div className="font-bold text-blue-700 mb-0.5">Drop Off</div>
+                      <div>{toStore?.store_name || toStore?.name || 'Drop Off store'}</div>
                       {toStore?.address && <div className="text-slate-500">{toStore.address}</div>}
                     </div>
                   </Popup>

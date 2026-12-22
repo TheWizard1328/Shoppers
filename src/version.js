@@ -221,7 +221,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // joins the header and the bottom band joins the nav in light and dark with nothing per-platform.
 // The Nov 5 fear that an opaque band hides the Android clock/battery does not apply: those icons
 // are drawn by the system above the app window and the activity runs setDecorFitsSystemWindows(true).
-export const WEB_VERSION = 545;
+export const WEB_VERSION = 546;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

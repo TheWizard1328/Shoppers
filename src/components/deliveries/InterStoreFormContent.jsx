@@ -58,26 +58,34 @@ import { formatPhoneNumber } from '@/components/utils/phoneFormatter';
 import { backfillInterStoreCoords } from '@/components/utils/interStoreGeocode';
 
 // OWNER SPEC (Dec 22 2026): with the phone keyboard open the From / To search fields were
-// scrolling partly under the pinned Transfer Date / Driver row. Focusing a search field now
-// scrolls its panel up so the title and the field sit fully below that pinned row and above
-// the keyboard, and re-checks while the keyboard animates in.
+// scrolling partly under the pinned Transfer Date / Driver row. OWNER FOLLOW-UP (screen
+// recording, same day): the form must scroll UP so the whole From / To container sits
+// just below the pinned Transfer Date / Driver / Travel Mode boxes, with its title and
+// search fields showing, even when the field was already visible. Focusing a search
+// field now aligns the container's top edge a few pixels under the pinned row, and
+// re-checks while the keyboard animates in. When the visible area is too short to show
+// the container's top AND the focused field, the field wins.
+const PANEL_GAP = 8;
 function revealSearchField(el) {
   if (!el || typeof window === 'undefined') return;
   const scroller = el.closest('[data-form-scroller]');
   if (!scroller) return;
+  const panel = el.closest('[data-interstore-panel]') || el;
   const scRect = scroller.getBoundingClientRect();
   const pinned = scroller.querySelector('[data-sticky-header]');
   const pinnedBottom = pinned ? Math.max(0, pinned.getBoundingClientRect().bottom - scRect.top) : 0;
   const vv = window.visualViewport;
   const visibleBottom = vv ? Math.min(scRect.bottom, vv.offsetTop + vv.height) : scRect.bottom;
-  const tRect = el.getBoundingClientRect();
-  const top = scRect.top + pinnedBottom + 8;
-  const bottom = visibleBottom - 8;
-  if (tRect.top < top) {
-    scroller.scrollTop += tRect.top - top;
-  } else if (tRect.bottom > bottom && tRect.top > top) {
-    scroller.scrollTop += Math.max(tRect.bottom - bottom, tRect.top - top);
+  const wantTop = scRect.top + pinnedBottom + PANEL_GAP;
+  const pRect = panel.getBoundingClientRect();
+  let delta = pRect.top - wantTop;
+  // Never push the focused field itself under the keyboard.
+  const fRect = el.getBoundingClientRect();
+  const fieldBottomAfter = fRect.bottom - delta;
+  if (fieldBottomAfter > visibleBottom - PANEL_GAP) {
+    delta = fRect.bottom - (visibleBottom - PANEL_GAP);
   }
+  if (Math.abs(delta) >= 1) scroller.scrollTop += delta;
 }
 
 function LocationPanel({ title, color, locations, loading, selectedId, onSelect, isSaving, dispatcherLocation, onDispatcherShortcut, originLat, originLng, originLabel, clearTick = 0, wide = false }) {
@@ -650,7 +658,7 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
       <div className={`flex flex-col gap-3 flex-1 min-w-0 ${wide ? 'min-h-0' : ''}`}>
       {/* OWNER SPEC (Dec 22 2026): the From and To section sits in a single container panel,
           matching the Status and Delivery Options cards. */}
-      <div className={`flex flex-col gap-2 px-3 py-3 rounded-lg border border-surface ${wide ? 'flex-1 min-h-0' : ''}`} style={{ background: 'var(--bg-slate-50)' }}>
+      <div data-interstore-panel="" className={`flex flex-col gap-2 px-3 py-3 rounded-lg border border-surface ${wide ? 'flex-1 min-h-0' : ''}`} style={{ background: 'var(--bg-slate-50)' }}>
       {/* From / To columns */}
       <div className={`flex gap-3 ${wide ? 'flex-1 min-h-0' : ''}`}>
         <LocationPanel

@@ -785,10 +785,20 @@ export default function DeliveryFormView({
     // actually changes.
     const changed = !!(owner.driverId || owner.date)
       && (owner.driverId !== driverId || owner.date !== day || owner.scope !== scopeKey);
+    // OWNER REPORT (Dec 22 2026): the tab once opened blank for Mathew and later filled
+    // on its own, which points at data still loading. The per-slot default-driver map is
+    // fetched async by date, so stamping this driver+date as done on the first paint left
+    // the tab empty for good. The stamp now waits for that map: until it has arrived (or
+    // the driver really has no defaults) the effect stays armed and retries when it lands.
+    const slotMapReady = !!(defaultSlotDriverIds && defaultSlotDriverIds.size > 0);
+    const found = slotMapReady ? null : getDefaultPickupVariantIdsForDriver(driverId, date);
+    if (!slotMapReady && (!found || found.length === 0)) {
+      return;
+    }
     pickupAutoFillKeyRef.current = key;
     pickupAutoFillOwnerRef.current = { driverId, date: day, scope: scopeKey };
     autoCheckDriverDefaultPickups(driverId, { reset: changed });
-  }, [isPickupMode, isInterStoreMode, delivery, formData.driver_id, formData.delivery_date, pickupScopedStores, formCompanyIds]);
+  }, [isPickupMode, isInterStoreMode, delivery, formData.driver_id, formData.delivery_date, pickupScopedStores, formCompanyIds, defaultSlotDriverIds]);
 
   // NOTE: Driver auto-set from patient selection is handled in DeliveryForm's handlePatientSelect
   // (which uses scheduledDriverMap with schedule overrides). This view-level effect is intentionally

@@ -498,6 +498,14 @@ input[type="time"].compact-time-input::-webkit-calendar-picker-indicator:focus {
   max-width: min(1008px, calc(100vw - var(--sidebar-width, 260px) - 40px)) !important;
 }
 
+/* InterStore map preview over the Add to Route form (owner spec Dec 22 2026): the dimmer
+   starts at the right edge of the sidebar while it is visible, so the map is centred in
+   the usable area instead of the whole screen. The width is measured live (0 when the
+   sidebar is hidden or on a phone) and published as --interstore-map-sidebar. */
+.interstore-map-overlay-offset {
+  left: var(--interstore-map-sidebar, 0px) !important;
+}
+
 /* Edit Patient owner row (owner spec Nov 13 2026): the native date picker
    glyph sits flush right instead of hugging the value text. */
 .date-icon-right {
