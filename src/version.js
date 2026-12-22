@@ -165,14 +165,17 @@ export const APK_SUCCESS_BASELINE = 316;
 // custom-scheme hop closes the sheet and hands the URL to the app, which AuthContext
 // already consumes. Android keeps its proven external-Chrome flow untouched; if the
 // plugin is ever missing the sheet call rejects and falls back to the web flow.
-// (2) The iOS app icon was the white-background/blue-green mark while Android is
-// the near-black #0A0A0B launcher with the white mark, so the iOS 1024 asset is now
-// rendered from Android's own ic_launcher_foreground over #0A0A0B at the same 66%
-// adaptive-icon proportions. CORRECTION (same day): that was the RELEASE (black)
-// set. The GitHub APK is a DEBUG build, so its launcher comes from
-// app/src/debug/res/mipmap-* - the grey #D2D2D6 set, which is the icon the owner
-// means by "the grey icon used for the GitHub APK build". The iOS 1024 asset is
-// now that debug foreground over #D2D2D6.
+// (2) APP ICON, UNIVERSALIZED (Dec 22 2026). Owner: "finally we need to universalize the
+// app icon. I am seeing 3 different icons for the app and the one I want is the one you see
+// for the Beverly and Londonderry icons with the transparent backgrounds." Three marks were
+// shipping at once: the transparent globe + green cross + wordmark on the web/PWA icons and
+// notifications, a near-black #0A0A0B white cross on the Android release launcher, and a grey
+// #D2D2D6 globe on the debug launcher (the GitHub APK) plus the iOS 1024 asset. Every target
+// now comes from assets/app-icon-master.png through scripts/generate-app-icons.py: web icons
+// keep the transparent background, and the launchers that cannot show alpha (iOS, Android
+// adaptive background) composite the same mark on white, which is exactly how the owner's
+// Beverly / Londonderry shortcut looks. Change the master and re-run the script to reissue
+// every icon.
 // w456 (Dec 20 2026): the iPhone app's bottom nav no longer sits under the home-indicator
 // gesture bar. Owner: "add a slight buffer to the bottom of the iOS app to account for the
 // navigation gesture bar. It is preventing the user from using the in app bottom nav
@@ -221,7 +224,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // joins the header and the bottom band joins the nav in light and dark with nothing per-platform.
 // The Nov 5 fear that an opaque band hides the Android clock/battery does not apply: those icons
 // are drawn by the system above the app window and the activity runs setDecorFitsSystemWindows(true).
-export const WEB_VERSION = 549;
+export const WEB_VERSION = 550;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

@@ -1,5 +1,7 @@
-const ICON_192 = 'https://media.base44.com/images/public/68570f3cd01bfa2d2408a9d6/25b6bccd2_renametoicon-192.png';
-const ICON_512 = 'https://media.base44.com/images/public/68570f3cd01bfa2d2408a9d6/0fe50bd3b_renametoicon-512.png';
+// OWNER SPEC (Dec 22 2026): one app icon everywhere. Same-origin bundle copies of the
+// transparent globe mark, so notifications show the same icon and still work offline.
+const ICON_192 = '/icons/icon-192-v2.png';
+const ICON_512 = '/icons/icon-512-v2.png';
 
 /**
  * Resolve a notification URL relative to the service worker's scope (the PWA root),

@@ -126,7 +126,7 @@ jobs:
           body: |
             Auto-built debug APK from commit ${{ github.sha }}
 
-            - Grey icon with "Rx" branding
+            - RxDeliver globe icon (same mark as the web app and the iPhone app)
             - Background GPS via @capgo/background-geolocation
             - Dynamic environment routing (admin=preview, driver=live)
             - OAuth deep-link callback (rxdeliver://auth)

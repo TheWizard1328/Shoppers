@@ -916,7 +916,7 @@ function ApkDownloadPanel({ updateAvailable = false, buildInfo = {}, onClose, do
       <div className="flex items-center gap-3 p-3 rounded-lg" style={{ background: 'var(--bg-slate-10)' }}>
         <div className="w-12 h-12 rounded-xl overflow-hidden flex-shrink-0 flex items-center justify-center" style={{ background: 'rgba(0, 0, 0, 0.08)' }}>
           <img
-            src="https://media.base44.com/images/public/68570f3cd01bfa2d2408a9d6/0aeae1e24_renametoicon-192.png"
+            src="/icons/app-logo-192.png"
             alt="RxDeliver app icon"
             className="w-full h-full object-cover"
             style={{ filter: 'grayscale(1) brightness(0.95)' }}

@@ -641,8 +641,10 @@ async function hideTrackingNotification() {
 // or the event may not fire at all. Consolidating into one SW eliminates this
 // race entirely.
 
-const ICON_192 = 'https://media.base44.com/images/public/68570f3cd01bfa2d2408a9d6/25b6bccd2_renametoicon-192.png';
-const ICON_512 = 'https://media.base44.com/images/public/68570f3cd01bfa2d2408a9d6/0fe50bd3b_renametoicon-512.png';
+// OWNER SPEC (Dec 22 2026): one app icon everywhere. Same-origin bundle copies of the
+// transparent globe mark, so notifications show the same icon and still work offline.
+const ICON_192 = '/icons/icon-192-v2.png';
+const ICON_512 = '/icons/icon-512-v2.png';
 
 // OWNER REPORT (Dec 19 2026): notifications were opening "wizardworxx.com"
 // instead of rxdeliver.wizardworxx.com. The bare and www hosts still serve the
