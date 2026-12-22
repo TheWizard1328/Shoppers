@@ -224,7 +224,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // joins the header and the bottom band joins the nav in light and dark with nothing per-platform.
 // The Nov 5 fear that an opaque band hides the Android clock/battery does not apply: those icons
 // are drawn by the system above the app window and the activity runs setDecorFitsSystemWindows(true).
-export const WEB_VERSION = 552;
+export const WEB_VERSION = 0;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
@@ -232,7 +232,7 @@ export const WEB_VERSION = 552;
 // published bundle is the APK version that existed when it went live. The live
 // site therefore keeps reading v2.[BAKED_APK_DIGIT].[its WEB digit] even after a
 // new APK run bumps the live success count, until the next web publish.
-export const BAKED_APK_DIGIT = 61;
+export const BAKED_APK_DIGIT = 62;
 
 
 /** Successful build-apk.yml run count → APK release count under this scheme. */
