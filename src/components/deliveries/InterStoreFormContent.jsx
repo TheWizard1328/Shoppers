@@ -375,6 +375,30 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
   } :
   null;
 
+  // OWNER SPEC (Dec 22 2026): the green map badge opens a map of the two chosen
+  // stores in their own colours (From green, To blue), plus the selected driver
+  // when they are actually out on duty. Live GPS first, home base as fallback.
+  const mapStore = (loc) => loc ?
+  {
+    id: loc.id,
+    store_name: loc.store_name,
+    address: loc.store_address || null,
+    latitude: Number(loc.store_latitude),
+    longitude: Number(loc.store_longitude)
+  } :
+  null;
+  const ACTIVE_DUTY_STATES = ['on_duty', 'on_break', 'online'];
+  const driverDutyState = String(selectedDriver?.driver_status || '').toLowerCase();
+  const driverOnDuty = ACTIVE_DUTY_STATES.includes(driverDutyState);
+  const driverPin = driverOnDuty && selectedDriver ?
+  {
+    name: selectedDriver.user_name || selectedDriver.full_name || 'Driver',
+    latitude: driverHasLiveFix ? Number(selectedDriver.current_latitude) : selectedDriver.home_latitude != null ? Number(selectedDriver.home_latitude) : null,
+    longitude: driverHasLiveFix ? Number(selectedDriver.current_longitude) : selectedDriver.home_longitude != null ? Number(selectedDriver.home_longitude) : null,
+    statusLabel: `${driverDutyState.replace(/_/g, ' ')} · ${driverHasLiveFix ? 'live GPS' : 'home base'}`
+  } :
+  null;
+
   // Notify parent when both stores are selected
   useEffect(() => {
     if (onReady) onReady(bothSelected);
@@ -680,6 +704,9 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
               <AddressActionBadges
                     patient={null}
                     store={interStoreBadgeStore}
+                    fromStore={mapStore(sourceLocation)}
+                    toStore={mapStore(destLocation)}
+                    driverPin={driverPin}
                     polylineDelivery={delivery || null}
                     delivery={delivery ? { id: delivery.id, delivery_date: formData?.delivery_date || delivery.delivery_date, paid_km_override: formData?.paid_km_override } : null}
                     currentUser={currentUser}

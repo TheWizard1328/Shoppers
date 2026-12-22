@@ -5,6 +5,7 @@ import { base44 } from '@/api/base44Client';
 import { isCurrentDevicePrimary } from '@/components/utils/deviceManager';
 import { isAppOwner } from '@/components/utils/userRoles';
 import PatientStoreMapDialog from './PatientStoreMapDialog';
+import InterStoreMapDialog from './InterStoreMapDialog';
 import { useDevice } from '@/components/utils/DeviceContext';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
 
@@ -41,6 +42,9 @@ export default function GpsPinBadge({
   currentUser = null,
   disabled = false,
   polylineDelivery = null, // full Delivery record from the Edit Delivery form (owner map routing)
+  fromStore = null, // InterStore: green From marker
+  toStore = null, // InterStore: blue To marker
+  driverPin = null, // InterStore: driver marker when the driver is on duty
   className = '',
 }) {
   const [mapOpen, setMapOpen] = useState(false);
@@ -107,6 +111,13 @@ export default function GpsPinBadge({
   };
 
   const openMap = async () => {
+    // InterStore tab (owner spec Dec 22 2026): the green badge maps the chosen
+    // From and To stores in their own green and blue, plus the driver when on
+    // duty — no patient or single-store fallback on this path.
+    if (fromStore || toStore) {
+      setMapOpen(true);
+      return;
+    }
     // App Owner + active/finished stop → Polyline & Deviation Points tool.
     // Pending (and staged/cancelled) stops keep the patient/store map.
     if (isAppOwner(currentUser)) {
@@ -166,13 +177,22 @@ export default function GpsPinBadge({
         {resolving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <MapPin className="w-3.5 h-3.5" />}
       </button>
 
+      {(fromStore || toStore) ?
+      <InterStoreMapDialog
+        open={mapOpen}
+        onClose={() => setMapOpen(false)}
+        fromStore={fromStore}
+        toStore={toStore}
+        driverPin={driverPin} /> :
+
       <PatientStoreMapDialog
         open={mapOpen}
         onClose={() => setMapOpen(false)}
         patient={patient}
         store={store}
-        driverLocation={driverLocation}
-      />
+        driverLocation={driverLocation} />
+
+      }
 
       {/* Polyline & Deviation Points (App Owner, active/finished stops only) —
           the same tool the Stop Details side panel renders. */}

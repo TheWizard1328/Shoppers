@@ -16,6 +16,9 @@ export default function AddressActionBadges({
   currentUser = null,
   disabled = false,
   polylineDelivery = null, // full Delivery record from the Edit Delivery form (owner map routing)
+  fromStore = null, // InterStore: green From marker
+  toStore = null, // InterStore: blue To marker
+  driverPin = null, // InterStore: driver marker when the driver is on duty
   className = '',
 }) {
   return (
@@ -26,7 +29,10 @@ export default function AddressActionBadges({
         delivery={delivery}
         currentUser={currentUser}
         disabled={disabled}
-        polylineDelivery={polylineDelivery} />
+        polylineDelivery={polylineDelivery}
+        fromStore={fromStore}
+        toStore={toStore}
+        driverPin={driverPin} />
     </div>
   );
 }
