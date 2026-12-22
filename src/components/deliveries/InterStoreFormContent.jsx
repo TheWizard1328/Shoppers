@@ -211,7 +211,7 @@ function crowFliesKm(lat1, lng1, lat2, lng2) {
   return haversineKm(lat1, lng1, lat2, lng2);
 }
 
-export default function InterStoreFormContent({ formData, setFormData, isSaving, currentUser, stores, onReady, delivery, isAddToRouteMode }) {
+export default function InterStoreFormContent({ formData, setFormData, isSaving, currentUser, stores, onReady, delivery, isAddToRouteMode, wide = false }) {
   // OWNER SPEC Nov 17 2026: no-mobile rows for the time fields, and the GPS
   // badge needs the interstore endpoint (To wins, else From) to draw its map.
   const { isMobile: interStoreIsMobile } = useDevice();
@@ -385,6 +385,46 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
   locations.find((l) => l.store_name && dispatcherStore.name && l.store_name.toLowerCase().includes(dispatcherStore.name.toLowerCase())) :
   null;
 
+  // OWNER SPEC (Dec 22 2026): "for dispatchers i want it so that if they select the
+  // Inter Store tab it will automatically select their store as the To Store when the
+  // Pickup option is selected and their store for the From Store if the Drop Off option
+  // is selected. Clearing the opposite To or From selection."
+  // A pickup brings stock TO the dispatcher's store, so their store fills To and From is
+  // cleared; a drop off sends stock FROM their store, so their store fills From and To is
+  // cleared. It runs when the tab opens and again on a direction change (the key is the
+  // direction plus store), so a store the dispatcher picks by hand is never overwritten,
+  // and an existing transfer being edited keeps the stores it was saved with.
+  const autoStoreKeyRef = useRef('');
+  useEffect(() => {
+    if (!isAddToRouteMode || delivery) return;
+    if (!isDispatcher || !dispatcherLocation) return;
+    const stopType = formData._interstore_stop_type || 'pickup';
+    const key = `${stopType}|${dispatcherLocation.id}`;
+    if (autoStoreKeyRef.current === key) return;
+    autoStoreKeyRef.current = key;
+    setFormData((prev) => {
+      const same = (a, b) => String(a || '') === String(b || '');
+      if (stopType === 'pickup') {
+        if (same(prev._interstore_dest_id, dispatcherLocation.id) && !prev._interstore_source_id) return prev;
+        return {
+          ...prev,
+          _interstore_source_id: '', _interstore_source_name: '', _interstore_source_number: '',
+          _interstore_dest_id: dispatcherLocation.id,
+          _interstore_dest_name: dispatcherLocation.store_name,
+          _interstore_dest_number: dispatcherLocation.store_number || dispatcherLocation.store_name,
+        };
+      }
+      if (same(prev._interstore_source_id, dispatcherLocation.id) && !prev._interstore_dest_id) return prev;
+      return {
+        ...prev,
+        _interstore_dest_id: '', _interstore_dest_name: '', _interstore_dest_number: '',
+        _interstore_source_id: dispatcherLocation.id,
+        _interstore_source_name: dispatcherLocation.store_name,
+        _interstore_source_number: dispatcherLocation.store_number || dispatcherLocation.store_name,
+      };
+    });
+  }, [isAddToRouteMode, delivery, isDispatcher, dispatcherLocation, formData._interstore_stop_type]);
+
   const selectSource = (loc) =>
   setFormData((prev) => prev._interstore_source_id === loc.id ?
   { ...prev, _interstore_source_id: '', _interstore_source_name: '', _interstore_source_number: '' } :
@@ -429,9 +469,10 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
   return (
     <div className="flex flex-col gap-3">
 
-      {/* Pickup / Dropoff toggle — visible in both Add and Edit modes */}
-      <div className="flex justify-center">
-          <div className="flex rounded-lg border overflow-hidden" style={{ borderColor: 'var(--border-slate-300)' }}>
+      {/* OWNER SPEC (Dec 22 2026): the pickup -> destination summary sits on the SAME
+          row as the Pickup / Drop Off selector, on every device. */}
+      <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex rounded-lg border overflow-hidden shrink-0" style={{ borderColor: 'var(--border-slate-300)' }}>
             {['pickup', 'dropoff'].map((type) => {
             const isActive = (formData._interstore_stop_type || 'pickup') === type;
             return (
@@ -453,11 +494,9 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
 
           })}
           </div>
-        </div>
 
-      {/* Route summary */}
-      {
-      <div className="flex items-center gap-2 px-3 py-2 rounded-lg border text-sm border-surface" style={{ background: 'var(--bg-slate-50)' }}>
+        {/* Route summary — pickup -> destination, right of the selector */}
+        <div className="flex-1 min-w-[240px] flex items-center gap-2 px-3 py-2 rounded-lg border text-sm border-surface" style={{ background: 'var(--bg-slate-50)' }}>
           <span className={`font-semibold truncate max-w-[30%] ${sourceId ? 'text-emerald-700' : 'text-slate-400 dark:text-slate-400 italic'}`}>
             {sourceLocation ? sourceLocation.store_name : 'Select Pickup'}
           </span>
@@ -479,8 +518,13 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
             {bothSelected && <Badge variant="outline" className="text-[10px] shrink-0">Route Set</Badge>}
           </div>
         </div>
-      }
+      </div>
 
+      {/* OWNER SPEC (Dec 22 2026): on non-mobile, wider screens the form widens and
+          Status, Delivery Options and Transfer Notes move to the RIGHT of the From and
+          To panels. Phones keep one stacked column. */}
+      <div className={wide ? 'flex gap-3 items-start' : 'flex flex-col gap-3'}>
+      <div className="flex flex-col gap-3 flex-1 min-w-0">
       {/* From / To columns */}
       <div className="flex gap-3">
         <LocationPanel
@@ -511,9 +555,12 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
           userLng={currentUser?.current_longitude} />
         
       </div>
+      </div>
 
-      {/* Status & Timing + Delivery Options */}
-      <div className="grid grid-cols-2 gap-3">
+      <div className={wide ? 'flex flex-col gap-3 w-[320px] shrink-0' : 'flex flex-col gap-3 flex-1 min-w-0'}>
+      {/* Status & Timing + Delivery Options. Stacked in the right column when wide,
+          two up under the From / To panels on a phone. */}
+      <div className={wide ? 'flex flex-col gap-3' : 'grid grid-cols-2 gap-3'}>
         {/* Left: Status + Time fields */}
         <div className="flex flex-col gap-2 px-3 py-3 rounded-lg border border-surface" style={{ background: 'var(--bg-slate-50)' }}>
           <div className="flex flex-col gap-1 min-w-0">
@@ -621,6 +668,8 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
           className="resize-none text-sm min-h-[60px]"
           disabled={isSaving} />
         
+      </div>
+      </div>
       </div>
     </div>);
 
