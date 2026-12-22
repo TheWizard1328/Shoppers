@@ -12,11 +12,7 @@ export default function FailureReasonDialog({
   onConfirm, 
   deliveryName,
   isPickup = false,
-  statusType = 'failed', // 'failed' or 'cancelled'
-  // OWNER DIRECTIVE (Dec 22 2026): Cancel Pickup is now offered even before the
-  // driver reaches the store, so the consequence is stated here instead of the
-  // action being hidden.
-  pendingCount = 0,
+  statusType = 'failed' // 'failed' or 'cancelled'
 }) {
   const [selectedReason, setSelectedReason] = useState('');
   const [additionalNotes, setAdditionalNotes] = useState('');
@@ -92,14 +88,6 @@ export default function FailureReasonDialog({
           <div className="rounded-lg p-3 border border-surface" style={{ background: 'var(--bg-slate-100)' }}>
             <p className="text-sm font-semibold text-body">{deliveryName}</p>
           </div>
-
-          {isPickup && pendingCount > 0 &&
-          <div className="rounded-lg p-3 border border-amber-300 dark:border-amber-800" style={{ background: 'var(--bg-amber-50, #fffbeb)' }}>
-              <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
-                {pendingCount} pending deliver{pendingCount === 1 ? 'y' : 'ies'} at this store will be left without a pickup.
-              </p>
-            </div>
-          }
 
           <div className="space-y-3">
             <Label className="text-sm font-semibold text-body">

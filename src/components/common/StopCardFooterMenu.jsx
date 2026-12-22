@@ -287,14 +287,14 @@ export default function StopCardFooterMenu(props) {
               <XCircle className="w-5 h-5 mr-2" />Cancel InterStore {interStoreLegLabel(delivery)}
             </DropdownMenuItem>
           )}
-          {/* OWNER DIRECTIVE (Dec 22 2026): "the pickup cards pop-up menu has no cancel
-              option either anymore unless the driver's at the store. Cancel option should
-              still be there even if the driver is not at the store." The old Sep 19 2026
-              rule hid Cancel Pickup while the store still had pending deliveries, and the
-              pending count only drops once the driver reaches the store and accepts them —
-              which is exactly why it looked proximity-gated. The item is now always shown;
-              the confirm dialog carries the pending-stop warning instead. */}
-          {canShowFailCancel && (
+          {/* OWNER CORRECTION (Dec 22 2026, second pass): "that cancel pickup option we
+              just fixed I was mistaken on one rule that says if there are pending
+              deliveries for the pickup that the cancel option should not be available
+              whether in the menu or for the tap and hold." So the Sep 19 2026 rule stands:
+              Cancel Pickup is HIDDEN while the store still has pending patient deliveries,
+              and the tap-and-hold on Complete is blocked by the same count. What stays
+              fixed is the proximity part: being away from the store never hides it. */}
+          {canShowFailCancel && !(isPickupForMenu && hasPendingStoreDeliveries) && (
             <>
               <DropdownMenuSeparator className="dark:bg-slate-600" />
               <DropdownMenuItem inset={false} onPointerDownCapture={(e) => { closeMenu(); dispatchBleReconnect?.(); blockCardToggle(e); e.stopPropagation(); setPendingFailureStatus(isPickup ? 'cancelled' : 'failed'); setShowFailureReasonDialog(true); }} onClick={(e) => { e.preventDefault(); e.stopPropagation(); }} className="flex cursor-pointer items-center text-red-500 dark:text-red-400 text-base py-2.5 md:py-1.5 focus:bg-red-50 dark:bg-red-950 dark:focus:bg-red-950 focus:text-red-700 dark:focus:text-red-300 data-[disabled]:pointer-events-none data-[disabled]:opacity-40">

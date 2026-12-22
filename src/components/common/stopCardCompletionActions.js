@@ -1455,8 +1455,12 @@ export function useStopCardCompletionActions({
     setCodPayments, setIsCompleting, setIsProcessingBackground, store, updateDeliveriesLocally,
     userHasRole]);
 
-  const handleFailureConfirm = useCallback(async (reason) => {
-    const status = pendingFailureStatus;
+  const handleFailureConfirm = useCallback(async (reason, statusOverride) => {
+    // OWNER REQUEST (Dec 22 2026): tap-and-hold on Complete is a ONE-STEP action,
+    // so the caller passes the status and reason directly instead of staging
+    // pendingFailureStatus and opening the dialog. React state is async, which is
+    // exactly why the hold path must not read it.
+    const status = statusOverride || pendingFailureStatus;
     const lockResult = await runWithDeliveryActionLock('failure_delivery', async () => {
       pauseOfflineSync('delivery_actions');
       const { driverLocationPoller } = await import('../utils/driverLocationPoller');

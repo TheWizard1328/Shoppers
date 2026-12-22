@@ -92,6 +92,7 @@ export default function StopCardActionButtons(props) {
     setIsCompleting,
     setPendingFailureStatus,
     setShowFailureReasonDialog,
+    onCompleteHoldQuick,
     FINISHED_STATUSES,
     onSelectionChange,
     onClick,
@@ -153,10 +154,16 @@ export default function StopCardActionButtons(props) {
       completeHoldFiredRef.current = true;
       setIsHoldingComplete(false);
       try { navigator.vibrate?.([40, 60, 40]); } catch { /* noop */ }
+      // OWNER REQUEST (Dec 22 2026): "the tap and hold on the active complete
+      // button for a delivery should one step mark as failed ... with the failure
+      // option of patient unavailable" and the same one-touch cancel for pickups
+      // and InterStore pickups. The caller supplies that action; the dialog is
+      // only the fallback for a surface that has not wired one.
+      if (onCompleteHoldQuick) { onCompleteHoldQuick(); return; }
       setPendingFailureStatus?.(isPickup ? 'cancelled' : 'failed');
       setShowFailureReasonDialog?.(true);
     }, COMPLETE_HOLD_FAIL_MS);
-  }, [blockCardToggle, isPickup, setPendingFailureStatus, setShowFailureReasonDialog]);
+  }, [blockCardToggle, isPickup, setPendingFailureStatus, setShowFailureReasonDialog, onCompleteHoldQuick]);
 
   const handleCompletePointerUp = useCallback((e) => {
     e.stopPropagation();

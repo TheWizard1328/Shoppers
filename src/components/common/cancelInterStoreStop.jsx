@@ -26,6 +26,7 @@ import { offlineDB } from '@/components/utils/offlineDatabase';
 import { updateDelivery } from '@/components/utils/entityMutations';
 import { sendDeliveryMessage } from '@/components/utils/deliveryMessaging';
 import { getDeliveryType } from '@/components/utils/deliveryTypeUtils';
+import { generateCompletionTimestamp } from '@/components/utils/timeRoundingHelper';
 
 const TERMINAL = ['completed', 'failed', 'cancelled'];
 
@@ -121,8 +122,28 @@ export async function cancelInterStoreStop({ delivery, currentUser, appUsers = [
 
   const cancelled = [];
   for (const target of targets) {
+    // OWNER REQUEST (Dec 22 2026): "for a canceled interstore pickup the arrival
+    // time and actual delivery time should still be present on the form and filled
+    // in correctly like it was completed." The edit form reads arrival_time and
+    // actual_delivery_time straight off the record (InterStoreFormContent line
+    // ~343), so a cancelled pickup left them blank and looked like it never
+    // happened. Stamp the pickup leg with the same generator the completion path
+    // uses (five-minute rounding, first/last stop rules included) when the leg is
+    // being cancelled without them. A leg that already carries them keeps them.
+    const isPickupLeg = getDeliveryType(target) === 'ISP';
+    const stamp = {};
+    if (isPickupLeg && (!target.arrival_time || !target.actual_delivery_time)) {
+      try {
+        const when = generateCompletionTimestamp(target, rows || [], TERMINAL);
+        if (!target.arrival_time) stamp.arrival_time = when;
+        if (!target.actual_delivery_time) stamp.actual_delivery_time = when;
+      } catch (err) {
+        console.warn('[InterStoreCancel] timestamp stamp failed', err?.message || err);
+      }
+    }
     const patch = {
       status: 'cancelled',
+      ...stamp,
       // A cancelled stop must never stay the route's next stop. The optimizer
       // run below re-elects the real next stop; this only drops the dead one.
       ...(target.isNextDelivery === true ? { isNextDelivery: false } : {}),

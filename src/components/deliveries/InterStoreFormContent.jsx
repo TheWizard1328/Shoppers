@@ -791,8 +791,12 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
             </div>
               }
 
-          {/* Arrival & Completed times (Completed) */}
-          {formData.status === 'completed' &&
+          {/* Arrival & Completed times (Completed, and a CANCELLED transfer too) */}
+          {/* OWNER REQUEST (Dec 22 2026): "for a canceled interstore pickup the arrival
+              time and actual delivery time should still be present on the form and
+              filled in correctly like it was completed." Cancelling stamps them, and
+              they must be visible rather than hidden behind a completed-only gate. */}
+          {(formData.status === 'completed' || formData.status === 'cancelled') &&
               <div className={interStoreIsMobile ? 'flex flex-col gap-2' : 'flex gap-2'}>
               <TimePickerField
                   label="Arrival Time"
@@ -806,7 +810,7 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
             
               <TimePickerField
                   label="Completed At"
-                  required
+                  required={formData.status === 'completed'}
                   value={(() => {
                     const v = formData.actual_delivery_time || '';
                     if (v.includes('T')) return v.slice(11, 16);

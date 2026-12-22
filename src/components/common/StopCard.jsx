@@ -34,6 +34,7 @@ import { notifyDispatcherAssignedAll, notifyDriverStarted, notifyDriverCompleted
 import { toast } from "sonner";
 import { smartRefreshManager } from "../utils/smartRefreshManager";
 import FailureReasonDialog from "../deliveries/FailureReasonDialog";
+import { cancelInterStoreStop } from "./cancelInterStoreStop";
 import { createDeliveryLocal, updateDeliveryLocal } from '../utils/offlineMutations';
 import { queueDeliveryUpdate, flushQueuedDeliveryUpdates } from '../utils/updateBatcher';
 import { fabControlEvents } from '../utils/fabControlEvents';
@@ -868,6 +869,32 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
   // OWNER DIRECTIVE (Dec 22 2026): Cancel Pickup is offered even before the driver
   // reaches the store, so the confirm dialog names how many of this store's
   // deliveries would be left without a pickup.
+  // OWNER REQUEST (Dec 22 2026): tap-and-hold Complete is a ONE-TOUCH action, no
+  // dialog. A delivery marks itself failed with the reason 'Patient Unavailable';
+  // a store pickup cancels with 'No Deliveries'; an InterStore pickup or drop-off
+  // cancels the transfer. A pickup that still has pending deliveries at its store
+  // is NOT cancellable this way either — the owner corrected that rule the same
+  // day, so the same count that hides the menu item blocks the hold.
+  const handleCompleteHoldQuick = useCallback(() => {
+    const status = String(delivery?.status || '');
+    if (['completed', 'cancelled', 'failed'].includes(status)) return;
+    if (isISPorISD) {
+      cancelInterStoreStop({ delivery, currentUser, appUsers, rows: allDeliveries }).catch((err) => {
+        console.warn('[StopCard] hold-to-cancel InterStore failed', err?.message || err);
+      });
+      return;
+    }
+    if (isPickup) {
+      if (pendingStoreDeliveryCount > 0) {
+        toast.warning(`Cancel unavailable: ${pendingStoreDeliveryCount} pending deliver${pendingStoreDeliveryCount === 1 ? 'y' : 'ies'} at this store.`);
+        return;
+      }
+      handleFailureConfirmWithBle('No Deliveries', 'cancelled');
+      return;
+    }
+    handleFailureConfirmWithBle('Patient Unavailable', 'failed');
+  }, [delivery, isISPorISD, isPickup, pendingStoreDeliveryCount, currentUser, appUsers, allDeliveries, handleFailureConfirmWithBle]);
+
   const pendingStoreDeliveryCount = useMemo(() => (allDeliveries || []).filter((d) =>
     d && d.id !== delivery?.id
     && d.store_id === delivery?.store_id
@@ -1491,7 +1518,6 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
             onConfirm={handleFailureConfirmWithBle}
             deliveryName={displayName}
             isPickup={isPickup}
-            pendingCount={isPickup ? pendingStoreDeliveryCount : 0}
             statusType={pendingFailureStatus} />
 
           <AccessCodeDialog
@@ -1937,6 +1963,7 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
             blockCardToggle={blockCardToggle}
             setPendingFailureStatus={setPendingFailureStatus}
             setShowFailureReasonDialog={setShowFailureReasonDialog}
+            onCompleteHoldQuick={handleCompleteHoldQuick}
             routeCompleted={routeCompleted}
             isPastDeliveryDate={isPastDeliveryDate}
             onRestart={onRestart}
