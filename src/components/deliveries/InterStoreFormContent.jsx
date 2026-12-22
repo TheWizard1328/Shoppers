@@ -57,7 +57,7 @@ import { getGoogleDrivingDistance } from '@/functions/getGoogleDrivingDistance';
 import { formatPhoneNumber } from '@/components/utils/phoneFormatter';
 import { backfillInterStoreCoords } from '@/components/utils/interStoreGeocode';
 
-function LocationPanel({ title, color, locations, loading, selectedId, onSelect, isSaving, dispatcherLocation, onDispatcherShortcut, userLat, userLng }) {
+function LocationPanel({ title, color, locations, loading, selectedId, onSelect, isSaving, dispatcherLocation, onDispatcherShortcut, userLat, userLng, wide = false }) {
   const [searchQuery, setSearchQuery] = useState('');
   const listRef = useRef(null);
 
@@ -120,7 +120,7 @@ function LocationPanel({ title, color, locations, loading, selectedId, onSelect,
   { bg: 'bg-blue-50 dark:bg-blue-950', header: 'text-blue-700 dark:text-blue-300', highlight: 'bg-yellow-50 dark:bg-yellow-950 ring-1 ring-yellow-300' };
 
   return (
-    <div className="flex flex-col gap-2 flex-1 min-w-0">
+    <div className={`flex flex-col gap-2 flex-1 min-w-0 ${wide ? 'min-h-0' : ''}`}>
       <div className="flex items-center gap-2">
         <div className={`text-sm font-bold ${selectedStyle.header}`}>{title}</div>
         {dispatcherLocation && onDispatcherShortcut &&
@@ -152,9 +152,11 @@ function LocationPanel({ title, color, locations, loading, selectedId, onSelect,
         
       </div>
 
-      {/* List — always shows all locations, matched one is highlighted */}
-      <div className="rounded-lg border overflow-hidden border-surface">
-        <div ref={listRef} className="max-h-[220px] overflow-y-auto divide-y" style={{ borderColor: 'var(--border-slate-100)' }}>
+      {/* List — always shows all locations, matched one is highlighted.
+          OWNER SPEC (Dec 22 2026): on a wide InterStore form the list fills the
+          remaining height of its column instead of stopping at 220px. */}
+      <div className={`rounded-lg border overflow-hidden border-surface ${wide ? 'flex-1 min-h-0 flex flex-col' : ''}`}>
+        <div ref={listRef} className={`${wide ? 'flex-1 min-h-0' : 'max-h-[220px]'} overflow-y-auto divide-y`} style={{ borderColor: 'var(--border-slate-100)' }}>
           {loading &&
           <div className="px-3 py-4 text-center text-xs text-slate-400 dark:text-slate-400">Loading...</div>
           }
@@ -467,7 +469,7 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
   };
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className={`flex flex-col gap-3 ${wide ? 'flex-1 min-h-0' : ''}`}>
 
       {/* OWNER SPEC (Dec 22 2026): the pickup -> destination summary sits on the SAME
           row as the Pickup / Drop Off selector, on every device. */}
@@ -523,10 +525,10 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
       {/* OWNER SPEC (Dec 22 2026): on non-mobile, wider screens the form widens and
           Status, Delivery Options and Transfer Notes move to the RIGHT of the From and
           To panels. Phones keep one stacked column. */}
-      <div className={wide ? 'flex gap-3 items-start' : 'flex flex-col gap-3'}>
-      <div className="flex flex-col gap-3 flex-1 min-w-0">
+      <div className={wide ? 'flex gap-3 flex-1 min-h-0' : 'flex flex-col gap-3'}>
+      <div className={`flex flex-col gap-3 flex-1 min-w-0 ${wide ? 'min-h-0' : ''}`}>
       {/* From / To columns */}
-      <div className="flex gap-3">
+      <div className={`flex gap-3 ${wide ? 'flex-1 min-h-0' : ''}`}>
         <LocationPanel
           title="From:"
           color="emerald"
@@ -538,7 +540,8 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
           dispatcherLocation={dispatcherLocation}
           onDispatcherShortcut={handleFromShortcut}
           userLat={currentUser?.current_latitude}
-          userLng={currentUser?.current_longitude} />
+          userLng={currentUser?.current_longitude}
+          wide={wide} />
         
         <div className="w-px bg-slate-200 dark:bg-slate-700 self-stretch" />
         <LocationPanel
@@ -552,12 +555,13 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
           dispatcherLocation={dispatcherLocation}
           onDispatcherShortcut={handleToShortcut}
           userLat={currentUser?.current_latitude}
-          userLng={currentUser?.current_longitude} />
+          userLng={currentUser?.current_longitude}
+          wide={wide} />
         
       </div>
       </div>
 
-      <div className={wide ? 'flex flex-col gap-3 w-[320px] shrink-0' : 'flex flex-col gap-3 flex-1 min-w-0'}>
+      <div className={wide ? 'flex flex-col gap-3 w-[320px] shrink-0 min-h-0' : 'flex flex-col gap-3 flex-1 min-w-0'}>
       {/* Status & Timing + Delivery Options. Stacked in the right column when wide,
           two up under the From / To panels on a phone. */}
       <div className={wide ? 'flex flex-col gap-3' : 'grid grid-cols-2 gap-3'}>
@@ -658,14 +662,15 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
         </div>
       </div>
 
-      {/* Transfer Notes */}
-      <div className="flex flex-col gap-1 px-3 py-2 rounded-lg border border-surface" style={{ background: 'var(--bg-slate-50)' }}>
+      {/* Transfer Notes. On the wide form it takes the height left under the cards so
+          the column ends level with the From / To lists. */}
+      <div className={`flex flex-col gap-1 px-3 py-2 rounded-lg border border-surface ${wide ? 'flex-1 min-h-0' : ''}`} style={{ background: 'var(--bg-slate-50)' }}>
         <Label className="text-sm font-semibold text-body">Transfer Notes</Label>
         <Textarea
           value={formData._interstore_notes || ''}
           onChange={(e) => setFormData((prev) => ({ ...prev, _interstore_notes: e.target.value }))}
           placeholder="Notes for this inter-store transfer..."
-          className="resize-none text-sm min-h-[60px]"
+          className={`resize-none text-sm ${wide ? 'flex-1 min-h-[60px]' : 'min-h-[60px]'}`}
           disabled={isSaving} />
         
       </div>

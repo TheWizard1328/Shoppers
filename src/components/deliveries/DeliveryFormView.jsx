@@ -1314,7 +1314,7 @@ export default function DeliveryFormView({
         ref={formRef}
         initial={{ opacity: 0, scale: useMobileLayout && isMobileDevice ? 1 : 0.95 }}
         animate={{ opacity: 1, y: 0 }}
-        className={`w-full min-w-0 ${useMobileLayout && isMobileDevice ? 'h-full max-h-none flex' : isInterStoreMode ? (useMobileLayout ? 'max-w-[620px] h-auto max-h-[95vh]' : 'max-w-[64rem] h-auto max-h-[95vh]') : shouldUseCompactPickupEditHeight ? 'max-w-[468px] h-auto max-h-[95vh]' : isCyclingMarkerMode && !delivery ? 'max-w-[480px] h-auto max-h-[95vh]' : isPickupMode ? 'max-w-[520px] h-auto max-h-[90vh]' : !delivery ? 'max-w-[67.5rem] h-[min(95vh,1126px)] max-h-[1126px]' : 'max-w-[50rem] h-auto max-h-[95vh]'} flex`}
+        className={`w-full min-w-0 ${useMobileLayout && isMobileDevice ? 'h-full max-h-none flex' : isInterStoreMode ? (useMobileLayout ? 'max-w-[620px] h-auto max-h-[95vh]' : 'max-w-[64rem] h-[min(92vh,880px)] max-h-[95vh]') : shouldUseCompactPickupEditHeight ? 'max-w-[468px] h-auto max-h-[95vh]' : isCyclingMarkerMode && !delivery ? 'max-w-[480px] h-auto max-h-[95vh]' : isPickupMode ? 'max-w-[520px] h-auto max-h-[90vh]' : !delivery ? 'max-w-[67.5rem] h-[min(95vh,1126px)] max-h-[1126px]' : 'max-w-[50rem] h-auto max-h-[95vh]'} flex`}
         >
         <Card
           onKeyDown={handleGlobalKeyDown}
@@ -1466,11 +1466,11 @@ export default function DeliveryFormView({
             </div>
           }
 
-          <CardContent ref={formScrollRef} className={`p-3 relative ${useMobileLayout ? `flex-1 overflow-y-auto overflow-x-hidden min-h-0 flex flex-col` : shouldUseCompactPickupEditHeight ? 'overflow-visible' : isInterStoreMode ? 'overflow-y-auto overflow-x-hidden' : isCyclingMarkerMode && !delivery ? 'overflow-y-auto overflow-x-hidden' : isPickupMode && !delivery ? 'overflow-y-auto overflow-x-hidden' : delivery ? 'overflow-y-auto overflow-x-hidden' : 'flex-1 overflow-hidden'}`}>
+          <CardContent ref={formScrollRef} className={`p-3 relative ${useMobileLayout ? `flex-1 overflow-y-auto overflow-x-hidden min-h-0 flex flex-col` : shouldUseCompactPickupEditHeight ? 'overflow-visible' : isInterStoreMode ? (useMobileLayout ? 'overflow-y-auto overflow-x-hidden' : 'flex flex-1 flex-col min-h-0 overflow-y-auto overflow-x-hidden') : isCyclingMarkerMode && !delivery ? 'overflow-y-auto overflow-x-hidden' : isPickupMode && !delivery ? 'overflow-y-auto overflow-x-hidden' : delivery ? 'overflow-y-auto overflow-x-hidden' : 'flex-1 overflow-hidden'}`}>
 
             {/* ── InterStore tab body ───────────────────────────────────── */}
             {isInterStoreMode &&
-            <div className="flex flex-col gap-3">
+            <div className={useMobileLayout ? 'flex flex-col gap-3' : 'flex flex-col gap-3 flex-1 min-h-0'}>
                 {/* Date + Driver + Travel Mode row (same as pickup mode).
                     Static at the top while the form scrolls, and (owner spec Nov 15 2026) the
                     Travel Mode control now sits next to the driver on the InterStore path too. */}
