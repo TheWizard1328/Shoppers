@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
 import { base44 } from '@/api/base44Client';
 import { isAppOwner } from '../utils/userRoles';
 import { sendPushForNotification } from '../utils/deliveryMessaging';
@@ -100,19 +99,20 @@ export function lowBalanceFingerprint(lowCards) {
 
 // ── Balloon (modeled on UpdateInfoBalloon: portal + anchor + expand) ────────
 
-function LowBalanceBalloon({ active, anchorSelector, direction, title, lines, cta, onClick, onDismiss, reshowMs = 0 }) {
+// OWNER DIRECTIVE (Dec 22 2026): "Remove the x to close on this Square cod
+// balances info balloon also remove the tap to go to the square balances page and
+// make it so that the tap closes the info balloon instead." So there is no X and no
+// 'Tap to open Square Balances' line any more: the balloon itself is the dismiss
+// target, and a tap persists the dismissal for this low-state fingerprint.
+function LowBalanceBalloon({ active, anchorSelector, direction, title, lines, onDismiss, reshowMs = 0 }) {
   const [visible, setVisible] = useState(false);
   const [pos, setPos] = useState(null);
   const shownRef = useRef(false);
-  const navigate = useNavigate();
 
-  const dismiss = useCallback((act = false) => {
+  const dismiss = useCallback(() => {
     setVisible(false);
-    if (act) {
-      onDismiss?.();
-      onClick?.();
-    }
-  }, [onClick, onDismiss]);
+    onDismiss?.();
+  }, [onDismiss]);
 
   useEffect(() => {
     if (!active) {
@@ -181,7 +181,7 @@ function LowBalanceBalloon({ active, anchorSelector, direction, title, lines, ct
   return createPortal(
     <div
       role="status"
-      onClick={(e) => { e.stopPropagation(); dismiss(true); }}
+      onClick={(e) => { e.stopPropagation(); dismiss(); }}
       className="low-balance-balloon fixed cursor-pointer select-none"
       style={{
         ...pos.main,
@@ -199,16 +199,7 @@ function LowBalanceBalloon({ active, anchorSelector, direction, title, lines, ct
       }}
     >
       <div className="relative">
-        <button
-          type="button"
-          aria-label="Dismiss"
-          onClick={(e) => { e.stopPropagation(); dismiss(false); }}
-          className="absolute -top-1 -right-1 p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-700 transition-colors"
-          style={{ width: 20, height: 20, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-        >
-          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M1 1l8 8M9 1l-8 8" /></svg>
-        </button>
-        <div style={{ fontWeight: 600, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 6, paddingRight: 18 }}>
+        <div style={{ fontWeight: 600, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
           <span style={{ color: '#f59e0b', fontSize: 14 }}>⚠️</span>
           <span>{title}</span>
         </div>
@@ -222,9 +213,6 @@ function LowBalanceBalloon({ active, anchorSelector, direction, title, lines, ct
               </span>
             </div>
           ))}
-        </div>
-        <div style={{ marginTop: 7, color: '#f59e0b', fontWeight: 600, fontSize: '12px', display: 'flex', alignItems: 'center', gap: 4 }}>
-          {cta} <span style={{ fontSize: 13 }}>›</span>
         </div>
       </div>
 
@@ -341,7 +329,6 @@ async function readPushDedupRecord() {
 }
 
 export default function SquareLowBalanceAlert({ ready, byLocId, currentUser, sidebarOpen, isMobileLike }) {
-  const navigate = useNavigate();
   const isOwner = !!currentUser && isAppOwner(currentUser);
 
   const lowCards = useMemo(() => (ready ? computeLowBalanceCards(byLocId) : []), [ready, byLocId]);
@@ -509,7 +496,6 @@ export default function SquareLowBalanceAlert({ ready, byLocId, currentUser, sid
     color: BALANCE_LEVELS[c.level]?.border || '#f59e0b',
   }));
 
-  const handleOpen = () => navigate('/squarebalances');
   const handleDismiss = () => {
     const buckets = {};
     for (const c of lowCards) buckets[c.locId] = cardBucket(c.balance);
@@ -525,9 +511,7 @@ export default function SquareLowBalanceAlert({ ready, byLocId, currentUser, sid
       direction={isMobileLike ? 'up' : 'right'}
       title={title}
       lines={lines}
-      cta={isMobileLike ? 'Tap to open Square Balances' : 'Open Square Balances'}
       reshowMs={isMobileLike ? RESHOW_MS_MOBILE : 0}
-      onClick={handleOpen}
       onDismiss={handleDismiss}
     />
   );
