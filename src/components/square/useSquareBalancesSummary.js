@@ -1566,8 +1566,35 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
   // silently drops its deduction and the estimate inflates by that amount.
   // Cutoff mirrors computePendingCodDeduction (true-up − 6h, compared by date).
   const tuCutoffDate = tu != null ? edmontonTodayKey(tu) : null;
+  // OWNER RULE (Dec 22 2026): "even if the Not tapped item was set before the
+  // last true up it should still affect the card balance once I mark it as card
+  // spend because the Not Tapped tag means it was never deducted off the card in
+  // the first place." The PILL decides, not the window. A COD whose spend mark
+  // was touched at or after the last True-Up is back in the deduction pool even
+  // when its delivery date predates the window, so a Card Spend click on an old
+  // Not Tapped row takes its amount off the card. It stays in the pool until the
+  // next True-Up counts it, the same lifetime every other deduction has; a row
+  // still wearing Not Tapped is skipped later by computePendingCodDeduction.
+  const scopeMarkTouchedAt = await (async () => {
+    try {
+      const rows = await getAppSettingRows(SPEND_MARKS_KEY).catch(() => []);
+      const val = Array.isArray(rows) && rows.length ? rows[0]?.setting_value : null;
+      const out = {};
+      for (const [k, v] of Object.entries(val && typeof val === 'object' ? val : {})) {
+        if (!v || typeof v !== 'object' || !v.touchedAt) continue;
+        const t = new Date(v.touchedAt).getTime();
+        if (Number.isFinite(t)) out[k] = t;
+      }
+      return out;
+    } catch { return {}; }
+  })();
+  const inScopeByTouch = (d) => {
+    const t = scopeMarkTouchedAt[String(d?.id || '')];
+    return t != null && (tu == null || t >= tu);
+  };
   const inBalanceScope = (d) => {
     if (isCounted(d)) return true;
+    if (inScopeByTouch(d)) return true;
     const dd = String(d?.delivery_date || '').slice(0, 10);
     if (!dd) return false;
     return tuCutoffDate == null ? true : dd >= tuCutoffDate;
@@ -1932,7 +1959,7 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
       delivery_id: _pair ? _pair.id : d.id, status: 'completed', amount: centsOf(required) / 100,
       // in_window drives the DISPLAY only (see computeByLocId): a past-window
       // completed charge still deducts but is not part of the current figure.
-      in_window: isCounted(d),
+      in_window: isCounted(d) || inScopeByTouch(d),
       reason: _cardCollected ? 'collected_charge' : 'cash_awaiting_card',
       // CARD-SPEND STAMP (owner report Nov 1 2026, Callingwood/Scona Anastasia
       // $97.97): a COD collected as CASH first and converted to Debit/Credit on
