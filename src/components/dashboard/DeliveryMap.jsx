@@ -3084,6 +3084,16 @@ function DeliveryMap({
         {/* COD "$" badges live above every marker so no pin can paint over them
             (owner report Nov 7 2026). */}
         <Pane name="codBadgePane" style={{ zIndex: 690 }} />
+        {/* OWNER REPORT (Dec 22 2026): "drivers shared and live location markers
+            are appearing on top of the map marker info balloons." A balloon is a
+            Leaflet Popup, and Leaflet's own popup pane sits at 700 while the driver
+            dots sit at 630, so the dots should already lose. They did not, because a
+            dot carries an inline z-index from its zIndexOffset (1000-6000) and, once a
+            popup shares a stacking context with the dot layer, that inline value wins.
+            Every info balloon is now mounted in its OWN pane at 760, above the driver
+            dots (630), the COD badges (690) and Leaflet's popup pane (700), so a
+            balloon can never be covered by a marker again. */}
+        <Pane name="infoBalloonPane" style={{ zIndex: 760 }} />
         <Pane name="driverMarkerPane" style={{ zIndex: 630 }}>
           {currentDriverMarker && (
             <LiveDriverLocationMarker

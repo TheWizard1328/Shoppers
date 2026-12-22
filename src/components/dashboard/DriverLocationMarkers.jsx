@@ -905,7 +905,12 @@ const DriverLocationMarkers = ({ users, currentUser, activeDriver, deliveries = 
           ? computeLiveStaleness(stableUpdatedAt)
           : { staleness: user._staleness || 'unknown', ageMinutes: user._ageMinutes || 0 };
         const deliveryStatus = user._deliveryStatus || 'incomplete';
-        const zIndexValue = isSharedLocation ? 3000 : (isActive ? 2000 : 1000);
+        // OWNER REPORT (Dec 22 2026): shared/live driver dots were painting OVER the
+        // map info balloons. zIndexOffset only orders markers INSIDE one pane, so the
+        // big 1000-6000 values bought nothing and could outrank a balloon if the dot
+        // ever shared a stacking context with it. Small values keep the same order
+        // (shared > active > other) and can never beat the balloon pane.
+        const zIndexValue = isSharedLocation ? 30 : (isActive ? 20 : 10);
         const driverColor = generateDriverColor(displayName);
 
         // Use cached icon — avoids Leaflet destroying/recreating the marker DOM on every location update
@@ -929,7 +934,7 @@ const DriverLocationMarkers = ({ users, currentUser, activeDriver, deliveries = 
               mouseout: (e) => e.target.closePopup(),
             }}
           >
-            <Popup autoPan={false} closeButton={false} offset={[0, -10]} className="custom-popup">
+            <Popup pane="infoBalloonPane" autoPan={false} closeButton={false} offset={[0, -10]} className="custom-popup">
               <div className="text-sm">
                 <p className="font-semibold">{displayName}</p>
                 {isSharedLocation && (

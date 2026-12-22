@@ -265,7 +265,7 @@ function DeliveryMarkers({
               mouseout: (e) => e.target.closePopup(),
             }}
           >
-            <Popup autoPan={false} closeButton={false} offset={[0, -20]} className="custom-popup">
+            <Popup pane="infoBalloonPane" autoPan={false} closeButton={false} offset={[0, -20]} className="custom-popup">
               <div style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: 4 }}>{cycleGlyph} {cycleWord} {isStart ? 'Start' : 'End'}{pairsAtLoc > 1 ? ` ×${pairsAtLoc}` : ''}</div>
               {allPairsHere.map((pair, idx) => {
                 const startTime = fmtTime(pair.start);
@@ -323,7 +323,7 @@ function DeliveryMarkers({
             mouseout: (e) => e.target.closePopup(),
           }}
         >
-          <Popup autoPan={false} closeButton={false} offset={[0, -20]} className="custom-popup">
+          <Popup pane="infoBalloonPane" autoPan={false} closeButton={false} offset={[0, -20]} className="custom-popup">
             <div style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: 4 }}>{cycleGlyph} {cycleWord} Route{pairsAtLocSplit > 1 ? ` ×${pairsAtLocSplit}` : ''}</div>
             {allPairsAtSplit.map((pair, idx) => {
               const startTime = fmtT(pair.start);
@@ -517,7 +517,7 @@ function DeliveryMarkers({
       >
         {!delivery.useSimpleCircle && !delivery.isOtherDriver && (
           isClustered && !isFanned ? (
-            <Popup autoPan={false} closeButton={false} offset={[0, -20]} className="custom-popup">
+            <Popup pane="infoBalloonPane" autoPan={false} closeButton={false} offset={[0, -20]} className="custom-popup">
               <div className="min-w-[240px] max-w-[320px]">
                 <div className="font-semibold text-sm pb-1 mb-2 border-b text-body border-surface">
                   {delivery.duplicateCount} stops at this location
@@ -622,13 +622,13 @@ function DeliveryMarkers({
               </div>
             </Popup>
           ) : (
-            <Popup autoPan={false} closeButton={false} offset={[0, -20]} className="custom-popup">
+            <Popup pane="infoBalloonPane" autoPan={false} closeButton={false} offset={[0, -20]} className="custom-popup">
               <DeliveryPopup delivery={delivery} isPickup={false} stores={safeStores} patients={safePatients} users={safeUsers} driver={delivery.driver} />
             </Popup>
           )
         )}
         {delivery.useSimpleCircle && !delivery.isOtherDriver && (
-          <Popup autoPan={false} closeButton={false} offset={[0, -10]} className="custom-popup">
+          <Popup pane="infoBalloonPane" autoPan={false} closeButton={false} offset={[0, -10]} className="custom-popup">
             <div className="min-w-[220px] max-w-[320px]">
               {/* OWNER REPORT Nov 16 2026: InterStore stops kept turning into store PICKUPS.
                   An ISD/ISP delivery has no patient_id, and this balloon decided "pickup" purely
@@ -664,7 +664,7 @@ function DeliveryMarkers({
           </Popup>
         )}
         {delivery.isOtherDriver && (
-          <Popup autoPan={false} closeButton={false} offset={[0, -20]} className="custom-popup">
+          <Popup pane="infoBalloonPane" autoPan={false} closeButton={false} offset={[0, -20]} className="custom-popup">
             <div className="min-w-[240px] max-w-[320px]">
               {isClustered && !isFanned ? (() => {
                 const DONE = ['completed', 'failed', 'cancelled'];

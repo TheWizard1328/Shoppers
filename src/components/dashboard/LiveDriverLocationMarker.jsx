@@ -117,11 +117,11 @@ const LiveDriverLocationMarker = React.memo(function LiveDriverLocationMarker({
       ref={markerRef}
       position={position}
       icon={createLiveLocationDot()}
-      zIndexOffset={6000}
+      zIndexOffset={60}
       pane="driverMarkerPane"
       eventHandlers={{ click: () => onMarkerClick?.(marker, "driver") }}
     >
-      <Popup autoPan={false} closeButton={false} offset={[0, -10]} className="custom-popup">
+      <Popup pane="infoBalloonPane" autoPan={false} closeButton={false} offset={[0, -10]} className="custom-popup">
         <div className="min-w-[150px]">
           <div className="font-semibold text-xs">Your Location</div>
           {marker.timestamp && (

@@ -115,7 +115,7 @@ export default function PickupMarkers({
       isHighlighted && !isFanned && <Circle key={`pickup-halo-${pickup.id}`} center={[pickup.latitude, pickup.longitude]} radius={40} pathOptions={{ color: pickup.pinColor || '#71717A', fillColor: 'transparent', fillOpacity: 0, weight: 2, opacity: 0.9, className: 'pulsating-halo' }} />,
       <Marker key={`pickup-${pickup.id}`} position={markerPosition} icon={icon} zIndexOffset={dynamicZIndex} draggable={!pickup.useSimpleCircle && !pickup.isOtherDriver && isFanned} eventHandlers={handlers} ref={(ref) => { if (ref) markerRefs.current[`pickup-${pickup.id}`] = ref; }}>
         {!pickup.useSimpleCircle && !pickup.isOtherDriver && (isClustered && !isFanned ? (
-          <Popup autoPan={false} closeButton={false} offset={[0,-20]} className="custom-popup">
+          <Popup pane="infoBalloonPane" autoPan={false} closeButton={false} offset={[0,-20]} className="custom-popup">
             <div className="min-w-[240px] max-w-[320px]">
               <div className="font-semibold text-sm pb-1 mb-2 border-b text-body border-surface">{pickup.duplicateCount} stops at this location</div>
               {(() => {
@@ -207,16 +207,16 @@ export default function PickupMarkers({
               })()}
             </div>
           </Popup>
-        ) : (<Popup autoPan={false} closeButton={false} offset={[0,-20]} className="custom-popup"><DeliveryPopup delivery={pickup} isPickup={true} stores={safeStores} patients={safePatients} users={safeUsers}/></Popup>))}
+        ) : (<Popup pane="infoBalloonPane" autoPan={false} closeButton={false} offset={[0,-20]} className="custom-popup"><DeliveryPopup delivery={pickup} isPickup={true} stores={safeStores} patients={safePatients} users={safeUsers}/></Popup>))}
         {pickup.useSimpleCircle && !pickup.isOtherDriver && (
-          <Popup autoPan={false} closeButton={false} offset={[0,-10]} className="custom-popup">
+          <Popup pane="infoBalloonPane" autoPan={false} closeButton={false} offset={[0,-10]} className="custom-popup">
             <div className="min-w-[220px] max-w-[320px]">
               <MarkerInfoBalloon delivery={pickup} store={pickup.store} patient={null} driver={pickup.driver} isPickup={true} />
             </div>
           </Popup>
         )}
         {pickup.isOtherDriver && (
-          <Popup autoPan={false} closeButton={false} offset={[0,-20]} className="custom-popup">
+          <Popup pane="infoBalloonPane" autoPan={false} closeButton={false} offset={[0,-20]} className="custom-popup">
             <div className="min-w-[240px] max-w-[320px]">
               {isClustered && !isFanned ? (() => {
                 const DONE = ['completed', 'failed', 'cancelled'];
