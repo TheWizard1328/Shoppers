@@ -615,9 +615,28 @@ export default function DeliveryFormView({
   const driverDefaultPickupVariants = (driverId) => {
     if (!driverId) return [];
     const date = formData.delivery_date;
+    const day = String(date || '').slice(0, 10);
+    // OWNER REPORT (Dec 22 2026): "it is still wanting to add all the default
+    // stores for the selected driver even if there are no patients for that store
+    // yet." A store only earns a tick when there is something to collect: at least
+    // one pending patient delivery (saved or staged) for that store on the chosen
+    // date. A store with an empty day is skipped, so the tick list is the driver's
+    // real work, not their whole default roster.
+    const hasPatientsToCollect = (storeId) => {
+      if (!storeId || !day) return false;
+      const rows = [...(allDeliveries || []), ...(stagedDeliveries || [])];
+      return rows.some((d) => {
+        if (!d || !d.patient_id || d.is_cycling_marker === true) return false;
+        if (String(d.store_id || '') !== String(storeId)) return false;
+        if (String(d.delivery_date || '').slice(0, 10) !== day) return false;
+        const st = String(d.status || 'pending');
+        return !['completed', 'failed', 'cancelled', 'in_transit', 'en_route'].includes(st);
+      });
+    };
     return getDefaultPickupVariantIdsForDriver(driverId, date)
       .map((variantId) => (availableStores || []).find((s) => s && s.id === variantId))
       .filter(Boolean)
+      .filter((variant) => hasPatientsToCollect(variant._originalStoreId || variant.id))
       .filter((variant) => !pickupAlreadyInDriverRoute(variant._originalStoreId || variant.id, driverId, date));
   };
 

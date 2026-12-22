@@ -26,7 +26,7 @@
 // Add one entry per shipped change, with the build number of the push that
 // carried it. Keep it to one short sentence.
 
-export const BUILD_NUMBER = 142;
+export const BUILD_NUMBER = 143;
 
 /**
  * PUSH COUNT — the monotonic per-push counter (git commit count), injected by
@@ -167,6 +167,7 @@ export const CHANGE_LOG = [
   { build: 140, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'Opening the Add Pickup tab now pre-ticks that driver default pickups for the chosen date, skipping any pickup already on their route that day, instead of only doing it when the driver is picked by hand.' },
   { build: 141, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'With a single driver selected, projections now include that driver own stores instead of only the stores where they are the scheduled default, so the No delivery in 2 rotations group is reachable for a driver too.' },
   { build: 142, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'Switching the driver with the Add Pickup tab open now clears the previous driver ticks and leaves only the new driver missing pickups, instead of stacking both drivers stores in the selection.' },
+  { build: 143, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'The Add Pickup tab only ticks a store when it actually has patients waiting that day, so a driver default store with an empty day no longer gets added.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The north needle now follows the GPS direction of travel whenever the vehicle or driver is moving, so a magnetic mount or magnets in a phone case can no longer drag it off north.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The compass learns its correction from the real course even when the phone does not report a speed or heading, so it stops pointing north while the driver travels another way.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'Holding the compass for a moment clears its stored calibration, for a phone that has been sitting on a magnet.' },
