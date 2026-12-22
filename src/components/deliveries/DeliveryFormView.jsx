@@ -4,6 +4,7 @@
  */
 import useMobileChromeHeights from '@/components/utils/useMobileChromeHeights';
 import { resolveDeliveryCompanyId } from '@/components/utils/deliveryIdentity';
+import { useCompanyStoreScope, filterRowsByCompany } from '@/components/utils/companyScope';
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { createPortal } from 'react-dom';
@@ -205,6 +206,27 @@ export default function DeliveryFormView({
   const [selectedCyclingLocation, setSelectedCyclingLocation] = React.useState(null);
   const [saveToLibrary, setSaveToLibrary] = React.useState(false);
   const isAdmin = userHasRole(currentUser, 'admin');
+  // OWNER SPEC (Dec 22 2026): "a driver only user should not be able to assign pickups
+  // to other drivers. only to them selves." A user whose only role is driver can pick
+  // up for themselves and nobody else, so every driver field in this form is reduced to
+  // their own record. Dispatchers, admins, store owners and the app owner keep the full
+  // list — they are the ones who assign work.
+  const isDriverOnlyUser = !!(currentUser
+    && userHasRole(currentUser, 'driver')
+    && !userHasRole(currentUser, 'admin')
+    && !userHasRole(currentUser, 'dispatcher')
+    && !userHasRole(currentUser, 'store_owner')
+    && !isAppOwner(currentUser));
+  const assignableDrivers = React.useMemo(() => {
+    const list = allDrivers || [];
+    if (!isDriverOnlyUser) return list;
+    const self = list.find((d) => d && (
+      String(d.id) === String(currentUser?.id) ||
+      String(d.user_id || '') === String(currentUser?.id) ||
+      String(d.id) === String(currentUser?.user_id || '')
+    ));
+    return self ? [self] : (currentUser ? [currentUser] : []);
+  }, [isDriverOnlyUser, allDrivers, currentUser]);
   const coordsLocked = !isAdmin && !!selectedCyclingLocation;
   // Buzzer # floating dialog
   const [showBuzzerInput, setShowBuzzerInput] = React.useState(false);
@@ -612,6 +634,25 @@ export default function DeliveryFormView({
     });
   };
 
+  // OWNER SPEC (Dec 22 2026): "now the Add To Route form needs to also follow the
+  // Companies filter for the Add Pickup tabs store filter. ie: If sharuk adds pickups
+  // manually he should only be seeing RGistics stores since he is only assigned to
+  // RGistics. If Robert then he should see all companies stores because he is assigned
+  // to both companies."
+  // useCompanyStoreScope resolves the sidebar pick first and falls back to the signed-in
+  // user's own companies, so a single-company user never sees another company's store
+  // and the App Owner assigned to both still sees both. The company's own store set is
+  // authoritative (it covers company.store_ids as well as store.company_id); the
+  // company_id filter is only the fallback while that set is still resolving.
+  const { companyIds: formCompanyIds, storeIds: formCompanyStoreIds } = useCompanyStoreScope();
+  const pickupScopedStores = React.useMemo(() => {
+    const base = availableStores || [];
+    if (formCompanyStoreIds && formCompanyStoreIds.size > 0) {
+      return base.filter((variant) => variant && formCompanyStoreIds.has(String(variant._originalStoreId || variant.id)));
+    }
+    return filterRowsByCompany(base, formCompanyIds);
+  }, [availableStores, formCompanyStoreIds, formCompanyIds]);
+
   const driverDefaultPickupVariants = (driverId) => {
     if (!driverId) return [];
     const date = formData.delivery_date;
@@ -632,7 +673,7 @@ export default function DeliveryFormView({
       return patientRows.some((pt) => pt && String(pt.store_id || '') === String(storeId));
     };
     return getDefaultPickupVariantIdsForDriver(driverId, date)
-      .map((variantId) => (availableStores || []).find((s) => s && s.id === variantId))
+      .map((variantId) => (pickupScopedStores || []).find((s) => s && s.id === variantId))
       .filter(Boolean)
       .filter((variant) => storeHasPatients(variant._originalStoreId || variant.id))
       .filter((variant) => !pickupAlreadyInDriverRoute(variant._originalStoreId || variant.id, driverId, date));
@@ -677,6 +718,20 @@ export default function DeliveryFormView({
     return candidates;
   };
 
+  // A driver-only user cannot be given a driver choice: the pickup tab's driver field is
+  // pinned to them the moment the tab opens.
+  React.useEffect(() => {
+    if (!isPickupMode || !isDriverOnlyUser || delivery) return;
+    const self = assignableDrivers[0];
+    if (!self) return;
+    if (String(formData.driver_id || '') === String(self.id)) return;
+    setFormData((prev) => ({
+      ...prev,
+      driver_id: self.id,
+      driver_name: getDriverNameForStorage(self) || prev.driver_name,
+    }));
+  }, [isPickupMode, isDriverOnlyUser, delivery, assignableDrivers, formData.driver_id]);
+
   // OWNER SPEC (Dec 22 2026): "if a driver selects the Add Pickup tab on the Add to
   // Route form, the form should auto populate the selected pickups with any of that
   // drivers default pickups that aren't already on their current selected dates route."
@@ -698,9 +753,10 @@ export default function DeliveryFormView({
     const date = formData.delivery_date;
     if (!driverId || !date) return;
     const day = String(date).slice(0, 10);
-    const key = `${driverId}|${day}`;
+    const scopeKey = formCompanyIds && formCompanyIds.size ? [...formCompanyIds].sort().join(',') : 'all';
+    const key = `${driverId}|${day}|${scopeKey}`;
     if (pickupAutoFillKeyRef.current === key) return;
-    if (!(availableStores || []).length) return;
+    if (!(pickupScopedStores || []).length) return;
     const owner = pickupAutoFillOwnerRef.current;
     // OWNER REPORT (Dec 22 2026): "if I manually change the driver it clears all but
     // 1 of the already selected stores ... when I try to add another store it
@@ -708,11 +764,12 @@ export default function DeliveryFormView({
     // inputs changed identity, replacing the ticks mid-edit. It now runs once per
     // driver+date and never touches the selection again until the driver or date
     // actually changes.
-    const changed = !!(owner.driverId || owner.date) && (owner.driverId !== driverId || owner.date !== day);
+    const changed = !!(owner.driverId || owner.date)
+      && (owner.driverId !== driverId || owner.date !== day || owner.scope !== scopeKey);
     pickupAutoFillKeyRef.current = key;
-    pickupAutoFillOwnerRef.current = { driverId, date: day };
+    pickupAutoFillOwnerRef.current = { driverId, date: day, scope: scopeKey };
     autoCheckDriverDefaultPickups(driverId, { reset: changed });
-  }, [isPickupMode, isInterStoreMode, delivery, formData.driver_id, formData.delivery_date, availableStores]);
+  }, [isPickupMode, isInterStoreMode, delivery, formData.driver_id, formData.delivery_date, pickupScopedStores, formCompanyIds]);
 
   // NOTE: Driver auto-set from patient selection is handled in DeliveryForm's handlePatientSelect
   // (which uses scheduledDriverMap with schedule overrides). This view-level effect is intentionally
@@ -1600,7 +1657,7 @@ export default function DeliveryFormView({
                   {/* Row 1: Pickup Location multi-select dropdown */}
                   <PickupLocationMultiSelect
                     currentUser={currentUser}
-                    availableStores={availableStores}
+                    availableStores={pickupScopedStores}
                     selectedPickupStoreIds={selectedPickupStoreIds}
                     setSelectedPickupStoreIds={setSelectedPickupStoreIds}
                     selectedPickupOption={selectedPickupOption}
@@ -1626,7 +1683,7 @@ export default function DeliveryFormView({
                       <Label className="text-sm font-semibold text-body">Driver</Label>
                       <Select open={forceOpenDriverSelect} onOpenChange={setForceOpenDriverSelect} value={formData.driver_id || 'all'} onValueChange={(driverId) => {
                         const newDriverId = driverId === 'all' ? '' : driverId;
-                        const driver = driverId === 'all' ? null : allDrivers.find((d) => d.id === driverId);
+                        const driver = driverId === 'all' ? null : assignableDrivers.find((d) => d.id === driverId);
                         const newDriverName = driver ? getDriverNameForStorage(driver) : '';
                         onDriverManuallyChanged?.();
                         setFormData((prev) => ({ ...prev, driver_id: newDriverId, driver_name: newDriverName }));
@@ -1634,11 +1691,11 @@ export default function DeliveryFormView({
                         // in their route) — owner rule Nov 19 2026.
                         autoCheckDriverDefaultPickups(newDriverId, { reset: isPickupMode });
                         setForceOpenDriverSelect(false);
-                      }} disabled={isSaving}>
+                      }} disabled={isSaving || isDriverOnlyUser}>
                         <SelectTrigger className="h-9"><SelectValue placeholder="Select driver" /></SelectTrigger>
                         <SelectContent className="z-[999999]" onCloseAutoFocus={(e) => e.preventDefault()}>
-                          <SelectItem value="all">All Drivers</SelectItem>
-                          {allDrivers.map((driver) => <SelectItem key={driver.id} value={driver.id}>{getDriverDisplayName(driver)}</SelectItem>)}
+                          {!isDriverOnlyUser && <SelectItem value="all">All Drivers</SelectItem>}
+                          {assignableDrivers.map((driver) => <SelectItem key={driver.id} value={driver.id}>{getDriverDisplayName(driver)}</SelectItem>)}
                         </SelectContent>
                       </Select>
                     </div>
