@@ -59,30 +59,28 @@ import { backfillInterStoreCoords } from '@/components/utils/interStoreGeocode';
 
 // OWNER SPEC (Dec 22 2026): with the phone keyboard open the From / To search fields were
 // scrolling partly under the pinned Transfer Date / Driver row. OWNER FOLLOW-UP (screen
-// recording, same day): the form must scroll UP so the whole From / To container sits
-// just below the pinned Transfer Date / Driver / Travel Mode boxes, with its title and
-// search fields showing, even when the field was already visible. Focusing a search
-// field now aligns the container's top edge a few pixels under the pinned row, and
-// re-checks while the keyboard animates in. When the visible area is too short to show
-// the container's top AND the focused field, the field wins.
+// recording, same day) asked for the whole From / To container just below that row.
+// OWNER FINAL WORD (Dec 22 2026): "lets scroll the InterStore form a bit more so that the
+// Search fields are just bellow the upper section the To: and From: fields can be hidden
+// behind the upper section." So the anchor is now the SEARCH FIELD itself: focusing it
+// scrolls until the input sits a few pixels under the pinned row's live-measured bottom,
+// and the "From:" / "To:" title row is allowed to scroll away behind that row. It never
+// pushes the field under the keyboard on a short screen.
 const PANEL_GAP = 8;
 function revealSearchField(el) {
   if (!el || typeof window === 'undefined') return;
   const scroller = el.closest('[data-form-scroller]');
   if (!scroller) return;
-  const panel = el.closest('[data-interstore-panel]') || el;
+  const field = el.querySelector('[data-search-field]') || el;
   const scRect = scroller.getBoundingClientRect();
   const pinned = scroller.querySelector('[data-sticky-header]');
   const pinnedBottom = pinned ? Math.max(0, pinned.getBoundingClientRect().bottom - scRect.top) : 0;
   const vv = window.visualViewport;
   const visibleBottom = vv ? Math.min(scRect.bottom, vv.offsetTop + vv.height) : scRect.bottom;
   const wantTop = scRect.top + pinnedBottom + PANEL_GAP;
-  const pRect = panel.getBoundingClientRect();
-  let delta = pRect.top - wantTop;
-  // Never push the focused field itself under the keyboard.
-  const fRect = el.getBoundingClientRect();
-  const fieldBottomAfter = fRect.bottom - delta;
-  if (fieldBottomAfter > visibleBottom - PANEL_GAP) {
+  const fRect = field.getBoundingClientRect();
+  let delta = fRect.top - wantTop;
+  if (fRect.bottom - delta > visibleBottom - PANEL_GAP) {
     delta = fRect.bottom - (visibleBottom - PANEL_GAP);
   }
   if (Math.abs(delta) >= 1) scroller.scrollTop += delta;
@@ -188,7 +186,7 @@ function LocationPanel({ title, color, locations, loading, selectedId, onSelect,
       </div>
 
       {/* Search */}
-      <div className="relative">
+      <div data-search-field className="relative">
         <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 dark:text-slate-400 pointer-events-none" />
         <Input
           value={searchQuery}
