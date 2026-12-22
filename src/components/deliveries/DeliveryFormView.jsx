@@ -635,6 +635,29 @@ export default function DeliveryFormView({
     }));
   };
 
+  // OWNER SPEC (Dec 22 2026): "if a driver selects the Add Pickup tab on the Add to
+  // Route form, the form should auto populate the selected pickups with any of that
+  // drivers default pickups that aren't already on their current selected dates route."
+  // Entering the tab now runs the same tick the manual driver pick runs. It fires once
+  // per driver+date, and only once the pickup variants exist, because an empty list on
+  // the first paint would mark the pair done and leave the tab blank. Leaving the tab
+  // clears the guard so coming back fills again.
+  const pickupAutoFillKeyRef = React.useRef(null);
+  React.useEffect(() => {
+    if (!isPickupMode || isInterStoreMode || delivery) {
+      if (!isPickupMode) pickupAutoFillKeyRef.current = null;
+      return;
+    }
+    const driverId = formData.driver_id;
+    const date = formData.delivery_date;
+    if (!driverId || !date) return;
+    const key = `${driverId}|${String(date).slice(0, 10)}`;
+    if (pickupAutoFillKeyRef.current === key) return;
+    if (!(availableStores || []).length) return;
+    pickupAutoFillKeyRef.current = key;
+    autoCheckDriverDefaultPickups(driverId);
+  }, [isPickupMode, isInterStoreMode, delivery, formData.driver_id, formData.delivery_date, availableStores]);
+
   // NOTE: Driver auto-set from patient selection is handled in DeliveryForm's handlePatientSelect
   // (which uses scheduledDriverMap with schedule overrides). This view-level effect is intentionally
   // removed to prevent it from overwriting the scheduled driver with the store default.
