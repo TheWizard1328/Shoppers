@@ -137,11 +137,21 @@ function LocationPanel({ title, color, locations, loading, selectedId, onSelect,
   // opened form left each pick wherever the list happened to be. Each column now centres its picked
   // store in its OWN list box — never the dialog, which scrollIntoView would also move — once per
   // selection, retrying while the panel animates in and the list fills.
-  const centeredForRef = useRef(null);
+  // A scroll the USER starts turns this off, so late layout passes can re-centre but a
+  // manual drag is never yanked back. Reset whenever the pick changes.
+  const userScrolledRef = useRef(false);
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const markUserScroll = () => {userScrolledRef.current = true;};
+    const events = ['pointerdown', 'wheel', 'touchstart', 'keydown'];
+    events.forEach((e) => list.addEventListener(e, markUserScroll, { passive: true }));
+    return () => events.forEach((e) => list.removeEventListener(e, markUserScroll));
+  }, []);
+  useEffect(() => {userScrolledRef.current = false;}, [selectedId]);
   useEffect(() => {
     if (!selectedId || loading) return;
-    const key = `${selectedId}|${locations.length}`;
-    if (centeredForRef.current === key) return; // already centred and the user may have scrolled since
+    if (userScrolledRef.current) return;
     const centerSelected = () => {
       const list = listRef.current;
       if (!list) return;
@@ -151,16 +161,19 @@ function LocationPanel({ title, color, locations, loading, selectedId, onSelect,
       const elRect = el.getBoundingClientRect();
       // A list shorter than its box cannot centre anything: scrollTop clamps to 0.
       const delta = elRect.top - listRect.top - (listRect.height - elRect.height) / 2;
-      if (Math.abs(delta) < 2) {centeredForRef.current = key; return;}
+      if (Math.abs(delta) < 2) return;
       list.scrollTop += delta;
-      centeredForRef.current = key;
     };
     centerSelected();
     const raf = requestAnimationFrame(centerSelected);
     const t1 = setTimeout(centerSelected, 60);
     const t2 = setTimeout(centerSelected, 250);
+    // The form's own open-reset fires at 120ms and 400ms and the distance sort can
+    // re-render the list after that, so keep re-centring past both.
     const t3 = setTimeout(centerSelected, 500);
-    return () => {cancelAnimationFrame(raf);clearTimeout(t1);clearTimeout(t2);clearTimeout(t3);};
+    const t4 = setTimeout(centerSelected, 900);
+    const t5 = setTimeout(centerSelected, 1400);
+    return () => {cancelAnimationFrame(raf);clearTimeout(t1);clearTimeout(t2);clearTimeout(t3);clearTimeout(t4);clearTimeout(t5);};
   }, [selectedId, loading, locations]);
 
   const isFrom = color === 'emerald';
@@ -210,7 +223,11 @@ function LocationPanel({ title, color, locations, loading, selectedId, onSelect,
            OWNER SPEC (Dec 22 2026): on a wide InterStore form the list fills the
            remaining height of its column instead of stopping at 220px. */}
       <div className={`rounded-lg border overflow-hidden border-surface ${wide ? 'flex-1 min-h-0 flex flex-col' : ''}`}>
-        <div ref={listRef} className={`${wide ? 'flex-1 min-h-0' : 'max-h-[220px]'} overflow-y-auto divide-y`} style={{ borderColor: 'var(--border-slate-100)' }}>
+        {/* data-preserve-scroll: DeliveryFormView's open-time reset zeroes every
+            .overflow-y-auto inside the form, and this list is one of them. It was
+            wiping the centring a fraction of a second after it landed (120ms/400ms
+            passes). The list owns its own scroll position. */}
+        <div ref={listRef} data-preserve-scroll="true" className={`${wide ? 'flex-1 min-h-0' : 'max-h-[220px]'} overflow-y-auto divide-y`} style={{ borderColor: 'var(--border-slate-100)' }}>
           {loading &&
           <div className="px-3 py-4 text-center text-xs text-slate-400 dark:text-slate-400">Loading...</div>
           }
