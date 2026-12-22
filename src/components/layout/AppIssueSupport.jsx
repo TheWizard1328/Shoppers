@@ -122,6 +122,24 @@ export default function AppIssueSupport({ currentUser }) {
       nativeDiagSent = true;
       writeNativeBridgeDiagnostic(userId, userName);
     }
+
+    // ── MEMORY LINE (owner report Dec 22 2026) ────────────────────────────────
+    // "have a look into the logs for my tablet on the pwa and the APK I tend to have
+    // them running simultaneously they keep crashing all day today and I'm not sure
+    // why." The crashes are Android killing the WebView RENDERER (58 lifetime
+    // occurrences, "[NativeCrash] WebView renderer process gone", didCrash:false), so
+    // there is no JS stack to read — memory pressure is the only candidate that fits a
+    // tablet running two shells at once. Nothing logged heap use, so every report
+    // ended in a guess. One line per launch records what the WebView had in use right
+    // after boot, next to the device name and shell, so the next crash can be read
+    // against real numbers instead of a hunch.
+    try {
+      const mem = typeof performance !== 'undefined' ? performance.memory : null;
+      if (mem && mem.jsHeapSizeLimit) {
+        const mb = (bytes) => Math.round((Number(bytes) || 0) / 1048576);
+        console.warn(`[MEMORY] heap used=${mb(mem.usedJSHeapSize)}MB total=${mb(mem.totalJSHeapSize)}MB limit=${mb(mem.jsHeapSizeLimit)}MB (${Math.round((mem.usedJSHeapSize / mem.jsHeapSizeLimit) * 100)}% of limit) at boot`);
+      }
+    } catch (_) { /* diagnostics must never break boot */ }
   }, [userId, userName]);
 
   // (2) Push deep link → open the App Issues conversation.
