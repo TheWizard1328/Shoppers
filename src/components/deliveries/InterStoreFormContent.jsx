@@ -80,8 +80,10 @@ function revealSearchField(el) {
   }
 }
 
-function LocationPanel({ title, color, locations, loading, selectedId, onSelect, isSaving, dispatcherLocation, onDispatcherShortcut, originLat, originLng, originLabel, wide = false }) {
+function LocationPanel({ title, color, locations, loading, selectedId, onSelect, isSaving, dispatcherLocation, onDispatcherShortcut, originLat, originLng, originLabel, clearTick = 0, wide = false }) {
   const [searchQuery, setSearchQuery] = useState('');
+  // Clear on the form footer empties this panel's store search too.
+  useEffect(() => { setSearchQuery(''); }, [clearTick]);
   const listRef = useRef(null);
   const searchBlockRef = useRef(null);
   const revealTimers = useRef([]);
@@ -216,12 +218,19 @@ function LocationPanel({ title, color, locations, loading, selectedId, onSelect,
                 isSelected ? selectedStyle.bg : isMatch ? selectedStyle.highlight : 'hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-800 dark:hover:bg-slate-700'}`
                 }>
                 
+                {/* OWNER SPEC (Dec 22 2026): when the store name, number and distance do not fit
+                    on one row, the number and distance drop together onto the row under the name
+                    instead of splitting apart, so they stay grouped as one pair. */}
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="font-semibold text-sm text-body">{loc.store_name}</span>
-                  {loc.store_number && <span className="text-slate-400 dark:text-slate-400 text-xs">#{loc.store_number}</span>}
-                  {originLat != null && originLng != null && loc.store_latitude != null && loc.store_longitude != null &&
-                  <span className="text-[12px] text-slate-400 dark:text-slate-400 font-mono" title={`Crow flies from ${originLabel || 'your device'}`}>
-                      {crowFliesKm(originLat, originLng, loc.store_latitude, loc.store_longitude).toFixed(1)} km
+                  <span className="font-semibold text-sm text-body min-w-0">{loc.store_name}</span>
+                  {(loc.store_number || (originLat != null && originLng != null && loc.store_latitude != null && loc.store_longitude != null)) &&
+                  <span className="flex items-center gap-1.5 shrink-0">
+                      {loc.store_number && <span className="text-slate-400 dark:text-slate-400 text-xs">#{loc.store_number}</span>}
+                      {originLat != null && originLng != null && loc.store_latitude != null && loc.store_longitude != null &&
+                    <span className="text-[12px] text-slate-400 dark:text-slate-400 font-mono" title={`Crow flies from ${originLabel || 'your device'}`}>
+                          {crowFliesKm(originLat, originLng, loc.store_latitude, loc.store_longitude).toFixed(1)} km
+                        </span>
+                      }
                     </span>
                   }
                 </div>
@@ -273,7 +282,7 @@ function sortLocations(list, sortMap, originLat, originLng) {
   });
 }
 
-export default function InterStoreFormContent({ formData, setFormData, isSaving, currentUser, stores, onReady, delivery, isAddToRouteMode, selectedDriver = null, wide = false }) {
+export default function InterStoreFormContent({ formData, setFormData, isSaving, currentUser, stores, onReady, delivery, isAddToRouteMode, selectedDriver = null, searchClearTick = 0, wide = false }) {
   // OWNER SPEC Nov 17 2026: no-mobile rows for the time fields, and the GPS
   // badge needs the interstore endpoint (To wins, else From) to draw its map.
   const { isMobile: interStoreIsMobile } = useDevice();
@@ -633,6 +642,7 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
               originLat={originLat}
               originLng={originLng}
               originLabel={originLabel}
+              clearTick={searchClearTick}
               wide={wide} />
         
         <div className="w-px bg-slate-200 dark:bg-slate-700 self-stretch" />
@@ -649,6 +659,7 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
               originLat={originLat}
               originLng={originLng}
               originLabel={originLabel}
+              clearTick={searchClearTick}
               wide={wide} />
         
       </div>

@@ -320,6 +320,9 @@ export default function DeliveryFormView({
   const [interStoreReady, setInterStoreReady] = React.useState(false);
   // InterStore: force-open the driver dropdown when both stores selected but no driver
   const [forceOpenInterStoreDriverSelect, setForceOpenInterStoreDriverSelect] = React.useState(false);
+  // OWNER SPEC (Dec 22 2026): Clear also empties the InterStore From / To store-filter searches,
+  // which live inside the panels, so the button bumps a counter they watch.
+  const [interStoreSearchClearTick, setInterStoreSearchClearTick] = React.useState(0);
   const prevInterStoreReadyRef = React.useRef(false);
   React.useEffect(() => {
     // Only open the driver dropdown when interStoreReady TRANSITIONS from false → true
@@ -1543,7 +1546,7 @@ export default function DeliveryFormView({
                 updatePatientLocal,
                 originalPidRef
               })}
-                <InterStoreFormContent formData={formData} setFormData={setFormData} isSaving={isSaving} currentUser={currentUser} stores={stores} onReady={setInterStoreReady} delivery={delivery} isAddToRouteMode={!delivery} selectedDriver={allDrivers.find((d) => d.id === formData.driver_id) || null} wide={!useMobileLayout} />
+                <InterStoreFormContent formData={formData} setFormData={setFormData} isSaving={isSaving} currentUser={currentUser} stores={stores} onReady={setInterStoreReady} delivery={delivery} isAddToRouteMode={!delivery} selectedDriver={allDrivers.find((d) => d.id === formData.driver_id) || null} searchClearTick={interStoreSearchClearTick} wide={!useMobileLayout} />
               </div>
             }
 
@@ -2498,6 +2501,7 @@ export default function DeliveryFormView({
                   // isn't routed through that wrapper, so it needs its own blur + reset.
                   try {document.activeElement?.blur?.();} catch (_) {}
                   setIsKeyboardLikelyOpen(false);
+                  setInterStoreSearchClearTick((t) => t + 1);
                   const shouldClear = cancelButtonState === 'clear' || !!editingStagedId;
                   if (delivery) {handleCancelClick();return;}
                   if (isInterStoreMode) {
