@@ -2118,6 +2118,24 @@ export default function DeliveryForm({
           delivery_date: formData.delivery_date,
           store_id: formData.store_id
         });
+        // OWNER DIRECTIVE (Dec 22 2026): "keep the status as canceled and just allow
+        // us to hit the update interstore button to save the canceled state." The
+        // bottom Cancel button is gone from the InterStore form, so saving Cancelled
+        // through Update must do everything the old cancel path did: cancel the
+        // paired leg, stamp the missing arrival/completed times, tell the driver and
+        // re-elect the next flag. Runs AFTER the record write above, so the stamps
+        // land on a row that already reads cancelled and nothing overwrites them.
+        try {
+          const _istUpper = String(delivery.delivery_id || '').toUpperCase();
+          const _isInterStoreLegSaved = _istUpper.startsWith('ISP-') || _istUpper.startsWith('ISD-')
+            || !!(delivery._interstore_source_id || delivery._interstore_dest_id);
+          if (_isInterStoreLegSaved && formData.status === 'cancelled' && delivery.status !== 'cancelled') {
+            cancelInterStoreStop({ delivery, currentUser, appUsers, rows: allDeliveries })
+              .catch((err) => console.warn('[DeliveryForm] InterStore cancel side-effects failed:', err?.message || err));
+          }
+        } catch (err) {
+          console.warn('[DeliveryForm] InterStore cancel side-effects failed:', err?.message || err);
+        }
         const skipImmediateDeliveriesUpdatedEvent = Boolean(timeWindowChanged || travelModeOnly);
         if (['completed', 'failed', 'cancelled'].includes(formData.status)) {
           const expectedTravelDist = Number(dataToSave.travel_dist ?? formData.travel_dist ?? 0);

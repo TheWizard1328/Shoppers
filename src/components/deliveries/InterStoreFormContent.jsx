@@ -8,9 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
-import { Search, ArrowRight, MapPin, Phone, Route, X, XCircle } from 'lucide-react';
-import InterStoreCancelDialog from '@/components/common/InterStoreCancelDialog';
-import { interStoreLegLabel } from '@/components/common/cancelInterStoreStop';
+import { Search, ArrowRight, MapPin, Phone, Route, X } from 'lucide-react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
@@ -295,7 +293,6 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
   // option, not just the stop card's pop-up menu. Same dialog, same behaviour, so
   // the two surfaces cannot drift. Only for an existing, still-open inter-store
   // stop — a brand new transfer is abandoned by closing the form.
-  const [showCancelDialog, setShowCancelDialog] = useState(false);
   // OWNER REPORT (Dec 22 2026): "There is still no Canceled option here in the
   // status filter when I edit an interstore pickup" — his screenshot was a
   // COMPLETED transfer (Robert, Cromdale -> Beverly). The old gate only counted
@@ -746,15 +743,13 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
             <Select
               value={formData.status || ''}
               onValueChange={(s) => {
-                // OWNER REQUEST (Dec 22 2026): "there is still no Cancel option in
-                // the Edit ISP form status options." Cancelling is not a plain
-                // status write — it cancels the paired leg, suppresses the drop-off
-                // prompt and still pays — so picking it opens the same confirm
-                // dialog the card menu uses and leaves the dropdown value alone.
-                if (s === 'cancelled') {
-                  if (isOpenInterStoreEdit) setShowCancelDialog(true);
-                  return;
-                }
+                // OWNER DIRECTIVE (Dec 22 2026): "when I manually edit an interstore
+                // pickup and change the status to canceled ... keep the status as
+                // canceled and just allow us to hit the update interstore button to
+                // save the canceled state." Picking Cancelled used to open the cancel
+                // dialog and leave the value alone, which read as the status snapping
+                // back to Completed. The value now sticks; Update InterStore saves it
+                // and runs the real cancel side effects on the way through.
                 setFormData((prev) => ({ ...prev, status: s }));
               }}
               disabled={isSaving || statusLockedToInTransit}>
@@ -860,31 +855,6 @@ export default function InterStoreFormContent({ formData, setFormData, isSaving,
         
       </div>
 
-      {/* OWNER REQUEST (Dec 22 2026): cancel this inter-store stop from the edit
-          form. Red outline, separate from the save button, and it confirms first
-          because it also cancels the paired leg. */}
-      {isOpenInterStoreEdit &&
-      <div className="flex justify-end pt-1">
-          <button
-          type="button"
-          onClick={() => setShowCancelDialog(true)}
-          disabled={isSaving}
-          className="inline-flex items-center gap-1.5 rounded-md border border-red-300 dark:border-red-800 px-3 py-2 text-sm font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950 disabled:opacity-50">
-            <XCircle className="w-4 h-4" />
-            Cancel InterStore {interStoreLegLabel(delivery)}
-          </button>
-        </div>
-      }
-      {isOpenInterStoreEdit &&
-      <InterStoreCancelDialog
-        open={showCancelDialog}
-        onClose={() => setShowCancelDialog(false)}
-        delivery={delivery}
-        currentUser={currentUser}
-        appUsers={appUsers}
-        allDeliveries={allDeliveries}
-        onCancelled={() => { onCancelled?.(); }} />
-      }
       </div>
       </div>
     </div>);
