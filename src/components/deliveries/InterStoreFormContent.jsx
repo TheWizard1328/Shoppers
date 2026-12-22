@@ -57,9 +57,43 @@ import { getGoogleDrivingDistance } from '@/functions/getGoogleDrivingDistance';
 import { formatPhoneNumber } from '@/components/utils/phoneFormatter';
 import { backfillInterStoreCoords } from '@/components/utils/interStoreGeocode';
 
+// OWNER SPEC (Dec 22 2026): with the phone keyboard open the From / To search fields were
+// scrolling partly under the pinned Transfer Date / Driver row. Focusing a search field now
+// scrolls its panel up so the title and the field sit fully below that pinned row and above
+// the keyboard, and re-checks while the keyboard animates in.
+function revealSearchField(el) {
+  if (!el || typeof window === 'undefined') return;
+  const scroller = el.closest('[data-form-scroller]');
+  if (!scroller) return;
+  const scRect = scroller.getBoundingClientRect();
+  const pinned = scroller.querySelector('[data-sticky-header]');
+  const pinnedBottom = pinned ? Math.max(0, pinned.getBoundingClientRect().bottom - scRect.top) : 0;
+  const vv = window.visualViewport;
+  const visibleBottom = vv ? Math.min(scRect.bottom, vv.offsetTop + vv.height) : scRect.bottom;
+  const tRect = el.getBoundingClientRect();
+  const top = scRect.top + pinnedBottom + 8;
+  const bottom = visibleBottom - 8;
+  if (tRect.top < top) {
+    scroller.scrollTop += tRect.top - top;
+  } else if (tRect.bottom > bottom && tRect.top > top) {
+    scroller.scrollTop += Math.max(tRect.bottom - bottom, tRect.top - top);
+  }
+}
+
 function LocationPanel({ title, color, locations, loading, selectedId, onSelect, isSaving, dispatcherLocation, onDispatcherShortcut, originLat, originLng, originLabel, wide = false }) {
   const [searchQuery, setSearchQuery] = useState('');
   const listRef = useRef(null);
+  const searchBlockRef = useRef(null);
+  const revealTimers = useRef([]);
+  // The keyboard opens after focus, so re-check a few times as the visual viewport settles.
+  const handleSearchFocus = () => {
+    const el = searchBlockRef.current;
+    if (!el) return;
+    revealSearchField(el);
+    revealTimers.current.forEach(clearTimeout);
+    revealTimers.current = [80, 200, 400, 700].map((ms) => setTimeout(() => revealSearchField(el), ms));
+  };
+  useEffect(() => () => revealTimers.current.forEach(clearTimeout), []);
 
   const matchedId = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -123,6 +157,7 @@ function LocationPanel({ title, color, locations, loading, selectedId, onSelect,
 
   return (
     <div className={`flex flex-col gap-2 flex-1 min-w-0 ${wide ? 'min-h-0' : ''}`}>
+      <div data-search-block ref={searchBlockRef} className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
         <div className={`text-sm font-bold ${selectedStyle.header}`}>{title}</div>
         {dispatcherLocation && onDispatcherShortcut &&
@@ -148,10 +183,12 @@ function LocationPanel({ title, color, locations, loading, selectedId, onSelect,
         <Input
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
+          onFocus={handleSearchFocus}
           placeholder="Search to select..."
           className="pl-8 h-8 text-xs"
           disabled={isSaving} />
         
+      </div>
       </div>
 
       {/* List — always shows all locations, matched one is highlighted.

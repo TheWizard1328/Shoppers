@@ -26,7 +26,7 @@
 // Add one entry per shipped change, with the build number of the push that
 // carried it. Keep it to one short sentence.
 
-export const BUILD_NUMBER = 158;
+export const BUILD_NUMBER = 159;
 
 /**
  * PUSH COUNT — the monotonic per-push counter (git commit count), injected by
@@ -184,6 +184,7 @@ export const CHANGE_LOG = [
   { build: 156, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'InterStores store-card distances are now crow flies from the driver picked on the tab (live GPS, else their home base) and re-measure when the driver changes, and the selected From and To cards use a bolder green and blue with a matching ring.' },
   { build: 157, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'On narrow phones the InterStores Pickup / Drop Off selector and the pickup to destination bar go back to two centered rows; wide screens keep them on one row.' },
   { build: 158, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'On phones the pinned Transfer Date / Driver row on the Add to Route form now sits flush at the top, so the form no longer scrolls into view in a gap above it.' },
+  { build: 159, area: 'Add to Route', audience: 'dispatchers+admins', summary: 'On phones the InterStore From and To search fields now scroll fully clear of the pinned Transfer Date / Driver row when tapped, and stay visible while the keyboard opens.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The north needle now follows the GPS direction of travel whenever the vehicle or driver is moving, so a magnetic mount or magnets in a phone case can no longer drag it off north.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'The compass learns its correction from the real course even when the phone does not report a speed or heading, so it stops pointing north while the driver travels another way.' },
   { build: 133, area: 'Map Compass', audience: 'drivers', summary: 'Holding the compass for a moment clears its stored calibration, for a phone that has been sitting on a magnet.' },
