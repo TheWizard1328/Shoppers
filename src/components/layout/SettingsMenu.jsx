@@ -88,7 +88,18 @@ export default function SettingsMenu({
   // from another company. A company owns stores (store.company_id, or the
   // company's own store_ids list) and the stores carry the city, so a company's
   // cities are derived from its stores.
-  const showCompanyFilter = !!isAppOwner;
+  // OWNER SPEC (Dec 22 2026): "if the active user have multiple companies then we will
+  // give that user access to the companies filter on the side bar with only All
+  // Companies and their list of companies in it." The App Owner still sees every
+  // company; a company-assigned user gets the pick only when they hold more than one,
+  // and only their own companies are offered.
+  const myCompanyIds = React.useMemo(() => {
+    const ids = [];
+    if (Array.isArray(currentUser?.company_ids)) ids.push(...currentUser.company_ids);
+    if (currentUser?.company_id) ids.push(currentUser.company_id);
+    return [...new Set(ids.filter(Boolean).map(String))];
+  }, [currentUser]);
+  const showCompanyFilter = !!isAppOwner || myCompanyIds.length > 1;
   const [companies, setCompanies] = useState([]);
   const [companyCityIds, setCompanyCityIds] = useState(null); // companyId → Set(cityId); null = still resolving
   useEffect(() => {
@@ -146,6 +157,7 @@ export default function SettingsMenu({
   const companyOptions = [
     { value: 'all', label: 'All Companies' },
     ...[...companies]
+      .filter((company) => isAppOwner || myCompanyIds.includes(String(company.id)))
       .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')))
       .map((company) => ({ value: company.id, label: company.name }))
   ];

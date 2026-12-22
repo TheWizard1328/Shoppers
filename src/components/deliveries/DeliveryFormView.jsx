@@ -641,7 +641,20 @@ export default function DeliveryFormView({
   const autoCheckDriverDefaultPickups = (driverId, { reset = false } = {}) => {
     if (!driverId) return [];
     const candidates = driverDefaultPickupVariants(driverId);
-    if (candidates.length === 0 && !reset) return [];
+    // OWNER SPEC (Dec 22 2026): "if I select a driver that already has all his default
+    // stores it should be clearing any already selected stores in the filter so we can
+    // manually add others." A driver whose defaults are ALL already on their route has
+    // nothing missing, so the tab is emptied instead of keeping the previous driver's
+    // ticks. Only done when the driver really does have defaults for the date: an empty
+    // default list (stores or the slot map still loading) must never wipe a selection.
+    if (candidates.length === 0) {
+      const hasDefaultsForDate = getDefaultPickupVariantIdsForDriver(driverId, formData.delivery_date).length > 0;
+      if (hasDefaultsForDate) {
+        setSelectedPickupStoreIds(new Set());
+        setSelectedPickupOption('');
+      }
+      return [];
+    }
     const first = candidates[0] || null;
     setSelectedPickupStoreIds((prev) => {
       // RESET (owner report Dec 22 2026): "when a user selects the Add Pickup tab it

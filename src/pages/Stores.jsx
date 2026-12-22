@@ -15,6 +15,7 @@ import { userHasRole, isAppOwner, isDriverLevelStoresViewer } from "../component
 import { useUser } from "../components/utils/UserContext";
 import { useAppData } from "../components/utils/AppDataContext";
 import { useCompanyStoreScope, filterRowsByCompany } from "../components/utils/companyScope";
+import { globalFilters } from "../components/utils/globalFilters";
 import SmartRefreshIndicator from '../components/layout/SmartRefreshIndicator';
 import StoreOnlineStatusBanner from '../components/stores/StoreOnlineStatusBanner';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
@@ -52,7 +53,22 @@ export default function StoresPage() {
   // of + Add Store so the page can be narrowed to one company's stores. Companies
   // come from the offline copy first (instant, no API call), then the server list.
   const [companies, setCompanies] = useState([]);
-  const [companyFilter, setCompanyFilter] = useState('all');
+  // The sidebar company pick (owner spec Dec 22 2026). The page has no control of its
+  // own any more; it mirrors the shared pick so the empty state can name the company.
+  const [pickedCompanyId, setPickedCompanyId] = useState(() => {
+    try { return globalFilters.getSelectedCompanyId?.() || 'all'; } catch (_) { return 'all'; }
+  });
+  useEffect(() => {
+    const sync = () => {
+      try { setPickedCompanyId(globalFilters.getSelectedCompanyId?.() || 'all'); } catch (_) { setPickedCompanyId('all'); }
+    };
+    window.addEventListener('companyChanged', sync);
+    window.addEventListener('globalFiltersChanged', sync);
+    return () => {
+      window.removeEventListener('companyChanged', sync);
+      window.removeEventListener('globalFiltersChanged', sync);
+    };
+  }, []);
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -113,12 +129,14 @@ export default function StoresPage() {
     // COMPANY SCOPE (owner directive Dec 15 2026): a company-assigned user must not
     // see another company's stores — the page's own IndexedDB seed is unscoped.
     list = filterRowsByCompany(list, activeCompanyIds);
-    if (companyFilter !== 'all') {
-      const company = activeCompanies.find((c) => String(c.id) === String(companyFilter));
-      if (company) list = list.filter((store) => storeMatchesCompany(store, company));
-    }
+    // OWNER SPEC (Dec 22 2026): "on the Stores page, lets remove the Companies filter
+    // and have the page filter the stores cards based on the side bars company
+    // selection for me the App Owner or based on the active users company
+    // assignment." filterRowsByCompany is fed by useCompanyStoreScope, which resolves
+    // the sidebar pick first and falls back to the signed-in user's own companies, so
+    // the page follows the sidebar with no control of its own.
     return list;
-  }, [stores, isPureDriverViewer, companyFilter, activeCompanies, storeMatchesCompany, activeCompanyIds]);
+  }, [stores, isPureDriverViewer, activeCompanyIds]);
 
   // ----- Dispatcher limited view for ALL stores -----
   // Dispatchers see every store card in the limited format: basic header
@@ -456,27 +474,8 @@ export default function StoresPage() {
             </p>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
-            {/* Company filter — left of + Add Store (owner request Dec 13 2026).
-                Hidden when there is only one company, so it never adds a control
-                that cannot change anything. */}
-            {/* Owner rule (Dec 13 2026): company filters and selectors are visible and
-                usable only by the app owner, app wide. */}
-            {isAppOwner(pageUser) && activeCompanies.length > 1 && !isPureDriverViewer &&
-            <Select value={companyFilter} onValueChange={setCompanyFilter}>
-              <SelectTrigger className="w-[190px] bg-white dark:bg-slate-900">
-                {/* OWNER RULE (Dec 19 2026): no building icon in a company filter. */}
-                <div className="flex items-center gap-2 min-w-0">
-                  <SelectValue placeholder="All Companies" />
-                </div>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Companies</SelectItem>
-                {activeCompanies.map((c) =>
-                <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>
-                )}
-              </SelectContent>
-            </Select>
-            }
+            {/* OWNER SPEC (Dec 22 2026): the page no longer carries its own company
+                filter — the sidebar pick scopes the cards. */}
             {pageUser && userHasRole(pageUser, 'admin') &&
             <Button
               onClick={handleAddStore}
@@ -520,11 +519,11 @@ export default function StoresPage() {
 
           <div className="text-center py-12">
               <p className="mb-4 text-soft">
-                {companyFilter !== 'all'
-                  ? `No stores found for ${(activeCompanies.find((c) => String(c.id) === String(companyFilter)) || {}).name || 'this company'}`
+                {pickedCompanyId !== 'all'
+                  ? `No stores found for ${(activeCompanies.find((c) => String(c.id) === String(pickedCompanyId)) || {}).name || 'this company'}`
                   : 'No stores found'}
               </p>
-              {companyFilter === 'all' && pageUser && userHasRole(pageUser, 'admin') &&
+              {pickedCompanyId === 'all' && pageUser && userHasRole(pageUser, 'admin') &&
             <Button onClick={handleAddStore} variant="outline" style={{ borderColor: 'var(--border-slate-300)' }} className="text-body bg-surface">
                   <Plus className="w-4 h-4 mr-2" />
                   Add Your First Store
