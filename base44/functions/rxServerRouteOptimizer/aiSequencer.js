@@ -32,7 +32,15 @@ const SERVICE_DEFAULT = 1.9;
 const EARLY_LEEWAY_MIN = 30;
 const PICKUP_FLEX_MIN = 120;
 
+// ABSENT IS NOT ZERO (owner report Dec 22 2026). `Number(null)` is 0 and
+// `Number.isFinite(0)` is true, so a missing window end became "closes at
+// 00:00". Every open-ended window on Robert's route ("13:05 -", "14:00 -") was
+// therefore scored as thousands of minutes late, which outweighed distance by
+// roughly 150 to 1 and left the search optimising noise: it kept the
+// window-sorted seed and sent him 17 km northeast before doubling back to the
+// one stop beside him. An absent value must stay absent.
 const num = (v, fallback = null) => {
+  if (v === null || v === undefined || v === '') return fallback;
   const n = Number(v);
   return Number.isFinite(n) ? n : fallback;
 };
@@ -272,15 +280,24 @@ const buildNearestNeighbour = (stops, startPoint, model, objective = 'fastest') 
 
 /**
  * Local search: 2-opt segment reversal plus single-stop relocation (or-opt).
- * Accepts a move only when the whole-order cost improves, so windows that were
- * satisfied stay satisfied.
+ *
+ * STEEPEST DESCENT, ONE MOVE PER PASS. An earlier version applied a move the
+ * moment it found one and kept scanning with the candidate list it had already
+ * built, so the list and the live order drifted apart: `without` was missing one
+ * stop while `best[i]` had become a different stop, and the result carried one
+ * stop TWICE and dropped another entirely (seen on Robert's route, Dec 22 2026).
+ * Now every candidate in a pass is measured against the same unchanged order and
+ * only the single best move is applied before the next pass.
  */
-const improveOrder = (seed, startPoint, startMinutes, model, objective = 'fastest', maxPasses = 6) => {
+const improveOrder = (seed, startPoint, startMinutes, model, objective = 'fastest', maxPasses = 8) => {
   let best = seed.slice();
   let bestScore = scoreOrder(best, startPoint, startMinutes, model);
   let bestCost = costOf(bestScore, objective, model);
+
   for (let pass = 0; pass < maxPasses; pass++) {
-    let improved = false;
+    let moveOrder = null;
+    let moveScore = null;
+    let moveCost = bestCost;
 
     // 2-opt: reverse a segment.
     for (let i = 0; i < best.length - 1; i++) {
@@ -288,11 +305,10 @@ const improveOrder = (seed, startPoint, startMinutes, model, objective = 'fastes
         const candidate = [...best.slice(0, i), ...best.slice(i, j + 1).reverse(), ...best.slice(j + 1)];
         const score = scoreOrder(candidate, startPoint, startMinutes, model);
         const cost = costOf(score, objective, model);
-        if (cost + 0.01 < bestCost) {
-          best = candidate;
-          bestScore = score;
-          bestCost = cost;
-          improved = true;
+        if (cost + 0.01 < moveCost) {
+          moveCost = cost;
+          moveScore = score;
+          moveOrder = candidate;
         }
       }
     }
@@ -305,16 +321,18 @@ const improveOrder = (seed, startPoint, startMinutes, model, objective = 'fastes
         const candidate = [...without.slice(0, j), best[i], ...without.slice(j)];
         const score = scoreOrder(candidate, startPoint, startMinutes, model);
         const cost = costOf(score, objective, model);
-        if (cost + 0.01 < bestCost) {
-          best = candidate;
-          bestScore = score;
-          bestCost = cost;
-          improved = true;
+        if (cost + 0.01 < moveCost) {
+          moveCost = cost;
+          moveScore = score;
+          moveOrder = candidate;
         }
       }
     }
 
-    if (!improved) break;
+    if (!moveOrder) break;
+    best = moveOrder;
+    bestScore = moveScore;
+    bestCost = moveCost;
   }
   return { order: best, score: bestScore, cost: bestCost };
 };
