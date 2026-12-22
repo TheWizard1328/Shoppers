@@ -204,18 +204,23 @@ export default function PickupLocationMultiSelect({
         {showSelectedNames && (
           <div className="mt-1 space-y-0.5">
             {selectedNameRows.map((row, rowIndex) => (
-              <div key={`sel-names-${rowIndex}`} className="grid gap-x-2" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
+              <div key={`sel-names-${rowIndex}`} className="grid gap-x-1" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
                 {row.map((item, cellIndex) => (
+                  // OWNER SPEC (Dec 22 2026): "left justify each of the 4 columns and
+                  // truncate the store names to fit the [AM] and [PM] lables." Each cell is
+                  // now a left-aligned flex row: the store name is the only part that
+                  // truncates (min-w-0 + truncate) and the [AM] / [PM] tag is shrink-0, so a
+                  // long name ellipsises instead of cutting the pickup-time label off.
                   <span
                     key={`sel-name-${rowIndex}-${cellIndex}`}
-                    className="truncate text-center text-[11px] leading-tight font-medium"
+                    className="flex min-w-0 items-baseline justify-start text-left text-[11px] leading-tight font-medium"
                     style={{ color: item.color }}
                     title={`${item.name}${item.slot ? ` [${item.slot}]` : ''}`}
                   >
-                    {item.name}
+                    <span className="min-w-0 truncate">{item.name}</span>
                     {item.slot && (
                       <span
-                        className={`ml-0.5 font-semibold ${item.slot === 'AM' ? 'text-sky-700 dark:text-sky-300' : 'text-indigo-700 dark:text-indigo-300'}`}
+                        className={`ml-px shrink-0 font-semibold ${item.slot === 'AM' ? 'text-sky-700 dark:text-sky-300' : 'text-indigo-700 dark:text-indigo-300'}`}
                       >
                         [{item.slot}]
                       </span>
