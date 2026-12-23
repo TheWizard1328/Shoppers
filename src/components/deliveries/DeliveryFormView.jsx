@@ -722,7 +722,18 @@ export default function DeliveryFormView({
     const patientRows = Array.isArray(patients) ? patients : [];
     const storeHasPatients = (storeId) => {
       if (!storeId) return false;
-      if (patientRows.length === 0) return true; // patients not loaded: never blank the tab
+      // OWNER REPORT (Dec 23 2026): "we are getting inconsistant stop order numbers.
+      // current order is 1, 3, 4, 5, 6". The missing #2 was the Wizard Worxx "My
+      // Store" pickup (zero patients, the owner's own home address) sitting on
+      // Robert's route: his dashboard hides it because it belongs to another
+      // company, so the visible cards printed 1,3,4,5,6 while the numbering itself
+      // was contiguous 1..6. It came back because this fallback said "has patients"
+      // for EVERY store while the patient list was still loading, so a cold open of
+      // the Add Pickup tab ticked the zero-patient test store.
+      // Unknown is not "has patients" any more: with the list missing nothing is
+      // ticked, and the fill effect below waits for the list before it stamps the
+      // driver+date as done, so the tick still happens once the data lands.
+      if (patientRows.length === 0) return false;
       return patientRows.some((pt) => pt && String(pt.store_id || '') === String(storeId));
     };
     return getDefaultPickupVariantIdsForDriver(driverId, date)
@@ -830,6 +841,13 @@ export default function DeliveryFormView({
     // fetched async by date, so stamping this driver+date as done on the first paint left
     // the tab empty for good. The stamp now waits for that map: until it has arrived (or
     // the driver really has no defaults) the effect stays armed and retries when it lands.
+    // OWNER REPORT (Dec 23 2026): the same cold-load hole let a zero-patient store
+    // (Wizard Worxx "My Store") be ticked and added to Robert's route, where it ate
+    // stop #2. Like the slot map below, the fill must not stamp this driver+date as
+    // done until the patient list has actually arrived, or the tab fills once from
+    // an empty list and never corrects itself.
+    const patientsReady = Array.isArray(patients) && patients.length > 0;
+    if (!patientsReady) return;
     const slotMapReady = !!(defaultSlotDriverIds && defaultSlotDriverIds.size > 0);
     const found = slotMapReady ? null : getDefaultPickupVariantIdsForDriver(driverId, date);
     if (!slotMapReady && (!found || found.length === 0)) {
@@ -838,7 +856,7 @@ export default function DeliveryFormView({
     pickupAutoFillKeyRef.current = key;
     pickupAutoFillOwnerRef.current = { driverId, date: day, scope: scopeKey };
     autoCheckDriverDefaultPickups(driverId, { reset: changed });
-  }, [isPickupMode, isInterStoreMode, delivery, formData.driver_id, formData.delivery_date, pickupScopedStores, formCompanyIds, defaultSlotDriverIds]);
+  }, [isPickupMode, isInterStoreMode, delivery, formData.driver_id, formData.delivery_date, pickupScopedStores, formCompanyIds, defaultSlotDriverIds, patients?.length]);
 
   // NOTE: Driver auto-set from patient selection is handled in DeliveryForm's handlePatientSelect
   // (which uses scheduledDriverMap with schedule overrides). This view-level effect is intentionally
