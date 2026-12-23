@@ -3136,6 +3136,8 @@ let _inheritedWindowCount = 0;
     isPickupOf: (st) => isPickupRecord(st),
     pickupKeyOf: (st) => st.stop_id,
     startOf: (st) => st.delivery_time_start,
+    nextOf: (st) => st.isNextDelivery === true,
+    nowMinutes: currentMinutes,
     parseStart: parseTimeToMinutes,
     latOf: (st) => {
       const c = getDeliveryCoords(st, patientMap, storeMap);
@@ -3978,6 +3980,8 @@ async function _handleFutureRoute({ optimizableDeliveries, storeMap, patientMap,
       pickupKeyOf: (st) => st.stop_id,
       startOf: (st) => st.delivery_time_start,
       parseStart: parseTimeToMinutes,
+      nextOf: (st) => st.isNextDelivery === true,
+      nowMinutes: currentMinutes,
     });
     const _before = _flat.map((x) => String(x.id)).join(',');
     const _after = _repaired.map((x) => String(x.id)).join(',');

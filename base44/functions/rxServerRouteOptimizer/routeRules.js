@@ -491,6 +491,21 @@ export function enforcePickupBeforePendingDeliveries(stops, adapters) {
 // HAS its meds in hand, so the constraint does not apply to it at all: its own
 // window decides its position, exactly like every other in-hand stop.
 //
+// TWO GATES ADDED (owner report Dec 23 2026). He started a route with the
+// Hamptons pickup as #1 and next, accepted its 7 pending deliveries, and the
+// pickup fell to #7: "So it needs to stop clearing the next stop flag when
+// Accepting stops." Accept stamps each accepted stop with now+5 as its start
+// (01:46), which is earlier than the pickup's own window (10:00), so this lift
+// read every one of them as "leads" and moved them all ahead of the pickup that
+// feeds them. The meds are NOT in hand in that case: the pickup has not been
+// collected and its window has not even opened. So a lift is now refused when
+//   · the pickup is PINNED as the route's next stop (the driver is driving to
+//     it), or
+//   · the pickup's window start is still in the FUTURE relative to the route
+//     clock, i.e. the store is not collecting yet.
+// The Nov 25 transferred-stop case (meds collected earlier, pickup window
+// already open) still lifts exactly as before.
+//
 // RUns LAST, after the window bands / pickup swaps / ISP-ISD passes, so no
 // earlier swap can leave an in-hand stop sitting behind its own pickup. Only
 // lifts the delivery AHEAD of the pickup; never pushes anything else around.
@@ -581,6 +596,8 @@ export function enforceInHandBeforeItsPickup(stops, adapters) {
     parseStart = null,
     latOf = (s) => s.lat,
     lngOf = (s) => s.lng,
+    nextOf = (s) => s.isNextDelivery,
+    nowMinutes = null,
   } = adapters || {};
   const parse = parseStart || ((v) => {
     const m = String(v || '').trim().match(/^(\d{1,2}):(\d{2})/);
@@ -641,8 +658,14 @@ export function enforceInHandBeforeItsPickup(stops, adapters) {
       if (!pickup) continue;
       const pIdx = ordered.findIndex((s) => idOf(s) === idOf(pickup));
       if (pIdx < 0 || pIdx > i) continue; // pickup already after the stop (or absent)
+      // The pinned next stop is never jumped by its own deliveries.
+      if (nextOf(pickup) === true) continue;
       const dStart = parse(startOf(stop));
       const pStart = parse(startOf(pickup));
+      // A pickup whose window has not opened yet has not been collected: the
+      // meds cannot be in hand, so nothing of that puid runs ahead of it.
+      const clockNow = Number(nowMinutes);
+      if (Number.isFinite(pStart) && Number.isFinite(clockNow) && pStart > clockNow) continue;
       const leads = !Number.isFinite(dStart) || !Number.isFinite(pStart) || dStart <= pStart;
       if (!leads) continue;
       ordered.splice(i, 1);

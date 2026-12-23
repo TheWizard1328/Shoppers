@@ -1582,6 +1582,8 @@ Deno.serve(async (req) => {
         statusOf: (st) => st?.status,
         isPickupOf: (st) => !!st?.isPickup,
         pickupKeyOf: (st) => st?.stopId,
+        nextOf: (st) => !!st?.isNextDelivery,
+        nowMinutes: currentMinutes,
         // FIELD PARITY (owner report Nov 3 2026): the client passes the
         // delivery's OWN start (delivery_time_start), this passed the resolved
         // windowStart — which for a windowless stop is the INHERITED pickup
@@ -2040,6 +2042,8 @@ Deno.serve(async (req) => {
         isPickupOf: (st: any) => !!st?.isPickup,
         pickupKeyOf: (st: any) => st?.stopId,
         startOf: (st: any) => st?.deliveryTimeStart,
+        nextOf: (st: any) => !!st?.isNextDelivery,
+        nowMinutes: currentMinutes,
       });
       console.warn('[rxServerRouteOptimizer] pickup constraints re-asserted after the floor chronology guard');
     } catch (reAssertErr: any) {
