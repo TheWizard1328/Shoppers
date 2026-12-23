@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { beginSquareSync, setSquareSyncStage, useSquareSyncState } from "@/components/utils/squareSyncBus";
 import { getAppSettingRows, getFreshAppSettingRows } from '@/components/utils/appSettingsCache';
 import { base44 } from "@/api/base44Client";
@@ -21,6 +22,7 @@ import usePendingSwipes from './usePendingSwipes';
 import { fmtMoney } from './squareBalancesFormat';
 import { sumAdjustmentsByLoc, liveDeductKeysByLoc } from '@/components/utils/cardBalanceAdjustments';
 import { addManualTransfer, deleteManualTransfer, manualTransfersSince, sumManualTransfersByLoc, FOLDER_KEY } from '@/components/utils/cardTransfers';
+import { readTopUpStore, acknowledgeTopUpRequest, fulfilTopUpRequest } from '@/components/utils/squareTopUpRequests';
 import { buildStoreToLocMap, computeWeeklyCodTotalsByStore, weeklyAvgByLocFromStores, getBalanceLevel, safeBalanceLevel, BALANCE_LEVELS, computeCodOutstandingDetailed, loadCardPayouts, loadCardTopups, loadDeliveryCardCredits, computeNetCollected, DEFAULT_FOLDER_RATE, payoutsByLocation, computePendingCodDeduction, estimateCardFeeCents, folderCentsFor, markFailedCodRefunded, invalidateIdbReadCache, invalidateServerOverlay, sendFailedRefundAlerts, getAllDeliveriesIdb, publishFromBalancesPage, healDeliveryMirror } from "./useSquareBalancesSummary";
 import { getSummarySnapshot, deserializeSummary, mergeRowsIntoSummarySnapshot } from "./squareBalancesOfflineManager";
 import { setRowsSnapshot, rowsSignature } from "./squareBalancesRowsSnapshot";
@@ -475,6 +477,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   const [transferFromLoc, setTransferFromLoc] = useState(null);
   const [transferAmount, setTransferAmount] = useState('');
   const [transferToLocId, setTransferToLocId] = useState('');
+  // TOP-UP PREFILL (owner request Dec 23 2026): arriving from the persistent
+  // banner or from a reminder push (/squarebalances?topup=<id>) opens the Funds
+  // Transfer panel with the requesting store already in the destination field and
+  // the amount they asked for in the amount field.
+  const [topUpPrefill, setTopUpPrefill] = useState(null);
+  const [searchParams, setSearchParams] = useSearchParams();
   // Folder → card transfer (owner request, Oct 4 2026). One direction only:
   // money moves OUT of the shared folder ONTO a card — never card → folder.
   const [folderTransferOpen, setFolderTransferOpen] = useState(false);
@@ -3662,7 +3670,56 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // Funds transfer: subtract from the source card's start, add to the target
   // card's start. Same mechanism as Top-Up (adjusts card_start, does NOT reset
   // the tracking window) — it's money moving between cards, not a reconciliation.
+  // ── Top-up deep link ───────────────────────────────────────────────────────
+  // ?topup=<request id> from the banner tap or the reminder push. Resolve the
+  // request, acknowledge it (that is what stops the reminders), then open the
+  // Funds Transfer panel prefilled: destination = the requesting store, amount =
+  // what they asked for, source = the card holding the most money right now (he
+  // can change it in the panel).
+  useEffect(() => {
+    const requestId = searchParams?.get?.('topup');
+    if (!requestId || topUpPrefill) return undefined;
+    let cancelled = false;
+    (async () => {
+      const { requests } = await readTopUpStore();
+      const req = (requests || []).find((r) => r && r.id === requestId);
+      if (cancelled) return;
+      // Consume the param so a reload does not re-open a handled request.
+      try { setSearchParams({}, { replace: true }); } catch (_) { /* no router */ }
+      if (!req) { toast.error('That top-up request is no longer available'); return; }
+      const locations = config?.locations || [];
+      const target = locations.find((l) => String(l.location_id) === String(req.location_id));
+      if (!target) {
+        toast.error(`No Square card is configured for ${req.store_name || 'that store'} yet`);
+        return;
+      }
+      const candidates = (perLocation || []).filter((l) => String(l.location_id) !== String(target.location_id));
+      const source = candidates.slice().sort((a, b) => Number(b.cardEstimate || 0) - Number(a.cardEstimate || 0))[0];
+      const sourceLoc = locations.find((l) => String(l.location_id) === String(source?.location_id)) || null;
+      setTopUpPrefill({
+        requestId: req.id,
+        locationId: String(target.location_id),
+        storeName: req.store_name || target.name || '',
+        amount: Number(req.amount) || 0,
+        requestedBy: req.requested_by_name || '',
+      });
+      if (req.status === 'pending') {
+        acknowledgeTopUpRequest(req.id, currentUser?.user_name || currentUser?.full_name || 'App Owner');
+      }
+      if (sourceLoc) {
+        setTransferFromLoc(sourceLoc);
+        setTransferAmount(String(Number(req.amount) || ''));
+        setTransferToLocId(String(target.location_id));
+      } else {
+        // Only one card configured: still show the request, he fills the rest.
+        toast.error('Add a second Square card before transferring');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [searchParams, topUpPrefill, config, perLocation, currentUser]);
+
   const openTransfer = (loc) => {
+    setTopUpPrefill(null);
     setTransferFromLoc(loc);
     setTransferAmount('');
     setTransferToLocId('');
@@ -3696,6 +3753,14 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       setConfig(newConfig);
       const toName = (base.locations || []).find((l) => l.location_id === transferToLocId)?.name || transferToLocId;
       toast.success(`Transferred ${fmtMoney(amt)} from ${transferFromLoc.name || transferFromLoc.location_id} to ${toName}`);
+      // Close the loop on the dispatcher's request: no more banners or pushes.
+      if (topUpPrefill?.requestId) {
+        await fulfilTopUpRequest(topUpPrefill.requestId, {
+          byName: currentUser?.user_name || currentUser?.full_name || 'App Owner',
+          amount: amt,
+        }).catch(() => null);
+        setTopUpPrefill(null);
+      }
       setTransferFromLoc(null);
     } catch (err) {
       console.error('funds transfer failed:', err);
@@ -5481,16 +5546,38 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
 
       {/* Funds Transfer overlay: move money from one card to another (does not reset the window) */}
       {transferFromLoc &&
-      <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => !isSaving && setTransferFromLoc(null)}>
+      <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => { if (!isSaving) { setTransferFromLoc(null); setTopUpPrefill(null); } }}>
           <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
             <div>
-              <div className="text-sm font-semibold text-slate-900 dark:text-slate-50">Funds Transfer</div>
-              <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Move money from this card to another card. Does not reset the tracking window.</div>
+              <div className="text-sm font-semibold text-slate-900 dark:text-slate-50">{topUpPrefill ? `Top up ${topUpPrefill.storeName || 'store card'}` : 'Funds Transfer'}</div>
+              <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                {topUpPrefill
+                  ? `${topUpPrefill.requestedBy ? `${topUpPrefill.requestedBy} asked for ` : 'Requested: '}${fmtMoney(topUpPrefill.amount)}. Destination and amount are preset — pick the card the money comes from.`
+                  : 'Move money from this card to another card. Does not reset the tracking window.'}
+              </div>
             </div>
+            {topUpPrefill ? (
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-300">From card</span>
+                <select
+                  className="w-full h-9 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 text-sm text-slate-900 dark:text-slate-50"
+                  value={transferFromLoc.location_id}
+                  disabled={isSaving}
+                  onChange={(e) => {
+                    const next = (config?.locations || []).find((l) => l.location_id === e.target.value);
+                    if (next) setTransferFromLoc(next);
+                  }}>
+                  {(config?.locations || []).filter((loc) => loc.location_id !== transferFromLoc.location_id).concat([transferFromLoc]).map((loc) =>
+                    <option key={loc.location_id} value={loc.location_id}>{loc.name || loc.location_id}</option>
+                  )}
+                </select>
+              </label>
+            ) : (
             <div className="flex items-center justify-between rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-2">
               <span className="text-xs font-medium text-slate-500 dark:text-slate-400">From</span>
               <span className="text-sm font-semibold text-slate-900 dark:text-slate-50">{transferFromLoc.name || transferFromLoc.location_id}</span>
             </div>
+            )}
             <label className="block space-y-1">
               <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Amount</span>
               <Input
@@ -5520,7 +5607,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
               </select>
             </label>
             <div className="flex gap-2 justify-end">
-              <Button size="sm" variant="outline" onClick={() => setTransferFromLoc(null)} disabled={isSaving}>Cancel</Button>
+              <Button size="sm" variant="outline" onClick={() => { setTransferFromLoc(null); setTopUpPrefill(null); }} disabled={isSaving}>Cancel</Button>
               <Button size="sm" className='bg-blue-600 hover:bg-blue-700 text-white' onClick={saveTransfer} disabled={isSaving}>
                 {isSaving ? 'Transferring…' : 'Transfer'}
               </Button>

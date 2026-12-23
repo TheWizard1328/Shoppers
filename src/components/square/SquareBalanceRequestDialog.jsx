@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Loader2, Send, Wallet } from 'lucide-react';
 import { getAppOwners, sendDeliveryMessage, sendPushForNotification } from '@/components/utils/deliveryMessaging';
+import { createTopUpRequest, patchTopUpRequest } from '@/components/utils/squareTopUpRequests';
 
 /**
  * Dispatcher "request more money on the card" dialog, opened by clicking the
@@ -64,6 +65,7 @@ export default function SquareBalanceRequestDialog({
       const dispatcherName = currentUser?.user_name || currentUser?.full_name || 'Dispatcher';
       const body =
         `[Square card top-up]\n\n` +
+        `Store: ${card.name || 'Store card'}\n` +
         `Amount: $${rounded}\n` +
         `Current estimated balance: $${Math.round(card.balance).toLocaleString()}`;
 
@@ -74,7 +76,27 @@ export default function SquareBalanceRequestDialog({
         return;
       }
 
+      const ownerIds = owners.map((o) => o.user_id || o.id).filter(Boolean);
+      // DURABLE RECORD FIRST (owner request, Dec 23 2026). The persistent banner,
+      // the repeated reminder pushes and the prefilled transfer panel all key off
+      // this row, so it has to exist before the first notification leaves.
+      const recorded = await createTopUpRequest({
+        storeId: (currentUser?.store_ids || [])[0] || '',
+        storeName: card.name || '',
+        locationId: card.id || '',
+        amount: rounded,
+        requestedAmount: entered,
+        requestedById: currentUser?.user_id || currentUser?.id || '',
+        requestedByName: dispatcherName,
+        companyId: currentUser?.company_id || '',
+        cardEstimate: card.balance,
+        notifyUserIds: ownerIds,
+      });
+      const requestId = recorded?.request?.id || '';
+      const deepLink = requestId ? `/squarebalances?topup=${encodeURIComponent(requestId)}` : '/squarebalances';
+
       let sentCount = 0;
+      let firstMessageId = '';
       for (const owner of owners) {
         const receiverId = owner.user_id || owner.id;
         const created = await sendDeliveryMessage({
@@ -84,18 +106,29 @@ export default function SquareBalanceRequestDialog({
           receiverName: owner.user_name || owner.full_name || 'App Owner',
           content: body,
         }).catch(() => null);
+        if (!firstMessageId && created?.id) firstMessageId = created.id;
         await sendPushForNotification({
           receiverId,
           senderName: dispatcherName,
           content: body,
           titleOverride: 'Square Card Top-Up Request',
-          url: '/squarebalances',
+          // The deep link carries the request id so the tap can open the Funds
+          // Transfer panel with the store and amount already filled in.
+          url: deepLink,
           message_id: created?.id,
+          // Persistent on the device: the notification stays on screen until it
+          // is tapped. Repeats reuse the same tag, so they replace instead of
+          // stacking a wall of them.
+          tag: requestId ? `square-topup-${requestId}` : 'square-topup',
+          requireInteraction: true,
           // APK devices display this push on the native "Square Top-Ups"
           // channel — the owner sets its sound in Android settings.
           channel: 'square_topup',
         }).catch(() => null);
         sentCount++;
+      }
+      if (requestId && firstMessageId) {
+        await patchTopUpRequest(requestId, { message_id: firstMessageId }).catch(() => null);
       }
 
       setSentOk(true);

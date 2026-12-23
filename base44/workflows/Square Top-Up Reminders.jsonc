@@ -1,0 +1,45 @@
+{
+  "name": "Square Top-Up Reminders",
+  "description": "Every 5 minutes: re-pushes any dispatcher Square card top-up request that is still unhandled, so the owner gets a persistent repeated notification while his app is closed or minimised (owner request Dec 23 2026). The dispatcher's app records the request and sends the first push; this keeps repeating it every 10 minutes (max 18 reminders, expires after 12 hours) until he taps the banner or the push, which marks it acknowledged and stops the reminders. Each push carries the request id so the tap opens Square Balances with the Funds Transfer panel already pointed at that store and amount.",
+  "trigger": {
+    "condition": null,
+    "config": {
+      "trigger_type": "scheduled",
+      "events": [],
+      "schedule_mode": "recurring",
+      "cron_expression": "*/5 * * * *",
+      "one_time_date": null,
+      "timezone": "America/Edmonton",
+      "interval_value": null,
+      "interval_unit": null,
+      "interval_anchor": null,
+      "ends_type": "never",
+      "ends_on_date": null,
+      "ends_after_count": null
+    }
+  },
+  "definition": {
+    "document": {
+      "dsl": "1.0.0",
+      "name": "square_top_up_reminders",
+      "namespace": "base44",
+      "version": "1.0.0"
+    },
+    "do": [
+      {
+        "square_top_up_reminders": {
+          "call": "invoke_backend_function",
+          "then": "end",
+          "with": {
+            "function_name": "squareTopUpReminder",
+            "args": {}
+          },
+          "x-base44": {
+            "title": "Repeat unhandled top-up requests",
+            "description": "One reminder per pending request per 10 minutes, until acknowledged"
+          }
+        }
+      }
+    ]
+  }
+}

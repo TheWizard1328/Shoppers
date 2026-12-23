@@ -16,6 +16,7 @@ import MessagingPanel from '../messaging/MessagingPanel';
 import InviteQRCodeModal from '../common/InviteQRCodeModal';
 import ConflictManager from '../dashboard/ConflictManager';
 import MessageNotificationBalloon from '../messaging/MessageNotificationBalloon';
+import SquareTopUpBanner from '../square/SquareTopUpBanner';
 import WebSocketDiagnosticsCard from './WebSocketDiagnosticsCard';
 import { isAppOwner, userHasRole } from '../utils/userRoles';
 import { useSquareLedgerCacheGuard } from '../utils/squareLedgerOfflineManager';
@@ -201,7 +202,12 @@ export default function GlobalOverlays({
           setUnreadMessageCount(0);
         }} />
       }
-                               {/* WebSocket Diagnostics Card - App Owners only, non-primary devices */}
+                               {/* PERSISTENT dispatcher card top-up banner (owner request Dec 23 2026):
+                      stays at the top of the screen until he taps it, and the tap lands on
+                      Square Balances with the transfer panel prefilled. */}
+                  <SquareTopUpBanner currentUser={currentUser} />
+
+                  {/* WebSocket Diagnostics Card - App Owners only, non-primary devices */}
                                {isAppOwner(currentUser) &&
       <WebSocketDiagnosticsCard />
       }
