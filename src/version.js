@@ -231,7 +231,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // reported "I'm still not seeing 641 yet" - the deployed bundle did contain the
 // new optimizer, the number on screen just never moved. The rule in this file is
 // explicit and I broke it: the digit increments in the SAME commit as the change.
-export const WEB_VERSION = 641;
+// w642 (Dec 23 2026): never drive past a stop you will serve later.
+export const WEB_VERSION = 642;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

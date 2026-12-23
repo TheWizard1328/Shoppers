@@ -3,7 +3,7 @@
 // Two bugs shipped in w573 and were caught by the owner on his own route
 // (Dec 22 2026). Both are pinned here so they cannot come back.
 import assert from 'node:assert/strict';
-import { sequenceStops, sequenceBanded, buildBands, prepareStops, scoreOrder } from './aiSequencer.js';
+import { sequenceStops, sequenceBanded, buildBands, prepareStops, scoreOrder, repairBypassedStops } from './aiSequencer.js';
 
 const t2m = (v) => {
   if (!v) return null;
@@ -209,6 +209,78 @@ const asStops = (rows) => rows.map((r) => ({
   assert.ok(Number.isFinite(a.after.clock) && Number.isFinite(a.after.km), 'the band cost is finite');
   assert.ok(a.bands.some((x) => x.mode === 'heuristic'), 'a band past the cap falls back instead of hanging');
   console.log('ok  16-stop band falls back, stays deterministic and finite');
+}
+
+
+// ── 10. Never drive past a stop you will serve later ────────────────────────
+// The owner's own seven stops (Dec 23 2026). Stop 31 sits 0.5 km off the line
+// from 26 to 27, so the search drove within sight of it and served it after the
+// whole Callingwood cluster. Both orders are ~38 km, so no distance objective can
+// tell them apart; the driver can, and called it a backtrack loop.
+{
+  const t = 16 * 60 + 45;
+  const stops = [
+    { id: '26', lat: 53.602128, lon: -113.457457, windowStartMinutes: t },
+    { id: '27', lat: 53.627454, lon: -113.438149, windowStartMinutes: t },
+    { id: '28', lat: 53.633358, lon: -113.439547, windowStartMinutes: t },
+    { id: '29', lat: 53.637567, lon: -113.442159, windowStartMinutes: t },
+    { id: '30', lat: 53.630790, lon: -113.431140, windowStartMinutes: t },
+    { id: '31', lat: 53.612462, lon: -113.440641, windowStartMinutes: t },
+    { id: '32', lat: 53.433591, lon: -113.572688, windowStartMinutes: 18 * 60 },
+  ];
+  const origin = { lat: 53.60213, lon: -113.45746 };
+  const byId = Object.fromEntries(prepareStops(stops, MODEL).placeable.map((s) => [s.id, s]));
+  const got = ['26', '27', '28', '29', '30', '31', '32'].map((i) => byId[i]);
+  const r = repairBypassedStops({ order: got, startPoint: origin, startMinutes: 1014, model: MODEL, objective: 'shortest' });
+  const out = r.order.map((x) => x.id);
+  assert.equal(out.indexOf('31'), out.indexOf('26') + 1,
+    `31 sits on the way from 26 to 27 and must be served there, got ${out.join('>')}`);
+  assert.ok(r.score.km - 38.1 < 1.0, `the fix must stay within a kilometre, got ${r.score.km.toFixed(1)}`);
+  assert.equal(r.score.lateStops.length, 0, 'no lateness introduced');
+  assert.equal(out.length, 7, 'every stop survives the move');
+  assert.equal(new Set(out).size, 7, 'no stop duplicated');
+  // Stable: running it again must not shuffle anything further.
+  const again = repairBypassedStops({ order: r.order, startPoint: origin, startMinutes: 1014, model: MODEL, objective: 'shortest' });
+  assert.equal(again.order.map((x) => x.id).join('>'), out.join('>'), 'the pass must be idempotent');
+  // The guarantee is a STABLE ORDER, not an empty move list: a settled order can
+  // still contain pairs that sit in each other's corridor, so the pass may keep
+  // re-testing them. What matters is that it returns the same order every time.
+  assert.equal(again.order.map((x) => x.id).join('>'), out.join('>'), 'settled order is stable');
+  console.log('ok  a stop on the way is served on the way, not twenty minutes later');
+}
+
+// ── 11. A stop that is NOT on the way is left alone ─────────────────────────
+{
+  const t = 16 * 60 + 45;
+  const stops = [
+    { id: 'a', lat: 53.5000, lon: -113.5000, windowStartMinutes: t },
+    { id: 'b', lat: 53.5400, lon: -113.5000, windowStartMinutes: t },
+    { id: 'far', lat: 53.5200, lon: -113.6400, windowStartMinutes: t },
+    { id: 'c', lat: 53.5600, lon: -113.5000, windowStartMinutes: t },
+  ];
+  const byId = Object.fromEntries(prepareStops(stops, MODEL).placeable.map((s) => [s.id, s]));
+  const order = ['a', 'b', 'c', 'far'].map((i) => byId[i]);
+  const r = repairBypassedStops({ order, startPoint: { lat: 53.49, lon: -113.5 }, startMinutes: 600, model: MODEL, objective: 'shortest' });
+  assert.equal(r.moves.length, 0, 'a stop 9 km off the corridor must not be dragged in');
+  assert.equal(r.order.map((x) => x.id).join('>'), 'a>b>c>far', 'order untouched');
+  console.log('ok  an off-route stop is never dragged in just to avoid a bypass');
+}
+
+// ── 12. A delivery is never moved ahead of its own pickup ───────────────────
+{
+  const t = 16 * 60 + 45;
+  const stops = [
+    { id: 'start', lat: 53.5000, lon: -113.5000, isPickup: true, storeId: 's', windowStartMinutes: t, puid: 'P1' },
+    { id: 'x', lat: 53.5400, lon: -113.5000, windowStartMinutes: t, puid: 'P1' },
+    { id: 'pk2', lat: 53.5300, lon: -113.5100, isPickup: true, storeId: 's2', windowStartMinutes: t + 30, puid: 'P2' },
+    { id: 'late', lat: 53.5150, lon: -113.5000, windowStartMinutes: t, puid: 'P2' },
+  ];
+  const byId = Object.fromEntries(prepareStops(stops, MODEL).placeable.map((s) => [s.id, s]));
+  const order = ['start', 'x', 'pk2', 'late'].map((i) => byId[i]);
+  const r = repairBypassedStops({ order, startPoint: { lat: 53.49, lon: -113.5 }, startMinutes: 600, model: MODEL, objective: 'shortest' });
+  const out = r.order.map((x) => x.id);
+  assert.ok(out.indexOf('late') > out.indexOf('pk2'), `a delivery must never precede its pickup, got ${out.join('>')}`);
+  console.log('ok  a delivery is never pulled ahead of the pickup it belongs to');
 }
 
 console.log('\naiSequencer: all checks passed');

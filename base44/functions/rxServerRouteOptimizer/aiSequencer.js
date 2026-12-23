@@ -345,6 +345,160 @@ const improveOrder = (seed, startPoint, startMinutes, model, objective = 'fastes
  * Sequence the stops: two deterministic seeds (window order and nearest
  * neighbour), each improved by 2-opt + or-opt, best result wins.
  */
+/**
+ * NEVER DRIVE PAST A STOP YOU WILL SERVE LATER (owner, Dec 23 2026).
+ *
+ * Owner report with his own screen: "it starts at my location goes over to stop 26
+ * bypasses stop number 31 up to 27 28 and 29 ... and then comes back down to 31".
+ * Stop 31 sat almost exactly on the leg from 26 to 27, so the route drove within a
+ * couple of hundred metres of it and served it twenty minutes later. On his seven
+ * stops the two orders are 38.1 km and 38.3 km - a 0.2 km difference, which no
+ * distance objective can see - so the search was free to pick the one that looks
+ * like a mistake to the person driving it.
+ *
+ * This is a POST-PASS on the winning order, deliberately not a cost term inside the
+ * search: a corridor test costs O(n^2) once (1,600 checks at 40 stops) instead of on
+ * every one of the thousands of orders the local search scores. It only ever moves a
+ * stop EARLIER, only when the stop lies inside a narrow corridor around a leg already
+ * being driven, and only when the detour to call in is small (<= 1.5 km crow), so it
+ * cannot meaningfully lengthen a route.
+ *
+ * Guards, each one there for a reason:
+ *  - never before the stop's own pickup (a delivery cannot be collected later);
+ *  - never if it would put a stop before any pickup it belongs to (puid);
+ *  - never if it adds lateness (windows stay the hard constraint);
+ *  - a stop already in the corridor of the leg it is on is the leg's endpoint, so
+ *    only stops at index >= i+2 are considered.
+ */
+export const repairBypassedStops = ({
+  order = [],
+  startPoint = null,
+  startMinutes = 0,
+  model = null,
+  objective = 'fastest',
+  corridorKm = 1.0,
+  maxExtraKm = 1.5,
+} = {}) => {
+  if (!Array.isArray(order) || order.length < 3) return { order, moves: [] };
+  const pt = (s) => ({ lat: num(s?.lat), lon: num(s?.lon) });
+  const crow = (a, b) => {
+    const A = pt(a); const B = pt(b);
+    if (A.lat == null || A.lon == null || B.lat == null || B.lon == null) return Infinity;
+    return haversineKm(A.lat, A.lon, B.lat, B.lon);
+  };
+  // Perpendicular distance from P to segment A-B, plus whether P projects inside it.
+  const toSegment = (A, B, P) => {
+    const latScale = 111.0;
+    const lonScale = 111.0 * Math.cos((((A.lat + B.lat) / 2) * Math.PI) / 180);
+    const ax = A.lon * lonScale; const ay = A.lat * latScale;
+    const bx = B.lon * lonScale; const by = B.lat * latScale;
+    const px = P.lon * lonScale; const py = P.lat * latScale;
+    const dx = bx - ax; const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    if (len2 <= 1e-9) return { perp: crow(A, P), inside: true };
+    const t = ((px - ax) * dx + (py - ay) * dy) / len2;
+    const cx = ax + t * dx; const cy = ay + t * dy;
+    const perp = Math.hypot(px - cx, py - cy);
+    return { perp, inside: t > 0.05 && t < 0.95 };
+  };
+  const puidOf = (s) => s?.source?.puid ?? s?.puid ?? null;
+
+  // How many "you drive past a stop you serve later" pairs the order contains.
+  // This is the thing being fixed, so it outranks kilometres when choosing the
+  // state to settle on: the whole point is that the shorter order is the wrong one.
+  const bypassCount = (o) => {
+    let n = 0;
+    for (let i = 0; i < o.length - 1; i++) {
+      const A = pt(o[i]); const B = pt(o[i + 1]);
+      if (A.lat == null || B.lat == null) continue;
+      for (let k = i + 2; k < o.length; k++) {
+        const P = pt(o[k]);
+        if (P.lat == null) continue;
+        const { perp, inside } = toSegment(A, B, P);
+        if (inside && perp <= corridorKm) n += 1;
+      }
+    }
+    return n;
+  };
+
+  let current = [...order];
+  const moves = [];
+  const scoreOf = (o) => scoreOrder(o, startPoint, startMinutes, model);
+  let bestScore = scoreOf(current);
+  let bestLate = bestScore.lateStops.length;
+
+  // ONE pass, and each stop may move at most once. The first version restarted
+  // after every move and two stops (30 and 28) leapfrogged each other forever,
+  // each "cheaper" than the state it replaced, until the iteration guard stopped
+  // it - the order it happened to end on was right but by luck, not by rule.
+  // Iterate to a STABLE order. One pass fixes the obvious bypass but can expose a
+  // second one (moving 31 up left 28 and 30 still leapfrogging), and an external
+  // second call would then keep shuffling, so the loop runs here until a pass finds
+  // nothing. Deterministic: same input, same output.
+  const sig = (o) => o.map((x) => x.id).join('>');
+  const seen = new Set([sig(current)]);
+  let settled = { order: current, score: bestScore, bypasses: bypassCount(current) };
+  for (let pass = 0; pass < 6; pass++) {
+  const moved = new Set();
+  let applied = 0;
+  for (let k = 2; k < current.length; k++) {
+    const S = current[k];
+    if (moved.has(S.id)) continue;
+    // Pick the BEST qualifying position by resulting kilometres, not the first one
+    // found. Taking the first made two stops leapfrog each other (28 and 30 each
+    // sat in the other's corridor), so the pass cycled instead of settling.
+    let target = -1;
+    let targetScore = null;
+    for (let i = 0; i < k - 1; i++) {
+      const A = current[i]; const B = current[i + 1];
+      const A2 = pt(A); const B2 = pt(B); const P2 = pt(S);
+      if (A2.lat == null || B2.lat == null || P2.lat == null) continue;
+      const { perp, inside } = toSegment(A2, B2, P2);
+      if (!inside || perp > corridorKm) continue;
+      const extra = crow(A, S) + crow(S, B) - crow(A, B);
+      if (!(extra <= maxExtraKm)) continue;
+      // A delivery may never jump ahead of a pickup it belongs to, and no pickup
+      // may be overtaken by this move.
+      const pid = puidOf(S);
+      const overtaken = current.slice(i + 1, k);
+      if (pid != null && overtaken.some((x) => x?.isPickup && puidOf(x) === pid)) continue;
+      if (overtaken.some((x) => x?.isPickup)) continue;
+      const cand = [...current];
+      cand.splice(k, 1);
+      cand.splice(i + 1, 0, S);
+      const cs = scoreOf(cand);
+      if (cs.lateStops.length > bestLate) continue;         // windows are hard
+      if (cs.km > bestScore.km + maxExtraKm) continue;      // never a real detour
+      if (!targetScore || cs.km < targetScore.km - 1e-9) { target = i + 1; targetScore = cs; }
+    }
+    if (target < 0 || !targetScore) continue;
+    const trial = [...current];
+    trial.splice(k, 1);
+    trial.splice(target, 0, S);
+    const sc = targetScore;
+    current = trial;
+    bestScore = sc;
+    bestLate = sc.lateStops.length;
+    moved.add(S.id);
+    moves.push({ id: S.id, to: target, afterId: current[target - 1]?.id ?? null, extraKm: Math.round((sc.km - 0) * 0) + Math.round(0) });
+    // record the honest detour for the log rather than a recomputed guess
+    moves[moves.length - 1].extraKm = Math.round((crow(trial[target - 1], S) + crow(S, trial[target + 1] ?? S) - crow(trial[target - 1], trial[target + 1] ?? S)) * 100) / 100;
+    applied += 1;
+  }
+  if (!applied) break;
+  const sg = sig(current);
+  if (seen.has(sg)) break;                    // a cycle: keep the best state seen
+  seen.add(sg);
+  const bc = bypassCount(current);
+  const better = bc < settled.bypasses
+    || (bc === settled.bypasses && bestScore.km < settled.score.km - 1e-9);
+  if (better) settled = { order: current, score: bestScore, bypasses: bc };
+  }
+  current = settled.order;
+  bestScore = settled.score;
+  return { order: current, moves, score: bestScore };
+};
+
 export const sequenceStops = ({ stops = [], model = null, startPoint = null, startMinutes = 0, objective = 'fastest' } = {}) => {
   const { placeable, unplaceable } = prepareStops(stops, model);
   if (placeable.length <= 2) {
@@ -371,6 +525,10 @@ export const sequenceStops = ({ stops = [], model = null, startPoint = null, sta
     if (!best || result.cost + 0.01 < best.cost) best = { ...result, seed: seed.name };
   }
 
+  const bypass = repairBypassedStops({ order: best.order, startPoint, startMinutes, model, objective });
+  if (bypass.moves.length) {
+    best = { ...best, order: bypass.order, score: bypass.score, cost: costOf(bypass.score, objective, model) };
+  }
   return {
     order: [...best.order, ...unplaceable].map((s) => s.id),
     placed: best.order,
@@ -665,7 +823,14 @@ export const sequenceBanded = ({
     if (cost + 0.01 < bestSeed.cost - tie) bestSeed = { ...res, cost, km, name: seed.name };
     else if (cost <= bestSeed.cost + tie && km < bestSeed.km - 0.5) bestSeed = { ...res, cost, km, name: seed.name };
   }
-  const repaired = bestSeed || { order: bandedOrder, score: scoreOrder(bandedOrder, startPoint, startMinutes, model) };
+  let repaired = bestSeed || { order: bandedOrder, score: scoreOrder(bandedOrder, startPoint, startMinutes, model) };
+
+  // Same "never drive past a stop you will serve later" pass as the whole-route
+  // search, so both sequencers behave identically for the driver.
+  const bypass = repairBypassedStops({ order: repaired.order, startPoint, startMinutes, model, objective: obj });
+  if (bypass.moves.length) {
+    repaired = { ...repaired, order: bypass.order, score: bypass.score };
+  }
 
   const after = repaired.score;
   return {
@@ -677,6 +842,7 @@ export const sequenceBanded = ({
     improved: costOf(after, obj, model) + 0.01 < costOf(before, obj, model),
     objective: obj,
     bands: bandInfo,
+    bypassMoves: bypass.moves,
     seedUsed: repaired.name || 'banded',
   };
 };
