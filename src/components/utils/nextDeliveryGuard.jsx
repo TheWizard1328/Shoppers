@@ -451,7 +451,17 @@ export async function ensureRouteHasNextStop({
     // stop — drop it here so the heal below can promote the real one.
     const _lastFinished = lastFinishedOrderOf(route);
     if (Number.isFinite(_lastFinished)) {
-      const _behind = route.filter((d) => d && d.isNextDelivery === true && hasRealRouteOrder(d) && orderOf(d) <= _lastFinished);
+      // STRICTLY BEHIND (owner report Dec 23 2026). "the new optimizer seems to
+      // be clearing the next delivery flag and resetting it on the Accept all
+      // path." A stop holding the SAME number as the finished line is not behind
+      // it: duplicate numbering is normal (two rows can both read 1, a deleted
+      // row can linger in IDB at the same number as the new first stop), and with
+      // <= the guard cleared the flag on the stop the optimizer had just made
+      // next, the route fell to "NO next stop", and the heal below then promoted
+      // a different stop. Net effect was exactly what he saw: the flag cleared and
+      // then reset, onto the wrong stop. The Dec 8 case this rule exists for
+      // (flag at order 15 while order 23 was done) is still 15 < 23, so it holds.
+      const _behind = route.filter((d) => d && d.isNextDelivery === true && hasRealRouteOrder(d) && orderOf(d) < _lastFinished);
       if (_behind.length > 0) {
         for (const stale of _behind) {
           await updateDeliveryLocal(stale.id, { isNextDelivery: false, next_flag_owner: null }, { skipSmartRefresh: true }).catch(() => {});

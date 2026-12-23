@@ -6,7 +6,7 @@
  *   1. Finished stops (completed/failed/cancelled/returned) first, sorted by
  *      actual_delivery_time ASC. Cycling markers follow the same rule.
  *   2. Incomplete stops sorted by their ETA (delivery_time_eta) ASC, with
- *      pending last. If no ETA, falls back to existing stop_order.
+ *      existing stop_order (route sequence), never the status.
  *   3. ALL stops (finished + incomplete) receive a fresh sequential stop_order 1..N.
  *
  * CRITICAL: This function does a SINGLE-PASS resequencing:
@@ -178,11 +178,25 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
   // the cards were not showing (the flag marks where the driver is, it does not
   // define the sequence; the optimizer does).
   const sortedIncomplete = [...incompleteDeliveries].sort((a, b) => {
-    // Pending last (but cycling markers are never pending in practice)
-    const aPending = a?.status === 'pending' && !a?.is_cycling_marker;
-    const bPending = b?.status === 'pending' && !b?.is_cycling_marker;
-    if (aPending && !bPending) return 1;
-    if (!aPending && bPending) return -1;
+    // PENDING IS NOT A SORT KEY (owner report Dec 23 2026).
+    //
+    // "there is an issue with the renumbering when 1 or more stops are reset
+    // back to Pending." This pass used to float every pending stop behind every
+    // accepted one BEFORE it looked at stop_order, so resetting a stop to
+    // Pending (bulk edit, Restart, a failed accept) threw it to the end of the
+    // route and shifted the numbers of everything around it. Two consecutive
+    // passes on the same route produced two different numberings purely because
+    // the statuses changed in between, and every shifted stop had its leg stamp
+    // invalidated, which is also what forced the extra provider redraws
+    // ("ApiBudget ... OVER BUDGET" on a status-only edit).
+    //
+    // A stop's route position is its stop_order. Status says where the driver is
+    // with it, never where it sits in the sequence — that is the same rule the
+    // isNextDelivery fix below records, and the owner's Dec 9 direction ("the
+    // entire route numbered for the stop order numbers in the current order it's
+    // in"). Stops with no real number yet still land last: getExistingOrder
+    // returns MAX_SAFE_INTEGER for them, so the pending rule was never doing
+    // that job anyway.
 
     // CRITICAL FIX (Sep 16, 2026): EXISTING stop_order is the PRIMARY key.
     //

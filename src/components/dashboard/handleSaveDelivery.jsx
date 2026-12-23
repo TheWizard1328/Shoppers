@@ -448,12 +448,12 @@ export async function handleSaveDelivery(deliveryData, ctx) {
         if (ta !== tb) return ta - tb;
         return (Number(a.stop_order) || 0) - (Number(b.stop_order) || 0);
       }
-      // Both incomplete: pending last; within non-pending sort by existing stop_order.
-      // Cycling markers are never treated as pending — they sort like active stops.
-      const aPending = a.status === 'pending' && !a.is_cycling_marker;
-      const bPending = b.status === 'pending' && !b.is_cycling_marker;
-      if (aPending && !bPending) return 1;
-      if (!aPending && bPending) return -1;
+      // Both incomplete: existing stop_order only (owner report Dec 23 2026 —
+      // "there is an issue with the renumbering when 1 or more stops are reset
+      // back to Pending"). Pending used to outrank stop_order here, so a stop reset
+      // to Pending was saved at the bottom of the route and its number changed.
+      // Status never defines the sequence; the optimizer does. Unnumbered stops
+      // still land last.
       const ao = Number(a.stop_order), bo = Number(b.stop_order);
       const hao = Number.isFinite(ao) && ao > 0;
       const hbo = Number.isFinite(bo) && bo > 0;

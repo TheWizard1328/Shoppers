@@ -370,14 +370,15 @@ const HorizontalPickupCards = React.forwardRef((props, ref) => {
       return (Number(a.stop_order) || 0) - (Number(b.stop_order) || 0);
     }
 
-    // Both incomplete: pending last, then by stop_order, then ETA
-    const isACycling = !!a.is_cycling_marker;
-    const isBCycling = !!b.is_cycling_marker;
-    const isAPending = a.status === 'pending' && !isACycling;
-    const isBPending = b.status === 'pending' && !isBCycling;
-    if (isAPending && !isBPending) return 1;
-    if (!isAPending && isBPending) return -1;
-
+    // Both incomplete: by stop_order, then ETA (owner report Dec 23 2026).
+    // "there is an issue with the renumbering when 1 or more stops are reset back
+    // to Pending." These cards used to float every pending stop behind every
+    // accepted one BEFORE reading stop_order, so resetting a stop to Pending
+    // dropped its card to the bottom of the list while its number stayed put —
+    // the list then read 1,2,4,7,3,5 and looked renumbered. The card order must be
+    // the route order (owner direction Dec 9 2026: "the entire route numbered for
+    // the stop order numbers in the current order it's in"). Stops with no number
+    // yet still sort last, below.
     const stopOrderA = Number(a.stop_order);
     const stopOrderB = Number(b.stop_order);
     const hasAOrder = Number.isFinite(stopOrderA) && stopOrderA > 0;
