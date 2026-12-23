@@ -10,7 +10,8 @@
     "lint:fix": "eslint . --fix",
     "typecheck": "tsc -p ./jsconfig.json",
     "preview": "vite preview",
-    "prebuild": "node scripts/generate-version.mjs"
+    "prebuild": "node scripts/generate-version.mjs",
+    "check:demo-schema": "node scripts/check-demo-schema-drift.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.71",
