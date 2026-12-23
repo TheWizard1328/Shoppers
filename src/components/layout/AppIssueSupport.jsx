@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { base44 } from '@/api/base44Client';
 import { getDeviceIdentifier } from '@/components/utils/userSettingsManager';
+import { getAppShell } from '@/components/utils/deviceUtils';
 
 /**
  * AppIssueSupport — client side of the App Issue Monitor (Oct 11 2026).
@@ -107,16 +108,60 @@ export default function AppIssueSupport({ currentUser }) {
   useEffect(() => {
     if (startBeaconSent || !userId) return;
     startBeaconSent = true;
+    // ── UNCLEAN-SHUTDOWN DETECTION (owner report Dec 23 2026) ───────────────
+    // He runs the APK and the PWA side by side in split screen and one or the
+    // other keeps dying. The APK's renderer kill is caught natively
+    // (nativeCrashReporter), but a PWA whose renderer is killed leaves NOTHING
+    // in the logs, so the PWA side of a crash was invisible. A session marker
+    // written at boot and cleared on a real unload survives a killed renderer,
+    // so the next boot can say the previous session never ended cleanly — and
+    // which shell it was. That is the crash trail for the PWA.
+    const shell = getAppShell();
+    const SESSION_KEY = 'rxdeliver_session_open';
+    let previous = null;
+    try {
+      const raw = localStorage.getItem(SESSION_KEY);
+      if (raw) previous = JSON.parse(raw);
+    } catch (_) { /* unreadable marker = treat as none */ }
+    let previousNote = null;
+    let previousMinutes = null;
+    if (previous?.at) {
+      const at = Date.parse(previous.at);
+      if (Number.isFinite(at)) {
+        previousMinutes = Math.max(0, Math.round((Date.now() - at) / 60000));
+        previousNote = `previous ${previous.shell || 'unknown'} session ended without a clean unload after ${previousMinutes} min (renderer killed or reclaimed)`;
+      }
+    }
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify({ at: new Date().toISOString(), shell }));
+    } catch (_) { /* private mode — beacon still fires, just without the marker */ }
+
     base44.entities.RemoteLogEntry.create({
-      level: 'info',
-      message: '[DEVICE_HEALTH] app_start | App started',
+      // A session that died inside 10 minutes is a crash, not a normal close or
+      // an overnight reclaim, so it is raised to warn where it gets noticed.
+      level: previousNote && previousMinutes != null && previousMinutes < 10 ? 'warn' : 'info',
+      message: '[DEVICE_HEALTH] app_start | App started' + (previousNote ? ` | ${previousNote}` : ''),
       event_type: 'app_start',
       timestamp: new Date().toISOString(),
       user_id: userId,
       user_name: userName,
       device_identifier: getDeviceIdentifier(),
-      metadata: { source: 'app_issue_monitor', host: (typeof window !== 'undefined' && window.location?.hostname) ? window.location.hostname : null },
+      metadata: {
+        source: 'app_issue_monitor',
+        shell,
+        host: (typeof window !== 'undefined' && window.location?.hostname) ? window.location.hostname : null,
+        ...(previousNote ? { previous_session: { ...previous, minutes: previousMinutes, clean: false } } : {}),
+      },
     }).catch(() => {});
+
+    // Clear the marker only on a REAL unload. A backgrounded app never fires
+    // these, so backgrounding for hours and coming back stays silent, while a
+    // killed renderer leaves the marker for the next boot to report.
+    const clearSessionMarker = () => {
+      try { localStorage.removeItem(SESSION_KEY); } catch (_) { /* ignore */ }
+    };
+    window.addEventListener('pagehide', clearSessionMarker);
+    window.addEventListener('beforeunload', clearSessionMarker);
 
     if (!nativeDiagSent) {
       nativeDiagSent = true;

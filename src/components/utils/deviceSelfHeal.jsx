@@ -1,5 +1,6 @@
 import { base44 } from '@/api/base44Client';
 import { invalidateDeviceIdentifierCache } from './userSettingsManager';
+import { getAppShell } from './deviceUtils';
 
 /**
  * DEVICE REGISTRATION SELF-HEAL (owner report Nov 3 2026)
@@ -90,6 +91,9 @@ export async function rememberDeviceIdentity(userId, device) {
     device_identifier: deviceIdentifier,
     device_name: device?.device_name || null,
     device_type: device?.device_info?.device_type || currentDeviceType(),
+    // Which shell adopted it (apk/pwa/browser) — read back by the self-heal so a
+    // PWA can never silently inherit the APK's record on the same tablet.
+    shell: getAppShell(),
     host: currentHost() || null,
     remembered_at: new Date().toISOString(),
   };
@@ -138,14 +142,32 @@ export async function trySelfHealDeviceRegistration({ userId, deviceIdentifier }
     // eligible. Guessing from host/device-type alone could silently attach a
     // brand-new phone to an existing device record (wrong GPS ownership,
     // wrong is_primary_tracker) — a wrong auto-link is worse than one chooser.
-    const byIdentifier = (id) => (id ? active.find((r) => r.device_identifier === id) || null : null);
+    // ── SHELL-AWARE ADOPTION (owner report Dec 23 2026) ────────────────────
+    // He created TWO records for the one tablet, The-Tablet(APK) and
+    // The-Tablet(PWA), so each shell could be followed separately in the logs.
+    // Both shells kept logging under ONE device_identifier and the PWA reported
+    // the APK's name, because the remembered identity outranks the shell: the
+    // PWA had used the APK record before the PWA record existed, so every boot
+    // silently re-linked the PWA to the APK row and his new record was never
+    // used. A row whose device_info.shell is known may only be adopted by that
+    // shell; rows from before the shell field existed stay eligible.
+    const shell = getAppShell();
+    const shellOf = (row) => (row?.device_info?.shell || null);
+    const eligible = active.filter((row) => {
+      const rowShell = shellOf(row);
+      return !rowShell || rowShell === shell;
+    });
+    const ownShellRows = eligible.filter((row) => shellOf(row) === shell);
+    // Exactly one record registered for this shell = unambiguous, link silently
+    // (the PWA finds The-Tablet(PWA) without ever showing the chooser).
+    const onlyOwnShell = ownShellRows.length === 1 ? ownShellRows[0] : null;
+    const byIdentifier = (id) => (id ? eligible.find((r) => r.device_identifier === id) || null : null);
     const backupIdentifier = await readIdbBackupIdentifier();
     const pick =
       byIdentifier(remembered?.device_identifier) ||
       byIdentifier(deviceIdentifier) ||
-      byIdentifier(backupIdentifier);
-    if (!pick) return null;
-
+      byIdentifier(backupIdentifier) ||
+      onlyOwnShell;
     if (!pick) return null;
 
     // Link it exactly the way the chooser would, but silently.
