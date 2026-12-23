@@ -467,6 +467,40 @@ export default function DashboardBulkEditControls({
         }
       }
 
+      // STEP 8d (owner report Dec 23 2026): a status reset must leave the route
+      // NUMBERED SEQUENTIALLY.
+      //
+      // "i just reset 7 in transit stops to Pending and none of the remaining
+      // stops renumbered to become sequential again." This panel wrote the new
+      // statuses and stopped there. Nothing compacted the route afterwards, so the
+      // numbers stayed exactly as the last optimizer, delete or half-finished pass
+      // left them — including duplicated and missing numbers — and the driver was
+      // looking at a route that was not numbered 1..N any more.
+      //
+      // Renumbering runs BEFORE the next-stop guard below, so the flag election
+      // works off the final numbers. Status is NOT a sort key in that pass: a stop
+      // keeps its route position when it is reset to Pending, only the numbers
+      // around it close up (owner rule: stop_order is the sequence, status is where
+      // the driver is with it).
+      if (perDeliveryPayloads.some(({ payload }) => payload && payload.status !== undefined)) {
+        const _renumberRoutes = new Map();
+        for (const { delivery, payload } of perDeliveryPayloads) {
+          if (!delivery) continue;
+          const _drv = payload?.driver_id !== undefined ? payload.driver_id : delivery.driver_id;
+          const _dt = payload?.delivery_date || delivery.delivery_date;
+          if (!_drv || !_dt) continue;
+          _renumberRoutes.set(`${_drv}|${_dt}`, { driverId: _drv, deliveryDate: _dt });
+        }
+        for (const { driverId: _rdrv, deliveryDate: _rdt } of _renumberRoutes.values()) {
+          try {
+            const { recalculateAndUpdateStopOrders } = await import('@/components/utils/stopOrderManager');
+            await recalculateAndUpdateStopOrders(_rdrv, _rdt);
+          } catch (_renumErr) {
+            console.warn('[BulkEdit] renumber after status change failed:', _renumErr?.message || _renumErr);
+          }
+        }
+      }
+
       // STEP 9 (owner report Nov 12 2026): guarantee exactly one next stop on
       // every route this batch touched. Runs AFTER batch silent mode exits so
       // the guard's own local write, server write and deliveriesUpdated event
