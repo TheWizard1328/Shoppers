@@ -4,13 +4,37 @@ import { Button } from '@/components/ui/button';
 import { base44 } from '@/api/base44Client';
 import { getData } from '@/components/utils/dataManager';
 import { userHasRole } from '@/components/utils/userRoles';
+import { withFreshEntityReads } from '@/components/utils/entityReadCoalescer';
 import { Calendar, Loader2, Sparkles } from 'lucide-react';
 import { getEngineBadge, getActiveOptimizationEngine } from '@/components/utils/serverOptimizationMode';
 import { refreshDemoModeState } from '@/components/utils/dataManagerDemoMode';
 
+/**
+ * Read a WHOLE demo table.
+ *
+ * The backend writes demo rows with the service account and a full dataset is
+ * hundreds of rows (300 patients, 550 stops for a realistic week), while a plain
+ * list() returns one page. The dialog's summary has to describe what is actually
+ * there, so every demo table is paged to the end.
+ */
+const DEMO_PAGE = 500;
+const listAllDemoRows = async (entity) => {
+  const rows = [];
+  for (let skip = 0; skip < 6000; skip += DEMO_PAGE) {
+    const page = await entity.filter({}, '-created_date', DEMO_PAGE, skip).catch(() => []);
+    if (!Array.isArray(page) || page.length === 0) break;
+    rows.push(...page);
+    if (page.length < DEMO_PAGE) break;
+  }
+  return rows;
+};
+
+const isDriverRow = (row) => Array.isArray(row?.app_roles) && row.app_roles.includes('driver');
+
 export default function DemoModeDialog({ open, onOpenChange }) {
   const [settings, setSettings] = useState(null);
   const [stores, setStores] = useState([]);
+  const [drivers, setDrivers] = useState([]);
   const [patients, setPatients] = useState([]);
   const [routes, setRoutes] = useState([]);
   const [cities, setCities] = useState([]);
@@ -29,16 +53,25 @@ export default function DemoModeDialog({ open, onOpenChange }) {
 
   const isAdmin = currentUser ? userHasRole(currentUser, 'admin') : false;
 
-  const loadData = async () => {
+  const loadData = async ({ fresh = false } = {}) => {
     const me = await base44.auth.me();
     setCurrentUser(me);
-    const [settingsRows, storeRows, patientRows, routeRows, cityRows] = await Promise.all([
+    const [settingsRows, cityRows] = await Promise.all([
       base44.entities.DemoSettings.filter({ user_id: me.id }),
-      base44.entities.DemoStore.list(),
-      base44.entities.DemoPatient.list(),
-      base44.entities.DemoRoute.list(),
       getData('City')
     ]);
+    // `fresh` after a generation: the read coalescer holds settled reads for 4s and
+    // a backend function's writes broadcast nothing, so a plain re-read would show
+    // the summary from BEFORE the run the owner just waited for.
+    const readAll = () => Promise.all([
+      listAllDemoRows(base44.entities.DemoStore),
+      listAllDemoRows(base44.entities.DemoPatient),
+      listAllDemoRows(base44.entities.DemoRoute),
+      listAllDemoRows(base44.entities.DemoAppUser)
+    ]);
+    const [storeRows, patientRows, routeRows, appUserRows] = fresh
+      ? await withFreshEntityReads(readAll)
+      : await readAll();
     const activeSettings = settingsRows[0] || null;
     const activeDemoStoreId = activeSettings?.demo_store_id || null;
     const demoStores = (storeRows || []).filter((item) => item.is_demo && (!activeDemoStoreId || item.id === activeDemoStoreId));
@@ -46,6 +79,7 @@ export default function DemoModeDialog({ open, onOpenChange }) {
 
     setSettings(activeSettings);
     setStores(demoStores);
+    setDrivers((appUserRows || []).filter((item) => isDriverRow(item)));
     setPatients((patientRows || []).filter((item) => item.is_demo && (demoStoreIds.length === 0 || demoStoreIds.includes(item.store_id))));
     setRoutes((routeRows || []).filter((item) => item.is_demo && (demoStoreIds.length === 0 || demoStoreIds.includes(item.store_id))));
     setCities(cityRows || []);
@@ -106,26 +140,20 @@ export default function DemoModeDialog({ open, onOpenChange }) {
     window.location.reload();
   };
 
+  // Clear Data: wipe every demo table, all of it, not just the first page.
   const clearExistingDemoData = async () => {
-    const [storeRows, patientRows, routeRows, appUserRows] = await Promise.all([
-      base44.entities.DemoStore.list(),
-      base44.entities.DemoPatient.list(),
-      base44.entities.DemoRoute.list(),
-      base44.entities.DemoAppUser.list()
-    ]);
-
-    const activeDemoStoreId = settings?.demo_store_id || null;
-    const demoStoresToDelete = (storeRows || []).filter((item) => item.is_demo && (!activeDemoStoreId || item.id === activeDemoStoreId));
-    const demoStoreIds = demoStoresToDelete.map((item) => item.id);
-
-    await Promise.all([
-      ...(routeRows || []).filter((item) => item.is_demo && (demoStoreIds.length === 0 || demoStoreIds.includes(item.store_id))).map((item) => base44.entities.DemoRoute.delete(item.id)),
-      ...(patientRows || []).filter((item) => item.is_demo && (demoStoreIds.length === 0 || demoStoreIds.includes(item.store_id))).map((item) => base44.entities.DemoPatient.delete(item.id)),
-      ...(appUserRows || []).filter((item) => item.is_demo).map((item) => base44.entities.DemoAppUser.delete(item.id)),
-      ...demoStoresToDelete.map((item) => base44.entities.DemoStore.delete(item.id))
-    ]);
+    for (const entity of [base44.entities.DemoRoute, base44.entities.DemoPatient, base44.entities.DemoAppUser, base44.entities.DemoStore]) {
+      for (let round = 0; round < 40; round += 1) {
+        const page = await withFreshEntityReads(() => entity.filter({}, '-created_date', DEMO_PAGE, 0).catch(() => []));
+        if (!Array.isArray(page) || page.length === 0) break;
+        const results = await Promise.all(page.map((item) => entity.delete(item.id).then(() => true).catch(() => false)));
+        if (results.every((ok) => !ok)) break;
+        if (page.length < DEMO_PAGE) break;
+      }
+    }
 
     setStores([]);
+    setDrivers([]);
     setPatients([]);
     setRoutes([]);
   };
@@ -172,7 +200,7 @@ export default function DemoModeDialog({ open, onOpenChange }) {
       // proxy already points at DemoRoute/DemoAppUser for the refresh below.
       await refreshDemoModeState().catch(() => null);
       window.dispatchEvent(new CustomEvent('triggerOfflineSyncNow'));
-      await loadData();
+      await loadData({ fresh: true });
       window.dispatchEvent(new CustomEvent('demoModeChanged'));
     } catch (error) {
       setDemoError(error?.message || 'Failed to generate the demo');
@@ -198,7 +226,7 @@ export default function DemoModeDialog({ open, onOpenChange }) {
       }
       setWeekResult(data);
       window.dispatchEvent(new CustomEvent('triggerOfflineSyncNow'));
-      await loadData();
+      await loadData({ fresh: true });
       window.dispatchEvent(new CustomEvent('demoModeChanged'));
     } catch (error) {
       setWeekResult({ error: error?.message || 'Failed to generate demo week' });
@@ -219,10 +247,14 @@ export default function DemoModeDialog({ open, onOpenChange }) {
         </DialogHeader>
         <div className="space-y-4">
           <div className="rounded-lg border p-4 space-y-2">
-            <div className="text-sm">Stores: {stores.length}</div>
-            <div className="text-sm">Routes (Deliveries): {routes.length}</div>
-            <div className="text-sm">Patients: {patients.length}</div>
-            <div className="text-sm">Last session: {lastSession ? new Date(lastSession).toLocaleString() : 'None'}</div>
+            <div className="text-sm font-medium">
+              Current demo: {stores.length} stores · {drivers.length} drivers · {patients.length} patients · {routes.length} stops
+            </div>
+            <div className="text-xs text-muted-foreground">
+              {stores.length === 0
+                ? 'Nothing generated yet. New Demo builds a city; Generate Realistic Week replays your real stores.'
+                : `Last generated ${lastSession ? new Date(lastSession).toLocaleString() : 'recently'} — the other generator\'s data is cleared each time, so this is the whole demo.`}
+            </div>
             <div className="flex items-center gap-2 text-sm">
               <span>Optimizer:</span>
               {(() => {

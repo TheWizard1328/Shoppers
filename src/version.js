@@ -226,7 +226,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // are drawn by the system above the app window and the activity runs setDecorFitsSystemWindows(true).
 // The APK publish (build 435) reset the web counter to 0 in the commit this one
 // rebased onto, so the next web build starts from 1.
-export const WEB_VERSION = 604;
+export const WEB_VERSION = 605;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

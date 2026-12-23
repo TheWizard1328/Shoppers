@@ -319,22 +319,22 @@ Deno.serve(async (req) => {
 
     // ── Clear existing demo data ──
     if (shouldClear) {
-      const [routes, patients, appUsers, stores] = await Promise.all([
-        db.entities.DemoRoute.filter({}, 'created_date', 500, 0),
-        db.entities.DemoPatient.filter({}, 'created_date', 500, 0),
-        db.entities.DemoAppUser.filter({}, 'created_date', 500, 0),
-        db.entities.DemoStore.filter({}, 'created_date', 500, 0),
-      ]);
-
-      // Delete in parallel batches (a 500-wide Promise.all used to fire every
-      // delete at once, which the entity rate limiter partly dropped, leaving
-      // stale demo rows behind for the next run to trip over).
-      // Sequential per entity so concurrency stays at WRITE_BATCH, not 4x it.
+      // ONE DATASET AT A TIME (owner report Dec 23 2026: "regardless of which button I
+      // click the visible data at the top should reflect the current generated data and
+      // clear the other data"). A single 500-row page per entity was not enough — the
+      // demo tables held 1,513 patients and 546 stops from earlier runs — so this now
+      // deletes a page, re-reads from the top, and repeats until the table is empty.
       let deleteFailures = 0;
-      deleteFailures += await deleteMany(db.entities.DemoRoute, routes.map((r: any) => r.id));
-      deleteFailures += await deleteMany(db.entities.DemoPatient, patients.map((p: any) => p.id));
-      deleteFailures += await deleteMany(db.entities.DemoAppUser, appUsers.map((u: any) => u.id));
-      deleteFailures += await deleteMany(db.entities.DemoStore, stores.map((s: any) => s.id));
+      for (const entity of [db.entities.DemoRoute, db.entities.DemoPatient, db.entities.DemoAppUser, db.entities.DemoStore]) {
+        for (let round = 0; round < 60; round++) {
+          const page = await entity.filter({}, 'created_date', 500, 0).catch(() => []);
+          if (!page || page.length === 0) break;
+          const failures = await deleteMany(entity, page.map((r: any) => r.id));
+          deleteFailures += failures;
+          if (failures >= page.length) break; // nothing is deleting; stop looping
+          if (page.length < 500) break;
+        }
+      }
       if (deleteFailures > 0) console.log(`[generateDemoWeekV2] ${deleteFailures} old demo rows could not be deleted`);
     }
 
@@ -400,7 +400,20 @@ Deno.serve(async (req) => {
       });
       stats.stores++;
     }
-    await createMany(db.entities.DemoStore, demoStoreRows);
+    const createdStores = await createMany(db.entities.DemoStore, demoStoreRows);
+    // DemoStore rows get their OWN ids, while the week plan below is written against
+    // the real store ids it was authored with. Without this mapping every stop and
+    // patient carried a store_id no DemoStore answers to, so demo mode could not
+    // resolve a store (no coords, no pickup window, no colour) and the dialog's
+    // summary counted 0 patients and 0 stops for 12 stores. The real id stays as
+    // `real_id` for reference; everything written points at the demo twin.
+    createdStores.forEach((row: any, index: number) => {
+      const def: any = STORES[index];
+      if (def && row?.id) {
+        def.demo_id = row.id;
+        def.real_id = def.id;
+      }
+    });
 
     // ── Create DemoSettings ──
     const existingSettings = await db.entities.DemoSettings.filter({ user_id: user.id });
@@ -421,7 +434,7 @@ Deno.serve(async (req) => {
     const patientPools: Map<string, any[]> = new Map();
     for (const s of STORES) {
       const rows = generatePatients(s, 25).map((pt: any) => ({
-        store_id: s.id,
+        store_id: (s as any).demo_id || s.id,
         full_name: pt.full_name,
         patient_id: `DEMO-P-${s.abbr}-${genId(5)}`,
         address: pt.address,
@@ -500,7 +513,7 @@ Deno.serve(async (req) => {
             delivery_time_eta: pickupWindow.start,
             actual_delivery_time: buildDT(dayDate, addMin(pickupWindow.start, randInt(3, 10))),
             status: 'completed',
-            store_id: store.id,
+            store_id: (store as any).demo_id || store.id,
             tracking_number: '00',
             stop_order: 1,
             stop_id: cycleStartStopId,
@@ -533,7 +546,7 @@ Deno.serve(async (req) => {
             delivery_time_eta: addMin(pickupWindow.start, 15),
             actual_delivery_time: buildDT(dayDate, addMin(pickupWindow.start, randInt(15, 25))),
             status: 'completed',
-            store_id: store.id,
+            store_id: (store as any).demo_id || store.id,
             tracking_number: '00',
             stop_order: 2,
             stop_id: cycleEndStopId,
@@ -570,7 +583,7 @@ Deno.serve(async (req) => {
             delivery_time_eta: ispTime,
             actual_delivery_time: buildDT(dayDate, addMin(ispTime, randInt(5, 15))),
             status: 'completed',
-            store_id: store.id,
+            store_id: (store as any).demo_id || store.id,
             tracking_number: 'ISP',
             stop_order: 0,
             stop_id: ispStopId,
@@ -602,7 +615,7 @@ Deno.serve(async (req) => {
           delivery_time_eta: pickupWindow.start,
           actual_delivery_time: pickupActualTime,
           status: 'completed',
-          store_id: store.id,
+          store_id: (store as any).demo_id || store.id,
           tracking_number: '00',
           stop_order: pickupStopOrder,
           stop_id: pickupStopId,
@@ -674,7 +687,7 @@ Deno.serve(async (req) => {
             arrival_time: buildDT(dayDate, addMin(deliveryTime, -randInt(2, 8))),
             actual_delivery_time: actualTime,
             status,
-            store_id: store.id,
+            store_id: (store as any).demo_id || store.id,
             tracking_number: trackingNumber,
             stop_order: stopOrder,
             stop_id: deliveryStopId,
@@ -722,7 +735,7 @@ Deno.serve(async (req) => {
                 delivery_time_eta: addMin(patient.time_window_start || pickupWindow.start, 60),
                 actual_delivery_time: buildDT(retryDate, addMin(patient.time_window_start || pickupWindow.start, randInt(60, 90))),
                 status: 'completed',
-                store_id: store.id,
+                store_id: (store as any).demo_id || store.id,
                 tracking_number: `${trackingNumber}R`,
                 stop_order: stopOrder + 100,
                 stop_id: followUpStopId,
@@ -751,7 +764,7 @@ Deno.serve(async (req) => {
                 delivery_time_eta: addMin(pickupWindow.end || '17:00', 35),
                 actual_delivery_time: buildDT(dayDate, addMin(pickupWindow.end || '17:00', randInt(30, 45))),
                 status: 'completed',
-                store_id: store.id,
+                store_id: (store as any).demo_id || store.id,
                 tracking_number: `${trackingNumber}T`,
                 stop_order: 999,
                 stop_id: followUpStopId,
@@ -785,7 +798,7 @@ Deno.serve(async (req) => {
               delivery_time_eta: isdTime,
               actual_delivery_time: buildDT(dayDate, addMin(isdTime, randInt(5, 12))),
               status: 'completed',
-              store_id: store.id,
+              store_id: (store as any).demo_id || store.id,
               tracking_number: 'ISD',
               stop_order: stopOrder + 0.5,
               stop_id: isdStopId,

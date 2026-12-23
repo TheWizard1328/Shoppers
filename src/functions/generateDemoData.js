@@ -139,6 +139,35 @@ const buildHomeAddress = (latitude, longitude, cityName) => {
 };
 
 /** Create rows in bounded parallel batches — 500 sequential awaits is a timeout. */
+/**
+ * Clear EVERY demo row, whoever created it, in pages until the table is empty.
+ *
+ * OWNER REPORT (Dec 23 2026: "regardless of which button I click the visible data at
+ * the top should reflect the current generated data and clear the other data").
+ * The old clear filtered by created_by = the signed-in email, but backend writes use the
+ * service account, so that filter matched NOTHING and every run piled another dataset on
+ * top of the last (DemoPatient held 1,513 rows, and 12 realistic-week stores sat beside 4
+ * city stores). Deleting a page then re-reading from skip 0 stays correct however many
+ * rows exist.
+ */
+const clearAllRows = async (entity, batchSize = 20, maxRounds = 60) => {
+  let removed = 0;
+  for (let round = 0; round < maxRounds; round += 1) {
+    const page = await entity.filter({}, 'created_date', 500, 0).catch(() => []);
+    if (!page || page.length === 0) break;
+    let failed = 0;
+    for (let index = 0; index < page.length; index += batchSize) {
+      const chunk = page.slice(index, index + batchSize);
+      const results = await Promise.all(chunk.map((row) => entity.delete(row.id).then(() => true).catch(() => false)));
+      failed += results.filter((ok) => !ok).length;
+    }
+    removed += page.length - failed;
+    if (failed >= page.length) break;
+    if (page.length < 500) break;
+  }
+  return removed;
+};
+
 const createInBatches = async (entity, rows, batchSize = 20) => {
   const created = [];
   for (let index = 0; index < rows.length; index += batchSize) {
@@ -178,22 +207,19 @@ Deno.serve(async (req) => {
       return Response.json({ error: 'The demo city has no centre coordinates' }, { status: 400 });
     }
 
-    const demoStores = await base44.asServiceRole.entities.DemoStore.filter({ created_by: user.email });
-    const demoPatients = await base44.asServiceRole.entities.DemoPatient.filter({ created_by: user.email });
-    const demoRoutes = await base44.asServiceRole.entities.DemoRoute.filter({ created_by: user.email });
-    const demoAppUsers = await base44.asServiceRole.entities.DemoAppUser.filter({ created_by: user.email });
     const settings = await base44.asServiceRole.entities.DemoSettings.filter({ user_id: user.id });
-    const existingPatientIds = demoPatients.map((item) => item.patient_id).filter(Boolean);
-    const existingStopIds = demoRoutes.map((item) => item.stop_id).filter(Boolean);
 
+    // One dataset at a time: the other generator's rows (and any older run) go first,
+    // so the dialog's summary always describes exactly what was just generated.
+    let cleared = 0;
     if (shouldClearExisting) {
-      await Promise.all([
-        ...demoRoutes.map((item) => base44.asServiceRole.entities.DemoRoute.delete(item.id)),
-        ...demoPatients.map((item) => base44.asServiceRole.entities.DemoPatient.delete(item.id)),
-        ...demoStores.map((item) => base44.asServiceRole.entities.DemoStore.delete(item.id)),
-        ...demoAppUsers.map((item) => base44.asServiceRole.entities.DemoAppUser.delete(item.id))
-      ]);
+      cleared += await clearAllRows(base44.asServiceRole.entities.DemoRoute);
+      cleared += await clearAllRows(base44.asServiceRole.entities.DemoPatient);
+      cleared += await clearAllRows(base44.asServiceRole.entities.DemoAppUser);
+      cleared += await clearAllRows(base44.asServiceRole.entities.DemoStore);
     }
+    const existingPatientIds = [];
+    const existingStopIds = [];
 
     const today = new Date();
 
@@ -523,6 +549,7 @@ Deno.serve(async (req) => {
 
     return Response.json({
       success: true,
+      cleared_rows: cleared,
       city: cityName || null,
       province_state: provinceState,
       store_id: stores[0]?.id || null,
