@@ -67,6 +67,7 @@ import { isInterStoreDelivery, getInterStoreKindOf, isInterStoreRecord } from '.
 import { createPatientFromDraft, resolvePickupPuid, resolvePickupTimeWindow } from './deliveryAddHelpers';
 import { addPickupToRoute } from './pickupAddHelpers';
 import { getRoutePickupsForStore, choosePickupForNewDelivery, buildPickupSelectValue, buildPendingNewPickup, getStorePickupOptions } from './pickupSelectionHelpers';
+import { isDmrDelivery, resolveNewDeliveryStageStatus, shouldCreateStorePickupForNewDelivery } from '../utils/dmrDelivery';
 import { useConfirmDelete } from './useConfirmDelete';
 import useFreshStores from './useFreshStores';
 import { buildRecurringLabel } from './recurringLabels';
@@ -1310,9 +1311,14 @@ export default function DeliveryForm({
     // (rather than relying on an earlier state update) because this call
     // replaces the whole object from its own closure and would drop it.
     if (options?.fridge) updatedFormData.fridge_item = true;
-    const isDMR = (patient.full_name || '').toUpperCase().includes('DMR');
+    const isDMR = isDmrDelivery(patient) || isDmrDelivery(updatedFormData);
+    // DMR deliveries never get a store pickup created (owner rule, Dec 23 2026):
+    // there is nothing to collect, so the delivery stands on its own. An EXISTING
+    // route pickup may still be reused, which keeps puid grouping intact.
     const routePickups = getRoutePickupsForStore({ allDeliveries, stagedDeliveries, storeId: patient.store_id, driverId: autoSelectedDriverId, deliveryDate: formData.delivery_date });
-    const fallbackPickup = isDMR ? null : buildPendingNewPickup({ store: patientStore, formData: { ...updatedFormData, store_id: patient.store_id }, driverName: autoSelectedDriverName, stopId: generateStopId() });
+    const fallbackPickup = shouldCreateStorePickupForNewDelivery({ formData: updatedFormData, patient })
+      ? buildPendingNewPickup({ store: patientStore, formData: { ...updatedFormData, store_id: patient.store_id }, driverName: autoSelectedDriverName, stopId: generateStopId() })
+      : null;
     const chosenPickup = choosePickupForNewDelivery({ pickups: routePickups, fallbackPickup, patientTimeStart: patient.time_window_start });
     setSelectedRoutePickup(chosenPickup);
     setPendingRoutePickup(chosenPickup?._pendingCreate ? chosenPickup : null);
@@ -1334,7 +1340,7 @@ export default function DeliveryForm({
     const distanceFromStore = resolveDistanceFromStore({ patient, store: patientStore, calculateDistance });
     const timeSlot = getStoreAssignedTimeSlotForDriver(patientStore, formData.delivery_date, autoSelectedDriverId, allDeliveries);
     const puid = await resolvePickupPuid({ stagedDeliveries, allDeliveries, storeId: patientStore.id, deliveryDate: formData.delivery_date, driverId: autoSelectedDriverId, timeSlot });
-    const stagedDelivery = { ...buildPatientStagedDelivery({ formData: updatedFormData, patient, store: patientStore, codAmount: updatedFormData.cod_total_amount_required > 0 ? updatedFormData.cod_total_amount_required / 100 : 0, puid, timeSlot, distanceFromStore, isNewPatient: isFirstDelivery }), time_window_start: patient.time_window_start || '', time_window_end: patient.time_window_end || (patient.time_window_start ? '' : ''), status: (updatedFormData?._interstore_source_id || updatedFormData?._interstore_dest_id || updatedFormData?.status === 'in_transit') ? 'in_transit' : 'Staged', isNextDelivery: false, latitude: patient.latitude, longitude: patient.longitude };
+    const stagedDelivery = { ...buildPatientStagedDelivery({ formData: updatedFormData, patient, store: patientStore, codAmount: updatedFormData.cod_total_amount_required > 0 ? updatedFormData.cod_total_amount_required / 100 : 0, puid, timeSlot, distanceFromStore, isNewPatient: isFirstDelivery }), time_window_start: patient.time_window_start || '', time_window_end: patient.time_window_end || (patient.time_window_start ? '' : ''), status: resolveNewDeliveryStageStatus({ isInterStore: !!(updatedFormData?._interstore_source_id || updatedFormData?._interstore_dest_id), formData: updatedFormData, patient }), isNextDelivery: false, latitude: patient.latitude, longitude: patient.longitude };
     // OWNER SPEC (Dec 2 2026): if this patient's last delivery was RETURNED
     // after a failure, the new stop's driver notes get the same [Retried] stamp
     // the Retry button would have written, so it reads as a retry from day one.
@@ -1702,7 +1708,10 @@ export default function DeliveryForm({
     const patientStore = (freshStores || stores).find((s) => s && s.id === selectedPatient.store_id);
     if (!patientStore) return;
     const routePickups = getRoutePickupsForStore({ allDeliveries, stagedDeliveries, storeId: selectedPatient.store_id, driverId: formData.driver_id, deliveryDate: formData.delivery_date });
-    const fallbackPickup = buildPendingNewPickup({ store: patientStore, formData: { ...formData, store_id: selectedPatient.store_id }, driverName: formData.driver_name, stopId: generateStopId() });
+    // Same DMR rule on the driver/date re-resolve: never mint a pickup for one.
+    const fallbackPickup = shouldCreateStorePickupForNewDelivery({ formData, patient: selectedPatient })
+      ? buildPendingNewPickup({ store: patientStore, formData: { ...formData, store_id: selectedPatient.store_id }, driverName: formData.driver_name, stopId: generateStopId() })
+      : null;
     const chosenPickup = choosePickupForNewDelivery({ pickups: routePickups, fallbackPickup, patientTimeStart: selectedPatient.time_window_start });
     const nextPuid = chosenPickup?.stop_id || chosenPickup?.puid || '';
     setSelectedRoutePickup(chosenPickup); setPendingRoutePickup(chosenPickup?._pendingCreate ? chosenPickup : null); setSelectedPickupOption(buildPickupSelectValue(chosenPickup));
@@ -2151,7 +2160,7 @@ export default function DeliveryForm({
       } else {
         if (buttonState === 'add' || buttonState === 'updateStaged' || buttonState === 'done') { setIsSaving(false); return false; }
         let resolvedPuid = dataToSave.puid || '';
-        const _isDMR = (formData.patient_name || '').toUpperCase().includes('DMR');
+        const _isDMR = isDmrDelivery(formData) || isDmrDelivery(selectedPatient);
         if (!delivery?.id && pendingRoutePickup?._pendingCreate && !isPickupMode && !_isDMR) {
           const pickupStore = stores?.find((s) => s && s.id === pendingRoutePickup.store_id);
           const pickupTimes = resolvePickupTimeWindow({ store: pickupStore, deliveryDate: pendingRoutePickup.delivery_date, timeSlot: pendingRoutePickup.ampm_deliveries || 'AM' });
@@ -2159,7 +2168,10 @@ export default function DeliveryForm({
           resolvedPuid = createdPickup?.stop_id || createdPickup?.puid || pendingRoutePickup.stop_id || '';
           setPendingRoutePickup(null); setSelectedRoutePickup(createdPickup || null); setSelectedPickupOption(buildPickupSelectValue(createdPickup || pendingRoutePickup));
         }
-        await onSave({ ...dataToSave, puid: resolvedPuid, receipt_barcode_values: Array.isArray(formData.receipt_barcode_values) ? formData.receipt_barcode_values : [] });
+        // A new DMR delivery is created as in_transit whatever the form's status
+        // dropdown says (owner rule, Dec 23 2026).
+        const _createStatus = (!delivery?.id && _isDMR) ? 'in_transit' : dataToSave.status;
+        await onSave({ ...dataToSave, status: _createStatus, puid: resolvedPuid, receipt_barcode_values: Array.isArray(formData.receipt_barcode_values) ? formData.receipt_barcode_values : [] });
       }
       await runDeliverySubmitSideEffects({ delivery, formData, selectedPatient, currentUser, oldDriver, newDriver, driverChanged, isCurrentUserDriver: userHasRole(currentUser, 'driver'), statusChangedToCompletion, actualDeliveryTimeChanged, timeWindowChanged, travelModeChanged, t: dataToSave.actual_delivery_time, allDeliveries, isPickupMode, updateDeliveryLocal, dateChanged, transferOptimized: Boolean(transferOptimizationRef.current?.placed), skipRouteOptimization: Boolean(delivery?.isNextDelivery && ['completed', 'failed', 'cancelled'].includes(formData.status)) });
 

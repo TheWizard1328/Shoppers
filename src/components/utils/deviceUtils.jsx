@@ -79,8 +79,20 @@ export const getUserAgentInfo = () => {
   if (isCapacitorNativeApp()) {
     const platform = getCapacitorPlatform();
     const ua = navigator.userAgent;
-    const isIPad = /iPad/i.test(ua) || (/Mac/i.test(ua) && navigator.maxTouchPoints > 1);
     const isiPhone = /iPhone|iPod/i.test(ua);
+    // OWNER REPORT (Dec 23 2026, Matthew's iPhone, native iOS app): the Add to Route
+    // form opened as the DESKTOP card (1080px wide, up to 1126px tall) with the app's
+    // mobile header above it and the bottom nav below it, map bleeding through, while
+    // the Android APK was correct. Cause: EVERY iPhone UA contains "like Mac OS X", so
+    // /Mac/i matched, and an iPhone reports navigator.maxTouchPoints = 5 (> 1). The
+    // iPadOS-13+ fallback therefore fired on every iPhone inside the native shell:
+    // deviceType came back 'Tablet', isMobileDevice() was false, and DeliveryFormView
+    // took the tablet/desktop branch - overlay kept in the page at z-[10020] instead of
+    // the phone sheet (fixed inset-0, z-[60000], portalled to document.body), and the
+    // card sized max-w-[67.5rem] instead of h-full. The browser path never had this
+    // bug because it tests isiPhone BEFORE isTabletDevice. The Mac-touch fallback must
+    // never claim a device whose UA says iPhone/iPod.
+    const isIPad = !isiPhone && (/iPad/i.test(ua) || (/Mac/i.test(ua) && navigator.maxTouchPoints > 1));
 
     let deviceType;
     if (platform === 'ios') {

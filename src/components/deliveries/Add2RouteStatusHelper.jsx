@@ -1,5 +1,6 @@
 import { isInterStoreDelivery } from '../utils/interStoreDisplayName';
 import { isFirstDeliveryPatient } from '@/components/utils/patientHistoryUtils';
+import { resolveNewDeliveryStageStatus } from '../utils/dmrDelivery';
 
 export const shouldUseImmediateAddToRouteStage = ({ openMode, delivery, stagedDeliveries, formData }) => {
   return openMode === 'add_to_route' && !delivery && (stagedDeliveries?.length || 0) === 0 && !!formData?.patient_id && !!formData?.store_id && !!formData?.delivery_date;
@@ -9,7 +10,8 @@ export const buildImmediateAddToRouteStage = ({ formData, selectedPatient, store
   const store = (stores || []).find((item) => item && item.id === formData.store_id);
   // ISP/ISD deliveries (patient or non-patient) must always be in_transit
   const isInterStore = !!(formData?._interstore_source_id) || isInterStoreDelivery(formData?.delivery_id);
-  const stagedStatus = (isInterStore || formData?.status === 'in_transit') ? 'in_transit' : 'Staged';
+  // DMR deliveries are always in_transit when created (owner rule, Dec 23 2026).
+  const stagedStatus = resolveNewDeliveryStageStatus({ isInterStore, formData, patient: selectedPatient });
   // Check first_delivery: prefer patient's delivery_history array, fall back to allDeliveries check
   const isFirstFromHistory = selectedPatient ? isFirstDeliveryPatient(selectedPatient) : null;
   const isFirstFromDeliveries = !((allDeliveries || []).some((delivery) => delivery && delivery.patient_id === formData.patient_id && delivery.status === 'completed'));

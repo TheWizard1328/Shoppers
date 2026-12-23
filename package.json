@@ -12,7 +12,9 @@
     "preview": "vite preview",
     "prebuild": "node scripts/generate-version.mjs",
     "check:demo-schema": "node scripts/check-demo-schema-drift.mjs",
-    "check:demo-isolation": "node scripts/check-demo-isolation.mjs"
+    "check:demo-isolation": "node scripts/check-demo-isolation.mjs",
+    "check:device-type": "node scripts/check-ios-device-type.mjs",
+    "check:dmr-rules": "node scripts/check-dmr-rules.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.71",

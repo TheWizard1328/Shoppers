@@ -1,5 +1,6 @@
 import { isFirstDeliveryPatient } from '@/components/utils/patientHistoryUtils';
 import { resolveDeliveryCompanyId, mintDeliveryIdForPayload } from '@/components/utils/deliveryIdentity';
+import { resolveNewDeliveryStageStatus } from '../utils/dmrDelivery';
 
 /**
  * OWNER REPORT Nov 16 2026: "that interstore drop off had its delivery ID prefix of
@@ -147,9 +148,13 @@ export const buildPatientStagedDelivery = ({
   // previously edited a pending stop carries status 'pending', and inheriting
   // it turned new stops into phantom pending clones (dedup-deleted at Done,
   // delete button hit the real record). That guard stays intact.
-  status: (formData._interstore_source_id || formData._interstore_dest_id || formData?.status === 'in_transit')
-    ? 'in_transit'
-    : 'Staged',
+  // DMR deliveries (owner rule, Dec 23 2026) are in_transit from the moment they
+  // are created, alongside ISP/ISD transfers — see resolveNewDeliveryStageStatus.
+  status: resolveNewDeliveryStageStatus({
+    isInterStore: !!(formData._interstore_source_id || formData._interstore_dest_id),
+    formData,
+    patient
+  }),
   _tempId: Date.now() + Math.random(),
   patient_name: formData.patient_name || patient?.full_name || 'N/A (Pickup)',
   store_name: store.name,
