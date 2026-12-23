@@ -232,7 +232,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // new optimizer, the number on screen just never moved. The rule in this file is
 // explicit and I broke it: the digit increments in the SAME commit as the change.
 // w642 (Dec 23 2026): never drive past a stop you will serve later.
-export const WEB_VERSION = 642;
+// w643 (Dec 23 2026): and finish the last cluster on the side you leave from.
+export const WEB_VERSION = 643;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

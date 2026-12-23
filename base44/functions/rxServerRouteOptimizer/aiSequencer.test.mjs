@@ -3,7 +3,7 @@
 // Two bugs shipped in w573 and were caught by the owner on his own route
 // (Dec 22 2026). Both are pinned here so they cannot come back.
 import assert from 'node:assert/strict';
-import { sequenceStops, sequenceBanded, buildBands, prepareStops, scoreOrder, repairBypassedStops } from './aiSequencer.js';
+import { sequenceStops, sequenceBanded, buildBands, prepareStops, scoreOrder, repairBypassedStops, repairExitSide } from './aiSequencer.js';
 
 const t2m = (v) => {
   if (!v) return null;
@@ -281,6 +281,48 @@ const asStops = (rows) => rows.map((r) => ({
   const out = r.order.map((x) => x.id);
   assert.ok(out.indexOf('late') > out.indexOf('pk2'), `a delivery must never precede its pickup, got ${out.join('>')}`);
   console.log('ok  a delivery is never pulled ahead of the pickup it belongs to');
+}
+
+
+// ── 13. Finish the last cluster on the side you leave from ───────────────────
+// Owner, second report on the same route: "still it's making me go all the way up
+// North to come all the way back down for one stop ... just to go all the way past
+// the four stops up north to go around the Ring road to get to the delivery way far
+// south ... Why would it not have me do stop 31 before going to stops 30 29 28 27
+// then 32". Serving 31 on the way is not enough on its own: the cluster has to END
+// at its southernmost stop, or the long leg home starts by crossing everything that
+// was just served. All 5,040 orders of these stops sit within 0.25 km of each other,
+// so this is a shape decision, not a distance one.
+{
+  const t = 16 * 60 + 45;
+  const stops = [
+    { id: '26', lat: 53.602128, lon: -113.457457, windowStartMinutes: t },
+    { id: '27', lat: 53.627454, lon: -113.438149, windowStartMinutes: t },
+    { id: '28', lat: 53.633358, lon: -113.439547, windowStartMinutes: t },
+    { id: '29', lat: 53.637567, lon: -113.442159, windowStartMinutes: t },
+    { id: '30', lat: 53.630790, lon: -113.431140, windowStartMinutes: t },
+    { id: '31', lat: 53.612462, lon: -113.440641, windowStartMinutes: t },
+    { id: '32', lat: 53.433591, lon: -113.572688, windowStartMinutes: 18 * 60 },
+  ];
+  const origin = { lat: 53.60213, lon: -113.45746 };
+  const byId = Object.fromEntries(prepareStops(stops, MODEL).placeable.map((s) => [s.id, s]));
+  const got = ['26', '27', '28', '29', '30', '31', '32'].map((i) => byId[i]);
+  const afterBypass = repairBypassedStops({ order: got, startPoint: origin, startMinutes: 1014, model: MODEL, objective: 'shortest' });
+  const r = repairExitSide({ order: afterBypass.order, startPoint: origin, startMinutes: 1014, model: MODEL, objective: 'shortest' });
+  const out = r.order.map((x) => x.id);
+  assert.equal(out.join('>'), '26>31>30>29>28>27>32',
+    `expected the owner's order, got ${out.join('>')}`);
+  assert.equal(out[out.length - 2], '27', 'the cluster must end at its southernmost stop');
+  assert.equal(out[out.length - 1], '32', 'the far delivery stays last');
+  const base = scoreOrder(afterBypass.order, origin, 1014, MODEL);
+  const fixed = scoreOrder(r.order, origin, 1014, MODEL);
+  assert.ok(fixed.km <= base.km + 0.5, `must not cost more than half a kilometre, got ${(fixed.km - base.km).toFixed(2)}`);
+  assert.equal(fixed.lateStops.length, 0, 'no lateness introduced');
+  assert.equal(new Set(out).size, 7, 'every stop exactly once');
+  // A short final leg must leave the order alone: nothing to fix.
+  const near = repairExitSide({ order: afterBypass.order.slice(0, 6), startPoint: origin, startMinutes: 1014, model: MODEL, objective: 'shortest' });
+  assert.equal(near.moves.length, 0, 'no reshuffle when the last leg is short');
+  console.log("ok  the last cluster ends on the side the driver leaves from");
 }
 
 console.log('\naiSequencer: all checks passed');
