@@ -273,6 +273,124 @@
     "polyline_saved_at": {
       "type": "string",
       "format": "date-time"
+    },
+    "time_window_inferred": {
+      "type": "boolean",
+      "description": "True when delivery_time_start was inherited from a pickup slot rather than set by a patient window or dispatcher. Accept re-anchors these to now+5 so a batch accepted together shares one start time."
+    },
+    "route_commit_at": {
+      "type": "string",
+      "description": "Timestamp of the single route-commit broadcast (silent bulk commit finished; receivers fetch the finished route once)"
+    },
+    "route_commit_count": {
+      "type": "number",
+      "description": "Number of records included in the silent route commit that this marker completes"
+    },
+    "cod_refunded_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Set when the COD was marked Refunded in the Square Balances Set tender popup. The amount to collect and the collected payments (amount + Type) are cleared; the delivery keeps a Refunded badge in Collected today and is excluded from the uncollected/pending lists"
+    },
+    "cod_refunded_amount": {
+      "type": "number",
+      "description": "The COD amount that was refunded (kept for display after the amount to collect is cleared)"
+    },
+    "cod_refund_requested": {
+      "type": "boolean",
+      "description": "True when a driver picked the Refund collection type on this delivery's stop card. The COD needs a refund, so the assigned dispatcher sees the red pending refund badge at the top of the dashboard until it is marked Refunded on Square Balances (or the collection type is changed away from Refund)"
+    },
+    "cod_refund_requested_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the Refund collection type was selected on the stop card"
+    },
+    "cod_refund_requested_by_name": {
+      "type": "string",
+      "description": "Name of the driver who requested the refund"
+    },
+    "cod_card_spend_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timestamp when a CASH-collected COD's tender was corrected to Debit/Credit on the Square Balances page \u2014 the card payment is NEW money the true-up did not bake in, so the delivery gets its fee/loan/folder/settled credit even when completed before trued_up_at"
+    },
+    "cod_paid_by_name": {
+      "type": "string",
+      "description": "WHO PAID THE SWIPE (owner request Dec 22 2026: 'the badge for the name of the driver that paid the transaction'). The app driver whose Square team member rang the card payment that collected this COD, resolved by squareLedgerSync from the payment's team_member_id, or the acting user when the app itself converted the tender. Empty when Square only knows a store cashier, so a row never names someone who is not a driver."
+    },
+    "cod_paid_by_id": {
+      "type": "string",
+      "description": "AppUser id of the driver in cod_paid_by_name, so the payer badge wears that driver's own dashboard colour"
+    },
+    "cod_confirmed_collected": {
+      "type": "boolean",
+      "description": "True once a matching COMPLETED Square order confirmed the COD was collected at the register (stamped when the SquareTransaction/SquareCatalogItems rows are purged)"
+    },
+    "cod_confirmed_collected_at": {
+      "type": "string",
+      "description": "ISO timestamp when COD collection was confirmed via Square POS"
+    },
+    "cod_unarchived_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timestamp when an Archived COD was Unarchived back to outstanding cash status; the Square page keeps unarchived CODs visible (NOT COLLECTED + catalog lists) past the normal 90-day window"
+    },
+    "cod_returned_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timestamp when a FAILED delivery with a COD was RETURNED (goods back to the store) \u2014 AUDIT ONLY (owner spec Oct 8 2026): the item KEEPS showing on Square Balances and keeps its deduction until an actual Square refund is detected or manually marked on the Failed badge"
+    },
+    "cod_retried_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timestamp when a FAILED delivery with a COD was RETRIED (a new retry delivery now carries the COD) \u2014 prevents duplicate deduction of the amount off the Square card balance"
+    },
+    "cod_retry_delivery_id": {
+      "type": "string",
+      "description": "The retry delivery's id (set together with cod_retried_at)"
+    },
+    "cod_retried_amount": {
+      "type": "number",
+      "description": "The COD amount the FAILED original was carrying when it was retried. Owner rule Nov 27 2026: the retry delivery takes the amount to collect, so the failed delivery's cod_total_amount_required is CLEARED to 0 and the original amount is kept here for audit"
+    },
+    "cod_scan_at": {
+      "title": "COD wide-scan timestamp",
+      "type": "string",
+      "format": "date-time",
+      "description": "Last wide collected-scan that found NO matching Square order for this delivery; sync skips re-scanning it for 14 days"
+    },
+    "cp_envelopes": {
+      "type": "number",
+      "default": 0,
+      "description": "Care Pro's envelope count for this delivery (recalled from patient default, editable per delivery)"
+    },
+    "deviation_waypoints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "lat": {
+            "type": "number",
+            "description": "Latitude of the recorded route-deviation point (driver's live GPS when deviation was detected on this leg)"
+          },
+          "lng": {
+            "type": "number",
+            "description": "Longitude of the recorded route-deviation point"
+          },
+          "timestamp": {
+            "type": "string",
+            "description": "ISO timestamp when the deviation was detected (ordering within the leg)"
+          }
+        },
+        "required": [
+          "lat",
+          "lng"
+        ]
+      },
+      "description": "Route-deviation via points for this stop's leg (max 3, chronological). Written by the current-leg deviation regen so later polyline regenerations (manual re-optimization, admin regenerate on completed routes) keep the leg snapped to the path actually driven instead of reverting to the theoretical route. Transferred to the newly-next stop when a re-optimization changes stop order mid-leg."
+    },
+    "polyline_from_order": {
+      "type": "number",
+      "description": "Stop_order the leg polyline was generated under \u2014 written atomically with encoded_polyline. A mismatch vs the record's current stop_order (manual reorder without leg regen) forces full route polyline regeneration."
     }
   },
   "required": [

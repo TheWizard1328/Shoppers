@@ -147,6 +147,128 @@
       "type": "boolean",
       "default": true,
       "description": "Flag to indicate if this is demo data"
+    },
+    "sms_primary": {
+      "type": "boolean",
+      "description": "Primary phone accepts SMS. Drives the Text badge on delivery and patient forms and the Text button on mobile stop cards."
+    },
+    "sms_secondary": {
+      "type": "boolean",
+      "description": "Alternate phone accepts SMS. Same behaviour as sms_primary for the secondary number."
+    },
+    "email": {
+      "type": "string",
+      "description": "Patient email address"
+    },
+    "delivery_history": {
+      "type": "array",
+      "description": "Chronological delivery history (newest first). Entry 0 = most recent delivery. Empty array = never delivered (first delivery).",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Delivery entity record ID (Base44 ObjectId) for direct lookup"
+          },
+          "delivery_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Scheduled delivery date (YYYY-MM-DD)"
+          },
+          "actual_delivery_time": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO timestamp when delivery was actually completed/failed"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "failed",
+              "returned"
+            ],
+            "description": "Terminal delivery status"
+          },
+          "return_delivery_id": {
+            "type": "string",
+            "description": "Delivery record ID of the RETURN run created by the Return button (a return can land the same day or the next day, so it is a different record from the failed delivery)"
+          },
+          "return_delivery_date": {
+            "type": "string",
+            "format": "date",
+            "description": "Scheduled date (YYYY-MM-DD) of the return run"
+          },
+          "return_delivery_time": {
+            "type": "string",
+            "description": "Time of day (HH:MM) the return run is scheduled for that date, from the return delivery's own store pickup start"
+          },
+          "return_store_id": {
+            "type": "string",
+            "description": "Store the return run was created for"
+          },
+          "return_store_name": {
+            "type": "string",
+            "description": "Store name for the return run, for history display"
+          }
+        },
+        "required": [
+          "id",
+          "delivery_date",
+          "status"
+        ]
+      },
+      "default": []
+    },
+    "last_login_date": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Timestamp of the patient's most recent successful portal login"
+    },
+    "portal_login_count": {
+      "type": "number",
+      "default": 0,
+      "description": "Total number of successful patient portal logins"
+    },
+    "source_patient_id": {
+      "type": "string",
+      "description": "Cross-store transfer lineage: the patient record this one was transferred from (owner feature Nov 24 2026)"
+    },
+    "source_store_id": {
+      "type": "string",
+      "description": "Cross-store transfer lineage: the store the source record belonged to when it was transferred"
+    },
+    "transferred_at": {
+      "type": "string",
+      "description": "Cross-store transfer lineage: when this record was created by a transfer"
+    },
+    "care_pros": {
+      "type": "boolean",
+      "default": false,
+      "description": "Care Pro's flag \u2014 replaces COD with CP Name and Envelope Count fields"
+    },
+    "cp_name": {
+      "type": "string",
+      "default": "",
+      "description": "Care Pro's contact name (searchable via patient search)"
+    },
+    "cp_envelopes": {
+      "type": "number",
+      "default": 0,
+      "description": "Default envelope count for Care Pro's deliveries"
+    },
+    "patient_pin": {
+      "type": "string",
+      "description": "Patient portal PIN as a salted PBKDF2-SHA256 hash (pbkdf2:iterations:saltHex:hashHex). NEVER plaintext. Empty/missing = the patient must create a PIN on their next login."
+    },
+    "patient_pin_temp": {
+      "type": "boolean",
+      "default": false,
+      "description": "True while the PIN is the temporary 1234 issued by an owner reset. The portal forces the patient to choose a new PIN before it opens."
+    },
+    "pincode_last_updated": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the patient's PIN was last set or reset"
     }
   },
   "required": [
