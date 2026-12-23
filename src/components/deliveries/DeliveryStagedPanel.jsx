@@ -81,6 +81,12 @@ export function DeliveryStagedPanelDesktop({
   shouldAutoFocusFields,
   selectedDate
 }) {
+  // OWNER REQUEST (Dec 22 2026): press-and-hold on this button flips between the
+  // in-app hard-coded projection manager (H) and the AI model (A). A plain tap
+  // still just refreshes. Only the App Owner can switch, and the gate is in the
+  // resolver, so a dispatcher holding it does nothing at all.
+  const { badge, isOwner, cycle } = useProjectionEngine(currentUser);
+  const { firedRef, start: startHold, end: endHold } = useProjectionEngineHold({ isOwner, cycle });
   return (
     <div className="px-2 py-2 rounded-lg w-[300px] self-stretch flex-shrink-0 border-2 flex flex-col h-full min-h-0 overflow-hidden border-surface" style={{ background: 'var(--bg-slate-50)' }}>
       <Label className="text-sm font-semibold mb-2 text-body">
@@ -117,15 +123,27 @@ export function DeliveryStagedPanelDesktop({
           variant="outline"
           size="sm"
           className="w-full text-xs relative z-20 pointer-events-auto"
+          onPointerDown={startHold}
+          onPointerUp={endHold}
+          onPointerLeave={endHold}
+          onPointerCancel={endHold}
+          onContextMenu={(e) => e.preventDefault()}
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();
+            if (firedRef.current) { firedRef.current = false; return; }
             console.log('[DeliveryStagedPanel] Refresh Projections clicked (desktop)');
             onRefreshProjections?.();
           }}
-          style={{ borderColor: 'var(--border-slate-300)' }} className="text-body bg-surface">
+          title={isOwner ? `Tap to refresh. Hold ${PROJECTION_HOLD_LABEL} to switch to the ${badge.letter === 'A' ? 'hard-coded manager' : 'AI model'} (now: ${badge.label})` : undefined}
+          style={{ borderColor: 'var(--border-slate-300)' }} className="text-body bg-surface select-none">
           
-          {isLoadingPredictions ? 'Refreshing Projections...' : 'Refresh Projections'}
+          <span className="flex items-center justify-center gap-1.5 w-full">
+            {isLoadingPredictions ? 'Refreshing Projections...' : 'Refresh Projections'}
+            {isOwner && (
+              <span className={`text-[9px] leading-none px-1 py-0.5 rounded ${badge.className}`} aria-label={badge.label}>{badge.letter}</span>
+            )}
+          </span>
         </Button>
       </div>
     </div>);
@@ -165,6 +183,8 @@ export function DeliveryStagedPanelMobile({
   shouldAutoFocusFields,
   selectedDate
 }) {
+  const { badge, isOwner, cycle } = useProjectionEngine(currentUser);
+  const { firedRef, start: startHold, end: endHold } = useProjectionEngineHold({ isOwner, cycle });
   return (
     <AnimatePresence>
       {show &&
@@ -220,15 +240,27 @@ export function DeliveryStagedPanelMobile({
               variant="outline"
               size="sm"
               className="w-full text-xs relative z-20 pointer-events-auto"
+              onPointerDown={startHold}
+              onPointerUp={endHold}
+              onPointerLeave={endHold}
+              onPointerCancel={endHold}
+              onContextMenu={(e) => e.preventDefault()}
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
+                if (firedRef.current) { firedRef.current = false; return; }
                 console.log('[DeliveryStagedPanel] Refresh Projections clicked (mobile)');
                 onRefreshProjections?.();
               }}
-              style={{ borderColor: 'var(--border-slate-300)' }} className="text-body bg-surface">
+              title={isOwner ? `Tap to refresh. Hold ${PROJECTION_HOLD_LABEL} to switch to the ${badge.letter === 'A' ? 'hard-coded manager' : 'AI model'} (now: ${badge.label})` : undefined}
+              style={{ borderColor: 'var(--border-slate-300)' }} className="text-body bg-surface select-none">
               
-                {isLoadingPredictions ? 'Refreshing Projections...' : 'Refresh Projections'}
+                <span className="flex items-center justify-center gap-1.5 w-full">
+                  {isLoadingPredictions ? 'Refreshing Projections...' : 'Refresh Projections'}
+                  {isOwner && (
+                    <span className={`text-[9px] leading-none px-1 py-0.5 rounded ${badge.className}`} aria-label={badge.label}>{badge.letter}</span>
+                  )}
+                </span>
               </Button>
             </div>
           </motion.div>

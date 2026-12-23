@@ -7,6 +7,7 @@ import {
   readRestoredProjectionIds,
   readRetiredProjectionIds,
 } from '@/components/utils/projectionCycleRule';
+import { aiCandidate, decideAiProjection, modelEntry } from '@/components/utils/aiProjectionModel';
 
 // Owner-set projection lists (restored / retired patients) are read once per
 // 5 seconds instead of once per patient — this runs over thousands of rows.
@@ -31,8 +32,15 @@ const diffDays = (leftDate, rightDate) => {
   return Math.floor((leftDate - rightDate) / (1000 * 60 * 60 * 24));
 };
 
-export function getLocalDeliveryPredictions({ currentUser, stores, patients, allDeliveries, selectedDate, scheduledDriverMap, excludeDeliveryIds = null, nearestStoreId = null }) {
+export function getLocalDeliveryPredictions({ currentUser, stores, patients, allDeliveries, selectedDate, scheduledDriverMap, excludeDeliveryIds = null, nearestStoreId = null, projectionEngine = 'heuristic', aiProjectionModel = null }) {
   if (!currentUser || !selectedDate) return [];
+  // AI PROJECTION ENGINE (owner request Dec 22 2026): when the owner has flipped the
+  // Refresh Projections button over to the model, the due decision comes from
+  // aiProjectionModel instead of the hard-coded flag thresholds below. The flag is
+  // still the prior and the candidate test still needs a cadence, so an empty or
+  // missing model simply falls back to the hard-coded manager.
+  const useAi = projectionEngine === 'ai' && !!aiProjectionModel?.patients;
+  const aiEntryFor = (patient) => (useAi ? modelEntry(aiProjectionModel, patient?.id) : null);
 
   const dateObj = new Date(`${selectedDate}T00:00:00`);
   const dayOfWeek = dateObj.getDay();
@@ -146,11 +154,24 @@ export function getLocalDeliveryPredictions({ currentUser, stores, patients, all
     return Number.isFinite(km) ? km : Infinity;
   };
 
+  const _isFlaggedPatient = (patient) => Boolean(
+    patient.recurring ||
+    patient.recurring_daily ||
+    patient.recurring_weekly_mon || patient.recurring_weekly_tue || patient.recurring_weekly_wed ||
+    patient.recurring_weekly_thu || patient.recurring_weekly_fri || patient.recurring_weekly_sat || patient.recurring_weekly_sun ||
+    patient.recurring_biweekly || patient.recurring_weekly_x4 || patient.recurring_monthly || patient.recurring_bimonthly
+  );
+
   const _rows = (patients || []).filter((patient) => {
     if (!patient || patient.status !== 'active') return false;
     if (!storeIdsToPredict.includes(patient.store_id)) return false;
     if (existingPatientIds.has(patient.id)) return false;
-    return patient.recurring ||
+    // OWNER DIRECTION (Dec 22 2026): patients "supposed to have recurring patterns"
+    // that dispatchers and drivers never marked still belong in the list, which is
+    // exactly what Admin Utilities' pattern scan surfaces — the model reads the same
+    // delivery history, so it can admit them here too.
+    if (useAi) return aiCandidate(patient, aiEntryFor(patient));
+    return _isFlaggedPatient(patient) || patient.recurring ||
       patient.recurring_daily ||
       patient.recurring_weekly_mon || patient.recurring_weekly_tue || patient.recurring_weekly_wed ||
       patient.recurring_weekly_thu || patient.recurring_weekly_fri || patient.recurring_weekly_sat || patient.recurring_weekly_sun ||
@@ -162,8 +183,21 @@ export function getLocalDeliveryPredictions({ currentUser, stores, patients, all
 
     let shouldDeliver = false;
     let frequency = null;
+    let _aiRow = null;
 
-    if (patient.recurring_daily) {
+    if (useAi) {
+      const decision = decideAiProjection({
+        patient,
+        entry: aiEntryFor(patient),
+        lastDateStr,
+        selectedDate,
+      });
+      if (decision?.due) {
+        shouldDeliver = true;
+        frequency = decision.frequency;
+        _aiRow = decision;
+      }
+    } else if (patient.recurring_daily) {
       shouldDeliver = true;
       frequency = 'Daily';
     } else if (hasDaySelected && !patient.recurring_biweekly && !patient.recurring_weekly_x4) {
@@ -273,7 +307,13 @@ export function getLocalDeliveryPredictions({ currentUser, stores, patients, all
       // Nov 6 2026 — shown in the "No delivery in 2 rotations" group when true.
       suppressed: _suppressed,
       missed_rotations: _missed,
-      days_since_last: daysSinceLast
+      days_since_last: daysSinceLast,
+      // AI engine extras (null/false under the hard-coded manager).
+      projection_engine: useAi ? 'ai' : 'heuristic',
+      learned: _aiRow?.learned === true,
+      expected_next_date: _aiRow?.expectedNext || null,
+      cadence_days: _aiRow?.cadence?.interval ?? null,
+      cadence_confidence: _aiRow?.cadence?.confidence ?? null
     };
   }).filter(Boolean);
 

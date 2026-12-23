@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getLocalDeliveryPredictions } from "./getLocalDeliveryPredictions";
+import { useProjectionEngine } from '@/components/utils/projectionEngine';
 
 const MIN_REFRESH_INDICATOR_MS = 900;
 
@@ -30,6 +31,10 @@ export default function useDeliveryProjectionManager({
   scheduledDriverMap,
   excludeDeliveryIds
 }) {
+  // Which projection manager is live (hard-coded or the AI model) and the fitted
+  // model itself. Both come from the shared engine hook, so the press-and-hold on
+  // Refresh Projections flips this rebuild without any prop threading.
+  const { engine: projectionEngine, model: aiProjectionModel } = useProjectionEngine(currentUser);
   const [projectedDeliveries, setProjectedDeliveries] = useState([]);
   const [isLoadingPredictions, setIsLoadingPredictions] = useState(false);
   const fullPredictionListRef = useRef([]);
@@ -51,7 +56,9 @@ export default function useDeliveryProjectionManager({
       allDeliveries,
       selectedDate,
       scheduledDriverMap,
-      excludeDeliveryIds: excludedDeliveryIds
+      excludeDeliveryIds: excludedDeliveryIds,
+      projectionEngine,
+      aiProjectionModel
     });
 
     fullPredictionListRef.current = nextPredictions;
@@ -66,7 +73,7 @@ export default function useDeliveryProjectionManager({
     );
 
     return nextPredictions;
-  }, [currentUser, stores, patients, allDeliveries, selectedDate, stagedDeliveries, scheduledDriverMap, excludedDeliveryIds]);
+  }, [currentUser, stores, patients, allDeliveries, selectedDate, stagedDeliveries, scheduledDriverMap, excludedDeliveryIds, projectionEngine, aiProjectionModel]);
 
   const handleRefreshProjections = useCallback(async () => {
     if (predictionsBlockedRef.current) return;
