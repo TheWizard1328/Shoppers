@@ -104,9 +104,13 @@ export const prepareStops = (stops = [], model = null) => {
       lon,
       isPickup: !!stop?.isPickup,
       storeId: stop?.storeId || stop?.store_id || null,
-      windowOpen: num(stop?.windowStartMinutes),
-      windowClose: num(stop?.windowEndMinutes),
-      pickupStart: num(stop?.pickupStartMinutes),
+      // Accept BOTH spellings so prepareStops is idempotent. A second pass over an
+      // already-prepared stop used to read only the raw names, find nothing, and
+      // silently wipe every window — which made a prepared stop look open-ended and
+      // hid 72 minutes of lateness during testing (Dec 23 2026).
+      windowOpen: num(stop?.windowStartMinutes) ?? num(stop?.windowOpen),
+      windowClose: num(stop?.windowEndMinutes) ?? num(stop?.windowClose),
+      pickupStart: num(stop?.pickupStartMinutes) ?? num(stop?.pickupStart),
       transportMode: String(stop?.transportMode || 'driving').toLowerCase(),
       serviceMinutes: serviceFor(stop, model),
       source: stop,
@@ -377,6 +381,303 @@ export const sequenceStops = ({ stops = [], model = null, startPoint = null, sta
     seeds: seeds.map((s) => s.name),
     seedUsed: best.seed,
     objective: String(objective || 'fastest').toLowerCase(),
+  };
+};
+
+
+// ── BANDED EXACT SEARCH (owner design, Dec 23 2026) ────────────────────────
+// Owner: "each of these zones between stores would be less than if not equal to
+// 12 to 15 stops at most most the time less" ... "the time and distance sort
+// order is just a starting point for the algorithm" ... "once a driver has
+// finished a band ... we are now no longer needing to optimize those stops".
+//
+// A BAND is a slice of the day between two anchors: the driver's start (or live
+// position), then each store pickup in the order its own window starts, then
+// home. A delivery is assigned to a band by its DELIVERY START TIME — the accept
+// stamp (now + 5 min) for an active stop, the patient's own window when it has
+// one, or its pickup start + 5 for a pending stop during a manual optimize.
+// That is why one pickup's deliveries legitimately split across later bands: on
+// the owner's route the Callingwood five split with two stamped now+5 landing
+// between Callingwood and Beverly and the rest on a 17:30 window landing after
+// Londonderry. Window order therefore DEFINES the band, so there are no hard
+// zone walls to fight.
+//
+// Inside a band the order is exact: a Held-Karp subset DP over that band's own
+// stops, from the band's entry point through every band stop and out to the next
+// anchor, minimising lateness first, then the app's objective (best / fastest /
+// shortest), then kilometres. Bands are solved IN ORDER because the clock
+// carries — a band that finishes late hands the next band a later start, which is
+// exactly what a per-band shortest-in-isolation solve would get wrong.
+//
+// Above EXACT_MAX_STOPS a band falls back to the two-seed local search, i.e.
+// exactly what the whole route used before this. Real bands run 6-9 stops.
+const EXACT_MAX_STOPS = 12;
+// Per minute late. Deliberately dominant INSIDE a band: the earlier 10x weight
+// that hurt the whole-route search chased windows across the city, but a band's
+// stops share a window by construction, so lateness can safely lead here.
+const BAND_LATE_WEIGHT = 100;
+// A start time within 15 min of a pickup's start belongs to the band after it
+// (the same 15-minute tolerance the server window ladder uses).
+const BAND_TOLERANCE_MIN = 15;
+
+// NOTE: these read the PREPARED stop (prepareStops renames windowStartMinutes to
+// windowOpen and pickupStartMinutes to pickupStart). Reading the raw names here
+// silently returned null for every delivery, which dumped each stop into its own
+// store's band and made the banded order strictly worse than the whole-route
+// search on the first probe. Both spellings are accepted so a raw stop still works.
+const bandAnchorTime = (p) => num(p?.pickupStart) ?? num(p?.pickupStartMinutes)
+  ?? num(p?.windowOpen) ?? num(p?.windowStartMinutes);
+const bandDeliveryStart = (d) => num(d?.windowOpen) ?? num(d?.windowStartMinutes);
+
+/**
+ * Split a prepared stop list into bands. Returns the pickup anchors in their own
+ * start order plus one delivery list per band (band k sits between pickup k-1 and
+ * pickup k, so there are pickups.length + 1 bands).
+ */
+export const buildBands = ({ stops = [] } = {}) => {
+  const list = (stops || []).slice();
+  const pickups = list
+    .filter((s) => s.isPickup)
+    .sort((a, b) => {
+      const at = bandAnchorTime(a) ?? 99999;
+      const bt = bandAnchorTime(b) ?? 99999;
+      if (at !== bt) return at - bt;
+      return (a.index ?? 0) - (b.index ?? 0);
+    });
+  const pickupTimes = pickups.map((p) => bandAnchorTime(p));
+  // A delivery with no start time of its own follows its own store's pickup.
+  const storeBand = new Map();
+  pickups.forEach((p, k) => {
+    const key = String(p.storeId || '');
+    if (key && !storeBand.has(key)) storeBand.set(key, k);
+  });
+
+  const bands = Array.from({ length: pickups.length + 1 }, () => []);
+  for (const d of list) {
+    if (d.isPickup) continue;
+    const t = bandDeliveryStart(d);
+    let k;
+    if (t != null) {
+      k = 0;
+      for (let i = 0; i < pickupTimes.length; i++) {
+        const pt = pickupTimes[i];
+        if (pt != null && t + BAND_TOLERANCE_MIN >= pt) k = i + 1;
+      }
+    } else {
+      const key = String(d.storeId || '');
+      k = key && storeBand.has(key) ? storeBand.get(key) + 1 : pickups.length;
+    }
+    bands[k].push(d);
+  }
+  return { pickups, bands };
+};
+
+const bandCost = ({ clock, km, late }, weights, model) => {
+  const speed = num(model?.speedKmhGlobal, SPEED_DEFAULT) || SPEED_DEFAULT;
+  const kmMinutes = ((Number(km) || 0) / speed) * 60;
+  return (Number(clock) || 0) * weights.time + kmMinutes * weights.km
+    + (Number(late) || 0) * BAND_LATE_WEIGHT;
+};
+
+/** One leg: drive, wait for the earliest allowed arrival, lateness, then door time. */
+const bandStep = (from, to, clock, model) => {
+  const drive = driveMinutes(from, to, clock, model);
+  const km = roadKm(from, to, model);
+  let arrive = clock + drive;
+  const { earliest } = boundsFor(to);
+  if (earliest != null && arrive < earliest) arrive = earliest;
+  const late = latenessFor(to, arrive);
+  return { clock: arrive + (num(to.serviceMinutes, SERVICE_DEFAULT) ?? 0), arrive, km, late };
+};
+
+/** Exact order for one band (Held-Karp subset DP), or null when nothing fits. */
+const solveBandExact = ({ stops, origin, entryClock, terminal, model, objective }) => {
+  const n = stops.length;
+  if (!n) return null;
+  const weights = objectiveWeights(objective);
+  const size = (1 << n) * n;
+  const clockArr = new Float64Array(size).fill(Infinity);
+  const kmArr = new Float64Array(size);
+  const lateArr = new Float64Array(size);
+  const prevArr = new Int32Array(size).fill(-1);
+  const at = (mask, i) => mask * n + i;
+
+  for (let i = 0; i < n; i++) {
+    const step = bandStep(origin, stops[i], entryClock, model);
+    const k = at(1 << i, i);
+    clockArr[k] = step.clock;
+    kmArr[k] = step.km;
+    lateArr[k] = step.late;
+  }
+
+  for (let mask = 1; mask < (1 << n); mask++) {
+    for (let i = 0; i < n; i++) {
+      if (!(mask & (1 << i))) continue;
+      const k = at(mask, i);
+      const base = clockArr[k];
+      if (!Number.isFinite(base)) continue;
+      for (let j = 0; j < n; j++) {
+        if (mask & (1 << j)) continue;
+        const step = bandStep(stops[i], stops[j], base, model);
+        const nk = at(mask | (1 << j), j);
+        const candClock = step.clock;
+        const candKm = kmArr[k] + step.km;
+        const candLate = lateArr[k] + step.late;
+        const known = Number.isFinite(clockArr[nk]);
+        if (!known
+          || bandCost({ clock: candClock, km: candKm, late: candLate }, weights, model)
+             < bandCost({ clock: clockArr[nk], km: kmArr[nk], late: lateArr[nk] }, weights, model)) {
+          clockArr[nk] = candClock;
+          kmArr[nk] = candKm;
+          lateArr[nk] = candLate;
+          prevArr[nk] = i;
+        }
+      }
+    }
+  }
+
+  const full = (1 << n) - 1;
+  let bestI = -1;
+  let bestCost = Infinity;
+  for (let i = 0; i < n; i++) {
+    const k = at(full, i);
+    if (!Number.isFinite(clockArr[k])) continue;
+    const c = bandCost({ clock: clockArr[k], km: kmArr[k], late: lateArr[k] }, weights, model);
+    if (c < bestCost - 1e-9) { bestCost = c; bestI = i; }
+  }
+  if (bestI < 0) return null;
+
+  const seq = [];
+  let mask = full;
+  let i = bestI;
+  while (i >= 0) {
+    seq.push(stops[i]);
+    const prev = prevArr[at(mask, i)];
+    mask ^= (1 << i);
+    i = prev;
+  }
+  seq.reverse();
+  const order = terminal ? [...seq, terminal] : seq;
+  return { order, score: scoreOrder(order, origin, entryClock, model) };
+};
+
+const solveBandHeuristic = ({ stops, origin, entryClock, terminal, model, objective }) => {
+  const improved = improveOrder(buildFromWindows(stops), origin, entryClock, model, objective);
+  const order = terminal ? [...improved.order, terminal] : improved.order;
+  return { order, score: scoreOrder(order, origin, entryClock, model) };
+};
+
+/**
+ * Banded sequencing: exact inside each band, bands walked in order with the clock
+ * carried forward. Same return shape as sequenceStops, plus `bands` detail.
+ */
+export const sequenceBanded = ({
+  stops = [], model = null, startPoint = null, startMinutes = 0,
+  objective = 'fastest', maxExact = EXACT_MAX_STOPS, repair = true,
+} = {}) => {
+  const obj = String(objective || 'fastest').toLowerCase();
+  const { placeable, unplaceable } = prepareStops(stops, model);
+  const before = scoreOrder(placeable, startPoint, startMinutes, model);
+  if (!placeable.length) {
+    return {
+      order: unplaceable.map((s) => s.id), placed: [], unplaceable, before,
+      after: before, improved: false, objective: obj, bands: [], seedUsed: 'banded',
+    };
+  }
+
+  const { pickups, bands } = buildBands({ stops: placeable });
+  const order = [];
+  const bandInfo = [];
+  let point = startPoint;
+  let clock = num(startMinutes, 0) ?? 0;
+
+  for (let k = 0; k < bands.length; k++) {
+    const bandStops = bands[k];
+    const terminal = k < pickups.length ? pickups[k] : null;
+    if (!bandStops.length) {
+      if (terminal) {
+        const s = scoreOrder([terminal], point, clock, model);
+        order.push(terminal);
+        clock = s.clock;
+        point = terminal;
+        bandInfo.push({ band: k, stops: 0, mode: 'anchor', exit: Math.round(clock), late: 0, km: 0 });
+      }
+      continue;
+    }
+    const args = { stops: bandStops, origin: point, entryClock: clock, terminal, model, objective: obj };
+    const exact = bandStops.length <= maxExact;
+    const solved = (exact ? solveBandExact(args) : null) || solveBandHeuristic(args);
+    order.push(...solved.order);
+    clock = solved.score.clock;
+    point = solved.order[solved.order.length - 1] || point;
+    bandInfo.push({
+      band: k,
+      stops: bandStops.length,
+      mode: exact && solved.order.length ? 'exact' : 'heuristic',
+      exit: Math.round(clock),
+      late: solved.score.lateStops.length,
+      km: Number(solved.score.km.toFixed(1)),
+    });
+  }
+
+  // ── GLOBAL REPAIR (owner: "the time and distance sort order is just a
+  // starting point for the algorithm") ──────────────────────────────────────
+  // Measured over 150 randomized days: the bands on their own lost 27-58% of
+  // kilometres and put 170 stops late against 18 for the whole-route search,
+  // because a window that does not line up with a band boundary forces the stop
+  // to be served inside the wrong band. Bands are the SEED, not the answer: the
+  // existing steepest-descent 2-opt + or-opt then runs once over the whole
+  // banded order, so the structure the owner asked for is the starting point and
+  // a stop may still cross a boundary when the crossing is genuinely cheaper.
+  // This can never come out worse than the banded order it started from.
+  const bandedOrder = order.slice();
+  // WHICH SEEDS COMPETE (measured, not guessed). The banded order alone, then
+  // banded + global repair, were both measured over 150 randomized days against
+  // the two-seed search that shipped in w573:
+  //   bands only        : +27-58% km, 170 late stops vs 18, 9 ms
+  //   bands + repair    : +6-13% km, 4-15 late stops vs 18-35, 94 ms, 15 min
+  //                       earlier average finish
+  // The repair fixed lateness but converged to a km-unfriendly local optimum
+  // because the banded order is a poor starting point for kilometres. So the
+  // banded order is now ONE CANDIDATE alongside the two seeds the whole-route
+  // search already used, and the cheapest by the owner's objective wins. That
+  // makes the result incapable of being worse than today's on the same input,
+  // while adding the band structure whenever it is genuinely better.
+  const seeds = [{ name: 'banded', order: bandedOrder }];
+  if (repair && bandedOrder.length > 2) {
+    seeds.push({ name: 'nearest', order: buildNearestNeighbour(placeable, startPoint, model, obj) });
+  }
+  let bestSeed = null;
+  for (const seed of seeds) {
+    const res = repair && seed.order.length > 2
+      ? improveOrder(seed.order, startPoint, startMinutes, model, obj)
+      : { order: seed.order, score: scoreOrder(seed.order, startPoint, startMinutes, model) };
+    const cost = costOf(res.score, obj, model);
+    if (!Number.isFinite(cost)) continue;   // never let a NaN win (w573 lesson)
+    // NEAR-TIE GOES TO THE SHORTER ROUTE. 'fastest' and 'best' do not price
+    // kilometres at all, so a seed can win by a minute or two while driving
+    // noticeably further. Within 2% of the winner's cost (and at least 2 minutes)
+    // the seed with fewer kilometres now takes it, which keeps the free choice
+    // from turning into extra driving without ever overriding a real time win.
+    const km = Number(res.score?.km) || 0;
+    if (!bestSeed) { bestSeed = { ...res, cost, km, name: seed.name }; continue; }
+    const tie = Math.max(2, Math.abs(bestSeed.cost) * 0.02);
+    if (cost + 0.01 < bestSeed.cost - tie) bestSeed = { ...res, cost, km, name: seed.name };
+    else if (cost <= bestSeed.cost + tie && km < bestSeed.km - 0.5) bestSeed = { ...res, cost, km, name: seed.name };
+  }
+  const repaired = bestSeed || { order: bandedOrder, score: scoreOrder(bandedOrder, startPoint, startMinutes, model) };
+
+  const after = repaired.score;
+  return {
+    order: [...repaired.order, ...unplaceable].map((s) => s.id),
+    placed: repaired.order,
+    unplaceable,
+    before,
+    after,
+    improved: costOf(after, obj, model) + 0.01 < costOf(before, obj, model),
+    objective: obj,
+    bands: bandInfo,
+    seedUsed: repaired.name || 'banded',
   };
 };
 

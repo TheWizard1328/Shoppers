@@ -64,7 +64,7 @@ import {
   pickupWindowOrdersPickups,
   pickupFlexCloseMinutes,
 } from './routeRules.js';
-import { sequenceStops as aiSequenceStops } from './aiSequencer.js';
+import { sequenceStops as aiSequenceStops, sequenceBanded as aiSequenceBanded } from './aiSequencer.js';
 
 const TIME_ZONE = 'America/Edmonton';
 
@@ -1380,13 +1380,38 @@ Deno.serve(async (req) => {
         ? { lat: Number((origin as any).lat), lon: Number((origin as any).lon ?? (origin as any).lng) }
         : { lat: _aiStops[0].lat, lon: _aiStops[0].lon };
       try {
-        const aiSeq: any = aiSequenceStops({
-          stops: _aiStops,
-          model: aiModel,
-          startPoint: _aiStart,
-          startMinutes: currentMinutes,
-          objective: _aiObjective,
-        });
+        // ── BANDED EXACT SEARCH (owner, Dec 23 2026) ────────────────────────
+        // Owner: "the time and distance sort order is just a starting point for
+        // the algorithm" ... "each of these zones between stores would be less
+        // than if not equal to 12 to 15 stops at most". The day is cut into bands
+        // between store pickups by each stop's DELIVERY START TIME, every band is
+        // solved exactly (Held-Karp with windows), bands are walked in order with
+        // the clock carried forward, and the banded order then competes as a seed
+        // against the nearest-neighbour seed with the winner taken by the app's
+        // own best/fastest/shortest objective.
+        //
+        // The provider pass below is UNTOUCHED: polylines, real distances,
+        // durations and ETAs still come from Google/HERE, and traffic awareness
+        // stays provider-side. Only the ORDER changed.
+        //
+        // REVERT WITHOUT A CLIENT RELEASE: send bandedSequencer:false on the
+        // request (or flip the one identifier below back to aiSequenceStops).
+        const _aiBanded = payload?.bandedSequencer !== false;
+        const aiSeq: any = _aiBanded
+          ? aiSequenceBanded({
+            stops: _aiStops,
+            model: aiModel,
+            startPoint: _aiStart,
+            startMinutes: currentMinutes,
+            objective: _aiObjective,
+          })
+          : aiSequenceStops({
+            stops: _aiStops,
+            model: aiModel,
+            startPoint: _aiStart,
+            startMinutes: currentMinutes,
+            objective: _aiObjective,
+          });
         const _aiRank = new Map<string, number>();
         (aiSeq.order || []).forEach((id: string, i: number) => _aiRank.set(String(id), i));
         orderedStops = routeStops.slice().sort((a: any, b: any) =>
@@ -1396,6 +1421,8 @@ Deno.serve(async (req) => {
         aiSequenceInfo = {
           stops: orderedStops.length,
           objective: aiSeq.objective || _aiObjective,
+          sequencer: aiSeq.seedUsed || null,
+          bands: Array.isArray(aiSeq.bands) ? aiSeq.bands : null,
           // Recorded, never applied: traffic-aware durations are the provider's
           // to return on the polyline pass, so the model only notes the setting.
           trafficAwareProviderSide: routePrefs?.trafficAware === true,
@@ -1416,6 +1443,10 @@ Deno.serve(async (req) => {
         };
         const _b = aiSequenceInfo.before;
         const _a = aiSequenceInfo.after;
+        const _aiBandText = Array.isArray(aiSeq.bands) && aiSeq.bands.length
+          ? aiSeq.bands.map((b: any) => `${b.stops}${b.mode === 'exact' ? '*' : ''}@${b.exit}`).join(' + ')
+          : 'n/a';
+        console.log(`[AiOptimizer][banded] ${_aiBanded ? 'bands' : 'whole-route'} ${_aiBandText} (${aiSequenceInfo.sequencer || 'seed'}), ${aiSeq.bands?.filter((b: any) => b.mode === 'exact').length || 0} exact band(s)`);
         console.log(`[AiOptimizer] sequenced ${orderedStops.length} stops with the learned model (objective ${_aiObjective}, seed ${aiSequenceInfo.seed}): ` +
           `est ${_b ? _b.km : '?'} -> ${_a ? _a.km : '?'} km, finish ${_b ? formatMinutesToTime(_b.finishMinutes) : '?'} -> ${_a ? formatMinutesToTime(_a.finishMinutes) : '?'}, ` +
           `late stops ${_b ? _b.lateStops : '?'} -> ${_a ? _a.lateStops : '?'} — polylines, distances and ETAs still come from the provider pass` +

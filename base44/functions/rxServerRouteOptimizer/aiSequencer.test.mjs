@@ -3,7 +3,7 @@
 // Two bugs shipped in w573 and were caught by the owner on his own route
 // (Dec 22 2026). Both are pinned here so they cannot come back.
 import assert from 'node:assert/strict';
-import { sequenceStops, prepareStops, scoreOrder } from './aiSequencer.js';
+import { sequenceStops, sequenceBanded, buildBands, prepareStops, scoreOrder } from './aiSequencer.js';
 
 const t2m = (v) => {
   if (!v) return null;
@@ -114,6 +114,101 @@ const asStops = (rows) => rows.map((r) => ({
   assert.equal(r.order[0], 'near', 'the stop that closes first is served first even though it is not the only factor');
   assert.equal(r.after.lateStops.length, 0, 'both stops fit their windows');
   console.log('ok  a closing window still orders ahead of a long detour');
+}
+
+
+// ── 6. A band is decided by DELIVERY START TIME, not by the store ───────────
+// Owner's own day (Dec 23 2026): eleven stops collected at Hamptons split across
+// four bands because two were stamped now+5 and others carried 17:30 patient
+// windows. A store-grouped zone would have kept them all together and then
+// forced the 17:30 ones into the morning.
+{
+  const stops = prepareStops([
+    { id: 'pk-ham', lat: 53.4961, lon: -113.6110, isPickup: true, storeId: 'ham', windowStartMinutes: 600 },
+    { id: 'pk-cal', lat: 53.5543, lon: -113.4859, isPickup: true, storeId: 'cal', windowStartMinutes: 720 },
+    { id: 'pk-lon', lat: 53.6016, lon: -113.4470, isPickup: true, storeId: 'lon', windowStartMinutes: 960 },
+    { id: 'ham-early-a', lat: 53.4970, lon: -113.6100, storeId: 'ham', windowStartMinutes: 605 },
+    { id: 'ham-early-b', lat: 53.4980, lon: -113.6090, storeId: 'ham', windowStartMinutes: 606 },
+    { id: 'ham-late', lat: 53.4990, lon: -113.6080, storeId: 'ham', windowStartMinutes: 1050 },
+    { id: 'cal-early', lat: 53.5550, lon: -113.4850, storeId: 'cal', windowStartMinutes: 730 },
+    { id: 'cal-late', lat: 53.5560, lon: -113.4840, storeId: 'cal', windowStartMinutes: 1050 },
+    { id: 'lon-one', lat: 53.6020, lon: -113.4470, storeId: 'lon', windowStartMinutes: 965 },
+  ], MODEL).placeable;
+  const { pickups, bands } = buildBands({ stops });
+  const ids = (k) => bands[k].map((x) => x.id).sort();
+  assert.deepEqual(pickups.map((x) => x.id), ['pk-ham', 'pk-cal', 'pk-lon'], 'pickups anchor in their own start order');
+  assert.deepEqual(ids(0), [], 'nothing is served before the first pickup');
+  assert.deepEqual(ids(1), ['ham-early-a', 'ham-early-b'], 'the now+5 stamps stay in the Hamptons band');
+  assert.deepEqual(ids(2), ['cal-early'], 'a 12:10 start belongs after Callingwood, not before it');
+  // Three pickups make FOUR bands (before Hamptons, Hamptons->Callingwood,
+  // Callingwood->Londonderry, after Londonderry), so the last one is index 3.
+  assert.deepEqual(ids(3), ['cal-late', 'ham-late', 'lon-one'],
+    'the 17:30 windows land in the last band whatever store they came from, and the 16:05 Londonderry stop joins them');
+  console.log('ok  bands follow delivery start times, not the pickup a stop was collected on');
+}
+
+// ── 7. Inside a band the order is exact, and every stop survives ────────────
+// Pins the or-opt duplication class (w573) for the new DP: one stop in, one stop
+// out, never both.
+{
+  const stops = [
+    { id: 'pk', lat: 53.5000, lon: -113.6000, isPickup: true, storeId: 's', windowStartMinutes: 600 },
+    { id: 'a', lat: 53.5010, lon: -113.5990, storeId: 's', windowStartMinutes: 605 },
+    { id: 'b', lat: 53.5500, lon: -113.5000, storeId: 's', windowStartMinutes: 606 },
+    { id: 'c', lat: 53.5020, lon: -113.5980, storeId: 's', windowStartMinutes: 607 },
+    { id: 'd', lat: 53.5490, lon: -113.5010, storeId: 's', windowStartMinutes: 608 },
+  ];
+  const r = sequenceBanded({ stops, model: MODEL, startPoint: { lat: 53.4937, lon: -113.6214 }, startMinutes: 540, objective: 'shortest' });
+  assert.equal(r.order.length, 5, 'every stop appears exactly once');
+  assert.equal(new Set(r.order).size, 5, 'no stop is duplicated and none is dropped');
+  assert.equal(r.order[0], 'pk', 'the pickup anchors the head of its own band');
+  // a and c are beside each other, b and d are beside each other 8 km away, so an
+  // exact shortest order pairs them instead of zig-zagging a-b-c-d.
+  // Either direction is fine: what matters is that each nearby pair is served
+  // together instead of zig-zagging a-b-c-d across 8 km twice.
+  const at = (id) => r.order.indexOf(id);
+  const pairs = r.order.join(',');
+  assert.equal(Math.abs(at('a') - at('c')), 1, `a and c are beside each other and must be served together, got ${pairs}`);
+  assert.equal(Math.abs(at('b') - at('d')), 1, `b and d are beside each other and must be served together, got ${pairs}`);
+  console.log('ok  a band is solved exactly and keeps every stop exactly once');
+}
+
+// ── 8. Lateness leads inside a band ────────────────────────────────────────
+{
+  const stops = [
+    { id: 'pk', lat: 53.5000, lon: -113.6000, isPickup: true, storeId: 's', windowStartMinutes: 600 },
+    // The closing stop is FAR (about 35 min away) and the open stop is BEHIND the
+    // driver, so serving the near one first makes the far one late. Lateness has
+    // to win that trade, which is the whole point of it leading inside a band.
+    { id: 'closes-early', lat: 53.5500, lon: -113.5000, storeId: 's', windowStartMinutes: 600, windowEndMinutes: 660 },
+    { id: 'wide-open', lat: 53.4600, lon: -113.7000, storeId: 's', windowStartMinutes: 600 },
+  ];
+  const r = sequenceBanded({ stops, model: MODEL, startPoint: { lat: 53.4937, lon: -113.6214 }, startMinutes: 600, objective: 'shortest' });
+  assert.equal(r.after.lateStops.length, 0, 'the closing window is reached in time');
+  // Assert relative order, not position 1: the banded order competes as a seed
+  // with the nearest-neighbour seed, and the winner decides whether the pickup
+  // leads. What must hold is that lateness beats the shorter drive.
+  assert.ok(r.order.indexOf('closes-early') < r.order.indexOf('wide-open'),
+    `the stop that closes first is served first even in shortest mode, got ${r.order.join(',')}`);
+  console.log('ok  a closing window still leads inside its band');
+}
+
+// ── 9. Above the exact cap it still finishes, deterministically ─────────────
+{
+  const rows = [{ id: 'pk', lat: 53.5000, lon: -113.6000, isPickup: true, storeId: 's', windowStartMinutes: 600 }];
+  for (let i = 0; i < 16; i++) {
+    rows.push({ id: 'x' + i, lat: 53.49 + i * 0.004, lon: -113.62 + i * 0.005, storeId: 's', windowStartMinutes: 605 + i });
+  }
+  const stops = rows;
+  const run = () => sequenceBanded({ stops, model: MODEL, startPoint: ORIGIN, startMinutes: 540, objective: 'fastest' });
+  const a = run();
+  const b = run();
+  assert.equal(a.order.length, 17, 'all 17 stops returned');
+  assert.equal(new Set(a.order).size, 17, 'no duplicates above the exact cap');
+  assert.equal(a.order.join(','), b.order.join(','), 'identical input must give an identical order');
+  assert.ok(Number.isFinite(a.after.clock) && Number.isFinite(a.after.km), 'the band cost is finite');
+  assert.ok(a.bands.some((x) => x.mode === 'heuristic'), 'a band past the cap falls back instead of hanging');
+  console.log('ok  16-stop band falls back, stays deterministic and finite');
 }
 
 console.log('\naiSequencer: all checks passed');
