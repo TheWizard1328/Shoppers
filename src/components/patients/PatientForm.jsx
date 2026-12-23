@@ -114,7 +114,13 @@ export default function PatientForm({
   returnPatientOnSave = false,
   duplicateMode = null,
   onCreateDuplicate = null,
-  forceAppOwnerView = false
+  forceAppOwnerView = false,
+  // The store Add to Route has resolved for the delivery being added. It arrives as a
+  // LIVE prop, not just inside `patient`, because the resolution can land after this
+  // dialog has already opened (owner report Dec 23 2026: the laptop has GPS, but the
+  // one-shot fix logged 'inside BS radius' a second or more after the form was up, and
+  // the dialog had mounted blank by then).
+  defaultStoreId = null
 }) {
   const { setIsFormOverlayOpen, cities: contextCities = [] } = useAppData();
 
@@ -166,6 +172,8 @@ export default function PatientForm({
   const isInitialLoad = useRef(true);
   // Seeds the store id the distance-recompute effect last saw (see that effect).
   const lastStoreIdForDistanceRef = useRef(undefined);
+  // Once a human touches the Store dropdown, no automatic default may overwrite it.
+  const storeManuallyPickedRef = useRef(false);
   const allPatientsRef = useRef(allPatients);
 
   const cityCenter = useMemo(() => {
@@ -1134,6 +1142,23 @@ export default function PatientForm({
   // rule: the last position the tracker uploaded onto the AppUser. It never overrides
   // a store that is already set, never runs for an existing patient, and opts nothing
   // in when there is no recent fix (a store is never guessed).
+  // OWNER REPORT (Dec 23 2026): "we are losing the auto store name pick again when the
+  // Add New Patient form opens from the Add To Route form." The store is resolved by Add
+  // to Route, but the two slow sources (a one-shot geolocation, and the radius match it
+  // feeds) land AFTER this dialog mounts, so the defaults object handed over at open time
+  // was already built with a null store and the form sat blank. This adopts the store the
+  // parent resolves late, and only while the store is still blank and nobody has picked
+  // one by hand. A transfer deliberately clears the store, so it is excluded.
+  useEffect(() => {
+    if (!defaultStoreId) return;
+    if (!isNewPatientRecord) return;
+    if (duplicateMode === 'transfer') return;
+    if (storeManuallyPickedRef.current) return;
+    setFormData((prev) => (prev.store_id || storeManuallyPickedRef.current
+      ? prev
+      : { ...prev, store_id: defaultStoreId }));
+  }, [defaultStoreId, isNewPatientRecord, duplicateMode]);
+
   useEffect(() => {
     if (!isNewPatientRecord || formData.store_id) return;
     const fix = readAppUserFix(currentUser);
@@ -1391,7 +1416,7 @@ export default function PatientForm({
                     </div>
                     <Select
                       value={formData.store_id}
-                      onValueChange={(value) => setFormData((prev) => ({ ...prev, store_id: value }))}
+                      onValueChange={(value) => { storeManuallyPickedRef.current = true; setFormData((prev) => ({ ...prev, store_id: value })); }}
                       disabled={isStoreDisabled || disableOtherFieldsDuringAddressLookup}>
                       <SelectTrigger ref={storeSelectRef} className="h-10 md:h-9 text-sm text-body bg-surface" style={{ borderColor: 'rgba(148, 163, 184, 0.85)' }}>
                         <SelectValue placeholder="Select store..." />
@@ -1988,7 +2013,7 @@ export default function PatientForm({
                     </div>
                     <Select
                       value={formData.store_id}
-                      onValueChange={(value) => setFormData((prev) => ({ ...prev, store_id: value }))}
+                      onValueChange={(value) => { storeManuallyPickedRef.current = true; setFormData((prev) => ({ ...prev, store_id: value })); }}
                       disabled={isStoreDisabled || disableOtherFieldsDuringAddressLookup}>
                       <SelectTrigger ref={storeSelectRef} className="!h-11 text-sm text-body bg-surface" style={{ borderColor: 'rgba(148, 163, 184, 0.85)' }}>
                         <SelectValue placeholder="Select store..." />

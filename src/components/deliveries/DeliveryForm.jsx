@@ -123,6 +123,7 @@ export default function DeliveryForm({
   defaultToPickupMode = false,
   closeOnSave = false,
   onCreatePatient,
+  onDefaultStoreChange,
   openMode = null,
   forceOpenDriverOnLoad = false,
   interStorePrefill = null
@@ -1049,7 +1050,10 @@ export default function DeliveryForm({
       : '[DeliveryForm] default store: NONE (no form store, no patient store, no driver pickup flag, no fix within 150 m) - Add New Patient will open blank';
     console.log(line);
     try { remoteLogger.warn(line); } catch (_) { /* logging must never break the form */ }
-  }, [defaultStoreId, defaultStoreSource]);
+    // Hand the resolved store to the Add New Patient dialog as it lands, so a late fix
+    // still preselects instead of leaving the form blank (see PatientForm's adopt effect).
+    try { onDefaultStoreChange?.(defaultStoreId || null); } catch (_) { /* never break the form */ }
+  }, [defaultStoreId, defaultStoreSource, onDefaultStoreChange]);
 
   const localPatientMatches = useMemo(() => {
     if (!patientSearch || !patients || formData.patient_id) return [];

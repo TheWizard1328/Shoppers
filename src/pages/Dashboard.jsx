@@ -3237,6 +3237,13 @@ function Dashboard() {
     setShowPatientForm(true);
   }, [currentUser]);
 
+  // The store Add to Route has resolved for the stop being added. Held here so the Add
+  // New Patient dialog can adopt it even when it resolves after the dialog opened.
+  const [newPatientDefaultStoreId, setNewPatientDefaultStoreId] = useState(null);
+  const handleDeliveryDefaultStoreChange = useCallback((storeId) => {
+    setNewPatientDefaultStoreId(storeId || null);
+  }, []);
+
   const handleCreatePatientFromDelivery = useCallback((callback, initialData = null, mode = null) => {
     setEditingPatient(initialData);
     setPatientFormCallback(() => callback);
@@ -3759,6 +3766,7 @@ function Dashboard() {
     handleCreateReturn, handleNotesUpdate, handleCODUpdate, handleReoptimizeRoute,
     handleAIToggle, handleAcceptAIOptimization, handleQuickReorder, handleAddDelay,
     handleSavePatient, handleEditPatient, handleCreatePatientFromDelivery, getMapPadding,
+    newPatientDefaultStoreId, handleDeliveryDefaultStoreChange,
     refreshData, refreshUser, updateDeliveriesLocally, updateAppUsersLocally, dataSource,
   };
 

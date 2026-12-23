@@ -36,6 +36,7 @@ export default function DashboardDialogs({
   showQuickAdjustments, setShowQuickAdjustments,
   // Handlers
   handleSaveDelivery, handleSavePatient, handleCreatePatientFromDelivery,
+  newPatientDefaultStoreId, handleDeliveryDefaultStoreChange,
   handleQuickReorder, handleAddDelay, handleStartDelivery,
   // Modals
   showRouteSummary, setShowRouteSummary, summaryDriver, setSummaryDriver,
@@ -191,11 +192,11 @@ export default function DashboardDialogs({
   return (
     <>
       <AnimatePresence>
-        {showDeliveryForm && <DeliveryForm delivery={editingDelivery} patients={patients} stores={stores} drivers={drivers} cities={cities} onSave={handleSaveDelivery} onCancel={() => { setShowDeliveryForm(false); setEditingDelivery(null); }} suggestedDate={format(selectedDate, 'yyyy-MM-dd')} currentUser={currentUser} allDeliveries={deliveries} onCreatePatient={handleCreatePatientFromDelivery} initialDriverId={selectedDriverId && selectedDriverId !== 'all' ? selectedDriverId : null} defaultToPickupMode={!!editingDelivery && !editingDelivery.patient_id} openMode={interstorePrefill ? 'interstore_add' : (editingDelivery && !editingDelivery.patient_id && isInterStoreDelivery(editingDelivery.delivery_id) ? 'interstore_edit' : 'add_to_route')} interStorePrefill={interstorePrefill} />}
+        {showDeliveryForm && <DeliveryForm delivery={editingDelivery} patients={patients} stores={stores} drivers={drivers} cities={cities} onSave={handleSaveDelivery} onCancel={() => { setShowDeliveryForm(false); setEditingDelivery(null); }} suggestedDate={format(selectedDate, 'yyyy-MM-dd')} currentUser={currentUser} allDeliveries={deliveries} onCreatePatient={handleCreatePatientFromDelivery} onDefaultStoreChange={handleDeliveryDefaultStoreChange} initialDriverId={selectedDriverId && selectedDriverId !== 'all' ? selectedDriverId : null} defaultToPickupMode={!!editingDelivery && !editingDelivery.patient_id} openMode={interstorePrefill ? 'interstore_add' : (editingDelivery && !editingDelivery.patient_id && isInterStoreDelivery(editingDelivery.delivery_id) ? 'interstore_edit' : 'add_to_route')} interStorePrefill={interstorePrefill} />}
       </AnimatePresence>
 
       <AnimatePresence>
-        {showPatientForm && <PatientForm patient={editingPatient} stores={stores} cities={[]} currentUser={currentUser} allPatients={patients} duplicateMode={patientFormMode} onSave={handleSavePatient} onCancel={() => { setShowPatientForm(false); setEditingPatient(null); setPatientFormCallback(null); setPatientFormMode(null); }} returnPatientOnSave={!!patientFormCallback} onCreateDuplicate={(p) => { setPatientFormMode('newAddress'); setEditingPatient(p); }} />}
+        {showPatientForm && <PatientForm patient={editingPatient} stores={stores} cities={[]} currentUser={currentUser} allPatients={patients} duplicateMode={patientFormMode} defaultStoreId={newPatientDefaultStoreId} onSave={handleSavePatient} onCancel={() => { setShowPatientForm(false); setEditingPatient(null); setPatientFormCallback(null); setPatientFormMode(null); }} returnPatientOnSave={!!patientFormCallback} onCreateDuplicate={(p) => { setPatientFormMode('newAddress'); setEditingPatient(p); }} />}
       </AnimatePresence>
 
       {/* OWNER DIRECTIVE (Dec 14 2026): dispatchers and store owners must not have

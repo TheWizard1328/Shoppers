@@ -74,6 +74,7 @@ function DashboardView({
   handleDeleteDelivery, handleRestartDelivery, handleStatusUpdate, handleNotesUpdate,
   handleCODUpdate, handleCreateReturn, handleStartDelivery,
   handleCreatePatientFromDelivery, handleQuickReorder, handleAddDelay, handleAcceptAIOptimization,
+  newPatientDefaultStoreId, handleDeliveryDefaultStoreChange,
   // Modals
   showRouteSummary, setShowRouteSummary, summaryDriver, setSummaryDriver,
   showEndOfDayStats, setShowEndOfDayStats, endOfDayDriver, setEndOfDayDriver,
@@ -871,6 +872,8 @@ function DashboardView({
         showSmartPrioritization={showSmartPrioritization} setShowSmartPrioritization={setShowSmartPrioritization}
         handleSaveDelivery={handleSaveDelivery} handleSavePatient={handleSavePatient}
         handleCreatePatientFromDelivery={handleCreatePatientFromDelivery}
+        newPatientDefaultStoreId={newPatientDefaultStoreId}
+        handleDeliveryDefaultStoreChange={handleDeliveryDefaultStoreChange}
         handleQuickReorder={handleQuickReorder} handleAddDelay={handleAddDelay} handleStartDelivery={handleStartDelivery}
         showRouteSummary={showRouteSummary} setShowRouteSummary={setShowRouteSummary}
         summaryDriver={summaryDriver} setSummaryDriver={setSummaryDriver}
