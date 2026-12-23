@@ -13,7 +13,7 @@
  * published. Cycling and writing are owner-gated too.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { base44 } from '@/api/base44Client';
 import { isAppOwner } from './userRoles';
 import { getAppSettingRows, refreshAppSetting } from './appSettingsCache';
@@ -140,7 +140,7 @@ export async function setActiveProjectionEngine(engine, currentUser) {
     try { window.dispatchEvent(new CustomEvent('projectionEngineChanged', { detail: { engine: next } })); } catch (_) {}
     return next;
   } catch (err) {
-    console.warn('[projectionEngine] setActiveProjectionEngine failed:', err?.message || err);
+    console.error('[projectionEngine] setActiveProjectionEngine failed:', err?.message || err);
     return null;
   }
 }
@@ -192,6 +192,19 @@ export function useProjectionEngine(currentUser) {
 
   const cycle = useCallback(async () => {
     const next = await cycleActiveProjectionEngine(currentUser);
+    // DIAGNOSTIC (owner report Dec 22 2026: the hold only highlighted the text).
+    // One row per hold attempt, so the next report says plainly whether the
+    // gesture fired at all and whether the write landed. Owner presses only.
+    try {
+      base44.entities.RemoteLogEntry.create({
+        level: next ? 'info' : 'error',
+        message: `[Projections] hold fired -> ${next || 'switch failed'}`,
+        timestamp: new Date().toISOString(),
+        user_id: currentUser?.id || null,
+        user_name: currentUser?.full_name || currentUser?.email || null,
+        metadata: { source: 'projection_hold', engine: next || null },
+      }).catch(() => {});
+    } catch (_) { /* diagnostics never break the switch */ }
     if (next) await reload().catch(() => {});
     return next;
   }, [currentUser, reload]);
@@ -240,3 +253,52 @@ export function useProjectionEngineHold({ isOwner, cycle }) {
 
   return { firedRef, start, end: cancel };
 }
+
+/**
+ * Gesture props for the Refresh Projections button.
+ *
+ * WHY TOUCH EVENTS AS WELL AS POINTER EVENTS (owner report Dec 22 2026: "every
+ * time I try to tap and hold the button to switch the engine all it does is
+ * highlights the text on the button"). On Android a long press starts the
+ * browser's own selection / long-click gesture, which fires pointercancel and
+ * killed the 650ms timer before it could reach the switch. The timer is now
+ * driven by touchstart/touchend as well (pointer events still serve the mouse),
+ * a small finger drift cancels it so the panel still scrolls, and the style
+ * below stops the selection and the tap-highlight flash that looked like a
+ * highlight. Releasing a completed hold still must not also run the tap.
+ */
+export function useProjectionHoldGesture({ start, end }) {
+  const touchRef = useRef(null);   // {x,y} while a finger is down, null for mouse
+  return useMemo(() => ({
+    onPointerDown: (e) => { if (e.pointerType === 'touch') return; start(); },
+    onPointerUp: () => { if (!touchRef.current) end(); },
+    onPointerLeave: () => { if (!touchRef.current) end(); },
+    onPointerCancel: () => { if (!touchRef.current) end(); },
+    onTouchStart: (e) => {
+      const t = e.touches && e.touches[0];
+      touchRef.current = t ? { x: t.clientX, y: t.clientY } : { x: 0, y: 0 };
+      start();
+    },
+    onTouchMove: (e) => {
+      const o = touchRef.current; const t = e.touches && e.touches[0];
+      if (!o || !t) return;
+      if (Math.hypot(t.clientX - o.x, t.clientY - o.y) > 12) end();   // a scroll, not a hold
+    },
+    onTouchEnd: () => { touchRef.current = null; end(); },
+    onTouchCancel: () => { touchRef.current = null; end(); },
+    onContextMenu: (e) => e.preventDefault(),
+    onSelectStart: (e) => e.preventDefault(),
+    onDragStart: (e) => e.preventDefault(),
+    draggable: false,
+  }), [start, end]);
+}
+
+/** Inline styles that stop the browser hijacking the press (kept out of the
+ *  Tailwind class list so they cannot be lost in a className merge). */
+export const PROJECTION_HOLD_STYLE = {
+  userSelect: 'none',
+  WebkitUserSelect: 'none',
+  WebkitTouchCallout: 'none',
+  WebkitTapHighlightColor: 'transparent',
+  touchAction: 'manipulation',
+};

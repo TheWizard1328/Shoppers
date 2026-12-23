@@ -1,11 +1,12 @@
-import React from "react";
+import React, { useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { X } from "lucide-react";
 import DeliveryFormStaged from './DeliveryFormStaged';
-import { useProjectionEngine, useProjectionEngineHold, PROJECTION_HOLD_LABEL } from '@/components/utils/projectionEngine';
+import { useProjectionEngine, useProjectionEngineHold, useProjectionHoldGesture, PROJECTION_HOLD_LABEL, PROJECTION_HOLD_STYLE } from '@/components/utils/projectionEngine';
+import { toast } from 'sonner';
 
 export function buildDeliveryStagedPanelProps({
   sortedStagedDeliveries,
@@ -87,7 +88,16 @@ export function DeliveryStagedPanelDesktop({
   // still just refreshes. Only the App Owner can switch, and the gate is in the
   // resolver, so a dispatcher holding it does nothing at all.
   const { badge, isOwner, cycle } = useProjectionEngine(currentUser);
-  const { firedRef, start: startHold, end: endHold } = useProjectionEngineHold({ isOwner, cycle });
+  // A hold that cannot write must say so: console.warn is never forwarded to the
+  // device log, so a silent null left the owner looking at an unchanged badge
+  // (report Dec 22 2026). Errors still draw, per the toast rules.
+  const holdCycle = useCallback(async () => {
+    const next = await cycle();
+    if (!next) { try { toast.error('Could not switch the projection engine'); } catch (_) {} }
+    return next;
+  }, [cycle]);
+  const { firedRef, start: startHold, end: endHold } = useProjectionEngineHold({ isOwner, cycle: holdCycle });
+  const holdGesture = useProjectionHoldGesture({ start: startHold, end: endHold });
   return (
     <div className="px-2 py-2 rounded-lg w-[300px] self-stretch flex-shrink-0 border-2 flex flex-col h-full min-h-0 overflow-hidden border-surface" style={{ background: 'var(--bg-slate-50)' }}>
       <Label className="text-sm font-semibold mb-2 text-body">
@@ -123,12 +133,8 @@ export function DeliveryStagedPanelDesktop({
           type="button"
           variant="outline"
           size="sm"
-          className="w-full text-xs relative z-20 pointer-events-auto"
-          onPointerDown={startHold}
-          onPointerUp={endHold}
-          onPointerLeave={endHold}
-          onPointerCancel={endHold}
-          onContextMenu={(e) => e.preventDefault()}
+          className="w-full text-xs relative z-20 pointer-events-auto text-body bg-surface select-none"
+          {...holdGesture}
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -137,7 +143,7 @@ export function DeliveryStagedPanelDesktop({
             onRefreshProjections?.();
           }}
           title={isOwner ? `Tap to refresh. Hold ${PROJECTION_HOLD_LABEL} to switch to the ${badge.letter === 'A' ? 'hard-coded manager' : 'AI model'} (now: ${badge.label})` : undefined}
-          style={{ borderColor: 'var(--border-slate-300)' }} className="text-body bg-surface select-none">
+          style={{ ...PROJECTION_HOLD_STYLE, borderColor: 'var(--border-slate-300)' }}>
           
           <span className="flex items-center justify-center gap-1.5 w-full">
             {isLoadingPredictions ? 'Refreshing Projections...' : 'Refresh Projections'}
@@ -185,7 +191,16 @@ export function DeliveryStagedPanelMobile({
   selectedDate
 }) {
   const { badge, isOwner, cycle } = useProjectionEngine(currentUser);
-  const { firedRef, start: startHold, end: endHold } = useProjectionEngineHold({ isOwner, cycle });
+  // A hold that cannot write must say so: console.warn is never forwarded to the
+  // device log, so a silent null left the owner looking at an unchanged badge
+  // (report Dec 22 2026). Errors still draw, per the toast rules.
+  const holdCycle = useCallback(async () => {
+    const next = await cycle();
+    if (!next) { try { toast.error('Could not switch the projection engine'); } catch (_) {} }
+    return next;
+  }, [cycle]);
+  const { firedRef, start: startHold, end: endHold } = useProjectionEngineHold({ isOwner, cycle: holdCycle });
+  const holdGesture = useProjectionHoldGesture({ start: startHold, end: endHold });
   return (
     <AnimatePresence>
       {show &&
@@ -240,12 +255,8 @@ export function DeliveryStagedPanelMobile({
               type="button"
               variant="outline"
               size="sm"
-              className="w-full text-xs relative z-20 pointer-events-auto"
-              onPointerDown={startHold}
-              onPointerUp={endHold}
-              onPointerLeave={endHold}
-              onPointerCancel={endHold}
-              onContextMenu={(e) => e.preventDefault()}
+              className="w-full text-xs relative z-20 pointer-events-auto text-body bg-surface select-none"
+              {...holdGesture}
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
@@ -254,7 +265,7 @@ export function DeliveryStagedPanelMobile({
                 onRefreshProjections?.();
               }}
               title={isOwner ? `Tap to refresh. Hold ${PROJECTION_HOLD_LABEL} to switch to the ${badge.letter === 'A' ? 'hard-coded manager' : 'AI model'} (now: ${badge.label})` : undefined}
-              style={{ borderColor: 'var(--border-slate-300)' }} className="text-body bg-surface select-none">
+              style={{ ...PROJECTION_HOLD_STYLE, borderColor: 'var(--border-slate-300)' }}>
               
                 <span className="flex items-center justify-center gap-1.5 w-full">
                   {isLoadingPredictions ? 'Refreshing Projections...' : 'Refresh Projections'}
