@@ -226,7 +226,12 @@ export const APK_SUCCESS_BASELINE = 316;
 // are drawn by the system above the app window and the activity runs setDecorFitsSystemWindows(true).
 // The APK publish (build 435) reset the web counter to 0 in the commit this one
 // rebased onto, so the next web build starts from 1.
-export const WEB_VERSION = 640;
+// w641 (Dec 23 2026): banded exact AI sequencing. I shipped the backend change
+// WITHOUT bumping this digit, so preview kept reading v2.170.640 and the owner
+// reported "I'm still not seeing 641 yet" - the deployed bundle did contain the
+// new optimizer, the number on screen just never moved. The rule in this file is
+// explicit and I broke it: the digit increments in the SAME commit as the change.
+export const WEB_VERSION = 641;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
