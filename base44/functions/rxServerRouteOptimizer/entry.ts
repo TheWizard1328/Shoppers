@@ -2129,12 +2129,31 @@ Deno.serve(async (req) => {
         const st: any = orderedStops[i];
         if (st?.isCyclingMarker === true && /end/i.test(String(st?.deliveryNotes || ''))) { _ladderSplit = i + 1; break; }
       }
+      // THE ROUTE HEAD IS NEVER PERMUTED BY THIS LADDER (owner report Dec 23 2026).
+      // The comment above already promised "the loop, slot 0 ... keep their exact
+      // slots", but with NO cycling end marker _ladderSplit is 0, so the "driving
+      // tail" was the WHOLE route and slot 0 was fair game. On Robert's Accept All
+      // the seven stops he had just accepted carry the accept stamp (02:12) while
+      // the pinned Hamptons pickup carries its store window (10:00), so this pass
+      // read 600 sitting in front of 132 as an inversion and sorted the pickup into
+      // slot 7 — "still sequencing the Hamptons pickup to stop #7". The pin
+      // re-assert at 4b runs BEFORE this pass, so the ladder silently undid it and
+      // the route came back with the flag on a stop in 7th place.
+      const _ladderLockIdx = (() => {
+        if (explicitNextDeliveryId && !clearNextDeliveryLock) {
+          const idx = orderedStops.findIndex((st: any) => String(st?.id) === String(explicitNextDeliveryId));
+          if (idx >= 0) return idx;
+        }
+        return _ladderSplit > 0 ? -1 : 0;
+      })();
       const _ladderHead = orderedStops.slice(0, _ladderSplit);
       const _ladderTail = orderedStops.slice(_ladderSplit);
       const _ladderInverted = _ladderTail.some((a: any, i: number) => {
+        if (i === _ladderLockIdx) return false;
         const fa = _ladderFloorOf(a);
         if (!Number.isFinite(fa)) return false;
-        return _ladderTail.slice(i + 1).some((b: any) => {
+        return _ladderTail.slice(i + 1).some((b: any, k: number) => {
+          if (i + 1 + k === _ladderLockIdx) return false;
           const fb = _ladderFloorOf(b);
           return Number.isFinite(fb) && (fb as number) < (fa as number) - 15;
         });
@@ -2142,7 +2161,7 @@ Deno.serve(async (req) => {
       if (_ladderInverted) {
         const _ladderSlots = _ladderTail
           .map((st: any, i: number) => ({ st, i, f: _ladderFloorOf(st) }))
-          .filter((x: any) => Number.isFinite(x.f));
+          .filter((x: any) => Number.isFinite(x.f) && x.i !== _ladderLockIdx);
         if (_ladderSlots.length >= 2) {
           const _ladderSorted = [..._ladderSlots].sort((a: any, b: any) => (a.f as number) - (b.f as number) || a.i - b.i);
           const _ladderNext = _ladderTail.slice();
