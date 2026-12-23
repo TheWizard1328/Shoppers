@@ -499,103 +499,6 @@ export const repairBypassedStops = ({
   return { order: current, moves, score: bestScore };
 };
 
-/**
- * FINISH THE LAST CLUSTER ON THE SIDE YOU LEAVE FROM (owner, Dec 23 2026).
- *
- * Owner: "still it's making me go all the way up North to come all the way back down
- * for one stop ... just to go all the way past the four stops up north to go around
- * the Ring road to get to the delivery way far south end of the city on my way home.
- * Why would it not have me do stop 31 before going to stops 30 29 28 27 then 32".
- *
- * Measured over all 5,040 orders of his seven stops, the top eight are within 0.25 km
- * of each other (38.11 to 38.34) while the model's own detour approximation is worth
- * more than that, so kilometres genuinely cannot rank them. What separates them is
- * which end of the cluster you finish on: ending at the northernmost stop (29) means
- * driving back down across everything you just served before the long leg home, which
- * on real roads is the Ring Road loop he described. Ending at the southernmost (27)
- * points the last leg straight south.
- *
- * So: when the final leg of the route is long, reorder the cluster in front of it to
- * END at whichever of its stops is nearest the final stop, choosing the cheapest such
- * order. Exact over the block (at most 8 stops, 40,320 orders worst case, and only
- * when a long final leg exists), and refused if it would add more than half a
- * kilometre, so it can never trade a real saving for a nicer looking shape.
- */
-export const repairExitSide = ({
-  order = [],
-  startPoint = null,
-  startMinutes = 0,
-  model = null,
-  objective = 'fastest',
-  longLegKm = 5,
-  clusterKm = 2,
-  maxExtraKm = 0.5,
-  maxBlock = 8,
-} = {}) => {
-  if (!Array.isArray(order) || order.length < 4) return { order, moves: [] };
-  // ROAD distance, not crow-flies: the cluster's straight-line legs are all under
-  // 2 km, so a crow-based cluster test swallowed the whole route into one block and
-  // the pass then ended it at stop 26.
-  const leg = (a, b) => {
-    if (num(a?.lat) == null || num(b?.lat) == null) return Infinity;
-    return roadKm(a, b, model);
-  };
-  const scoreOf = (o) => scoreOrder(o, startPoint, startMinutes, model);
-
-  const finalStop = order[order.length - 1];
-  const beforeFinal = order[order.length - 2];
-  if (!(leg(beforeFinal, finalStop) > longLegKm)) return { order, moves: [] };
-
-  // Walk back over the short legs to find the cluster that feeds the long leg.
-  // A CLUSTER is a run of stops joined by genuinely short legs (2 km). Using the
-  // same 5 km test as the long-leg check swallowed stop 26 and stop 31 into the
-  // block, and the pass then ended the route at 26 - the nearest stop to the far
-  // delivery - which is precisely the "come all the way back down for one stop"
-  // that the owner is complaining about.
-  let start = order.length - 2;
-  while (start > 0 && leg(order[start - 1], order[start]) <= clusterKm) start -= 1;
-  const block = order.slice(start, order.length - 1);
-  if (block.length < 2 || block.length > maxBlock) return { order, moves: [] };
-
-  // The stop that should be served last: the one closest to where the driver goes next.
-  let endIdx = 0;
-  let endDist = Infinity;
-  block.forEach((s, i) => {
-    const d = leg(s, finalStop);
-    if (d < endDist) { endDist = d; endIdx = i; }
-  });
-  if (endIdx === block.length - 1) return { order, moves: [] };   // already right
-
-  const rest = block.filter((_, i) => i !== endIdx);
-  const endStop = block[endIdx];
-  const base = scoreOf(order);
-  let best = null;
-  const permute = (arr, cur) => {
-    if (!arr.length) {
-      const candidate = [...order.slice(0, start), ...cur, endStop, finalStop];
-      const sc = scoreOf(candidate);
-      if (sc.lateStops.length > base.lateStops.length) return;      // windows are hard
-      if (sc.km > base.km + maxExtraKm) return;                     // no real detour
-      if (!best || sc.km < best.score.km - 1e-9) best = { order: candidate, score: sc };
-      return;
-    }
-    for (let i = 0; i < arr.length; i++) {
-      permute([...arr.slice(0, i), ...arr.slice(i + 1)], [...cur, arr[i]]);
-    }
-  };
-  permute(rest, []);
-
-  if (!best) return { order, moves: [] };
-  const before = block.map((x) => x.id).join('>');
-  const afterBlock = best.order.slice(start, best.order.length - 1).map((x) => x.id).join('>');
-  if (before === afterBlock) return { order, moves: [] };
-  return {
-    order: best.order,
-    score: best.score,
-    moves: [{ from: before, to: afterBlock, endId: endStop.id, extraKm: Math.round((best.score.km - base.km) * 100) / 100 }],
-  };
-};
-
 export const sequenceStops = ({ stops = [], model = null, startPoint = null, startMinutes = 0, objective = 'fastest' } = {}) => {
   const { placeable, unplaceable } = prepareStops(stops, model);
   if (placeable.length <= 2) {
@@ -625,10 +528,6 @@ export const sequenceStops = ({ stops = [], model = null, startPoint = null, sta
   const bypass = repairBypassedStops({ order: best.order, startPoint, startMinutes, model, objective });
   if (bypass.moves.length) {
     best = { ...best, order: bypass.order, score: bypass.score, cost: costOf(bypass.score, objective, model) };
-  }
-  const exitSide = repairExitSide({ order: best.order, startPoint, startMinutes, model, objective });
-  if (exitSide.moves.length) {
-    best = { ...best, order: exitSide.order, score: exitSide.score, cost: costOf(exitSide.score, objective, model) };
   }
   return {
     order: [...best.order, ...unplaceable].map((s) => s.id),
@@ -932,10 +831,6 @@ export const sequenceBanded = ({
   if (bypass.moves.length) {
     repaired = { ...repaired, order: bypass.order, score: bypass.score };
   }
-  const exitSide = repairExitSide({ order: repaired.order, startPoint, startMinutes, model, objective: obj });
-  if (exitSide.moves.length) {
-    repaired = { ...repaired, order: exitSide.order, score: exitSide.score };
-  }
 
   const after = repaired.score;
   return {
@@ -948,7 +843,6 @@ export const sequenceBanded = ({
     objective: obj,
     bands: bandInfo,
     bypassMoves: bypass.moves,
-    exitSideMoves: exitSide.moves,
     seedUsed: repaired.name || 'banded',
   };
 };

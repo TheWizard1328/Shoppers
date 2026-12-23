@@ -3,7 +3,7 @@
 // Two bugs shipped in w573 and were caught by the owner on his own route
 // (Dec 22 2026). Both are pinned here so they cannot come back.
 import assert from 'node:assert/strict';
-import { sequenceStops, sequenceBanded, buildBands, prepareStops, scoreOrder, repairBypassedStops, repairExitSide } from './aiSequencer.js';
+import { sequenceStops, sequenceBanded, buildBands, prepareStops, scoreOrder, repairBypassedStops } from './aiSequencer.js';
 
 const t2m = (v) => {
   if (!v) return null;
@@ -284,15 +284,14 @@ const asStops = (rows) => rows.map((r) => ({
 }
 
 
-// ── 13. Finish the last cluster on the side you leave from ───────────────────
-// Owner, second report on the same route: "still it's making me go all the way up
-// North to come all the way back down for one stop ... just to go all the way past
-// the four stops up north to go around the Ring road to get to the delivery way far
-// south ... Why would it not have me do stop 31 before going to stops 30 29 28 27
-// then 32". Serving 31 on the way is not enough on its own: the cluster has to END
-// at its southernmost stop, or the long leg home starts by crossing everything that
-// was just served. All 5,040 orders of these stops sit within 0.25 km of each other,
-// so this is a shape decision, not a distance one.
+// ── 13. The owner's habitual Wednesday order, end to end ────────────────────
+// He drives these four stops as 27, 30, 28, 29 every Wednesday, "unless there's
+// another stop from Londonderry that happens to be in amongst this group", with
+// 31 picked up on the way north because it sits on the leg from 26 to 27.
+// w643 briefly forced the cluster to END at 27 (nearest the far delivery) and
+// broke this; the owner rejected that ("the order I usually do these on every
+// Wednesday is 27, 30, 28, 29"), so the sequencer must keep the km-cheapest
+// cluster order that the bypass pass settles on.
 {
   const t = 16 * 60 + 45;
   const stops = [
@@ -305,24 +304,21 @@ const asStops = (rows) => rows.map((r) => ({
     { id: '32', lat: 53.433591, lon: -113.572688, windowStartMinutes: 18 * 60 },
   ];
   const origin = { lat: 53.60213, lon: -113.45746 };
-  const byId = Object.fromEntries(prepareStops(stops, MODEL).placeable.map((s) => [s.id, s]));
-  const got = ['26', '27', '28', '29', '30', '31', '32'].map((i) => byId[i]);
-  const afterBypass = repairBypassedStops({ order: got, startPoint: origin, startMinutes: 1014, model: MODEL, objective: 'shortest' });
-  const r = repairExitSide({ order: afterBypass.order, startPoint: origin, startMinutes: 1014, model: MODEL, objective: 'shortest' });
-  const out = r.order.map((x) => x.id);
-  assert.equal(out.join('>'), '26>31>30>29>28>27>32',
-    `expected the owner's order, got ${out.join('>')}`);
-  assert.equal(out[out.length - 2], '27', 'the cluster must end at its southernmost stop');
-  assert.equal(out[out.length - 1], '32', 'the far delivery stays last');
-  const base = scoreOrder(afterBypass.order, origin, 1014, MODEL);
-  const fixed = scoreOrder(r.order, origin, 1014, MODEL);
-  assert.ok(fixed.km <= base.km + 0.5, `must not cost more than half a kilometre, got ${(fixed.km - base.km).toFixed(2)}`);
-  assert.equal(fixed.lateStops.length, 0, 'no lateness introduced');
-  assert.equal(new Set(out).size, 7, 'every stop exactly once');
-  // A short final leg must leave the order alone: nothing to fix.
-  const near = repairExitSide({ order: afterBypass.order.slice(0, 6), startPoint: origin, startMinutes: 1014, model: MODEL, objective: 'shortest' });
-  assert.equal(near.moves.length, 0, 'no reshuffle when the last leg is short');
-  console.log("ok  the last cluster ends on the side the driver leaves from");
+  const expected = '26>31>27>30>28>29>32';
+  for (const objective of ['shortest', 'best', 'fastest']) {
+    const banded = sequenceBanded({ stops, model: MODEL, startPoint: origin, startMinutes: 1014, objective });
+    assert.equal(banded.order.join('>'), expected,
+      `banded ${objective} must give the owner's habitual order, got ${banded.order.join('>')}`);
+    const whole = sequenceStops({ stops, model: MODEL, startPoint: origin, startMinutes: 1014, objective });
+    assert.equal(whole.order.join('>'), expected,
+      `whole-route ${objective} must give the owner's habitual order, got ${whole.order.join('>')}`);
+  }
+  const r = sequenceBanded({ stops, model: MODEL, startPoint: origin, startMinutes: 1014, objective: 'shortest' });
+  const cluster = r.order.slice(2, 6).join(',');
+  assert.equal(cluster, '27,30,28,29', `the tight cluster must read 27,30,28,29, got ${cluster}`);
+  assert.equal(r.order[1], '31', '31 must be served on the way north');
+  assert.equal(r.order[r.order.length - 1], '32', 'the far delivery stays last');
+  console.log("ok  the owner's habitual Wednesday order comes out of both sequencers");
 }
 
 console.log('\naiSequencer: all checks passed');
