@@ -408,7 +408,15 @@ function DeliveryMarkers({
     // Active (in_transit/en_route): 10000 tier — lowest stop_order on top (subtract stop_order)
     // Finished: 5000 tier — lowest stop_order on top (subtract stop_order), always under incomplete
     const isNextDeliveryMarker = delivery.isNextDelivery === true || delivery.isNextInLine === true;
-    if (isPending) dynamicZIndex = 12600 - stopOrder;
+    // OWNER REPORT (Dec 23 2026): "the current active stop marker at a clustered
+    // location is pulsating in behind all the other markers instead of on top of
+    // them." The next stop sat at 12000 and every pending pin at 12600 - order, so
+    // a pulsing next-stop pin was ALWAYS under every pending circle sharing its
+    // spot. Pending still beats ordinary active pins (Oct 23 rule above), but the
+    // NEXT stop is the one pin the driver is heading to and it is the only marker
+    // that pulses, so it takes the top tier (13000) and is checked first.
+    if (isNextDeliveryMarker && !isFinished) dynamicZIndex = 13000;
+    else if (isPending) dynamicZIndex = 12600 - stopOrder;
     else if (isNextDeliveryMarker) dynamicZIndex = 12000;
     else if (!isFinished) dynamicZIndex = 10000 - stopOrder;
     else dynamicZIndex = 5000 - stopOrder;

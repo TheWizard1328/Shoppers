@@ -64,7 +64,10 @@ export default function PickupMarkers({
     //   isNextDelivery: 12000 (always on top)
     //   Incomplete (pending/active): 10000 tier — lowest stop_order on top (subtract stop_order)
     //   Finished: 5000 tier — lowest stop_order on top within finished, always under incomplete
-    if (isNextDeliveryMarker) dynamicZIndex = 12000;
+    // 13000 = the next-stop tier shared with DeliveryMarkers (above every pending
+    // pin at 12600 - order), so the pulsing next-stop pickup is never buried.
+    if (isNextDeliveryMarker && !isFinished) dynamicZIndex = 13000;
+    else if (isNextDeliveryMarker) dynamicZIndex = 12000;
     else if (!isFinished) dynamicZIndex = 10000 - stopOrder;
     else dynamicZIndex = 5000 - stopOrder;
 
@@ -78,7 +81,8 @@ export default function PickupMarkers({
       const _originLng = Number.isFinite(Number(_origin?.lng)) ? Number(_origin.lng) : pickup.longitude;
       markerPosition = calculateFannedPositionWrapperWrapper(_originLat, _originLng, clusterIndex, all.length, pickup.stop_order);
       // Fanned cluster: same tier logic — incomplete on top, finished underneath, lowest stop_order on top within each tier
-      if (isNextDeliveryMarker) dynamicZIndex = 12000;
+      if (isNextDeliveryMarker && !isFinished) dynamicZIndex = 13000;
+      else if (isNextDeliveryMarker) dynamicZIndex = 12000;
       else if (!isFinished) dynamicZIndex = 11000 - stopOrder;
       else dynamicZIndex = 6000 - stopOrder;
     }

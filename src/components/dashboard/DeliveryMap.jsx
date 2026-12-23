@@ -2510,6 +2510,72 @@ function DeliveryMap({
     };
   }, [map]);
 
+  // ── FOREGROUND-RETURN RE-MEASURE (owner report Dec 23 2026) ───────────────
+  // "if the app sits in the background and comes back to the foreground something
+  // messes up when it comes to where the map pans and zooms when tapping a map
+  // marker ... the marker order seems to get rearranged ... it takes an app restart
+  // or refresh to fix all of these."
+  // Two things in Leaflet are CACHED and only refreshed by events a backgrounded
+  // WebView may never deliver:
+  //   1. map.getSize(). panToMarkerOffset() builds its pan target from it
+  //      (markerY, the projected offset), and Leaflet refreshes it only on a
+  //      window 'resize'. Android/iOS resume can change the container height
+  //      (status bar, rotation, keyboard, split screen) with no window resize, so
+  //      the target came out wrong and a tap flung the map out to the region.
+  //   2. each marker's z-index = its PIXEL Y + zIndexOffset, written only when the
+  //      marker is re-placed (zoom/reset/setZIndexOffset). After a long background
+  //      the cached pixel Y values are stale, so markers sharing a spot sort by
+  //      old positions and the stack order looks rearranged.
+  // On every return to the foreground (and on pageshow, which WebViews fire when
+  // restoring from the back/forward cache) the map re-reads its size and
+  // re-places every marker, which recomputes both. It is a no-op when nothing
+  // changed, costs no API call, and never moves the view.
+  useEffect(() => {
+    if (!map) return undefined;
+    let timer = null;
+    const refreshMapGeometry = (reason) => {
+      try {
+        if (!map || !map._loaded || !map.getContainer?.()?.isConnected) return;
+        const before = map.getSize();
+        // animate:false + pan:false keeps the centre and zoom exactly where they are.
+        map.invalidateSize({ animate: false, pan: false });
+        const after = map.getSize();
+        // Re-place every marker so its pixel-Y based z-order is recomputed.
+        let replaced = 0;
+        map.eachLayer((layer) => {
+          if (typeof layer?.update === 'function' && layer instanceof L.Marker) {
+            layer.update();
+            replaced += 1;
+          }
+        });
+        if (before.x !== after.x || before.y !== after.y) {
+          console.warn(`[MapResume] ${reason}: map size was stale (${before.x}x${before.y} -> ${after.x}x${after.y}), re-measured; ${replaced} marker(s) re-placed`);
+        }
+      } catch (err) {
+        console.warn('[MapResume] re-measure skipped:', err?.message || err);
+      }
+    };
+    const schedule = (reason) => {
+      if (timer != null) clearTimeout(timer);
+      // Two passes: right away, and again once the WebView has finished laying out
+      // (the first frame after resume often still reports the pre-background size).
+      refreshMapGeometry(reason);
+      timer = setTimeout(() => { timer = null; refreshMapGeometry(`${reason}+400ms`); }, 400);
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') schedule('visible'); };
+    const onPageShow = () => schedule('pageshow');
+    const onFocus = () => schedule('focus');
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      if (timer != null) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [map]);
+
   // Delegated marker hover: replaces the per-marker `:has()` selectors that were
   // too costly for Chrome/Safari's compositor to re-evaluate during every paint
   // while panning/zooming (a `.leaflet-marker-icon:has(.delivery-marker:hover)`
@@ -2596,7 +2662,18 @@ function DeliveryMap({
     // map does not dive in tight around a single stop.
     const zoomFloor = opts?.fanOut ? autoFanZoom(isMobile) : 15;
     const targetZoom = Math.max(currentZoom, zoomFloor);
+    // OWNER REPORT (Dec 23 2026): getSize() is a cache Leaflet refreshes only on a
+    // window resize, so the first tap after the app comes back from the background
+    // could aim with a stale container height and fling the map to the region.
+    // Re-read it here (invalidateSize is a no-op when nothing changed, and
+    // pan:false/animate:false can never move the view) so every tap aims with the
+    // size the screen really has.
+    try { map.invalidateSize({ animate: false, pan: false }); } catch (_) { /* keep cached size */ }
     const size = map.getSize();
+    // A zero or non-finite size means the container is not laid out yet; panning
+    // with it would aim at NaN and send the map nowhere sensible, so skip the tap's
+    // pan and leave the view where it is.
+    if (!(size?.x > 0) || !(size?.y > 0)) return;
     const topObscured = isMobile ? (immersiveHidden ? 0 : (effectiveTopOverlayHeight || 116)) : 0;
     const bottomObscured = immersiveHidden ? 0 : (areStopCardsVisible ? stopCardsHeight : 0);
     // Keep the selected marker in the unobscured map area, clear of the
