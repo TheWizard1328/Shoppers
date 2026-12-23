@@ -997,22 +997,59 @@ export default function DeliveryForm({
     || null;
   const nextPickupStoreId = useMemo(() => {
     if (!targetDriverId || !Array.isArray(allDeliveries)) return null;
-    const next = allDeliveries.find((d) => d && d.isNextDelivery
-      && d.driver_id === targetDriverId
+    const isPickupRecord = (d) => !String(d.patient_id || '').trim() && !isInterStoreRecord(d);
+    const active = allDeliveries.filter((d) => d && d.driver_id === targetDriverId
       && !['completed', 'failed', 'cancelled'].includes(String(d.status || '')));
-    if (!next || !next.store_id) return null;
-    const isPickup = !String(next.patient_id || '').trim() && !isInterStoreRecord(next);
-    return isPickup ? next.store_id : null;
-  }, [allDeliveries, targetDriverId]);
+    const next = active.find((d) => d.isNextDelivery);
+    if (next) {
+      // The flag is authoritative when it is here: if their next stop is a patient
+      // delivery, no pickup store is opted in.
+      if (!next.store_id) return null;
+      return isPickupRecord(next) ? next.store_id : null;
+    }
+    // OWNER REPORT (Dec 23 2026): "we are losing the auto store name pick again when
+    // the Add New Patient form opens from the Add To Route form." On a shell that holds
+    // a stale local route copy (the monitoring tablet, which also has no GPS of its own
+    // because both tablet records are non-primary) there is no isNextDelivery flag at
+    // all, so both sources of the default store were empty and the form opened blank.
+    // The store is still known from the route itself: the earliest uncompleted store
+    // pickup for that driver on the date being added to. That is evidence, not a guess,
+    // and it only runs when the flag is genuinely absent.
+    const forDate = (d) => !formData?.delivery_date
+      || !d.delivery_date
+      || String(d.delivery_date) === String(formData.delivery_date);
+    const pickups = active
+      .filter((d) => isPickupRecord(d) && d.store_id && forDate(d))
+      .sort((a, b) => (Number(a.stop_order) || 1e9) - (Number(b.stop_order) || 1e9));
+    return pickups[0]?.store_id || null;
+  }, [allDeliveries, targetDriverId, formData?.delivery_date]);
 
-  // The one store every search and the new-patient form use: the pickup store when the
-  // driver's next stop is a pickup, otherwise the store matched by the 150 m radius.
-  const defaultStoreId = nextPickupStoreId || nearestStoreId;
+  // The one store every search and the new-patient form use, in priority order:
+  // the store this form is already working with, then the store of the patient already
+  // picked, then the selected driver's next stop when it is a pickup, then the store
+  // matched by the 150 m radius.
+  const defaultStoreSource = formData?.store_id
+    ? 'this form already has that store'
+    : (selectedPatient?.store_id
+      ? 'the selected patient belongs to it'
+      : (nextPickupStoreId
+        ? `selected driver ${targetDriverId} next stop is a pickup`
+        : (nearestStoreId ? 'within 150 m of the store' : null)));
+  const defaultStoreId = formData?.store_id
+    || selectedPatient?.store_id
+    || nextPickupStoreId
+    || nearestStoreId;
 
+  // OWNER REPORT (Dec 23 2026): the blank store could not be traced, because this line
+  // was console.log and never reached the server. It now goes to the remote log with the
+  // winning source, and the NO-store case is logged too, which is the one that matters.
   useEffect(() => {
-    if (!defaultStoreId) return;
-    console.log(`[DeliveryForm] default store: ${defaultStoreId} (${nextPickupStoreId ? `selected driver ${targetDriverId} next stop is a pickup` : 'within 150 m of the store'})`);
-  }, [defaultStoreId, nextPickupStoreId, targetDriverId]);
+    const line = defaultStoreId
+      ? `[DeliveryForm] default store: ${defaultStoreId} (${defaultStoreSource})`
+      : '[DeliveryForm] default store: NONE (no form store, no patient store, no driver pickup flag, no fix within 150 m) - Add New Patient will open blank';
+    console.log(line);
+    try { remoteLogger.warn(line); } catch (_) { /* logging must never break the form */ }
+  }, [defaultStoreId, defaultStoreSource]);
 
   const localPatientMatches = useMemo(() => {
     if (!patientSearch || !patients || formData.patient_id) return [];
