@@ -256,6 +256,27 @@ export default function DashboardBulkEditControls({
           payload.isNextDelivery = true;
         }
 
+        // ── A RESET STOP HANDS THE FLAG ON (owner report Dec 23 2026) ────────
+        // "it should also reset the next delivery to the next active stop if one
+        // of the reset stops was the next delivery."
+        //
+        // Carrying the flag forward is right for an ACTIVE flip, but on a reset to
+        // Pending (or Staged) it left the flag sitting on a stop the driver no
+        // longer has. nextDeliveryGuard returns early the moment it sees a flag, so
+        // the route looked healthy and no next active stop was ever elected — the
+        // driver's "next" card pointed at a pending stop. The reset stop releases
+        // the flag in this same write; STEP 9 then elects the next ACTIVE stop
+        // (pickNextStopCandidate never flags a pending stop), and with no accepted
+        // stop left the route correctly has none.
+        const _resettingToInactive = payload.status === 'pending' || payload.status === 'staged';
+        if (_resettingToInactive) {
+          if (delivery?.isNextDelivery === true || delivery?.next_flag_owner) {
+            payload.isNextDelivery = false;
+            payload.next_flag_owner = null;
+          }
+          return { delivery, payload };
+        }
+
         return { delivery, payload };
       }).filter(({ payload }) => Object.keys(payload).length > 0);
 
