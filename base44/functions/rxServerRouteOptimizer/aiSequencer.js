@@ -499,6 +499,135 @@ export const repairBypassedStops = ({
   return { order: current, moves, score: bestScore };
 };
 
+/**
+ * SWEEP A TIGHT CLUSTER IN ONE DIRECTION (owner, Dec 23 2026, mid-route at stop 27).
+ *
+ * Owner: "it's still making me back track to go 28 then all the way up to 29 then come
+ * down to 30 down to 31 just to go all the way back up again past the first three ...
+ * when it should have gone 31, 28, 30, 29 and finally The faraway one at 32".
+ *
+ * WHY KILOMETRES CANNOT FIX THIS: his four stops are inside a 1.2 km circle, and the
+ * model prices the whole cluster from crow-flies distance scaled by a detour factor.
+ * Measured against the real drawn legs on the same route, that model is out by more
+ * than the differences it is choosing between: the real legs through the cluster are
+ * 3.7, 3.6, 2.6 and 1.8 km while the model calls them roughly half that, and the real
+ * leg from the southern stop to the far delivery is 41.3 km where the model says 27.6.
+ * At that scale the search is picking between orders it cannot actually tell apart, and
+ * it kept landing on the one that sweeps up to the top of the cluster and back down.
+ *
+ * WHAT IS ACTUALLY STABLE is the shape: his order is a single monotone sweep along the
+ * cluster's own long axis. Project the stops onto the axis between the cluster's two
+ * furthest-apart members and his order falls out exactly - 31, 28, 30, 29 - in both
+ * directions he has described (entering from 26 and entering from 27). The order the
+ * optimizer chose reverses direction once.
+ *
+ * So: inside a tight cluster, prefer the monotone sweep, accepting a small kilometre
+ * penalty because the model cannot price these legs honestly. Bounded, so it can never
+ * turn into a real detour, and refused if it adds lateness.
+ */
+export const preferMonotoneClusters = ({
+  order = [],
+  startPoint = null,
+  startMinutes = 0,
+  model = null,
+  objective = 'fastest',
+  clusterKm = 2,
+  maxExtraKm = 3,
+} = {}) => {
+  if (!Array.isArray(order) || order.length < 4) return { order, moves: [] };
+  const pt = (s) => ({ lat: num(s?.lat), lon: num(s?.lon) });
+  const crow = (a, b) => {
+    const A = pt(a); const B = pt(b);
+    if (A.lat == null || A.lon == null || B.lat == null || B.lon == null) return Infinity;
+    return haversineKm(A.lat, A.lon, B.lat, B.lon);
+  };
+  const scoreOf = (o) => scoreOrder(o, startPoint, startMinutes, model);
+  const changes = (o) => {
+    // Count sign changes of the step along the axis between the two furthest stops.
+    let best = Infinity;
+    for (let a = 0; a < o.length; a++) {
+      for (let b = a + 1; b < o.length; b++) {
+        const A = pt(o[a]); const B = pt(o[b]);
+        const dx = B.lon - A.lon; const dy = B.lat - A.lat;
+        if (!Number.isFinite(dx) || !Number.isFinite(dy)) continue;
+        if (dx * dx + dy * dy <= 0) continue;
+        let n = 0; let last = 0;
+        for (let i = 1; i < o.length; i++) {
+          const P = pt(o[i - 1]); const Q = pt(o[i]);
+          const t = (Q.lon - P.lon) * dx + (Q.lat - P.lat) * dy;
+          if (Math.abs(t) < 1e-12) continue;
+          const sign = t > 0 ? 1 : -1;
+          if (last !== 0 && sign !== last) n += 1;
+          last = sign;
+        }
+        if (n < best) best = n;
+      }
+    }
+    return Number.isFinite(best) ? best : 0;
+  };
+
+  let current = [...order];
+  let base = scoreOf(current);
+  let changed = false;
+
+  // Tight clusters: runs joined by short legs. Walk from the end so the far delivery
+  // (always a long leg) can never be pulled into a cluster.
+  let end = current.length - 1;
+  while (end > 2) {
+    let start = end;
+    while (start > 0 && crow(current[start - 1], current[start]) <= clusterKm) start -= 1;
+    const size = end - start + 1;
+    if (size >= 3 && size <= 8) {
+      const block = current.slice(start, end + 1);
+      // Axis = the cluster's two furthest-apart stops.
+      let pa = 0; let pb = 1; let far = -1;
+      for (let a = 0; a < block.length; a++) {
+        for (let b = a + 1; b < block.length; b++) {
+          const d = crow(block[a], block[b]);
+          if (d > far) { far = d; pa = a; pb = b; }
+        }
+      }
+      const A = pt(block[pa]); const B = pt(block[pb]);
+      const dx = B.lon - A.lon; const dy = B.lat - A.lat;
+      if (dx * dx + dy * dy > 0) {
+        const keyed = block.map((st) => {
+          const P = pt(st);
+          return { st, t: (P.lon - A.lon) * dx + (P.lat - A.lat) * dy };
+        });
+        const asc = [...keyed].sort((x, y) => x.t - y.t).map((x) => x.st);
+        const desc = [...keyed].sort((x, y) => y.t - x.t).map((x) => x.st);
+        const build = (seq) => [...current.slice(0, start), ...seq, ...current.slice(end + 1)];
+        const options = [current, build(asc), build(desc)];
+        const baseChanges = changes(block);
+        let winner = current;
+        let winnerScore = base;
+        let winnerChanges = baseChanges;
+        for (const opt of options.slice(1)) {
+          const sc = scoreOf(opt);
+          if (sc.lateStops.length > base.lateStops.length) continue;
+          if (sc.km > base.km + maxExtraKm) continue;
+          const c = changes(opt.slice(start, end + 1));
+          if (c < winnerChanges || (c === winnerChanges && sc.km < winnerScore.km - 1e-9)) {
+            winner = opt; winnerScore = sc; winnerChanges = c;
+          }
+        }
+        if (winner !== current) {
+          changed = true;
+          current = winner;
+          base = winnerScore;
+        }
+      }
+    }
+    end = start - 1;
+  }
+  if (!changed) return { order, moves: [] };
+  return {
+    order: current,
+    score: base,
+    moves: [{ from: order.map((x) => x.id).join('>'), to: current.map((x) => x.id).join('>'), extraKm: Math.round((base.km - scoreOf(order).km) * 100) / 100 }],
+  };
+};
+
 export const sequenceStops = ({ stops = [], model = null, startPoint = null, startMinutes = 0, objective = 'fastest' } = {}) => {
   const { placeable, unplaceable } = prepareStops(stops, model);
   if (placeable.length <= 2) {
@@ -528,6 +657,10 @@ export const sequenceStops = ({ stops = [], model = null, startPoint = null, sta
   const bypass = repairBypassedStops({ order: best.order, startPoint, startMinutes, model, objective });
   if (bypass.moves.length) {
     best = { ...best, order: bypass.order, score: bypass.score, cost: costOf(bypass.score, objective, model) };
+  }
+  const monotone = preferMonotoneClusters({ order: best.order, startPoint, startMinutes, model, objective });
+  if (monotone.moves.length) {
+    best = { ...best, order: monotone.order, score: monotone.score, cost: costOf(monotone.score, objective, model) };
   }
   return {
     order: [...best.order, ...unplaceable].map((s) => s.id),
@@ -830,6 +963,10 @@ export const sequenceBanded = ({
   const bypass = repairBypassedStops({ order: repaired.order, startPoint, startMinutes, model, objective: obj });
   if (bypass.moves.length) {
     repaired = { ...repaired, order: bypass.order, score: bypass.score };
+  }
+  const monotone = preferMonotoneClusters({ order: repaired.order, startPoint, startMinutes, model, objective: obj });
+  if (monotone.moves.length) {
+    repaired = { ...repaired, order: monotone.order, score: monotone.score };
   }
 
   const after = repaired.score;

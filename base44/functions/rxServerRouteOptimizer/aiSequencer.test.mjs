@@ -3,7 +3,7 @@
 // Two bugs shipped in w573 and were caught by the owner on his own route
 // (Dec 22 2026). Both are pinned here so they cannot come back.
 import assert from 'node:assert/strict';
-import { sequenceStops, sequenceBanded, buildBands, prepareStops, scoreOrder, repairBypassedStops } from './aiSequencer.js';
+import { sequenceStops, sequenceBanded, buildBands, prepareStops, scoreOrder, repairBypassedStops, preferMonotoneClusters } from './aiSequencer.js';
 
 const t2m = (v) => {
   if (!v) return null;
@@ -319,6 +319,47 @@ const asStops = (rows) => rows.map((r) => ({
   assert.equal(r.order[1], '31', '31 must be served on the way north');
   assert.equal(r.order[r.order.length - 1], '32', 'the far delivery stays last');
   console.log("ok  the owner's habitual Wednesday order comes out of both sequencers");
+}
+
+
+// ── 14. Mid-route: sweep the tight cluster in one direction ─────────────────
+// Owner, standing at stop 27 after running the optimizer twice: "it's still making
+// me back track to go 28 then all the way up to 29 then come down to 30 down to 31
+// just to go all the way back up again past the first three ... when it should have
+// gone 31, 28, 30, 29 and finally The faraway one at 32".
+// The four stops sit inside a 1.2 km circle. Measured against the real drawn legs on
+// that same route the model is out by more than the differences it chooses between
+// (real cluster legs 3.7/3.6/2.6/1.8 km, real leg to the far delivery 41.3 km vs the
+// model's 27.6), so kilometres cannot rank them. His order is the single monotone
+// sweep along the cluster's long axis; the optimizer's reversed direction once.
+{
+  const t = 16 * 60 + 45;
+  const stops = [
+    { id: '28', lat: 53.630790, lon: -113.431140, windowStartMinutes: t },
+    { id: '29', lat: 53.637567, lon: -113.442159, windowStartMinutes: t },
+    { id: '30', lat: 53.633358, lon: -113.439547, windowStartMinutes: t },
+    { id: '31', lat: 53.627454, lon: -113.438149, windowStartMinutes: t },
+    { id: '32', lat: 53.433591, lon: -113.572688, windowStartMinutes: 18 * 60 },
+  ];
+  const origin = { lat: 53.612462, lon: -113.440641 };   // standing at stop 27
+  const expected = '31>28>30>29>32';
+  for (const objective of ['shortest', 'best', 'fastest']) {
+    const banded = sequenceBanded({ stops, model: MODEL, startPoint: origin, startMinutes: 1014, objective });
+    assert.equal(banded.order.join('>'), expected,
+      `banded ${objective} must sweep the cluster one way, got ${banded.order.join('>')}`);
+    const whole = sequenceStops({ stops, model: MODEL, startPoint: origin, startMinutes: 1014, objective });
+    assert.equal(whole.order.join('>'), expected,
+      `whole-route ${objective} must sweep the cluster one way, got ${whole.order.join('>')}`);
+  }
+  const byId = Object.fromEntries(prepareStops(stops, MODEL).placeable.map((s) => [s.id, s]));
+  const got = ['28', '29', '30', '31'].map((i) => byId[i]);
+  const r = preferMonotoneClusters({ order: got, startPoint: origin, startMinutes: 1014, model: MODEL, objective: 'shortest' });
+  assert.equal(r.order.map((x) => x.id).join('>'), '31>28>30>29', 'the cluster sweeps 31,28,30,29');
+  const base = scoreOrder(got, origin, 1014, MODEL);
+  assert.ok(r.score.km <= base.km + 3, `bounded: must stay within 3 km, got ${(r.score.km - base.km).toFixed(2)}`);
+  assert.equal(r.score.lateStops.length, 0, 'no lateness introduced');
+  assert.equal(new Set(r.order.map((x) => x.id)).size, 4, 'every stop exactly once');
+  console.log('ok  a tight cluster sweeps one way instead of up and back down');
 }
 
 console.log('\naiSequencer: all checks passed');
