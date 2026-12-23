@@ -753,6 +753,14 @@ export const buildServerOptimizeRequest = async ({
       + ` via=${viaPoint ? `(${Number(viaPoint.lat).toFixed(5)},${Number(viaPoint.lng).toFixed(5)})` : 'none'}`
       + ` firstActive=${active.length ? `#${active[0].stop_order ?? '?'} (${Number(active[0].lat).toFixed(5)},${Number(active[0].lng).toFixed(5)})` : 'none'}`);
   } catch (_) {}
+  // IN-FLIGHT (owner report Dec 23 2026). Declared at THIS scope, not inside the
+  // viaPoint block above: w615 read a block-scoped `_hasInFlight` from the future
+  // -route gate below and threw "ReferenceError: _hasInFlight is not defined" on
+  // every server run, so the engine silently fell back to the client on every
+  // optimize (seen on the owner's delete at 07:57:22). Rollup builds free
+  // variables green, so this only ever shows up at runtime.
+  const _routeHasInFlight = (active || []).some((d) =>
+    ['en_route', 'in_transit'].includes(String(d?.status || '').toLowerCase()));
   const isToday = deliveryDate === edmontonTodayStr();
   const currentMinutes = isToday ? edmontonNowMinutesLocal() : 8 * 60; // future routes anchor at 08:00
   const routeInProgress = completed.length > 0;
@@ -801,7 +809,7 @@ export const buildServerOptimizeRequest = async ({
   // Hamptons pickup that has to feed them, and the flag followed the planner's
   // first stop. A stop already en_route/in_transit means the route has started:
   // the fast path owns planned routes only, so it now yields to the real engine.
-  if (_isFutureRoute && !routeInProgress && !_hasInFlight && !preserveExistingOrder && !_hasCyclingMarkers) {
+  if (_isFutureRoute && !routeInProgress && !_routeHasInFlight && !preserveExistingOrder && !_hasCyclingMarkers) {
     return { supported: false, reason: 'future_route_client_fastpath' };
   }
   const startOrder = startingStopOrder != null ? startingStopOrder

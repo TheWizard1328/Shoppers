@@ -228,7 +228,37 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
   });
 
   // Merge: finished first, then incomplete
-  const ordered = [...sortedFinished, ...sortedIncomplete];
+  // ── STEP 2b: PICKUP-BEFORE-PENDING IS RE-ASSERTED HERE (owner report Dec 23 2026)
+  // "I just transitions all of the Hamptons stops back to pending and the remaining
+  // active stops never resequenced their stop order numbers again."
+  //
+  // A bulk reset to Pending leaves the route in whatever order the last optimizer
+  // produced. On his route that order was itself the broken one: the seven Hamptons
+  // patients sat at 1..6 with their own pickup at 7, so resetting them to Pending
+  // changed nothing — the numbers were already 1..33 and this pass had nothing to
+  // compact. The ORDER was the problem, not the numbering: a PENDING patient stop
+  // may never sit ahead of the pickup that hands it the meds (the app's own rule,
+  // routeRules.enforcePickupBeforePendingDeliveries, which until now only ran inside
+  // the optimizer). Re-asserting it here means every renumber — delete, restart,
+  // save, optimize and a bulk status change — leaves the pickup in front of its own
+  // pending deliveries, so the pickup takes #1 and the active stops resequence.
+  let repairedIncomplete = sortedIncomplete;
+  try {
+    const { enforcePickupBeforePendingDeliveries } = await import('../../../base44/functions/rxServerRouteOptimizer/routeRules.js');
+    repairedIncomplete = enforcePickupBeforePendingDeliveries(sortedIncomplete, {
+      idOf: (s) => s?.id,
+      patientOf: (s) => s?.patient_id,
+      puidOf: (s) => s?.puid,
+      statusOf: (s) => s?.status,
+      // Delivery records carry no isPickup flag: a pickup is the stop with no patient.
+      isPickupOf: (s) => !s?.patient_id,
+      pickupKeyOf: (s) => s?.stop_id,
+    });
+  } catch (_repairErr) {
+    repairedIncomplete = sortedIncomplete;
+  }
+
+  const ordered = [...sortedFinished, ...repairedIncomplete];
 
   // ── STEP 3: Assign sequential stop_order 1..N, collect only changed records ──
   // ── LEGS MUST FOLLOW THE NUMBERS (owner report Dec 16 2026 13:47) ──────────
