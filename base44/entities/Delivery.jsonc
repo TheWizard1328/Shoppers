@@ -186,6 +186,14 @@
       "format": "date-time",
       "description": "Timestamp when a CASH-collected COD's tender was corrected to Debit/Credit on the Square Balances page — the card payment is NEW money the true-up did not bake in, so the delivery gets its fee/loan/folder/settled credit even when completed before trued_up_at"
     },
+    "cod_paid_by_name": {
+      "type": "string",
+      "description": "WHO PAID THE SWIPE (owner request Dec 22 2026: 'the badge for the name of the driver that paid the transaction'). The app driver whose Square team member rang the card payment that collected this COD, resolved by squareLedgerSync from the payment's team_member_id, or the acting user when the app itself converted the tender. Empty when Square only knows a store cashier, so a row never names someone who is not a driver."
+    },
+    "cod_paid_by_id": {
+      "type": "string",
+      "description": "AppUser id of the driver in cod_paid_by_name, so the payer badge wears that driver's own dashboard colour"
+    },
     "cod_confirmed_collected": {
       "type": "boolean",
       "description": "True once a matching COMPLETED Square order confirmed the COD was collected at the register (stamped when the SquareTransaction/SquareCatalogItems rows are purged)"

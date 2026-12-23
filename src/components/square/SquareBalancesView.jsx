@@ -1785,6 +1785,13 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           // for deliveries assigned to them.
           driver_id: String(d.driver_id || '') || null,
           driverName: d.driver_name || null,
+          // PAYER (owner request Dec 22 2026): who actually rang/paid the swipe,
+          // stamped by squareLedgerSync from the Square team member or by the user
+          // who converted the tender in the app. The footer badge reads this and
+          // falls back to the assigned driver, so a row with no payer on record
+          // looks exactly as it did before.
+          paidByName: d?.cod_paid_by_name || null,
+          paidById: d?.cod_paid_by_id || null,
           patientName: resolvePatientName(d.patient_id)?.full_name || null,
           storeAbbrev: sInfo?.abbreviation || null,
           storeColor: sInfo?.color || null,
@@ -2209,9 +2216,18 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             // delivery_id rides each item so a snapshot painted on another device (or
             // after a reload) can rebuild the delivery -> payment map with
             // seedTxKeysFromRows and keep the card combined before any ledger read.
-            combinedItems: group.map((r) => ({ delivery_id: r.delivery_id || null, storeAbbrev: r.storeAbbrev || null, storeColor: r.storeColor || null, patientName: r.patientName || null, amount: r.amount, sub: r.sub || null })),
+            // Each item carries ITS OWN assigned driver so a mixed-driver swipe can
+            // badge every patient row with that driver's initials (owner request
+            // Dec 22 2026).
+            combinedItems: group.map((r) => ({ delivery_id: r.delivery_id || null, storeAbbrev: r.storeAbbrev || null, storeColor: r.storeColor || null, patientName: r.patientName || null, amount: r.amount, sub: r.sub || null, driverName: r.driverName || null, driver_id: r.driver_id || null })),
             driver_id: group.find((r) => r.driver_id)?.driver_id || null,
             driverName: group.find((r) => r.driverName)?.driverName || null,
+            // WHO PAID (owner request Dec 22 2026): one swipe, one payer. Every item
+            // in the group was collected by the same payment, so they carry the same
+            // stamped payer; the footer badge reads this instead of an arbitrary
+            // item's assignee.
+            paidByName: group.map((r) => r.paidByName).find(Boolean) || null,
+            paidById: group.map((r) => r.paidById).find(Boolean) || null,
             patientName: names.join(' + ') || 'COD',
             storeAbbrev: group[0].storeAbbrev || null,
             storeColor: group[0].storeColor || null,

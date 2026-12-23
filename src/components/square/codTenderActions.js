@@ -212,6 +212,11 @@ export async function changeCodTender({ deliveryId, toType, combineIds = [], con
         ? existingNote.split('\n').filter((ln) => ln.trim().toLowerCase() !== 'refund requested.').join('\n').replace(/\s+$/, '')
         : existingNote;
       const nextNote = cleanedNote ? `${cleanedNote} ${noteSuffix}` : noteSuffix;
+      // WHO PAID is NOT decided here (owner request Dec 22 2026): a tender
+      // conversion in the app is usually a CORRECTION (the owner fixing a driver's
+      // cash COD to Debit), so the person tapping is not the person who paid. The
+      // payer is stamped by squareLedgerSync from Square's own team member on the
+      // payment, and the page falls back to the assigned driver when it has none.
       const updatePayload = {
         cod_payments: x.nextPayments,
         delivery_notes: nextNote,

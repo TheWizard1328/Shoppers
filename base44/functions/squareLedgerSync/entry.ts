@@ -186,6 +186,74 @@ function resolveCodLineItems(order: any, catalogByObjectId: Map<string, any>, ca
   return out;
 }
 
+// ── WHO PAID THE SWIPE (owner request Dec 22 2026) ──────────────────────────
+// "the name next to the Transaction Date/Time should be Robert and M, R, E before
+// each of the patient names." A combined swipe can collect CODs belonging to three
+// different drivers, so the page needs the driver who actually RANG the payment,
+// not the assignee of whichever item happened to be first. Square knows: the
+// payment carries team_member_id, and the team member's name matches one of our
+// drivers (the same match squareCodTenderPeek and squareCodCore already use). The
+// resolved APP driver is stamped on the delivery so the badge wears that driver's
+// own colour; when the team member is a store cashier and matches no driver, the
+// stamp stays empty and the page falls back to the assigned driver.
+const __payerByPayment = new Map<string, { name: string; id: string } | null>();
+const __teamMemberName = new Map<string, string>();
+let __payerDrivers: any[] | null = null;
+
+const normPersonName = (v: any) => String(v || '').toLowerCase().replace(/[^a-z ]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+function personNamesMatch(squareName: any, appName: any) {
+  const sq = normPersonName(squareName);
+  const ap = normPersonName(appName);
+  if (!sq || !ap) return false;
+  if (sq === ap) return true;
+  const sqFirst = sq.split(' ')[0];
+  const apFirst = ap.split(' ')[0];
+  // Both first names must be at least 3 characters and agree, so "Robert" can never
+  // swallow "Roberta" or a store login like "Callingwood Shoppers".
+  if (sqFirst.length >= 3 && apFirst.length >= 3 &&
+    (sqFirst === apFirst || sqFirst.startsWith(apFirst) || apFirst.startsWith(sqFirst))) return true;
+  return false;
+}
+
+async function resolvePaymentPayer(base44: any, accessToken: string, paymentId: string) {
+  const key = String(paymentId || '');
+  if (!key) return null;
+  if (__payerByPayment.has(key)) return __payerByPayment.get(key);
+  let out: { name: string; id: string } | null = null;
+  try {
+    const payRes = await fetch(`https://connect.squareup.com/v2/payments/${key}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${accessToken}`, 'Square-Version': '2025-01-23' },
+    });
+    const payJson = await payRes.json().catch(() => ({}));
+    const tmId = String(payJson?.payment?.team_member_id || '');
+    if (tmId) {
+      let tmName = __teamMemberName.get(tmId) || '';
+      if (!tmName) {
+        const tmRes = await fetch(`https://connect.squareup.com/v2/team-members/${tmId}`, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${accessToken}`, 'Square-Version': '2025-01-23' },
+        });
+        const tmJson = await tmRes.json().catch(() => ({}));
+        const tm = tmJson?.team_member;
+        tmName = [tm?.given_name, tm?.family_name].filter(Boolean).join(' ');
+        if (tmName) __teamMemberName.set(tmId, tmName);
+      }
+      if (tmName) {
+        if (!__payerDrivers) {
+          __payerDrivers = await base44.asServiceRole.entities.AppUser.list('-updated_date', 500).catch(() => []) || [];
+        }
+        const hit = (__payerDrivers || []).find((u: any) =>
+          personNamesMatch(tmName, u?.user_name) || personNamesMatch(tmName, u?.full_name));
+        if (hit?.id) out = { name: String(hit.user_name || hit.full_name || tmName), id: String(hit.id) };
+      }
+    }
+  } catch { out = null; }
+  __payerByPayment.set(key, out);
+  return out;
+}
+
 // Delivery-side confirmation stamp shared by the exact-match backfill and the
 // multi-item ring split pass: card brand is the authority for the collection
 // type (INTERAC = Debit, any credit = Credit), and the delivery is marked
@@ -2496,10 +2564,11 @@ Deno.serve(async (req) => {
     // stamp get stamped with the entry's swipe moment. Idempotent — a
     // delivery with an existing stamp is never touched again.
     let spendStampsHealed = 0;
+    let payerStampsHealed = 0;
     try {
       const since3d = new Date(Date.now() - 3 * 86400000).toISOString();
       const healRows: any[] = (await base44.asServiceRole.entities.SquareLedgerEntry.filter({ sale_class: 'cod_collection', occurred_at: { $gte: since3d } }).catch(() => [])) as any[] || [];
-      const byDeliverySwipe = new Map<string, { iso: string; brand: string }>();
+      const byDeliverySwipe = new Map<string, { iso: string; brand: string; paymentId: string }>();
       for (const e of healRows || []) {
         if (!e?.delivery_id) continue;
         if (String(e?.status || '').toUpperCase() !== 'COMPLETED') continue;
@@ -2507,8 +2576,11 @@ Deno.serve(async (req) => {
         if (!String(e?.card_brand || '')) continue;
         const did = String(e.delivery_id);
         const iso = String(e?.occurred_at || '');
+        // square_id is "<paymentId>:<deliveryId>" (older rows carry the payment id
+        // alone), and the payment is what names the driver who rang the swipe.
+        const paymentId = String(e?.square_id || '').split(':')[0] || '';
         const prev = byDeliverySwipe.get(did);
-        if (!prev || (iso && iso < prev.iso)) byDeliverySwipe.set(did, { iso, brand: String(e.card_brand) });
+        if (!prev || (iso && iso < prev.iso)) byDeliverySwipe.set(did, { iso, brand: String(e.card_brand), paymentId });
       }
       for (const [did, info] of byDeliverySwipe) {
         if (spendStampsHealed >= 40) break;
@@ -2533,12 +2605,25 @@ Deno.serve(async (req) => {
           if (okConvert) { spendStampsHealed += 1; await sleep(30); }
           continue;
         }
+        // PAYER STAMP (owner request Dec 22 2026): a card-collected delivery that
+        // does not yet name who paid gets the driver whose Square team member rang
+        // the payment. Idempotent — an existing stamp is never touched.
+        if (!String(del?.cod_paid_by_name || '') && info.paymentId && payerStampsHealed < 40) {
+          const payer = await resolvePaymentPayer(base44, accessToken, info.paymentId).catch(() => null);
+          if (payer) {
+            const okPayer = await base44.asServiceRole.entities.Delivery
+              .update(did, { cod_paid_by_name: payer.name, cod_paid_by_id: payer.id })
+              .then(() => true).catch(() => false);
+            if (okPayer) payerStampsHealed += 1;
+          }
+        }
         if (del?.cod_card_spend_at) continue;
         const ok = await base44.asServiceRole.entities.Delivery.update(did, { cod_card_spend_at: info.iso || new Date().toISOString() }).then(() => true).catch(() => false);
         if (ok) { spendStampsHealed += 1; await sleep(30); }
       }
     } catch { /* non-fatal */ }
     if (spendStampsHealed > 0) console.log('[squareLedgerSync] healed cod_card_spend_at on', spendStampsHealed, 'card-collected delivery(ies)');
+    if (payerStampsHealed > 0) console.log('[squareLedgerSync] stamped the paying driver on', payerStampsHealed, 'card-collected delivery(ies)');
 
     // ── COD outstanding pass (card balance estimates, Oct 2026 owner spec) ──
     // A COD delivery subtracts its amount from the store's card balance while

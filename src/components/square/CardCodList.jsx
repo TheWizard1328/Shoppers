@@ -12,7 +12,7 @@ import { useState } from 'react';
 import { Loader2, PenLine, StickyNote } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { edmontonBusinessDayKey } from '@/components/utils/albertaTime';
-import { DriverBadge, StoreAbbrevBadge } from './CodCardBadges';
+import { DriverBadge, DriverInitialsBadge, StoreAbbrevBadge, driverInitialsByDriver } from './CodCardBadges';
 import { fmtMoney } from './squareBalancesFormat';
 
 export default function CardCodList({ sections, canMarkSpend, onMarkSpend, onSetSpendMode, onMarkRefunded, onCashToCard, onRefundCod, loading, isOwner = true, combineCandidates = null, locationOrder = [], cardLocId = null, onDismissSwipeKey = null,
@@ -292,7 +292,16 @@ export default function CardCodList({ sections, canMarkSpend, onMarkSpend, onSet
               const combinedList = Array.isArray(r.combinedItems) && r.combinedItems.length > 1;
               const rowItems = combinedList ?
               r.combinedItems :
-              [{ storeAbbrev: r.storeAbbrev, storeColor: r.storeColor, patientName: r.patientName, amount: r.amount, sub: r.sub }];
+              [{ storeAbbrev: r.storeAbbrev, storeColor: r.storeColor, patientName: r.patientName, amount: r.amount, sub: r.sub, driverName: r.driverName, driver_id: r.driver_id }];
+              // OWNER REQUEST (Dec 22 2026): "use the drivers badges with just
+              // their initials before each of the patients names if the assigned
+              // driver for any of them are different". A combined transaction can
+              // span drivers (MD Inderjit/Mathew, CW Mahsa/Robert, SC Jennifer/
+              // Erin paid by Robert), so each patient row names its own driver as
+              // an initial pill; the footer then names the driver who PAID.
+              const itemDrivers = combinedList ? rowItems.map((it) => it.driverName).filter(Boolean) : [];
+              const mixedDrivers = new Set(itemDrivers.map((n) => String(n).trim().toLowerCase())).size > 1;
+              const initialsByDriver = mixedDrivers ? driverInitialsByDriver(itemDrivers) : null;
               const spendPill =
               r.collected ? (r.hasCardSpend || r.manualCardSpend || r.notTapped) && canMarkSpend && !!r.delivery_id && onMarkSpend ?
               // COLLECTED rows toggle exactly like uncollected ones (owner
@@ -432,6 +441,12 @@ export default function CardCodList({ sections, canMarkSpend, onMarkSpend, onSet
                   <div key={iIdx} className="flex items-center justify-between gap-1">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <StoreAbbrevBadge abbrev={it.storeAbbrev} color={it.storeColor} />
+                  {mixedDrivers &&
+                      <DriverInitialsBadge
+                        name={it.driverName}
+                        driverId={it.driver_id}
+                        initials={initialsByDriver?.get(String(it.driverName || '').trim().toLowerCase())} />
+                      }
                   <p className="font-semibold leading-4 text-slate-900 dark:text-slate-50 text-[13px] truncate flex-1 min-w-0">{it.patientName || 'COD'}</p>
                 </div>
                 <div className="shrink-0 flex items-center gap-1.5">
@@ -468,8 +483,15 @@ export default function CardCodList({ sections, canMarkSpend, onMarkSpend, onSet
                                      between the date and the status pill now names the driver
                                      this COD is assigned to. Truncates on narrow cards so the
                                      status pill keeps its place. */}
-                  {r.driverName && !hideDriverBadge &&
-                      <DriverBadge name={r.driverName} driverId={r.driver_id} />}
+                  {/* PAYER, NOT ASSIGNEE (owner request Dec 22 2026): "the name
+                           next to the Transaction Date/Time should be Robert" on a
+                           three-driver swipe Robert paid for. r.paidByName is the
+                           driver whose Square team member rang the payment (stamped
+                           by squareLedgerSync) or the user who converted the tender
+                           in the app; it falls back to the assigned driver, which is
+                           what every single-driver row has always shown. */}
+                  {(r.paidByName || r.driverName) && !hideDriverBadge &&
+                      <DriverBadge name={r.paidByName || r.driverName} driverId={r.paidById || r.driver_id} />}
                 </div>
                 <div className="flex items-center gap-1.5">
                   {showNetAmount &&

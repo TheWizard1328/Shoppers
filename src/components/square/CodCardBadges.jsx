@@ -12,14 +12,91 @@ import { getDriverColor } from "@/components/utils/driverUtils";
  */
 const PILL = "inline-flex items-center shrink-0 h-[18px] rounded-full px-1.5 text-[11px] leading-none";
 
+/**
+ * UNIFORM STORE BADGE (owner request Dec 22 2026: "to make things more
+ * simetrical make all the Store badges the same size"). Every store abbreviation
+ * in the app is two letters (MD, CW, SC, BD, LD, KW, HS, BS, LR, SM, SP, WP, RB,
+ * RC, MS), so the pill is a fixed width instead of hugging its text: a missing or
+ * one-character abbreviation can no longer make one row's badge narrower than its
+ * neighbours.
+ */
 export function StoreAbbrevBadge({ abbrev, color }) {
   return (
     <span
-      className={`${PILL} justify-center font-bold text-white`}
+      className={`${PILL} justify-center font-bold text-white w-[26px] px-0 tabular-nums`}
       style={{ backgroundColor: color || '#64748b' }}>
       {abbrev || '—'}
     </span>
   );
+}
+
+/**
+ * DRIVER INITIALS BADGE (owner request Dec 22 2026): on a multi-item collected
+ * transaction the driver badges before the patient names shrink to just the
+ * driver's initials, so a row reads "MD (M) Inderjit Kaur $12.90". Same pill and
+ * same dashboard colour as the full DriverBadge, with the full name on the
+ * tooltip. Used only when the items' assigned drivers differ.
+ */
+export function DriverInitialsBadge({ name, driverId, initials }) {
+  if (!name) return null;
+  const key = String(name).trim().toLowerCase();
+  const record =
+    (driverId ? DRIVER_COLOR_REGISTRY.byId.get(String(driverId)) : null) ||
+    DRIVER_COLOR_REGISTRY.byName.get(key) ||
+    null;
+  const bg = record ? getDriverColor(record) : generateDriverColor(name);
+  const label = String(initials || '').trim().toUpperCase() ||
+    String(name).trim().split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+  // ONE letter is a fixed 18px pill so every initials badge in a transaction is
+  // exactly the same size (owner request Dec 22 2026: symmetrical badges); a
+  // widened two-to-four letter label is the rare clash case and grows instead of
+  // clipping.
+  const width = label.length <= 1 ? 'w-[18px] px-0' : 'min-w-[18px] px-1';
+  return (
+    <span
+      title={`Assigned to ${name}`}
+      className={`${PILL} justify-center font-bold ${width}`}
+      style={{ backgroundColor: bg, color: readableTextColor(bg) }}>
+      {label}
+    </span>
+  );
+}
+
+/**
+ * One or two letters per driver for a group: the first letter is enough until two
+ * drivers in the SAME transaction share it (two Matthews), then those fall back to
+ * two letters so the rows stay distinguishable.
+ */
+export function driverInitialsByDriver(names) {
+  const list = (names || []).map((n) => String(n || '').trim()).filter(Boolean);
+  const out = new Map();
+  list.forEach((n) => {
+    const first = n[0].toUpperCase();
+    const clash = list.filter((m) => m[0].toUpperCase() === first && m.toLowerCase() !== n.toLowerCase()).length > 0;
+    const words = n.split(/\s+/).filter(Boolean);
+    const label = !clash ? first
+      : words.length > 1 ? (words[0][0] + words[words.length - 1][0]).toUpperCase()
+      : n.slice(0, 2).toUpperCase();
+    out.set(n.toLowerCase(), label);
+  });
+  // A clash that survives (Matt vs Mathew, both "MA") widens to three letters so
+  // two rows in one transaction can never wear the same initials.
+  const counts = new Map();
+  for (const label of out.values()) counts.set(label, (counts.get(label) || 0) + 1);
+  if ([...counts.values()].some((c) => c > 1)) {
+    const clashing = list.filter((n) => (counts.get(out.get(n.toLowerCase())) || 0) > 1);
+    const clean = (v) => v.replace(/\s+/g, '').toUpperCase();
+    for (const n of clashing) {
+      let len = 3;
+      let label = clean(n).slice(0, len);
+      while (len < clean(n).length && clashing.some((o) => o !== n && clean(o).slice(0, len) === label)) {
+        len += 1;
+        label = clean(n).slice(0, len);
+      }
+      out.set(n.toLowerCase(), label);
+    }
+  }
+  return out;
 }
 
 /**
