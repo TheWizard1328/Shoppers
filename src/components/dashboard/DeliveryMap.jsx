@@ -748,27 +748,53 @@ function DeliveryMap({
   // and freeze the value whenever the stats card is expanded so the crosshair
   // never shifts on expand.
   const stableBaseStatsHeightRef = useRef(0);
-  // OWNER REPORT (Dec 23 2026): "it is the center cross hairs that keeps moving."
-  // Freezing only while the card is OPEN was not enough. On the render right after
-  // the card collapses, isStatsCardExpanded is already false while the container
-  // height is still the EXPANDED one (its ResizeObserver fires a frame or two
-  // later), so this latch grabbed the expanded height and the crosshair slid as the
-  // card closed, then snapped back up when the collapsed measurement landed. That
-  // is exactly the "untouched on expand, moves and slides up on close" the owner
-  // filmed. Record the expanded height and refuse to latch it while collapsed.
-  const expandedStatsHeightRef = useRef(0);
+  // OWNER REPORT (Dec 23 2026): "it is the center cross hairs that keeps moving"
+  // and, after the first fix, "still jumping then sliding up when the Stats card
+  // closes." Measured on the second video: the crosshair sat at y=394, then on each
+  // collapse jumped to 432/459 and slid back to 394 over ~0.15s, in lockstep with
+  // the card's own 0.25s slide (legend bottom 361 -> 215).
+  //
+  // Why the first fix was not enough: it refused only a height EQUAL to the
+  // expanded one. While the card slides shut the container reports 354, 326, 290,
+  // 273 ... 215, every one of them below the expanded height, so each was accepted
+  // as a "genuine collapsed" value and the crosshair rode the card up.
+  //
+  // The collapsed base height never needs to be measured mid-transition. It is a
+  // property of the settled collapsed layout. So the latch only takes a value that
+  // has been the SAME across consecutive renders (settled) while collapsed, and
+  // only once the post-collapse settle window has passed. Until then the last
+  // settled collapsed value stands, so nothing moves.
   const stableStatsSource = statsContainerBaseHeight > 0 ? statsContainerBaseHeight : topOverlayHeight;
-  if (isStatsCardExpanded && stableStatsSource > 0) {
-    expandedStatsHeightRef.current = stableStatsSource;
+  const prevStatsSourceRef = useRef(0);
+  const statsSettleSinceRef = useRef(0);
+  const prevStatsExpandedRef = useRef(false);
+  if (prevStatsExpandedRef.current !== isStatsCardExpanded) {
+    // Any open/close starts a transition: forget "settled" until it stops moving.
+    statsSettleSinceRef.current = 0;
+    prevStatsExpandedRef.current = isStatsCardExpanded;
   }
-  if (!immersiveHidden && !isStatsCardExpanded && stableStatsSource > 0) {
-    const isExpandedEraMeasurement = expandedStatsHeightRef.current > 0
-      && stableStatsSource >= expandedStatsHeightRef.current - 1;
-    if (!isExpandedEraMeasurement) {
-      stableBaseStatsHeightRef.current = stableStatsSource;
-      expandedStatsHeightRef.current = 0;
-    }
+  if (stableStatsSource !== prevStatsSourceRef.current) {
+    prevStatsSourceRef.current = stableStatsSource;
+    statsSettleSinceRef.current = 0; // still moving
+  } else if (statsSettleSinceRef.current === 0 && stableStatsSource > 0) {
+    statsSettleSinceRef.current = Date.now(); // first render at this value
   }
+  const statsSettledMs = statsSettleSinceRef.current ? Date.now() - statsSettleSinceRef.current : 0;
+  // First ever measurement has nothing to protect, take it so the crosshair exists.
+  const noBaseYet = stableBaseStatsHeightRef.current === 0;
+  if (!immersiveHidden && !isStatsCardExpanded && stableStatsSource > 0
+      && (noBaseYet || statsSettledMs >= 450)) {
+    stableBaseStatsHeightRef.current = stableStatsSource;
+  }
+  // The latch is read in a render, but nothing re-renders once the card has
+  // stopped moving, so a settled value could sit unlatched. Schedule one nudge.
+  const [, bumpCrosshairLatch] = useState(0);
+  useEffect(() => {
+    if (immersiveHidden || isStatsCardExpanded || !(stableStatsSource > 0)) return undefined;
+    if (stableStatsSource === stableBaseStatsHeightRef.current) return undefined;
+    const t = setTimeout(() => bumpCrosshairLatch((n) => n + 1), 500);
+    return () => clearTimeout(t);
+  }, [immersiveHidden, isStatsCardExpanded, stableStatsSource]);
   const hasNotifiedMapReady = useRef(false);
   const prevDriverHomeMarkersRef = useRef([]);
   const prevDriverLocationMarkersRef = useRef([]);
@@ -2747,7 +2773,13 @@ function DeliveryMap({
       statsCardHeight: stableBaseStatsHeightRef.current,
       stopCardsBaseHeight: stableCrosshairHeightRef.current,
     }),
-    [isMobile, immersiveHidden, topOverlayHeight, stopCardsHeight, isStatsCardExpanded, statsContainerBaseHeight]
+    // topOverlayHeight / statsContainerBaseHeight / isStatsCardExpanded are NOT
+    // inputs here any more (they change every frame of the card's slide and used
+    // to recompute this mid-animation). The only thing that matters is the latched
+    // base, so key the memo on its VALUE and it recomputes exactly when the base
+    // genuinely changes, never during a transition.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isMobile, immersiveHidden, stopCardsHeight, stableBaseStatsHeightRef.current]
   );
 
   // Completed route → lock the map's maxZoom to the 20km-radius overview so the
