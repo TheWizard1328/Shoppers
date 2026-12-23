@@ -258,7 +258,86 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
     repairedIncomplete = sortedIncomplete;
   }
 
-  const ordered = [...sortedFinished, ...repairedIncomplete];
+  // ── STEP 2c: ACTIVE FIRST, THEN PENDING BY STORE (owner rule Dec 23 2026) ────
+  // "so the active stops are supposed to be numbered first and the pending stops
+  // not numbered but sorted via store order and distance from store."
+  //
+  // The driver's numbered route is the stops he is actually working. Pending stops
+  // are not his work yet (he has not collected them), so they never take a low
+  // number: every en route / in transit stop is numbered 1..M first, and the
+  // pending ones follow, grouped by their own store and nearest to that store
+  // first, so a store's uncollected deliveries read in a sensible order behind it.
+  // This is the rule the bulk reset was missing: resetting a pickup's stops to
+  // Pending used to leave them holding 1..6 with the pickup at 7, because status
+  // was not a key at all.
+  //
+  // Cycling markers stay with the active group: they are full route stops that
+  // happen to sit pending, and floating them to the tail would break the loop.
+  const _ACTIVE_STATUSES = new Set(['en_route', 'in_transit']);
+  const _isMarker = (d) => d?.is_cycling_marker === true
+    || /cycling route (start|end)/i.test(String(d?.delivery_notes || ''));
+  const _isActiveStop = (d) => _ACTIVE_STATUSES.has(String(d?.status || '').toLowerCase()) || _isMarker(d);
+  const _activeIncomplete = repairedIncomplete
+    .filter(_isActiveStop)
+    // The pinned next stop holds position #1 (owner rule), then route order.
+    .sort((a, b) => {
+      const ap = a?.isNextDelivery === true ? 0 : 1;
+      const bp = b?.isNextDelivery === true ? 0 : 1;
+      if (ap !== bp) return ap - bp;
+      return getExistingOrder(a) - getExistingOrder(b);
+    });
+  const _pendingIncomplete = repairedIncomplete.filter((d) => !_isActiveStop(d));
+  let _orderedIncomplete = [..._activeIncomplete, ..._pendingIncomplete];
+  if (_pendingIncomplete.length) {
+    try {
+      const [_patientRows, _storeRows] = await Promise.all([
+        offlineDB.getAll(offlineDB.STORES.PATIENTS).catch(() => []),
+        offlineDB.getAll(offlineDB.STORES.STORES).catch(() => []),
+      ]);
+      const _patientMap = new Map((_patientRows || []).map((p) => [String(p?.id), p]));
+      const _storeMap = new Map((_storeRows || []).map((s) => [String(s?.id), s]));
+      // STORE ORDER = where that store's pickup sits on the driver's route. A
+      // pickup's stop_id is its patients' puid, so the pending deliveries follow
+      // their own pickup instead of being shuffled across stores.
+      const _storeRank = new Map();
+      _activeIncomplete.forEach((d, i) => {
+        if (d?.patient_id) return;
+        const key = String(d?.puid || d?.stop_id || '');
+        if (key && !_storeRank.has(key)) _storeRank.set(key, i);
+      });
+      const _km = (aLat, aLng, bLat, bLng) => {
+        const R = 6371, toRad = (x) => (x * Math.PI) / 180;
+        const dLat = toRad(bLat - aLat), dLng = toRad(bLng - aLng);
+        const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.sin(dLng / 2) ** 2;
+        return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+      };
+      const _distanceFromStoreKm = (d) => {
+        const patient = d?.patient_id ? _patientMap.get(String(d.patient_id)) : null;
+        const store = d?.store_id ? _storeMap.get(String(d.store_id)) : null;
+        const pLat = Number(patient?.latitude), pLng = Number(patient?.longitude);
+        const sLat = Number(store?.latitude), sLng = Number(store?.longitude);
+        if (![pLat, pLng, sLat, sLng].every((n) => Number.isFinite(n))) return null;
+        return _km(sLat, sLng, pLat, pLng);
+      };
+      const _storeKeyOf = (d) => String(d?.puid || d?.store_id || '');
+      const _rankOf = (d) => (_storeRank.has(_storeKeyOf(d)) ? _storeRank.get(_storeKeyOf(d)) : Number.MAX_SAFE_INTEGER);
+      _pendingIncomplete.sort((a, b) => {
+        const ra = _rankOf(a), rb = _rankOf(b);
+        if (ra !== rb) return ra - rb;
+        const da = _distanceFromStoreKm(a), db = _distanceFromStoreKm(b);
+        if (da !== null && db !== null && Math.abs(da - db) > 0.01) return da - db;
+        if (da !== null && db === null) return -1;
+        if (da === null && db !== null) return 1;
+        return getExistingOrder(a) - getExistingOrder(b);
+      });
+      _orderedIncomplete = [..._activeIncomplete, ..._pendingIncomplete];
+    } catch (_pendingSortErr) {
+      console.warn('[StopOrderManager] pending store/distance sort skipped:', _pendingSortErr?.message || _pendingSortErr);
+      _orderedIncomplete = [..._activeIncomplete, ..._pendingIncomplete];
+    }
+  }
+
+  const ordered = [...sortedFinished, ..._orderedIncomplete];
 
   // ── STEP 3: Assign sequential stop_order 1..N, collect only changed records ──
   // ── LEGS MUST FOLLOW THE NUMBERS (owner report Dec 16 2026 13:47) ──────────
