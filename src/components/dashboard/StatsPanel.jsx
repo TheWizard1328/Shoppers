@@ -113,6 +113,10 @@ export default function StatsPanel({
   // index-cursor pass over just that month's records) whenever the popover
   // opens, the visible month changes, or the driver filter changes.
   const [calendarFlags, setCalendarFlags] = useState({});
+  // Which driver/store scope the flags in state belong to. Switching driver must
+  // not leave the previous driver's dots on screen while the new month loads
+  // (owner report Dec 22 2026: dots must belong to the selected driver).
+  const calendarScopeKeyRef = useRef(null);
   const [bookedOffOverrides, setBookedOffOverrides] = useState([]);
 
   // InterStore markers toggle (dispatchers only). Pure dispatcher accounts
@@ -176,6 +180,11 @@ export default function StatsPanel({
   useEffect(() => {
     if (!isCalendarOpen || !calendarMonth) return;
     let alive = true;
+    const scopeKey = `${isDispatcher ? (currentUser?.store_ids || []).join(',') : ''}|${selectedDriverId || ''}`;
+    if (calendarScopeKeyRef.current !== scopeKey) {
+      calendarScopeKeyRef.current = scopeKey;
+      setCalendarFlags({});
+    }
     (async () => {
       try {
         const y = calendarMonth.getFullYear(), m = calendarMonth.getMonth();

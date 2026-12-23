@@ -113,10 +113,23 @@ export const loadCalendarFlagsHealed = async ({ fromStr, toStr, driverId = null,
   const report = { source: 'idb', dates: 0, missingRows: 0, extraRows: 0, pruned: 0 };
   if (!fromStr || !toStr) return { flags: {}, report };
 
+  // The scope is needed BEFORE the local pass, not just for the server query.
+  const scope = buildScope({ driverId, storeIds });
+  const inScope = scopePredicate(scope);
+
   // 1. Local truth first — the fast path, and the only path when offline.
+  // OWNER REPORT (Dec 22 2026): "the Green, Red and blue dots on the Dashboard
+  // calendar are only supposed to be for the selected driver or Drivers when in
+  // Show all or All Drivers modes." The local month holds EVERY driver's rows,
+  // so painting it unscoped put another driver's green/red/blue dot on every date
+  // the selected driver never worked: pick driver A and B's completed day still
+  // lit up green. The local flags now pass through the same predicate the server
+  // query uses, so both halves of the answer agree and 'All Drivers' (empty
+  // scope) still counts everyone.
   let localRows = await offlineDB.getDeliveriesByDateRange(fromStr, toStr).catch(() => []);
   const localFlags = {};
   (localRows || []).forEach((d) => {
+    if (!inScope(d)) return;
     const ds = String(d?.delivery_date || '').slice(0, 10);
     addFlags(localFlags, ds, d);
   });
@@ -129,7 +142,6 @@ export const loadCalendarFlagsHealed = async ({ fromStr, toStr, driverId = null,
   // An UNSCOPED month is the whole company's history: only an admin view (which
   // already loads that breadth) may pull it, so a driver's phone never fetches
   // every store's month just to paint dots. Those views keep the local read.
-  const scope = buildScope({ driverId, storeIds });
   if (Object.keys(scope).length === 0 && !allowUnscoped) {
     return { flags: localFlags, report: { ...report, source: 'unscoped-local' } };
   }
@@ -147,7 +159,6 @@ export const loadCalendarFlagsHealed = async ({ fromStr, toStr, driverId = null,
   }
   report.source = 'server';
 
-  const inScope = scopePredicate(scope);
   const localByDate = new Map();
   (localRows || []).forEach((d) => {
     const ds = String(d?.delivery_date || '').slice(0, 10);
