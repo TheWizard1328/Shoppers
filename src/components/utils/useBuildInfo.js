@@ -51,7 +51,10 @@ async function fetchOwnApkRelease() {
   }
 }
 
-const BUILD_CACHE_KEY = 'rxdeliver_latest_apk_build';
+// v2 (Dec 23 2026): the old key holds build numbers inflated by a SKIPPED workflow run
+// (440 while the real APK was 438), which kept the "new APK" badge alive for an hour per
+// device after the fix. A new key drops every poisoned entry on the next load.
+const BUILD_CACHE_KEY = 'rxdeliver_latest_apk_build_v2';
 const POLL_INTERVAL = 5 * 60 * 1000; // 5 minutes
 
 function loadCachedBuildInfo() {
@@ -241,9 +244,31 @@ async function sharedFetchBuildInfo() {
         const runsRes = await fetchGithubCached('https://api.github.com/repos/TheWizard1328/Shoppers/actions/workflows/build-apk.yml/runs?status=success&per_page=1', cached?.etagRuns);
         const runsData = runsRes?.notModified ? null : runsRes?.json || null;
         if (runsData) {
+          // OWNER REPORT (Dec 23 2026): "I keep getting a notification 5 or 6 times today
+          // that there's a new APK build but yet the build that keeps downloading is the
+          // build I'm currently running, which is build 2.67."
+          //
+          // ROOT CAUSE: this used to raise the release build number to the newest
+          // SUCCESSFUL workflow run_number. Since the APK workflow gained its `decide` job
+          // (the guard that skips a build when no Capacitor package moved), a push that
+          // changes nothing native still finishes the run as "success" with the build job
+          // SKIPPED — runs 439 and 440 both did exactly that, while the newest real APK
+          // stayed b438. The run number then outran the APK: 440 > 438 read as "a new APK
+          // exists", the download link stayed the b438 asset, the owner installed the build
+          // he was already running, and the badge came straight back on the next poll.
+          //
+          // A run number is not a build. Only a run that actually produced an APK may move
+          // the release build number, and both authoritative sources for that are already
+          // here: the own-origin apk-release.json (written by the build itself) and the
+          // apk-latest release asset name (b<run>). Neither may be overridden by run_number.
+          // The own file's successCount is also the real count of built APKs, while the
+          // runs API total also counts skipped builds, so it stays a fallback only.
           const successCount = Number.isFinite(Number(runsData.total_count)) ? Number(runsData.total_count) : null;
-          const runNum = runsData.workflow_runs?.[0]?.run_number || null;
-          const merged = { ...newest, successCount: successCount ?? newest.successCount, buildNumber: Math.max(Number(newest.buildNumber) || 0, Number(runNum) || 0) || newest.buildNumber, etagRuns: runsRes.etag || null };
+          const merged = {
+            ...newest,
+            successCount: newest.successCount ?? successCount ?? null,
+            etagRuns: runsRes.etag || null,
+          };
           saveCachedBuildInfo(merged);
           emitSharedBuildInfo(merged);
         }
