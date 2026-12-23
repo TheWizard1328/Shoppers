@@ -3582,6 +3582,15 @@ function Dashboard() {
 
     const preRenderSync = async () => {
       try {
+        // DEMO MODE (owner request Dec 23 2026: "the entire app should be only showing
+        // the demo data and not the real world data when in Demo mode"). Resolve the
+        // demo flag FIRST: the answer is cached in sessionStorage for five minutes and
+        // an unknown flag reads as regular, which is how a demo boot could hydrate the
+        // real staff, real home pins and real routes before anything noticed.
+        try {
+          const { refreshDemoModeState } = await import('@/components/utils/dataManagerDemoMode');
+          await refreshDemoModeState();
+        } catch (_) { /* the flag falls back to regular mode */ }
         const existing = await offlineDB.getAll(offlineDB.STORES.APP_USERS);
         const valid = (existing || []).filter((u) => u?.user_id && u.user_id !== 'undefined');
         if (valid.length !== (existing || []).length) {

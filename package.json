@@ -11,7 +11,8 @@
     "typecheck": "tsc -p ./jsconfig.json",
     "preview": "vite preview",
     "prebuild": "node scripts/generate-version.mjs",
-    "check:demo-schema": "node scripts/check-demo-schema-drift.mjs"
+    "check:demo-schema": "node scripts/check-demo-schema-drift.mjs",
+    "check:demo-isolation": "node scripts/check-demo-isolation.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.71",

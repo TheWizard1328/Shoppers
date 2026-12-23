@@ -41,6 +41,27 @@ export default defineConfig({
     hmr: false,
   },
   plugins: [
+    // ── LEGACY `@/entities/X` IMPORTS GO THROUGH THIS APP'S CLIENT ──────────
+    // OWNER REQUEST (Dec 23 2026): "the entire app should be only showing the demo
+    // data and not the real world data when in Demo mode". The Base44 plugin answers
+    // `@/entities/X` from its OWN SDK client (compat/base44Client.cjs), which knows
+    // nothing about demo mode — 28 imports, the sync and mutation machinery among
+    // them, read and wrote the REAL tables behind the demo proxy's back. This pre
+    // plugin runs before the Base44 one (a resolve.alias does not: the plugin's own
+    // resolveId wins), so those call sites land on src/lib/legacyEntityShim.js, which
+    // sits on src/api/base44Client.js.
+    {
+      name: 'rx-legacy-entities-to-app-client',
+      enforce: 'pre',
+      resolveId(source) {
+        // The Base44 plugin's own config alias rewrites "@/entities/X" to
+        // "/src/entities/X" before this hook runs, so match both shapes.
+        if (/^(?:@\/|\/src\/)?entities\/[^/]+$/.test(source)) {
+          return path.resolve(__dirname, 'src/lib/legacyEntityShim.js');
+        }
+        return null;
+      },
+    },
     // ── BUILD STAMP IN THE HTML (owner report Nov 2 2026) ──────────────────
     // Drivers on the live site never saw the update balloon. version.json is
     // served with cache-control: public, max-age=3600 and the running bundle's
@@ -71,12 +92,15 @@ export default defineConfig({
     react(),
   ],
   resolve: {
-    alias: {
-      // dompurify@2.5.x ships an empty "exports" field which breaks Vite/rollup
-      // resolution. Point it directly to the CJS bundle so jsPDF's optional
-      // dynamic import('dompurify') always resolves cleanly in production builds.
-      'dompurify': path.resolve(__dirname, 'node_modules/dompurify/dist/purify.cjs.js'),
-    },
+    alias: [
+      {
+        // dompurify@2.5.x ships an empty "exports" field which breaks Vite/rollup
+        // resolution. Point it directly at the CJS bundle so jsPDF's optional
+        // dynamic import('dompurify') always resolves cleanly in production builds.
+        find: 'dompurify',
+        replacement: path.resolve(__dirname, 'node_modules/dompurify/dist/purify.cjs.js'),
+      },
+    ],
   },
   optimizeDeps: {
     // Pre-bundle dompurify using the alias above so Vite's dep-optimizer

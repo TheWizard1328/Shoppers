@@ -40,6 +40,7 @@
  *   do reads issued while a write for that entity is still in flight.
  */
 
+import { isDemoModeActiveSync } from './demoModeFlag';
 import { offlineDB } from './offlineDatabase';
 
 // Answers that only an admin edits, read by several consumers on every boot.
@@ -105,8 +106,11 @@ const stableKey = (value, depth = 0) => {
   return `{${keys.map((k) => `${k}:${stableKey(value[k], depth + 1)}`).join(',')}}`;
 };
 
+// OWNER REQUEST (Dec 23 2026): demo mode must never be answered from a real-mode
+// cached answer. The key carries the mode, so switching modes cannot serve real
+// rows (or hide demo rows) for up to the TTL.
 export const buildLocalReadKey = (entityName, method, args) =>
-  `${entityName}|${method}|${stableKey(args)}`;
+  `${entityName}|${isDemoModeActiveSync() ? 'demo' : 'real'}|${method}|${stableKey(args)}`;
 
 // Per-session counters, logged once so a reload can be verified from the log.
 const stats = { served: 0, saved: 0, misses: 0, invalidated: 0, skippedLarge: 0, byEntity: {} };

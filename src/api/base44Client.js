@@ -5,6 +5,7 @@ import { connectionMonitor } from '@/components/utils/connectionMonitor';
 import { publishApiIssue } from '@/components/utils/apiIssueBus';
 import { installEntityReadCoalescer } from '@/components/utils/entityReadCoalescer';
 import { isDemoModeActiveSync } from '@/components/utils/demoModeFlag';
+import { DEMO_TWIN_ENTITIES, isDemoHiddenEntity, buildDemoEmptyEntity } from '@/components/utils/demoEntityPolicy';
 
 const { appId, serverUrl, token, functionsVersion } = appParams;
 
@@ -235,19 +236,24 @@ installEntityReadCoalescer(base44);
 // on, those four names hand back their demo twin; in regular mode this is a pure
 // pass-through (the flag reads false), so production behaviour is unchanged. The
 // Demo* keys themselves are never redirected.
-const DEMO_TWINS = {
-  Delivery: 'DemoRoute',
-  Patient: 'DemoPatient',
-  Store: 'DemoStore',
-  AppUser: 'DemoAppUser',
-};
+// OWNER REQUEST (Dec 23 2026): "the entire app should be only showing the demo data
+// and not the real world data when in Demo mode." Twins replace the real table; the
+// hidden list answers EMPTY instead of handing back real payroll, Square money,
+// documents, alerts, chat or driver activity. Anything not hidden keeps its real
+// behaviour, so a new entity cannot start leaking by accident.
+const DEMO_TWINS = DEMO_TWIN_ENTITIES;
 
 const rawEntities = base44.entities;
 base44.entities = new Proxy(rawEntities, {
   get(target, prop, receiver) {
-    if (typeof prop === 'string' && DEMO_TWINS[prop] && isDemoModeActiveSync()) {
-      const twin = target[DEMO_TWINS[prop]];
-      if (twin) return twin;
+    if (typeof prop === 'string' && isDemoModeActiveSync()) {
+      if (DEMO_TWINS[prop]) {
+        const twin = target[DEMO_TWINS[prop]];
+        if (twin) return twin;
+      }
+      if (isDemoHiddenEntity(prop) && target[prop]) {
+        return buildDemoEmptyEntity(prop);
+      }
     }
     return Reflect.get(target, prop, receiver);
   },

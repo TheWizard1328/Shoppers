@@ -4,6 +4,22 @@ import { edmontonTodayKey } from '@/components/utils/albertaTime';
 // "blocked stale next-stop clear" row count in every hourly digest (owner fix
 // Nov 26 2026). deadEntityGuard has no static imports, so this cannot cycle.
 import { isEntityDead } from './deadEntityGuard';
+// OWNER REQUEST (Dec 23 2026): "the entire app should be only showing the demo data
+// and not the real world data when in Demo mode". The offline cache is shared by both
+// modes, so a demo boot used to hydrate the REAL deliveries, patients, stores and
+// drivers cached from regular use — real driver names, home pins and routes on the
+// map, and real payroll/Square rows on those pages. Every row the demo generators
+// write carries is_demo: true and nothing real does, so in demo mode a read of a
+// real-world store returns demo rows only. Regular mode is untouched.
+import { isDemoModeActiveSync } from './demoModeFlag';
+import { DEMO_SCOPED_IDB_STORES } from './demoEntityPolicy';
+
+const scopeRowsToMode = (storeName, rows) => {
+  if (!Array.isArray(rows)) return rows;
+  if (!DEMO_SCOPED_IDB_STORES.has(storeName)) return rows;
+  if (!isDemoModeActiveSync()) return rows;
+  return rows.filter((row) => row && row.is_demo === true);
+};
 /**
  * Offline Database Manager using IndexedDB
  * Stores Patient and Delivery entities locally for offline access
@@ -1179,8 +1195,9 @@ const getDeliveriesInRange = async (startKey, endKey) => {
       GETALL_TIMEOUT_MS,
       'decryptRecords(deliveries range)'
     );
-    console.log(`[OfflineDB] deliveries ${startKey}..${endKey}: ${decrypted.length} rows in ${Date.now() - startedAt}ms`);
-    return decrypted;
+    const scoped = scopeRowsToMode(STORES.DELIVERIES, decrypted);
+    console.log(`[OfflineDB] deliveries ${startKey}..${endKey}: ${scoped.length} rows in ${Date.now() - startedAt}ms`);
+    return scoped;
   } catch (error) {
     console.warn(`[OfflineDB] getDeliveriesInRange(${startKey}..${endKey}) failed: ${error.message}`);
     return [];
@@ -1215,7 +1232,8 @@ const getByIds = async (storeName, ids) => {
       req.onerror = () => resolve(null);
     })));
     const raw = rows.filter(Boolean);
-    return isPHIStore(storeName) ? await decryptRecords(raw) : raw;
+    const hydrated = isPHIStore(storeName) ? await decryptRecords(raw) : raw;
+    return scopeRowsToMode(storeName, hydrated);
   } catch {
     return [];
   }
@@ -1295,9 +1313,9 @@ const getAll = async (storeName) => {
         GETALL_TIMEOUT_MS,
         `decryptRecords(${storeName})`
       );
-      return decrypted;
+      return scopeRowsToMode(storeName, decrypted);
     }
-    return records;
+    return scopeRowsToMode(storeName, records);
   } catch (error) {
     console.warn(`[OfflineDB] getAll(${storeName}) failed: ${error.message}`);
     return [];
@@ -1341,9 +1359,9 @@ const getAllStrict = async (storeName) => {
       GETALL_TIMEOUT_MS,
       `decryptRecords(${storeName}) [strict]`
     );
-    return decrypted;
+    return scopeRowsToMode(storeName, decrypted);
   }
-  return records;
+  return scopeRowsToMode(storeName, records);
 };
 
 /**
@@ -1361,9 +1379,9 @@ const getByIndex = async (storeName, indexName, value) => {
       request.onsuccess = async () => {
         const results = request.result;
         if (isPHIStore(storeName)) {
-          resolve(await decryptRecords(results));
+          resolve(scopeRowsToMode(storeName, await decryptRecords(results)));
         } else {
-          resolve(results);
+          resolve(scopeRowsToMode(storeName, results));
         }
       };
       request.onerror = () => reject(request.error);
@@ -1391,9 +1409,9 @@ const getRecordsInIndexRange = async (storeName, indexName, lower, upper) => {
       request.onsuccess = async () => {
         const results = request.result;
         if (isPHIStore(storeName)) {
-          resolve(await decryptRecords(results));
+          resolve(scopeRowsToMode(storeName, await decryptRecords(results)));
         } else {
-          resolve(results);
+          resolve(scopeRowsToMode(storeName, results));
         }
       };
       request.onerror = () => reject(request.error);
@@ -1452,7 +1470,8 @@ const getDeliveriesByDateRange = async (fromDate, toDate) => {
       const request = index.getAll(IDBKeyRange.bound(fromDate, toDate));
       request.onsuccess = async () => {
         const results = request.result;
-        resolve(isPHIStore(STORES.DELIVERIES) ? await decryptRecords(results) : results);
+        const hydrated = isPHIStore(STORES.DELIVERIES) ? await decryptRecords(results) : results;
+        resolve(scopeRowsToMode(STORES.DELIVERIES, hydrated));
       };
       request.onerror = () => reject(request.error);
     }), GETALL_TIMEOUT_MS, `IDB getDeliveriesByDateRange(${fromDate}..${toDate})`);
@@ -1536,7 +1555,8 @@ const getDeliveriesSortedByDate = async (limit = null) => {
       request.onsuccess = async (event) => {
         const cursor = event.target.result;
         if (cursor) {
-          results.push(cursor.value);
+          // Demo mode never sees a real stop here either.
+          if (!isDemoModeActiveSync() || cursor.value?.is_demo === true) results.push(cursor.value);
           if (limit && results.length >= limit) {
             resolve(await decryptRecords(results));
             return;
@@ -1816,6 +1836,8 @@ const getDeliveryCalendarFlags = async (fromStr, toStr, driverId = null, storeId
         if (!cursor) { resolve(); return; }
         const d = cursor.value;
         const ds = String(cursor.key || '');
+        // Demo mode: calendar dots must describe the demo week, never real stops.
+        if (isDemoModeActiveSync() && d && d.is_demo !== true) { cursor.continue(); return; }
         if (ds && d && d.driver_id
             && (!driverId || d.driver_id === driverId)
             && (!storeSet || storeSet.has(d.store_id))) {
@@ -2332,7 +2354,11 @@ const getCacheValidation = async (entityName, options = {}) => {
     requiredCacheSchemaVersion = CACHE_SCHEMA_VERSION
   } = options;
 
-  const meta = await getSyncMetadata(entityName, scopeKey);
+  // Demo mode keeps its own snapshots: a fresh real-mode snapshot must never tell
+  // the demo boot that the (now filtered) cache is good enough to skip a fetch.
+  const effectiveScopeKey = isDemoModeActiveSync() ? `demo:${scopeKey}` : scopeKey;
+
+  const meta = await getSyncMetadata(entityName, effectiveScopeKey);
   if (!meta) {
     return { isValid: false, reason: 'missing', meta: null, ageMs: Infinity, recordCount: 0 };
   }
@@ -2369,8 +2395,10 @@ const updateCacheSnapshot = async (entityName, records = [], options = {}) => {
   const latestTimestamp = getLatestRecordTimestamp(safeRecords);
   const dataVersion = buildDataVersion(safeRecords);
 
+  const effectiveScopeKey = isDemoModeActiveSync() ? `demo:${scopeKey}` : scopeKey;
+
   await updateSyncMetadata(entityName, latestTimestamp, lastSyncTime, {
-    scope_key: scopeKey,
+    scope_key: effectiveScopeKey,
     cache_schema_version: CACHE_SCHEMA_VERSION,
     data_version: dataVersion,
     record_count: safeRecords.length,
@@ -2379,7 +2407,7 @@ const updateCacheSnapshot = async (entityName, records = [], options = {}) => {
   });
 
   return {
-    scopeKey,
+    scopeKey: effectiveScopeKey,
     dataVersion,
     recordCount: safeRecords.length,
     latestTimestamp

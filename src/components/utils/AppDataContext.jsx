@@ -1315,7 +1315,14 @@ export const AppDataProvider = ({ children, value }) => {
   ]);
 
   useEffect(() => {
-    const handleDemoModeChanged = () => {
+    const handleDemoModeChanged = async () => {
+      // OWNER REQUEST (Dec 23 2026): flipping demo mode must re-read the flag BEFORE
+      // the refresh, otherwise that one pass still resolves to the real tables and
+      // paints real drivers/stores for a moment.
+      try {
+        const { refreshDemoModeState } = await import('./dataManagerDemoMode');
+        await refreshDemoModeState();
+      } catch (_) { /* flag falls back to regular mode */ }
       value.refreshData?.(true);
     };
     window.addEventListener('demoModeChanged', handleDemoModeChanged);
