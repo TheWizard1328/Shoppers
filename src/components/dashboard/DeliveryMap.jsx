@@ -748,9 +748,26 @@ function DeliveryMap({
   // and freeze the value whenever the stats card is expanded so the crosshair
   // never shifts on expand.
   const stableBaseStatsHeightRef = useRef(0);
+  // OWNER REPORT (Dec 23 2026): "it is the center cross hairs that keeps moving."
+  // Freezing only while the card is OPEN was not enough. On the render right after
+  // the card collapses, isStatsCardExpanded is already false while the container
+  // height is still the EXPANDED one (its ResizeObserver fires a frame or two
+  // later), so this latch grabbed the expanded height and the crosshair slid as the
+  // card closed, then snapped back up when the collapsed measurement landed. That
+  // is exactly the "untouched on expand, moves and slides up on close" the owner
+  // filmed. Record the expanded height and refuse to latch it while collapsed.
+  const expandedStatsHeightRef = useRef(0);
   const stableStatsSource = statsContainerBaseHeight > 0 ? statsContainerBaseHeight : topOverlayHeight;
+  if (isStatsCardExpanded && stableStatsSource > 0) {
+    expandedStatsHeightRef.current = stableStatsSource;
+  }
   if (!immersiveHidden && !isStatsCardExpanded && stableStatsSource > 0) {
-    stableBaseStatsHeightRef.current = stableStatsSource;
+    const isExpandedEraMeasurement = expandedStatsHeightRef.current > 0
+      && stableStatsSource >= expandedStatsHeightRef.current - 1;
+    if (!isExpandedEraMeasurement) {
+      stableBaseStatsHeightRef.current = stableStatsSource;
+      expandedStatsHeightRef.current = 0;
+    }
   }
   const hasNotifiedMapReady = useRef(false);
   const prevDriverHomeMarkersRef = useRef([]);
@@ -2407,7 +2424,10 @@ function DeliveryMap({
 
     const compute = () => {
       rafId = null;
-      const topObscured = isMobile ? (immersiveHidden ? 0 : (effectiveTopOverlayHeight || (isStatsCardExpanded ? 216 : 116))) : 0;
+      // Same frozen base the visual crosshair uses, so the reported crosshair
+      // coordinates and the drawn crosshair can never disagree.
+      const baseTopObscured = stableBaseStatsHeightRef.current || effectiveTopOverlayHeight || 116;
+      const topObscured = isMobile ? (immersiveHidden ? 0 : baseTopObscured) : 0;
       const bottomObscured = immersiveHidden ? 0 : ((areStopCardsVisible && !immersiveHidden) ? stopCardsHeight : 0);
       const verticalShift = Math.round((bottomObscured - topObscured) / 2) + 5;
       const size = map.getSize();
