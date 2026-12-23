@@ -735,14 +735,19 @@ function Dashboard() {
         return (Number(a.stop_order) || 0) - (Number(b.stop_order) || 0);
       });
 
-      // Incomplete: pending last; within non-pending sort by stop_order (preserves optimizer result)
-      // Cycling markers (is_cycling_marker=true) are never treated as pending — sort like active stops
+      // Incomplete: stop_order only (owner report Dec 23 2026).
+      //
+      // "even the start button is not resquencing the stop order numbers." The
+      // Start button DID re-sequence the route — the client engine wrote 1..33 with
+      // the started stop first — but the cards are ordered from THIS list, which
+      // still floated every pending stop behind every accepted one before reading
+      // stop_order. Each card prints its raw stop_order, so the strip read #1, #9,
+      // #25 ... then #2, #3, #4: the numbers looked un-sequenced even when the route
+      // was perfectly numbered. This is the same status-outranks-stop_order rule
+      // removed from the renumber pass, the card sort and the save sort in w611 —
+      // this copy feeds display_stop_order and the card order, so it was the one
+      // actually on screen. Status never defines the sequence; the optimizer does.
       let sortedIncomplete = [...incomplete].sort((a, b) => {
-        const aPending = a.status === 'pending' && !a.is_cycling_marker;
-        const bPending = b.status === 'pending' && !b.is_cycling_marker;
-        if (aPending && !bPending) return 1;
-        if (!aPending && bPending) return -1;
-
         const ao = Number(a.stop_order), bo = Number(b.stop_order);
         const hao = Number.isFinite(ao) && ao > 0;
         const hbo = Number.isFinite(bo) && bo > 0;

@@ -170,7 +170,7 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
   // Sort finished by actual_delivery_time (cycling markers treated equally)
   const sortedFinished = [...finishedDeliveries].sort((a, b) => getCompletionTime(a) - getCompletionTime(b));
 
-  // Sort incomplete: existing stop_order (route sequence), pending last.
+  // Sort incomplete: existing stop_order (route sequence). Status is NOT a key.
   // OWNER DIRECTION (Dec 9 2026): "the entire route numbered for the stop order
   // numbers in the current order it's in." The cards order incomplete stops by
   // stop_order only, so this pass must use the SAME key — it used to float the

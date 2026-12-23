@@ -341,8 +341,9 @@ const HorizontalPickupCards = React.forwardRef((props, ref) => {
 
   // Dashboard ordering:
   // - All Drivers mode: sort by actual_delivery_time (most recent first), then arrival_time, then stop_order
-  // - Single driver mode: finished stops first (by actual_delivery_time), then incomplete by stop_order/ETA,
-  //   then pending last. This prevents finished/incomplete mixing even if stop_order values overlap.
+  // - Single driver mode: finished stops first (by actual_delivery_time), then incomplete by stop_order/ETA.
+  //   Status is never a sequence key (owner report Dec 23 2026). Finished/incomplete separation is
+  //   preserved even if stop_order values overlap.
   const FINISHED_DISPLAY = ['completed', 'failed', 'cancelled'];
   const sortedPickupCards = [...validCards].sort((a, b) => {
     if (!a || !b) return 0;

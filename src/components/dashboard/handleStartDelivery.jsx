@@ -168,8 +168,10 @@ export async function handleStartDelivery({
     //     (same rule as repair passes — values only change if stale)
     //   - the started stop: K+1 (the current next position)
     //   - remaining incomplete stops (cycling markers INCLUDED): K+2..N,
-    //     preserving their existing relative order (stop_order, ETA tie-break,
-    //     pending last)
+    //     preserving their existing relative order (stop_order, ETA tie-break).
+    //     NOT pending last (owner report Dec 23 2026 — status is never a sequence
+    //     key; the same rule was removed from the renumber pass, the card sort, the
+    //     save sort and the dashboard display order).
     const finishedStopsLocal = driverLocalDeliveries
       .filter((d) => d && finishedStatuses.has(String(d.status || '')));
     const finishedSorted = [...finishedStopsLocal].sort((a, b) => {
@@ -181,9 +183,6 @@ export async function handleStartDelivery({
     const remainingIncomplete = driverLocalDeliveries
       .filter((d) => d && !finishedStatuses.has(String(d.status || '')) && d.id !== deliveryId)
       .sort((a, b) => {
-        const aPending = a.status === 'pending' && !a.is_cycling_marker;
-        const bPending = b.status === 'pending' && !b.is_cycling_marker;
-        if (aPending !== bPending) return aPending ? 1 : -1;
         const ao = Number(a.stop_order) || 0;
         const bo = Number(b.stop_order) || 0;
         if (ao > 0 && bo > 0 && ao !== bo) return ao - bo;
