@@ -892,3 +892,17 @@ html.auto-theme.dark [data-bulk-edit] button[role="combobox"]:disabled { color: 
     padding: 0;
   }
 }
+
+
+/* Devices panel on a phone (owner request Dec 23 2026): a full-screen sheet must
+   appear at its final size. The dialog primitive's zoom-in-95 + slide-in-from-
+   left/top-1/2 entrance starts it as a small box near the centre and grows it,
+   which read as an odd mini overlay that then stretches. Only this sheet opts
+   out, so every other dialog keeps its entrance. */
+.rx-sheet-fullscreen,
+.rx-sheet-fullscreen[data-state="open"],
+.rx-sheet-fullscreen[data-state="closed"] {
+  animation: none !important;
+  transition: none !important;
+  transform: none !important;
+}

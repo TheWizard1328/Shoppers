@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from 'react-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -496,6 +496,15 @@ export function SettingsDialog({
   contentClassName = 'max-w-md',
   contentStyle,
   mainAreaCentered = false,
+  // OWNER REQUEST (Dec 23 2026, Devices panel): "On larger screen devices I want it
+  // fully centered in the middle of the screen, not just centered on the main area
+  // including the side bar. And for mobile devices it has some kind of odd initial
+  // mini overlay that centers and then stretches it across the screen, but not
+  // completely across ... on narrower screened mobile devices it should be full
+  // screen." fullScreenOnMobile makes the phone layout a true full-screen sheet
+  // (no width cap, no zoom/slide entrance, no late measurement) between the real
+  // header and bottom nav; desktop centres on the WHOLE viewport.
+  fullScreenOnMobile = false,
 }) {
   const [leftInset, setLeftInset] = useState(0);
 
@@ -530,7 +539,10 @@ export function SettingsDialog({
     };
   }, []);
 
-  useEffect(() => {
+  // useLayoutEffect (not useEffect) so the band is known BEFORE the first paint of
+  // the sheet. With useEffect the first frame used the fallback box and the real
+  // band landed a frame later, which is the "mini overlay that then stretches".
+  useLayoutEffect(() => {
     if (!open || !isMobile) { setBand(null); return undefined; }
     const measure = () => {
       try {
@@ -589,7 +601,7 @@ export function SettingsDialog({
         // visible area, so the height is capped in dvh and the body scrolls.
         overlayClassName={isMobile ? 'z-[10299]' : undefined}
         className={isMobile
-          ? `min-w-0 w-full max-w-none rounded-none p-0 flex flex-col overflow-hidden translate-x-0 translate-y-0 left-0 right-0 z-[10300] ${contentClassName}`
+          ? `min-w-0 w-full max-w-none rounded-none p-0 flex flex-col overflow-hidden translate-x-0 translate-y-0 left-0 right-0 z-[10300] ${fullScreenOnMobile ? 'rx-sheet-fullscreen border-x-0' : ''} ${fullScreenOnMobile ? '' : contentClassName}`
           : `w-full min-w-0 max-h-[85dvh] overflow-y-auto overflow-x-hidden overscroll-contain px-3 sm:px-4 py-4 max-w-[calc(100vw-1rem)] z-[10200] ${contentClassName}`}
         style={isMobile ? {
           // Pinned to the measured band: top edge on the mobile header's bottom
@@ -609,6 +621,22 @@ export function SettingsDialog({
           // close animation is untouched. (Setting `bottom` together with
           // `height: auto` did NOT centre it: both insets made the browser fill
           // the band, which is the "huge padding top and bottom" he saw.)
+          ...(fullScreenOnMobile ? {
+            // FULL-SCREEN SHEET: pinned to the band between the real mobile header
+            // and bottom nav, edge to edge. The band is measured synchronously
+            // before first paint (see the layout effect above), and until it is
+            // known the sheet uses the safe-area fallback, so it never paints as
+            // a small centred box and then grows. No maxWidth from the caller.
+            top: band ? `${band.top}px` : 'var(--app-inset-top, 0px)',
+            translate: '0 0',
+            left: 0,
+            right: 0,
+            width: '100vw',
+            maxWidth: '100vw',
+            height: band ? `${band.height}px` : 'calc(100dvh - var(--app-inset-top, 0px) - var(--app-inset-bottom, 0px))',
+            maxHeight: band ? `${band.height}px` : 'calc(100dvh - var(--app-inset-top, 0px) - var(--app-inset-bottom, 0px))',
+            animation: 'none',
+          } : {
           top: band
             ? `${band.top + Math.round(band.height / 2)}px`
             : 'calc(var(--app-inset-top, 0px) + (100dvh - var(--app-inset-top, 0px) - var(--app-inset-bottom, 0px) - 64px) / 2)',
@@ -616,6 +644,7 @@ export function SettingsDialog({
           height: 'auto',
           maxHeight: band ? `${band.height}px` : 'calc(100dvh - var(--app-inset-top, 0px) - var(--app-inset-bottom, 0px) - 64px)',
           ...(contentStyle || {}),
+          }),
         } : {
           // ── SAFE-AREA FIT (owner report Dec 21 2026, iOS: "the entire panel
           // for the notification settings is too low of a Z level. it is getting
@@ -655,7 +684,10 @@ export function SettingsDialog({
           // its FULL max-height, so a short panel was still band-tall with the card
           // floating in the middle. `flex-initial` (0 1 auto) makes the body take its
           // own content height and only shrink, and scroll, when the band caps it.
-          ? <div className="flex-initial min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-2">{children}</div>
+          // A full-screen sheet has a fixed height, so its body takes the rest of it
+          // (flex-1) and scrolls; the hugging flex-initial is only for the short,
+          // content-height panels.
+          ? <div className={`${fullScreenOnMobile ? 'flex-1' : 'flex-initial'} min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-2`}>{children}</div>
           : children}
       </DialogContent>
     </Dialog>
@@ -1228,7 +1260,10 @@ export default function Settings() {
         title="Devices"
         description="View and manage your registered devices."
         icon={Smartphone}
-        mainAreaCentered
+        // OWNER REQUEST (Dec 23 2026): desktop is centred on the WHOLE screen (no
+        // mainAreaCentered, which centred on the area right of the sidebar) and a
+        // phone gets a true full-screen sheet.
+        fullScreenOnMobile
         contentClassName="max-w-[96rem]"
         contentStyle={{ maxWidth: `min(${devicesLayout.widthPx || 576}px, calc(100vw - 1rem))` }}
       >
