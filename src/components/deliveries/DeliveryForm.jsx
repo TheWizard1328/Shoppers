@@ -2203,6 +2203,19 @@ export default function DeliveryForm({
       }
     } else {
       if (!delivery) hasLoadedPending.current = false;
+      // OWNER REPORT (Dec 23 2026): the Add To Route footer read "S: 0 P: 1" on a
+      // blank form. The queue was only ever cleared in the confirm branch above,
+      // i.e. only when a NEW (no id) delivery was staged. An existing staged row
+      // (a delivery staged earlier in the session, or an auto-created pickup that
+      // already has an id) therefore survived the close, so it reappeared as a
+      // phantom P count on every later open of the dialog — and Done would have
+      // re-saved that row. Cancel means discard: close the dialog with an empty
+      // queue. Nothing is deleted here, so a record that already exists is left
+      // exactly as it is.
+      if (!delivery && stagedDeliveries.length > 0) {
+        setStagedDeliveries([]);
+        setProjectedDeliveries([]);
+      }
       resumeDeliveryFormManagers().catch((error) => { console.warn('⚠️ [DeliveryForm] Failed to resume managers:', error); });
       flushPendingInterStoreOptimizations();
       import('../utils/deliveryFormActionHelpers').then(({ closeDeliveryFormAfterSave }) => closeDeliveryFormAfterSave({ handleClearForm, onCancel })).catch(()=>{handleClearForm();onCancel();});
