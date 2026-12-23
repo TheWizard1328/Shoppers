@@ -75,8 +75,29 @@ Deno.serve(async (req) => {
           created_by_team_member_id: ord.created_by_team_member_id || null,
           location_id: ord.location_id || null,
         } : { status: o.status, errors: o.body?.errors || null };
+        // The PAYMENT carries no team_member_id on this account; the ORDER does.
+        if (ord?.created_by_team_member_id) {
+          const tm = await sq(`/v2/team-members/${ord.created_by_team_member_id}`);
+          const t = tm?.body?.team_member;
+          out.orderTeamMember = t ? {
+            id: t.id,
+            given_name: t.given_name || null,
+            family_name: t.family_name || null,
+            full_name: [t.given_name, t.family_name].filter(Boolean).join(' ') || null,
+            status: t.status || null,
+          } : { status: tm.status, errors: tm.body?.errors || null };
+        }
       }
     }
+
+    // The app's own driver names, so the match rule can be checked against reality.
+    try {
+      const r = await fetch(`${Deno.env.get('BASE44_API_URL') || 'https://api.base44.com'}/api/apps/68570f3cd01bfa2d2408a9d6/entities/AppUser?limit=200`, {
+        headers: { 'x-api-key': String(Deno.env.get('BASE44_SERVICE_TOKEN') || Deno.env.get('BASE44_API_KEY') || '') },
+      });
+      const j = await r.json().catch(() => null);
+      out.appUsersProbe = { status: r.status, count: Array.isArray(j) ? j.length : (j?.data?.length ?? null) };
+    } catch { out.appUsersProbe = null; }
 
     return Response.json(out);
   } catch (err: any) {

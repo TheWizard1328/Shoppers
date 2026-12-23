@@ -227,7 +227,23 @@ async function resolvePaymentPayer(base44: any, accessToken: string, paymentId: 
       headers: { Authorization: `Bearer ${accessToken}`, 'Square-Version': '2025-01-23' },
     });
     const payJson = await payRes.json().catch(() => ({}));
-    const tmId = String(payJson?.payment?.team_member_id || '');
+    const payment = payJson?.payment || null;
+    // OWNER REPORT (Dec 22 2026, "it is still showing Mathew as the collector,
+    // Should be Robert"): on this account the PAYMENT carries team_member_id =
+    // null — the person who rang it lives on the ORDER (verified live on payment
+    // 2264NWm2xwmNAo4kL2RlziMsZILZY: payment.team_member_id null, order
+    // UNkYOFD8ufgfPobmdUXfy4pwfzRZY created_by_team_member_id TM2SR1v2a4IF6QC4).
+    // So read the payment first and fall back to the order, which is where Square
+    // records who built the sale.
+    let tmId = String(payment?.team_member_id || '');
+    if (!tmId && payment?.order_id) {
+      const orderRes = await fetch(`https://connect.squareup.com/v2/orders/${payment.order_id}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${accessToken}`, 'Square-Version': '2025-01-23' },
+      });
+      const orderJson = await orderRes.json().catch(() => ({}));
+      tmId = String(orderJson?.order?.created_by_team_member_id || '');
+    }
     if (tmId) {
       let tmName = __teamMemberName.get(tmId) || '';
       if (!tmName) {
