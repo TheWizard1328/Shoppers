@@ -1496,6 +1496,23 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         return; // both sources failed — keep previous rows
       }
 
+      // REFUNDED SET (owner report Dec 22 2026): "I just marked Susan McKay's COD
+      // as Refunded and all it did was remove it from the Balances list." The Dec
+      // 19 rule says a PROCESSED refund MOVES to Collected with a Refunded badge,
+      // but this pass only ever reads today + yesterday by delivery date plus the
+      // card-spend stamps, so refunding a COD from an earlier delivery (her Dec 18
+      // Scona COD) dropped the row off the page entirely. One narrow read brings
+      // it back for the business day it was marked Refunded, and refundKeepOk
+      // below keeps it exactly that long.
+      const refundFloor = `${yesterdayEdm}T00:00:00Z`;
+      const refundedRows = await readDeliveries({ cod_refunded_at: { $gte: refundFloor } }, 'refunded-today');
+      if (refundedRows !== null) {
+        collect(refundedRows);
+      } else if (idbAll) {
+        collect(idbAll.filter((d) => {const rf = String(d?.cod_refunded_at || '');return !!rf && rf >= refundFloor;}));
+        console.log('[SquareBalances] collected-today refunded set from IDB (server read rate-limited)');
+      }
+
       // ── CASH-SWIPED COLLECTIONS (owner report Nov 5 2026, Bonnie Doon card) ──
       // "There is at least 1 multi swipe collection today for $44.83 that
       // includes 3 Cash collected CODs from yesterday and today. These should be

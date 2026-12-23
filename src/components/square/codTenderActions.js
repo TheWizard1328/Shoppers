@@ -275,11 +275,17 @@ export async function refundCodDelivery({ deliveryId }) {
     // collected on a card. A cash/cheque COD that gets refunded never touched
     // the card, so it must not add a card credit. Stamped before cod_payments
     // is cleared, because that is the only place the original tender lives.
-    const origTender = payments
+    // A REFUND REQUEST row is NOT a collection (owner report Dec 22 2026): her COD
+    // only ever carried a 'Refund' row, so the stamp recorded the original tender
+    // as 'refund' — neither card nor cash. The credit side reads an EMPTY tender
+    // as "money was on the card", which is the truth for a COD that was never
+    // collected, so a request row is skipped and no real tender leaves it blank.
+    const realTenders = payments
       .map((pm) => String(pm?.type || '').toLowerCase())
-      .find((t) => t === 'debit' || t === 'credit')
-      || String(payments[0]?.type || '').toLowerCase()
-      || 'cash';
+      .filter((t) => t && !t.startsWith('refund'));
+    const origTender = realTenders.find((t) => t === 'debit' || t === 'credit')
+      || realTenders[0]
+      || '';
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' });
     const noteSuffix = `Original COD of $${amount.toFixed(2)} was refunded on ${today}.`;
     const existingNote = String(d.delivery_notes || '');

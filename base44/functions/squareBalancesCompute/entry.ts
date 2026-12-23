@@ -254,7 +254,14 @@ async function computeSummary(b44, userId) {
   for (const d of completedAll) {
     if (!d?.id || seenDelivId.has(String(d.id))) continue; // tail overlap
     seenDelivId.add(String(d.id));
-    if (d?.status !== 'completed' || !isCountedCredits(d)) continue;
+    // A REFUND IS NOT A COLLECTION (owner report Dec 22 2026): mirrors the client
+    // summary — the refund credit is gated by WHEN THE REFUND HAPPENED, not by
+    // the collection window, so refunding a COD already counted at the last
+    // true-up credits the card instead of moving nothing.
+    const _refundStamp = String(d?.cod_refunded_at || '');
+    const _refundMs = _refundStamp ? new Date(_refundStamp).getTime() : null;
+    const refundSinceTrueUp = _refundMs != null && Number.isFinite(_refundMs) && (tuMs == null || _refundMs >= tuMs);
+    if (d?.status !== 'completed' || (!isCountedCredits(d) && !refundSinceTrueUp)) continue;
     const payments = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
     const cardPayments = payments.filter((p) => ['debit', 'credit'].includes(String(p?.type || '').toLowerCase()) && Number(p?.amount) > 0);
     // OWNER REPORT (Nov 29 2026): mirror of the client summary — a COD

@@ -674,8 +674,27 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
     swipeIdx.get(k).push(r);
   }
   const collectFrom = (d) => {
-    if (d?.status !== 'completed' || !isCounted(d)) return;
+    if (d?.status !== 'completed') return;
     const payments = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
+    // ── A REFUND IS NOT A COLLECTION (owner report Dec 22 2026) ──────────────
+    // "I just marked Susan McKay's COD as Refunded and all it did was remove it
+    // from the Balances list. It did not add the COD amount back to the card
+    // balance like it was supposed to."
+    // The refund credit sat behind the COLLECTION window (isCounted: finished
+    // after trued_up_at, or dated today), so refunding a COD that was already
+    // counted at the last true-up credited NOTHING: the row left Uncollected and
+    // the card never moved. Her $35 (Scona on the Callingwood card, delivered
+    // Dec 18) was stamped Refunded at 03:46:42Z, five seconds AFTER the
+    // 03:46:37Z true-up, and still credited nothing because the delivery DATE
+    // predates the true-up's day. A refund returns money that was already off
+    // the card, so it is gated by WHEN THE REFUND HAPPENED, not by the
+    // collection window: stamped at or after the last true-up it credits now and
+    // the next true-up absorbs it; a refund already baked into the trued-up
+    // balance stays neutral so it can never credit twice.
+    const _refundStamp = String(d?.cod_refunded_at || '');
+    const _refundMs = _refundStamp ? new Date(_refundStamp).getTime() : null;
+    const refundSinceTrueUp = _refundMs != null && Number.isFinite(_refundMs) && (tuMs == null || _refundMs >= tuMs);
+    if (!isCounted(d) && !refundSinceTrueUp) return;
     const cardPayments = payments.filter((p) =>
       ['debit', 'credit'].includes(String(p?.type || '').toLowerCase()) && Number(p?.amount) > 0);
     // OWNER REPORT (Nov 29 2026): a COD collected on a card for a patient from
