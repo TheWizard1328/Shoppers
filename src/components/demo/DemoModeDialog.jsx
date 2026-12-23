@@ -275,6 +275,7 @@ export default function DemoModeDialog({ open, onOpenChange }) {
                     {weekResult.stats?.interstore > 0 && <span>InterStore: {weekResult.stats.interstore}</span>}
                     {weekResult.stats?.failed > 0 && <span>Failed: {weekResult.stats.failed}</span>}
                     {weekResult.stats?.returns > 0 && <span>Returns: {weekResult.stats.returns}</span>}
+                    {weekResult.stats?.failed_writes > 0 && <span className="text-amber-600">Not saved: {weekResult.stats.failed_writes}</span>}
                   </div>
                 </div>
               )}

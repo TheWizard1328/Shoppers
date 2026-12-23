@@ -249,6 +249,51 @@ function sortNearestNeighbor(store: typeof STORES[0], patients: any[]) {
 }
 
 // ═══════════════════════════════════════════════════════════════
+// Batched writes
+// ═══════════════════════════════════════════════════════════════
+// OWNER REPORT (Dec 23 2026): "Generate Realistic Week is failing after a 15 sec
+// timeout error." This function awaited one entity write at a time — roughly 1,300
+// of them (a brand-new DemoPatient for EVERY stop, plus a DemoRoute per stop) — so
+// a week took minutes and the client's 15s axios cap killed the call before the
+// function ever answered. Nothing was wrong with the data it produced.
+//
+// Two changes: rows are written in parallel batches instead of one-by-one, and
+// patients are created once per store and reused across the week (which is also
+// how real data looks — a patient recurs, and the projection engine needs that).
+const WRITE_BATCH = 15;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const createMany = async (entity: any, rows: any[]) => {
+  const out: any[] = [];
+  for (let i = 0; i < rows.length; i += WRITE_BATCH) {
+    const chunk = rows.slice(i, i + WRITE_BATCH);
+    // One retry per row: a burst of parallel writes can brush the entity rate
+    // limiter, and a silently dropped demo row is worse than a slower run.
+    const created = await Promise.all(chunk.map(async (row) => {
+      try {
+        return await entity.create(row);
+      } catch (_) {
+        await sleep(250);
+        try { return await entity.create(row); } catch (_) { return null; }
+      }
+    }));
+    out.push(...created);
+  }
+  return out;
+};
+
+const deleteMany = async (entity: any, ids: string[]) => {
+  let failed = 0;
+  for (let i = 0; i < ids.length; i += WRITE_BATCH) {
+    const chunk = ids.slice(i, i + WRITE_BATCH);
+    const results = await Promise.all(chunk.map((id) => entity.delete(id).then(() => true).catch(() => false)));
+    failed += results.filter((ok) => !ok).length;
+  }
+  return failed;
+};
+
+// ═══════════════════════════════════════════════════════════════
 // Main Handler
 // ═══════════════════════════════════════════════════════════════
 Deno.serve(async (req) => {
@@ -281,32 +326,22 @@ Deno.serve(async (req) => {
         db.entities.DemoStore.filter({}, 'created_date', 500, 0),
       ]);
 
-      // Paginate and delete all
-      const deleteAll = async (entity: string, items: any[]) => {
-        let all = items;
-        let skip = 500;
-        while (all.length === 500) {
-          const next = await (db.entities as any)[entity].filter({}, 'created_date', 500, skip);
-          all = next;
-          skip += 500;
-        }
-        // Delete in batches
-        for (const item of items) {
-          await (db.entities as any)[entity].delete(item.id).catch(() => {});
-        }
-      };
-
-      await Promise.all([
-        ...routes.map((r: any) => db.entities.DemoRoute.delete(r.id).catch(() => {})),
-        ...patients.map((p: any) => db.entities.DemoPatient.delete(p.id).catch(() => {})),
-        ...appUsers.map((u: any) => db.entities.DemoAppUser.delete(u.id).catch(() => {})),
-        ...stores.map((s: any) => db.entities.DemoStore.delete(s.id).catch(() => {})),
-      ]);
+      // Delete in parallel batches (a 500-wide Promise.all used to fire every
+      // delete at once, which the entity rate limiter partly dropped, leaving
+      // stale demo rows behind for the next run to trip over).
+      // Sequential per entity so concurrency stays at WRITE_BATCH, not 4x it.
+      let deleteFailures = 0;
+      deleteFailures += await deleteMany(db.entities.DemoRoute, routes.map((r: any) => r.id));
+      deleteFailures += await deleteMany(db.entities.DemoPatient, patients.map((p: any) => p.id));
+      deleteFailures += await deleteMany(db.entities.DemoAppUser, appUsers.map((u: any) => u.id));
+      deleteFailures += await deleteMany(db.entities.DemoStore, stores.map((s: any) => s.id));
+      if (deleteFailures > 0) console.log(`[generateDemoWeekV2] ${deleteFailures} old demo rows could not be deleted`);
     }
 
     // ── Create DemoAppUsers ──
+    const demoUserRows: any[] = [];
     for (const d of DRIVERS) {
-      await db.entities.DemoAppUser.create({
+      demoUserRows.push({
         user_id: d.user_id,
         app_roles: d.role === 'primary' ? ['admin', 'driver'] : ['driver'],
         user_name: d.name,
@@ -328,10 +363,12 @@ Deno.serve(async (req) => {
       });
       stats.drivers++;
     }
+    await createMany(db.entities.DemoAppUser, demoUserRows);
 
     // ── Create DemoStores ──
+    const demoStoreRows: any[] = [];
     for (const s of STORES) {
-      await db.entities.DemoStore.create({
+      demoStoreRows.push({
         name: s.name,
         abbreviation: s.abbr,
         address: s.address,
@@ -363,6 +400,7 @@ Deno.serve(async (req) => {
       });
       stats.stores++;
     }
+    await createMany(db.entities.DemoStore, demoStoreRows);
 
     // ── Create DemoSettings ──
     const existingSettings = await db.entities.DemoSettings.filter({ user_id: user.id });
@@ -374,13 +412,39 @@ Deno.serve(async (req) => {
 
     // ── Generate Week of Routes ──
     const weekPlan = buildWeekPlan();
+    const routeRows: any[] = [];
     const stopIdSet = new Set<string>();
     const genStopId = () => { let id: string; do { id = genId(3); } while (stopIdSet.has(id)); stopIdSet.add(id); return id; };
 
-    // Store patient pools (reuse across days for same store)
+    // Store patient pools — created ONCE per store and reused all week, so a
+    // patient recurs across days instead of every stop inventing a new record.
     const patientPools: Map<string, any[]> = new Map();
     for (const s of STORES) {
-      patientPools.set(s.id, generatePatients(s, 25));
+      const rows = generatePatients(s, 25).map((pt: any) => ({
+        store_id: s.id,
+        full_name: pt.full_name,
+        patient_id: `DEMO-P-${s.abbr}-${genId(5)}`,
+        address: pt.address,
+        latitude: pt.latitude,
+        longitude: pt.longitude,
+        distance_from_store: pt.distance_from_store,
+        phone: pt.phone,
+        notes: pt.notes,
+        mailbox_ok: pt.mailbox_ok,
+        call_upon_arrival: pt.call_upon_arrival,
+        ring_bell: pt.ring_bell,
+        dont_ring_bell: pt.dont_ring_bell,
+        back_door: pt.back_door,
+        time_window_start: pt.time_window_start,
+        time_window_end: pt.time_window_end,
+        status: 'active',
+        is_demo: true,
+      }));
+      const created = (await createMany(db.entities.DemoPatient, rows)).filter(Boolean);
+      stats.patients += created.length;
+      // Keep the generated fields alongside the stored record so the delivery loop
+      // can still read coordinates and windows off the pool entry.
+      patientPools.set(s.id, created.map((rec: any, i: number) => ({ ...rows[i], ...rec })));
     }
 
     for (let dayIdx = 0; dayIdx < weekPlan.length; dayIdx++) {
@@ -424,7 +488,7 @@ Deno.serve(async (req) => {
         if (slot.useCycling && store.cycling) {
           // Cycling Start marker (driving to cycling location)
           const cycleStartStopId = genStopId();
-          await db.entities.DemoRoute.create({
+          routeRows.push({
             delivery_id: `DEMO-CYC-START-${store.abbr}-${driver.name}-${dateStr}`,
             patient_id: '',
             driver_id: driver.user_id,
@@ -457,7 +521,7 @@ Deno.serve(async (req) => {
 
           // Cycling End marker (cycling to store)
           const cycleEndStopId = genStopId();
-          await db.entities.DemoRoute.create({
+          routeRows.push({
             delivery_id: `DEMO-CYC-END-${store.abbr}-${driver.name}-${dateStr}`,
             patient_id: '',
             driver_id: driver.user_id,
@@ -494,7 +558,7 @@ Deno.serve(async (req) => {
         if (slot.isp) {
           const ispStopId = genStopId();
           const ispTime = addMin(pickupWindow.start, -30); // ISP happens 30 min before regular pickup
-          await db.entities.DemoRoute.create({
+          routeRows.push({
             delivery_id: `DEMO-ISP-${store.abbr}-${driver.name}-${dateStr}`,
             patient_id: '',
             driver_id: driver.user_id,
@@ -526,7 +590,7 @@ Deno.serve(async (req) => {
 
         // ── Create Store Pickup (en_route) ──
         const pickupActualTime = buildDT(dayDate, addMin(pickupWindow.start, randInt(3, 15)));
-        await db.entities.DemoRoute.create({
+        routeRows.push({
           delivery_id: `DEMO-PICKUP-${store.abbr}-${driver.name}-${dateStr}-${slotKey.toUpperCase()}`,
           patient_id: '',
           driver_id: driver.user_id,
@@ -585,29 +649,9 @@ Deno.serve(async (req) => {
           const actualTime = (status === 'completed' || status === 'failed' || status === 'cancelled')
             ? buildDT(dayDate, deliveryTime) : '';
 
-          // Create or get patient record
-          let patientId = `DEMO-P-${store.abbr}-${genId(5)}`;
-          let createdPatient = await db.entities.DemoPatient.create({
-            store_id: store.id,
-            full_name: patient.full_name,
-            patient_id: patientId,
-            address: patient.address,
-            latitude: patient.latitude,
-            longitude: patient.longitude,
-            distance_from_store: patient.distance_from_store,
-            phone: patient.phone,
-            notes: patient.notes,
-            mailbox_ok: patient.mailbox_ok,
-            call_upon_arrival: patient.call_upon_arrival,
-            ring_bell: patient.ring_bell,
-            dont_ring_bell: patient.dont_ring_bell,
-            back_door: patient.back_door,
-            time_window_start: patient.time_window_start,
-            time_window_end: patient.time_window_end,
-            status: 'active',
-            is_demo: true,
-          }).catch(() => null);
-          if (createdPatient) stats.patients++;
+          // Patient already exists in the store's pool — no per-stop write.
+          const createdPatient = patient;
+          const patientId = patient.id || patient.patient_id;
 
           const deliveryStopId = genStopId();
 
@@ -617,9 +661,9 @@ Deno.serve(async (req) => {
           const isOversized = Math.random() < 0.08;
           const needsSignature = Math.random() < 0.35;
 
-          await db.entities.DemoRoute.create({
+          routeRows.push({
             delivery_id: `DEMO-DEL-${store.abbr}-${driver.name}-${dateStr}-${slotKey.toUpperCase()}-${i+1}`,
-            patient_id: createdPatient?.id || patientId,
+            patient_id: patientId,
             driver_id: driver.user_id,
             driver_name: driver.name,
             created_by_app_user_id: user.id,
@@ -666,9 +710,9 @@ Deno.serve(async (req) => {
               // Retry next day
               const retryDate = addDays(dayDate, 1);
               const retryDateStr = fmtDate(retryDate);
-              await db.entities.DemoRoute.create({
+              routeRows.push({
                 delivery_id: `DEMO-RETRY-${store.abbr}-${driver.name}-${retryDateStr}-${i+1}`,
-                patient_id: createdPatient?.id || patientId,
+                patient_id: patientId,
                 driver_id: driver.user_id,
                 driver_name: driver.name,
                 created_by_app_user_id: user.id,
@@ -695,7 +739,7 @@ Deno.serve(async (req) => {
             } else {
               // Return to store
               stats.returns++;
-              await db.entities.DemoRoute.create({
+              routeRows.push({
                 delivery_id: `DEMO-RETURN-${store.abbr}-${driver.name}-${dateStr}-${i+1}`,
                 patient_id: '',
                 driver_id: driver.user_id,
@@ -729,7 +773,7 @@ Deno.serve(async (req) => {
             // Insert ISD in the middle of the route
             const isdStopId = genStopId();
             const isdTime = m2h(lastTimeMin + 15);
-            await db.entities.DemoRoute.create({
+            routeRows.push({
               delivery_id: `DEMO-ISD-${store.abbr}-${driver.name}-${dateStr}-${slotKey.toUpperCase()}`,
               patient_id: '',
               driver_id: driver.user_id,
@@ -764,6 +808,11 @@ Deno.serve(async (req) => {
       }
     }
 
+    // ── Flush the buffered stops ──
+    const writtenStops = await createMany(db.entities.DemoRoute, routeRows);
+    const failedStops = routeRows.length - writtenStops.filter(Boolean).length;
+    if (failedStops > 0) console.log(`[generateDemoWeekV2] ${failedStops} of ${routeRows.length} stops failed to write`);
+
     // ── Final count ──
     const finalRoutes = await db.entities.DemoRoute.filter({}, 'created_date', 1, 0);
 
@@ -772,6 +821,7 @@ Deno.serve(async (req) => {
       week_start: fmtDate(weekStart),
       stats: {
         ...stats,
+        failed_writes: failedStops,
         total_routes_in_db: (await db.entities.DemoRoute.filter({}, 'created_date', 500, 0)).length,
       },
     });

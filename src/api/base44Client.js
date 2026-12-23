@@ -45,6 +45,13 @@ const LONG_TIMEOUT_FUNCTIONS = new Set([
   'squareSyncOnline',
   'squareFetchPmts',
   'squareMirrorCatalog',
+  // Demo generation (owner report Dec 23 2026: "Generate Realistic Week is failing
+  // after a 15 sec timeout error"). Both generators write hundreds of demo rows and
+  // legitimately need 20-40s; the global 15s cap killed the call mid-write, so the
+  // dialog showed "timeout of 15000ms exceeded" and the demo was left half built.
+  // The server side is now batched too, and these two get the long cap.
+  'generateDemoWeekV2',
+  'generateDemoData',
 ]);
 const LONG_TIMEOUT_MS = 120000;
 // ── SILENT BACKGROUND HOUSEKEEPING (owner report Nov 4 2026) ────────────────
