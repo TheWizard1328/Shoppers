@@ -1,4 +1,5 @@
 import { isCapacitorNativeApp, getCapacitorPlatform } from './locationProviders/capacitorRuntime';
+import { notePushShown } from './pushPrecedence';
 import { base44 } from '@/api/base44Client';
 
 // ── In-app navigation helper for BrowserRouter ────────────────────────────
@@ -258,6 +259,14 @@ export async function initNativePushNotifications(userId) {
         // Store for debugging — user can check window.__receivedPushNotifs
         if (!window.__receivedPushNotifs) window.__receivedPushNotifs = [];
         window.__receivedPushNotifs.push({ ts: Date.now(), title: notifTitle, body: notifBody, data: extraData, isInteractive });
+
+        // IN-APP PRECEDENCE (owner request Dec 22 2026): this device displayed
+        // the push, so the matching in-app pop-up must stay silent and leave the
+        // message in the message section. The web path reports the same thing
+        // from the service worker.
+        try {
+          notePushShown({ messageId: extraData.message_id || extraData.messageId || null, body: notifBody });
+        } catch (_) { /* never break push handling */ }
 
         // ── EMERGENCY STAND-DOWN (owner request Nov 14 2026) ─────────────────
         // A cancellation is the opposite of an alarm: no siren, no full-screen

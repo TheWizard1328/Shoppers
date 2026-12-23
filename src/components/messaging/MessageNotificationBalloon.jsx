@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { parseEntityTimestamp } from '@/components/utils/localTimeHelper';
+import { decideInAppPopup, playInAppTone, installPushArrivalBridge } from '@/components/utils/pushPrecedence';
 import { X, MessageCircle } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { base44 } from '@/api/base44Client';
@@ -21,6 +22,16 @@ export default function MessageNotificationBalloon({ currentUser, onOpenConversa
   const [updatePromptMeta, setUpdatePromptMeta] = useState(null);
   const [lastSeenMessageId, setLastSeenMessageId] = useState(null);
   const autoDismissTimeoutRef = useRef(null);
+  // A pop-up now waits for its push (up to 10s) before it decides to draw, so a
+  // newer message must be able to win: only the newest decision may set state.
+  const decisionSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    installPushArrivalBridge();
+    return () => { mountedRef.current = false; };
+  }, []);
 
   useEffect(() => {
     if (!currentUser?.id) return;
@@ -30,6 +41,56 @@ export default function MessageNotificationBalloon({ currentUser, onOpenConversa
     if (storedLastSeen) {
       setLastSeenMessageId(storedLastSeen);
     }
+
+    /**
+     * PUSH TAKES PRECEDENCE (owner request Dec 22 2026). The message itself is
+     * already in the message section either way; this only decides whether the
+     * pop-up draws.
+     *  - push live on this device and the push arrived -> stay silent
+     *  - push live but nothing arrived inside the grace window -> draw + chime
+     *  - push off on this device -> draw + chime so the driver still hears it
+     */
+    const presentMessage = async (message) => {
+      if (!message?.id || !mountedRef.current) return;
+      const currentLastSeen = localStorage.getItem(`lastSeenMessageId_${currentUser.id}`);
+      if (message.id === currentLastSeen) return;
+
+      const seq = ++decisionSeqRef.current;
+      let decision;
+      try {
+        decision = await decideInAppPopup({ messageId: message.id, content: message.content });
+      } catch (_) {
+        decision = { show: true, tone: false, reason: 'decision_failed' };
+      }
+      // A newer message, or an unmount, wins over this one.
+      if (!mountedRef.current || seq !== decisionSeqRef.current) return;
+
+      if (!decision.show) {
+        // Mark it handled as well. The message stays unread in the message
+        // section, but a later 'update' event on it (an unread flag change)
+        // must not re-run this decision and pop up something the driver was
+        // already notified about.
+        setLastSeenMessageId(message.id);
+        localStorage.setItem(`lastSeenMessageId_${currentUser.id}`, message.id);
+        console.log('[MessageBalloon] push took precedence, pop-up suppressed:', decision.reason, message.id);
+        return;
+      }
+
+      console.log('[MessageBalloon] pop-up shown:', decision.reason, message.id);
+      if (decision.tone) playInAppTone();
+
+      setNotification(message);
+      setLastSeenMessageId(message.id);
+      localStorage.setItem(`lastSeenMessageId_${currentUser.id}`, message.id);
+
+      if (autoDismissTimeoutRef.current) {
+        clearTimeout(autoDismissTimeoutRef.current);
+      }
+
+      autoDismissTimeoutRef.current = setTimeout(() => {
+        setNotification(null);
+      }, 8000);
+    };
 
     const handleRealtimeMessage = (payload) => {
       const event = payload?.detail || payload;
@@ -57,21 +118,7 @@ export default function MessageNotificationBalloon({ currentUser, onOpenConversa
         // balloon for them. App-update broadcasts are handled above via UpdateAppPrompt
         // regardless of this flag, so the update prompt still reaches everyone.
         if (suppressBalloon) return;
-        const currentLastSeen = localStorage.getItem(`lastSeenMessageId_${currentUser.id}`);
-
-        if (event.data.id !== currentLastSeen) {
-          setNotification(event.data);
-          setLastSeenMessageId(event.data.id);
-          localStorage.setItem(`lastSeenMessageId_${currentUser.id}`, event.data.id);
-
-          if (autoDismissTimeoutRef.current) {
-            clearTimeout(autoDismissTimeoutRef.current);
-          }
-
-          autoDismissTimeoutRef.current = setTimeout(() => {
-            setNotification(null);
-          }, 8000);
-        }
+        presentMessage(event.data);
       }
     };
 

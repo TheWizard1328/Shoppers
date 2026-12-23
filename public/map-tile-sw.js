@@ -876,9 +876,28 @@ self.addEventListener('push', (event) => {
 
   event.waitUntil(Promise.all([
     self.registration.showNotification(title, options),
-    updatePushLastUsed()
+    updatePushLastUsed(),
+    // IN-APP PRECEDENCE (owner request Dec 22 2026): tell every open window that
+    // this push was actually displayed, so the matching in-app pop-up can stay
+    // silent. Without this report the pop-up has no way to know a push landed
+    // and would draw on top of the notification the driver already has.
+    announcePushToClients({
+      messageId: (payload.data && payload.data.message_id) || null,
+      tag: payload.tag || null,
+      body: payload.body || ''
+    })
   ]));
 });
+
+/** Post "a push was displayed" to every open window of this app. */
+async function announcePushToClients(info) {
+  try {
+    const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of list) {
+      try { client.postMessage({ type: 'rx-push-shown', ...info }); } catch (_) { /* gone */ }
+    }
+  } catch (_) { /* no clients, nothing to suppress */ }
+}
 
 
 
