@@ -777,172 +777,78 @@ async function _performRouteOptimizationInner({
       // Features that regenerate polylines without resequencing (completed-route
       // regenerator, deviation editor, breadcrumb edits) still call the standalone
       // generator directly and are untouched.
+      // ── ONE FULL REDRAW, NO RULES (owner directive Dec 23 2026) ───────────
+      // "the polyline redraw should just be a 'full' redraw of the current stops
+      // new order. there should be no rules needed, just redraw all the polylines
+      // for all active stops even if their order did not change compared to the
+      // stop before it. Just repolyline all active stops."
+      //
+      // So the three rules that used to live here are gone: the "engine legs must
+      // reach every active stop" count, the polyline_from_order stamp audit with
+      // its restamp shortcut, and the orphan check that forced the repair. They
+      // were all patches for a chain that the server drew BEFORE its own ordering
+      // passes (4a1 pickup rescue, 4a2 floor chronology, 4a3 pickup re-assert, 4b
+      // pin, 4c cycling, 4d window ladder, 4e band 2-opt). Robert's 11:30 window
+      // edit: 4d's 15-minute inversion test moved Shirley from #3 to #2 after the
+      // legs were bought, the two legs around her old slot were anchored at a stop
+      // that was no longer her predecessor, the orphan rule saw them, and the whole
+      // chain was bought a second time. Two Google calls for one edit; the same
+      // edit at 11:45 tripped nothing and cost one.
+      //
+      // The engine now draws every active leg once, in the final order (entry.ts
+      // 4f). This run trusts that chain: it stamps each leg with the number its
+      // stop now holds so no later pass reads fresh geometry as stale, and it only
+      // calls the repair when the engine returned no geometry at all (a provider
+      // failure or an order-unchanged skip), which is a failure fallback, not an
+      // ordering rule.
       const _enginePolyLegs = (optimizeData?.writeBatch || []).filter((w) => w?.data?.encoded_polyline != null).length;
-      // ── THE ENGINE'S LEG COUNT MUST COVER THE ROUTE (owner report Dec 15 2026) ─
-      // "his current first stop was just clicked to start on and when the route
-      // optimizer ran everything ordered correctly but it only polylined that
-      // stop... all the remaining stops kept their original polylines." The old
-      // gate accepted ANY leg as proof of a full pass: polylinesDrawn is just
-      // sectionByStopId.size > 0, so a chain that covered the started stop and
-      // nothing else (the rest still pending, which the server never gives a leg)
-      // counted as complete, the repair pass below was skipped, and every other
-      // stop kept a leg stamped with a predecessor it no longer follows.
-      // Two rules now:
-      //   1. the engine's legs must reach every ACTIVE stop on the route
-      //      (en_route / in_transit — a pending stop never carries a leg, owner
-      //      rule Nov 24 2026, so it is not counted);
-      //   2. a START always repairs (owner directive Oct 27 2026: "Start ALWAYS
-      //      regenerates every active leg — the order-unchanged skip must never
-      //      keep stale pre-Start legs"), because a Start is the one action that
-      //      moves the chain's head and must never leave an old leg behind.
-      const _activeStopsNeedingLeg = (() => {
-        try {
-          const excluded = new Set((excludeStopIds || []).map((v) => String(v)));
-          return (resolvedDeliveries || []).filter((d) => {
-            if (!d || !d.id) return false;
-            const st = String(d.status || '').toLowerCase();
-            if (st === 'pending') return false;
-            if (TERMINAL_STATUSES.includes(st)) return false;
-            if (excluded.has(String(d.id))) return false;
-            // The pinned next stop is the chain ORIGIN: the engine never draws
-            // its inbound leg (that is the current leg), so counting it here made
-            // every accept with a pinned head report a 'partial chain' and pay for
-            // an extra repair pass.
-            if (d.isNextDelivery === true) return false;
-            return true;
-          }).length;
-        } catch (_) { return 0; }
-      })();
-      // ── MIS-STAMPED LEGS ALSO FORCE THE REPAIR (owner report Dec 16 2026 13:47)
-      // "the stops from Beverly onward are polyline in the wrong order compared to
-      // the stop order numbers." A leg is only valid when it was drawn for the
-      // number its stop now holds (polyline_from_order). His live route had active
-      // stops at 17..22 carrying legs stamped 26,27,30,31,32,33 — drawn for their
-      // positions in earlier sequences — so every one of those legs started at a
-      // stop that is no longer its predecessor, while the engine's leg COUNT still
-      // looked complete and the repair was skipped. Counting the mismatches as
-      // uncovered means any optimization now redraws them.
       const _newOrderById = new Map((optimizeData?.writeBatch || []).filter((w) => w?.id).map((w) => [w.id, w?.data?.stop_order]));
-      // ── GEOMETRY OVER STAMPS (owner report Dec 17 2026 16:42) ────────────────
-      // A window edit on ONE stop cost SIX Google calls: the engine's own passes
-      // (1 drive + 1 loop, the desired two), then a full repair because the
-      // engine's legs still carried the PRE-optimization numbers, then a second
-      // repair because the renumber shifted the numbers again. A stamp mismatch
-      // is not proof the geometry is wrong — a leg that still STARTS at its real
-      // predecessor under the new order is correct, so only its stamp is
-      // refreshed here at zero API cost. Only a leg anchored somewhere else
-      // forces the repair, which keeps the w285 Beverly protection intact.
-      // ── AUDIT THE LEGS THIS RUN DREW, NOT THE ONES IT REPLACED ─────────────
-      // OWNER REPORT (Dec 18 2026): "the road optimizer is still pulling four
-      // calls on the Google API polyline generation ... there is a cycling loop in
-      // progress so the API calls should only be two for each API."
-      // GoogleAPILog for his 11:17 re-optimization: 2 server_optimizer Directions
-      // calls (the engine's drive + loop passes, correct) followed 2s later by 2
-      // more backend calls (the repair). The repair fired because the orphan audit
-      // below read `resolvedDeliveries`, which still held the geometry from BEFORE
-      // this run: under the new order those old legs start at a stop that is no
-      // longer their predecessor, so they were reported as orphans and the whole
-      // route was bought a second time. The audit now sees the legs the engine just
-      // produced (writeBatch), so only genuinely broken geometry forces a repair.
-      const _batchLegById = new Map();
-      for (const w of (optimizeData?.writeBatch || [])) {
-        if (!w?.id) continue;
-        const _d = w.data || {};
-        if (Object.prototype.hasOwnProperty.call(_d, 'encoded_polyline') || _d.polyline_from_order != null) {
-          _batchLegById.set(String(w.id), _d);
+      if (_enginePolyLegs > 0) {
+        let _stamped = 0;
+        for (const w of (optimizeData?.writeBatch || [])) {
+          const _ord = w?.id ? _newOrderById.get(w.id) : null;
+          if (_ord == null || !w?.data || w.data.encoded_polyline == null) continue;
+          if (Number(w.data.polyline_from_order) !== Number(_ord)) {
+            w.data.polyline_from_order = _ord;
+            _stamped += 1;
+          }
         }
-      }
-      const _auditDeliveries = (resolvedDeliveries || []).map((d) => {
-        const _patch = d?.id ? _batchLegById.get(String(d.id)) : null;
-        return _patch ? { ...d, ..._patch } : d;
-      });
-      const _stampMismatchLegs = _auditDeliveries.filter((d) => {
-        if (!d?.id || !d.encoded_polyline) return false;
-        const st = String(d.status || '').toLowerCase();
-        if (st === 'pending' || TERMINAL_STATUSES.includes(st)) return false;
-        const stamp = d.polyline_from_order == null ? null : Number(d.polyline_from_order);
-        const ord = _newOrderById.get(d.id) != null ? _newOrderById.get(d.id) : d.stop_order;
-        return Number.isFinite(stamp) && Number.isFinite(Number(ord)) && stamp !== Number(ord);
-      }).length;
-      let _misStampedLegs = _stampMismatchLegs;
-      if (_stampMismatchLegs > 0) {
+        console.log(`[RouteOptimization] ${source} — full chain from the engine: ${_enginePolyLegs} leg(s) redrawn for the final order${_stamped ? `, ${_stamped} stamp(s) refreshed at no API cost` : ''} (no second Google call)`);
+      } else {
+        console.log(`[RouteOptimization] ${source} — engine produced no leg geometry (polylinesDrawn=${engineResult?.polylinesDrawn === true}), running the full repolyline repair pass`);
         try {
-          const { restampLegsForNewOrder } = await import('./polylineLegAudit');
-          const _check = await restampLegsForNewOrder({
-            deliveries: _auditDeliveries,
-            orderById: _newOrderById,
+          const { repolylineActiveRoute } = await import('./repolylineActiveRoute');
+          const _reline = await repolylineActiveRoute({
+            deliveries: resolvedDeliveries || [],
+            writeBatch: optimizeData?.writeBatch || [],
             patients: resolvedPatients || [],
             stores: resolvedStores || [],
+            appUsers: resolvedAppUsers || [],
+            hereApiKey,
+            polylineProvider,
+            polylineApiKey,
+            driverId,
+            currentLocation,
+            // OWNER RULE (Dec 18 2026): a future-dated route must not be poly lined
+            // from the driver's live location — the first leg starts at the last
+            // finished stop or home, never where the driver is standing today.
+            deliveryDate,
+            source,
           });
-          if (_check.patches.size > 0) {
-            for (const [id, patch] of _check.patches) {
+          _relinePatches = _reline.patches;
+          if (_reline.patches.size > 0) {
+            for (const [id, patch] of _reline.patches) {
               const entry = (optimizeData.writeBatch || []).find((w) => w?.id === id);
               if (entry) entry.data = { ...(entry.data || {}), ...patch };
               else (optimizeData.writeBatch = optimizeData.writeBatch || []).push({ id, data: { ...patch } });
               const rec = (resolvedDeliveries || []).find((d) => d?.id === id);
               if (rec) Object.assign(rec, patch);
             }
-            console.log(`[RouteOptimization] ${source} — re-stamped ${_check.patches.size} leg(s) to their new stop numbers (geometry already correct, no Google call)`);
+            console.log(`[RouteOptimization] ${source} — full repolyline: ${_reline.patches.size} of ${_reline.stops} active stop(s) redrawn`);
           }
-          _misStampedLegs = _check.orphans.length;
-          if (_misStampedLegs > 0) {
-            console.warn(`[RouteOptimization] ${source} — ${_misStampedLegs} active leg(s) start at a stop that is no longer the predecessor — forcing the repolyline repair`);
-          }
-        } catch (_restampErr) {
-          _misStampedLegs = _stampMismatchLegs;
-          if (_misStampedLegs > 0) {
-            console.warn(`[RouteOptimization] ${source} — ${_misStampedLegs} active leg(s) were drawn for an older position than their stop number — forcing the repolyline repair`);
-          }
+        } catch (_relineErr) {
+          console.warn(`[RouteOptimization] ${source} — full repolyline skipped:`, _relineErr?.message || _relineErr);
         }
-      }
-      // OWNER SPEC Dec 21 2026: a Start used to force the full repolyline repair
-      // even when the engine had already drawn every active leg, so one optimize
-      // spent TWO Google Directions calls. The engine's own single chain is now
-      // trusted on a Start too, which keeps the budget at one call.
-      const _isStartRun = false;
-      const _engineCoveredRoute = _enginePolyLegs >= _activeStopsNeedingLeg && _misStampedLegs === 0;
-      const _engineDrewFullSet = engineResult?.polylinesDrawn === true && _enginePolyLegs > 0
-        && _engineCoveredRoute && !_isStartRun;
-      if (_engineDrewFullSet) {
-        console.log(`[RouteOptimization] ${source} — SINGLE polyline pass: engine drew ${_enginePolyLegs} leg(s) in its own chain, full repolyline skipped (no duplicate Google call)`);
-      } else {
-        if (_enginePolyLegs > 0 && (!_engineCoveredRoute || _isStartRun)) {
-          console.warn(`[RouteOptimization] ${source} — engine drew ${_enginePolyLegs} leg(s) for ${_activeStopsNeedingLeg} active stop(s)${_isStartRun ? ' on a START (always repaired)' : ' (partial chain)'} — running the full repolyline repair pass`);
-        }
-        console.log(`[RouteOptimization] ${source} — engine produced no leg geometry (polylinesDrawn=${engineResult?.polylinesDrawn === true}), running the full repolyline repair pass`);
-      try {
-        const { repolylineActiveRoute } = await import('./repolylineActiveRoute');
-        const _reline = await repolylineActiveRoute({
-          deliveries: resolvedDeliveries || [],
-          writeBatch: optimizeData?.writeBatch || [],
-          patients: resolvedPatients || [],
-          stores: resolvedStores || [],
-          appUsers: resolvedAppUsers || [],
-          hereApiKey,
-          polylineProvider,
-          polylineApiKey,
-          driverId,
-          currentLocation,
-          // OWNER RULE (Dec 18 2026): a future-dated route must not be poly lined
-          // from the driver's live location — the first leg starts at the last
-          // finished stop or home, never where the driver is standing today.
-          deliveryDate,
-          source,
-        });
-        _relinePatches = _reline.patches;
-        if (_reline.patches.size > 0) {
-          for (const [id, patch] of _reline.patches) {
-            const entry = (optimizeData.writeBatch || []).find((w) => w?.id === id);
-            if (entry) entry.data = { ...(entry.data || {}), ...patch };
-            else (optimizeData.writeBatch = optimizeData.writeBatch || []).push({ id, data: { ...patch } });
-            const rec = (resolvedDeliveries || []).find((d) => d?.id === id);
-            if (rec) Object.assign(rec, patch);
-          }
-          console.log(`[RouteOptimization] ${source} — full repolyline: ${_reline.patches.size} of ${_reline.stops} active stop(s) redrawn`);
-        }
-      } catch (_relineErr) {
-        console.warn(`[RouteOptimization] ${source} — full repolyline skipped:`, _relineErr?.message || _relineErr);
-      }
       }
 
       // ── BLANK-LEG AUDIT (owner report Dec 22 2026, 11:18) ────────────────

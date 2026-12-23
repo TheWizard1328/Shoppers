@@ -1689,10 +1689,27 @@ Deno.serve(async (req) => {
     // THROUGH them. The old chain drew legs through pending stops,
     // corrupting downstream leg geometry (owner report Oct 21 2026).
     const isPolylineEligible = (st) => sharedIsPolylineEligible(st);
-    const eligibleStops = orderedStops.filter(isPolylineEligible);
     const sectionByStopId = new Map();
     let usedFallbackPolyline = false;
-    {
+    // ── ONE FULL CHAIN, DRAWN ONCE, AFTER THE ORDER IS FINAL ────────────────
+    // OWNER DIRECTIVE (Dec 23 2026): "the polyline redraw should just be a 'full'
+    // redraw of the current stops new order. there should be no rules needed, just
+    // redraw all the polylines for all active stops even if their order did not
+    // change compared to the stop before it."
+    // This chain used to run right here, BEFORE the passes below (4a1 pickup
+    // rescue, 4a2 floor chronology, 4a3 pickup re-assert, 4b pin, 4c cycling,
+    // 4d window ladder, 4e band 2-opt) and every one of those is allowed to
+    // reorder the route. So the legs were bought for an order this function had
+    // not finished deciding. Robert's live case: an 11:30 window start tripped
+    // 4d's 15-minute inversion test, the ladder moved Shirley from #3 to #2 AFTER
+    // the chain was drawn, the two legs around her old slot were anchored at a
+    // stop that was no longer her predecessor, and the client had to buy the whole
+    // chain a second time — two Google calls for one window edit. At 11:45 the
+    // same edit did not trip the ladder, so it cost one.
+    // The chain is now a closure invoked once, at the end of the ordering passes,
+    // so every optimization draws every active leg exactly once in the final order.
+    const drawFullActiveChain = async () => {
+      const eligibleStops = orderedStops.filter(isPolylineEligible);
       // POLYLINE CHAIN (client-parity rewrite, Oct 26 2026): anchor the FIRST
       // mode run at polylineOrigin (last completed stop -> home -> first
       // active — NOT the sequencing origin), insert per-stop deviation vias
@@ -1963,7 +1980,7 @@ Deno.serve(async (req) => {
         }
         gi = gj;
       }
-    }
+    };
 
     // ── 4a1. PICKUP WINDOW RESCUE, LAST WORD ─────────────────────────────────
     // Runs again after every ordering pass (not only inside resolveSequence), so
@@ -2269,6 +2286,14 @@ Deno.serve(async (req) => {
     } catch (_bandErr: any) {
       console.warn(`[rxServerRouteOptimizer] band 2-opt skipped: ${_bandErr?.message || _bandErr}`);
     }
+
+    // ── 4f. THE FULL REDRAW (owner directive Dec 23 2026) ────────────────────
+    // Every ordering pass above has had its say, so this is the one and only
+    // polyline draw: all active stops, in the order the route is actually written
+    // with, whether or not any stop changed position. No stamp audit, no orphan
+    // check, no partial-chain repair — those rules existed to patch a chain that
+    // was drawn too early, and the chain is no longer drawn too early.
+    await drawFullActiveChain();
 
     // ── 5. ETA chain — SHARED LADDER (routeRules.buildEtaChain) ─────────────
     // OWNER REPORT (Nov 16 2026): back-to-back re-optimizations of the same
