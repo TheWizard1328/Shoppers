@@ -49,14 +49,21 @@ const MODE_CACHE_TTL_MS = 60 * 1000;
 //
 // The stored value is `optimizationEngine` on the same 'route_optimization' row;
 // `serverSideOptimization` is kept in step so every older reader (and the
-// settings panel) still sees a sane boolean. 'ai' resolves ONLY for the App
-// Owner: if the row ever reaches another signed-in user it resolves to the
-// SERVER engine, so an untested path can never reach a driver.
+// settings panel) still sees a sane boolean.
+// OWNER DIRECTIVE (Dec 23 2026): "make the AI optimizer active for all users if I
+// set it as active on my end. Currently it is gated to just me the app owner. If I
+// select the AI then it should also be the one used for other users and not
+// bypassed." So the stored value is now the single source of truth for everyone:
+// 'ai' resolves to 'ai' for every signed-in user, drivers and dispatchers
+// included. The AI path used to fall back to 'server' for non-owners, which meant
+// arming it changed only the owner's own route. Only the OWNER can still CHANGE
+// the engine (setActiveOptimizationEngine / cycleActiveOptimizationEngine stay
+// owner-gated) — everyone else follows whatever he last selected.
 export const OPTIMIZATION_ENGINES = ['client', 'server', 'ai'];
 
 export const resolveOptimizationEngine = (value, user) => {
   const raw = String(value?.optimizationEngine || '').toLowerCase();
-  if (raw === 'ai') return isAppOwner(user) ? 'ai' : 'server';
+  if (raw === 'ai') return 'ai';
   if (raw === 'server') return 'server';
   if (raw === 'client') return 'client';
   return value?.serverSideOptimization === true ? 'server' : 'client';
@@ -65,7 +72,7 @@ export const resolveOptimizationEngine = (value, user) => {
 /** Badge letter + colour for the FABs and the Navigate buttons. */
 export const getEngineBadge = (mode) => (
   mode === 'ai'
-    ? { letter: 'A', label: 'AI model (owner test)', fab: 'bg-violet-600 hover:bg-violet-700', tone: 'violet' }
+    ? { letter: 'A', label: 'AI model', fab: 'bg-violet-600 hover:bg-violet-700', tone: 'violet' }
     : mode === 'server'
       ? { letter: 'S', label: 'Server engine', fab: 'bg-blue-600 hover:bg-blue-700', tone: 'blue' }
       : { letter: 'C', label: 'Client engine', fab: 'bg-emerald-600 hover:bg-emerald-700', tone: 'emerald' }

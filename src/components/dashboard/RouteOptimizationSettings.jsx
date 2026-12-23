@@ -36,8 +36,10 @@ const DEFAULT_SETTINGS = {
   serverSideOptimization: false,
   // OWNER REQUEST (Dec 22 2026): the engine is now a three-state choice, and the
   // press-and-hold on the re-optimize FAB walks the same three: client -> server
-  // -> ai -> client. 'ai' is owner-only in serverOptimizationMode.resolveOptimizationEngine,
-  // so saving it here still leaves every other user on the server engine.
+  // -> ai -> client.
+  // OWNER DIRECTIVE (Dec 23 2026): saving 'ai' here now arms the AI engine for
+  // EVERY user, not just the owner. Only the owner can change the value (this
+  // panel and the hold are owner-gated); everyone else follows it.
   optimizationEngine: 'client',
   // OWNER REQUEST (Oct 29 2026): polyline routing preferences — live traffic and
   // one (and only one) route preference: fastest | shortest | best.
@@ -540,7 +542,7 @@ export default function RouteOptimizationSettings({ onClose, currentUser , fullB
           <div className="flex items-center justify-between">
             <div className="space-y-1">
               <Label htmlFor="serverSideOptimization" className="text-sm">
-                Optimization engine (owner only)
+                Optimization engine (only you can change it)
               </Label>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Client runs on this device (green, C). Server runs in rxServerRouteOptimizer (blue, S). AI model (violet, A) is your test path and resolves for the App Owner only — every other user stays on the server engine. Holding the re-optimize FAB 2s walks the same three.
@@ -550,7 +552,7 @@ export default function RouteOptimizationSettings({ onClose, currentUser , fullB
               {[
                 { value: 'client', label: 'Client', hint: 'Green, C — runs on this device' },
                 { value: 'server', label: 'Server', hint: 'Blue, S — rxServerRouteOptimizer' },
-                { value: 'ai', label: 'AI model', hint: 'Violet, A — owner test only' },
+                { value: 'ai', label: 'AI model', hint: 'Violet, A — orders every user\'s route once armed' },
               ].map((opt) => {
                 const active = (['client', 'server', 'ai'].includes(settings.optimizationEngine)
                   ? settings.optimizationEngine

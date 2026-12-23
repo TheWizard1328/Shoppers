@@ -142,9 +142,11 @@ export default function RouteActionButtons({
       // "unavailable" when the export is missing.
       // OWNER REQUEST (Dec 22 2026): "give me the option to have a third phase of
       // the tap and hold ... to switch between client side server side and AI
-      // model." The hold now walks client -> server -> AI -> client. The AI state
-      // is owner-only in the resolver, so a non-owner can never arm it even if
-      // the settings row is left on 'ai'.
+      // model." The hold now walks client -> server -> AI -> client.
+      // OWNER DIRECTIVE (Dec 23 2026): the AI engine is no longer owner-only once
+      // armed — everyone follows the stored value. The HOLD stays owner-gated
+      // (cycleActiveOptimizationEngine returns null for anyone else), so the owner
+      // is still the only one who can move the engine.
       let mode = null;
       try {
         const mod = await import('@/components/utils/serverOptimizationMode');
@@ -158,17 +160,17 @@ export default function RouteActionButtons({
       }
       setEngineFlipping(false);
       if (mode) {
-        const holdLabel = mode === 'ai' ? 'AI model ON (owner test)' : mode === 'server' ? 'Server engine ON' : 'Client engine ON';
+        const holdLabel = mode === 'ai' ? 'AI model ON' : mode === 'server' ? 'Server engine ON' : 'Client engine ON';
         showHoldBalloon(holdLabel, 'done', 2600);
         toast.success(
           mode === 'ai'
-            ? 'AI optimizer ON (violet, A) — owner test only'
+            ? 'AI optimizer ON (violet, A)'
             : mode === 'server'
               ? 'Server optimizer ON (blue, S)'
               : 'Client optimizer ON (green, C)',
           {
             description: mode === 'ai'
-              ? 'Held for the AI model path. Owner-only until it is tested; everyone else stays on the server engine.'
+              ? 'Route ordering now runs on the AI model for every user, not just you. Polylines, distances and ETAs still come from the provider.'
               : mode === 'server'
                 ? 'Route optimization + polylines now run in rxServerRouteOptimizer.'
                 : 'Route optimization + polylines now run on this device.',
