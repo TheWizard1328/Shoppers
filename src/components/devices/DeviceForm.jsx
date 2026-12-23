@@ -68,7 +68,20 @@ export default function DeviceForm({
 
   return (
     <Dialog open={true} onOpenChange={onCancel}>
-      <DialogContent className="max-w-md bg-surface border-slate-300 dark:border-slate-600">
+      {/* OWNER REPORT (Dec 23 2026): "I just click the button and the form opened
+          but it opened in behind the already open device settings panel."
+          DevicesPanel is rendered INSIDE the Settings panel, and that panel is a
+          Dialog pinned at z-[10200] on desktop and z-[10300] on phones (with its
+          dimmer at z-[10299]). This form used the stock dialog layer, 10000/10001,
+          so it always painted UNDERNEATH the settings panel it was opened from —
+          the Add New Device click looked like nothing happened.
+          The form now sits above that panel (10400/10401) and below the layers that
+          must still cover it: the confirm dialogs at z-[60000] and Device
+          Registration at z-[67000]. On the standalone Devices page there is no
+          panel above it, so the same numbers are harmless there. */}
+      <DialogContent
+        className="max-w-md bg-surface border-slate-300 dark:border-slate-600 z-[10401]"
+        overlayClassName="z-[10400]">
         <DialogHeader>
           <DialogTitle className="text-body">
             {device ? 'Edit Device' : 'Add New Device'}
