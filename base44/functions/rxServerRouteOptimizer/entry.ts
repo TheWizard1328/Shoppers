@@ -1213,7 +1213,13 @@ Deno.serve(async (req) => {
       ? currentMinutes < 9 * 60
       : String(deliveryDate) > _edmontonToday;
     const _hasCyclingMarkers = routeStops.some(_isMarkerStop);
-    if (_isFutureRoute && !routeInProgress && !preserveExistingOrder && !_hasCyclingMarkers) {
+    // Mirrors the client gate: a stop already en_route/in_transit means the route
+    // has started, so it is NOT a future route and the fast path must not own it
+    // (owner report Dec 23 2026 — accepting stops before 09:00 made the client
+    // planner order them ahead of the pickup that feeds them).
+    const _hasInFlightStop = routeStops.some((s: any) =>
+      ['en_route', 'in_transit'].includes(String(s?.status || '').toLowerCase()));
+    if (_isFutureRoute && !routeInProgress && !_hasInFlightStop && !preserveExistingOrder && !_hasCyclingMarkers) {
       console.log(`[rxServerRouteOptimizer] future-route parity: ${deliveryDate} (today=${_routeIsToday}) → falling back to client future fast-path`);
       return Response.json({ success: true, supported: false, reason: 'future_route_client_fastpath' });
     }

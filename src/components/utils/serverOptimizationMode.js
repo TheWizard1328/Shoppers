@@ -791,7 +791,17 @@ export const buildServerOptimizeRequest = async ({
   const _pinIsCyclingStop = !!explicitNext
     && !_isCyclingMarkerRow(explicitNext)
     && String(explicitNext.transport_mode || '').toLowerCase() === 'cycling';
-  if (_isFutureRoute && !routeInProgress && !preserveExistingOrder && !_hasCyclingMarkers) {
+  // IN-FLIGHT ROUTES ARE NOT FUTURE ROUTES (owner report Dec 23 2026).
+  // "for the accept all path, it is still clearing and resetting the next delivery
+  // flag." He tested at 01:43, i.e. before 09:00, so _isFutureRoute was true and
+  // this gate handed today's route to the client future planner — the AI/server
+  // engine never ran at all. That planner orders chronologically by
+  // delivery_time_start, and accepting a stop stamps its start with the current
+  // time (01:46), so the seven stops he accepted sorted to 1..6 AHEAD of the 10:00
+  // Hamptons pickup that has to feed them, and the flag followed the planner's
+  // first stop. A stop already en_route/in_transit means the route has started:
+  // the fast path owns planned routes only, so it now yields to the real engine.
+  if (_isFutureRoute && !routeInProgress && !_hasInFlight && !preserveExistingOrder && !_hasCyclingMarkers) {
     return { supported: false, reason: 'future_route_client_fastpath' };
   }
   const startOrder = startingStopOrder != null ? startingStopOrder
