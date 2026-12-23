@@ -57,6 +57,7 @@ export function buildDeliveryFormInitialState({
     signature_needed: false,
     fridge_item: false,
     oversized: false,
+    dmr_pickup: false,
     after_hours_pickup: false,
     no_charge: false,
     extra_time: 0,

@@ -211,6 +211,7 @@ export const buildExistingDeliveryBatchUpdate = (delivery) => {
     signature_needed: delivery.signature_needed || false,
     fridge_item: delivery.fridge_item || false,
     oversized: delivery.oversized || false,
+    dmr_pickup: delivery.dmr_pickup || false,
     barcode_values: Array.isArray(delivery.barcode_values) ? delivery.barcode_values : [],
     receipt_barcode_values: Array.isArray(delivery.receipt_barcode_values) ? delivery.receipt_barcode_values : [],
     no_charge: delivery.no_charge || false,

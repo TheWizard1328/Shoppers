@@ -64,7 +64,7 @@ const ECHO_SUPPRESSION_MS = 90 * 1000;
  *      server writes for the re-sequenced stops, then ordered WS broadcasts
  *      (stop_order ascending).
  */
-export async function handleCreateReturn({ originalDelivery, returnPatient, store, targetDate = null }, {
+export async function handleCreateReturn({ originalDelivery, returnPatient, store, targetDate = null, dmrReturn = false }, {
   currentUser, deliveries, patients, appUsers, stores, setIsEntityUpdating, forceRefreshDriverDeliveries, updateDeliveriesLocally, preferredTravelMode
 }) {
   // Re-entrancy guard: if this driver+date already has a return flow running,
@@ -171,7 +171,7 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       {
         // OWNER RULE (Nov 30 2026): the stamp names the day the RETURN was
         // placed (Today / Tomorrow's date), matching the confirm dialog.
-        const _retNote = appendDatedNote(originalDelivery?.delivery_notes, '[Returned]', returnedStampSuffix(originalDelivery?.delivery_date, routeDate));
+        const _retNote = appendDatedNote(originalDelivery?.delivery_notes, dmrReturn ? '[DMR Return]' : '[Returned]', returnedStampSuffix(originalDelivery?.delivery_date, routeDate));
         if (_retNote !== String(originalDelivery?.delivery_notes || '').trim()) {
           updateDeliveryLocal(originalDelivery.id, { delivery_notes: _retNote }, { skipSmartRefresh: true }).catch(() => null);
           base44.entities.Delivery.update(originalDelivery.id, { delivery_notes: _retNote }).catch(() => null);
@@ -228,6 +228,7 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
     const returnDeliveryData = buildReturnDeliveryData({
       originalDelivery, returnPatient, store, routeDate, routeDateDeliveries,
       finalStoreId, finalAmpm, currentUser, generateUniqueSID, nextTrackingNumber, patients,
+      dmrReturn,
       preferredTravelMode: resolvedTravelMode,
       // OWNER FIX (Nov 30 2026): hand the RESOLVED pickup to the builder — it
       // used to take the failed delivery's puid and ignore this one.
@@ -433,7 +434,7 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       try {
         const _failedId = originalDelivery?.id || null;
         const _patientId = originalDelivery?.patient_id || returnPatient?.id || null;
-        if (_failedId && _patientId) {
+        if (_failedId && _patientId && !dmrReturn) {
           // OWNER SPEC (Dec 2 2026): the failed entry must carry the RETURN
           // run's own identity — its id, its date and its time — because a
           // return can land the same day or the next day, and the return
@@ -742,7 +743,7 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
         // placed (Today / Tomorrow's date), matching the confirm dialog.
         // OWNER RULE (Dec 2 2026): name the day the RETURN is placed, not today —
         // a return moved to tomorrow must read that day's date.
-        const _retNote = appendDatedNote(originalDelivery?.delivery_notes, '[Returned]', returnedStampSuffix(originalDelivery?.delivery_date, routeDate));
+        const _retNote = appendDatedNote(originalDelivery?.delivery_notes, dmrReturn ? '[DMR Return]' : '[Returned]', returnedStampSuffix(originalDelivery?.delivery_date, routeDate));
         if (_retNote !== String(originalDelivery?.delivery_notes || '').trim()) {
           updateDeliveryLocal(originalDelivery.id, { delivery_notes: _retNote }, { skipSmartRefresh: true }).catch(() => null);
           base44.entities.Delivery.update(originalDelivery.id, { delivery_notes: _retNote }).catch(() => null);

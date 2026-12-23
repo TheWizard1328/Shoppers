@@ -2041,6 +2041,7 @@ export default function DeliveryFormView({
                               <div className="flex flex-col justify-between gap-2 flex-1 min-h-0 pt-2">
                                 <CheckboxField id="fridge_item" label="Fridge Item" checked={formData.fridge_item} onChange={(c) => setFormData((p) => ({ ...p, fridge_item: c }))} disabled={isSaving} tooltip="For items that need refrigeration while in transit." />
                                 <CheckboxField id="oversized" label="Oversized" checked={formData.oversized} onChange={(c) => setFormData((p) => ({ ...p, oversized: c }))} disabled={isSaving} tooltip="For items that are 4 or more boost boxes in size." />
+                                <CheckboxField id="dmr_pickup" label="DMR Pickup" checked={formData.dmr_pickup} onChange={(c) => setFormData((p) => ({ ...p, dmr_pickup: c }))} disabled={isSaving} tooltip="Dead Meds Return: the driver collects unwanted prescriptions from the patient. Completing the stop offers to create a DMR return to the store." />
                                 <CheckboxField id="signature_needed" label="Signature Needed" checked={formData.signature_needed} onChange={(c) => setFormData((p) => ({ ...p, signature_needed: c }))} disabled={isSaving} tooltip="For the yearly patient signature sheets attached to Rx bags." />
                                 <CheckboxField id="no_charge" label="No Charge Delivery" checked={formData.no_charge} onChange={(c) => setFormData((p) => ({ ...p, no_charge: c }))} disabled={isSaving} tooltip="For when 2 or more deliveries are being delivered to the same exact address, excluding multiple deliveries to the same apartment building at different unit numbers. ie: Multiple family members at the same address." />
                               </div>
@@ -2832,7 +2833,7 @@ export default function DeliveryFormView({
                         status: 'in_transit',
                         delivery_time_start: '', delivery_time_end: '',
                         arrival_time: '', actual_delivery_time: '',
-                        fridge_item: false, oversized: false, signature_needed: false, no_charge: false
+                        fridge_item: false, oversized: false, dmr_pickup: false, signature_needed: false, no_charge: false
                       }));
                       // CRITICAL: Reset interStoreReady so the driver dropdown doesn't
                       // auto-open again after the form clears (the transition guard in the

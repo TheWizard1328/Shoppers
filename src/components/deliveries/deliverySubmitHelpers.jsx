@@ -129,6 +129,7 @@ export const buildPickupSnapshot = (data) => JSON.stringify({
   signature_needed: !!data.signature_needed,
   fridge_item: !!data.fridge_item,
   oversized: !!data.oversized,
+  dmr_pickup: !!data.dmr_pickup,
   after_hours_pickup: !!data.after_hours_pickup,
   no_charge: !!data.no_charge,
   extra_time: Number(data.extra_time || 0),

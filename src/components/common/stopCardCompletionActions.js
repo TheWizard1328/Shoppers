@@ -44,6 +44,8 @@ import { lockDeliveryFields, unlockDeliveryFields } from '../utils/completionLoc
 import { isDriverWithinStoreRange } from './afterHoursProximityCheck';
 import { recordStopCompletionGpsFix } from '../utils/stopCompletionGpsFix';
 import { promptInterStoreDropoff } from './interStoreDropoffPrompt';
+import { promptDmrReturn } from './dmrReturnPrompt';
+import { isDmrPickupStop } from '../utils/dmrDelivery';
 import {
   queueConsolidateBreadcrumbs,
   shouldRefreshRemainingEtas,
@@ -111,6 +113,7 @@ export function useStopCardCompletionActions({
   setShowFailureReasonDialog,
   setShowInterStoreDialog,
   setInterStoreMatch,
+  setShowDmrDialog,
 }) {
   // Single-broadcast helper for the Accept All silent commit (Oct 13 2026).
   // Writes the route_commit marker user-scoped so exactly ONE WS event reaches
@@ -1276,6 +1279,31 @@ export function useStopCardCompletionActions({
           }
         }
 
+        // ── DMR pickup pre-prompt (owner request Dec 23 2026) ──────────────────
+        // A stop with 'DMR Pickup' ticked collected unwanted prescriptions from the
+        // patient. Before the terminal action runs, ask whether to create a DMR
+        // return so they travel back to the store. Same shape as the InterStore
+        // drop-off prompt above: the dialog opens first, the stop's own completion
+        // never depends on the answer, and No / a timeout just completes the stop.
+        // A DMR return is a new stop on the route, so when it lands on TODAY the
+        // route stays open for it, the same as a same-day InterStore drop-off.
+        let dmrCreatedReturnId = null;
+        if (isDmrPickupStop(delivery) && !isPickup) {
+          try {
+            const dmrOutcome = await promptDmrReturn({ delivery, setShowDmrDialog });
+            if (dmrOutcome?.confirmed) {
+              const _dmrDay = String(dmrOutcome.targetDate || '').slice(0, 10);
+              const _todayKey = String(localDeviceTodayStr?.() || '').slice(0, 10);
+              // Only a TODAY return keeps today's route open.
+              if (!_dmrDay || !_todayKey || _dmrDay === _todayKey) {
+                dmrCreatedReturnId = dmrOutcome.returnDeliveryId || null;
+              }
+            }
+          } catch (dmrErr) {
+            console.warn('[DmrReturn] prompt failed, completing the stop without a DMR return:', dmrErr?.message || dmrErr);
+          }
+        }
+
         // ── Terminal engine ──────────────────────────────────────────────────
         // OWNER RULE (Oct 15 2026): completing the isNextDelivery stop (in-order,
         // retro OR regular timing) must produce ZERO stop_order changes. Every
@@ -1304,7 +1332,7 @@ export function useStopCardCompletionActions({
           etaBaseTime: useRetroactiveTiming ? completionActualTime : localTimeString,
           etaSkipWindowFloor: useRetroactiveTiming === true,
           freshDeliveriesOverride: ispFreshDeliveriesOverride,
-          outstandingStopIds: ispCreatedDropoffId ? [ispCreatedDropoffId] : [],
+          outstandingStopIds: [ispCreatedDropoffId, dmrCreatedReturnId].filter(Boolean),
         });
         // ────────────────────────────────────────────────────────────────────
 

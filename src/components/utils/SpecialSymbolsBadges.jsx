@@ -128,6 +128,7 @@ export default function SpecialSymbolsBadges({
     delivery.delivery_instructions?.toLowerCase().includes('first delivery')
   );
   const hasOversized = delivery.oversized === true;
+  const hasDmrPickup = delivery.dmr_pickup === true;
   const hasSignature = !isPickup && !isInterStore && delivery.signature_needed === true;
   const hasFridgeItem = delivery.fridge_item === true;
   // Delivery preferences (patient-delivery only)
@@ -151,7 +152,7 @@ export default function SpecialSymbolsBadges({
   const hasAnyNotes = hasDriverNotes || hasPatientNotes;
 
   // Check if anything should be shown (fridge-only doesn't count for card size since F is hidden there)
-  const hasNonFridgeContent = hasCOD || isFirstDelivery || hasOversized || hasSignature ||
+  const hasNonFridgeContent = hasCOD || isFirstDelivery || hasOversized || hasDmrPickup || hasSignature ||
     hasCallOnArrival || hasRingBell || hasDontRingBell || hasMailboxOk || hasBackDoor || hasAnyNotes;
   const hasAnyContent = hasNonFridgeContent || (hasFridgeItem && size !== 'card');
 
@@ -171,6 +172,7 @@ export default function SpecialSymbolsBadges({
         {hasCOD && <span className={isCardSize ? config.text : ''} style={{ color: getCodSymbolColor(delivery) === 'inherit' ? '#0f172a' : getCodSymbolColor(delivery) }}>$</span>}
         {isFirstDelivery && <span className={`${isCardSize ? config.text : ''}`} style={{ color: '#1e40af' }}>N</span>}
         {hasOversized && <span className={`${isCardSize ? config.text : ''}`} style={{ color: '#9a3412' }}>O</span>}
+        {hasDmrPickup && <span className={`${isCardSize ? config.text : ''}`} style={{ color: '#7c3aed' }}>D</span>}
         {/* OWNER (Dec 21 2026): "It used to be the letter f for fridge items but we
             got rid of the f and we're just using the thermometer badge now." The F is
             retired on every surface: the fridge marker is the thermometer icon, the
@@ -212,6 +214,7 @@ export function hasSpecialSymbols(delivery, patient, isPickup = false, isInterSt
     delivery.delivery_notes?.toLowerCase().includes('first delivery') ||
     delivery.delivery_instructions?.toLowerCase().includes('first delivery'));
   const hasOversized = delivery.oversized === true;
+  const hasDmrPickup = delivery.dmr_pickup === true;
   const hasSignature = !isPickup && !isInterStore && delivery.signature_needed === true;
   const hasFridgeItem = delivery.fridge_item === true;
   const hasCallOnArrival = !isPickup && !isInterStore && (delivery.call_upon_arrival || patient?.call_upon_arrival);
@@ -223,7 +226,7 @@ export function hasSpecialSymbols(delivery, patient, isPickup = false, isInterSt
   // Same rule as the badge itself (Dec 10 2026): a patient note lights the note symbol too.
   const hasPatientNotes = !isPickup && !isInterStore && !!String(patient?.notes || '').trim();
 
-  return hasCOD || isFirstDelivery || hasOversized || hasSignature || hasFridgeItem ||
+  return hasCOD || isFirstDelivery || hasOversized || hasDmrPickup || hasSignature || hasFridgeItem ||
   hasCallOnArrival || hasRingBell || hasDontRingBell || hasMailboxOk || hasBackDoor || hasDriverNotes || hasPatientNotes;
 }
 
@@ -242,11 +245,13 @@ export function getSpecialFlagsText(delivery, patient, isPickup = false) {
   delivery.delivery_notes?.toLowerCase().includes('first delivery') ||
   delivery.delivery_instructions?.toLowerCase().includes('first delivery'));
   const hasOversized = delivery.oversized === true;
+  const hasDmrPickup = delivery.dmr_pickup === true;
   const hasSignature = delivery.signature_needed === true;
 
   if (hasCOD) parts.push('$');
   if (isFirstDelivery) parts.push('N');
   if (hasOversized) parts.push('O');
+  if (hasDmrPickup) parts.push('D');
   if (hasSignature) parts.push('S');
 
   return parts.length > 0 ? parts.join(' ') : null;

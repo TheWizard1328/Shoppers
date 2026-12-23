@@ -332,6 +332,11 @@
       "default": false,
       "description": "Oversized package"
     },
+    "dmr_pickup": {
+      "type": "boolean",
+      "default": false,
+      "description": "DMR pickup (Dead Meds Return): the driver collects unwanted prescriptions from the patient. Completing the stop offers to create a DMR return to the store."
+    },
     "after_hours_pickup": {
       "type": "boolean",
       "default": false,

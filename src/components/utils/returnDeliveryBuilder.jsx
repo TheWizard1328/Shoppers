@@ -50,7 +50,7 @@ export function pickupFloorStart(pickupWindowStart, padMinutes = 5) {
   return `${String(Math.floor(total / 60) % 24).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }
 
-export function buildReturnDeliveryData({ originalDelivery, originalPatient, returnPatient, store, routeDate, routeDateDeliveries, finalStoreId, finalAmpm, currentUser, generateUniqueSID, nextTrackingNumber, patients, preferredTravelMode, pickupWindowStart = null, puid: resolvedPuid = null, nowHHMM = null }) {
+export function buildReturnDeliveryData({ originalDelivery, originalPatient, returnPatient, store, routeDate, routeDateDeliveries, finalStoreId, finalAmpm, currentUser, generateUniqueSID, nextTrackingNumber, patients, preferredTravelMode, pickupWindowStart = null, puid: resolvedPuid = null, nowHHMM = null, dmrReturn = false }) {
   // OWNER FIX (Nov 30 2026): the CALLER resolves the pickup that exists on the
   // ROUTE DATE. This used to ignore it and take the failed delivery's puid, so a
   // return placed on another day pointed at a pickup from the failed day (the
@@ -62,7 +62,12 @@ export function buildReturnDeliveryData({ originalDelivery, originalPatient, ret
   // driver can see which day's order this run belongs to. The old raw
   // "From: 2026-12-01" line is gone; the bracketed short date replaces it and
   // matches the stamp wording used everywhere else.
-  const driverNotes = `For: ${failedPatientName}${returnDateTag(originalDelivery?.delivery_date)}\n(RTN)`;
+  // OWNER REQUEST (Dec 23 2026): a DMR return (Dead Meds Return, created from a
+  // 'DMR Pickup' stop) is written against the store's own DMR patient and says so
+  // in its notes, so the driver and the store both see it is a meds return.
+  const driverNotes = dmrReturn
+    ? `DMR Dropoff for ${failedPatientName}`
+    : `For: ${failedPatientName}${returnDateTag(originalDelivery?.delivery_date)}\n(RTN)`;
 
   // OWNER RULE (Dec 10 2026): today returns never start before now.
   const _returnStart = clampTodayStart(pickupFloorStart(pickupWindowStart), { routeDate, nowHHMM: nowHHMM || null });
@@ -199,7 +204,8 @@ export function buildMergedReturnNotes(existingNotes, failedPatientName) {
   // Already merged for this patient? Don't duplicate the line.
   if (notes.some((l) => l.trim() === andLine)) return notes.join('\n');
 
-  const forIdx = notes.findIndex((l) => /^\s*For:/i.test(l));
+  // A DMR return's first line reads 'DMR Dropoff for <name>' (owner request Dec 23 2026).
+  const forIdx = notes.findIndex((l) => /^\s*(?:For:|DMR\s+Dropoff\s+for\b)/i.test(l));
   if (forIdx >= 0) {
     // Insert directly below the For: line (or below the last existing And: line).
     let insertAt = forIdx + 1;

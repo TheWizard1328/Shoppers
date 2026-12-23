@@ -50,6 +50,7 @@ export async function persistPendingDeliveryUpdate({
     signature_needed: formData.signature_needed || false,
     fridge_item: formData.fridge_item || false,
     oversized: formData.oversized || false,
+    dmr_pickup: formData.dmr_pickup || false,
     after_hours_pickup: formData.after_hours_pickup || false,
     no_charge: formData.no_charge || false,
     extra_time: formData.extra_time || 0,

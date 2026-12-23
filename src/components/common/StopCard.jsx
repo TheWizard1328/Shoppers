@@ -46,6 +46,9 @@ import CoolerTempReader from './CoolerTempReader';
 import { TEMP_MONITORING_DISABLED } from '@/components/utils/tempFeatureFlag';
 import StopCardReturnDialog from './StopCardReturnDialog';
 import InterStoreDropoffDialog from './InterStoreDropoffDialog';
+import DmrReturnDialog from './DmrReturnDialog';
+import { findStoreDmrPatient, resolveStoreDmrPatient } from '../utils/dmrDelivery';
+import { findExistingReturnDelivery } from '../utils/returnDeliveryBuilder';
 import MultiDeliveryArrivalDialog from './MultiDeliveryArrivalDialog';
 import AccessCodeDialog from './AccessCodeDialog';
 import { parseAllAccessCodes } from '../utils/accessCodeParser';
@@ -189,6 +192,9 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
   const [isFailing, setIsFailing] = useState(false);
   const [showInterStoreDialog, setShowInterStoreDialog] = useState(false);
   const [interStoreMatch, setInterStoreMatch] = useState(null);
+  // DMR Pickup completion prompt (owner request Dec 23 2026).
+  const [showDmrDialog, setShowDmrDialog] = useState(false);
+  const [isCreatingDmrReturn, setIsCreatingDmrReturn] = useState(false);
   const [showMultiArrivalDialog, setShowMultiArrivalDialog] = useState(false);
   const [showAccessCodeDialog, setShowAccessCodeDialog] = useState(false);
   const [isRestarting, setIsRestarting] = useState(false);
@@ -995,7 +1001,8 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
     setViewingImageUrl,
     scheduleCompletionSideEffects,
     setShowInterStoreDialog,
-    setInterStoreMatch
+    setInterStoreMatch,
+    setShowDmrDialog
   });
 
   // ── RxAssist bridge (v2.52.011) ─────────────────────────────────────────
@@ -1877,7 +1884,72 @@ export default function StopCard({ delivery, store, driver, patients = [], curre
               }));
             }}
           />
-          
+
+          {/* DMR PICKUP completion prompt (owner request Dec 23 2026): completing a stop
+              with 'DMR Pickup' ticked asks whether to create a DMR return so the
+              collected prescriptions go back to the store. The return is an ordinary
+              return stop against the store's own 'DMR (<Store>)' patient, created
+              through the same handleCreateReturn path as Return (dmrReturn: true only
+              changes the notes and skips the failed-delivery stamps). */}
+          <DmrReturnDialog
+            open={showDmrDialog}
+            delivery={delivery}
+            patient={patient}
+            store={store}
+            allDeliveries={allDeliveries}
+            busy={isCreatingDmrReturn}
+            dmrPatient={showDmrDialog ? findStoreDmrPatient(patients || [], delivery?.store_id) : null}
+            existingDmrReturn={showDmrDialog ? findExistingReturnDelivery({
+              allDeliveries,
+              originalDelivery: delivery,
+              returnPatient: findStoreDmrPatient(patients || [], delivery?.store_id),
+              routeDate: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Edmonton' }),
+            }) : null}
+            onSkip={() => {
+              setShowDmrDialog(false);
+              window.dispatchEvent(new CustomEvent('dmrReturnSkipped'));
+            }}
+            onConfirm={async (targetDate) => {
+              if (isCreatingDmrReturn) return;
+              setIsCreatingDmrReturn(true);
+              try {
+                const resolvedStore = store || stores.find((st) => st && st.id === delivery?.store_id);
+                const dmrPatient = await resolveStoreDmrPatient({ patients, storeId: delivery?.store_id, base44 });
+                if (!dmrPatient || !onCreateReturn) {
+                  toast.error(!dmrPatient ? 'This store has no DMR patient, so no DMR return was created' : 'DMR return is unavailable on this card');
+                  setShowDmrDialog(false);
+                  window.dispatchEvent(new CustomEvent('dmrReturnSkipped'));
+                  return;
+                }
+                const result = await onCreateReturn({
+                  originalDelivery: delivery,
+                  returnPatient: dmrPatient,
+                  store: resolvedStore,
+                  targetDate,
+                  dmrReturn: true,
+                  _skipPickupCreation: true,
+                });
+                const created = result?.delivery || result || null;
+                setShowDmrDialog(false);
+                window.dispatchEvent(new CustomEvent('dmrReturnConfirmed', {
+                  detail: {
+                    targetDate,
+                    merged: result?.merged === true,
+                    created: !!created,
+                    returnDeliveryId: created?.id || created?.data?.id || null,
+                  },
+                }));
+                toast.success(result?.merged ? 'Added to the open DMR return' : `DMR return created for ${targetDate}`);
+              } catch (err) {
+                console.error('[DmrReturn] create failed:', err);
+                toast.error(`DMR return failed: ${err?.message || 'unknown error'}`);
+                setShowDmrDialog(false);
+                window.dispatchEvent(new CustomEvent('dmrReturnSkipped'));
+              } finally {
+                setIsCreatingDmrReturn(false);
+              }
+            }}
+          />
 
           {showBodySection &&
           <StopCardBody

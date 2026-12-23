@@ -69,6 +69,7 @@ export const getClearedDraftFormData = (prev) => ({
   signature_needed: false,
   fridge_item: false,
   oversized: false,
+  dmr_pickup: false,
   no_charge: false,
   store_id: '',
   delivery_time_start: '',

@@ -6,7 +6,10 @@ import { readFileSync } from 'node:fs';
 import {
   isDmrDeliveryName,
   resolveNewDeliveryStageStatus,
-  shouldCreateStorePickupForNewDelivery
+  shouldCreateStorePickupForNewDelivery,
+  isDmrPickupStop,
+  findStoreDmrPatient,
+  buildDmrReturnNotes
 } from '../src/components/utils/dmrDelivery.js';
 
 let bad = 0;
@@ -47,6 +50,52 @@ src.forEach((line, i) => {
 });
 if (sites === 0) { bad++; console.log('FAIL  no buildPendingNewPickup sites found — guard scan is stale'); }
 else console.log(`ok    ${sites} pickup-creation sites are DMR-guarded`);
+
+// ── DMR PICKUP + DMR RETURN (owner request, Dec 23 2026) ───────────────────
+check('flagged patient stop is a DMR pickup', isDmrPickupStop({ dmr_pickup: true, patient_id: 'p1', status: 'in_transit' }), true);
+check('unflagged stop is not', isDmrPickupStop({ patient_id: 'p1', status: 'in_transit' }), false);
+check('a store pickup (no patient) is not', isDmrPickupStop({ dmr_pickup: true, status: 'in_transit' }), false);
+check('a cancelled DMR pickup never prompts', isDmrPickupStop({ dmr_pickup: true, patient_id: 'p1', status: 'cancelled' }), false);
+
+const pats = [
+  { id: 'meadows', store_id: 'MD', full_name: 'DMR (Meadows)', status: 'inactive' },
+  { id: 'cw', store_id: 'CW', full_name: 'DMR (Callingwood)', status: 'active' },
+  { id: 'cw-person', store_id: 'CW', full_name: 'Jane Doe', status: 'active' },
+  { id: 'dup-old', store_id: 'SC', full_name: 'DMR (Scona)', status: 'inactive' },
+  { id: 'dup-new', store_id: 'SC', full_name: 'DMR (Scona)', status: 'active' },
+];
+check('inactive-only store still resolves its DMR patient', findStoreDmrPatient(pats, 'MD')?.id, 'meadows');
+check('active DMR patient found', findStoreDmrPatient(pats, 'CW')?.id, 'cw');
+check('an active DMR patient beats an inactive twin', findStoreDmrPatient(pats, 'SC')?.id, 'dup-new');
+check('a store with no DMR patient resolves null (prompt skipped)', findStoreDmrPatient(pats, 'RC'), null);
+check('never returns a normal patient', findStoreDmrPatient([{ id: 'x', store_id: 'CW', full_name: 'Jane Doe' }], 'CW'), null);
+check('DMR return driver notes', buildDmrReturnNotes('Jane Doe'), 'DMR Dropoff for Jane Doe');
+
+// Source guards: the new field must reach every layer, or it silently drops.
+const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+const mustContain = (label, rel, needle) => {
+  const ok = read(rel).includes(needle);
+  if (!ok) bad++;
+  console.log(`${ok ? 'ok   ' : 'FAIL '} ${label}`);
+};
+mustContain('entity schema has dmr_pickup', 'base44/entities/Delivery.jsonc', '"dmr_pickup"');
+mustContain('payload whitelist keeps dmr_pickup', 'src/components/utils/deliveryPayloadSanitizer.jsx', "'dmr_pickup'");
+mustContain('form initial state', 'src/components/deliveries/deliveryFormInitialState.jsx', 'dmr_pickup: false');
+mustContain('submit helper persists it', 'src/components/deliveries/deliverySubmitHelpers.jsx', 'dmr_pickup: !!data.dmr_pickup');
+mustContain('pending update persists it', 'src/components/deliveries/persistPendingDeliveryUpdate.jsx', 'dmr_pickup: formData.dmr_pickup');
+mustContain('batch save keeps it', 'src/components/deliveries/deliveryBatchSaveHelpers.jsx', 'dmr_pickup: delivery.dmr_pickup');
+mustContain('edit form loads it', 'src/components/deliveries/DeliveryForm.jsx', 'dmr_pickup: delivery.dmr_pickup');
+mustContain('stop card badge shows D', 'src/components/utils/SpecialSymbolsBadges.jsx', 'hasDmrPickup');
+mustContain('completion flow prompts', 'src/components/common/stopCardCompletionActions.js', 'promptDmrReturn');
+mustContain('return builder writes DMR notes', 'src/components/utils/returnDeliveryBuilder.jsx', 'DMR Dropoff for');
+mustContain('handleCreateReturn skips failed stamps for DMR', 'src/components/dashboard/handleCreateReturn.jsx', "dmrReturn ? '[DMR Return]'");
+
+// The checkbox must sit BETWEEN Oversized and Signature Needed (owner spec).
+const form = read('src/components/deliveries/DeliveryFormView.jsx');
+const iOv = form.indexOf('id="oversized"'), iDmr = form.indexOf('id="dmr_pickup"'), iSig = form.indexOf('id="signature_needed"');
+const placed = iOv > 0 && iDmr > iOv && iSig > iDmr;
+if (!placed) bad++;
+console.log(`${placed ? 'ok   ' : 'FAIL '} DMR Pickup checkbox sits between Oversized and Signature Needed`);
 
 console.log(bad ? `\n${bad} FAILED` : '\nall DMR rules hold');
 process.exit(bad ? 1 : 0);

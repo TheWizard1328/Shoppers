@@ -87,6 +87,7 @@ const FALLBACK_ALLOWED_FIELDS = new Set([
   'receipt_barcode_values',
   'fridge_item',
   'oversized',
+  'dmr_pickup',
   'after_hours_pickup',
   'no_charge',
   'first_delivery',

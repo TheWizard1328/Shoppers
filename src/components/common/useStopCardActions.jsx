@@ -81,6 +81,7 @@ export default function useStopCardActions(params) {
     setShowFailureReasonDialog,
     setShowInterStoreDialog,
     setInterStoreMatch,
+    setShowDmrDialog,
     startTapLockRef,
     completeTapLockRef,
     actionTapLockRef,
@@ -274,6 +275,7 @@ export default function useStopCardActions(params) {
     setShowFailureReasonDialog,
     setShowInterStoreDialog,
     setInterStoreMatch,
+    setShowDmrDialog,
   });
 
 

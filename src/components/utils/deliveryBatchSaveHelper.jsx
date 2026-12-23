@@ -79,6 +79,7 @@ export async function updateExistingDeliveries(existingDeliveries, hasCompletedD
       signature_needed: updated.signature_needed || false,
       fridge_item: updated.fridge_item || false,
       oversized: updated.oversized || false,
+      dmr_pickup: updated.dmr_pickup || false,
       no_charge: updated.no_charge || false,
       extra_time: updated.extra_time || 0,
       time_window_start: updated.time_window_start || '',
