@@ -43,6 +43,28 @@ const estimateCardFeeCents = (amountCents, cardType) => {
 };
 const folderCentsFor = (grossC, folderRate) => Math.floor(grossC * Number(folderRate ?? DEFAULT_FOLDER_RATE));
 const centsOf = (n) => Math.round(Number(n || 0) * 100);
+
+/**
+ * REFUND REQUESTS ARE NOT MONEY COLLECTED (owner rule Dec 22 2026): "the
+ * Refunding state is supposed to keep the COD amount off the card until I mark
+ * it as Refunded."
+ * A Refund row in cod_payments records that the store has to hand the customer
+ * their COD back; the money has NOT moved and the card is still short it. It
+ * must therefore never be subtracted from the amount to collect, because that
+ * subtraction is exactly what made a refund-requested COD read as $0
+ * outstanding, drop off the Uncollected lists and release its card deduction
+ * before the refund was processed. Only refundCodDelivery's stamp
+ * (cod_refunded_at) returns money to the card.
+ */
+const codCollectedNonCashCents = (payments) =>
+  (Array.isArray(payments) ? payments : [])
+    .filter((p) => {
+      const t = String(p?.type || '').toLowerCase();
+      if (t === 'cash') return false;
+      if (t.startsWith('refund')) return false; // a request, not a collection
+      return true;
+    })
+    .reduce((sum, p) => sum + centsOf(p?.amount), 0);
 const BALANCE_BAND = 20;
 const getBalanceLevel = (balance, codAvg) => {
   const diff = (Number(balance) || 0) - (Number(codAvg) || 0);
@@ -544,7 +566,7 @@ async function computeSummary(b44, userId) {
       const locId = storeToLoc.get(String(d?.store_id || ''));
       if (!locId) continue;
       const payments = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
-      const nonCash = payments.filter((p) => String(p?.type || '').toLowerCase() !== 'cash').reduce((s, p) => s + centsOf(p?.amount), 0);
+      const nonCash = codCollectedNonCashCents(payments);
       const outstanding = Math.max(0, centsOf(required) - nonCash);
       if (outstanding <= 0) continue;
       if (retryCoveredIds.has(String(d.id)) && !(status === 'failed' && futureReturnIds.has(String(d.id)))) continue; // covered by an older kept failed (active OR failed retry)
@@ -666,7 +688,7 @@ async function computeSummary(b44, userId) {
       const required = Number(d?.cod_total_amount_required || 0);
       if (required <= 0 || d?.cod_confirmed_collected) continue;
       const payments = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
-      const nonCash = payments.filter((p) => String(p?.type || '').toLowerCase() !== 'cash').reduce((s, p) => s + centsOf(p?.amount), 0);
+      const nonCash = codCollectedNonCashCents(payments);
       const out = Math.max(0, centsOf(required) - nonCash);
       if (out <= 0) continue;
       const key = String(d?.store_id || '');

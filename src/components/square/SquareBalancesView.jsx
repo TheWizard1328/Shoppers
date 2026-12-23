@@ -91,6 +91,10 @@ function daysSince(iso) {
 // while nothing had actually changed. The sweep is now reused for 90s and
 // invalidated by the catalog subscription.
 const CATALOG_SWEEP_TTL_MS = 90 * 1000;
+// Short-lived memo for the server refund-state read (one bounded id query per
+// compute is cheap, but the page recomputes on every sync tick).
+const REFUND_STATE_TTL_MS = 20000;
+let _refundStateCache = { key: '', at: 0, byId: null };
 let _catalogSweep = { at: 0, rows: null };
 const invalidateCatalogSweep = () => {_catalogSweep = { at: 0, rows: null };};
 
@@ -979,6 +983,10 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       const driverNameByDelivery = new Map();
       const refundedDeliveryIds = new Set();
       const refundPendingIds = new Set();
+      // Age of each local mirror row. The server refund read further down only
+      // overwrites a local row whose copy is genuinely older than the server's,
+      // so an in-flight edit is never clobbered by the heal.
+      const localUpdatedById = new Map();
       try {
         // Month-at-a-time (owner directive Dec 1 2026): the COD map only needs
         // id -> driver stamps, and a year of rows read in one go timed out.
@@ -993,6 +1001,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           if (dd?.id && isCodRefundRequested(dd)) {
             refundPendingIds.add(String(dd.id));
           }
+          if (dd?.id) localUpdatedById.set(String(dd.id), Date.parse(dd?.updated_date || dd?.created_date || 0) || 0);
           if (dd?.id && dd?.driver_id) driverByDelivery.set(String(dd.id), String(dd.driver_id));
           if (dd?.id && dd?.driver_name) driverNameByDelivery.set(String(dd.id), String(dd.driver_name));
         });
@@ -1017,6 +1026,68 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         }
         itemsRaw = itemsPages;
         if (!anyFetchFailed) _catalogSweep = { at: Date.now(), rows: itemsPages };
+      }
+      // ── REFUND STATE IS SERVER-TRUTHED (owner report Dec 22 2026) ────────────
+      // "Mathews COD for Susan McKay on Dec 18 which has been marked as Refund
+      // Requested seems to have been set to Pending on the Square Balances page.
+      // Please fix this so I can mark it as Refunded."
+      // The orange 'Refunding' badge was painted only from the LOCAL mirror, and
+      // a mirror row whose last change is a few days old never gets refreshed:
+      // healDeliveryMirror re-reads just the 500 most recently UPDATED deliveries,
+      // so a request made on another device can leave this device holding a copy
+      // from before the request. The row then read 'Pending', and because the
+      // badge only opens the tender menu (the only route to Refunded) when it
+      // reads 'Refunding', there was no way to process the refund at all.
+      // The refund state for exactly the rows about to be painted now comes from
+      // the server, the same authority the dashboard refund badge uses, in ONE
+      // bounded id query (the driver-name backfill below already does the same).
+      // Server rows that are newer than the local copy also heal the mirror, so
+      // the dashboard, the stop cards and the next pass agree.
+      try {
+        const catDeliveryIds = Array.from(new Set((itemsRaw || [])
+          .map((it) => it?.delivery_id).filter(Boolean).map(String))).slice(0, 300);
+        if (catDeliveryIds.length) {
+          const cacheKey = catDeliveryIds.slice().sort().join(',');
+          let srvRows = null;
+          if (_refundStateCache.key === cacheKey && Date.now() - _refundStateCache.at < REFUND_STATE_TTL_MS) {
+            srvRows = _refundStateCache.byId ? Array.from(_refundStateCache.byId.values()) : null;
+          } else {
+            srvRows = await base44.entities.Delivery.filter(
+              { id: { $in: catDeliveryIds } }, undefined, catDeliveryIds.length
+            ).catch(() => null);
+            if (Array.isArray(srvRows)) {
+              _refundStateCache = { key: cacheKey, at: Date.now(), byId: new Map(srvRows.map((d) => [String(d?.id || ''), d])) };
+            }
+          }
+          if (Array.isArray(srvRows) && srvRows.length) {
+            const toHeal = [];
+            for (const d of srvRows) {
+              const id = String(d?.id || '');
+              if (!id) continue;
+              // The server's answer wins in BOTH directions: a request it does
+              // not know about was cancelled, a refund it knows about is done.
+              if (isCodRefunded(d)) {
+                refundedDeliveryIds.add(id);
+                refundPendingIds.delete(id);
+              } else if (isCodRefundRequested(d)) {
+                refundPendingIds.add(id);
+                refundedDeliveryIds.delete(id);
+              } else {
+                refundPendingIds.delete(id);
+                refundedDeliveryIds.delete(id);
+              }
+              const srvUpd = Date.parse(d?.updated_date || d?.created_date || 0) || 0;
+              if (srvUpd > (localUpdatedById.get(id) || 0)) toHeal.push(d);
+            }
+            refundPendingIdsRef.current = refundPendingIds;
+            if (toHeal.length) {
+              offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, toHeal).catch(() => {});
+              console.log(`[SquareBalances] refund state from server for ${srvRows.length} COD row(s); healed ${toHeal.length} stale mirror row(s)`);
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('[SquareBalances] refund-state read failed — using the local mirror:', e?.message || e);
       }
       const totalItemsFetched = itemsRaw.length;
       // OFFLINE FIRST (owner report Nov 6 2026): both lists live in the offline

@@ -41,6 +41,28 @@ const SPEND_MARKS_KEY = 'square_card_spend_marks';
 // the Balances page and its amount returns to the card estimate.
 const FAILED_REFUND_MARKS_KEY = 'square_failed_refund_marks';
 
+/**
+ * REFUND REQUESTS ARE NOT MONEY COLLECTED (owner rule Dec 22 2026): "the
+ * Refunding state is supposed to keep the COD amount off the card until I mark
+ * it as Refunded."
+ * A Refund row in cod_payments records that the store has to hand the customer
+ * their COD back; the money has NOT moved and the card is still short it. It
+ * must therefore never be subtracted from the amount to collect, because that
+ * subtraction is exactly what made a refund-requested COD read as $0
+ * outstanding, drop off the Uncollected lists and release its card deduction
+ * before the refund was processed. Only refundCodDelivery's stamp
+ * (cod_refunded_at) returns money to the card.
+ */
+const codCollectedNonCashCents = (payments) =>
+  (Array.isArray(payments) ? payments : [])
+    .filter((p) => {
+      const t = String(p?.type || '').toLowerCase();
+      if (t === 'cash') return false;
+      if (t.startsWith('refund')) return false; // a request, not a collection
+      return true;
+    })
+    .reduce((sum, p) => sum + Math.round(Number(p?.amount || 0) * 100), 0);
+
 // ── IDB-FIRST READS (owner report, Oct 2 2026: boot rate-limit storm) ────────
 // One badge reload used to fire ~25 entity API calls (3 full status scans,
 // 4-page + 6-page Delivery.list sweeps, Store/SquareLocationConfig/Patient
@@ -1621,6 +1643,7 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
     legacyDeductByLoc.get(locId).push(item);
   };
   const centsOf = (n) => Math.round(Number(n || 0) * 100);
+
   const byLoc = new Map();
   const aggFor = (locId) => {
     if (!byLoc.has(locId)) byLoc.set(locId, { total: 0, pendingCount: 0, awaitingCount: 0, items: [] });
@@ -1772,7 +1795,7 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
       const locId = storeToLoc.get(String(d?.store_id || ''));
       if (!locId) continue;
       const payments = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
-      const nonCash = payments.filter((p) => String(p?.type || '').toLowerCase() !== 'cash').reduce((s, p) => s + centsOf(p?.amount), 0);
+      const nonCash = codCollectedNonCashCents(payments);
       const outstanding = Math.max(0, centsOf(required) - nonCash);
       if (outstanding <= 0) continue;
       // EARLIEST-DATE RULE (Oct 27 2026): an ACTIVE retry whose charge is
@@ -2050,7 +2073,7 @@ export async function computeDailyCodRemainingByStore() {
         const required = Number(d?.cod_total_amount_required || 0);
         if (required <= 0 || d?.cod_confirmed_collected) continue;
         const payments = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
-        const nonCash = payments.filter((p) => String(p?.type || '').toLowerCase() !== 'cash').reduce((s, p) => s + centsOf(p?.amount), 0);
+        const nonCash = codCollectedNonCashCents(payments);
         const out = Math.max(0, centsOf(required) - nonCash);
         if (out <= 0) continue;
         const key = String(d?.store_id || '');
