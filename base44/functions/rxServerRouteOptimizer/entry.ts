@@ -1316,11 +1316,21 @@ Deno.serve(async (req) => {
     };
 
     // ── AI ENGINE: THE MODEL ORDERS, THE PROVIDER STILL DRAWS ──────────────
-    // Placed before the mixed-mode branch: a cycling route has two pools and
-    // its own anchoring rules, so it keeps the existing path and says so.
+    // OWNER REPORT (Dec 23 2026): "it is not respecting the cycling loops being
+    // separate from the driving loop. It optimized the two loops together once I
+    // created the cycling markers."
+    // The old guard here only LOGGED that a cycling route keeps the existing
+    // path — nothing actually skipped, so `else if (aiEngine)` below caught the
+    // mixed route too and the model ordered the bike loop and the driving leg as
+    // ONE pool. A mixed cycling route has two pools with their own anchors (bike:
+    // origin -> end marker; car: end marker -> home), so the model must not see
+    // them together. aiSkipForCycling now really routes those runs to the
+    // two-pool branch, and keeps the AI ETA calibration off them as well so a
+    // cycling route behaves exactly like server mode.
     let aiSequenceInfo: any = null;
-    if (aiEngine && !preserveExistingOrder && mixedMode) {
-      console.log('[AiOptimizer] cycling route: AI ordering skips the two-pool case for now, using the existing sequencing path');
+    const aiSkipForCycling = aiEngine && !preserveExistingOrder && mixedMode;
+    if (aiSkipForCycling) {
+      console.log('[AiOptimizer] cycling route: the model does not order a mixed cycling/driving route (one pool would merge the bike loop and the driving leg) — using the existing two-pool sequencing path');
     }
 
     if (preserveExistingOrder) {
@@ -1335,7 +1345,7 @@ Deno.serve(async (req) => {
       orderedStops = sharedEnforcePickupBeforePending(orderedStops, {});
       orderedStops = sharedEnforceIspBeforeIsd(orderedStops, {});
       console.log(`[rxServerRouteOptimizer] manual reorder: preserving caller order for ${orderedStops.length} stop(s)`);
-    } else if (aiEngine) {
+    } else if (aiEngine && !aiSkipForCycling) {
       // The model decides the order; nothing else about the run changes. The
       // provider pass below still produces every polyline, kilometre and leg
       // duration, and section 5 still builds the ETA ladder from those.
@@ -2396,7 +2406,9 @@ Deno.serve(async (req) => {
     // median offset for that stop position, clamped so it can never promise a
     // time before the stop's own window opens or before the current clock.
     let aiLadderApplied = null;
-    if (aiEngine) {
+    // Cycling routes keep the plain ladder: the learned offsets were fitted on
+    // single-pool driving days, and this run was sequenced by the two-pool path.
+    if (aiEngine && !aiSkipForCycling) {
       try {
         const _modelRows = await base44.asServiceRole.entities.AppSettings.filter({ setting_key: 'ai_route_model' });
         const _modelRow = (_modelRows || []).slice().sort((a, b) => {
