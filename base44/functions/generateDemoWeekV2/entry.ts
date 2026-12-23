@@ -318,24 +318,41 @@ Deno.serve(async (req) => {
     const stats = { stores: 0, drivers: 0, patients: 0, routes: 0, cycling_markers: 0, interstore: 0, failed: 0, returns: 0 };
 
     // ── Clear existing demo data ──
+    const clearLeftovers: Record<string, number> = {};
     if (shouldClear) {
       // ONE DATASET AT A TIME (owner report Dec 23 2026: "regardless of which button I
       // click the visible data at the top should reflect the current generated data and
       // clear the other data"). A single 500-row page per entity was not enough — the
       // demo tables held 1,513 patients and 546 stops from earlier runs — so this now
       // deletes a page, re-reads from the top, and repeats until the table is empty.
-      let deleteFailures = 0;
-      for (const entity of [db.entities.DemoRoute, db.entities.DemoPatient, db.entities.DemoAppUser, db.entities.DemoStore]) {
-        for (let round = 0; round < 60; round++) {
-          const page = await entity.filter({}, 'created_date', 500, 0).catch(() => []);
-          if (!page || page.length === 0) break;
-          const failures = await deleteMany(entity, page.map((r: any) => r.id));
-          deleteFailures += failures;
-          if (failures >= page.length) break; // nothing is deleting; stop looping
-          if (page.length < 500) break;
+      const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      for (const name of ['DemoRoute', 'DemoPatient', 'DemoAppUser', 'DemoStore']) {
+        const entity = (db.entities as any)[name];
+        // Delete a page, READ THE TABLE BACK, repeat until it is really empty. A delete the
+        // limiter dropped is retried next round (the old loop stopped after one short page).
+        for (let round = 0; round < 80; round++) {
+          const page = await entity.filter({}, 'created_date', 500, 0).catch(() => null);
+          if (page === null) { await sleep(400); continue; }
+          if (page.length === 0) break;
+          let ok = 0;
+          for (let i = 0; i < page.length; i += 10) {
+            const chunk = page.slice(i, i + 10);
+            const results = await Promise.all(chunk.map(async (r: any) => {
+              for (let attempt = 0; attempt < 3; attempt++) {
+                try { await entity.delete(r.id); return true; } catch (e: any) {
+                  if (Number(e?.status || e?.response?.status) === 404) return true;
+                  await sleep(250 * (attempt + 1));
+                }
+              }
+              return false;
+            }));
+            ok += results.filter(Boolean).length;
+          }
+          if (ok === 0) await sleep(800);
         }
+        const left = (await entity.filter({}, 'created_date', 500, 0).catch(() => [])).length;
+        if (left > 0) clearLeftovers[name] = left;
       }
-      if (deleteFailures > 0) console.log(`[generateDemoWeekV2] ${deleteFailures} old demo rows could not be deleted`);
     }
 
     // ── Create DemoAppUsers ──
@@ -433,7 +450,8 @@ Deno.serve(async (req) => {
     // patient recurs across days instead of every stop inventing a new record.
     const patientPools: Map<string, any[]> = new Map();
     for (const s of STORES) {
-      const rows = generatePatients(s, 25).map((pt: any) => ({
+      const poolSize = 12 + Math.floor(Math.random() * 29); // 12-40: busy and quiet stores
+      const rows = generatePatients(s, poolSize).map((pt: any) => ({
         store_id: (s as any).demo_id || s.id,
         full_name: pt.full_name,
         patient_id: `DEMO-P-${s.abbr}-${genId(5)}`,
@@ -835,6 +853,7 @@ Deno.serve(async (req) => {
       stats: {
         ...stats,
         failed_writes: failedStops,
+        clear_leftovers: clearLeftovers,
         total_routes_in_db: (await db.entities.DemoRoute.filter({}, 'created_date', 500, 0)).length,
       },
     });

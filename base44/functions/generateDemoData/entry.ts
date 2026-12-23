@@ -150,22 +150,37 @@ const buildHomeAddress = (latitude, longitude, cityName) => {
  * city stores). Deleting a page then re-reading from skip 0 stays correct however many
  * rows exist.
  */
-const clearAllRows = async (entity, batchSize = 20, maxRounds = 60) => {
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const clearAllRows = async (entity, batchSize = 10, maxRounds = 80) => {
+  // Deletes every row in the table (any creator), then READS IT BACK. A delete that
+  // the rate limiter or a transient error dropped is retried on the next round, so
+  // "cleared" means the table really is empty, not "we sent the deletes".
   let removed = 0;
   for (let round = 0; round < maxRounds; round += 1) {
-    const page = await entity.filter({}, 'created_date', 500, 0).catch(() => []);
-    if (!page || page.length === 0) break;
-    let failed = 0;
+    const page = await entity.filter({}, 'created_date', 500, 0).catch(() => null);
+    if (page === null) { await sleep(400); continue; }
+    if (page.length === 0) return { removed, left: 0 };
+    let ok = 0;
     for (let index = 0; index < page.length; index += batchSize) {
       const chunk = page.slice(index, index + batchSize);
-      const results = await Promise.all(chunk.map((row) => entity.delete(row.id).then(() => true).catch(() => false)));
-      failed += results.filter((ok) => !ok).length;
+      const results = await Promise.all(chunk.map(async (row) => {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try { await entity.delete(row.id); return true; } catch (error) {
+            const status = Number(error?.status || error?.response?.status);
+            if (status === 404) return true; // already gone
+            await sleep(250 * (attempt + 1));
+          }
+        }
+        return false;
+      }));
+      ok += results.filter(Boolean).length;
     }
-    removed += page.length - failed;
-    if (failed >= page.length) break;
-    if (page.length < 500) break;
+    removed += ok;
+    if (ok === 0) await sleep(800);
   }
-  return removed;
+  const left = (await entity.filter({}, 'created_date', 500, 0).catch(() => [])).length;
+  return { removed, left };
 };
 
 const createInBatches = async (entity, rows, batchSize = 20) => {
@@ -212,11 +227,13 @@ Deno.serve(async (req) => {
     // One dataset at a time: the other generator's rows (and any older run) go first,
     // so the dialog's summary always describes exactly what was just generated.
     let cleared = 0;
+    const clearLeftovers = {};
     if (shouldClearExisting) {
-      cleared += await clearAllRows(base44.asServiceRole.entities.DemoRoute);
-      cleared += await clearAllRows(base44.asServiceRole.entities.DemoPatient);
-      cleared += await clearAllRows(base44.asServiceRole.entities.DemoAppUser);
-      cleared += await clearAllRows(base44.asServiceRole.entities.DemoStore);
+      for (const name of ['DemoRoute', 'DemoPatient', 'DemoAppUser', 'DemoStore']) {
+        const result = await clearAllRows(base44.asServiceRole.entities[name]);
+        cleared += result.removed;
+        if (result.left > 0) clearLeftovers[name] = result.left;
+      }
     }
     const existingPatientIds = [];
     const existingStopIds = [];
@@ -355,12 +372,16 @@ Deno.serve(async (req) => {
     // ── PATIENTS: a fixed budget spread across the stores ───────────────────
     // A 12-store demo must still finish, so the total stays near 150 patients
     // (6-40 each) instead of 50 per store.
-    const patientsPerStore = Math.max(6, Math.min(40, Math.round(150 / stores.length)));
+    // Stores are different sizes: weights from 0.4x to 1.8x of an even share, so a demo
+    // has a busy flagship and a quiet corner store instead of N identical stores.
+    const weights = stores.map(() => randomBetween(0.4, 1.8));
+    const weightSum = weights.reduce((sum, w) => sum + w, 0);
+    const patientCounts = weights.map((w) => Math.max(5, Math.round((150 * w) / weightSum)));
     const patients = [];
     const patientRows = [];
     for (let storeIndex = 0; storeIndex < stores.length; storeIndex += 1) {
       const store = stores[storeIndex];
-      for (let index = 0; index < patientsPerStore; index += 1) {
+      for (let index = 0; index < patientCounts[storeIndex]; index += 1) {
         const fullName = `${pick(firstNames)} ${pick(lastNames)}`;
         const address = buildLocalAddress(store, cityName);
         const patientId = generatePatientId(existingPatientIds);
@@ -550,6 +571,8 @@ Deno.serve(async (req) => {
     return Response.json({
       success: true,
       cleared_rows: cleared,
+      clear_leftovers: clearLeftovers,
+      patients_by_store: stores.map((store, i) => ({ name: store.name, patients: patientCounts[i] })),
       city: cityName || null,
       province_state: provinceState,
       store_id: stores[0]?.id || null,

@@ -253,8 +253,25 @@ export default function DemoModeDialog({ open, onOpenChange }) {
             <div className="text-xs text-muted-foreground">
               {stores.length === 0
                 ? 'Nothing generated yet. New Demo builds a city; Generate Realistic Week replays your real stores.'
-                : `Last generated ${lastSession ? new Date(lastSession).toLocaleString() : 'recently'} — the other generator\'s data is cleared each time, so this is the whole demo.`}
+                : `Last generated ${lastSession ? new Date(lastSession).toLocaleString() : 'recently'}.`}
             </div>
+            {(() => {
+              // Never call the table contents "the whole demo" unless the generator that just ran
+              // agrees: its own counts must match what is stored, and its clear must have emptied
+              // every table. Otherwise say plainly that old rows are mixed in.
+              const left = demoResult?.clear_leftovers || weekResult?.stats?.clear_leftovers || {};
+              const leftTotal = Object.values(left).reduce((sum, n) => sum + Number(n || 0), 0);
+              const expectedStores = demoResult?.success ? Number(demoResult.store_count) : (weekResult?.stats ? Number(weekResult.stats.stores) : null);
+              const mismatch = expectedStores !== null && Number.isFinite(expectedStores) && expectedStores !== stores.length;
+              if (leftTotal === 0 && !mismatch) return null;
+              return (
+                <div className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-800">
+                  {leftTotal > 0
+                    ? `${leftTotal} rows from an earlier demo could not be deleted and are still mixed in. Run it again to finish clearing.`
+                    : `The last run made ${expectedStores} stores but ${stores.length} are showing, so older rows are still mixed in. Run it again to finish clearing.`}
+                </div>
+              );
+            })()}
             <div className="flex items-center gap-2 text-sm">
               <span>Optimizer:</span>
               {(() => {
