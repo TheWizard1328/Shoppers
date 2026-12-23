@@ -167,10 +167,35 @@ export const flushPendingInterStoreOptimizationsDeferred = async () => {
           .then((rows) => (rows || []).filter((d) => d && d.driver_id === driverId))
           .catch(() => null)) || [];
         const flagged = routeDeliveries.filter((d) => d && d.isNextDelivery === true);
-        const sweptDeliveries = flagged.length
-          ? routeDeliveries.map((d) => (d?.isNextDelivery ? { ...d, isNextDelivery: false } : d))
-          : routeDeliveries;
-        if (flagged.length) {
+        // ── A STARTED ROUTE KEEPS ITS PINNED NEXT STOP (owner report Dec 23 2026) ──
+        // Owner: "when I added an InterStore pickup from Kingsway to Beverly just
+        // now it's somehow reset my next delivery flag which was set to
+        // Callingwood to the stop after Callingwood even though I was still at the
+        // Callingwood store."
+        // The Oct 28 2026 spec ("the added pickups must be able to compete for
+        // position 1") was written for a route that has NOT started yet. Sweeping
+        // the flag on a route the driver is already driving opens a window where
+        // NO stop is next: every other device's nextDeliveryGuard elects its own
+        // candidate in that gap (the "[offlineDB] blocked stale next-stop clear —
+        // restored isNextDelivery" storms from three devices), and the
+        // post-optimize re-election then takes the first incomplete stop in the
+        // NEW order, which is not the store the driver is standing in. A started
+        // route therefore keeps its flag: the stop rides into the engine as the
+        // pin, the lock is NOT cleared, and no re-election runs.
+        const routeStarted = routeDeliveries.some((d) => d && (
+          d.arrival_time
+          || ['en_route', 'in_transit'].includes(String(d.status || '').toLowerCase())
+        ));
+        // Only a LIVE stop can stay pinned — a stale flag on a finished row must
+        // still be swept and re-elected as before.
+        const pinnedNext = flagged.find((d) => !TERMINAL.includes(String(d.status || '').toLowerCase())) || null;
+        const keepPin = !!(routeStarted && pinnedNext);
+        const sweptDeliveries = (keepPin || !flagged.length)
+          ? routeDeliveries
+          : routeDeliveries.map((d) => (d?.isNextDelivery ? { ...d, isNextDelivery: false } : d));
+        if (keepPin) {
+          console.log(`[InterStoreDeferred] route already started — keeping stop ${pinnedNext.stop_id || pinnedNext.id} pinned as next (no flag sweep)`);
+        } else if (flagged.length) {
           // Local (IDB + UI) first so the engine and the driver both see the
           // cleared flags, then ONE silent server commit.
           await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, flagged.map((d) => ({ ...d, isNextDelivery: false }))).catch(() => null);
@@ -193,12 +218,18 @@ export const flushPendingInterStoreOptimizationsDeferred = async () => {
           appUsers: appUsers || null,
           source: 'interstore_done',
           skipPolyline: false,
-          clearNextDeliveryLock: true,   // no stale next-stop lock in the contest
+          // Contest mode ONLY before the route starts. Once anything is en
+          // route / in transit (or has arrived) the pinned stop stays #1 and the
+          // new InterStore stops compete behind it.
+          clearNextDeliveryLock: !keepPin,
+          startDeliveryId: keepPin ? pinnedNext.id : null,
         });
 
         // ── RE-ELECT the next stop AFTER optimization ────────────────────
         // First INCOMPLETE stop in the optimizer's final stop_order wins.
-        const fresh = Array.isArray(coordResult?.freshDeliveries) ? coordResult.freshDeliveries : [];
+        // SKIPPED when the route had already started: the pin above is the
+        // driver's real next stop and must not be replaced by the new order.
+        const fresh = keepPin ? [] : (Array.isArray(coordResult?.freshDeliveries) ? coordResult.freshDeliveries : []);
         const incomplete = fresh
           .filter((d) => d && !TERMINAL.includes(String(d.status || '')))
           .sort((a, b) => (Number(a.stop_order) || 99999) - (Number(b.stop_order) || 99999));
