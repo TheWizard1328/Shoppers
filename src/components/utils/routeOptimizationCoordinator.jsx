@@ -339,10 +339,28 @@ async function _performRouteOptimizationInner({
       return { success: true, skipped: 'recent_route_commit', freshDeliveries: resolvedDeliveries };
     }
   }
+  // ── DEMO MODE (owner request Dec 22 2026) ────────────────────────────────
+  // "I need the demo mode to run just like the regular mode when it comes to the
+  // Route optimizer and the Manual Route optimizer FAB too."
+  // These three fetches are what the engine builds its coordinates from. In demo
+  // mode the stops are DemoRoute rows whose patients/stores/drivers live in
+  // DemoPatient/DemoStore/DemoAppUser, so reading the real tables returned nothing,
+  // every stop lost its coordinates, and the FAB appeared to do nothing at all.
+  // Resolve the same entity the dashboard reads from.
+  let _demoPatients = base44.entities.Patient;
+  let _demoStores = base44.entities.Store;
+  let _demoAppUsers = base44.entities.AppUser;
+  try {
+    const { getEntityFor } = await import('./dataManagerEntities');
+    _demoPatients = (await getEntityFor('Patient')) || _demoPatients;
+    _demoStores = (await getEntityFor('Store')) || _demoStores;
+    _demoAppUsers = (await getEntityFor('AppUser')) || _demoAppUsers;
+  } catch (_) { /* keep the real entities */ }
+
   if (!resolvedPatients) {
     const patientIds = [...new Set((resolvedDeliveries || []).filter(d => d.patient_id).map(d => d.patient_id))];
     if (patientIds.length) {
-      const _pRace = await _routeFetchWithCap(base44.entities.Patient.filter({ id: { $in: toValidRecordIds(patientIds) } }), _ROUTE_FETCH_MINOR_CAP_MS, 'patients');
+      const _pRace = await _routeFetchWithCap(_demoPatients.filter({ id: { $in: toValidRecordIds(patientIds) } }), _ROUTE_FETCH_MINOR_CAP_MS, 'patients');
       if (_pRace.ok) {
         resolvedPatients = Array.isArray(_pRace.value) ? _pRace.value : [];
       } else {
@@ -354,7 +372,7 @@ async function _performRouteOptimizationInner({
   if (!resolvedStores) {
     const storeIds = [...new Set((resolvedDeliveries || []).map(d => d.store_id).filter(Boolean))];
     if (storeIds.length) {
-      const _sRace = await _routeFetchWithCap(base44.entities.Store.filter({ id: { $in: storeIds } }), _ROUTE_FETCH_MINOR_CAP_MS, 'stores');
+      const _sRace = await _routeFetchWithCap(_demoStores.filter({ id: { $in: storeIds } }), _ROUTE_FETCH_MINOR_CAP_MS, 'stores');
       if (_sRace.ok) {
         resolvedStores = Array.isArray(_sRace.value) ? _sRace.value : [];
       } else {
@@ -368,7 +386,7 @@ async function _performRouteOptimizationInner({
   // falls into its capped 8s DB fallback (or, pool-hot, proceeds WITHOUT driver
   // home/travel mode = wrong origin). [] must refetch like undefined.
   if (!Array.isArray(resolvedAppUsers) || resolvedAppUsers.length === 0) {
-    const _aRace = await _routeFetchWithCap(base44.entities.AppUser.filter({ user_id: driverId }), _ROUTE_FETCH_MINOR_CAP_MS, 'app user');
+    const _aRace = await _routeFetchWithCap(_demoAppUsers.filter({ user_id: driverId }), _ROUTE_FETCH_MINOR_CAP_MS, 'app user');
     if (_aRace.ok) {
       resolvedAppUsers = Array.isArray(_aRace.value) ? _aRace.value : [];
     } else {
@@ -393,7 +411,7 @@ async function _performRouteOptimizationInner({
     )];
     if (missingStoreIds.length > 0) {
       try {
-        const _gRace = await _routeFetchWithCap(base44.entities.Store.filter({ id: { $in: missingStoreIds } }), _ROUTE_FETCH_MINOR_CAP_MS, 'store gap-fill');
+        const _gRace = await _routeFetchWithCap(_demoStores.filter({ id: { $in: missingStoreIds } }), _ROUTE_FETCH_MINOR_CAP_MS, 'store gap-fill');
         const fetchedStores = _gRace.ok ? (_gRace.value || []) : [];
         if (Array.isArray(fetchedStores) && fetchedStores.length > 0) {
           resolvedStores = [...(resolvedStores || []), ...fetchedStores];
@@ -407,7 +425,7 @@ async function _performRouteOptimizationInner({
     )];
     if (missingPatientIds.length > 0) {
       try {
-        const fetchedPatients = await base44.entities.Patient.filter({ id: { $in: toValidRecordIds(missingPatientIds) } }).catch(() => []);
+        const fetchedPatients = await _demoPatients.filter({ id: { $in: toValidRecordIds(missingPatientIds) } }).catch(() => []);
         if (Array.isArray(fetchedPatients) && fetchedPatients.length > 0) {
           resolvedPatients = [...(resolvedPatients || []), ...fetchedPatients];
           console.log(`[RouteOptimization] ${source} — gap-filled ${fetchedPatients.length} missing patient(s) for coord resolution`);

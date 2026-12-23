@@ -104,45 +104,49 @@ const generateAlphaNumericId = (existingIds = [], length = 5) => {
 const generatePatientId = (existingIds = []) => generateAlphaNumericId(existingIds, 5);
 const generateStopId = (existingIds = []) => generateAlphaNumericId(existingIds, 3);
 
-const buildRealAddress = async (base44, store, index) => {
-  const response = await base44.integrations.Core.InvokeLLM({
-    prompt: `Return one real residential mailing address within 25km of store at ${store.latitude}, ${store.longitude}. Include full street address, latitude, longitude, and ensure it is plausible in the local area.`,
-    add_context_from_internet: true,
-    response_json_schema: {
-      type: 'object',
-      properties: {
-        address: { type: 'string' },
-        latitude: { type: 'number' },
-        longitude: { type: 'number' }
-      },
-      required: ['address', 'latitude', 'longitude']
-    }
-  });
-
-  const llmAddress = response?.address || '';
-  const llmLat = Number(response?.latitude);
-  const llmLon = Number(response?.longitude);
-  const validDistance = !Number.isNaN(llmLat) && !Number.isNaN(llmLon)
-    ? getDistanceKm(store.latitude, store.longitude, llmLat, llmLon)
-    : 999;
-
-  if (llmAddress && validDistance <= 25) {
-    return {
-      address: llmAddress,
-      latitude: llmLat,
-      longitude: llmLon,
-      distance_from_store: validDistance
-    };
-  }
-
-  const fallbackDistance = randomBetween(0.25, 24.5);
-  const fallbackCoords = offsetCoordinates(store.latitude, store.longitude, fallbackDistance, randomBetween(0, 360));
+/**
+ * LOCAL ADDRESS BUILDER (owner request Dec 22 2026).
+ *
+ * The old builder asked an LLM for one real address PER PATIENT (with internet
+ * context) — a 3-to-12 store demo would have spent hundreds of integration
+ * credits and taken minutes. A demo only needs plausible addresses in the demo
+ * city, so they are generated locally: a random street number on a random street
+ * name in the city, with coordinates scattered around the store.
+ */
+const buildLocalAddress = (store, cityName) => {
+  const distance = randomBetween(0.3, 12);
+  const coords = offsetCoordinates(store.latitude, store.longitude, distance, randomBetween(0, 360));
+  const street = `${randomInt(100, 9999)} ${pick(streetNames)} ${pick(streetTypes)}`;
   return {
-    address: `${randomInt(100, 9999)} ${pick(streetNames)} ${pick(streetTypes)}`,
-    latitude: fallbackCoords.latitude,
-    longitude: fallbackCoords.longitude,
-    distance_from_store: Number(fallbackDistance.toFixed(2))
+    address: cityName ? `${street}, ${cityName}` : street,
+    latitude: coords.latitude,
+    longitude: coords.longitude,
+    distance_from_store: Number(distance.toFixed(2))
   };
+};
+
+/** Plausible home address for a demo driver, scattered around the city centre. */
+const buildHomeAddress = (latitude, longitude, cityName) => {
+  const distance = randomBetween(2, 11);
+  const coords = offsetCoordinates(latitude, longitude, distance, randomBetween(0, 360));
+  const street = `${randomInt(100, 9999)} ${pick(streetNames)} ${pick(streetTypes)}`;
+  return {
+    address: cityName ? `${street}, ${cityName}` : street,
+    latitude: coords.latitude,
+    longitude: coords.longitude,
+    distance_km: Number(distance.toFixed(2))
+  };
+};
+
+/** Create rows in bounded parallel batches — 500 sequential awaits is a timeout. */
+const createInBatches = async (entity, rows, batchSize = 20) => {
+  const created = [];
+  for (let index = 0; index < rows.length; index += batchSize) {
+    const slice = rows.slice(index, index + batchSize);
+    const results = await Promise.all(slice.map((row) => entity.create(row).catch(() => null)));
+    results.forEach((row) => { if (row) created.push(row); });
+  }
+  return created;
 };
 
 Deno.serve(async (req) => {
@@ -155,14 +159,23 @@ Deno.serve(async (req) => {
     }
 
     const body = await req.json();
-    const address = body.address;
+    // ── DEMO CITY (owner request Dec 22 2026) ────────────────────────────────
+    // "I would like to Ask for a Demo City instead of a Demo Store Address, then
+    // have it generate a random (3 to 12) number of Store addresses around the city
+    // and a random number of drivers based on the number of Stores with random Home
+    // addresses." The city is the centre; everything else is scattered around it.
+    const cityName = String(body.city_name || body.city || '').trim();
+    const cityId = body.city_id || null;
+    const provinceState = body.province_state || null;
     const latitude = Number(body.latitude);
     const longitude = Number(body.longitude);
-    const cityId = body.city_id || null;
-    const shouldClearExisting = body.shouldClearExisting === true;
+    const shouldClearExisting = body.shouldClearExisting !== false;
 
-    if (!address || Number.isNaN(latitude) || Number.isNaN(longitude)) {
-      return Response.json({ error: 'Address and coordinates are required' }, { status: 400 });
+    if (!cityName && !body.address) {
+      return Response.json({ error: 'A demo city is required' }, { status: 400 });
+    }
+    if (Number.isNaN(latitude) || Number.isNaN(longitude)) {
+      return Response.json({ error: 'The demo city has no centre coordinates' }, { status: 400 });
     }
 
     const demoStores = await base44.asServiceRole.entities.DemoStore.filter({ created_by: user.email });
@@ -182,21 +195,19 @@ Deno.serve(async (req) => {
       ]);
     }
 
-    const existingStores = shouldClearExisting ? [] : await base44.asServiceRole.entities.DemoStore.filter({ created_by: user.email });
-    const matchingStore = existingStores.find((item) => normalizeAddress(item.address) === normalizeAddress(address));
-
     const today = new Date();
-    const storeCount = matchingStore ? 0 : randomInt(3, 5);
-    const usedPharmacyNames = new Set(existingStores.map((item) => item.name));
-    const stores = matchingStore ? [matchingStore] : [];
-    const patients = [];
-    const demoDrivers = [];
-    const demoDispatchers = [];
+
+    // ── STORES: a random 3 to 12 spread around the city centre ───────────────
+    const storeCount = randomInt(3, 12);
+    const usedPharmacyNames = new Set();
+    const stores = [];
 
     for (let index = 0; index < storeCount; index += 1) {
-      const storeCoords = index === 0
-        ? { latitude, longitude }
-        : offsetCoordinates(latitude, longitude, randomBetween(1, 10), randomBetween(0, 360));
+      // Even angular spread with jitter so the stores ring the city instead of
+      // piling onto one side, 1.5 - 11 km out (city scale, not province scale).
+      const angle = (360 / storeCount) * index + randomBetween(-16, 16);
+      const distance = randomBetween(1.5, 11);
+      const storeCoords = offsetCoordinates(latitude, longitude, distance, angle);
       const storeName = createFakePharmacyName(usedPharmacyNames);
       const abbreviation = storeName
         .split(' ')
@@ -204,8 +215,8 @@ Deno.serve(async (req) => {
         .join('')
         .slice(0, 2)
         .toUpperCase();
-      const storeAddress = index === 0
-        ? address
+      const storeAddress = cityName
+        ? `${randomInt(100, 9999)} ${pick(streetNames)} ${pick(streetTypes)}, ${cityName}`
         : `${randomInt(100, 9999)} ${pick(streetNames)} ${pick(streetTypes)}`;
 
       const store = await base44.asServiceRole.entities.DemoStore.create({
@@ -224,30 +235,38 @@ Deno.serve(async (req) => {
       stores.push(store);
     }
 
-    const currentUserCoords = offsetCoordinates(latitude, longitude, randomBetween(0.2, 2), randomBetween(0, 360));
-    await base44.asServiceRole.entities.DemoAppUser.create({
+    // ── THE DEMO ADMIN (the signed-in user) ─────────────────────────────────
+    const adminHome = buildHomeAddress(latitude, longitude, cityName);
+    // OWNER-FIRST ROUTES (Dec 22 2026): the dashboard opens on the signed-in user's
+    // own driver record, so the demo admin is given every other store — otherwise the
+    // owner signs into demo mode and sees an empty route while every stop belongs to
+    // demo-driver-N.
+    const adminStoreIds = stores.filter((_, index) => index % 2 === 0).map((store) => store.id);
+    const adminDemoUser = await base44.asServiceRole.entities.DemoAppUser.create({
       user_id: user.id,
       user_name: user.full_name || 'Demo Admin',
       app_roles: ['admin', 'driver'],
       phone: '(780) 555-0000',
       city_id: cityId,
       city_ids: cityId ? [cityId] : [],
-      store_ids: stores.map((store) => store.id),
+      store_ids: adminStoreIds.length ? adminStoreIds : stores.map((store) => store.id),
       status: 'active',
       driver_status: 'on_duty',
       location_tracking_enabled: true,
-      current_latitude: currentUserCoords.latitude,
-      current_longitude: currentUserCoords.longitude,
-      home_latitude: currentUserCoords.latitude,
-      home_longitude: currentUserCoords.longitude,
+      current_latitude: adminHome.latitude,
+      current_longitude: adminHome.longitude,
+      home_latitude: adminHome.latitude,
+      home_longitude: adminHome.longitude,
       location_updated_at: new Date().toISOString(),
       sort_order: 0,
       is_demo: true
     });
 
+    // ── DISPATCHERS: one per store, each based near its own store ────────────
+    const demoDispatchers = [];
     for (let index = 0; index < stores.length; index += 1) {
       const store = stores[index];
-      const dispatcherCoords = offsetCoordinates(store.latitude, store.longitude, randomBetween(0.2, 2), randomBetween(0, 360));
+      const dispatcherHome = buildHomeAddress(store.latitude, store.longitude, cityName);
       const dispatcherName = `${pick(firstNames)} ${pick(lastNames)}`;
       const dispatcher = await base44.asServiceRole.entities.DemoAppUser.create({
         user_id: `demo-dispatcher-${index + 1}`,
@@ -260,10 +279,10 @@ Deno.serve(async (req) => {
         status: 'active',
         driver_status: 'online',
         location_tracking_enabled: false,
-        current_latitude: dispatcherCoords.latitude,
-        current_longitude: dispatcherCoords.longitude,
-        home_latitude: dispatcherCoords.latitude,
-        home_longitude: dispatcherCoords.longitude,
+        current_latitude: dispatcherHome.latitude,
+        current_longitude: dispatcherHome.longitude,
+        home_latitude: dispatcherHome.latitude,
+        home_longitude: dispatcherHome.longitude,
         location_updated_at: new Date().toISOString(),
         sort_order: index + 1,
         is_demo: true
@@ -271,11 +290,18 @@ Deno.serve(async (req) => {
       demoDispatchers.push(dispatcher);
     }
 
-    const driverCount = Math.max(1, Math.ceil(stores.length / 2));
+    // ── DRIVERS: a random count that follows the store count ────────────────
+    // Roughly one driver per 2-3 stores with jitter, never more drivers than
+    // stores and never zero, so a 3-store demo has 1-2 drivers and a 12-store demo
+    // has 4-6 — each with a random home address around the city.
+    const driverCount = Math.max(1, Math.min(stores.length, Math.min(6, Math.round(storeCount * randomBetween(0.3, 0.55)))));
+    const demoDrivers = [];
+    const driverReport = [];
     for (let index = 0; index < driverCount; index += 1) {
-      const assignedStores = stores.filter((_, storeIndex) => Math.floor(storeIndex / 2) === index);
+      // Give each driver a contiguous block of stores so routes stay realistic.
+      const assignedStores = stores.filter((_, storeIndex) => storeIndex % driverCount === index);
       const baseStore = assignedStores[0] || stores[0];
-      const driverCoords = offsetCoordinates(baseStore.latitude, baseStore.longitude, randomBetween(1, 8), randomBetween(0, 360));
+      const driverHome = buildHomeAddress(latitude, longitude, cityName);
       const driverName = `${pick(firstNames)} ${pick(lastNames)}`;
       const demoDriver = await base44.asServiceRole.entities.DemoAppUser.create({
         user_id: `demo-driver-${index + 1}`,
@@ -284,43 +310,46 @@ Deno.serve(async (req) => {
         phone: `(780) 555-${String(randomInt(1000, 9999)).padStart(4, '0')}`,
         city_id: cityId,
         city_ids: cityId ? [cityId] : [],
-        store_ids: assignedStores.map((store) => store.id),
+        store_ids: (assignedStores.length ? assignedStores : [baseStore]).map((store) => store.id),
         status: 'active',
         driver_status: 'on_duty',
         location_tracking_enabled: true,
-        current_latitude: driverCoords.latitude,
-        current_longitude: driverCoords.longitude,
-        home_latitude: driverCoords.latitude,
-        home_longitude: driverCoords.longitude,
+        current_latitude: driverHome.latitude,
+        current_longitude: driverHome.longitude,
+        home_latitude: driverHome.latitude,
+        home_longitude: driverHome.longitude,
         location_updated_at: new Date().toISOString(),
         sort_order: demoDispatchers.length + index + 1,
         is_demo: true
       });
       demoDrivers.push(demoDriver);
+      driverReport.push({ name: driverName, home_address: driverHome.address, stores: (demoDriver.store_ids || []).length });
     }
 
+    // ── PATIENTS: a fixed budget spread across the stores ───────────────────
+    // A 12-store demo must still finish, so the total stays near 150 patients
+    // (6-40 each) instead of 50 per store.
+    const patientsPerStore = Math.max(6, Math.min(40, Math.round(150 / stores.length)));
+    const patients = [];
+    const patientRows = [];
     for (let storeIndex = 0; storeIndex < stores.length; storeIndex += 1) {
       const store = stores[storeIndex];
-      const patientCount = matchingStore && store.id === matchingStore.id ? randomInt(12, 20) : 50;
-
-      for (let index = 0; index < patientCount; index += 1) {
+      for (let index = 0; index < patientsPerStore; index += 1) {
         const fullName = `${pick(firstNames)} ${pick(lastNames)}`;
-        const realAddress = await buildRealAddress(base44, store, index);
-
+        const address = buildLocalAddress(store, cityName);
         const patientId = generatePatientId(existingPatientIds);
         existingPatientIds.push(patientId);
-
-        const patient = await base44.asServiceRole.entities.DemoPatient.create({
+        patientRows.push({
           store_id: store.id,
           dispatcher_id: demoDispatchers[storeIndex]?.user_id || '',
           full_name: fullName,
           patient_id: patientId,
-          address: realAddress.address,
+          address: address.address,
           phone: `(780) 555-${String(randomInt(1000, 9999)).padStart(4, '0')}`,
           notes: pick(notes),
-          latitude: realAddress.latitude,
-          longitude: realAddress.longitude,
-          distance_from_store: realAddress.distance_from_store,
+          latitude: address.latitude,
+          longitude: address.longitude,
+          distance_from_store: address.distance_from_store,
           status: 'active',
           mailbox_ok: Math.random() > 0.5,
           call_upon_arrival: Math.random() > 0.6,
@@ -331,11 +360,15 @@ Deno.serve(async (req) => {
           time_window_end: pick(['12:00', '14:00', '16:00', '18:00']),
           is_demo: true
         });
-        patients.push(patient);
       }
     }
+    const createdPatients = await createInBatches(base44.asServiceRole.entities.DemoPatient, patientRows, 20);
+    patients.push(...createdPatients);
 
-    const daysBack = randomInt(3, 5);
+    // ── ROUTES: the last few days, built in memory then written in batches ───
+    const daysBack = randomInt(2, 4);
+    const routeRows = [];
+    const pushRoute = (row) => routeRows.push({ ...row, created_by_app_user_id: user.id, is_demo: true });
 
     for (let dayOffset = daysBack - 1; dayOffset >= 0; dayOffset -= 1) {
       const routeDate = addDays(today, -dayOffset);
@@ -344,15 +377,15 @@ Deno.serve(async (req) => {
       for (let storeIndex = 0; storeIndex < stores.length; storeIndex += 1) {
         const store = stores[storeIndex];
         const storePatients = patients.filter((patient) => patient.store_id === store.id);
-        const patientsForDay = [...storePatients].sort(() => Math.random() - 0.5).slice(0, randomInt(5, Math.min(10, storePatients.length)));
-        const availableDrivers = demoDrivers.filter((driver) => (driver.store_ids || []).includes(store.id));
-        const assignedDrivers = availableDrivers.length > 0 ? availableDrivers : demoDrivers;
+        if (storePatients.length === 0) continue;
+        const patientsForDay = [...storePatients]
+          .sort(() => Math.random() - 0.5)
+          .slice(0, randomInt(3, Math.min(8, storePatients.length)));
+        const routeDrivers = [adminDemoUser, ...demoDrivers];
+        const availableDrivers = routeDrivers.filter((driver) => (driver.store_ids || []).includes(store.id));
+        const assignedDrivers = availableDrivers.length > 0 ? availableDrivers : routeDrivers;
         const driverBuckets = new Map();
-
-        assignedDrivers.forEach((driver) => {
-          driverBuckets.set(driver.user_id, []);
-        });
-
+        assignedDrivers.forEach((driver) => driverBuckets.set(driver.user_id, []));
         patientsForDay.forEach((patient, index) => {
           const driver = assignedDrivers[index % assignedDrivers.length];
           driverBuckets.get(driver.user_id).push(patient);
@@ -372,14 +405,12 @@ Deno.serve(async (req) => {
             const pickupActualTime = pickupStatus === 'completed' ? buildDateTime(routeDate, addMinutes(timeSlot.start, randomInt(5, 20))) : '';
             const pickupStopId = generateStopId(existingStopIds);
             existingStopIds.push(pickupStopId);
-            const pickupTrackingNumber = String(timeSlot.trackingBase);
 
-            await base44.asServiceRole.entities.DemoRoute.create({
+            pushRoute({
               delivery_id: `DEMO-PICKUP-${store.id}-${driver.user_id}-${date}-${timeSlot.label}`,
               patient_id: '',
               driver_id: driver.user_id,
               driver_name: driver.user_name,
-              created_by_app_user_id: user.id,
               delivery_date: date,
               delivery_time_start: timeSlot.start,
               delivery_time_end: addMinutes(timeSlot.start, 30),
@@ -387,19 +418,16 @@ Deno.serve(async (req) => {
               actual_delivery_time: pickupActualTime,
               status: pickupStatus,
               store_id: store.id,
-              tracking_number: pickupTrackingNumber,
+              tracking_number: String(timeSlot.trackingBase),
               stop_order: timeSlot.label === 'AM' ? 1 : assignedPatients.length + 3,
               stop_id: pickupStopId,
               delivery_notes: pick(pickupNotes),
               delivery_instructions: 'Store pickup',
               ampm_deliveries: timeSlot.label,
-              extra_time: 5,
-              is_demo: true
+              extra_time: 5
             });
 
-            if (pickupStatus === 'cancelled') {
-              continue;
-            }
+            if (pickupStatus === 'cancelled') continue;
 
             let lastCompletedMinutes = hoursToMinutes(addMinutes(timeSlot.start, 20));
             const slotPatients = assignedPatients.filter((_, patientIndex) => patientIndex % 2 === (timeSlot.label === 'AM' ? 0 : 1));
@@ -415,7 +443,6 @@ Deno.serve(async (req) => {
               const actualTime = status === 'completed' || status === 'failed' || status === 'cancelled'
                 ? buildDateTime(routeDate, minutesToTime(lastCompletedMinutes + randomInt(12, 28)))
                 : '';
-
               if (actualTime) {
                 lastCompletedMinutes = hoursToMinutes(actualTime.split('T')[1].slice(0, 5));
               }
@@ -423,12 +450,11 @@ Deno.serve(async (req) => {
               const deliveryStopId = generateStopId(existingStopIds);
               existingStopIds.push(deliveryStopId);
 
-              const createdRoute = await base44.asServiceRole.entities.DemoRoute.create({
+              pushRoute({
                 delivery_id: `DEMO-ROUTE-${store.id}-${driver.user_id}-${date}-${timeSlot.label}-${index + 1}`,
                 patient_id: patient.id,
                 driver_id: driver.user_id,
                 driver_name: driver.user_name,
-                created_by_app_user_id: user.id,
                 delivery_date: date,
                 delivery_time_start: windowStart,
                 delivery_time_end: windowEnd,
@@ -443,21 +469,18 @@ Deno.serve(async (req) => {
                 delivery_notes: status === 'failed' ? pick(failureNotes) : patient.notes || '',
                 delivery_instructions: patient.notes || '',
                 ampm_deliveries: timeSlot.label,
-                extra_time: 5,
-                is_demo: true
+                extra_time: 5
               });
 
               if (status === 'failed') {
                 const followUp = pick(followUpStatuses);
                 const followUpStopId = generateStopId(existingStopIds);
                 existingStopIds.push(followUpStopId);
-
-                await base44.asServiceRole.entities.DemoRoute.create({
-                  delivery_id: `${createdRoute.delivery_id}-${followUp.toUpperCase()}`,
+                pushRoute({
+                  delivery_id: `DEMO-ROUTE-${store.id}-${driver.user_id}-${date}-${timeSlot.label}-${index + 1}-${followUp.toUpperCase()}`,
                   patient_id: patient.id,
                   driver_id: driver.user_id,
                   driver_name: driver.user_name,
-                  created_by_app_user_id: user.id,
                   delivery_date: followUp === 'retry' ? formatDate(addDays(routeDate, 1)) : date,
                   delivery_time_start: followUp === 'retry' ? addMinutes(windowStart, 60) : windowStart,
                   delivery_time_end: followUp === 'retry' ? addMinutes(windowEnd, 60) : windowEnd,
@@ -472,8 +495,7 @@ Deno.serve(async (req) => {
                   delivery_notes: followUp === 'retry' ? 'Retry scheduled after failed delivery' : 'Returned to store after failed delivery',
                   delivery_instructions: patient.notes || '',
                   ampm_deliveries: timeSlot.label,
-                  extra_time: 5,
-                  is_demo: true
+                  extra_time: 5
                 });
               }
             }
@@ -482,29 +504,35 @@ Deno.serve(async (req) => {
       }
     }
 
+    const createdRoutes = await createInBatches(base44.asServiceRole.entities.DemoRoute, routeRows, 25);
+
+    // demo_store_id stays NULL so every generated store is part of the demo (the
+    // dialog and the clear pass treat a null id as "all demo stores").
     if (settings.length > 0) {
       await base44.asServiceRole.entities.DemoSettings.update(settings[0].id, {
         is_demo_mode_active: true,
-        demo_store_id: stores[0]?.id || null
+        demo_store_id: null
       });
     } else {
       await base44.asServiceRole.entities.DemoSettings.create({
         user_id: user.id,
         is_demo_mode_active: true,
-        demo_store_id: stores[0]?.id || null
+        demo_store_id: null
       });
     }
 
-    const createdRoutes = await base44.asServiceRole.entities.DemoRoute.filter({ created_by: user.email });
-
     return Response.json({
       success: true,
+      city: cityName || null,
+      province_state: provinceState,
       store_id: stores[0]?.id || null,
       store_count: stores.length,
       patient_count: patients.length,
       driver_count: demoDrivers.length,
       dispatcher_count: demoDispatchers.length + 1,
-      route_count: createdRoutes.length
+      route_count: createdRoutes.length,
+      stores: stores.map((store) => ({ name: store.name, address: store.address })),
+      drivers: driverReport
     });
   } catch (error) {
     return Response.json({ error: error.message }, { status: 500 });

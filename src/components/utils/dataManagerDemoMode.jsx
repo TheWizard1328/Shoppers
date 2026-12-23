@@ -1,4 +1,9 @@
 import { base44 } from '@/api/base44Client';
+import { DEMO_STATE_CACHE_KEY, isDemoModeActiveSync } from './demoModeFlag';
+
+// The synchronous flag lives in its own import-free module so the API client can
+// read it without a circular import; re-exported here so every consumer has one door.
+export { isDemoModeActiveSync };
 
 /**
  * Demo-mode resolver for getData().
@@ -10,7 +15,7 @@ import { base44 } from '@/api/base44Client';
  * minutes (kept in sessionStorage so a soft reload does not re-read it) and
  * invalidated whenever the app announces `demoModeChanged`.
  */
-const CACHE_KEY = 'rxdeliver_demo_mode_state';
+const CACHE_KEY = DEMO_STATE_CACHE_KEY;
 const CACHE_MS = 5 * 60 * 1000;
 
 let demoModeState = { active: false };
@@ -31,6 +36,13 @@ const readCached = () => {
 export const invalidateDemoModeState = () => {
   try { sessionStorage.removeItem(CACHE_KEY); } catch { /* storage blocked */ }
   inflight = null;
+  // OWNER REQUEST (Dec 22 2026): the synchronous flag (demoModeFlag) reads this
+  // cache, and the entity proxy depends on it. Re-read straight away so the very
+  // next entity call after a demo toggle already targets the right table instead
+  // of waiting for some later getData to warm it.
+  if (typeof window !== 'undefined') {
+    refreshDemoModeState().catch(() => {});
+  }
 };
 
 export const refreshDemoModeState = async () => {
@@ -74,6 +86,12 @@ export const resolveEntityName = async (entityName) => {
   if (entityName === 'AppUser') return 'DemoAppUser';
   return entityName;
 };
+
+// Warm the flag on boot (fire and forget): the sync getter must be right the first
+// time something touches entities.* after a reload.
+if (typeof window !== 'undefined') {
+  refreshDemoModeState().catch(() => {});
+}
 
 // The demo toggle announces its change — drop the cache so the next read is true.
 if (typeof window !== 'undefined' && !window.__demoModeInvalidateRegistered) {

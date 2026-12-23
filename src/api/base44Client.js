@@ -4,6 +4,7 @@ import { appParams } from '@/lib/app-params';
 import { connectionMonitor } from '@/components/utils/connectionMonitor';
 import { publishApiIssue } from '@/components/utils/apiIssueBus';
 import { installEntityReadCoalescer } from '@/components/utils/entityReadCoalescer';
+import { isDemoModeActiveSync } from '@/components/utils/demoModeFlag';
 
 const { appId, serverUrl, token, functionsVersion } = appParams;
 
@@ -211,3 +212,36 @@ export const base44 = createClient({
 // duplicates plus a 4s TTL on settled reads removes the burst; every write
 // invalidates the cache so a read after a write is always fresh.
 installEntityReadCoalescer(base44);
+
+// ── DEMO-AWARE ENTITIES (owner request Dec 22 2026) ──────────────────────────
+// "I need the demo mode to run just like the regular mode when it comes to the
+// Route optimizer and the Manual Route optimizer FAB too."
+//
+// Demo mode stores its data in DemoRoute / DemoPatient / DemoStore / DemoAppUser.
+// Readers already resolved through getData, but hundreds of callers address
+// `base44.entities.Delivery` (and Patient / Store / AppUser) directly — the
+// optimizer's commit, the renumber pass, status writes, the dashboard's own loads.
+// With demo mode on they wrote the REAL tables using Demo* ids, so every demo
+// action 404'd and the route reverted on the next pull.
+//
+// One transparent proxy fixes all of them at once: while the per-user demo flag is
+// on, those four names hand back their demo twin; in regular mode this is a pure
+// pass-through (the flag reads false), so production behaviour is unchanged. The
+// Demo* keys themselves are never redirected.
+const DEMO_TWINS = {
+  Delivery: 'DemoRoute',
+  Patient: 'DemoPatient',
+  Store: 'DemoStore',
+  AppUser: 'DemoAppUser',
+};
+
+const rawEntities = base44.entities;
+base44.entities = new Proxy(rawEntities, {
+  get(target, prop, receiver) {
+    if (typeof prop === 'string' && DEMO_TWINS[prop] && isDemoModeActiveSync()) {
+      const twin = target[DEMO_TWINS[prop]];
+      if (twin) return twin;
+    }
+    return Reflect.get(target, prop, receiver);
+  },
+});

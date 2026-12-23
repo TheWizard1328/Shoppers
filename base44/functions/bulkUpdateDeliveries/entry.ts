@@ -39,9 +39,26 @@ Deno.serve(async (req) => {
     // so other devices receive one complete update instead of watching partial
     // states re-render stop orders/polylines several times.
     const client = useSilent ? base44.asServiceRole : base44;
+
+    // ── DEMO MODE (owner request Dec 22 2026) ────────────────────────────────
+    // "I need the demo mode to run just like the regular mode when it comes to the
+    // Route optimizer and the Manual Route optimizer FAB too."
+    // Reads in the app already resolve Delivery -> DemoRoute for a user in demo
+    // mode, so the optimizer sequenced DemoRoute rows — but this commit still
+    // addressed the real Delivery entity with those ids, so every write failed and
+    // the next pull restored the old stop_order (the FAB looked like a no-op).
+    // The target is resolved once per call from the caller's own DemoSettings row.
+    let target: any = client.entities.Delivery;
+    let demoMode = false;
+    try {
+      const demoRows = await base44.asServiceRole.entities.DemoSettings.filter({ user_id: user.id });
+      demoMode = demoRows?.[0]?.is_demo_mode_active === true;
+      if (demoMode && client.entities.DemoRoute) target = client.entities.DemoRoute;
+    } catch (_) { /* not demo: keep the real entity */ }
+
     const results = await Promise.allSettled(
       updates.map(u =>
-        client.entities.Delivery.update(u.id, u.data)
+        target.update(u.id, u.data)
       )
     );
 
@@ -61,7 +78,7 @@ Deno.serve(async (req) => {
         const u = byId.get(id);
         if (!u) continue;
         try {
-          await client.entities.Delivery.update(u.id, u.data);
+          await target.update(u.id, u.data);
         } catch (_) {
           still.push(id);
         }
@@ -71,6 +88,10 @@ Deno.serve(async (req) => {
       failedIds = still;
     }
     const failed = failedIds.length;
+
+    if (demoMode) {
+      console.log(`[bulkUpdateDeliveries] demo mode — ${succeeded}/${updates.length} DemoRoute updates committed`);
+    }
 
     if (failed > 0) {
       console.warn(`[bulkUpdateDeliveries] ${failed}/${updates.length} updates failed`);

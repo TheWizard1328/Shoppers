@@ -403,9 +403,17 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
       console.warn('[StopOrderManager] Silent bulk failed, falling back to per-record writes:', bulkErr?.message || bulkErr);
     }
     if (!_bulkOk) {
+      // DEMO MODE (Dec 22 2026): the silent bulk above resolves its own target
+      // server-side; this per-record fallback writes from the client, so it has to
+      // resolve DemoRoute itself or a demo renumber silently 404s.
+      let _deliveryEntity = base44.entities.Delivery;
+      try {
+        const { getEntityFor } = await import('./dataManagerEntities');
+        _deliveryEntity = (await getEntityFor('Delivery')) || _deliveryEntity;
+      } catch (_) { /* keep the real entity */ }
       await Promise.allSettled(
         changedRecords.map((rec) =>
-          base44.entities.Delivery.update(rec.id, {
+          _deliveryEntity.update(rec.id, {
             stop_order: rec.stop_order,
             ...(_legCleared.has(rec.id) ? {
               encoded_polyline: null,
@@ -446,7 +454,13 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
  * compatibility but should rarely be called directly.
  */
 export const updateNextDeliveryFlags = async (driverId, deliveryDate) => {
-  const allDeliveries = await base44.entities.Delivery.filter({
+  // DEMO MODE (Dec 22 2026): same target resolution as the renumber fallback.
+  let _deliveryEntity = base44.entities.Delivery;
+  try {
+    const { getEntityFor } = await import('./dataManagerEntities');
+    _deliveryEntity = (await getEntityFor('Delivery')) || _deliveryEntity;
+  } catch (_) { /* keep the real entity */ }
+  const allDeliveries = await _deliveryEntity.filter({
     driver_id: driverId,
     delivery_date: deliveryDate
   }, 'stop_order');
@@ -454,7 +468,7 @@ export const updateNextDeliveryFlags = async (driverId, deliveryDate) => {
   // Reset all flags
   const resetPromises = allDeliveries
     .filter((d) => d.isNextDelivery)
-    .map((d) => base44.entities.Delivery.update(d.id, { isNextDelivery: false }));
+    .map((d) => _deliveryEntity.update(d.id, { isNextDelivery: false }));
   if (resetPromises.length > 0) {
     await Promise.all(resetPromises);
   }
@@ -465,6 +479,6 @@ export const updateNextDeliveryFlags = async (driverId, deliveryDate) => {
     .sort((a, b) => (a.stop_order || 0) - (b.stop_order || 0))[0];
 
   if (firstIncomplete) {
-    await base44.entities.Delivery.update(firstIncomplete.id, { isNextDelivery: true });
+    await _deliveryEntity.update(firstIncomplete.id, { isNextDelivery: true });
   }
 };

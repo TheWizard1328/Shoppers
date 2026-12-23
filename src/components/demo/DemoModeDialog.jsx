@@ -1,12 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { base44 } from '@/api/base44Client';
 import { getData } from '@/components/utils/dataManager';
-import { GoogleAddressAutocomplete } from '@/components/ui/google-address-autocomplete';
-import { locationTracker } from '@/components/utils/locationTracker';
 import { userHasRole } from '@/components/utils/userRoles';
 import { Calendar, Loader2, Sparkles } from 'lucide-react';
+import { getEngineBadge, getActiveOptimizationEngine } from '@/components/utils/serverOptimizationMode';
+import { refreshDemoModeState } from '@/components/utils/dataManagerDemoMode';
 
 export default function DemoModeDialog({ open, onOpenChange }) {
   const [settings, setSettings] = useState(null);
@@ -14,27 +14,30 @@ export default function DemoModeDialog({ open, onOpenChange }) {
   const [patients, setPatients] = useState([]);
   const [routes, setRoutes] = useState([]);
   const [cities, setCities] = useState([]);
-  const [address, setAddress] = useState('');
-  const [selectedAddress, setSelectedAddress] = useState(null);
+  const [demoError, setDemoError] = useState('');
+  const [demoResult, setDemoResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [generatingWeek, setGeneratingWeek] = useState(false);
   const [weekResult, setWeekResult] = useState(null);
   const [currentUser, setCurrentUser] = useState(null);
-  const [selectedApiKey, setSelectedApiKey] = useState('HERE_API_KEY');
-  const didAutofillRef = useRef(false);
+  // OWNER REQUEST (Dec 22 2026): "The Demo Mode dialogue ... should be displaying
+  // the Optimizer selected instead of the 'Active API key: GOOGLE_MAPS_API_KEY'".
+  // The engine is the thing that actually decides how a demo route is sequenced,
+  // so the panel reports the engine the FAB will use (client / server / AI).
+  const [optimizerEngine, setOptimizerEngine] = useState('client');
+  const [selectedCityId, setSelectedCityId] = useState('');
 
   const isAdmin = currentUser ? userHasRole(currentUser, 'admin') : false;
 
   const loadData = async () => {
     const me = await base44.auth.me();
     setCurrentUser(me);
-    const [settingsRows, storeRows, patientRows, routeRows, cityRows, appSettingsRows] = await Promise.all([
+    const [settingsRows, storeRows, patientRows, routeRows, cityRows] = await Promise.all([
       base44.entities.DemoSettings.filter({ user_id: me.id }),
       base44.entities.DemoStore.list(),
       base44.entities.DemoPatient.list(),
       base44.entities.DemoRoute.list(),
-      getData('City'),
-      base44.entities.AppSettings.filter({ setting_key: 'refresh_intervals' })
+      getData('City')
     ]);
     const activeSettings = settingsRows[0] || null;
     const activeDemoStoreId = activeSettings?.demo_store_id || null;
@@ -46,81 +49,29 @@ export default function DemoModeDialog({ open, onOpenChange }) {
     setPatients((patientRows || []).filter((item) => item.is_demo && (demoStoreIds.length === 0 || demoStoreIds.includes(item.store_id))));
     setRoutes((routeRows || []).filter((item) => item.is_demo && (demoStoreIds.length === 0 || demoStoreIds.includes(item.store_id))));
     setCities(cityRows || []);
-    setSelectedApiKey(appSettingsRows?.[0]?.setting_value?.selected_api_key || 'HERE_API_KEY');
-  };
-
-  const autofillNearestAddress = async () => {
-    if (didAutofillRef.current) return;
-
-    // Use the tracker's cached position (already ≤15s old, no timeout)
-    // Falls back to a one-shot getCurrentPosition if the tracker isn't running.
-    const cached = locationTracker.getCachedPosition();
-    let latitude, longitude;
-    if (cached) {
-      latitude = cached.latitude;
-      longitude = cached.longitude;
-    } else {
-      if (!navigator.geolocation) return;
-      try {
-        const position = await new Promise((resolve, reject) => {
-          navigator.geolocation.getCurrentPosition(resolve, reject, {
-            enableHighAccuracy: true,
-            timeout: 10000,
-            maximumAge: 300000
-          });
-        });
-        latitude = position.coords.latitude;
-        longitude = position.coords.longitude;
-      } catch { return; }
+    try {
+      const engine = await getActiveOptimizationEngine(me);
+      setOptimizerEngine(engine === 'ai' ? 'ai' : engine === 'server' ? 'server' : 'client');
+    } catch {
+      setOptimizerEngine('client');
     }
-    const searchText = `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
-    const response = await base44.functions.invoke('googlePlacesAutocomplete', {
-      input: searchText,
-      latitude,
-      longitude
-    });
-    const predictions = response?.data?.predictions || response?.predictions || [];
-    const closestMatch = predictions[0];
-
-    if (!closestMatch?.place_id) return;
-
-    const detailsResponse = await base44.functions.invoke('googlePlaceDetails', {
-      place_id: closestMatch.place_id
-    });
-    const details = detailsResponse?.data || detailsResponse;
-    const fullAddress = details?.formatted_address || closestMatch.description || '';
-    const streetAddress = details?.address || fullAddress.split(',')[0]?.trim() || fullAddress;
-
-    setAddress(streetAddress);
-    setSelectedAddress({
-      full_address: fullAddress,
-      street_address: streetAddress,
-      latitude: details?.latitude,
-      longitude: details?.longitude,
-      place_id: closestMatch.place_id,
-      distance: closestMatch.distance ?? null
-    });
-    didAutofillRef.current = true;
   };
 
   useEffect(() => {
     if (open) {
-      setAddress('');
-      setSelectedAddress(null);
       setWeekResult(null);
-      didAutofillRef.current = false;
+      setDemoError('');
       loadData();
-      autofillNearestAddress().catch(() => {});
     }
   }, [open]);
 
-  const activeStore = stores[0] || null;
-  const cityCenter = useMemo(() => {
-    if (activeStore?.city_id) {
-      return cities.find((city) => city.id === activeStore.city_id) || null;
-    }
-    return cities[0] || null;
-  }, [activeStore, cities]);
+  // Preselect the user's own city so the picker is never empty on a first run.
+  useEffect(() => {
+    if (selectedCityId) return;
+    const own = currentUser?.city_id ? cities.find((c) => c.id === currentUser.city_id) : null;
+    if (own) setSelectedCityId(own.id);
+    else if (cities.length === 1) setSelectedCityId(cities[0].id);
+  }, [cities, currentUser, selectedCityId]);
 
   const patientCountByStore = useMemo(() => {
     return stores.map((store) => ({
@@ -179,34 +130,55 @@ export default function DemoModeDialog({ open, onOpenChange }) {
     setRoutes([]);
   };
 
+  // ── NEW DEMO FROM A CITY (owner request Dec 22 2026) ──────────────────────
+  // "Ask for a Demo City instead of a Demo Store Address, then have it generate a
+  // random (3 to 12) number of Store addresses around the city and a random number
+  // of drivers based on the number of Stores with random Home addresses."
+  // The city supplies the centre; the function scatters the stores, the drivers and
+  // their homes around it and writes plausible local street addresses.
   const startNewDemo = async () => {
     if (loading) return;
-    setLoading(true);
-
-    const hasSelectedAddress = selectedAddress?.latitude && selectedAddress?.longitude;
-    const normalizedSelectedAddress = (selectedAddress?.full_address || selectedAddress?.street_address || address || '').toLowerCase().trim();
-    const matchingStore = stores.find((item) => (item.address || '').toLowerCase().trim() === normalizedSelectedAddress);
-
-    if (hasSelectedAddress) {
-      await base44.functions.invoke('generateDemoData', {
-        address: selectedAddress.full_address || selectedAddress.street_address || address,
-        latitude: selectedAddress.latitude,
-        longitude: selectedAddress.longitude,
-        city_id: cityCenter?.id || null,
-        shouldClearExisting: !matchingStore
-      });
-      window.dispatchEvent(new CustomEvent('triggerOfflineSyncNow'));
-      setAddress('');
-      setSelectedAddress(null);
-      await loadData();
-      window.dispatchEvent(new CustomEvent('demoModeChanged'));
-      setLoading(false);
+    if (!selectedCityId) {
+      // No city picked: this is the Clear Data action, exactly as before.
+      setLoading(true);
+      try {
+        await clearExistingDemoData();
+        window.dispatchEvent(new CustomEvent('demoModeChanged'));
+      } finally {
+        setLoading(false);
+      }
       return;
     }
-
-    await clearExistingDemoData();
-    window.dispatchEvent(new CustomEvent('demoModeChanged'));
-    setLoading(false);
+    const city = cities.find((item) => item.id === selectedCityId) || null;
+    if (!city) { setDemoError('Pick a demo city first'); return; }
+    setLoading(true);
+    setDemoError('');
+    try {
+      const res = await base44.functions.invoke('generateDemoData', {
+        city_id: city.id,
+        city_name: city.name,
+        province_state: city.province_state || null,
+        latitude: Number(city.latitude),
+        longitude: Number(city.longitude),
+        shouldClearExisting: true
+      });
+      const data = res?.data || res;
+      if (data?.error) {
+        setDemoError(data.error);
+        return;
+      }
+      setDemoResult(data);
+      // Prime the demo flag BEFORE the dashboard reads anything back, so the entity
+      // proxy already points at DemoRoute/DemoAppUser for the refresh below.
+      await refreshDemoModeState().catch(() => null);
+      window.dispatchEvent(new CustomEvent('triggerOfflineSyncNow'));
+      await loadData();
+      window.dispatchEvent(new CustomEvent('demoModeChanged'));
+    } catch (error) {
+      setDemoError(error?.message || 'Failed to generate the demo');
+    } finally {
+      setLoading(false);
+    }
   };
 
   // Generate a realistic 1-week demo dataset using real driver/store data
@@ -251,7 +223,26 @@ export default function DemoModeDialog({ open, onOpenChange }) {
             <div className="text-sm">Routes (Deliveries): {routes.length}</div>
             <div className="text-sm">Patients: {patients.length}</div>
             <div className="text-sm">Last session: {lastSession ? new Date(lastSession).toLocaleString() : 'None'}</div>
-            <div className="text-sm">Active API key: {selectedApiKey}</div>
+            <div className="flex items-center gap-2 text-sm">
+              <span>Optimizer:</span>
+              {(() => {
+                const badge = getEngineBadge(optimizerEngine);
+                const tone = optimizerEngine === 'ai'
+                  ? 'border-violet-300 bg-violet-50 text-violet-700'
+                  : optimizerEngine === 'server'
+                    ? 'border-blue-300 bg-blue-50 text-blue-700'
+                    : 'border-emerald-300 bg-emerald-50 text-emerald-700';
+                const chip = optimizerEngine === 'ai'
+                  ? 'bg-violet-600'
+                  : optimizerEngine === 'server' ? 'bg-blue-600' : 'bg-emerald-600';
+                return (
+                  <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${tone}`}>
+                    <span className={`inline-flex h-[16px] w-[16px] items-center justify-center rounded-full text-[10px] font-bold text-white ${chip}`}>{badge.letter}</span>
+                    {badge.label}
+                  </span>
+                );
+              })()}
+            </div>
             <div className="space-y-1">
               {patientCountByStore.map((store) => (
                 <div key={store.id} className="text-sm">{store.name}: {store.count} patients</div>
@@ -296,15 +287,40 @@ export default function DemoModeDialog({ open, onOpenChange }) {
             </div>
           )}
 
+          {/* OWNER REQUEST (Dec 22 2026): "I would like to Ask for a Demo City
+              instead of a Demo Store Address, then have it generate a random (3 to
+              12) number of Store addresses around the city and a random number of
+              drivers based on the number of Stores with random Home addresses." */}
           <div className="space-y-2">
-            <div className="text-sm font-medium">Demo store address</div>
-            <GoogleAddressAutocomplete
-              value={address}
-              onChange={setAddress}
-              onAddressSelect={setSelectedAddress}
-              cityCenter={cityCenter}
-              placeholder="Enter a demo store address"
-            />
+            <div className="text-sm font-medium">Demo city</div>
+            <select
+              value={selectedCityId}
+              onChange={(event) => setSelectedCityId(event.target.value)}
+              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+            >
+              <option value="">Select a city…</option>
+              {cities.map((city) => (
+                <option key={city.id} value={city.id}>
+                  {city.name}{city.province_state ? `, ${city.province_state}` : ''}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-muted-foreground">
+              Stores, drivers and home addresses are generated randomly around this city.
+            </p>
+            {demoError && <p className="text-xs font-medium text-red-500">{demoError}</p>}
+            {demoResult?.success && (
+              <div className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-xs text-emerald-800">
+                <p className="font-medium">
+                  Generated {demoResult.store_count} stores, {demoResult.driver_count} drivers, {demoResult.patient_count} patients and {demoResult.route_count} stops in {demoResult.city}.
+                </p>
+                <div className="mt-1 space-y-0.5 text-emerald-700">
+                  {demoResult.drivers?.map((driver) => (
+                    <div key={driver.name}>{driver.name} · {driver.stores} store{driver.stores === 1 ? '' : 's'} · home {driver.home_address}</div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap justify-end gap-2">
@@ -315,7 +331,7 @@ export default function DemoModeDialog({ open, onOpenChange }) {
               {settings?.is_demo_mode_active ? 'Exit Demo Mode' : 'Cancel'}
             </Button>
             <Button onClick={startNewDemo} disabled={loading}>
-              {loading ? 'Creating…' : selectedAddress?.latitude && selectedAddress?.longitude ? 'New Demo' : 'Clear Data'}
+              {loading ? 'Creating…' : selectedCityId ? 'New Demo' : 'Clear Data'}
             </Button>
             <Button variant="outline" onClick={activateDemo} disabled={!stores.length}>
               Continue

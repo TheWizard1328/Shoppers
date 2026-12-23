@@ -984,7 +984,17 @@ Deno.serve(async (req) => {
     // cycling mode are taken: every coordinate, window, dwell and order still
     // comes from the payload alone.
     try {
-      const _markerRows = await base44.asServiceRole.entities.Delivery.filter(
+      // DEMO MODE (Dec 22 2026): the demo dashboard's stops live in DemoRoute, so a
+      // Delivery read returns nothing there and marker identity would be lost. Same
+      // rule as bulkUpdateDeliveries: follow the caller's own demo flag.
+      let _deliveryEntity: any = base44.asServiceRole.entities.Delivery;
+      try {
+        const _demoRows = await base44.asServiceRole.entities.DemoSettings.filter({ user_id: user.id });
+        if (_demoRows?.[0]?.is_demo_mode_active === true && base44.asServiceRole.entities.DemoRoute) {
+          _deliveryEntity = base44.asServiceRole.entities.DemoRoute;
+        }
+      } catch (_) { /* keep the real entity */ }
+      const _markerRows = await _deliveryEntity.filter(
         { driver_id: driverId, delivery_date: deliveryDate }, null, 500,
       );
       const _markerById = new Map((Array.isArray(_markerRows) ? _markerRows : []).map((r: any) => [String(r.id), r]));

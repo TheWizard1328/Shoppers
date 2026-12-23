@@ -428,9 +428,17 @@ export const buildServerOptimizeRequest = async ({
   const _neededPatientIds = [...new Set(driverDeliveries.map((d) => d?.patient_id).filter(Boolean))];
   const _missingPatientIds = _neededPatientIds.filter((id) => !patientMap.has(id)).slice(0, 8);
   if (_missingPatientIds.length) {
+    // DEMO MODE (Dec 22 2026): a demo route's patients are DemoPatient rows, so the
+    // hydration read has to follow the same entity the dashboard reads from —
+    // otherwise every demo stop stays coordinate-less and the engine drops it.
+    let _patientEntity = base44.entities.Patient;
+    try {
+      const { getEntityFor } = await import('./dataManagerEntities');
+      _patientEntity = (await getEntityFor('Patient')) || _patientEntity;
+    } catch (_) { /* keep the real entity */ }
     await Promise.all(_missingPatientIds.map(async (id) => {
       try {
-        const rows = await base44.entities.Patient.filter({ id });
+        const rows = await _patientEntity.filter({ id });
         if (rows?.[0]) patientMap.set(rows[0].id, rows[0]);
         console.warn(`[serverOptimizationMode] hydrated missing patient ${id} before building the payload`);
       } catch (_) {

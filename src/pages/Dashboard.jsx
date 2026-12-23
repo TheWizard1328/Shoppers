@@ -3460,7 +3460,13 @@ function Dashboard() {
       notifyDriverRetry({ driver: currentUser, patientName: d?.patient_name || 'Unknown', delivery: d, store: stores.find((s) => s?.id === d?.store_id), appUsers }).catch((e) => console.warn('⚠️ notify failed:', e));
       await recalculateStopOrders(d.driver_id, d.delivery_date);
       invalidate('Delivery');
-      const fresh = await base44.entities.Delivery.filter({ driver_id: d.driver_id, delivery_date: d.delivery_date }, null, null, null, 'id,driver_id,delivery_date,status,stop_order,isNextDelivery,patient_id,patient_name,store_id,store_name,actual_delivery_time,delivery_time_eta,delivery_time_start,encoded_polyline,travel_dist,puid,delivery_notes,cycling_latitude,cycling_longitude');
+      // DEMO MODE (Dec 22 2026): same rule — a demo route is a DemoRoute row.
+      const { isDemoModeActiveSync: _isDemoNow } = await import('@/components/utils/demoModeFlag');
+      const _deliveryEntity = base44.entities.Delivery;
+      const _isDemoDelivery = _isDemoNow();
+      const fresh = await (_isDemoDelivery
+        ? _deliveryEntity.filter({ driver_id: d.driver_id, delivery_date: d.delivery_date })
+        : _deliveryEntity.filter({ driver_id: d.driver_id, delivery_date: d.delivery_date }, null, null, null, 'id,driver_id,delivery_date,status,stop_order,isNextDelivery,patient_id,patient_name,store_id,store_name,actual_delivery_time,delivery_time_eta,delivery_time_start,encoded_polyline,travel_dist,puid,delivery_notes,cycling_latitude,cycling_longitude'));
       await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, fresh);
       fresh.forEach((x) => { if (x?.id) smartRefreshManager.registerPendingUpdate(x.id, d.driver_id, d.delivery_date); });
       await refreshData();
@@ -3584,7 +3590,19 @@ function Dashboard() {
         }
         const cache = await offlineDB.getCacheValidation('AppUser', { scopeKey: 'global', maxAgeMs: 10 * 60 * 1000, minRecordCount: 1 });
         if (cache.isValid) return;
-        const freshAppUsers = await queueEntityRequest(() => base44.entities.AppUser.list(null, null, null, 'id,user_id,user_name,app_roles,status,driver_status,driver_id,driver_name,store_ids,city_id,city_ids,home_latitude,home_longitude,current_latitude,current_longitude,location_tracking_enabled,location_updated_at,preferred_travel_mode,sort_order,role,full_name,created_date,updated_date'), 'Dashboard STEP 0 AppUser list');
+        // DEMO MODE (owner request Dec 22 2026): the driver list the dashboard, the
+        // FAB and the optimizer all read comes from here. In demo mode it must be the
+        // generated DemoAppUser drivers, not the real staff — otherwise a demo route
+        // belongs to drivers nobody can select and the FAB has nothing to sequence.
+        const { isDemoModeActiveSync } = await import('@/components/utils/demoModeFlag');
+        const _appUserEntity = base44.entities.AppUser;
+        const _isDemoAppUsers = isDemoModeActiveSync();
+        const freshAppUsers = await queueEntityRequest(
+          () => (_isDemoAppUsers
+            ? _appUserEntity.list()
+            : _appUserEntity.list(null, null, null, 'id,user_id,user_name,app_roles,status,driver_status,driver_id,driver_name,store_ids,city_id,city_ids,home_latitude,home_longitude,current_latitude,current_longitude,location_tracking_enabled,location_updated_at,preferred_travel_mode,sort_order,role,full_name,created_date,updated_date')),
+          'Dashboard STEP 0 AppUser list'
+        );
         await offlineDB.bulkSave(offlineDB.STORES.APP_USERS, freshAppUsers);
         await offlineDB.updateCacheSnapshot('AppUser', freshAppUsers || [], { scopeKey: 'global', syncType: 'startup_full' });
       } catch (error) {console.error('❌ [STEP 0] Pre-render sync failed:', error);}
