@@ -29,7 +29,8 @@
     "check:cold-boot": "node scripts/check-cold-boot-torch.mjs",
     "check:cod-card-badge": "node scripts/check-cod-card-badge.mjs",
     "check:cod-spend-link": "node scripts/check-cod-spend-link.mjs",
-    "check:stop-order-renumber": "node scripts/check-stop-order-renumber.mjs"
+    "check:stop-order-renumber": "node scripts/check-stop-order-renumber.mjs",
+    "check:pickup-defer": "node scripts/check-pickup-defer.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.71",

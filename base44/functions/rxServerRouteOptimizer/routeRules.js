@@ -1569,6 +1569,141 @@ export function pickupGateWindow({
   return { openMin: null, closeMin: null };
 }
 
+// ── RULE: A PICKUP MAY NOT JUMP DELIVERIES IT CAN FOLLOW ───────────────────
+// OWNER REPORT (Dec 24 2026, Sharuk's route): "all of his deliveries get done
+// before he goes out to Sherwood Park ... it keeps wanting to put Sherwood Park
+// stores for the am delivery pickups before all of his deliveries even though
+// there's plenty of time to get the deliveries done and then get up to
+// [Sherwood] Park to the a.m. pickups."
+//
+// Every existing pickup pass only moves a pickup FORWARD (rescueLatePickups,
+// pickup window order, in-hand lift), because a missed collection is worse than
+// a detour. Nothing ever moved a pickup BACK, so when the provider answered
+// with the far store's collection first (its deliveries carry a 15:00 deadline
+// and the nearby deliveries carry no window at all), the driver was sent 25 km
+// out to Sherwood Park and back before doing the stops he was already next to.
+//
+// This is the mirror of the rescue: a pickup is placed as LATE as its own flexed
+// close allows, behind the deliveries that can be finished before it. It is
+// safe by construction:
+//   · only a pickup with at least one sibling pickup moves (owner rule Dec 15:
+//     a lone pickup's window orders nothing, so it stays on geography),
+//   · slot 0 never moves, and no pickup ever crosses another pickup, so the
+//     ascending pickup order that enforcePickupWindowOrder guarantees survives,
+//   · it never jumps its own PENDING deliveries (they are collected at that
+//     store, so they must stay behind it),
+//   · every candidate position is re-simulated on a forward clock: the move is
+//     only taken when the pickup still lands before its flexed close AND no
+//     other stop becomes late,
+//   · the flexed close (start + 120) still refuses a 20:05 collection against an
+//     18:30 window, which is the Dec 4 2026 regression this cannot reopen.
+export function deferEarlyPickups(stops, adapters = {}) {
+  const {
+    nowMinutes = null,
+    idOf = (s) => s.id,
+    isPickupOf = (s) => s.isPickup === true,
+    puidOf = (s) => s.puid,
+    statusOf = (s) => s.status,
+    startOf = (s) => s.windowStart ?? s.delivery_time_start ?? null,
+    endOf = (s) => s.windowEnd ?? s.delivery_time_end ?? null,
+    coordsOf = null,
+    dwellOf = (s) => (isPickupOf(s) ? 15 : 5),
+    averageSpeedKph = 40,
+    detourFactor = 1.3,
+    maxMoves = 8,
+  } = adapters || {};
+  const list = Array.isArray(stops) ? stops.slice() : [];
+  if (list.length < 3 || !Number.isFinite(Number(nowMinutes))) return list;
+  const pickupCount = list.filter((s) => isPickupOf(s)).length;
+  if (pickupCount < 2) return list; // a lone pickup has no order to keep
+
+  const toMin = (v) => {
+    const m = parseTimeToMinutes(v || '');
+    return Number.isFinite(m) && m > 0 ? m : null;
+  };
+  const hasActiveDelivery = list.some((s) => !isPickupOf(s) && !s?.is_cycling_marker && !!s?.patient_id);
+  const closeOf = (st) => {
+    const raw = toMin(endOf(st));
+    if (!isPickupOf(st) || !hasActiveDelivery) return raw;
+    const flexed = pickupFlexCloseMinutes({ startMin: toMin(startOf(st)), endMin: raw, hasActiveDelivery: true });
+    return Number.isFinite(flexed) ? flexed : raw;
+  };
+  const travel = (a, b) => {
+    try {
+      const ca = coordsOf ? coordsOf(a) : null;
+      const cb = coordsOf ? coordsOf(b) : null;
+      if (ca && cb && Number.isFinite(Number(ca.lat)) && Number.isFinite(Number(cb.lat))) {
+        // crowFliesKm takes two POINT objects, not four numbers.
+        const km = crowFliesKm({ lat: Number(ca.lat), lng: Number(ca.lng) }, { lat: Number(cb.lat), lng: Number(cb.lng) });
+        if (Number.isFinite(km)) return Math.ceil((km / Math.max(10, averageSpeedKph)) * 60 * detourFactor);
+      }
+    } catch (_) { /* fall through */ }
+    return 0;
+  };
+  const arrivals = (order) => {
+    const out = [];
+    let t = Number(nowMinutes);
+    for (let i = 0; i < order.length; i += 1) {
+      if (i > 0) t += travel(order[i - 1], order[i]);
+      const st = toMin(startOf(order[i]));
+      if (Number.isFinite(st) && t < st) t = st; // a start is a floor, never a ceiling
+      out[i] = t;
+      t += Number(dwellOf(order[i])) || 0;
+    }
+    return out;
+  };
+  const lateCount = (order, arr) => order.reduce((n, st, i) => {
+    const c = closeOf(st);
+    return Number.isFinite(c) && arr[i] > c ? n + 1 : n;
+  }, 0);
+
+  let order = list;
+  let moves = 0;
+  let progress = true;
+  while (progress && moves < maxMoves) {
+    progress = false;
+    const arr = arrivals(order);
+    const baseLate = lateCount(order, arr);
+    for (let i = order.length - 1; i >= 1; i -= 1) {
+      const pk = order[i];
+      if (!isPickupOf(pk)) continue;
+      const close = closeOf(pk);
+      if (!Number.isFinite(close)) continue;
+      // Never cross another pickup: that is the ascending order, not ours to touch.
+      let bound = order.length;
+      for (let j = i + 1; j < order.length; j += 1) { if (isPickupOf(order[j])) { bound = j; break; } }
+      if (bound <= i + 1) continue;
+      // The pickup's own pending deliveries must stay behind it.
+      const ownPending = new Set(order
+        .filter((s, k) => k > i && !isPickupOf(s) && String(statusOf(s) || '').toLowerCase() === 'pending' && String(puidOf(s) || '') === String(puidOf(pk) || ''))
+        .map((s) => String(idOf(s))));
+      let best = i;
+      for (let j = i + 1; j < bound; j += 1) {
+        const crossing = order.slice(i + 1, j + 1);
+        if (crossing.some((s) => ownPending.has(String(idOf(s))))) break;
+        const trial = order.slice();
+        trial.splice(i, 1);
+        trial.splice(j, 0, pk);
+        const trialArr = arrivals(trial);
+        const atPickup = trialArr[j];
+        if (!Number.isFinite(atPickup) || atPickup > close - 2) break; // its window would break
+        if (lateCount(trial, trialArr) > baseLate) break; // someone else would go late
+        best = j;
+      }
+      if (best > i) {
+        const moved = order.slice();
+        moved.splice(i, 1);
+        moved.splice(best, 0, pk);
+        order = moved;
+        moves += 1;
+        progress = true;
+        break;
+      }
+    }
+  }
+  return order;
+}
+
 // The close a late-pickup rescue must judge against. With active deliveries on
 // the route the pickup's real appointment end is no longer a deadline, so the
 // rescue uses the same flexed close the sequencer was given; otherwise it would

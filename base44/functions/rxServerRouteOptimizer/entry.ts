@@ -61,6 +61,7 @@ import {
   coLocatedStopIds,
   floorMinutesAtNow as sharedFloorMinutesAtNow,
   pickupGateWindow,
+  deferEarlyPickups,
   pickupWindowOrdersPickups,
   pickupFlexCloseMinutes,
 } from './routeRules.js';
@@ -2326,6 +2327,36 @@ Deno.serve(async (req) => {
       }
     } catch (_bandErr: any) {
       console.warn(`[rxServerRouteOptimizer] band 2-opt skipped: ${_bandErr?.message || _bandErr}`);
+    }
+
+    // ── 4e2. A PICKUP MAY NOT JUMP THE DELIVERIES IT CAN FOLLOW ─────────────
+    // OWNER REPORT (Dec 24 2026, Sharuk's route): "all of his deliveries get done
+    // before he goes out to Sherwood Park ... it keeps wanting to put Sherwood
+    // Park stores for the am delivery pickups before all of his deliveries even
+    // though there's plenty of time". Every pickup pass above only moves a pickup
+    // FORWARD; nothing pushed one back, so a far store's collection with a wide
+    // window could sit in front of the deliveries the driver was already beside.
+    // Runs last, before the draw, so the polylines are bought for this order.
+    try {
+      const _deferBefore = orderedStops.map((st: any) => String(st?.puid || st?.id || '')).join(',');
+      orderedStops = deferEarlyPickups(orderedStops, {
+        nowMinutes: currentMinutes,
+        idOf: (st: any) => st?.id,
+        isPickupOf: (st: any) => _isPickupStopOf(st),
+        puidOf: (st: any) => st?.puid,
+        statusOf: (st: any) => st?.status,
+        startOf: (st: any) => st?.windowStartRaw ?? st?.windowStart ?? null,
+        endOf: (st: any) => st?.windowEnd ?? st?.windowEndRaw ?? null,
+        coordsOf: (st: any) => (Number.isFinite(Number(st?.lat)) && Number.isFinite(Number(st?.lng))
+          ? { lat: Number(st.lat), lng: Number(st.lng) } : null),
+        dwellOf: (st: any) => Number(st?.extraTime || (_isPickupStopOf(st) ? 15 : 5)),
+      });
+      const _deferAfter = orderedStops.map((st: any) => String(st?.puid || st?.id || '')).join(',');
+      if (_deferBefore !== _deferAfter) {
+        console.warn(`[rxServerRouteOptimizer] [PickupDefer] moved a pickup behind the deliveries it can follow: ${_deferAfter.split(',').map((x: string) => x.slice(-3)).join(',')}`);
+      }
+    } catch (_deferErr: any) {
+      console.warn(`[rxServerRouteOptimizer] pickup defer skipped: ${_deferErr?.message || _deferErr}`);
     }
 
     // ── 4f. THE FULL REDRAW (owner directive Dec 23 2026) ────────────────────

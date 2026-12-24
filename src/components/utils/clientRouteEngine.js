@@ -26,6 +26,7 @@ import {
   pickupGateWindow,
   pickupWindowOrdersPickups,
   pickupFlexCloseMinutes,
+  deferEarlyPickups as sharedDeferEarlyPickups,
 } from '../../../base44/functions/rxServerRouteOptimizer/routeRules.js';
 import { edmontonNowMinutes, edmontonNowHHmm, edmontonTodayKey, edmontonOffsetStringForWallDate } from './albertaTime';
 import { getLegTravelMinutes, SAME_ADDRESS_TRAVEL_MINUTES } from './legTravelMinutes';
@@ -3149,6 +3150,37 @@ let _inheritedWindowCount = 0;
     },
   });
 
+
+  // ── SHARED RULE (owner report Dec 24 2026): a pickup may not jump the ──────
+  // deliveries it can follow. "all of his deliveries get done before he goes out
+  // to Sherwood Park ... it keeps wanting to put Sherwood Park stores for the am
+  // delivery pickups before all of his deliveries even though there's plenty of
+  // time". Runs after every other ordering pass (the rescue above only ever pulls
+  // a pickup FORWARD) and before the cycling block, so the polylines drawn below
+  // are bought for this order. Server parity: entry.ts 4e2.
+  try {
+    const _deferBefore = activeStops.map((st) => String(st?.id)).join(',');
+    activeStops = sharedDeferEarlyPickups(activeStops, {
+      nowMinutes: currentMinutes,
+      idOf: (st) => st?.id,
+      isPickupOf: (st) => isPickupRecord(st),
+      puidOf: (st) => st?.puid,
+      statusOf: (st) => st?.status,
+      startOf: (st) => st?.delivery_time_start ?? null,
+      endOf: (st) => st?.delivery_time_end ?? null,
+      coordsOf: (st) => {
+        const cd = getDeliveryCoords(st, patientMap, storeMap);
+        return cd ? { lat: cd.lat, lng: cd.lon } : null;
+      },
+      dwellOf: (st) => Number(st?.extra_time || (isPickupRecord(st) ? 15 : 5)),
+    });
+    const _deferAfter = activeStops.map((st) => String(st?.id)).join(',');
+    if (_deferBefore !== _deferAfter) {
+      console.log(`[clientRouteEngine] ${source} — pickup deferred behind the deliveries it can follow`);
+    }
+  } catch (_deferErr) {
+    console.warn(`[clientRouteEngine] ${source} — pickup defer skipped:`, _deferErr?.message || _deferErr);
+  }
 
   // ── FINAL PASS: CYCLING BLOCK STRUCTURE (owner report Nov 3 2026) ─────────
   // "the cycling stops keep getting optimized outside the loop, non-cycling
