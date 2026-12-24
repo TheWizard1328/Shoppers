@@ -75,6 +75,14 @@ ok('the stop card pill sits on the COD Collected bar the owner circled',
   /COD Collected:[\s\S]{0,1600}<CodCardSpendBadge[\s\S]{0,400}variant="onBar"/.test(stopCard));
 ok('and on the COD Required row while nothing is collected yet',
   /codPayments\.length === 0 &&\s*\n\s*<CodCardSpendBadge/.test(stopCard));
+ok('the pill sits BESIDE the COD amount, not after the Collect button',
+  /COD Required: \$\{codTotalRequired\.toFixed\(2\)\}[\s\S]{0,300}<CodCardSpendBadge[\s\S]{0,300}<\/div>\s*\n\s*\{\(userHasRole/.test(stopCard));
+ok('Collect/Edit stays hard right (justify-between on the row)', (() => {
+  const rowAt = stopCard.indexOf('COD Required: ${codTotalRequired.toFixed(2)}');
+  const pillAt = stopCard.indexOf('<CodCardSpendBadge', rowAt);
+  const collectAt = stopCard.indexOf("{codPayments.length > 0 ? 'Edit' : 'Collect'}", rowAt);
+  return rowAt >= 0 && pillAt > rowAt && collectAt > pillAt;
+})());
 ok('only one pill shows at a time',
   (stopCard.match(/<CodCardSpendBadge/g) || []).length === 2);
 ok('the stop card pill hides when there is no COD to swipe',

@@ -107,9 +107,28 @@ export function StopCardCodSection(props) {
   return (
     <>
       <div className="flex items-center justify-between rounded-md px-2" style={{ background: '#e5e7eb', borderWidth: '1px', borderColor: '#d1d5db' }}>
-        <span className="text-lg font-semibold" style={{ color: '#374151' }}>
-          COD Required: ${codTotalRequired.toFixed(2)}
-        </span>
+        {/* ── SQUARE CARD BADGE, BESIDE THE AMOUNT (owner request Dec 24 2026) ──
+            "Move the badge over next to the cod amount keeping the collect all
+            the way to the right". So the amount and its pill share the left
+            group and justify-between still pushes Collect/Edit to the far edge.
+            Green = Card Spend, red = Not Tapped, and it only appears when the
+            stop actually carries a COD amount to swipe (the section already
+            returns null without one). Tapping writes the stop through
+            updateDeliveryLocal (offline-first) and the shared Square marks row,
+            so Square Balances agrees. */}
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-lg font-semibold" style={{ color: '#374151' }}>
+            COD Required: ${codTotalRequired.toFixed(2)}
+          </span>
+          {codPayments.length === 0 &&
+          <CodCardSpendBadge
+            delivery={delivery}
+            disabled={isCompleting}
+            readOnly={!((userHasRole(currentUser, 'driver') || userHasRole(currentUser, 'admin')) && !isStrippedForDriver)}
+            currentUserId={currentUser?.id ?? null}
+          />
+          }
+        </div>
         {(userHasRole(currentUser, 'driver') && !isStrippedForDriver || userHasRole(currentUser, 'admin') && !isStrippedForDriver) &&
         <Button
           size="sm"
@@ -125,22 +144,6 @@ export function StopCardCodSection(props) {
           }}>
             {codPayments.length > 0 ? 'Edit' : 'Collect'}
           </Button>
-        }
-        {/* ── SQUARE CARD BADGE (owner request Dec 24 2026) ────────────────────
-            "can we also add it here to the delivery stop cards". Same pill as the
-            Add to Route / Edit Delivery forms: green = Card Spend, red = Not
-            Tapped, and it only appears when the stop actually carries a COD
-            amount to swipe (the section already returns null without one).
-            Tapping writes the stop through updateDeliveryLocal (offline-first)
-            and the shared Square marks row, so Square Balances agrees. */}
-        {codPayments.length === 0 &&
-        <CodCardSpendBadge
-          delivery={delivery}
-          disabled={isCompleting}
-          readOnly={!((userHasRole(currentUser, 'driver') || userHasRole(currentUser, 'admin')) && !isStrippedForDriver)}
-          currentUserId={currentUser?.id ?? null}
-          className="ml-1"
-        />
         }
       </div>
 
