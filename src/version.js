@@ -252,6 +252,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // w659 (Dec 24 2026): RxAssist answers data questions through a scoped, read-only [QUERY] tool.
 // w660 (Dec 24 2026): a data question is never answered with a how-to tutorial; both agent calls share one deadline.
 // w661 (Dec 24 2026): the query protocol reads scopeNames after it is declared (TDZ 500 fix), and the proxy now runs end to end in the guard.
+// w662 (Dec 24 2026): COD answers read both the stop's COD fields and the Square ledger; route answers follow the route's real state with the local clock.
 export const WEB_VERSION = 661;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────

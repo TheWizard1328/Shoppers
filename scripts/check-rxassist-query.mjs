@@ -42,7 +42,7 @@ ok('a foreign company id is dropped', /!scope\.ownCompanyIds\.has\(companyId\)/.
 ok('hard row cap', /maxRows: 2000/.test(src) && /if \(rows\.length >= spec\.maxRows\) truncated = true;/.test(src));
 ok('sum/count computed server-side', /result\.aggregate = \{ type: 'count', value: rows\.length \};/.test(src));
 ok('date window built from from/to', /if \(spec\.dateField && \(from \|\| to\)\)/.test(src));
-ok('protocol reaches the model', /\$\{actionProtocol\}\$\{queryProtocol\}\$\{screenshotProtocol\}/.test(src));
+ok('protocol reaches the model', /\$\{actionProtocol\}\$\{queryProtocol\}\$\{routeStateProtocol\}\$\{screenshotProtocol\}/.test(src));
 ok('a failed follow-up still answers', /return \{ reply: fallback, query: raw, result \};/.test(src));
 ok('query runs after the first reply', src.indexOf('const q = await answerWithQueryTool(') > 0);
 ok('client waits longer than one agent call', /RXASSIST_TIMEOUT_MS = 60000/.test(readFileSync(join(root, 'src/components/utils/rxAssistClient.js'), 'utf8')));
@@ -116,6 +116,19 @@ ok('the request budget stays inside the client wait', (() => {
   return !!m && !!c && Number(m[1]) < Number(c[1]);
 })());
 
+
+
+// ── COD from both sources, and time-aware route answers (Dec 24 2026) ───────
+ok('COD has derived taken/outstanding totals', /cod_collected_total/.test(src) && /cod_outstanding/.test(src));
+ok('a COD question can match the amount taken, not just owed', /qCodCollected/.test(src) && /cod_payments/.test(src));
+ok('up to three search blocks are allowed in one reply', /Q_MAX_BLOCKS = 3/.test(src) && /parseQueryBlocks/.test(src));
+ok('every block is run, not just the first', /for \(const raw of blocks\)/.test(src));
+ok('the COD rules name both sides', /COD RULES/.test(src) && /Square side/.test(src) && /Delivery side/.test(src));
+ok('Square stays owner-only', /QUERY_OWNER_ONLY = new Set\(\['SquareLedgerEntry'\]\)/.test(src));
+ok('route state is derived from the stops, not the clock', /state=not_started/.test(src) && /const state = !hasAny/.test(src));
+ok('a not-started route is never described as moving', /Never say "you are on your way"/.test(src));
+ok('route state carries the local clock and day part', /now_local: hhmmFromMinutes\(nowMin\)/.test(src) && /day_part:/.test(src));
+ok('a running route names its next stop, an untouched one does not', /next_stop: state === 'in_progress'/.test(src));
 
 // ── end to end: run the real handler with a mocked SDK, agent and entities ──
 // A `let` used above its declaration (scopeNames) passed the build and every

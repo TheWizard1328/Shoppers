@@ -828,14 +828,61 @@ const qNum = (v: any): number => {
 };
 const qDay = (v: any): string => String(v || '').slice(0, 10);
 
+// ── DERIVED COD FIELDS (owner request Dec 24 2026) ───────────────────────────
+// "if questions are asked about COD's the answers can also be gotten from the
+//  Delivery Data and the all Square data too."
+// A stop's COD is not one column: what was owed (cod_total_amount_required),
+// what was actually taken (the cod_payments ledger, or cod_confirmed_collected on
+// older rows) and what was refunded are separate. Those derived totals are
+// computed here, once per row, and then behave like ordinary numeric fields — the
+// model can filter on them and the function can sum them, so "a COD for $103.57"
+// finds a stop whether 103.57 was the amount owed or the amount taken.
+const qCodCollected = (r: any): number => {
+  const pays = Array.isArray(r?.cod_payments) ? r.cod_payments : [];
+  let sum = 0;
+  for (const p of pays) {
+    if (!p || typeof p !== 'object') continue;
+    const amt = p.amount != null ? qNum(p.amount) : p.amount_cents != null ? qNum(p.amount_cents) / 100 : 0;
+    sum += amt;
+  }
+  return sum > 0 ? Math.round(sum * 100) / 100 : qNum(r?.cod_confirmed_collected);
+};
+
+const Q_DERIVED: Record<string, Record<string, (row: any) => number>> = {
+  Delivery: {
+    cod_collected_total: qCodCollected,
+    cod_outstanding: (r: any) => Math.round((qNum(r?.cod_total_amount_required) - qCodCollected(r) - qNum(r?.cod_refunded_amount)) * 100) / 100,
+  },
+};
+
+// A reply may carry up to THREE [QUERY] blocks, because a COD question legitimately
+// needs two sources in one turn: the stop's own COD fields and the Square ledger.
+// Each block is validated and scoped on its own, and every result goes back to the
+// model together.
+const Q_MAX_BLOCKS = 3;
+
+function parseQueryBlocks(reply: string): { reply: string; blocks: any[] } {
+  const text = String(reply || '');
+  const re = /\[QUERY\]([\s\S]*?)\[\/QUERY\]/gi;
+  const blocks: any[] = [];
+  let cleaned = text;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null && blocks.length < Q_MAX_BLOCKS) {
+    const body = m[1].trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+    try {
+      const raw = JSON.parse(body);
+      if (raw && typeof raw === 'object') blocks.push(raw);
+    } catch (_) { /* a malformed block is ignored; the reply still goes out */ }
+    cleaned = cleaned.replace(m[0], '');
+  }
+  // Drop any extra blocks beyond the cap so nothing leaks to the user.
+  cleaned = cleaned.replace(/\[QUERY\][\s\S]*?\[\/QUERY\]/gi, '').replace(/\n{3,}/g, '\n\n').trim();
+  return { reply: cleaned, blocks };
+}
+
 function parseQueryBlock(reply: string): { reply: string; raw: any | null } {
-  const m = String(reply || '').match(/\[QUERY\]([\s\S]*?)\[\/QUERY\]/i);
-  if (!m) return { reply, raw: null };
-  const cleaned = String(reply || '').replace(m[0], '').replace(/\n{3,}/g, '\n\n').trim();
-  const body = m[1].trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
-  let raw: any = null;
-  try { raw = JSON.parse(body); } catch (_) { raw = null; }
-  return { reply: cleaned, raw: raw && typeof raw === 'object' ? raw : null };
+  const { reply: cleaned, blocks } = parseQueryBlocks(reply);
+  return { reply: cleaned, raw: blocks[0] || null };
 }
 
 interface QueryScope {
@@ -926,14 +973,21 @@ async function runScopedQuery(base44: any, raw: any, scope: QueryScope, defaults
   const where: any = {};
   const post: Array<{ field: string; op: string; value: any }> = [];
   const whereIn = raw?.where && typeof raw.where === 'object' ? raw.where : {};
+  const derivedFns = Q_DERIVED[entity] || {};
+  const isDerived = (f: string) => !!derivedFns[f];
   for (const field of Object.keys(whereIn)) {
-    if (!spec.fields[field]) return { ok: false, error: 'field_not_allowed', field };
+    if (!spec.fields[field] && !isDerived(field)) return { ok: false, error: 'field_not_allowed', field };
     const cond = whereIn[field];
     if (cond === null || cond === undefined) continue;
-    if (typeof cond !== 'object') { where[field] = cond; continue; }
+    if (typeof cond !== 'object') {
+      if (isDerived(field)) post.push({ field, op: 'eq', value: cond });
+      else where[field] = cond;
+      continue;
+    }
     for (const op of Object.keys(cond)) {
       const value = (cond as any)[op];
       if (value === null || value === undefined) continue;
+      if (isDerived(field)) { post.push({ field, op, value }); continue; }
       if (op === 'eq') where[field] = value;
       else if (op === 'ne') post.push({ field, op, value });
       else if (op === 'gt') where[field] = { ...(where[field] || {}), $gt: value };
@@ -995,12 +1049,34 @@ async function runScopedQuery(base44: any, raw: any, scope: QueryScope, defaults
   }
   if (rows.length >= spec.maxRows) truncated = true;
 
+  // Derived COD totals are materialised once, so the filters, the aggregates and
+  // the returned rows all read the same number.
+  if (Object.keys(derivedFns).length) {
+    rows = rows.map((r: any) => {
+      const extra: any = {};
+      for (const [k, fn] of Object.entries(derivedFns)) {
+        try { extra[k] = fn(r); } catch (_) { extra[k] = 0; }
+      }
+      return { ...r, ...extra };
+    });
+  }
+
   // ── In-memory filters (operators the entity API cannot express) ──
   for (const f of post) {
     rows = rows.filter((r: any) => {
       const v = r?.[f.field];
       if (f.op === 'ne') return String(v ?? '') !== String(f.value ?? '');
       if (f.op === 'contains') return String(v ?? '').toLowerCase().includes(f.value);
+      const numeric = v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+      if (numeric && f.value !== null && f.value !== undefined && f.value !== '' && Number.isFinite(Number(f.value))) {
+        const a = Number(v), b = Number(f.value);
+        if (f.op === 'eq') return Math.abs(a - b) < 0.005;
+        if (f.op === 'gt') return a > b;
+        if (f.op === 'gte') return a >= b - 0.005;
+        if (f.op === 'lt') return a < b;
+        if (f.op === 'lte') return a <= b + 0.005;
+      }
+      if (f.op === 'eq') return String(v ?? '') === String(f.value ?? '');
       return true;
     });
   }
@@ -1098,20 +1174,26 @@ async function answerWithQueryTool(args: {
   base44: any; body: any; platformUser: any; appUser: any; role: string;
   question: string; reply: string; conversationId: string; apiKey: string;
 }): Promise<{ reply: string; query: any; result: any }> {
-  const { reply, raw } = parseQueryBlock(args.reply);
-  if (!raw) return { reply: args.reply, query: null, result: null };
+  const { reply, blocks } = parseQueryBlocks(args.reply);
+  if (!blocks.length) return { reply: args.reply, query: null, result: null };
 
   const scope = resolveQueryScope(args.appUser, args.platformUser, args.role);
-  let result: any;
-  try {
-    result = await runScopedQuery(args.base44, raw, scope, {
-      cityId: args.body?.cityId, companyId: args.body?.companyId
-    });
-  } catch (err: any) {
-    result = { ok: false, error: 'query_failed', message: String(err?.message || err).slice(0, 200) };
+  const results: any[] = [];
+  for (const raw of blocks) {
+    try {
+      results.push(await runScopedQuery(args.base44, raw, scope, {
+        cityId: args.body?.cityId, companyId: args.body?.companyId
+      }));
+    } catch (err: any) {
+      results.push({ ok: false, error: 'query_failed', message: String(err?.message || err).slice(0, 200) });
+    }
   }
+  // One result keeps the old shape; several are returned as a list so the model
+  // can report each source (the stop's COD fields and the Square ledger).
+  const result: any = results.length === 1 ? results[0] : { ok: results.every((r) => r?.ok !== false), results };
+  const raw = blocks[0];
 
-  const fallback = summarizeQueryResult(raw, result);
+  const fallback = results.map((r, i) => summarizeQueryResult(blocks[i], r)).filter(Boolean).join('\n');
   const followUp =
     `STANDALONE REQUEST — ignore the platform conversation history.\n\n` +
     `[QUERY RESULT — computed by the app, exact, trust it over any guess]\n${JSON.stringify(result)}\n[/QUERY RESULT]\n\n` +
@@ -1294,6 +1376,65 @@ async function buildContext(base44: any, body: any, platformUser: any, appUser: 
     if (ownForecast.remaining_stops.length > 0 || ownForecast.completed_today > 0) {
       ctx.forecast = ownForecast;
     }
+
+    // ── ROUTE STATE + TIME OF DAY (owner request Dec 24 2026) ────────────────
+    // "we need the assistant to be answering the user about a drivers route info
+    //  based on the time of day. If the route has not started would give a
+    //  different answere then if the route is in progress."
+    // The state is derived from the stops themselves, never from the clock, so a
+    // 9am question and a 3pm question about the same untouched route both answer
+    // "not started". The clock is supplied alongside it, with the first and next
+    // stop's window and whether that window is open now, so the wording can be
+    // time-aware without guessing.
+    const nowMin = edmNowMinutes();
+    const dayStops = (todays || []).filter(Boolean);
+    const liveStops = dayStops.filter((d: any) => d.status === 'in_transit' || d.status === 'en_route');
+    const doneCount = dayStops.filter((d: any) => FINISHED_STATUSES.has(d.status)).length;
+    const hasAny = dayStops.length > 0;
+    const state = !hasAny
+      ? 'no_route'
+      : dayCounts.unfinished === 0
+        ? 'finished'
+        : (liveStops.length > 0 || doneCount > 0)
+          ? 'in_progress'
+          : 'not_started';
+    const windowInfo = (d: any) => {
+      if (!d) return null;
+      const startMin = clockToMinutes(d.delivery_time_start);
+      const endMin = clockToMinutes(d.delivery_time_end);
+      const openNow = startMin !== null && endMin !== null ? (nowMin >= startMin && nowMin <= endMin) : null;
+      return {
+        window: [d.delivery_time_start, d.delivery_time_end].filter(Boolean).join('-') || null,
+        open_now: openNow,
+        opens_in_minutes: startMin !== null && startMin > nowMin ? startMin - nowMin : null,
+        closes_in_minutes: endMin !== null && endMin >= nowMin ? endMin - nowMin : null,
+        late: endMin !== null && nowMin > endMin,
+      };
+    };
+    const byOrder = (a: any, b: any) => (a.stop_order ?? 9999) - (b.stop_order ?? 9999);
+    const openStops = dayStops.filter((d: any) => !FINISHED_STATUSES.has(d.status)).sort(byOrder);
+    const firstStop = dayStops.slice().sort(byOrder)[0] || null;
+    const pinnedNext = openStops.find((d: any) => d.isNextDelivery === true) || openStops[0] || null;
+    const brief = (d: any) => d ? {
+      stop: d.stop_order ?? undefined,
+      status: d.status,
+      store_id: d.store_id || undefined,
+      patient: d.patient_name ? String(d.patient_name).split(' ')[0] : undefined,
+      is_pickup: !d.patient_id,
+      ...(windowInfo(d) || {}),
+    } : null;
+    ctx.route_state = {
+      state,
+      now_local: hhmmFromMinutes(nowMin),
+      day_part: nowMin < 12 * 60 ? 'morning' : nowMin < 17 * 60 ? 'afternoon' : 'evening',
+      stops_total: dayStops.length,
+      stops_done: doneCount,
+      stops_left: dayCounts.unfinished,
+      stops_active: liveStops.length,
+      first_stop: brief(firstStop),
+      next_stop: state === 'in_progress' ? brief(pinnedNext) : null,
+      planned_first: state === 'not_started' ? brief(firstStop) : null,
+    };
   }
 
   // ── Driver schedule (dispatcher/admin/store_owner) — "who is my driver /
@@ -1668,13 +1809,28 @@ Deno.serve(async (req) => {
       `Patient: store_id, status, full_name (counts preferred).\n` +
       `DriverDailyActivity: driver_id, driver_name, activity_date.\n` +
       `DriverAvailabilityRequest: status, city_name, store_name, dispatcher_name, responded_driver_name, timeout_expires_at.\n` +
-      `SquareLedgerEntry (app owner only): entry_kind, tender_type, amount_cents, fee_cents, status, occurred_at, location_name, card_last4.\n` +
+      `SquareLedgerEntry (app owner only): entry_kind (payment/refund/fee), tender_type, amount_cents, fee_cents, status, occurred_at, location_name, card_last4, delivery_id, order_id, refund_of_payment_id.\n` +
+      `COD RULES — a COD is answered from BOTH sides, never one:\n` +
+      `  Delivery side: cod_total_amount_required (what was owed), cod_collected_total (what was actually taken: the cod_payments ledger, falling back to cod_confirmed_collected), cod_refunded_amount, cod_outstanding (owed minus taken minus refunded), cod_paid_by_name.\n` +
+      `  Square side (app owner only): SquareLedgerEntry payments and refunds, matched to a stop by delivery_id or order_id; amount_cents is cents, so $103.57 is 10357.\n` +
+      `  When the user names an amount, search BOTH cod_total_amount_required and cod_collected_total: they differ when a partial or different amount was taken, and a COD "for $X" can be either. Send the Delivery block and the Square block together (two blocks in one reply) whenever both could hold the answer, then report what each side says. If the two disagree, say so plainly instead of picking one, and never call a COD uncollected just because the cod_payments ledger is empty when Square shows the payment.\n` +
       `OPERATORS: {"eq":v} {"ne":v} {"gt":v} {"gte":v} {"lt":v} {"lte":v} {"in":[..]} {"contains":"text"}. Use "from"/"to" (YYYY-MM-DD) for dates instead of hand-built date filters.\n` +
       `AGGREGATE: "count" (default), or "sum"/"avg"/"min"/"max" with "sumField", or "group" with "groupBy" plus optional "sumField" (use this for per-driver or per-store totals), or "list" with "fields" for named rows.\n` +
       `SCOPE IS ENFORCED FOR YOU and cannot be widened by the block: a driver only ever matches their own stops, a dispatcher their stores, an admin their city. "cityId" and "companyId" are accepted but ignored outside the caller's own scope.\n` +
-      `Use one block per question. If the result says ok:false, tell the user plainly what could not be read.` + scopeNames;
+      `Use ONE block per source: a single source question gets one block, and a COD question may send up to THREE (the stop's own COD fields, the Square ledger, and payroll if pay is involved). If a result says ok:false, tell the user plainly what could not be read.` + scopeNames;
+    // ── ROUTE-STATE WORDING (owner request Dec 24 2026) ─────────────────────
+    // A route question must be answered from the route's actual state, not from
+    // the clock alone: an untouched route at 3pm is still "not started", and it
+    // must never be described as if the driver were already moving.
+    const routeStateProtocol =
+      `\n\n[ROUTE STATE — read route_state in the context before answering any route, "what's next", "where am I", ETA or "how is my day" question]\n` +
+      `state=no_route: nothing is scheduled for this driver today. Say that plainly and do not invent stops.\n` +
+      `state=not_started: the route has NOT started — no stop has been accepted, started or finished. Never say "you are on your way", never give a live ETA to a stop, and never imply progress. Instead: name the first pickup in the planned order, say whether its window is open now (open_now), how long until it opens (opens_in_minutes) or how long is left in it (closes_in_minutes), and what the planned order is. If the day part is morning and the first window has not opened, say the route is waiting on that window.\n` +
+      `state=in_progress: the route IS running (stops_active active). Report progress with real numbers: stops_done of stops_total done, stops_left left, the current stop if one is active, then next_stop with its window and whether it is open, closing soon or already late (late=true means the window has passed — say so). Keep it to the next two stops.\n` +
+      `state=finished: the day's route is done. Summarize the day; never offer a "next stop".\n` +
+      `Always use now_local for the time you quote, and answer in the driver's local day part. If the context and route_state disagree, route_state wins.`;
     const messageBody =
-      `STANDALONE REQUEST — ignore the platform conversation history; treat this message as a brand-new session. Answer ONLY from the context block below, plus the prior-conversation block if one is present.\n\n[RXDELIVER CONTEXT — user-scoped, use only this]\n${contextJson}\n[/RXDELIVER CONTEXT]${screenBlock}${priorBlock}${actionProtocol}${queryProtocol}${screenshotProtocol}\n\nUser question: ${question || 'What am I looking at on this screen?'}`;
+      `STANDALONE REQUEST — ignore the platform conversation history; treat this message as a brand-new session. Answer ONLY from the context block below, plus the prior-conversation block if one is present.\n\n[RXDELIVER CONTEXT — user-scoped, use only this]\n${contextJson}\n[/RXDELIVER CONTEXT]${screenBlock}${priorBlock}${actionProtocol}${queryProtocol}${routeStateProtocol}${screenshotProtocol}\n\nUser question: ${question || 'What am I looking at on this screen?'}`;
 
     let replyRaw: string | null = null;
     try {
