@@ -111,9 +111,10 @@ const late = rules.deferEarlyPickups([
 ok('a pickup is never deferred past its flexed close', late.indexOf('nzm') === 0, late.join(' '));
 
 // ── wiring: same rule on all three paths ────────────────────────────────────
-// ── wiring: the defer is the LAST step of the one shared pipeline ───────────
+// ── wiring: the defer is the last REORDERING step of the one shared pipeline ──
+// (the cycling-block re-assert follows it as a structural guarantee, Dec 24 2026)
 const pipelineSrc = read('base44/functions/rxServerRouteOptimizer/routeRules.js');
-ok('the defer is the last step of the shared ordering pipeline',
+ok('the defer is the last reordering step of the shared ordering pipeline',
   pipelineSrc.includes("step('pickup-defer'")
   && pipelineSrc.indexOf("step('pickup-defer'") > pipelineSrc.indexOf("step('band-2opt'")
   && pipelineSrc.indexOf("step('pickup-defer'") > pipelineSrc.indexOf("step('driving-tail-ladder'"));

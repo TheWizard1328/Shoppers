@@ -44,6 +44,8 @@ import {
   enforceInHandBeforeItsPickup as sharedEnforceInHandBeforePickup,
   enforcePickupWindowOrder as sharedEnforcePickupWindowOrder,
   enforceCyclingBlock as sharedEnforceCyclingBlock,
+  cyclingLoopBounds as sharedCyclingLoopBounds,
+  resolvePendingLoopStart as sharedResolvePendingLoopStart,
   isPolylineEligibleStop as sharedIsPolylineEligible,
   dwellMinutesForStop as sharedDwellMinutes,
   isSameAddressAnchor as sharedIsSameAddress,
@@ -1075,6 +1077,52 @@ Deno.serve(async (req) => {
     const _endMarker = _cyclingMarkers.find((s) => String(s.deliveryNotes || '').toLowerCase().includes('end')) || null;
     const _hasCyclingStops = routeStops.some((s) => !_isMarkerStop(s) &&
       String(s.transportMode || '').toLowerCase() === 'cycling');
+
+    // ── PENDING STOPS SIT ON THE RIGHT SIDE OF THE LOOP (owner report Dec 24
+    // 2026) ────────────────────────────────────────────────────────────────
+    // "the pending stops ... showing up inside the cycling route they're supposed
+    // to be optimized inside the loop only if those pending stops are hard with
+    // cycling and the rest are supposed to optimized outside ... using an
+    // in-memory delivery start time for the pending stops that are cycling to use
+    // the start time within the loop and the non-cycling ... cycling end marker
+    // plus 5 minutes."
+    // A pending delivery has no window of its own, so it used to be floored at its
+    // own pickup's start + 5 — the time the bags were COLLECTED, which on a
+    // cycling route is before the loop. Every pending driving stop then sequenced
+    // up beside the bike loop. The loop-relative start fixes the input the
+    // sequencer reads; nothing is persisted.
+    {
+      const _loopBounds = sharedCyclingLoopBounds(routeStops, {
+        notesOf: (x: any) => x?.deliveryNotes ?? x?.delivery_notes,
+        isMarkerOf: _isMarkerStop,
+        statusOf: (x: any) => x?.status,
+        startOf: (x: any) => x?.windowStart ?? x?.deliveryTimeStart ?? x?.delivery_time_start,
+        etaOf: (x: any) => x?.deliveryTimeEta ?? x?.delivery_time_eta,
+      });
+      if (_loopBounds) {
+        let _loopStarts = 0;
+        for (const s of routeStops as any[]) {
+          if (!s || s.isPickup || !s.patientId) continue;      // deliveries only
+          if (_isMarkerStop(s)) continue;                       // never the markers
+          if (String(s.status || '').toLowerCase() !== 'pending') continue;
+          const _isCyc = String(s.transportMode || '').toLowerCase() === 'cycling';
+          const _next = sharedResolvePendingLoopStart({
+            isCyclingStop: _isCyc,
+            stopStartMinutes: parseTimeToMinutes(s.windowStart || s.deliveryTimeStart),
+            loopStartMinutes: _loopBounds.startMinutes,
+            loopEndMinutes: _loopBounds.endMinutes,
+          });
+          if (Number.isFinite(Number(_next))) {
+            s.windowStart = formatMinutesToTime(Number(_next));
+            s.windowEnd = null;
+            _loopStarts += 1;
+          }
+        }
+        if (_loopStarts > 0) {
+          console.log(`[rxServerRouteOptimizer] loop-relative starts for ${_loopStarts} pending stop(s) — loop ${_loopBounds.startMinutes ?? '?'}..${_loopBounds.endMinutes ?? '?'}`);
+        }
+      }
+    }
     // OWNER REPORT (Nov 4 2026): "server optimizer has failed a few times today
     // and they were always when retrying failed deliveries from yesterday."
     // Retried stops can still carry transport_mode 'cycling' from the day they

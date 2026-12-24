@@ -32,7 +32,8 @@
     "check:stop-order-renumber": "node scripts/check-stop-order-renumber.mjs",
     "check:pickup-defer": "node scripts/check-pickup-defer.mjs",
     "check:shared-passes": "node scripts/check-shared-passes.mjs",
-    "check:card-spend-instant": "node scripts/check-card-spend-instant.mjs"
+    "check:card-spend-instant": "node scripts/check-card-spend-instant.mjs",
+    "check:cycling-loop": "node scripts/check-cycling-loop.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.71",

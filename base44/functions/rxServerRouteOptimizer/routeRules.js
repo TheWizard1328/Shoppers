@@ -755,6 +755,94 @@ export function enforceCyclingBlock(stops, adapters) {
   return sameOrder ? ordered : next;
 }
 
+// ── RULE: a pending stop's place relative to the cycling loop ────────────────
+// OWNER REPORT (Dec 24 2026): "why is the route optimizer optimizing a
+// non-cycling stop inside the cycling loop. Also when I do a manual rope
+// optimization and the optimizing panel with the before and after pops up I am
+// seeing the pending stops as well showing up inside the cycling route they're
+// supposed to be optimized inside the loop only if those pending stops are hard
+// with cycling and the rest are supposed to optimized outside of the week.
+// Supposed to be using an in-memory delivery start time for the pending stops
+// that are cycling to use the start time within the loop and the non-cycling
+// markers for the pending stop that's supposed to have recycling end marker plus
+// 5 minutes."
+//
+// The sequencers order stops by their start time, and a PENDING stop has no real
+// window of its own — it used to get its own pickup's start + 5. On a cycling
+// route that pickup start is when the driver COLLECTED the bags (09:09 on
+// Robert's Dec 24 route), which sits before the loop, so pending driving stops
+// were sequenced up beside the bike loop and the pending cycling stop could be
+// dragged out of it. The rule is structural instead:
+//   • a pending stop that is part of the loop (transport_mode 'cycling', not a
+//     marker) starts INSIDE the loop window — its pickup-derived time clamped
+//     between the start marker and the end marker;
+//   • every other pending stop starts AFTER the loop — the cycling END marker's
+//     time + 5 minutes, never earlier than a real window it already carries.
+// Both values are for SEQUENCING only; nothing here touches the record.
+export const PENDING_AFTER_LOOP_MINUTES = 5;
+
+const _idOfSafe = (s) => s?.id;
+
+/**
+ * The loop's own clock, read from the markers that define it.
+ * Returns null when the route has no cycling shape (no end marker).
+ */
+export function cyclingLoopBounds(stops, adapters) {
+  const {
+    notesOf = (s) => s?.deliveryNotes ?? s?.delivery_notes,
+    isMarkerOf = (s) => s?.isCyclingMarker === true || s?.is_cycling_marker === true,
+    statusOf = (s) => s?.status,
+    startOf = (s) => s?.windowStart ?? s?.deliveryTimeStart ?? s?.delivery_time_start,
+    etaOf = (s) => s?.deliveryTimeEta ?? s?.delivery_time_eta,
+  } = adapters || {};
+  const list = Array.isArray(stops) ? stops : [];
+  const isFinished = (s) => ['completed', 'failed', 'cancelled'].includes(String(statusOf(s) || '').toLowerCase());
+  const noteOf = (s) => String(notesOf(s) || '').toLowerCase();
+  const markerMin = (s) => {
+    const a = parseTimeToMinutes(startOf(s));
+    if (Number.isFinite(a) && a > 0) return a;
+    const b = parseTimeToMinutes(etaOf(s));
+    return Number.isFinite(b) && b > 0 ? b : null;
+  };
+  const endMarker = list.find((s) => isMarkerOf(s) && noteOf(s).includes('end')) || null;
+  if (!endMarker) return null;
+  const startMarker = list.find((s) => isMarkerOf(s) && noteOf(s).includes('start')
+    && String(_idOfSafe(s)) !== String(_idOfSafe(endMarker))) || null;
+  const endMinutes = markerMin(endMarker);
+  // The start marker's own time is used even when it is FINISHED: on a loop being
+  // ridden right now (Robert's Dec 24 route) the start marker is completed and its
+  // 12:10 is exactly the time the loop opened, which is what a pending cycling
+  // stop has to be pulled up to. Dropping it for finished markers left the clamp
+  // with no lower bound and the pending cycling stop stayed at its stale 09:09.
+  const startMinutes = startMarker ? markerMin(startMarker) : null;
+  if (endMinutes == null && startMinutes == null) return null;
+  return { startMinutes, endMinutes };
+}
+
+/**
+ * The in-memory start a PENDING stop should sequence with on a cycling route.
+ * Returns minutes-from-midnight, or null when the stop keeps its own window
+ * (no loop on this route).
+ */
+export function resolvePendingLoopStart({ isCyclingStop, stopStartMinutes = null, loopStartMinutes = null, loopEndMinutes = null } = {}) {
+  const own = Number.isFinite(Number(stopStartMinutes)) && Number(stopStartMinutes) > 0 ? Number(stopStartMinutes) : null;
+  const loopStart = Number.isFinite(Number(loopStartMinutes)) && Number(loopStartMinutes) > 0 ? Number(loopStartMinutes) : null;
+  const loopEnd = Number.isFinite(Number(loopEndMinutes)) && Number(loopEndMinutes) > 0 ? Number(loopEndMinutes) : null;
+  if (loopEnd == null && loopStart == null) return null;
+  if (isCyclingStop) {
+    // Inside the loop: never before the loop opens, never after it closes.
+    const base = own ?? loopStart ?? loopEnd;
+    // No usable loop start (marker missing or untimed): the loop's close is the
+    // earliest honest place for a pending cycling stop, never before the loop.
+    const low = loopStart ?? loopEnd ?? base;
+    const high = Math.max(low, loopEnd ?? base);
+    return Math.min(Math.max(base, low), high);
+  }
+  // Outside the loop: the end marker + 5, and never earlier than a later window.
+  const afterLoop = (loopEnd ?? loopStart) + PENDING_AFTER_LOOP_MINUTES;
+  return own == null ? afterLoop : Math.max(own, afterLoop);
+}
+
 // ── RULE: polyline eligibility ───────────────────────────────────────────────
 // ONLY en_route + in_transit stops (plus cycling markers and cycling-mode
 // stops) receive polylines. A pending stop hasn't been picked up yet — no
@@ -1841,6 +1929,16 @@ export function runSharedOrderingPasses(stops, options = {}) {
   step('pickup-defer', (list) => deferEarlyPickups(list, {
     nowMinutes, idOf, isPickupOf, puidOf, statusOf, startOf, endOf, coordsOf, dwellOf, hasActiveDelivery,
   }));
+
+  // 14. THE LOOP IS WHOLE, WHATEVER THE PASSES ABOVE DID (owner report Dec 24
+  //     2026: "why is the route optimizer optimizing a non-cycling stop inside
+  //     the cycling loop"). Step 10 restored the block, then the driving-tail
+  //     ladder, band 2-opt and pickup-defer ran and could drop a driving stop
+  //     back between the markers with nothing left to evict it. Re-asserting the
+  //     block last makes it a guarantee instead of an intention. It only restores
+  //     the [start] -> [cycling] -> [end] shape (keeping each group's internal
+  //     order), so it can never undo a legitimate reorder.
+  step('cycling-block-reassert', (list) => enforceCyclingBlock(list, { idOf, notesOf, isMarkerOf, transportModeOf, statusOf }));
 
   return out;
 }

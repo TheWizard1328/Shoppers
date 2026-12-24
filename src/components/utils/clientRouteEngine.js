@@ -14,6 +14,8 @@ import {
   dwellMinutesForStop as sharedDwellMinutes,
   resolveSequenceSearch,
   hasPendingCyclingLoop,
+  cyclingLoopBounds as sharedCyclingLoopBounds,
+  resolvePendingLoopStart as sharedResolvePendingLoopStart,
   unitNumberMicroSort as sharedUnitNumberMicroSort,
   pickPolylineOrigin,
   polylineEndPoint,
@@ -1169,6 +1171,28 @@ export async function optimizeRouteClientSide({
       .map(d => [d.stop_id, { start: d.delivery_time_start || null, end: d.delivery_time_end || null }])
   );
 
+  // ── THE LOOP'S OWN CLOCK (owner report Dec 24 2026) ────────────────────────
+  // "why is the route optimizer optimizing a non-cycling stop inside the cycling
+  // loop ... the pending stops ... showing up inside the cycling route they're
+  // supposed to be optimized inside the loop only if those pending stops are hard
+  // with cycling and the rest are supposed to optimized outside ... using an
+  // in-memory delivery start time for the pending stops that are cycling to use
+  // the start time within the loop and the non-cycling ... cycling end marker
+  // plus 5 minutes."
+  // A pending delivery carries no window of its own, so it used to inherit its
+  // own pickup's start + 5 — the time the bags were collected, which on a cycling
+  // route sits before the loop. Every pending driving stop then sequenced up
+  // beside the bike loop and the panel showed them "inside the cycling route".
+  // These bounds let a pending stop be placed on the correct side of the loop.
+  const _cyclingLoopBounds = sharedCyclingLoopBounds(optimizableDeliveries, {
+    notesOf: (d) => d?.delivery_notes,
+    isMarkerOf: (d) => d?.is_cycling_marker === true,
+    statusOf: (d) => d?.status,
+    startOf: (d) => d?.delivery_time_start,
+    etaOf: (d) => d?.delivery_time_eta,
+  });
+  let _loopStartCount = 0;
+
   // Build optimization stops
   // Past-window clamping only applies to TODAY's route (see PAST-WINDOW CLAMP
   // inside the map below): future dates have legitimately-ahead windows and
@@ -1248,6 +1272,28 @@ let _inheritedWindowCount = 0;
           windowStart = _inherited;
           _inheritedWindowCount++;
         }
+      }
+    }
+
+    // ── PENDING STOP, CYCLING LOOP: the loop decides where it starts ───────
+    // Deliveries only (a pickup keeps its own window, a marker is positional).
+    // In-memory: the sequencer reads windowStart, the record is untouched here.
+    if (_cyclingLoopBounds
+      && delivery.patient_id
+      && !delivery.is_cycling_marker
+      && String(delivery.status || '').toLowerCase() === 'pending') {
+      const _isCycStop = String(delivery.transport_mode || '').toLowerCase() === 'cycling';
+      const _loopStart = sharedResolvePendingLoopStart({
+        isCyclingStop: _isCycStop,
+        stopStartMinutes: parseTimeToMinutes(windowStart),
+        loopStartMinutes: _cyclingLoopBounds.startMinutes,
+        loopEndMinutes: _cyclingLoopBounds.endMinutes,
+      });
+      if (Number.isFinite(_loopStart)) {
+        const _asTime = formatMinutesToTime(_loopStart);
+        if (_asTime !== windowStart) _loopStartCount++;
+        windowStart = _asTime;
+        windowEnd = null;
       }
     }
 
@@ -3217,6 +3263,20 @@ let _inheritedWindowCount = 0;
       return stop.delivery_time_eta;
     }
     if (!stop.puid) return undefined;
+    // On a cycling route a pending DELIVERY's start is the loop's call, not the
+    // pickup's: inside the loop when the stop is ridden, end marker + 5 when it
+    // is driven. This is the same number the sequencer used, so the record and
+    // the order can never disagree (owner report Dec 24 2026).
+    if (_cyclingLoopBounds) {
+      const _isCycStop = String(stop.transport_mode || '').toLowerCase() === 'cycling';
+      const _loopStart = sharedResolvePendingLoopStart({
+        isCyclingStop: _isCycStop,
+        stopStartMinutes: parseTimeToMinutes(stop.delivery_time_start),
+        loopStartMinutes: _cyclingLoopBounds.startMinutes,
+        loopEndMinutes: _cyclingLoopBounds.endMinutes,
+      });
+      if (Number.isFinite(_loopStart)) return formatMinutesToTime(_loopStart);
+    }
     const pickup = activeStops.find(c => !c.patient_id && c.stop_id === stop.puid)
       || allDeliveries.find(c => !c.patient_id && c.stop_id === stop.puid);
     if (!pickup) return undefined;
