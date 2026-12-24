@@ -9,6 +9,7 @@ import { formatPhoneNumber } from "../utils/phoneFormatter";
 import HelpTooltip, { HELP_CONTENT } from "./HelpTooltip";
 import SpecialSymbolsBadges from "../utils/SpecialSymbolsBadges";
 import StopCardCODCollection from "./StopCardCODCollection";
+import CodCardSpendBadge from "@/components/square/CodCardSpendBadge";
 import { isRefundType } from "../utils/codPaymentTypes";
 import { useIsDeliveryPatientWatching } from "../utils/portalWatchers";
 import { useAppData } from "../utils/AppDataContext";
@@ -125,6 +126,22 @@ export function StopCardCodSection(props) {
             {codPayments.length > 0 ? 'Edit' : 'Collect'}
           </Button>
         }
+        {/* ── SQUARE CARD BADGE (owner request Dec 24 2026) ────────────────────
+            "can we also add it here to the delivery stop cards". Same pill as the
+            Add to Route / Edit Delivery forms: green = Card Spend, red = Not
+            Tapped, and it only appears when the stop actually carries a COD
+            amount to swipe (the section already returns null without one).
+            Tapping writes the stop through updateDeliveryLocal (offline-first)
+            and the shared Square marks row, so Square Balances agrees. */}
+        {codPayments.length === 0 &&
+        <CodCardSpendBadge
+          delivery={delivery}
+          disabled={isCompleting}
+          readOnly={!((userHasRole(currentUser, 'driver') || userHasRole(currentUser, 'admin')) && !isStrippedForDriver)}
+          currentUserId={currentUser?.id ?? null}
+          className="ml-1"
+        />
+        }
       </div>
 
       {codPayments.length > 0 &&
@@ -156,6 +173,16 @@ export function StopCardCodSection(props) {
               Edit
             </Button>
         }
+        {/* the same pill sits on the collected bar, right where the owner
+            circled it, so the amount and its card treatment read together */}
+        <CodCardSpendBadge
+          delivery={delivery}
+          disabled={isCompleting}
+          readOnly={!((userHasRole(currentUser, 'driver') || userHasRole(currentUser, 'admin')) && !isStrippedForDriver)}
+          currentUserId={currentUser?.id ?? null}
+          className="ml-1"
+          variant="onBar"
+        />
         </div>
       }
 
