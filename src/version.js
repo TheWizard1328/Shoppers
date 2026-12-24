@@ -240,7 +240,9 @@ export const APK_SUCCESS_BASELINE = 316;
 // w648 (Dec 23 2026): Update GPS moves the marker, not just the record.
 // w649 (Dec 23 2026): Update GPS saves the crosshair, not half a stats card above it.
 // w650 (Dec 23 2026): demo data carries its own company, never RGistics.
-export const WEB_VERSION = 650;
+// w651 (Dec 23 2026): Companies Refresh reconciles the server and the device cache;
+//                     regular mode stops counting cached demo rows as real ones.
+export const WEB_VERSION = 651;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

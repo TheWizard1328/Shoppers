@@ -11,7 +11,7 @@
  * 3. Counts are no longer truncated: the old code read only the newest 500
  *    deliveries, which is why the totals disagreed with reality.
  */
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { base44 } from '@/api/base44Client';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -20,7 +20,11 @@ import { Loader2, Building2, Users, Package, MapPin, HeartPulse, DollarSign, Ref
 import { offlineDB } from '@/components/utils/offlineDatabase';
 import { LOGISTICS_COMPANY_ID } from '@/components/utils/deliveryIdentity';
 
-const RGISTICS_LABEL = 'RGistics (default)';
+// A blank stamp is NOT RGistics any more: payroll blanks are already mapped to
+// RGistics by PAYROLL_COMPANY_ID below, and stores/patients/deliveries are stamped
+// on the server (15 stores, all stamped). This bucket is now only for records that
+// genuinely carry no company, so it must not be labelled as a real company.
+const UNASSIGNED_LABEL = 'No company ID (unassigned)';
 // Payroll records ALWAYS belong to the logistics company: every payroll write
 // falls back to LOGISTICS_COMPANY_ID (RGistics). A blank company_id on a
 // Payroll row is therefore never "unassigned" — it is RGistics. Counting those
@@ -72,7 +76,7 @@ const buildCounts = (records, resolveFallback) => {
   return map;
 };
 
-export default function CompanyDataTab() {
+export default function CompanyDataTab({ refreshSignal = 0 }) {
   const [companies, setCompanies] = useState([]);
   const [counts, setCounts] = useState({});
   const [loading, setLoading] = useState(true);
@@ -82,24 +86,68 @@ export default function CompanyDataTab() {
   const [backfillError, setBackfillError] = useState('');
 
   // Read one entity, IDB first (unless we are doing an explicit server reconcile).
+  //
+  // OWNER REPORT (Dec 23 2026): "we need to fix the Refresh button on the Admin
+  // Utilities Data - Companies page. it is not updating the data on the page, or it
+  // may not be updating the IDB on each device correctly. The Desktop(PWA) still
+  // shows the 20 Stores and 321 patients with no Company ID's."
+  // Refresh called load({ preferIdb: true }) — the SAME thing the mount does — so on
+  // any device whose cache already held rows it re-read that same cache and the
+  // numbers could never change. `complete` marks a server read that ran to the end
+  // of the table (a short or empty page), which is what makes a reconcile safe.
   const readEntity = useCallback(async (key, preferIdb) => {
     const cfg = SOURCES[key];
     if (preferIdb) {
       try {
         const rows = await offlineDB.getAll(cfg.store);
-        if (Array.isArray(rows) && rows.length) return { rows, from: 'idb' };
+        if (Array.isArray(rows) && rows.length) return { rows, from: 'idb', complete: false };
       } catch {
         /* fall through to server */
       }
     }
     const rows = [];
+    let complete = false;
     for (let page = 0; page < MAX_PAGES; page += 1) {
-      const chunk = await base44.entities[cfg.entity].list('-created_date', PAGE, page * PAGE).catch(() => []);
-      if (!Array.isArray(chunk) || chunk.length === 0) break;
+      let chunk;
+      try {
+        chunk = await base44.entities[cfg.entity].list('-created_date', PAGE, page * PAGE);
+      } catch {
+        // A failed page is NOT an empty table: never let a transient error look
+        // like "the server has no rows" and prune the cache against it.
+        return { rows, from: 'server', complete: false };
+      }
+      if (!Array.isArray(chunk)) return { rows, from: 'server', complete: false };
+      if (chunk.length === 0) { complete = true; break; }
       rows.push(...chunk);
-      if (chunk.length < PAGE) break;
+      if (chunk.length < PAGE) { complete = true; break; }
     }
-    return { rows, from: 'server' };
+    return { rows, from: 'server', complete };
+  }, []);
+
+  // Write the server's answer back into this device's cache so every other reader
+  // on the device (and the next visit to this page) sees the same truth. Only the
+  // small reference tables are rewritten: deliveries and patients are tens of
+  // thousands of rows and their caches are the sync's job, not a button's.
+  const WRITE_BACK = new Set(['stores', 'appUsers', 'interStores', 'payrolls']);
+  const reconcileCache = useCallback(async (key, rows) => {
+    const cfg = SOURCES[key];
+    if (!cfg || !WRITE_BACK.has(key) || !Array.isArray(rows)) return 0;
+    try {
+      // Upsert first, then drop local rows the server no longer has, so a deleted
+      // store cannot keep counting itself under "no company".
+      for (let i = 0; i < rows.length; i += 400) {
+        await offlineDB.bulkSave(cfg.store, rows.slice(i, i + 400));
+      }
+      const live = new Set(rows.map((r) => String(r?.id || '')).filter(Boolean));
+      const local = await offlineDB.getAll(cfg.store).catch(() => []);
+      const stale = (Array.isArray(local) ? local : []).filter((r) => r?.id && !r.is_demo && !live.has(String(r.id)));
+      for (const row of stale) {
+        await offlineDB.deleteRecord(cfg.store, row.id).catch(() => {});
+      }
+      return rows.length;
+    } catch {
+      return 0;
+    }
   }, []);
 
   // After a server backfill the local cache can still hold old rows with no
@@ -124,7 +172,7 @@ export default function CompanyDataTab() {
     return healed;
   }, []);
 
-  const load = useCallback(async ({ preferIdb }) => {
+  const load = useCallback(async ({ preferIdb, writeBack = false }) => {
     const keys = Object.keys(SOURCES);
     const [companyList, ...reads] = await Promise.all([
       preferIdb
@@ -140,9 +188,20 @@ export default function CompanyDataTab() {
     ]);
 
     // store_id → company_id, used to attribute records that cannot hold the field.
+    // A company owns its stores two ways — the store's own company_id and the
+    // company's store_ids list — and the two records are maintained separately, so
+    // a store stamped only on the company side must still count for that company
+    // instead of falling into the "no company" bucket with its patients.
     const storeCompany = {};
     const storeRows = reads[keys.indexOf('stores')]?.rows || [];
     storeRows.forEach((st) => { if (st?.id && st?.company_id) storeCompany[st.id] = String(st.company_id).trim(); });
+    const companyRows = Array.isArray(companyList) ? companyList : [];
+    companyRows.forEach((c) => {
+      (Array.isArray(c?.store_ids) ? c.store_ids : []).forEach((sid) => {
+        const id = sid ? String(sid).trim() : '';
+        if (id && !storeCompany[id]) storeCompany[id] = String(c.id).trim();
+      });
+    });
     const viaStore = (r) => (r?.store_id ? storeCompany[r.store_id] || '' : '');
 
     const next = {};
@@ -155,7 +214,14 @@ export default function CompanyDataTab() {
     setCounts(next);
     setCompanies(Array.isArray(companyList) ? companyList : []);
     setSource(anyIdb ? 'IndexedDB' : 'server');
-  }, [readEntity]);
+
+    if (writeBack) {
+      // Repair this device's cache from the authoritative read, small tables only.
+      await Promise.all(keys.map((k, i) => (
+        reads[i]?.from === 'server' && reads[i]?.complete ? reconcileCache(k, reads[i].rows) : Promise.resolve(0)
+      )));
+    }
+  }, [readEntity, reconcileCache]);
 
   // Stamp blank company_id on cached Payroll rows with RGistics. The server has
   // no blanks, so a blank cached copy is always stale — healing it keeps the
@@ -190,11 +256,24 @@ export default function CompanyDataTab() {
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await load({ preferIdb: true });
+      // Server reconcile + cache repair. Reading the cache again (the old
+      // behaviour) could never change the numbers, which is exactly what he saw.
+      await load({ preferIdb: false, writeBack: true });
     } finally {
       setRefreshing(false);
     }
   };
+
+  // The page header's Refresh must reach this tab too: it lives in its own state,
+  // so a parent re-render alone left the counts untouched.
+  const lastSignalRef = useRef(0);
+  useEffect(() => {
+    if (!refreshSignal) return;
+    if (lastSignalRef.current === refreshSignal) return;
+    lastSignalRef.current = refreshSignal;
+    handleRefresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshSignal]);
 
   const handleBackfill = async () => {
     setBackfillError('');
@@ -244,7 +323,7 @@ export default function CompanyDataTab() {
     const result = [];
 
     const hasDefaultRecords = Object.values(counts).some((m) => m['default'] > 0);
-    if (hasDefaultRecords) result.push({ id: 'default', name: RGISTICS_LABEL, isDefault: true });
+    if (hasDefaultRecords) result.push({ id: 'default', name: UNASSIGNED_LABEL, isDefault: true });
 
     companies.forEach((c) => result.push({ id: c.id, name: c.name, isDefault: false, company: c }));
 
@@ -307,7 +386,7 @@ export default function CompanyDataTab() {
       )}
 
       <div className="text-sm text-slate-500 dark:text-slate-400 bg-blue-50 dark:bg-blue-950 border border-blue-200 rounded-lg px-3 py-2 dark:border-blue-800">
-        Records with a blank <code className="font-mono text-xs bg-blue-100 px-1 rounded dark:bg-blue-900">company_id</code> are counted under <strong>RGistics (default)</strong>. Payrolls are the exception: every payroll belongs to the logistics company, so blank payroll company IDs count under <strong>RGistics</strong> and are always read live from the server. Patients have no company_id field, so they are counted under the company of their store. A record attached to more than one company (App Users can be) is counted under each of them, so per-company counts can add up to more than the number of records. Backfill Companies stamps blanks on Store, Delivery, Payroll and AppUser with the single company's real record id.
+        Records with a blank <code className="font-mono text-xs bg-blue-100 px-1 rounded dark:bg-blue-900">company_id</code> are counted under <strong>No company ID (unassigned)</strong>. A store also counts for the company whose store_ids list names it, so a store stamped on only one side still attributes its patients. Payrolls are the exception: every payroll belongs to the logistics company, so blank payroll company IDs count under <strong>RGistics</strong> and are always read live from the server. Refresh reconciles every count from the server and repairs this device's cached stores, users, InterStore locations and payroll; patients and deliveries are counted from the server but their caches are the sync's job. Patients have no company_id field, so they are counted under the company of their store. A record attached to more than one company (App Users can be) is counted under each of them, so per-company counts can add up to more than the number of records. Backfill Companies stamps blanks on Store, Delivery, Payroll and AppUser with the single company's real record id.
       </div>
 
       {rows.map((row) => {

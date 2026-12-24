@@ -17,7 +17,15 @@ import { DEMO_SCOPED_IDB_STORES } from './demoEntityPolicy';
 const scopeRowsToMode = (storeName, rows) => {
   if (!Array.isArray(rows)) return rows;
   if (!DEMO_SCOPED_IDB_STORES.has(storeName)) return rows;
-  if (!isDemoModeActiveSync()) return rows;
+  // SYMMETRIC ISOLATION (owner report Dec 23 2026): "The Desktop(PWA) still shows
+  // the 20 Stores and 321 patients with no Company ID's."
+  // Demo rows are cached in the SAME IDB store as the real ones (DemoStore ->
+  // 'stores', DemoPatient -> 'patients'), and regular mode used to return every
+  // row, so a device that had run a demo counted its demo stores and patients as
+  // real: 15 real stores + 5 demo stores read as 20, and demo patients whose store
+  // rows carry no company id landed in the "no company" bucket. The server has 15
+  // stores, all stamped. A demo row now only ever answers demo mode.
+  if (!isDemoModeActiveSync()) return rows.filter((row) => !row || row.is_demo !== true);
   return rows.filter((row) => row && row.is_demo === true);
 };
 /**

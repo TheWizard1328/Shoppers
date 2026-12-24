@@ -320,6 +320,9 @@ export default function AdminUtilities() {
   const [isBackfilling, setIsBackfilling] = useState(false);
 
   const [isRefreshing, setIsRefreshing] = useState(false);
+  // Bumped by the header Refresh so the Companies tab (which keeps its own counts
+  // in its own state) also re-reconciles; a parent re-render alone never reached it.
+  const [dataRefreshSignal, setDataRefreshSignal] = useState(0);
 
   const [confirmDialog, setConfirmDialog] = useState({
     open: false,
@@ -550,6 +553,7 @@ export default function AdminUtilities() {
       await Promise.all(['patients','stores','authUsers','appUsers','cities','deliveries'].map((k) => queryClient.invalidateQueries([k])));
       await Promise.all([refetchPatients(), refetchStores(), refetchAuthUsers(), refetchAppUsers(), refetchCities(), refetchDeliveries()]);
       await refreshData();
+      setDataRefreshSignal((n) => n + 1);
     } catch (error) { alert('Error refreshing data. Please try again.'); }
     finally { setIsRefreshing(false); }
   };
@@ -1906,7 +1910,7 @@ export default function AdminUtilities() {
                     </SimpleDataViewTab>
                   </TabsContent>
                   {!TEMP_MONITORING_DISABLED && (<TabsContent value="temp-logs" className="mt-4 overflow-y-auto" style={{ maxHeight: 'calc(100vh - 220px)' }}><TempLogTab drivers={driversForDropdown} currentUser={currentUser} /></TabsContent>)}
-                  <TabsContent value="companies" className="mt-6"><CompanyDataTab /></TabsContent>
+                  <TabsContent value="companies" className="mt-6"><CompanyDataTab refreshSignal={dataRefreshSignal} /></TabsContent>
                   <TabsContent value="alerts" className="mt-4 overflow-y-auto space-y-4" style={{ maxHeight: 'calc(100vh - 220px)' }}>
                     {/* OWNER REQUEST (Nov 26 2026): the Emergency System settings
                         card moved to its own sidebar page (Admin > Crash Detection);
