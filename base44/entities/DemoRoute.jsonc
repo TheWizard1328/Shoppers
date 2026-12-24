@@ -88,6 +88,9 @@
     "cod_total_amount_required": {
       "type": "number"
     },
+    "cod_card_spend_expected": {
+      "type": "boolean"
+    },
     "cod_payments": {
       "type": "array",
       "items": {
