@@ -18,6 +18,7 @@ import { toValidRecordIds } from './recordIdUtils';
 import { offlineDB } from '@/components/utils/offlineDatabase';
 import { getOrFetchHereApiKey } from '@/components/utils/hereApiKeyStore';
 import { getOrFetchRoutingKey } from '@/components/utils/routingKeyStore';
+import { planContiguousStopOrder } from '@/components/utils/contiguousStopOrder';
 import { getOrFetchPolylineConfig } from '@/components/utils/polylineKeyStore';
 import { optimizeRouteClientSide } from '@/components/utils/clientRouteEngine';
 import { recalculateTrackingNumbersLocal } from '@/components/utils/recalculateTrackingNumbersLocal';
@@ -701,36 +702,104 @@ async function _performRouteOptimizationInner({
             if (_sequencedIds.has(String(d.id))) continue;
             _offBatchActive.push(d);
           }
-          _offBatchActive.sort((a, b) => {
+          // ── ONE CONTIGUOUS RENUMBER, ACTIVE FIRST, PENDING LAST ─────────────
+          // OWNER RULE (Dec 24 2026): "It's supposed to renumber all the stops as
+          // soon as the optimization is completed and before the polylines are
+          // generated so that everything is in their order with the right stop
+          // order numbers."
+          //
+          // OWNER REPORT (Dec 24 2026, Hamptons 12-delivery accept): "my stop
+          // order numbers went from one skipped two then three four and onward.
+          // Then it skips 12, and 13. Then jumped from 14 to 20." The live route
+          // proved why: the accepted Hamptons stops sat at 1, 3-11, 14, 21, 23
+          // while the PENDING Vsa and 3Nk stops held 2, 12, 13, 15-19 and 22 —
+          // stops he had not collected were numbered INSIDE his live block, so
+          // his own sequence read with holes in it. StopOrderManager already
+          // numbers active stops first and pending stops after (owner rule
+          // Dec 23 2026), but this anchor stamped the engine's order straight
+          // back over it, and the engine sequences by windows.
+          //
+          // So the anchor now applies the same rule before anything is drawn:
+          //   1. active stops this run did not sequence (pinned next first, then
+          //      their current number) — the Dec 15 head-slot reservation,
+          //   2. the stops the engine just sequenced, in the engine's order,
+          //   3. every PENDING stop last, in its current order, grouped behind
+          //      its own store by StopOrderManager's own pass.
+          // The whole route ends up 1..N with no holes, and the polyline pass
+          // below draws exactly that order.
+          const _isPendingRecord = (d) => String(d?.status || '').toLowerCase() === 'pending';
+          const _offBatchHead = _offBatchActive.filter((d) => !_isPendingRecord(d));
+          const _offBatchPending = _offBatchActive.filter(_isPendingRecord);
+          // Status comes from the record itself first: a batch entry usually carries
+          // only the fields that changed, so reading status off the patch alone read
+          // every pending stop as active and left it inside the live block.
+          const _batchStatusById = new Map(optimizeData.writeBatch.map((w) => [String(w.id), String(w.data?.status || '').toLowerCase()]));
+          const _recordStatusById = new Map((resolvedDeliveries || []).filter((d) => d?.id).map((d) => [String(d.id), String(d.status || '').toLowerCase()]));
+          const _statusOfBatch = (w) => _recordStatusById.get(String(w.id)) || _batchStatusById.get(String(w.id)) || '';
+          const _sequencedActive = _sequenced.filter((w) => _statusOfBatch(w) !== 'pending');
+          const _sequencedPending = _sequenced.filter((w) => _statusOfBatch(w) === 'pending');
+          _offBatchHead.sort((a, b) => {
             const ap = a?.isNextDelivery === true ? 0 : 1;
             const bp = b?.isNextDelivery === true ? 0 : 1;
             if (ap !== bp) return ap - bp;
             return (Number(a?.stop_order) || 0) - (Number(b?.stop_order) || 0);
           });
-          let _next = Math.floor(_lastFinished) + 1;
+          const _pendingTail = [..._sequencedPending, ..._offBatchPending].sort(
+            (a, b) => (Number(a?.data?.stop_order ?? a?.stop_order) || 0) - (Number(b?.data?.stop_order ?? b?.stop_order) || 0)
+          );
+          // ONE plan for the whole route: head actives, then the engine's
+          // sequenced actives, then every pending stop. Contiguous, no holes.
+          const _plan = planContiguousStopOrder({
+            lastFinished: _lastFinished,
+            orderedIds: [
+              ..._offBatchHead.map((d) => d.id),
+              ..._sequencedActive.map((w) => w.id),
+              ..._pendingTail.map((entry) => (entry?.data ? entry.id : entry?.id)),
+            ],
+          });
+          const _planById = new Map(_plan.map((row) => [String(row.id), row.target]));
+          const _pendingIdSet = new Set(_pendingTail.map((entry) => String(entry?.data ? entry.id : entry?.id)));
+          const _next = Math.floor(_lastFinished) + 1 + _plan.length;
           let _reserved = 0;
-          for (const d of _offBatchActive) {
-            const target = _next++;
+          for (const d of _offBatchHead) {
+            const target = _planById.get(String(d.id));
+            if (target == null) continue;
             if (Number(d.stop_order) !== target) {
               d.stop_order = target;
               optimizeData.writeBatch.push({ id: d.id, data: { stop_order: target } });
               _reserved++;
             }
           }
-          if (_offBatchActive.length > 0) {
-            console.warn(`[RouteOptimization] ${source} — reserved ${_offBatchActive.length} head slot(s) for active stop(s) outside the batch (${_reserved} renumbered, ${_offBatchActive.map((d) => `${String(d.id).slice(-4)}=${d.stop_order}`).join(',')}), sequenced stops follow from ${_next}`);
+          if (_offBatchHead.length > 0) {
+            console.warn(`[RouteOptimization] ${source} — reserved ${_offBatchHead.length} head slot(s) for active stop(s) outside the batch (${_reserved} renumbered, ${_offBatchHead.map((d) => `${String(d.id).slice(-4)}=${d.stop_order}`).join(',')}), sequenced stops follow from ${_plan[_offBatchHead.length]?.target ?? _next}`);
           }
           let _moved = 0;
-          for (const w of _sequenced) {
-            const target = _next++;
+          for (const w of _sequencedActive) {
+            const target = _planById.get(String(w.id));
+            if (target == null) continue;
             if (Number(w.data?.stop_order) !== target) {
               w.data = { ...(w.data || {}), stop_order: target };
               _moved++;
             }
           }
-          if (_moved > 0) {
-            console.warn(`[RouteOptimization] ${source} — anchored ${_sequenced.length} sequenced stop(s) to ${Math.floor(_lastFinished) + 1}..${_next - 1} (last finished stop ${_lastFinished}), ${_moved} renumbered`);
+          // Pending stops take the tail, contiguously, in one block.
+          let _pendingMoved = 0;
+          for (const entry of _pendingTail) {
+            const key = String(entry?.data ? entry.id : entry?.id);
+            const target = _planById.get(key);
+            if (target == null) continue;
+            if (entry?.data) {
+              if (Number(entry.data.stop_order) !== target) {
+                entry.data = { ...entry.data, stop_order: target };
+                _pendingMoved++;
+              }
+            } else if (Number(entry?.stop_order) !== target) {
+              entry.stop_order = target;
+              optimizeData.writeBatch.push({ id: entry.id, data: { stop_order: target } });
+              _pendingMoved++;
+            }
           }
+          console.warn(`[RouteOptimization] ${source} — renumbered the whole route ${Math.floor(_lastFinished) + 1}..${_next - 1} before the polylines (last finished stop ${_lastFinished}): ${_offBatchHead.length} head active, ${_sequencedActive.length} sequenced active, ${_pendingIdSet.size} pending last (${_moved + _pendingMoved + _reserved} changed)`);
         } catch (_anchorErr) {
           console.warn(`[RouteOptimization] ${source} — stop-order anchor skipped:`, _anchorErr?.message || _anchorErr);
         }

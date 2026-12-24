@@ -63,7 +63,23 @@ const etaToMinutes = (etaStr) => {
  */
 const redrawLegsAfterRenumber = async ({ driverId, deliveryDate, deliveries }) => {
   try {
-    const { repolylineActiveRoute } = await import('./repolylineActiveRoute');
+    // RETRY THE CHUNK ONCE (owner report Dec 24 2026: "leg redraw after renumber
+    // failed: Failed to fetch dynamically imported module
+    // .../repolylineActiveRoute-BqGxwq9h.js"). A deploy rotates the hashed chunk
+    // names, so a device that was already open asks for a file that no longer
+    // exists and the legs a renumber just invalidated stay blank until the global
+    // stale-chunk handler reloads the whole app mid-route. One short retry lets a
+    // transient fetch failure recover in place; the global handler still reloads
+    // if the chunk is genuinely gone.
+    let repolylineActiveRoute = null;
+    for (let attempt = 0; attempt < 2 && !repolylineActiveRoute; attempt++) {
+      try {
+        ({ repolylineActiveRoute } = await import('./repolylineActiveRoute'));
+      } catch (importErr) {
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 800));
+        else throw importErr;
+      }
+    }
     let patients = [];
     let stores = [];
     let appUsers = [];
