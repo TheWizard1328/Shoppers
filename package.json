@@ -38,7 +38,8 @@
     "check:band-nearest-first": "node scripts/check-band-nearest-first.mjs",
     "check:refund-return-gate": "node scripts/check-refund-return-gate.mjs",
     "check:scan-auto-select": "node scripts/check-scan-auto-select.mjs",
-    "check:scanned-patient-coords": "node scripts/check-scanned-patient-coords.mjs"
+    "check:scanned-patient-coords": "node scripts/check-scanned-patient-coords.mjs",
+    "check:scan-address-local-first": "node scripts/check-scan-address-local-first.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.71",

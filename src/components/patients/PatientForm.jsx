@@ -22,6 +22,7 @@ import { sortStores } from "@/components/utils/sorting";
 import { userHasRole, isAppOwner } from '@/components/utils/userRoles';
 import { useAppData } from '@/components/utils/AppDataContext';
 import { GoogleAddressAutocomplete } from "@/components/ui/google-address-autocomplete";
+import { findLocalAddressMatch } from "@/components/patients/localAddressLookup";
 import { realtimeSync } from "@/components/utils/realtimeSync";
 import { base44 } from "@/api/base44Client";
 import { createPatientLocal, updatePatientLocal } from '../utils/entityMutations';
@@ -349,6 +350,38 @@ export default function PatientForm({
     if (lat0 !== null && lng0 !== null) return;
     if (_geocodedAddressRef.current === address) return;
     _geocodedAddressRef.current = address;
+
+    // OWNER SPEC (Dec 24 2026): check the saved patients before spending a
+    // Google call, exactly like typing the address does. A saved record at the
+    // same place supplies the coordinates; the distance is reused only when it
+    // was measured from THIS store, otherwise Google measures it from the
+    // patient's own store below.
+    const local = findLocalAddressMatch(allPatientsRef.current, address, {
+      storeId: formData.store_id || null,
+      excludeIds: [editingPatientId].filter(Boolean),
+    });
+    if (local) {
+      const lat = parseFloat(local.latitude.toFixed(10));
+      const lng = parseFloat(local.longitude.toFixed(10));
+      const reuseDistance = local.sameStore && local.storedDistanceKm !== null;
+      // Claim the distance key first: the store+coords effect must not re-measure
+      // a distance we already know.
+      if (reuseDistance) {
+        lastStoreIdForDistanceRef.current = distanceKeyFor(formData.store_id, lat, lng);
+      }
+      setFormData((prev) => ({
+        ...prev,
+        latitude: lat,
+        longitude: lng,
+        ...(reuseDistance ? { distance_from_store: local.storedDistanceKm } : {}),
+      }));
+      console.log(
+        `📍 [PatientForm] Scanned address matched a saved patient (${local.patientName || 'unnamed'}, ` +
+        `${Math.round(local.streetSimilarity * 100)}% street match, ${local.sameStore ? 'same store' : 'different store'}): ` +
+        `coordinates reused${reuseDistance ? `, distance reused (${local.storedDistanceKm} km)` : ', distance to be measured from this store'}`
+      );
+      return;
+    }
 
     // A label address is a street line; add the city so the geocoder cannot
     // match the same street name in another town.
