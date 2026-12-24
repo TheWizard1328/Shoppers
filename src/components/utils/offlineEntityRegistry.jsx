@@ -18,6 +18,7 @@ export const OFFLINE_ENTITY_STORE_KEYS = {
   DemoRoute: 'DELIVERIES',
   DemoAppUser: 'APP_USERS',
   DemoStore: 'STORES',
+  DemoCompany: 'COMPANIES',
   StatHoliday: 'STAT_HOLIDAYS'
 };
 

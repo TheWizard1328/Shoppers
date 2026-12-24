@@ -239,7 +239,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w647 (Dec 23 2026): a failed stop stamps the last delivery date too.
 // w648 (Dec 23 2026): Update GPS moves the marker, not just the record.
 // w649 (Dec 23 2026): Update GPS saves the crosshair, not half a stats card above it.
-export const WEB_VERSION = 649;
+// w650 (Dec 23 2026): demo data carries its own company, never RGistics.
+export const WEB_VERSION = 650;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

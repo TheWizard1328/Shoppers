@@ -326,7 +326,7 @@ Deno.serve(async (req) => {
       // demo tables held 1,513 patients and 546 stops from earlier runs — so this now
       // deletes a page, re-reads from the top, and repeats until the table is empty.
       const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-      for (const name of ['DemoRoute', 'DemoPatient', 'DemoAppUser', 'DemoStore']) {
+      for (const name of ['DemoRoute', 'DemoPatient', 'DemoAppUser', 'DemoStore', 'DemoCompany']) {
         const entity = (db.entities as any)[name];
         // Delete a page, READ THE TABLE BACK, repeat until it is really empty. A delete the
         // limiter dropped is retried next round (the old loop stopped after one short page).
@@ -355,6 +355,21 @@ Deno.serve(async (req) => {
       }
     }
 
+    // ── THE DEMO COMPANY (owner report Dec 23 2026) ─────────────────────────
+    // "I see it is showing up as RGistics data because likely the Demo Data has no
+    // Company ID's. We need to make sure that the Demo Data uses a Demo Company ID
+    // to separate it from the company data that is already in the system."
+    // This generator replays the real operation (real store names, real drivers), so
+    // without its own company the demo is indistinguishable from RGistics work. One
+    // company row, stamped onto every store, driver and stop below.
+    const demoCompany = await db.entities.DemoCompany.create({
+      name: 'Demo Company — Realistic Week',
+      status: 'active',
+      store_ids: [],
+      is_demo: true,
+    });
+    const demoCompanyId = demoCompany.id;
+
     // ── Create DemoAppUsers ──
     const demoUserRows: any[] = [];
     for (const d of DRIVERS) {
@@ -376,6 +391,7 @@ Deno.serve(async (req) => {
         oversized_item_rate: d.oversized_rate,
         pay_cycle_type: d.pay_cycle,
         gst_hst_enabled: false,
+        company_id: demoCompanyId,
         is_demo: true,
       });
       stats.drivers++;
@@ -413,11 +429,19 @@ Deno.serve(async (req) => {
         sunday_am_start: (s as any).sun_am?.start || '',
         sunday_am_end: (s as any).sun_am?.end || '',
         sunday_am_driver_id: (s as any).sun_am?.driver || null,
+        company_id: demoCompanyId,
         is_demo: true,
       });
       stats.stores++;
     }
     const createdStores = await createMany(db.entities.DemoStore, demoStoreRows);
+    // The demo company owns these stores both ways — its own store_ids list and each
+    // store's company_id — which is how companyScope resolves the demo store set.
+    try {
+      await db.entities.DemoCompany.update(demoCompanyId, {
+        store_ids: (createdStores || []).filter(Boolean).map((store: any) => store.id),
+      });
+    } catch (_) { /* the per-store stamp alone still scopes the demo */ }
     // DemoStore rows get their OWN ids, while the week plan below is written against
     // the real store ids it was authored with. Without this mapping every stop and
     // patient carried a store_id no DemoStore answers to, so demo mode could not
@@ -840,6 +864,9 @@ Deno.serve(async (req) => {
     }
 
     // ── Flush the buffered stops ──
+    // company_id is AUTHORITATIVE in filterDeliveriesByCompanyScope, so every stop
+    // (cycling markers included — they carry no store) belongs to the demo company.
+    for (const row of routeRows) row.company_id = demoCompanyId;
     const writtenStops = await createMany(db.entities.DemoRoute, routeRows);
     const failedStops = routeRows.length - writtenStops.filter(Boolean).length;
     if (failedStops > 0) console.log(`[generateDemoWeekV2] ${failedStops} of ${routeRows.length} stops failed to write`);

@@ -24,14 +24,15 @@ export const entities = {
   get AppUser() { return twin('AppUser', 'DemoAppUser'); },
   User: base44.entities.User,
   City: base44.entities.City,
-  Company: base44.entities.Company,
+  get Company() { return twin('Company', 'DemoCompany'); },
   SquareLocationConfig: base44.entities.SquareLocationConfig,
   SquareTransaction: base44.entities.SquareTransaction,
   DemoPatient: base44.entities.DemoPatient,
   DemoRoute: base44.entities.DemoRoute,
   DemoStore: base44.entities.DemoStore,
   DemoSettings: base44.entities.DemoSettings,
-  DemoAppUser: base44.entities.DemoAppUser
+  DemoAppUser: base44.entities.DemoAppUser,
+  DemoCompany: base44.entities.DemoCompany
 };
 
 /**

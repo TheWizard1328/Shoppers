@@ -17,6 +17,9 @@ const PAIRS = [
   ['Patient', 'DemoPatient'],
   ['Store', 'DemoStore'],
   ['AppUser', 'DemoAppUser'],
+  // Added with the demo company (Dec 23 2026): in demo mode Company answers
+  // DemoCompany, so the twin has to carry every real company field the app reads.
+  ['Company', 'DemoCompany'],
 ];
 
 const read = (name) => {

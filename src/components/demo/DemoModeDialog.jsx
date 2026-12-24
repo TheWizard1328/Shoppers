@@ -142,7 +142,9 @@ export default function DemoModeDialog({ open, onOpenChange }) {
 
   // Clear Data: wipe every demo table, all of it, not just the first page.
   const clearExistingDemoData = async () => {
-    for (const entity of [base44.entities.DemoRoute, base44.entities.DemoPatient, base44.entities.DemoAppUser, base44.entities.DemoStore]) {
+    // DemoCompany is cleared too: a dataset's company must never outlive its rows,
+    // or the next run's stores would answer to a stale company id.
+    for (const entity of [base44.entities.DemoRoute, base44.entities.DemoPatient, base44.entities.DemoAppUser, base44.entities.DemoStore, base44.entities.DemoCompany]) {
       for (let round = 0; round < 40; round += 1) {
         const page = await withFreshEntityReads(() => entity.filter({}, '-created_date', DEMO_PAGE, 0).catch(() => []));
         if (!Array.isArray(page) || page.length === 0) break;

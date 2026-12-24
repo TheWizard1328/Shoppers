@@ -17,6 +17,7 @@
 import { base44 } from '@/api/base44Client';
 import React from 'react';
 import { globalFilters } from './globalFilters';
+import { isDemoModeActiveSync } from './demoModeFlag';
 
 const SCOPE_TTL_MS = 5 * 60 * 1000;
 
@@ -33,6 +34,9 @@ const SCOPE_TTL_MS = 5 * 60 * 1000;
 const SCOPE_STORE_KEY = 'rx_company_store_scope_v1';
 
 const readPersistedScope = () => {
+  // DEMO MODE (Dec 23 2026): a real company's store ids must never be the boot
+  // scope while demo is on — they would filter every demo row out on the first frame.
+  if (isDemoModeActiveSync()) return null;
   try {
     const raw = localStorage.getItem(SCOPE_STORE_KEY);
     if (!raw) return null;
@@ -49,6 +53,20 @@ const writePersistedScope = (key, storeIds) => {
 };
 
 let _cache = readPersistedScope() || { key: 'all', storeIds: null, at: 0 };
+
+// ── THE DEMO COMPANY (owner report Dec 23 2026) ──────────────────────────────
+// "I see it is showing up as RGistics data because likely the Demo Data has no
+// Company ID's. We need to make sure that the Demo Data uses a Demo Company ID to
+// separate it from the company data that is already in the system."
+//
+// Generated demo rows are now stamped with the id of the single DemoCompany row,
+// and company_id is AUTHORITATIVE in filterDeliveriesByCompanyScope, so the scope
+// itself has to become the demo company while demo is on. The owner's menu pick
+// and the signed-in user's real assignment both point at real companies (RGistics)
+// and must be ignored here, or the demo would be scoped to real store ids and every
+// demo row would be dropped. Resolved once from the (already demo-swapped) company
+// list; null means "no narrowing", which is the safe answer before a dataset exists.
+let _demoCompanyIds = null;
 
 // ── ACTIVE USER COMPANY ASSIGNMENT (owner directive Dec 15 2026) ─────────────
 // "I need the entire app to respect the active user's company assignment or the
@@ -101,6 +119,11 @@ const readPersistedCompanyIds = () => {
 
 /** The company ids the app must show: the owner's pick, else the user's own. */
 export const getEffectiveCompanyIds = () => {
+  // Demo mode: the demo company is the only company that exists. Never fall through
+  // to the real pick or the real user assignment (see _demoCompanyIds above).
+  if (isDemoModeActiveSync()) {
+    return _demoCompanyIds && _demoCompanyIds.length ? new Set(_demoCompanyIds.map(String)) : null;
+  }
   const selected = getSelectedCompanyId();
   if (selected && selected !== 'all') return new Set([String(selected)]);
   if (_activeUserCompanyIds) return _activeUserCompanyIds;
@@ -147,10 +170,42 @@ const loadStores = async () => {
 };
 
 /**
+ * Demo scope: the generated DemoCompany and the demo stores it owns.
+ *
+ * Reads go through the demo-swapped entity map, so `Company` here IS DemoCompany
+ * and `Store` IS DemoStore — the same rows the demo dashboard shows. Nothing is
+ * persisted to localStorage: a regenerated dataset has new store ids, and a stale
+ * demo scope would blank the map until the next reload.
+ */
+const ensureDemoCompanyStoreScope = async () => {
+  const key = 'demo';
+  if (_cache.key === key && Date.now() - _cache.at < SCOPE_TTL_MS) return _cache.storeIds;
+
+  const [companies, stores] = await Promise.all([loadCompanies(), loadStores()]);
+  const demoCompanies = (companies || []).filter((company) => company && company.is_demo !== false);
+  _demoCompanyIds = demoCompanies.map((company) => String(company.id));
+  const companyIds = new Set(_demoCompanyIds);
+
+  const ids = new Set();
+  demoCompanies.forEach((company) => {
+    if (Array.isArray(company.store_ids)) company.store_ids.filter(Boolean).forEach((id) => ids.add(String(id)));
+  });
+  (stores || []).forEach((store) => {
+    if (store && companyIds.has(String(store.company_id || ''))) ids.add(String(store.id));
+  });
+
+  // Empty means "no demo dataset yet" — unscoped, never an empty scope that would
+  // hide everything the moment demo mode is switched on.
+  _cache = { key, storeIds: ids.size ? ids : null, at: Date.now() };
+  return _cache.storeIds;
+};
+
+/**
  * The store ids owned by the company picked in the menu, or null when no company
  * is picked (All Companies → no narrowing at all).
  */
 export async function ensureCompanyStoreScope() {
+  if (isDemoModeActiveSync()) return ensureDemoCompanyStoreScope();
   const companyIds = getEffectiveCompanyIds();
   const key = _scopeKey(companyIds);
   if (!companyIds || companyIds.size === 0) {
@@ -179,6 +234,7 @@ export async function ensureCompanyStoreScope() {
 /** Drop the cache (called when the menu changes the company). */
 export const invalidateCompanyStoreScope = () => {
   _cache = { key: 'all', storeIds: null, at: 0 };
+  _demoCompanyIds = null;
   try { localStorage.removeItem(SCOPE_STORE_KEY); } catch (_) {}
 };
 

@@ -15,8 +15,9 @@
  *      counterpart (payroll, Square money, documents, alerts, chat, driver
  *      activity). In demo mode these answer EMPTY instead of showing real data.
  *   3. SHARED — reference/config tables the demo itself needs to work (City,
- *      Company, AppSettings, InterStoreLocation, holidays, the demo tables
- *      themselves). These keep answering normally.
+ *      AppSettings, InterStoreLocation, holidays, the demo tables themselves).
+ *      These keep answering normally. Company is NOT one of them any more: the
+ *      demo has its own company, so a real company list can never leak into it.
  *
  * Anything not listed as REAL-ONLY keeps its real behaviour, so adding a new
  * entity can never silently start leaking: to leak it would have to be added to
@@ -30,6 +31,15 @@ export const DEMO_TWIN_ENTITIES = {
   Patient: 'DemoPatient',
   Store: 'DemoStore',
   AppUser: 'DemoAppUser',
+  // OWNER REPORT (Dec 23 2026): "I see it is showing up as RGistics data because
+  // likely the Demo Data has no Company ID's. We need to make sure that the Demo
+  // Data uses a Demo Company ID to separate it from the company data that is
+  // already in the system." Company was in the SHARED group, so the demo read the
+  // REAL company list: the Companies filter offered RGistics and every generated
+  // store, route and driver carried no company stamp, so the demo presented itself
+  // as RGistics work. Company now has a twin, and the generators stamp every demo
+  // row with the demo company id.
+  Company: 'DemoCompany',
 };
 
 // Real-world operational data with no demo equivalent: empty while demo is on.
@@ -66,6 +76,7 @@ export const DEMO_HIDDEN_ENTITIES = new Set([
  * use cannot paint a demo screen.
  */
 export const DEMO_SCOPED_IDB_STORES = new Set([
+  'companies',
   'patients',
   'deliveries',
   'app_users',

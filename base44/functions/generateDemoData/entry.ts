@@ -229,7 +229,7 @@ Deno.serve(async (req) => {
     let cleared = 0;
     const clearLeftovers = {};
     if (shouldClearExisting) {
-      for (const name of ['DemoRoute', 'DemoPatient', 'DemoAppUser', 'DemoStore']) {
+      for (const name of ['DemoRoute', 'DemoPatient', 'DemoAppUser', 'DemoStore', 'DemoCompany']) {
         const result = await clearAllRows(base44.asServiceRole.entities[name]);
         cleared += result.removed;
         if (result.left > 0) clearLeftovers[name] = result.left;
@@ -237,6 +237,20 @@ Deno.serve(async (req) => {
     }
     const existingPatientIds = [];
     const existingStopIds = [];
+
+    // ── THE DEMO COMPANY (owner report Dec 23 2026) ─────────────────────────
+    // "I see it is showing up as RGistics data because likely the Demo Data has no
+    // Company ID's. We need to make sure that the Demo Data uses a Demo Company ID
+    // to separate it from the company data that is already in the system."
+    // One company row per dataset, and every store, driver, dispatcher and stop
+    // below is stamped with its id, so no real company can claim the demo's work.
+    const demoCompany = await base44.asServiceRole.entities.DemoCompany.create({
+      name: cityName ? `Demo Company — ${cityName}` : 'Demo Company',
+      status: 'active',
+      store_ids: [],
+      is_demo: true
+    });
+    const demoCompanyId = demoCompany.id;
 
     const today = new Date();
 
@@ -272,11 +286,20 @@ Deno.serve(async (req) => {
         city_id: cityId,
         status: 'active',
         color: storeColors[index % storeColors.length],
+        company_id: demoCompanyId,
         is_demo: true
       });
 
       stores.push(store);
     }
+
+    // The demo company owns these stores both ways — its own store_ids list and each
+    // store's company_id — which is how companyScope resolves the demo store set.
+    try {
+      await base44.asServiceRole.entities.DemoCompany.update(demoCompanyId, {
+        store_ids: stores.map((store) => store.id)
+      });
+    } catch (_) { /* the per-store stamp alone still scopes the demo */ }
 
     // ── THE DEMO ADMIN (the signed-in user) ─────────────────────────────────
     const adminHome = buildHomeAddress(latitude, longitude, cityName);
@@ -302,6 +325,7 @@ Deno.serve(async (req) => {
       home_longitude: adminHome.longitude,
       location_updated_at: new Date().toISOString(),
       sort_order: 0,
+      company_id: demoCompanyId,
       is_demo: true
     });
 
@@ -328,6 +352,7 @@ Deno.serve(async (req) => {
         home_longitude: dispatcherHome.longitude,
         location_updated_at: new Date().toISOString(),
         sort_order: index + 1,
+        company_id: demoCompanyId,
         is_demo: true
       });
       demoDispatchers.push(dispatcher);
@@ -363,6 +388,7 @@ Deno.serve(async (req) => {
         home_longitude: driverHome.longitude,
         location_updated_at: new Date().toISOString(),
         sort_order: demoDispatchers.length + index + 1,
+        company_id: demoCompanyId,
         is_demo: true
       });
       demoDrivers.push(demoDriver);
@@ -415,7 +441,9 @@ Deno.serve(async (req) => {
     // ── ROUTES: the last few days, built in memory then written in batches ───
     const daysBack = randomInt(2, 4);
     const routeRows = [];
-    const pushRoute = (row) => routeRows.push({ ...row, created_by_app_user_id: user.id, is_demo: true });
+    // company_id is AUTHORITATIVE in filterDeliveriesByCompanyScope, so every stop
+    // (cycling markers included — they have no store) is stamped with the demo company.
+    const pushRoute = (row) => routeRows.push({ ...row, created_by_app_user_id: user.id, company_id: demoCompanyId, is_demo: true });
 
     for (let dayOffset = daysBack - 1; dayOffset >= 0; dayOffset -= 1) {
       const routeDate = addDays(today, -dayOffset);

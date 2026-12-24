@@ -1,0 +1,87 @@
+{
+  "name": "DemoCompany",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "Company/chain name (e.g., 'Shoppers Drug Mart', 'Independent Drugstore')"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "active",
+        "inactive"
+      ],
+      "default": "active",
+      "description": "Company status"
+    },
+    "logo_url": {
+      "type": "string",
+      "description": "URL to company logo image"
+    },
+    "favicon_url": {
+      "type": "string",
+      "description": "URL to favicon"
+    },
+    "primary_color": {
+      "type": "string",
+      "description": "Primary brand color in hex format (e.g., #FF6B6B)"
+    },
+    "secondary_color": {
+      "type": "string",
+      "description": "Secondary brand color in hex format"
+    },
+    "accent_color": {
+      "type": "string",
+      "description": "Accent color in hex format"
+    },
+    "contact_name": {
+      "type": "string",
+      "description": "Primary contact name"
+    },
+    "contact_email": {
+      "type": "string",
+      "description": "Primary contact email address"
+    },
+    "contact_phone": {
+      "type": "string",
+      "description": "Primary contact phone number"
+    },
+    "website_url": {
+      "type": "string",
+      "description": "Company website URL"
+    },
+    "support_email": {
+      "type": "string",
+      "description": "Support email address"
+    },
+    "support_phone": {
+      "type": "string",
+      "description": "Support phone number"
+    },
+    "store_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Store IDs associated with this company"
+    },
+    "timezone": {
+      "type": "string",
+      "description": "Primary timezone for the company"
+    },
+    "notes": {
+      "type": "string",
+      "description": "Primary settings notes and internal company notes"
+    },
+    "is_demo": {
+      "type": "boolean",
+      "default": true,
+      "description": "Marks generated demo rows (mirrors the other Demo* twins)"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "description": "DEMO TWIN of Company (owner report Dec 23 2026: \"I see it is showing up as RGistics data because likely the Demo Data has no Company ID's. We need to make sure that the Demo Data uses a Demo Company ID to separate it from the company data that is already in the system\"). In demo mode base44.entities.Company answers this table, so the Companies filter lists the demo company only and no real company can be picked. Every demo store, route and app user is stamped with this company id."
+}
