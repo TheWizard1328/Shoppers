@@ -17,7 +17,8 @@
     "check:dmr-rules": "node scripts/check-dmr-rules.mjs",
     "check:store-preselect": "node scripts/check-store-preselect.mjs",
     "check:patient-history": "node scripts/check-patient-history.mjs",
-    "check:patient-gps-marker": "node scripts/check-patient-gps-marker.mjs"
+    "check:patient-gps-marker": "node scripts/check-patient-gps-marker.mjs",
+    "check:crosshair-coords": "node scripts/check-crosshair-coords.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.71",

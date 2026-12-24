@@ -13,10 +13,22 @@ import React from 'react';
  *
  * This is a pure overlay - not part of the map, so it doesn't move when panning.
  */
+/**
+ * The ONE formula for where the crosshair sits, shared by the drawn overlay and
+ * by the coordinates Update GPS saves (owner report Dec 23 2026). The two used
+ * to be computed separately: the overlay shifted by (top - bottom) / 2, while
+ * DeliveryMap's compute() rebuilt the padding itself and dropped the top padding
+ * entirely on desktop, so a crosshair tap saved a point about half a stats card
+ * ABOVE the crosshair the driver was looking at. Anything that needs the
+ * crosshair's screen position must call this.
+ */
+export const crosshairVerticalShift = (topPadding = 0, bottomPadding = 0) => {
+  if (!topPadding && !bottomPadding) return 0;
+  return Math.round((topPadding - bottomPadding) / 2);
+};
+
 export default function MapCrosshair({ topPadding = 0, bottomPadding = 0, zClass = 'z-[10]' }) {
-  const verticalShift = topPadding === 0 && bottomPadding === 0
-    ? 0
-    : Math.round((topPadding - bottomPadding) / 2);
+  const verticalShift = crosshairVerticalShift(topPadding, bottomPadding);
 
   return (
     <div

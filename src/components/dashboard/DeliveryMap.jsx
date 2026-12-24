@@ -48,7 +48,7 @@ import { getStoreColor } from "../utils/colorGenerator";
 import { userHasRole, isAppOwner } from "../utils/userRoles";
 import { sortUsers } from "../utils/sorting";
 import { getPolylineColorForDriver } from "../utils/polylineColors";
-import MapCrosshair from "./MapCrosshair";
+import MapCrosshair, { crosshairVerticalShift } from "./MapCrosshair";
 import { fabControlEvents } from "@/components/utils/fabControlEvents";
 import { buildMapPadding } from "./DashboardHelpers";
 import { getRadiusFitZoom, DEFAULT_MAP_MAX_ZOOM, COMPLETED_ROUTE_RADIUS_KM } from "./completedRouteView";
@@ -795,6 +795,25 @@ function DeliveryMap({
     const t = setTimeout(() => bumpCrosshairLatch((n) => n + 1), 500);
     return () => clearTimeout(t);
   }, [immersiveHidden, isStatsCardExpanded, stableStatsSource]);
+  // The padding the drawn crosshair uses, hoisted here (Dec 23 2026) because the
+  // crosshair COORDINATES below must be derived from the exact same numbers. It
+  // sat far below this point, so compute() rebuilt the padding itself and drifted.
+  const crosshairPadding = useMemo(
+    () => buildMapPadding({
+      isMobile,
+      isImmersiveModeOn: immersiveHidden,
+      statsCardHeight: stableBaseStatsHeightRef.current,
+      stopCardsBaseHeight: stableCrosshairHeightRef.current,
+    }),
+    // topOverlayHeight / statsContainerBaseHeight / isStatsCardExpanded are NOT
+    // inputs here any more (they change every frame of the card's slide and used
+    // to recompute this mid-animation). The only thing that matters is the latched
+    // base, so key the memo on its VALUE and it recomputes exactly when the base
+    // genuinely changes, never during a transition.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isMobile, immersiveHidden, stopCardsHeight, stableBaseStatsHeightRef.current]
+  );
+
   const hasNotifiedMapReady = useRef(false);
   const prevDriverHomeMarkersRef = useRef([]);
   const prevDriverLocationMarkersRef = useRef([]);
@@ -2450,14 +2469,22 @@ function DeliveryMap({
 
     const compute = () => {
       rafId = null;
-      // Same frozen base the visual crosshair uses, so the reported crosshair
-      // coordinates and the drawn crosshair can never disagree.
-      const baseTopObscured = stableBaseStatsHeightRef.current || effectiveTopOverlayHeight || 116;
-      const topObscured = isMobile ? (immersiveHidden ? 0 : baseTopObscured) : 0;
-      const bottomObscured = immersiveHidden ? 0 : ((areStopCardsVisible && !immersiveHidden) ? stopCardsHeight : 0);
-      const verticalShift = Math.round((bottomObscured - topObscured) / 2) + 5;
+      // OWNER REPORT (Dec 23 2026): "i moved the marker from the red dot to the
+      // cross hairs but it was saved with the GPS coords of where the marker is
+      // now ... whatever GPS the system is getting from where the cross hairs are
+      // are not the coords it is saving to the selected patient's location."
+      // This function used to rebuild the padding itself: it zeroed the top
+      // padding on desktop and added a stray +5. The DRAWN crosshair uses
+      // buildMapPadding's topPadding/bottomPadding (stats container + 25 on top,
+      // 60 + stop cards below) with no desktop branch since the owner's Dec 20
+      // decision, so on a desktop the saved point landed half a stats card ABOVE
+      // the crosshair he was aiming with - the pin ended up north of the
+      // crosshair by exactly that gap. One formula now, taken from the same
+      // padding object the overlay is drawn from, so a crosshair tap always
+      // saves the point under the crosshair.
+      const verticalShift = crosshairVerticalShift(crosshairPadding.topPadding, crosshairPadding.bottomPadding);
       const size = map.getSize();
-      const point = L.point(size.x / 2, size.y / 2 - verticalShift);
+      const point = L.point(size.x / 2, size.y / 2 + verticalShift);
       const latLng = map.containerPointToLatLng(point);
       window.__mapCrosshairCoords = {
         latitude: latLng.lat,
@@ -2484,7 +2511,7 @@ function DeliveryMap({
       map.off('move', schedule);
       map.off('resize', schedule);
     };
-  }, [map, isMobile, isStatsCardExpanded, areStopCardsVisible, stopCardsHeight, effectiveTopOverlayHeight]);
+  }, [map, isMobile, isStatsCardExpanded, areStopCardsVisible, stopCardsHeight, effectiveTopOverlayHeight, crosshairPadding]);
 
   // PHASE 1 ASPECT-CHANGE RE-FIT (Sep 19, 2026): Leaflet fires 'resize' when the
   // map container's size/aspect changes (rotation, window resize, invalidateSize).
@@ -2843,22 +2870,6 @@ function DeliveryMap({
   // while the stats card or a stop card is expanded), so the crosshair never
   // shifts on expand — it only follows the real layout, immersive & platform
   // (mobile vs desktop) rules for the stats card container.
-  const crosshairPadding = useMemo(
-    () => buildMapPadding({
-      isMobile,
-      isImmersiveModeOn: immersiveHidden,
-      statsCardHeight: stableBaseStatsHeightRef.current,
-      stopCardsBaseHeight: stableCrosshairHeightRef.current,
-    }),
-    // topOverlayHeight / statsContainerBaseHeight / isStatsCardExpanded are NOT
-    // inputs here any more (they change every frame of the card's slide and used
-    // to recompute this mid-animation). The only thing that matters is the latched
-    // base, so key the memo on its VALUE and it recomputes exactly when the base
-    // genuinely changes, never during a transition.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isMobile, immersiveHidden, stopCardsHeight, stableBaseStatsHeightRef.current]
-  );
-
   // Completed route → lock the map's maxZoom to the 20km-radius overview so the
   // driver can pan/zoom OUT freely but cannot zoom back IN past the overview.
   // Restores the default (18) when the route is no longer finished.

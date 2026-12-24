@@ -238,7 +238,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w646 (Dec 23 2026): a finished stop stamps the patient's delivery history.
 // w647 (Dec 23 2026): a failed stop stamps the last delivery date too.
 // w648 (Dec 23 2026): Update GPS moves the marker, not just the record.
-export const WEB_VERSION = 648;
+// w649 (Dec 23 2026): Update GPS saves the crosshair, not half a stats card above it.
+export const WEB_VERSION = 649;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
