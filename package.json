@@ -34,7 +34,8 @@
     "check:shared-passes": "node scripts/check-shared-passes.mjs",
     "check:card-spend-instant": "node scripts/check-card-spend-instant.mjs",
     "check:cycling-loop": "node scripts/check-cycling-loop.mjs",
-    "check:accept-stamp": "node scripts/check-accept-stamp.mjs"
+    "check:accept-stamp": "node scripts/check-accept-stamp.mjs",
+    "check:band-nearest-first": "node scripts/check-band-nearest-first.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.71",

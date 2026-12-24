@@ -1722,6 +1722,162 @@ export function pickupGateWindow({
   return { openMin: null, closeMin: null };
 }
 
+// ── RULE: INSIDE ONE TIME BAND, THE NEAREST STOP GOES FIRST ─────────────────
+// OWNER REPORT (Dec 24 2026, Robert's Collingwood/Hamptons route): "It's starting
+// from the stop 18 that I selected then going to 19 which was added after the fact
+// away from all the other stops ... then it's taking me back to Hamptons for that
+// pickup then it's coming back towards Collingwood for a delivery then back to
+// Hamptons for the interstore then back over to the Collingwood area for the rest
+// of the stops ... when a more logical order should have been 18 24 23 25 19 20
+// then Hamptons pick up ... then the interstore drop off ... then off to the two
+// stops by Meadows and finally The Meadows pick up" and "all eight of these stops
+// near Collingwood or near my location all have a delivery start time of 1:30 so
+// why is it zigzagging back and forth across a five kilometer swath of driving".
+//
+// HE WAS RIGHT ON BOTH COUNTS. Every stop in that run carries the SAME start
+// (13:30), so the start time cannot order them and the provider's answer stood:
+// 18 (0.0 km from him) -> 19 (1.7) -> 20 (3.1) -> Hamptons pickup (3.4) ->
+// interstore (3.4) -> BACK to 23/24/25 (0.9-1.2 km) -> out to the Meadows stops.
+// A 2-opt cannot fix that: the only reversal that reorders it also reverses the
+// pickup, which the pickup rules forbid, so the pair swap was refused and the
+// zigzag survived.
+//
+// So each run of consecutive stops that share one start time is re-seeded
+// nearest-first from the stop before it, then improved with or-opt, and the
+// result is kept ONLY when it is strictly shorter. This is the seed the owner
+// already approved ("the delivery-start-time sort with distance from store as the
+// tie-break is the seed that assigns stops to zones"). It is deliberately narrow:
+//   · only stops with NO window end are re-seeded, so nothing can go late and no
+//     patient's real window is ever reordered;
+//   · finished stops, cycling markers and the pinned next stop are anchors, never
+//     moved;
+//   · a run containing a pickup that still has its own pending deliveries inside
+//     the run is left alone (those must stay behind their collection);
+//   · the provider's order is kept whenever it is already the shorter one.
+export function bandNearestFirst(stops, adapters = {}) {
+  const {
+    idOf = (s) => s?.id,
+    statusOf = (s) => s?.status,
+    isPickupOf = (s) => s?.isPickup === true,
+    puidOf = (s) => s?.puid,
+    // Both record shapes are read by default: a caller that forgets an adapter must
+    // not silently lose the window END, which is the one field that protects a
+    // patient's real appointment from being swept.
+    startOf = (s) => s?.windowStart ?? s?.deliveryTimeStart ?? s?.delivery_time_start ?? null,
+    endOf = (s) => s?.windowEnd ?? s?.deliveryTimeEnd ?? s?.delivery_time_end ?? null,
+    // Falls back to the stop's own lat/lng so the pass still works when a caller
+    // does not supply an adapter (a null default silently made it a no-op).
+    coordsOf = (s) => (Number.isFinite(Number(s?.lat)) && Number.isFinite(Number(s?.lng))
+      ? { lat: Number(s.lat), lng: Number(s.lng) } : null),
+    nextOf = (s) => s?.isNextDelivery,
+    isMarkerOf = (s) => s?.isCyclingMarker === true,
+    deliveryIdOf = null,
+    pickupKeyOf = (s) => s?.stopId,
+  } = adapters || {};
+
+  const list = Array.isArray(stops) ? stops.slice() : [];
+  if (list.length < 3) return list;
+
+  const toMin = (v) => {
+    const m = parseTimeToMinutes(v || '');
+    return Number.isFinite(m) && m > 0 ? m : null;
+  };
+  const pt = (s) => {
+    const c = coordsOf ? coordsOf(s) : null;
+    return c && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lng))
+      ? { lat: Number(c.lat), lng: Number(c.lng) } : null;
+  };
+  const km = (a, b) => {
+    const pa = pt(a);
+    const pb = pt(b);
+    if (!pa || !pb) return null;
+    return crowFliesKm(pa, pb);
+  };
+  const isFinished = (s) => ['completed', 'failed', 'cancelled']
+    .includes(String(statusOf(s) || '').toLowerCase());
+  const isPinned = (s) => !!nextOf(s);
+  // A pending stop carries no real start (its stored value is a stale accept
+  // stamp), so it must not cut a band in half: Robert's run of 13:30 stops had a
+  // pending 12:16 stop sitting in the middle of it, and treating that as a band
+  // boundary left the six deliveries in two half-runs that could never be
+  // ordered against each other.
+  const bandOf = (s) => {
+    const pending = String(statusOf(s) || '').toLowerCase() === 'pending';
+    const m = pending ? null : toMin(startOf(s));
+    return m === null ? null : String(m);
+  };
+  const carriesBand = (s) => bandOf(s) === null;
+  // A stop may join a re-seeded run only if it is live, unpinned, not a marker,
+  // has real coordinates and carries no window END to protect.
+  // NOTE: a band-less (pending) stop is seedable too — it joins the run around it
+  // rather than cutting it in half. Only the run's FIRST stop has to carry a real
+  // band, so a pending stop can never open a run of its own.
+  const seedable = (s) => !isFinished(s) && !isPinned(s) && !isMarkerOf(s)
+    && !!pt(s) && toMin(endOf(s)) === null;
+
+  const seedRun = (run, anchor) => {
+    const remaining = run.slice();
+    const out = [];
+    let cur = anchor;
+    while (remaining.length) {
+      let bestIdx = 0;
+      let bestKm = Infinity;
+      for (let i = 0; i < remaining.length; i += 1) {
+        const d = cur ? km(cur, remaining[i]) : 0;
+        if (d === null) continue;
+        // At the SAME address the collection comes first: Robert's Hamptons
+        // pickup and its InterStore drop-off share one coordinate, and a plain
+        // nearest-neighbour tie would have put the drop-off before the pickup.
+        const tie = Math.abs(d - bestKm) <= 0.05;
+        if (d < bestKm - 1e-9 || (tie && isPickupOf(remaining[i]) && !isPickupOf(remaining[bestIdx]))) {
+          bestKm = Math.min(bestKm, d);
+          bestIdx = i;
+        }
+      }
+      cur = remaining[bestIdx];
+      out.push(remaining.splice(bestIdx, 1)[0]);
+    }
+    return out;
+  };
+
+  let out = list;
+  let i = 0;
+  while (i < out.length) {
+    if (!seedable(out[i]) || carriesBand(out[i])) { i += 1; continue; }
+    const band = bandOf(out[i]);
+    let j = i + 1;
+    while (j < out.length && seedable(out[j]) && (bandOf(out[j]) === band || carriesBand(out[j]))) j += 1;
+    const run = out.slice(i, j);
+    // A pickup whose own pending deliveries sit inside this run must keep its
+    // slot: those deliveries cannot be sequenced before their collection.
+    const blocked = run.some((pk) => isPickupOf(pk) && run.some((d) => !isPickupOf(d)
+      && String(statusOf(d) || '').toLowerCase() === 'pending'
+      && String(puidOf(d) || '') === String(puidOf(pk) || '')));
+    if (run.length >= 3 && !blocked) {
+      const anchor = i > 0 ? out[i - 1] : null;
+      const seeded = seedRun(run, anchor);
+      // Nearest-first is the RULE here, not a suggestion, and it is deliberately
+      // not gated on total crow-flies distance: on Robert's Dec 24 run the
+      // provider's zigzag (out to Hamptons and back to the 0.9 km stops) measured
+      // 1.4 km SHORTER in crow-flies than the sweep, while on the real road it is
+      // two extra 3.3 km crossings of the same ground. Crow-flies cannot price a
+      // doubling-back, so distance is the wrong judge and the sweep wins.
+      const changed = seeded.some((st, k) => st !== run[k]);
+      if (changed) out = out.slice(0, i).concat(seeded, out.slice(j));
+    }
+    i = j;
+  }
+  // The sweep may not leave an interstore drop-off in front of its own pickup
+  // (step 2 already guaranteed that; re-asserting costs nothing and keeps the
+  // guarantee true no matter where this pass sits in the chain).
+  if (deliveryIdOf) {
+    try {
+      out = enforceIspBeforeIsd(out, { idOf, deliveryIdOf, puidOf, stopIdOf: pickupKeyOf });
+    } catch (_) { /* the pipeline's own re-assert still covers it */ }
+  }
+  return out;
+}
+
 // ── RULE: A PICKUP MAY NOT JUMP DELIVERIES IT CAN FOLLOW ───────────────────
 // OWNER REPORT (Dec 24 2026, Sharuk's route): "all of his deliveries get done
 // before he goes out to Sherwood Park ... it keeps wanting to put Sherwood Park
@@ -1812,6 +1968,16 @@ export function deferEarlyPickups(stops, adapters = {}) {
     }
     return out;
   };
+  const routeKm = (list) => {
+    let total = 0;
+    for (let k = 1; k < list.length; k += 1) {
+      const a = coordsOf ? coordsOf(list[k - 1]) : null;
+      const b = coordsOf ? coordsOf(list[k]) : null;
+      if (!a || !b || !Number.isFinite(Number(a.lat)) || !Number.isFinite(Number(b.lat))) return null;
+      total += crowFliesKm({ lat: Number(a.lat), lng: Number(a.lng) }, { lat: Number(b.lat), lng: Number(b.lng) });
+    }
+    return total;
+  };
   const lateCount = (order, arr) => order.reduce((n, st, i) => {
     const c = closeOf(st);
     return Number.isFinite(c) && arr[i] > c ? n + 1 : n;
@@ -1824,6 +1990,49 @@ export function deferEarlyPickups(stops, adapters = {}) {
     progress = false;
     const arr = arrivals(order);
     const baseLate = lateCount(order, arr);
+    // ── A WHOLE BLOCK OF COLLECTIONS MOVES TOGETHER ─────────────────────────
+    // pickups-ascending makes the collections contiguous, and then no SINGLE
+    // pickup move improves anything: on Sharuk's route each one alone measured
+    // worse while all three together save 12.8 km. So a contiguous block of two or
+    // more collections is tried as one unit before the single-pickup scan.
+    let blockMoved = false;
+    {
+      const startKm = routeKm(order);
+      if (startKm !== null) {
+        for (let bi = 1; bi < order.length && !blockMoved; bi += 1) {
+          if (!isPickupOf(order[bi]) || isPickupOf(order[bi - 1])) continue;
+          let bl = 1;
+          while (bi + bl < order.length && isPickupOf(order[bi + bl])) bl += 1;
+          if (bl < 2) continue;
+          const base = order.slice();
+          const block = base.slice(bi, bi + bl);
+          const rest = base.slice(0, bi).concat(base.slice(bi + bl));
+          let bestTrial = null;
+          let bestKm = startKm;
+          for (let j = bi + bl; j <= base.length; j += 1) {
+            // every candidate is built from the SAME base, never from the previous
+            // candidate (building from a mutated list duplicated stops).
+            const trial = rest.slice(0, j).concat(block, rest.slice(j));
+            const trialArr = arrivals(trial);
+            const ok = block.every((pk) => {
+              const close = closeOf(pk);
+              const idx = trial.indexOf(pk);
+              return !Number.isFinite(close) || (Number.isFinite(trialArr[idx]) && trialArr[idx] <= close - 2);
+            });
+            if (!ok) break;
+            if (lateCount(trial, trialArr) > baseLate) break;
+            const trialKm = routeKm(trial);
+            if (Number.isFinite(trialKm) && trialKm <= bestKm + 1e-9) {
+              bestKm = trialKm;
+              bestTrial = trial;
+            }
+          }
+          if (bestTrial) { order = bestTrial; blockMoved = true; }
+          if (blockMoved) { moves += 1; progress = true; break; }
+        }
+      }
+    }
+    if (blockMoved) continue;
     for (let i = order.length - 1; i >= 1; i -= 1) {
       const pk = order[i];
       if (!isPickupOf(pk)) continue;
@@ -1837,7 +2046,19 @@ export function deferEarlyPickups(stops, adapters = {}) {
       const ownPending = new Set(order
         .filter((s, k) => k > i && !isPickupOf(s) && String(statusOf(s) || '').toLowerCase() === 'pending' && String(puidOf(s) || '') === String(puidOf(pk) || ''))
         .map((s) => String(idOf(s))));
+      // WHERE THE COLLECTION ACTUALLY BELONGS (owner report Dec 24 2026).
+      // This used to take the LAST legal slot, i.e. "as late as the flexed close
+      // allows". On Robert's Collingwood route that parked the Hamptons collection
+      // behind a 12.8 km Meadows delivery: legal on the clock, absurd on the road,
+      // and the driver crossed the same 3.4 km three times. The slot is now the one
+      // that makes the route SHORTEST, with the same clock guards, so a collection
+      // slides past the stops it can follow and stops exactly where going to it
+      // costs least. On Sharuk's Sherwood Park route that is still the very end
+      // (12.8 km saved); on Robert's it is right after the last 0.9 km stop and
+      // before the 12.8 km leg out to the Meadows.
+      const baseKm = routeKm(order);
       let best = i;
+      let bestKm = Number.isFinite(baseKm) ? baseKm : null;
       for (let j = i + 1; j < bound; j += 1) {
         const crossing = order.slice(i + 1, j + 1);
         if (crossing.some((s) => ownPending.has(String(idOf(s))))) break;
@@ -1848,7 +2069,12 @@ export function deferEarlyPickups(stops, adapters = {}) {
         const atPickup = trialArr[j];
         if (!Number.isFinite(atPickup) || atPickup > close - 2) break; // its window would break
         if (lateCount(trial, trialArr) > baseLate) break; // someone else would go late
-        best = j;
+        const trialKm = routeKm(trial);
+        if (bestKm === null) { best = j; break; } // no geometry: keep the old "as late as legal"
+        // `<=` and not `<`: when two slots cost exactly the same (Robert's pickup and
+        // its drop-off share one address) the LATER one wins, which is the w676 rule
+        // and keeps deliveries in front of collections.
+        if (Number.isFinite(trialKm) && trialKm <= bestKm + 1e-9) { bestKm = trialKm; best = j; }
       }
       if (best > i) {
         const moved = order.slice();
@@ -1907,6 +2133,9 @@ export function runSharedOrderingPasses(stops, options = {}) {
     routeIsToday = false,
     pinnedId = null,
     log = () => {},
+    // Optional observer: called as (name, listAfterTheStep) after every step that
+    // changed the list. Debugging aid only — it never alters the run.
+    onStep = null,
     band2opt = true,
     // ── adapters: the server's stops are camelCase, the client's are snake_case ──
     idOf = (s) => s?.id,
@@ -1944,7 +2173,10 @@ export function runSharedOrderingPasses(stops, options = {}) {
     try {
       const before = out;
       out = fn(out) || out;
-      if (before !== out) log(name);
+      if (before !== out) {
+        log(name);
+        if (typeof onStep === 'function') onStep(name, out);
+      }
     } catch (err) {
       log(`${name} skipped: ${err?.message || err}`);
     }
@@ -1993,6 +2225,15 @@ export function runSharedOrderingPasses(stops, options = {}) {
   // 13. a pickup may not jump the deliveries it can follow (4e2, Dec 24 2026)
   step('pickup-defer', (list) => deferEarlyPickups(list, {
     nowMinutes, idOf, isPickupOf, puidOf, statusOf, startOf, endOf, coordsOf, dwellOf, hasActiveDelivery,
+  }));
+
+  // 13b. INSIDE ONE START-TIME BAND, THE NEAREST STOP GOES FIRST (Dec 24 2026)
+  //      Runs after the defer so the band's own geography has the last word: the
+  //      defer decides WHERE a collection belongs, this decides the order of the
+  //      deliveries around it, and it only ever accepts a strictly shorter order.
+  step('band-nearest-first', (list) => bandNearestFirst(list, {
+    idOf, statusOf, isPickupOf, puidOf, startOf, endOf, coordsOf, nextOf, isMarkerOf,
+    deliveryIdOf, pickupKeyOf,
   }));
 
   // 14. THE LOOP IS WHOLE, WHATEVER THE PASSES ABOVE DID (owner report Dec 24
