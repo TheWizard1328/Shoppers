@@ -34,6 +34,8 @@ import { freezePayrollKmOverrides } from './freezePayrollKmOverrides';
 import { exportPayrollPdf } from './payrollPdfExport';
 import PayrollSummaryRangeDialog from './PayrollSummaryRangeDialog';
 import { getDefaultPaidAmount, getPeriodNetAmount, sumDeductionAmounts, roundCurrency } from './payrollSummaryCalculations';
+import { readFeeSnapshot, writeFeeSnapshot, feeSnapshotKey } from './payrollFeeSnapshot';
+import { globalFilters } from '@/components/utils/globalFilters';
 import { normalizePayrollWrite, getPayableAmount, getBasePay, getStillOwed } from './payrollAmounts';
 import { applyStillOwedToNotes } from './stillOwedNote';
 import { applyRolloverToNotes, nextPayPeriodFor, hasRolloverLine, rolloverSignedAmount, clearRolloverLines } from './forwardPayrollNote';
@@ -301,11 +303,21 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   const [showSummaryRangeDialog, setShowSummaryRangeDialog] = useState(false);
   const [screenshotDataUrl, setScreenshotDataUrl] = useState(null);
   const [showScreenshotModal, setShowScreenshotModal] = useState(false);
-  const [appFeesPerDelivery, setAppFeesPerDelivery] = useState(0);
-  const [extraAppFeePercent, setExtraAppFeePercent] = useState(0);
-  const [otherAppFeePercent, setOtherAppFeePercent] = useState(0);
+  // APP FEES IN THE SNAPSHOT (owner report Dec 24 2026): the fee row sat at $0.00
+  // for 10-30s while the backend fee pool was fetched. The last known inputs and
+  // pool hydrate synchronously here, so the first paint shows the real numbers and
+  // the background sync below corrects them.
+  const feeScopeKey = useMemo(() => feeSnapshotKey({
+    companyId: globalFilters.getSelectedCompanyId?.() || null,
+    cityId: selectedCityId || null,
+    year: currentPeriod?.start ? currentPeriod.start.getFullYear() : null,
+  }), [selectedCityId, currentPeriod?.start]);
+  const feeSnapshot = useMemo(() => readFeeSnapshot(feeScopeKey), [feeScopeKey]);
+  const [adminMetricsFeeTotals, setAdminMetricsFeeTotals] = useState(() => feeSnapshot.adminMetricsFeeTotals || null);
+  const [appFeesPerDelivery, setAppFeesPerDelivery] = useState(() => Number(feeSnapshot.appFeesPerDelivery) || 0);
+  const [extraAppFeePercent, setExtraAppFeePercent] = useState(() => Number(feeSnapshot.extraAppFeePercent) || 0);
+  const [otherAppFeePercent, setOtherAppFeePercent] = useState(() => Number(feeSnapshot.otherAppFeePercent) || 0);
   const [appFeeOverlayAllDriversId, setAppFeeOverlayAllDriversId] = useState(null);
-  const [adminMetricsFeeTotals, setAdminMetricsFeeTotals] = useState(null);
   const [activeInputField, setActiveInputField] = useState(null);
   const [paidDrafts, setPaidDrafts] = useState({});
   // PAID FIELD UX (owner Nov 29 2026): comma-grouped display while the box is
@@ -1557,6 +1569,16 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
     return ytdMap;
   }, [payrollData, payrollRecords, allPayrollRecords, currentPeriod, appUsers, cities]);
 
+  // A scope switch must not show the previous scope's fees while the backend
+  // refreshes, so re-hydrate from that scope's own snapshot first.
+  useEffect(() => {
+    const snap = readFeeSnapshot(feeScopeKey);
+    if (snap.adminMetricsFeeTotals) setAdminMetricsFeeTotals(snap.adminMetricsFeeTotals);
+    if (snap.appFeesPerDelivery !== undefined) setAppFeesPerDelivery(Number(snap.appFeesPerDelivery) || 0);
+    if (snap.extraAppFeePercent !== undefined) setExtraAppFeePercent(Number(snap.extraAppFeePercent) || 0);
+    if (snap.otherAppFeePercent !== undefined) setOtherAppFeePercent(Number(snap.otherAppFeePercent) || 0);
+  }, [feeScopeKey]);
+
   // Load app fees per delivery setting
   useEffect(() => {
     getAppSettingRows('refresh_intervals').then((settings) => {
@@ -1564,6 +1586,12 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
       if (sv?.app_fees_per_delivery) setAppFeesPerDelivery(parseFloat(sv.app_fees_per_delivery));
       if (sv?.Extra_App_Fee_Percentage !== undefined) setExtraAppFeePercent(parseFloat(sv.Extra_App_Fee_Percentage));
       if (sv?.Other_App_Fee_Percentage !== undefined) setOtherAppFeePercent(parseFloat(sv.Other_App_Fee_Percentage));
+      // remember the inputs so the next open paints fees immediately
+      writeFeeSnapshot(feeScopeKey, {
+        appFeesPerDelivery: sv?.app_fees_per_delivery !== undefined ? parseFloat(sv.app_fees_per_delivery) : undefined,
+        extraAppFeePercent: sv?.Extra_App_Fee_Percentage !== undefined ? parseFloat(sv.Extra_App_Fee_Percentage) : undefined,
+        otherAppFeePercent: sv?.Other_App_Fee_Percentage !== undefined ? parseFloat(sv.Other_App_Fee_Percentage) : undefined,
+      });
     }).catch(() => {});
   }, []);
 
@@ -1580,7 +1608,9 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
       payrollCityId: null
     }).then((response) => {
       const adminMetrics = response?.data?.adminMetrics || response?.adminMetrics;
-      setAdminMetricsFeeTotals(adminMetrics?.storeFeeTotals || null);
+      const pool = adminMetrics?.storeFeeTotals || null;
+      setAdminMetricsFeeTotals(pool);
+      if (pool) writeFeeSnapshot(feeScopeKey, { adminMetricsFeeTotals: pool });
     }).catch(() => {
       setAdminMetricsFeeTotals(null);
     });

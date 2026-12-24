@@ -54,6 +54,21 @@ ok('the assistant can query both new columns', /payable_amount: 'number', base_p
 const payrollSpec = assist.slice(assist.indexOf('Payroll: {'), assist.indexOf('AppUser: {'));
 ok('the assistant does not filter Payroll by driver_name (no such column)', !/driver_name/.test(payrollSpec));
 
+
+// ── app fees are part of the payroll snapshot (owner report Dec 24 2026) ─────
+const feeSnap = readFileSync(join(root, 'src/components/payroll/payrollFeeSnapshot.js'), 'utf8');
+const payrollCard = readFileSync(join(root, 'src/components/payroll/PayrollSummaryCard.jsx'), 'utf8');
+ok('the fee snapshot module exists with sync read and write', /export function readFeeSnapshot/.test(feeSnap) && /export function writeFeeSnapshot/.test(feeSnap));
+ok('the snapshot never computes money', !/getPeriodNetAmount|appFeePercent \*|Math\.round\(.*100\)/.test(feeSnap));
+ok('the page hydrates fees from the snapshot', /useState\(\(\) => feeSnapshot\.adminMetricsFeeTotals \|\| null\)/.test(card) && /useState\(\(\) => Number\(feeSnapshot\.appFeesPerDelivery\)/.test(card));
+ok('the backend fee pool is saved back into the snapshot', /writeFeeSnapshot\(feeScopeKey, \{ adminMetricsFeeTotals: pool \}\)/.test(card));
+ok('a scope switch re-hydrates from that scope\'s own snapshot', /useEffect\(\(\) => \{\s*const snap = readFeeSnapshot\(feeScopeKey\)/.test(card));
+ok('the snapshot is declared BEFORE the state that reads it (TDZ trap)', (() => {
+  const decl = payrollCard.indexOf('const feeSnapshot = useMemo(');
+  const firstUse = payrollCard.search(/useState\(\(\) => (feeSnapshot|Number\(feeSnapshot)/);
+  return decl > 0 && firstUse > 0 && decl < firstUse;
+})());
+
 console.log(`\ncheck:payroll-amounts — ${pass} passed, ${fails.length} failed`);
 if (fails.length) { for (const f of fails) console.log('  FAIL', f); process.exit(1); }
 console.log('  Payroll money has one meaning and one reader');

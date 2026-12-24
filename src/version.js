@@ -255,7 +255,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w662 (Dec 24 2026): COD answers read both the stop's COD fields and the Square ledger; route answers follow the route's real state with the local clock.
 // w663 (Dec 24 2026): the sidebar payroll badge reads gross_pay alone (bonus and app fee were counted twice, $1,765.90 vs $1,325.65), and the assistant can see bonus, app fee and tax.
 // w664 (Dec 24 2026): Payroll gains payable_amount and base_pay (values copied from gross_pay/net_pay, never changed), one helper reads them, every writer dual-writes, and the assistant can see the app fee and tax.
-export const WEB_VERSION = 664;
+// w665 (Dec 24 2026): App Fees paint from the payroll snapshot instead of waiting 10-30s on the fee pool call.
+export const WEB_VERSION = 665;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
