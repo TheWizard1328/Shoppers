@@ -7,6 +7,7 @@ import BarcodeThumb from "@/components/deliveries/BarcodeThumb";
 import { generateDriverColor, getContrastColor } from "@/components/utils/colorGenerator";
 import { isAppOwner } from "@/components/utils/userRoles";
 import { refundBadgeScope } from "@/components/utils/refundBadgeVisibility";
+import { hasReturnRecorded } from "@/components/utils/refundReturnGate";
 import { isPinnedAppOwnerViewer } from "@/components/utils/portalWatchers";
 import { useAppData } from "@/components/utils/AppDataContext";
 import { markFailedCodRefunded } from "@/components/square/useSquareBalancesSummary";
@@ -20,9 +21,12 @@ import {
 import { refundCodDelivery } from "@/components/square/codTenderActions";
 import { toast } from "sonner";
 
-// OWNER RULE (Nov 29 2026): a failed COD delivery that has not been marked
-// Refunded on the Square Balances page (and has no matching Return delivery
-// recorded) puts a banner at the top of the assigned dispatcher's screen.
+// OWNER RULE (Nov 29 2026, trigger revised Dec 24 2026): a failed COD delivery
+// that has had its RETURN button clicked and has not been marked Refunded on the
+// Square Balances page puts a banner at the top of the assigned dispatcher's
+// screen. Failure alone is no longer enough: a failed COD can still be collected
+// on a successful retry, so the badge waits for the return (see
+// utils/refundReturnGate.js for the owner's wording and the exact markers).
 // Clicking it opens the patient details, the delivery date and the receipt /
 // Rx barcode images so the refund can be sorted out.
 // OWNER REQUEST (Dec 15 2026): "i need this 14 day look back to be 30 days so I
@@ -145,16 +149,19 @@ export default function DispatcherRefundBanner({ currentUser, inline = false, fl
           if (marks?.[String(d.id)]) return false;          // already marked refunded
           if (String(d.cod_refunded_at || '')) return false;
           const notes = String(d.delivery_notes || '');
-          // OWNER REPORT (Dec 15 2026): Catalina Cammayo's Nov 20 Meadows stop read
-          // "[Retried} Nov 21, 26" — a hand-typed brace instead of a bracket — so the
-          // strict /\[Retried\]/ test missed it and the stop never cleared. The
-          // markers now accept ] } or a space after the word, for both Retried and
-          // Returned.
-          if (/\[returned[\s\]}]/i.test(notes)) return false; // return recorded
+          // OWNER RULE (Dec 24 2026): the RETURN is the trigger, not the failure.
+          // "a refund request should only be sent out to the dispatchers and app
+          // owner if the failed delivery has had its return button clicked because
+          // we are still able to collect on those failed cods if the delivery is
+          // retried successfully later." A failed COD keeps its money until the Rx
+          // is actually coming back, so it no longer raises a badge on failure
+          // alone. This used to CLEAR on a return; it now REQUIRES one.
+          if (!hasReturnRecorded(d)) return false;
           // OWNER RULE (Nov 29 2026): a [Retried] failed delivery is handled by
-          // the retry, so it must not appear as needing a refund.
+          // the retry, so it must not appear as needing a refund. A hand-typed
+          // brace instead of a bracket ("[Retried} Nov 21, 26", Catalina Cammayo
+          // Dec 15 2026) still has to clear, so the marker accepts ] } or a space.
           if (/\[retried[\s\]}]/i.test(notes)) return false;
-          if (String(d.cod_returned_at || '')) return false;
           if (myStoreIds && !myStoreIds.includes(String(d.store_id || ''))) return false;
           return true;
         });
