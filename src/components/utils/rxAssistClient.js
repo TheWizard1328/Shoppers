@@ -1,4 +1,5 @@
 import { base44 } from '@/api/base44Client';
+import { globalFilters } from './globalFilters';
 
 /**
  * RxAssist — LLM-backed assistant client (feature spec v1.0).
@@ -14,7 +15,11 @@ import { base44 } from '@/api/base44Client';
  * This module only relays + times out at 30s with a graceful offline fallback.
  */
 
-const RXASSIST_TIMEOUT_MS = 30000;
+// A data question costs TWO agent calls (name the search, then word the result),
+// so the panel waits 60s for those instead of 30s (owner request Dec 24 2026).
+// The proxy keeps each agent call under 27s and answers from the exact result even
+// if the second call fails, so this is a ceiling, not a typical wait.
+const RXASSIST_TIMEOUT_MS = 60000;
 
 let _availability = { unavailable: false, checkedAt: 0 };
 
@@ -53,6 +58,15 @@ export async function askRxAssist({ question, page, patientId, patientName, deli
   // Optional date hint (YYYY-MM-DD) — used by the backend for schedule questions
   // ("who is scheduled today / for this date"). Defaults to today server-side.
   if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) payload.date = date;
+  // SCOPE HINTS (owner request Dec 24 2026): a data search defaults to the city and
+  // company the user is looking at in the sidebar. The proxy re-validates both
+  // against the caller's own scope, so a hint can never widen access.
+  try {
+    const cityId = globalFilters.getSelectedCityId?.();
+    const companyId = globalFilters.getSelectedCompanyId?.();
+    if (cityId && cityId !== 'all') payload.cityId = cityId;
+    if (companyId && companyId !== 'all') payload.companyId = companyId;
+  } catch (_) { /* no sidebar pick — the proxy falls back to the account's own scope */ }
 
   try {
     const res = await invokeWithTimeout(payload);

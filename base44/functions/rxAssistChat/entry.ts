@@ -668,6 +668,458 @@ async function resolveAction(base44: any, raw: any, body: any, platformUser: any
   };
 }
 
+// ── READ-ONLY QUERY TOOL (owner request Dec 24 2026) ─────────────────────────
+// "yes I would like the assistant to be able to answer questions about individual
+//  drivers for drivers own routes and all stores in their city. Admins can ask
+//  about and driver, stop, route or store in their city. App owner can ask for any
+//  city or company. same for payroll and metrics questions and scheduling too."
+//
+// The model STILL never touches the database. It emits ONE [QUERY] block; this
+// proxy validates the entity and every field against the allowlist below, forces
+// the caller's own scope on top of whatever was asked (a driver can only ever
+// match their own stops, a dispatcher only their stores, an admin only their
+// city), runs the read itself with hard caps, and hands back a compact result.
+// Counts and sums are computed HERE, never by the model, so an arithmetic answer
+// is exact instead of estimated.
+
+type QFieldType = 'string' | 'number' | 'date';
+
+interface QEntitySpec {
+  label: string;
+  dateField?: string;
+  driverField?: string;
+  storeField?: string;
+  companyField?: string;
+  cityField?: string;
+  maxRows: number;
+  fields: Record<string, QFieldType>;
+}
+
+const QUERY_ENTITIES: Record<string, QEntitySpec> = {
+  Delivery: {
+    label: 'a delivery stop, store pickup or COD',
+    dateField: 'delivery_date',
+    driverField: 'driver_id',
+    storeField: 'store_id',
+    companyField: 'company_id',
+    maxRows: 2000,
+    fields: {
+      id: 'string', delivery_date: 'date', driver_id: 'string', driver_name: 'string',
+      store_id: 'string', store_name: 'string', status: 'string', patient_id: 'string',
+      patient_name: 'string', tracking_number: 'string', stop_order: 'number',
+      ampm_deliveries: 'string', actual_delivery_time: 'date',
+      cod_total_amount_required: 'number', cod_confirmed_collected: 'number',
+      cod_refunded_amount: 'number', cod_paid_by_name: 'string',
+      distance_from_store: 'number', delivery_notes: 'string', company_id: 'string',
+      no_charge: 'string', oversized: 'string', after_hours_pickup: 'string',
+    },
+  },
+  Payroll: {
+    label: 'a driver pay period',
+    dateField: 'pay_period_start',
+    driverField: 'driver_id',
+    companyField: 'company_id',
+    cityField: 'city_id',
+    maxRows: 800,
+    fields: {
+      id: 'string', driver_id: 'string', driver_name: 'string',
+      pay_period_start: 'date', pay_period_end: 'date', pay_period_type: 'string',
+      total_deliveries: 'number', total_extra_km: 'number', total_deductions: 'number',
+      gross_pay: 'number', net_pay: 'number', paid_amount: 'number', bonus_pay: 'number',
+      status: 'string', company_id: 'string', city_id: 'string',
+      pay_rate_per_delivery: 'number', extra_km_rate: 'number',
+    },
+  },
+  AppUser: {
+    label: 'a driver or staff account',
+    driverField: 'user_id',
+    companyField: 'company_id',
+    cityField: 'city_id',
+    maxRows: 500,
+    fields: {
+      id: 'string', user_id: 'string', user_name: 'string', status: 'string',
+      driver_status: 'string', company_id: 'string', city_id: 'string',
+      pay_rate_per_delivery: 'number', extra_km_rate: 'number',
+      pay_cycle_type: 'string', sort_order: 'number', phone: 'string',
+    },
+  },
+  Store: {
+    label: 'a store',
+    storeField: 'id',
+    companyField: 'company_id',
+    cityField: 'city_id',
+    maxRows: 500,
+    fields: {
+      id: 'string', name: 'string', abbreviation: 'string', company_id: 'string',
+      city_id: 'string', status: 'string', phone: 'string',
+      weekday_am_driver_id: 'string', weekday_pm_driver_id: 'string',
+    },
+  },
+  Patient: {
+    label: 'a patient (counts only)',
+    storeField: 'store_id',
+    maxRows: 2000,
+    fields: {
+      id: 'string', store_id: 'string', status: 'string', full_name: 'string',
+      city: 'string', created_date: 'date',
+    },
+  },
+  DriverDailyActivity: {
+    label: 'a driver shift',
+    dateField: 'activity_date',
+    driverField: 'driver_id',
+    maxRows: 800,
+    fields: {
+      id: 'string', driver_id: 'string', driver_name: 'string', activity_date: 'date',
+    },
+  },
+  DriverAvailabilityRequest: {
+    label: 'a driver availability request',
+    driverField: 'responded_driver_id',
+    storeField: 'store_id',
+    cityField: 'city_id',
+    companyField: 'company_id',
+    maxRows: 500,
+    fields: {
+      id: 'string', status: 'string', city_id: 'string', city_name: 'string',
+      store_id: 'string', store_name: 'string', dispatcher_id: 'string',
+      dispatcher_name: 'string', responded_driver_id: 'string',
+      responded_driver_name: 'string', created_date: 'date',
+      timeout_expires_at: 'date', extra_info: 'string',
+    },
+  },
+  SquareLedgerEntry: {
+    label: 'a Square payment, refund or fee',
+    dateField: 'occurred_at',
+    companyField: 'company_id',
+    maxRows: 800,
+    fields: {
+      id: 'string', square_id: 'string', entry_kind: 'string', tender_type: 'string',
+      amount_cents: 'number', fee_cents: 'number', status: 'string',
+      occurred_at: 'date', location_id: 'string', location_name: 'string',
+      order_id: 'string', card_last4: 'string', card_brand: 'string',
+      delivery_id: 'string', attributed_location_id: 'string',
+    },
+  },
+};
+
+// Square money records are the owner's and an admin's business only.
+const QUERY_OWNER_ONLY = new Set(['SquareLedgerEntry']);
+const Q_MAX_LIST_ROWS = 25;
+const Q_MAX_GROUPS = 40;
+
+const qNum = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+const qDay = (v: any): string => String(v || '').slice(0, 10);
+
+function parseQueryBlock(reply: string): { reply: string; raw: any | null } {
+  const m = String(reply || '').match(/\[QUERY\]([\s\S]*?)\[\/QUERY\]/i);
+  if (!m) return { reply, raw: null };
+  const cleaned = String(reply || '').replace(m[0], '').replace(/\n{3,}/g, '\n\n').trim();
+  const body = m[1].trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  let raw: any = null;
+  try { raw = JSON.parse(body); } catch (_) { raw = null; }
+  return { reply: cleaned, raw: raw && typeof raw === 'object' ? raw : null };
+}
+
+interface QueryScope {
+  role: string;
+  isOwner: boolean;
+  driverIdSet: Set<string>;
+  ownCompanyIds: Set<string>;
+  homeCityId: string | null;
+  storeIds: Set<string>;
+  crossesCities: boolean;
+}
+
+function resolveQueryScope(appUser: any, platformUser: any, role: string): QueryScope {
+  const isOwner = platformUser?.role === 'admin';
+  const companyIds = new Set<string>();
+  for (const id of [...(Array.isArray(appUser?.company_ids) ? appUser.company_ids : []), appUser?.company_id]) {
+    if (id) companyIds.add(String(id));
+  }
+  const driverIdSet = new Set<string>();
+  for (const id of [appUser?.id, appUser?.user_id]) if (id) driverIdSet.add(String(id));
+  return {
+    role,
+    isOwner,
+    driverIdSet,
+    ownCompanyIds: companyIds,
+    homeCityId: appUser?.city_id ? String(appUser.city_id) : null,
+    storeIds: new Set<string>((Array.isArray(appUser?.store_ids) ? appUser.store_ids : []).filter(Boolean).map(String)),
+    // Only the app owner may ask across cities ("any city or company").
+    crossesCities: isOwner,
+  };
+}
+
+async function storesInCity(base44: any, cityId: string): Promise<Set<string>> {
+  const out = new Set<string>();
+  try {
+    const rows = await base44.entities.Store.filter({ city_id: cityId }, null, 500);
+    for (const s of (Array.isArray(rows) ? rows : [])) if (s?.id) out.add(String(s.id));
+  } catch (_) { /* an unreadable store set never widens scope */ }
+  return out;
+}
+
+async function runScopedQuery(base44: any, raw: any, scope: QueryScope, defaults: any = {}): Promise<any> {
+  const entity = String(raw?.entity || '');
+  const spec = QUERY_ENTITIES[entity];
+  if (!spec) return { ok: false, error: 'unknown_entity', allowed: Object.keys(QUERY_ENTITIES) };
+  if (QUERY_OWNER_ONLY.has(entity) && !scope.isOwner) {
+    return { ok: false, error: 'not_allowed', message: 'Square money records are only available to the app owner.' };
+  }
+
+  // ── Requested city / company, then forced back inside the caller's scope ──
+  const reqCity = raw?.cityId && raw.cityId !== 'all'
+    ? String(raw.cityId)
+    : (defaults?.cityId && defaults.cityId !== 'all' ? String(defaults.cityId) : null);
+  let cityId = scope.crossesCities ? reqCity : (scope.homeCityId || null);
+  const reqCompany = raw?.companyId && raw.companyId !== 'all'
+    ? String(raw.companyId)
+    : (defaults?.companyId && defaults.companyId !== 'all' ? String(defaults.companyId) : null);
+  let companyId = reqCompany;
+  if (companyId && !scope.isOwner && scope.ownCompanyIds.size && !scope.ownCompanyIds.has(companyId)) {
+    companyId = null; // someone else's company is never readable
+  }
+  if (companyId && !scope.isOwner && !scope.ownCompanyIds.size) companyId = null;
+
+  // ── The caller's own scope, resolved once ──
+  let storeScope: Set<string> | null = null;
+  let driverScope: Set<string> | null = null;
+  const isDriver = scope.role === 'driver';
+  const isStoreBound = scope.role === 'dispatcher' || scope.role === 'store_owner';
+  if (isDriver) {
+    driverScope = scope.driverIdSet.size ? new Set(scope.driverIdSet) : null;
+    storeScope = scope.storeIds.size ? new Set(scope.storeIds) : null;
+  } else if (isStoreBound && scope.storeIds.size) {
+    storeScope = new Set(scope.storeIds);
+  } else if (cityId) {
+    storeScope = await storesInCity(base44, cityId);
+  }
+  if (!isDriver && cityId) {
+    try {
+      const users = await base44.entities.AppUser.filter({ city_id: cityId }, null, 500);
+      driverScope = new Set<string>();
+      for (const u of (Array.isArray(users) ? users : [])) {
+        for (const id of [u?.user_id, u?.id]) if (id) driverScope.add(String(id));
+      }
+    } catch (_) { driverScope = null; }
+  }
+
+  // ── Build the server filter ──
+  const where: any = {};
+  const post: Array<{ field: string; op: string; value: any }> = [];
+  const whereIn = raw?.where && typeof raw.where === 'object' ? raw.where : {};
+  for (const field of Object.keys(whereIn)) {
+    if (!spec.fields[field]) return { ok: false, error: 'field_not_allowed', field };
+    const cond = whereIn[field];
+    if (cond === null || cond === undefined) continue;
+    if (typeof cond !== 'object') { where[field] = cond; continue; }
+    for (const op of Object.keys(cond)) {
+      const value = (cond as any)[op];
+      if (value === null || value === undefined) continue;
+      if (op === 'eq') where[field] = value;
+      else if (op === 'ne') post.push({ field, op, value });
+      else if (op === 'gt') where[field] = { ...(where[field] || {}), $gt: value };
+      else if (op === 'gte') where[field] = { ...(where[field] || {}), $gte: value };
+      else if (op === 'lt') where[field] = { ...(where[field] || {}), $lt: value };
+      else if (op === 'lte') where[field] = { ...(where[field] || {}), $lte: value };
+      else if (op === 'in') where[field] = { $in: (Array.isArray(value) ? value : [value]).slice(0, 50) };
+      else if (op === 'contains') post.push({ field, op, value: String(value).toLowerCase() });
+      else return { ok: false, error: 'operator_not_allowed', operator: op };
+    }
+  }
+
+  // Date window (never wider than the entity's own date field).
+  const from = /^\d{4}-\d{2}-\d{2}/.test(String(raw?.from || '')) ? String(raw.from).slice(0, 10) : null;
+  const to = /^\d{4}-\d{2}-\d{2}/.test(String(raw?.to || '')) ? String(raw.to).slice(0, 10) : null;
+  if (spec.dateField && (from || to)) {
+    const range: any = {};
+    if (from) range.$gte = spec.dateField === 'occurred_at' ? `${from}T00:00:00Z` : from;
+    if (to) range.$lte = spec.dateField === 'occurred_at' ? `${to}T23:59:59Z` : to;
+    where[spec.dateField] = { ...(where[spec.dateField] || {}), ...range };
+  }
+
+  // ── Scope clauses (always applied AFTER the request, so they cannot be asked away) ──
+  const scopeNotes: string[] = [];
+  if (isDriver) {
+    if (spec.driverField) {
+      const ids = [...(driverScope || [])];
+      if (!ids.length) return { ok: false, error: 'no_scope', message: 'This account has no driver identity to search with.' };
+      where[spec.driverField] = { $in: ids };
+      scopeNotes.push('own records only');
+    } else if (spec.storeField && storeScope && storeScope.size) {
+      where[spec.storeField] = { $in: [...storeScope] };
+      scopeNotes.push('own stores only');
+    }
+  } else {
+    if (spec.storeField && storeScope && storeScope.size) {
+      where[spec.storeField] = { $in: [...storeScope] };
+      scopeNotes.push(`${storeScope.size} store(s) in scope`);
+    } else if (spec.driverField && driverScope && driverScope.size) {
+      where[spec.driverField] = { $in: [...driverScope] };
+      scopeNotes.push(`${driverScope.size} driver(s) in scope`);
+    } else if (spec.cityField && cityId) {
+      where[spec.cityField] = cityId;
+      scopeNotes.push('city in scope');
+    }
+  }
+  if (companyId && spec.companyField) {
+    where[spec.companyField] = companyId;
+    scopeNotes.push('company filter applied');
+  }
+
+  // ── Fetch (hard cap, never a full-table scan) ──
+  let rows: any[] = [];
+  let truncated = false;
+  try {
+    rows = await base44.entities[entity].filter(where, null, spec.maxRows) || [];
+  } catch (err: any) {
+    return { ok: false, error: 'query_failed', message: String(err?.message || err).slice(0, 200) };
+  }
+  if (rows.length >= spec.maxRows) truncated = true;
+
+  // ── In-memory filters (operators the entity API cannot express) ──
+  for (const f of post) {
+    rows = rows.filter((r: any) => {
+      const v = r?.[f.field];
+      if (f.op === 'ne') return String(v ?? '') !== String(f.value ?? '');
+      if (f.op === 'contains') return String(v ?? '').toLowerCase().includes(f.value);
+      return true;
+    });
+  }
+
+  // ── Aggregate HERE, deterministically ──
+  const agg = String(raw?.aggregate || (raw?.groupBy ? 'group' : 'count')).toLowerCase();
+  const sumField = raw?.sumField ? String(raw.sumField) : null;
+  const groupBy = raw?.groupBy ? String(raw.groupBy) : null;
+  if (sumField && !spec.fields[sumField]) return { ok: false, error: 'field_not_allowed', field: sumField };
+  if (groupBy && !spec.fields[groupBy]) return { ok: false, error: 'field_not_allowed', field: groupBy };
+
+  const result: any = {
+    ok: true,
+    entity,
+    label: spec.label,
+    matched: rows.length,
+    truncated,
+    scope: scopeNotes.join('; ') || 'full scope for this role',
+  };
+  if (from || to) result.window = { from, to };
+
+  const numbers = sumField ? rows.map((r: any) => qNum(r?.[sumField])) : [];
+  if (agg === 'count') {
+    result.aggregate = { type: 'count', value: rows.length };
+  } else if (agg === 'sum' || agg === 'avg' || agg === 'min' || agg === 'max') {
+    if (!sumField) return { ok: false, error: 'sumField_required', message: `${agg} needs sumField.` };
+    const total = numbers.reduce((a, b) => a + b, 0);
+    const value = agg === 'sum' ? Math.round(total * 100) / 100
+      : agg === 'avg' ? (numbers.length ? Math.round((total / numbers.length) * 100) / 100 : 0)
+        : agg === 'min' ? (numbers.length ? Math.min(...numbers) : 0)
+          : (numbers.length ? Math.max(...numbers) : 0);
+    result.aggregate = { type: agg, field: sumField, value };
+  } else if (agg === 'group' || groupBy) {
+    if (!groupBy) return { ok: false, error: 'groupBy_required' };
+    const buckets = new Map<string, { key: any; count: number; sum: number }>();
+    for (const r of rows) {
+      const key = String(r?.[groupBy] ?? 'unknown');
+      const b = buckets.get(key) || { key: r?.[groupBy] ?? 'unknown', count: 0, sum: 0 };
+      b.count += 1;
+      if (sumField) b.sum += qNum(r?.[sumField]);
+      buckets.set(key, b);
+    }
+    result.groups = [...buckets.values()]
+      .sort((a, b) => (sumField ? b.sum - a.sum : b.count - a.count))
+      .slice(0, Q_MAX_GROUPS)
+      .map((b) => (sumField
+        ? { key: b.key, count: b.count, [sumField]: Math.round(b.sum * 100) / 100 }
+        : { key: b.key, count: b.count }));
+    if (buckets.size > Q_MAX_GROUPS) result.groups_truncated = buckets.size;
+  }
+
+  if (agg === 'list') {
+    const fields = Array.isArray(raw?.fields)
+      ? raw.fields.filter((f: any) => spec.fields[String(f)]).slice(0, 12)
+      : ['id'].concat(Object.keys(spec.fields).filter((f) => ['delivery_date', 'activity_date', 'occurred_at', 'pay_period_start'].includes(f)));
+    const usable = fields.length ? fields : Object.keys(spec.fields).slice(0, 8);
+    result.rows = rows.slice(0, Q_MAX_LIST_ROWS).map((r: any) => {
+      const o: any = {};
+      for (const f of usable) o[f] = r?.[f] ?? null;
+      return o;
+    });
+    if (rows.length > Q_MAX_LIST_ROWS) result.rows_truncated_to = Q_MAX_LIST_ROWS;
+  }
+  if (truncated) {
+    result.warning = `Stopped at the ${spec.maxRows}-row cap. Narrow the dates or add a filter for an exact total.`;
+  }
+  return result;
+}
+
+/** Deterministic wording used when the second agent call fails — the answer still lands. */
+function summarizeQueryResult(raw: any, result: any): string {
+  if (!result?.ok) {
+    if (result?.error === 'not_allowed' || result?.error === 'field_not_allowed') return String(result?.message || 'That search is outside what this account may read.');
+    return 'I could not run that search. Try asking for a shorter date range or a specific driver.';
+  }
+  const entity = result.label || 'record';
+  const parts: string[] = [];
+  if (result.aggregate?.type === 'count') parts.push(`${result.matched} ${entity}${result.matched === 1 ? '' : 's'}`);
+  else if (result.aggregate) parts.push(`${result.aggregate.type} ${result.aggregate.field} = ${result.aggregate.value}`);
+  else parts.push(`${result.matched} matching ${entity}${result.matched === 1 ? '' : 's'}`);
+  if (Array.isArray(result.groups) && result.groups.length) {
+    parts.push(result.groups.slice(0, 8).map((g: any) => `${g.key}: ${g.count}`).join(', '));
+  }
+  const head = parts.join(' — ');
+  const window = result.window?.from ? ` (${result.window.from} to ${result.window.to || 'now'})` : '';
+  return `${head}${window}.${result.truncated ? ' That hit the row cap, so narrow the range for an exact count.' : ''}`;
+}
+
+/**
+ * Run the [QUERY] block the model emitted, then ask it once more to word the
+ * answer from the exact result. Two agent calls, so the panel raises its own
+ * timeout; if the second call fails the deterministic summary is returned.
+ */
+async function answerWithQueryTool(args: {
+  base44: any; body: any; platformUser: any; appUser: any; role: string;
+  question: string; reply: string; conversationId: string; apiKey: string;
+}): Promise<{ reply: string; query: any; result: any }> {
+  const { reply, raw } = parseQueryBlock(args.reply);
+  if (!raw) return { reply: args.reply, query: null, result: null };
+
+  const scope = resolveQueryScope(args.appUser, args.platformUser, args.role);
+  let result: any;
+  try {
+    result = await runScopedQuery(args.base44, raw, scope, {
+      cityId: args.body?.cityId, companyId: args.body?.companyId
+    });
+  } catch (err: any) {
+    result = { ok: false, error: 'query_failed', message: String(err?.message || err).slice(0, 200) };
+  }
+
+  const fallback = summarizeQueryResult(raw, result);
+  const followUp =
+    `STANDALONE REQUEST — ignore the platform conversation history.\n\n` +
+    `[QUERY RESULT — computed by the app, exact, trust it over any guess]\n${JSON.stringify(result)}\n[/QUERY RESULT]\n\n` +
+    `The user asked: ${args.question || '(no text)'}\n\n` +
+    `Answer that question from the QUERY RESULT only. Lead with the number or the direct answer, then one short line of context (the window, the driver, the store). ` +
+    `Never add rows or figures that are not in the result, never re-run the search, and never emit another [QUERY] block. ` +
+    `If ok is false, say in one line what could not be read and what to ask instead. ` +
+    `If truncated is true, say the result stopped at the row cap. Keep it under 60 words.`;
+
+  try {
+    const sent = await agentFetch(`/conversations/${encodeURIComponent(args.conversationId)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ content: followUp })
+    }, args.apiKey);
+    const answered = extractReply(sent);
+    if (answered && answered.trim()) return { reply: answered.trim(), query: raw, result };
+  } catch (err: any) {
+    console.warn('[rxAssistChat] query follow-up failed:', err?.message || err);
+  }
+  return { reply: fallback, query: raw, result };
+}
+
 // ── Context builder (user-scoped) ────────────────────────────────────────────
 
 async function buildContext(base44: any, body: any, platformUser: any, appUser: any, role: string): Promise<string> {
@@ -1160,8 +1612,49 @@ Deno.serve(async (req) => {
         `[ESCALATE]\ncategory: bug\npriority: low|medium|high|urgent\nsummary: <the user's own words, one line, no patient name or address>\ndetails: <what the screenshot shows, the page, the role, and what you believe is broken>\n` +
         `5. A normal "how do I" or "what is this" question is NOT a bug report. Do not emit the block for it.`
       : '';
+    const queryProtocol =
+      `\n\n[DATA SEARCH — you may read records with ONE [QUERY] block]\n` +
+      `The context block covers today and anything the user referenced. When the question needs anything else — another day, last week, another driver, a specific amount, a count, payroll history, shifts, scheduling — do NOT guess and do NOT say you cannot see it. Emit exactly one block and nothing after it:\n` +
+      `[QUERY]\n{"entity":"Delivery","from":"2026-12-17","to":"2026-12-24","where":{"cod_total_amount_required":{"eq":103.57}},"aggregate":"count"}\n[/QUERY]\n` +
+      `The app runs it and sends you the exact result, then you word the answer. Never invent a result yourself.\n` +
+      `ENTITIES AND FIELDS (only these exist; anything else is rejected):\n` +
+      `Delivery: delivery_date, driver_id, driver_name, store_id, store_name, status, patient_name, tracking_number, stop_order, ampm_deliveries, actual_delivery_time, cod_total_amount_required, cod_confirmed_collected, cod_refunded_amount, cod_paid_by_name, distance_from_store, delivery_notes, no_charge, oversized, after_hours_pickup.\n` +
+      `Payroll: pay_period_start, pay_period_end, pay_period_type, driver_id, driver_name, total_deliveries, total_extra_km, gross_pay, net_pay, paid_amount, total_deductions, status, pay_rate_per_delivery, extra_km_rate.\n` +
+      `AppUser: user_id, user_name, status, driver_status, pay_rate_per_delivery, extra_km_rate, pay_cycle_type, sort_order, phone.\n` +
+      `Store: name, abbreviation, status, phone, weekday_am_driver_id, weekday_pm_driver_id.\n` +
+      `Patient: store_id, status, full_name (counts preferred).\n` +
+      `DriverDailyActivity: driver_id, driver_name, activity_date.\n` +
+      `DriverAvailabilityRequest: status, city_name, store_name, dispatcher_name, responded_driver_name, timeout_expires_at.\n` +
+      `SquareLedgerEntry (app owner only): entry_kind, tender_type, amount_cents, fee_cents, status, occurred_at, location_name, card_last4.\n` +
+      `OPERATORS: {"eq":v} {"ne":v} {"gt":v} {"gte":v} {"lt":v} {"lte":v} {"in":[..]} {"contains":"text"}. Use "from"/"to" (YYYY-MM-DD) for dates instead of hand-built date filters.\n` +
+      `AGGREGATE: "count" (default), or "sum"/"avg"/"min"/"max" with "sumField", or "group" with "groupBy" plus optional "sumField" (use this for per-driver or per-store totals), or "list" with "fields" for named rows.\n` +
+      `SCOPE IS ENFORCED FOR YOU and cannot be widened by the block: a driver only ever matches their own stops, a dispatcher their stores, an admin their city. "cityId" and "companyId" are accepted but ignored outside the caller's own scope.\n` +
+      `Use one block per question. If the result says ok:false, tell the user plainly what could not be read.` + scopeNames;
+    // ── Scope names for the query tool ───────────────────────────────────────
+    // "App owner can ask for any city or company" — the model needs the ids to
+    // pass in a [QUERY] block, so hand it the names it is allowed to name. The
+    // proxy still re-validates every id against the caller's own scope.
+    let scopeNames = '';
+    try {
+      const qScope = resolveQueryScope(appUser, platformUser, role);
+      const [companyRows, cityRows] = await Promise.all([
+        base44.entities.Company.filter({}, null, 50).catch(() => []),
+        base44.entities.City.filter({}, null, 50).catch(() => []),
+      ]);
+      const companies = (Array.isArray(companyRows) ? companyRows : [])
+        .filter((c: any) => c?.id && (qScope.isOwner || !qScope.ownCompanyIds.size || qScope.ownCompanyIds.has(String(c.id))))
+        .map((c: any) => `${c.id}=${c.name || c.company_name || 'Company'}`);
+      const cities = (Array.isArray(cityRows) ? cityRows : [])
+        .filter((c: any) => c?.id && (qScope.crossesCities || !qScope.homeCityId || String(c.id) === qScope.homeCityId))
+        .map((c: any) => `${c.id}=${c.name || c.city_name || 'City'}`);
+      if (companies.length || cities.length) {
+        scopeNames = `\nSCOPE NAMES (id=name; pass the id as companyId / cityId in a [QUERY] block):\n` +
+          (companies.length ? `companies: ${companies.join(', ')}\n` : '') +
+          (cities.length ? `cities: ${cities.join(', ')}\n` : '');
+      }
+    } catch (_) { scopeNames = ''; }
     const messageBody =
-      `STANDALONE REQUEST — ignore the platform conversation history; treat this message as a brand-new session. Answer ONLY from the context block below, plus the prior-conversation block if one is present.\n\n[RXDELIVER CONTEXT — user-scoped, use only this]\n${contextJson}\n[/RXDELIVER CONTEXT]${screenBlock}${priorBlock}${actionProtocol}${screenshotProtocol}\n\nUser question: ${question || 'What am I looking at on this screen?'}`;
+      `STANDALONE REQUEST — ignore the platform conversation history; treat this message as a brand-new session. Answer ONLY from the context block below, plus the prior-conversation block if one is present.\n\n[RXDELIVER CONTEXT — user-scoped, use only this]\n${contextJson}\n[/RXDELIVER CONTEXT]${screenBlock}${priorBlock}${actionProtocol}${queryProtocol}${screenshotProtocol}\n\nUser question: ${question || 'What am I looking at on this screen?'}`;
 
     let replyRaw: string | null = null;
     try {
@@ -1198,6 +1691,25 @@ Deno.serve(async (req) => {
 
     if (!replyRaw || !replyRaw.trim()) {
       return Response.json({ error: 'ai_unavailable', message: 'agent returned empty reply' }, { status: 502 });
+    }
+
+    // ── [QUERY] block → the proxy runs the read → one more agent call words it ──
+    // Owner request Dec 24 2026: the panel can now answer data questions ("any
+    // delivery with a COD of $103.57 this week for any driver"). The model never
+    // sees the database: it names an allowlisted entity plus filters, this proxy
+    // forces the caller's own scope, runs the read and returns the exact result.
+    let queryOut: any = null;
+    let queryResult: any = null;
+    try {
+      const q = await answerWithQueryTool({
+        base44, body, platformUser, appUser, role,
+        question, reply: replyRaw, conversationId, apiKey
+      });
+      replyRaw = q.reply;
+      queryOut = q.query;
+      queryResult = q.result;
+    } catch (err: any) {
+      console.warn('[rxAssistChat] query tool failed:', err?.message || err);
     }
 
     // ── Parse + route escalation ──

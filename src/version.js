@@ -246,7 +246,11 @@ export const APK_SUCCESS_BASELINE = 316;
 // w653 (Dec 23 2026): the driver card numbers follow that same pick, not just the cards.
 // w654 (Dec 23 2026): no store pickup is ever created for a store with zero patients.
 // w655 (Dec 23 2026): former drivers with no account keep a card; refresh spinner moved right of the title.
-export const WEB_VERSION = 658;
+// w656 (Dec 23 2026): Driver Overview cards and stats come from the year-scoped backend list, retired drivers are selectable in the Routes filter, and picking one backfills their year.
+// w657 (Dec 23 2026): that wider driver filter is admin/dispatcher only, never a driver account.
+// w658 (Dec 23 2026): the stats payload carries driverName so a stale duplicate id cannot draw a phantom card.
+// w659 (Dec 24 2026): RxAssist answers data questions through a scoped, read-only [QUERY] tool.
+export const WEB_VERSION = 659;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
