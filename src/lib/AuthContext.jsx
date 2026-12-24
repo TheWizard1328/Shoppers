@@ -90,14 +90,34 @@ const getAppReturnUrl = () =>  `${window.location.origin}${window.location.pathn
 const NATIVE_AUTH_SCHEME = 'rxdeliver://auth';
 
 export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(null);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [isLoadingAuth, setIsLoadingAuth] = useState(true);
-  const [isLoadingPublicSettings, setIsLoadingPublicSettings] = useState(true);
+  // ── OFFLINE-FIRST COLD BOOT (owner report Dec 24 2026) ───────────────────
+  // "When there is low bad or weak Network the app still runs as long as it's
+  // already running when the network went down but if the app is opened fresh
+  // with bad lower weak Network it fails to load because there's something in
+  // the boot process that checks on the online data before it even touches any
+  // of the offline data."
+  // The gate was real and it was this file: every consumer sits behind
+  // `isLoadingPublicSettings || isLoadingAuth` (App.jsx AuthenticatedApp and
+  // ProtectedRoute), and BOTH started true, so a cold start painted nothing
+  // until the public-settings round trip (12s ceiling) and auth.me (10s
+  // ceiling) answered. On a weak link that is a spinner long past the point
+  // where the cached session and the offline DB on this device are already
+  // good. The last good session now seeds the FIRST render, and the two
+  // network calls validate it in the background: a real 401/403 still signs
+  // the user out, a transport failure changes nothing.
+  const bootSnapshotRef = useRef(null);
+  if (bootSnapshotRef.current === null) bootSnapshotRef.current = readAuthSnapshot() || { empty: true };
+  const bootSnapshot = bootSnapshotRef.current?.empty ? null : bootSnapshotRef.current;
+  const bootedFromCacheRef = useRef(!!bootSnapshot?.user);
+
+  const [user, setUser] = useState(bootSnapshot?.user || null);
+  const [isAuthenticated, setIsAuthenticated] = useState(!!bootSnapshot?.user);
+  const [isLoadingAuth, setIsLoadingAuth] = useState(!bootSnapshot?.user);
+  const [isLoadingPublicSettings, setIsLoadingPublicSettings] = useState(!bootSnapshot?.user);
   const [authError, setAuthError] = useState(null);
-  const [appPublicSettings, setAppPublicSettings] = useState(null); // Contains only { id, public_settings }
+  const [appPublicSettings, setAppPublicSettings] = useState(bootSnapshot?.settings || null); // Contains only { id, public_settings }
   const deepLinkHandledRef = useRef(false);
-  const publicSettingsRef = useRef(null);
+  const publicSettingsRef = useRef(bootSnapshot?.settings || null);
 
   useEffect(() => {
     // PERF/UX (owner report Oct 9 2026: force close forced re-login): restore
@@ -283,7 +303,8 @@ export const AuthProvider = ({ children }) => {
 
   const checkAppState = async () => {
     try {
-      setIsLoadingPublicSettings(true);
+      // A cached-session boot is already on screen: never re-arm the gate.
+      if (!bootedFromCacheRef.current) setIsLoadingPublicSettings(true);
       setAuthError(null);
       
       // First, check app public settings (with token if available)
@@ -321,10 +342,12 @@ export const AuthProvider = ({ children }) => {
         // has been running alongside it.
         if (appParams.token) {
           await authPromise;
-        } else {
+        } else if (!bootedFromCacheRef.current) {
           setIsLoadingAuth(false);
           setIsAuthenticated(false);
         }
+        // Cached boot with no token in hand: keep the session on screen and let
+        // restoreTokenFromBridge / the reconnect re-validation settle it.
         setIsLoadingPublicSettings(false);
       } catch (appError) {
         console.error('App state check failed:', appError);
@@ -385,8 +408,9 @@ export const AuthProvider = ({ children }) => {
 
   const checkUserAuth = async () => {
     try {
-      // Now check if the user is authenticated
-      setIsLoadingAuth(true);
+      // Now check if the user is authenticated. A cached-session boot never
+      // re-arms this gate (see the cold-boot note at the top of the provider).
+      if (!bootedFromCacheRef.current) setIsLoadingAuth(true);
       const currentUser = await _withTimeout(base44.auth.me(), 10000, 'auth.me');
       setUser(currentUser);
       setIsAuthenticated(true);

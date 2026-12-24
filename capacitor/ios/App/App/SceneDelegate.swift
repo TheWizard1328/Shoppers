@@ -1,6 +1,7 @@
 import UIKit
 import Capacitor
 import WebKit
+import AVFoundation
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
@@ -39,8 +40,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
 
         window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = CAPBridgeViewController()
+        let bridgeVC = CAPBridgeViewController()
+        window?.rootViewController = bridgeVC
         window?.makeKeyAndVisible()
+        // OWNER REQUEST (Dec 24 2026): "let's get it working on iOS". The torch
+        // plugin is registered as soon as the bridge exists.
+        registerTorchPlugin(on: bridgeVC)
 
         applyBottomInset()
         // The remote SPA mounts well after this point; these re-apply for the document
@@ -163,5 +168,102 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
           } catch (e) {}
         })();
         """
+    }
+
+    // ── TORCH PLUGIN (owner request Dec 24 2026) ──────────────────────────────
+    // The flashlight FAB used to be Android-only because a WKWebView exposes no
+    // torch API. iOS drives the same physical LED through AVFoundation, so this
+    // shell registers a tiny Capacitor plugin named "Torch" and the web side's
+    // torchBridge.jsx finds it exactly like the Android RxTorch interface.
+    // Registered from the app target's own SceneDelegate (not a separate plugin
+    // package) so nothing outside this file has to change in the Xcode project.
+    private var torchPluginRegistered = false
+
+    private func registerTorchPlugin(on vc: CAPBridgeViewController, attempt: Int = 0) {
+        if torchPluginRegistered { return }
+        if let bridge = vc.bridge {
+            bridge.registerPluginInstance(TorchPlugin())
+            torchPluginRegistered = true
+            return
+        }
+        // The bridge is created when the web view loads, which is after
+        // willConnectTo. Retry briefly instead of guessing a single delay.
+        guard attempt < 24 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self, weak vc] in
+            guard let self = self, let vc = vc else { return }
+            self.registerTorchPlugin(on: vc, attempt: attempt + 1)
+        }
+    }
+}
+
+// ── TorchPlugin ─────────────────────────────────────────────────────────────
+// Mirrors the Android RxTorch contract the web app already calls:
+//   isAvailable() -> { available: Bool }   (this device really has a torch)
+//   isOn()        -> { on: Bool }
+//   set({enable}) -> { status: 'on' | 'off' | 'permission' | 'no_torch' | 'error' }
+// Torch configuration needs the camera grant on iOS, which the barcode scanner
+// already asks for, so a driver who has scanned anything is never prompted here.
+@objc(TorchPlugin)
+public class TorchPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "TorchPlugin"
+    public let jsName = "Torch"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "isAvailable", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "isOn", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "set", returnType: CAPPluginReturnPromise)
+    ]
+
+    private var videoDevice: AVCaptureDevice? {
+        return AVCaptureDevice.default(for: .video)
+    }
+
+    @objc func isAvailable(_ call: CAPPluginCall) {
+        let device = videoDevice
+        let hasTorch = device?.hasTorch == true && device?.isTorchAvailable == true
+        call.resolve(["available": hasTorch])
+    }
+
+    @objc func isOn(_ call: CAPPluginCall) {
+        call.resolve(["on": videoDevice?.torchMode == .on])
+    }
+
+    @objc func set(_ call: CAPPluginCall) {
+        guard let enable = call.getBool("enable") else {
+            call.reject("enable is required")
+            return
+        }
+        guard let device = videoDevice, device.hasTorch else {
+            call.resolve(["status": "no_torch"])
+            return
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                guard granted else {
+                    call.resolve(["status": "permission"])
+                    return
+                }
+                self?.applyTorch(device, enable: enable, call: call)
+            }
+        case .authorized:
+            applyTorch(device, enable: enable, call: call)
+        default:
+            call.resolve(["status": "permission"])
+        }
+    }
+
+    private func applyTorch(_ device: AVCaptureDevice, enable: Bool, call: CAPPluginCall) {
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            if enable {
+                try device.setTorchModeOn(level: AVCaptureDevice.maxAvailableTorchLevel)
+            } else {
+                device.torchMode = .off
+            }
+            call.resolve(["status": enable ? "on" : "off"])
+        } catch {
+            call.resolve(["status": "error"])
+        }
     }
 }

@@ -6,6 +6,8 @@ import {
   isTorchBridgeAvailable,
   isNativeTorchOn,
   setNativeTorch,
+  primeTorchBridge,
+  TORCH_STATE_EVENT,
 } from '@/components/utils/torchBridge';
 
 /**
@@ -19,7 +21,9 @@ import {
  *  - OWNER RULE (Nov 15 2026): the app THEME is not part of this gate. Dark
  *    mode during the day used to make the button appear and vanish again in
  *    step with the sun tick, so 'day part' now means after sunset, full stop.
- *  - Web/PWA never renders it: navigator has no torch, only the APK bridge does.
+ *  - Web/PWA never renders it: navigator has no torch, only a native shell does
+ *    (the Android APK's RxTorch, or the iOS Capacitor Torch plugin added
+ *    Dec 24 2026 at the owner's request).
  *
  * Props:
  *  bottomPx        – bottom offset for this FAB (map-cycle FAB bottom + its 40px + gap)
@@ -71,7 +75,24 @@ export default function TorchFAB({
   const [isDark, setIsDark] = useState(() => isDarkOutside(driverLocation));
   const [isOn, setIsOn] = useState(false);
   const [hint, setHint] = useState('');
-  const bridgeReady = enabled && isTorchBridgeAvailable();
+  // Android answers synchronously (window.RxTorch); iOS answers from the
+  // Capacitor Torch plugin, which is async, so availability is held in state
+  // and refreshed whenever the shell reports a change (owner request Dec 24
+  // 2026: the flashlight must work on the iPhone native app).
+  const [bridgeAvailable, setBridgeAvailable] = useState(() => isTorchBridgeAvailable());
+  const bridgeReady = enabled && bridgeAvailable;
+
+  useEffect(() => {
+    let cancelled = false;
+    const sync = () => { if (!cancelled) setBridgeAvailable(isTorchBridgeAvailable()); };
+    sync();
+    void primeTorchBridge().then(sync).catch(() => {});
+    window.addEventListener(TORCH_STATE_EVENT, sync);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(TORCH_STATE_EVENT, sync);
+    };
+  }, []);
   const hintTimerRef = useRef(null);
 
   const showHint = useCallback((text) => {
@@ -100,9 +121,13 @@ export default function TorchFAB({
     const id = setInterval(tick, 60 * 1000);
     const onVisible = () => { if (!document.hidden) tick(); };
     document.addEventListener('visibilitychange', onVisible);
+    // iOS: the plugin resolves asynchronously, so re-read the native torch state
+    // when it reports back instead of waiting for the next 60s tick.
+    window.addEventListener(TORCH_STATE_EVENT, tick);
     return () => {
       clearInterval(id);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener(TORCH_STATE_EVENT, tick);
     };
   }, [bridgeReady, driverLocation]);
 

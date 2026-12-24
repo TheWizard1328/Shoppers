@@ -223,7 +223,13 @@ export default function FABControls({
            3) dark mode does NOT matter. A driver's secondary phone does not get
            it, and no dispatcher/admin session does either - the APK bridge
            alone is not enough. */
-        enabled={isPrimaryDevice === true && isDriver === true}
+        /* OWNER RULING (Dec 24 2026): "as for the flashlight button let's get it
+           working on iOS and yeah I guess we can remove the primary device only
+           flag." The primary-device requirement is GONE: any driver device that
+           actually has a torch gets the button, so his iPhone lights up while the
+           Android phone stays the location tracker. Dispatchers/admins still never
+           get it, and the sun gate and the native-bridge gate are untouched. */
+        enabled={isDriver === true}
         bottomPx={torchFabBottom}
         rightPx={immersiveHidden ? 12 : 16}
         driverLocation={driverLocation}
