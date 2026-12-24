@@ -279,7 +279,13 @@ export default function PatientDetails({ patient, currentUser, onEditDelivery })
     // Total reflects the FULL fetched set (any status) — the same universe the
     // Recent Deliveries list below paginates through — so the top card always
     // matches 'currently showing + show more remaining'.
-    return { totalDeliveries: allDeliveries.length, mostCommonDay, lastDeliveryDate: lastDate, dayFrequency };
+    // OWNER REQUEST (Dec 24 2026): Completed and Failed counts as their own rows,
+    // counted over the same full set as Total so the three numbers agree.
+    const failedCount = allDeliveries.filter((d) => d.status === 'failed').length;
+    return {
+      totalDeliveries: allDeliveries.length, mostCommonDay, lastDeliveryDate: lastDate, dayFrequency,
+      completedCount: completed.length, failedCount,
+    };
   }, [allDeliveries]);
 
   const handleAnalyticsHeaderPointerDown = (e) => {
@@ -354,6 +360,37 @@ export default function PatientDetails({ patient, currentUser, onEditDelivery })
                   {deliveryStats.mostCommonDay ? dayAbbreviations[deliveryStats.mostCommonDay] || deliveryStats.mostCommonDay.substring(0, 3) : 'N/A'}
                 </p>
                 <p className="text-sm text-label">Most Common Day</p>
+              </div>
+            </div>
+
+            {/* OWNER REQUEST (Dec 24 2026): "In this area can we add badges with
+                counts for completed and failed. One badge per row right aligned."
+                One row each, label left and the count badge hard right, in the same
+                shape as the Last Delivery row so the card reads as one column of
+                numbers. A zero stays visible (a patient with no failures should read
+                0, not disappear) but drops to the neutral grey so it never looks
+                alarming. Completed/Failed are the two statuses the owner named, so
+                cancelled and returned stops are not folded into either. */}
+            <div className="space-y-2">
+              <div className="flex justify-between items-center gap-3 text-sm p-3 rounded-lg" style={{ background: 'var(--bg-slate-50)' }}>
+                <span className="font-medium text-body">Completed</span>
+                <Badge
+                  className="text-xs min-w-[2.5rem] justify-center"
+                  style={deliveryStats.completedCount > 0
+                    ? { background: 'rgba(16,185,129,0.14)', color: '#059669', border: '1px solid rgba(16,185,129,0.4)' }
+                    : { background: 'var(--bg-slate-200)', color: 'var(--text-slate-500)', border: '1px solid transparent' }}>
+                  {deliveryStats.completedCount}
+                </Badge>
+              </div>
+              <div className="flex justify-between items-center gap-3 text-sm p-3 rounded-lg" style={{ background: 'var(--bg-slate-50)' }}>
+                <span className="font-medium text-body">Failed</span>
+                <Badge
+                  className="text-xs min-w-[2.5rem] justify-center"
+                  style={deliveryStats.failedCount > 0
+                    ? { background: 'rgba(239,68,68,0.14)', color: '#dc2626', border: '1px solid rgba(239,68,68,0.4)' }
+                    : { background: 'var(--bg-slate-200)', color: 'var(--text-slate-500)', border: '1px solid transparent' }}>
+                  {deliveryStats.failedCount}
+                </Badge>
               </div>
             </div>
 

@@ -122,6 +122,27 @@ for (const status of ['in_transit', 'en_route', 'pending', 'staged', undefined])
   check('the Complete button routes through that gateway', /updateDeliveryLocal\(delivery\.id, criticalUpdate/.test(terminal), 'executeTerminalAction must still write via updateDeliveryLocal or the stamp never runs');
 }
 
+// 12. OWNER REQUEST (Dec 24 2026): the patient history panel shows a Completed
+// badge and a Failed badge, one per row, right aligned. Both cards that render
+// Delivery Analytics must carry them, or the dashboard panel and the patient
+// page disagree.
+{
+  const fs = await import('node:fs');
+  for (const [file, label] of [
+    ['../src/components/dashboard/PatientHistoryPanel.jsx', 'dashboard panel'],
+    ['../src/components/patients/PatientDetails.jsx', 'patient page card'],
+  ]) {
+    const src = fs.readFileSync(new URL(file, import.meta.url), 'utf8');
+    check(`${label} computes a completed count`, src.includes('completedCount'), 'completedCount missing');
+    check(`${label} computes a failed count`, src.includes('failedCount'), 'failedCount missing');
+    check(`${label} renders a Completed row`, /<span className="font-medium text-body">Completed<\/span>/.test(src), 'Completed row missing');
+    check(`${label} renders a Failed row`, /<span className="font-medium text-body">Failed<\/span>/.test(src), 'Failed row missing');
+    check(`${label} right-aligns the badges`,
+      src.includes('flex justify-between items-center gap-3 text-sm p-3 rounded-lg'), 'the row must push the badge to the right edge');
+    check(`${label} counts failed on the failed status`, /status === 'failed'\)\.length/.test(src), 'failed must be counted from the failed status only');
+  }
+}
+
 console.log(`\ncheck:patient-history — ${ok.length} passed, ${fail.length} failed`);
 if (fail.length) { fail.forEach((f) => console.error('  FAIL ' + f)); process.exit(1); }
 console.log('  a finished stop always lands in the patient\'s delivery history');
