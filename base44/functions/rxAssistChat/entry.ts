@@ -1631,24 +1631,6 @@ Deno.serve(async (req) => {
         `[ESCALATE]\ncategory: bug\npriority: low|medium|high|urgent\nsummary: <the user's own words, one line, no patient name or address>\ndetails: <what the screenshot shows, the page, the role, and what you believe is broken>\n` +
         `5. A normal "how do I" or "what is this" question is NOT a bug report. Do not emit the block for it.`
       : '';
-    const queryProtocol =
-      `\n\n[DATA SEARCH — you may read records with ONE [QUERY] block]\n` +
-      `The context block covers today and anything the user referenced. When the question needs anything else — another day, last week, another driver, a specific amount, a count, payroll history, shifts, scheduling — do NOT guess and do NOT say you cannot see it. Emit exactly one block and nothing after it:\n` +
-      `[QUERY]\n{"entity":"Delivery","from":"2026-12-17","to":"2026-12-24","where":{"cod_total_amount_required":{"eq":103.57}},"aggregate":"count"}\n[/QUERY]\n` +
-      `The app runs it and sends you the exact result, then you word the answer. Never invent a result yourself.\n` +
-      `ENTITIES AND FIELDS (only these exist; anything else is rejected):\n` +
-      `Delivery: delivery_date, driver_id, driver_name, store_id, store_name, status, patient_name, tracking_number, stop_order, ampm_deliveries, actual_delivery_time, cod_total_amount_required, cod_confirmed_collected, cod_refunded_amount, cod_paid_by_name, distance_from_store, delivery_notes, no_charge, oversized, after_hours_pickup.\n` +
-      `Payroll: pay_period_start, pay_period_end, pay_period_type, driver_id, driver_name, total_deliveries, total_extra_km, gross_pay, net_pay, paid_amount, total_deductions, status, pay_rate_per_delivery, extra_km_rate.\n` +
-      `AppUser: user_id, user_name, status, driver_status, pay_rate_per_delivery, extra_km_rate, pay_cycle_type, sort_order, phone.\n` +
-      `Store: name, abbreviation, status, phone, weekday_am_driver_id, weekday_pm_driver_id.\n` +
-      `Patient: store_id, status, full_name (counts preferred).\n` +
-      `DriverDailyActivity: driver_id, driver_name, activity_date.\n` +
-      `DriverAvailabilityRequest: status, city_name, store_name, dispatcher_name, responded_driver_name, timeout_expires_at.\n` +
-      `SquareLedgerEntry (app owner only): entry_kind, tender_type, amount_cents, fee_cents, status, occurred_at, location_name, card_last4.\n` +
-      `OPERATORS: {"eq":v} {"ne":v} {"gt":v} {"gte":v} {"lt":v} {"lte":v} {"in":[..]} {"contains":"text"}. Use "from"/"to" (YYYY-MM-DD) for dates instead of hand-built date filters.\n` +
-      `AGGREGATE: "count" (default), or "sum"/"avg"/"min"/"max" with "sumField", or "group" with "groupBy" plus optional "sumField" (use this for per-driver or per-store totals), or "list" with "fields" for named rows.\n` +
-      `SCOPE IS ENFORCED FOR YOU and cannot be widened by the block: a driver only ever matches their own stops, a dispatcher their stores, an admin their city. "cityId" and "companyId" are accepted but ignored outside the caller's own scope.\n` +
-      `Use one block per question. If the result says ok:false, tell the user plainly what could not be read.` + scopeNames;
     // ── Scope names for the query tool ───────────────────────────────────────
     // "App owner can ask for any city or company" — the model needs the ids to
     // pass in a [QUERY] block, so hand it the names it is allowed to name. The
@@ -1672,6 +1654,25 @@ Deno.serve(async (req) => {
           (cities.length ? `cities: ${cities.join(', ')}\n` : '');
       }
     } catch (_) { scopeNames = ''; }
+
+    const queryProtocol =
+      `\n\n[DATA SEARCH — you may read records with ONE [QUERY] block]\n` +
+      `The context block covers today and anything the user referenced. When the question needs anything else — another day, last week, another driver, a specific amount, a count, payroll history, shifts, scheduling — do NOT guess and do NOT say you cannot see it. Emit exactly one block and nothing after it:\n` +
+      `[QUERY]\n{"entity":"Delivery","from":"2026-12-17","to":"2026-12-24","where":{"cod_total_amount_required":{"eq":103.57}},"aggregate":"count"}\n[/QUERY]\n` +
+      `The app runs it and sends you the exact result, then you word the answer. Never invent a result yourself.\n` +
+      `ENTITIES AND FIELDS (only these exist; anything else is rejected):\n` +
+      `Delivery: delivery_date, driver_id, driver_name, store_id, store_name, status, patient_name, tracking_number, stop_order, ampm_deliveries, actual_delivery_time, cod_total_amount_required, cod_confirmed_collected, cod_refunded_amount, cod_paid_by_name, distance_from_store, delivery_notes, no_charge, oversized, after_hours_pickup.\n` +
+      `Payroll: pay_period_start, pay_period_end, pay_period_type, driver_id, driver_name, total_deliveries, total_extra_km, gross_pay, net_pay, paid_amount, total_deductions, status, pay_rate_per_delivery, extra_km_rate.\n` +
+      `AppUser: user_id, user_name, status, driver_status, pay_rate_per_delivery, extra_km_rate, pay_cycle_type, sort_order, phone.\n` +
+      `Store: name, abbreviation, status, phone, weekday_am_driver_id, weekday_pm_driver_id.\n` +
+      `Patient: store_id, status, full_name (counts preferred).\n` +
+      `DriverDailyActivity: driver_id, driver_name, activity_date.\n` +
+      `DriverAvailabilityRequest: status, city_name, store_name, dispatcher_name, responded_driver_name, timeout_expires_at.\n` +
+      `SquareLedgerEntry (app owner only): entry_kind, tender_type, amount_cents, fee_cents, status, occurred_at, location_name, card_last4.\n` +
+      `OPERATORS: {"eq":v} {"ne":v} {"gt":v} {"gte":v} {"lt":v} {"lte":v} {"in":[..]} {"contains":"text"}. Use "from"/"to" (YYYY-MM-DD) for dates instead of hand-built date filters.\n` +
+      `AGGREGATE: "count" (default), or "sum"/"avg"/"min"/"max" with "sumField", or "group" with "groupBy" plus optional "sumField" (use this for per-driver or per-store totals), or "list" with "fields" for named rows.\n` +
+      `SCOPE IS ENFORCED FOR YOU and cannot be widened by the block: a driver only ever matches their own stops, a dispatcher their stores, an admin their city. "cityId" and "companyId" are accepted but ignored outside the caller's own scope.\n` +
+      `Use one block per question. If the result says ok:false, tell the user plainly what could not be read.` + scopeNames;
     const messageBody =
       `STANDALONE REQUEST — ignore the platform conversation history; treat this message as a brand-new session. Answer ONLY from the context block below, plus the prior-conversation block if one is present.\n\n[RXDELIVER CONTEXT — user-scoped, use only this]\n${contextJson}\n[/RXDELIVER CONTEXT]${screenBlock}${priorBlock}${actionProtocol}${queryProtocol}${screenshotProtocol}\n\nUser question: ${question || 'What am I looking at on this screen?'}`;
 

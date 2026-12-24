@@ -116,6 +116,42 @@ ok('the request budget stays inside the client wait', (() => {
   return !!m && !!c && Number(m[1]) < Number(c[1]);
 })());
 
+
+// ── end to end: run the real handler with a mocked SDK, agent and entities ──
+// A `let` used above its declaration (scopeNames) passed the build and every
+// static check, then 500'd on EVERY request in production. Only running it catches
+// that, so the proxy is exercised here: a [QUERY] question must come back 200 with
+// the block stripped, the search executed and exactly two agent calls.
+{
+  const entryPath = join(root, 'base44/functions/rxAssistChat/entry.ts');
+  const srcLines = readFileSync(entryPath, 'utf8').split('\n').filter((l) => !l.startsWith('import '));
+  const harness = readFileSync(join(root, 'scripts/fixtures/rxassist-proxy-e2e.ts'), 'utf8');
+  const main = `
+runProxyE2E().then((checks) => {
+  let bad = 0;
+  for (const [label, ok, detail] of checks) {
+    if (!ok) { bad += 1; console.log('  FAIL', label, JSON.stringify(detail)?.slice(0, 300)); }
+  }
+  console.log(bad ? 'E2E ' + bad + ' FAILED' : 'E2E ALL PASS');
+  process.exit(bad ? 1 : 0);
+}).catch((e) => { console.log('E2E CRASHED:', e && e.message); process.exit(1); });
+`;
+  const dir = mkdtempSync(join(tmpdir(), 'rxe2e-'));
+  const tsPath = join(dir, 'e2e.ts');
+  const cjsPath = join(dir, 'e2e.cjs');
+  writeFileSync(tsPath, harness + '\n' + srcLines.join('\n') + main);
+  try {
+    execFileSync(join(root, 'node_modules/.bin/esbuild'), [tsPath, '--target=esnext', '--format=cjs', `--outfile=${cjsPath}`], { stdio: 'pipe' });
+    const out = execFileSync(process.execPath, [cjsPath], { stdio: 'pipe' }).toString();
+    ok('proxy runs end to end (no TDZ / ordering crash)', /E2E ALL PASS/.test(out));
+  } catch (err) {
+    ok('proxy runs end to end (no TDZ / ordering crash)', false);
+    const out = String(err?.stdout || '') + String(err?.stderr || '');
+    const line = out.split('\n').find((l) => l.includes('FAIL') || l.includes('CRASHED'));
+    if (line) console.log('   ', line.trim());
+  }
+}
+
 console.log(`\ncheck:rxassist-query — ${pass} passed, ${fails.length} failed`);
 if (fails.length) {
   for (const f of fails) console.log('  FAIL', f);
