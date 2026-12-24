@@ -11,12 +11,39 @@ Deno.serve(async (req) => {
       return Response.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const { year, storeIds, forceRefresh = false } = await req.json();
-    
-    console.log('📊 [getDriverOverviewStats] Params:', { year, storeIds: storeIds?.length });
+    const { year, storeIds, companyIds, forceRefresh = false } = await req.json();
+
+    // ── COMPANY SCOPE (owner report Dec 23 2026): "the driver stats on the cards for
+    // other companies than the selected one." The Routes page scoped its card LIST by
+    // company, but each card prefers these backend numbers, and this function only
+    // ever knew about storeIds (a dispatcher filter) — an admin got stats computed
+    // over every company's deliveries. companyIds now narrows the calculation the
+    // same way the client does: company_id is authoritative, store_id is the fallback
+    // for rows that carry no company stamp.
+    const companyIdList = (Array.isArray(companyIds) ? companyIds : []).map(String).filter(Boolean);
+    const storeIdList = (Array.isArray(storeIds) ? storeIds : []).map(String).filter(Boolean);
+    const companySet = new Set(companyIdList);
+    const storeSet = new Set(storeIdList);
+    const scopeActive = companySet.size > 0 || storeSet.size > 0;
+    const inScope = (delivery) => {
+      if (!scopeActive) return true;
+      if (!delivery) return false;
+      if (companySet.size > 0 && delivery.company_id) return companySet.has(String(delivery.company_id));
+      if (storeSet.size > 0 && delivery.store_id) return storeSet.has(String(delivery.store_id));
+      // No stamp and no store to test: only an unscoped request keeps it.
+      return false;
+    };
+
+    console.log('📊 [getDriverOverviewStats] Params:', {
+      year,
+      storeIds: storeIdList.length,
+      companyIds: companyIdList.length
+    });
 
     // CRITICAL: Check cache first to avoid recalculating (unless force refresh)
-    const storeIdsHash = storeIds && storeIds.length > 0 ? storeIds.sort().join(',') : 'all';
+    // The cache key carries the company scope too, so an all-companies payload can
+    // never be served for a single-company request (and vice versa).
+    const storeIdsHash = `${storeIdList.length > 0 ? [...storeIdList].sort().join(',') : 'all'}|c:${companyIdList.length > 0 ? [...companyIdList].sort().join(',') : 'all'}`;
     const cacheFilter = { year: year || 'all', store_ids_hash: storeIdsHash };
     
     if (!forceRefresh) {
@@ -139,8 +166,9 @@ Deno.serve(async (req) => {
     (deliveries || []).forEach(delivery => {
       if (!delivery || !delivery.driver_id) return;
 
-      // Filter by storeIds if provided (for dispatchers)
-      if (storeIds && storeIds.length > 0 && !storeIds.includes(delivery.store_id)) {
+      // Company/store scope: company_id is authoritative, store_id is the fallback
+      // for rows with no stamp (dispatchers still pass their store list alone).
+      if (!inScope(delivery)) {
         return;
       }
 

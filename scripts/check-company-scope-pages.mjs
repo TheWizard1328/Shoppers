@@ -55,6 +55,32 @@ check('the route lists read the scoped set',
 check('the scope is applied through the shared helper, not hand-rolled',
   /filterDeliveriesByCompanyScope\(allDeliveries, companyStoreIds, activeCompanyIds\)/.test(routes),
   'company_id is authoritative and the helper is what enforces it');
+// The card NUMBERS must follow the company too, not just the card list.
+check('the driver card stats request carries the company',
+  /base44\.functions\.invoke\('getDriverOverviewStats', \{[\s\S]{0,200}?companyIds: scopeCompanyIds\.length > 0 \? scopeCompanyIds : null/.test(routes),
+  'the card list was scoped but the numbers came from an all-company backend payload');
+check('the stats cache key carries the company',
+  /const storeIdsHash = `\$\{storeIdKey\}\|c:\$\{scopeCompanyIds/.test(routes) &&
+  /const cacheKey = `\$\{selectedOverviewYear\}-\$\{currentUser\.id\}-\$\{scopeKey\}`/.test(routes),
+  'a cached all-company payload would be served for a single-company view');
+check('switching company refetches the stats',
+  /\}, \[isDriverOverviewMode, selectedOverviewYear, selectedCityId, currentUser\?\.id, activeCompanyIds, companyStoreIds\]\);/.test(routes),
+  'without the scope in the deps the previous company\'s numbers stay');
+check('switching company clears the previous numbers immediately',
+  /if \(lastStatsScopeRef\.current !== scopeKey\) \{\s*\n\s*lastStatsScopeRef\.current = scopeKey;\s*\n\s*setBackendDriverStats\(null\);/.test(routes));
+
+const statsFn = read('base44/functions/getDriverOverviewStats/entry.ts');
+check('the stats backend scopes by company_id',
+  /const \{ year, storeIds, companyIds, forceRefresh = false \} = await req\.json\(\);/.test(statsFn) &&
+  /if \(companySet\.size > 0 && delivery\.company_id\) return companySet\.has\(String\(delivery\.company_id\)\);/.test(statsFn),
+  'company_id is authoritative; store_id is only the fallback');
+check('the stats backend cache key carries the company',
+  /const storeIdsHash = `\$\{storeIdList\.length > 0/.test(statsFn),
+  'an all-companies cache row would answer a single-company request');
+check('the stats backend applies the scope to every counted delivery',
+  /if \(!inScope\(delivery\)\) \{\s*\n\s*return;\s*\n\s*\}/.test(statsFn),
+  'the old storeIds-only test let an admin count every company');
+
 // Load/save paths must keep the raw table: scoping a fetch would break mutations.
 check('the data load still uses the raw table',
   /const \[allDeliveries, setAllDeliveries\] = useState\(\[\]\);/.test(routes) && /await getData\('Delivery'\)/.test(routes));

@@ -2215,13 +2215,31 @@ export default function DeliveriesPage() {
   const [backendDriverStats, setBackendDriverStats] = useState(null);
   const [isLoadingStats, setIsLoadingStats] = useState(false);
   const lastStatsParamsRef = useRef({ year: null, timestamp: 0 });
+  const lastStatsScopeRef = useRef(null);
 
   // CRITICAL: Fetch full-year driver stats from backend function and cache in offline DB
   useEffect(() => {
     if (!isDriverOverviewMode || !currentUser) return;
 
+    // ── COMPANY SCOPE FOR THE CARD NUMBERS (owner report Dec 23 2026): "the driver
+    // stats on the cards for other companies than the selected one."
+    // The card LIST was scoped, but every card prefers backendDriverStats, which the
+    // backend computed over every company's deliveries (it only knew storeIds), and
+    // this guard was keyed without the company — so switching company kept serving
+    // the previous scope's numbers for up to 30s. Both carry the company now.
+    const scopeCompanyIds = activeCompanyIds && activeCompanyIds.size > 0 ? [...activeCompanyIds].map(String).sort() : [];
+    const scopeStoreIds = companyStoreIds && companyStoreIds.size > 0 ? [...companyStoreIds].map(String).sort() : [];
+    const scopeKey = `${scopeCompanyIds.join(',') || 'all'}|${scopeStoreIds.join(',') || 'all'}`;
+
+    // A new company must never paint the previous one's numbers while its own
+    // request is in flight: drop the payload and let the scoped local calc show.
+    if (lastStatsScopeRef.current !== scopeKey) {
+      lastStatsScopeRef.current = scopeKey;
+      setBackendDriverStats(null);
+    }
+
     // CRITICAL: Prevent re-fetching with same parameters within 5 seconds
-    const cacheKey = `${selectedOverviewYear}-${currentUser.id}`;
+    const cacheKey = `${selectedOverviewYear}-${currentUser.id}-${scopeKey}`;
     const now = Date.now();
     if (lastStatsParamsRef.current.year === cacheKey && now - lastStatsParamsRef.current.timestamp < 30000) {
       return;
@@ -2232,13 +2250,19 @@ export default function DeliveriesPage() {
       try {
         const { offlineDB: offlineDBInstance } = await import('../components/utils/offlineDatabase');
 
-        // Build storeIds filter for dispatchers
+        // Build storeIds filter for dispatchers; a picked company contributes its
+        // own stores as the fallback scope for rows that carry no company stamp.
         let storeIdsFilter = null;
         if ((userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin')) {
-          storeIdsFilter = currentUser.store_ids || [];
+          storeIdsFilter = [...(currentUser.store_ids || [])];
+        } else if (scopeStoreIds.length > 0) {
+          storeIdsFilter = [...scopeStoreIds];
         }
 
-        const storeIdsHash = storeIdsFilter && storeIdsFilter.length > 0 ? storeIdsFilter.sort().join(',') : 'all';
+        // The cache key carries the company too, so a cached all-companies payload is
+        // never reused for a single-company view.
+        const storeIdKey = storeIdsFilter && storeIdsFilter.length > 0 ? [...storeIdsFilter].sort().join(',') : 'all';
+        const storeIdsHash = `${storeIdKey}|c:${scopeCompanyIds.length > 0 ? scopeCompanyIds.join(',') : 'all'}`;
 
         // CRITICAL: Check offline DB FIRST for cached stats
         const cachedStatsRecords = await offlineDBInstance.getAll(offlineDBInstance.STORES.DRIVER_OVERVIEW_STATS);
@@ -2258,6 +2282,7 @@ export default function DeliveriesPage() {
         const response = await base44.functions.invoke('getDriverOverviewStats', {
           year: selectedOverviewYear || new Date().getFullYear(),
           storeIds: storeIdsFilter,
+          companyIds: scopeCompanyIds.length > 0 ? scopeCompanyIds : null,
           forceRefresh: false
         });
 
@@ -2285,7 +2310,7 @@ export default function DeliveriesPage() {
     };
 
     loadDriverStats();
-  }, [isDriverOverviewMode, selectedOverviewYear, selectedCityId, currentUser?.id]);
+  }, [isDriverOverviewMode, selectedOverviewYear, selectedCityId, currentUser?.id, activeCompanyIds, companyStoreIds]);
 
   const driverCards = useMemo(() => {
     if (!isDriverOverviewMode) {

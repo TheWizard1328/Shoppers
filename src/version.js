@@ -243,7 +243,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w651 (Dec 23 2026): Companies Refresh reconciles the server and the device cache;
 //                     regular mode stops counting cached demo rows as real ones.
 // w652 (Dec 23 2026): the Routes page follows the sidebar company pick.
-export const WEB_VERSION = 652;
+// w653 (Dec 23 2026): the driver card numbers follow that same pick, not just the cards.
+export const WEB_VERSION = 653;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
