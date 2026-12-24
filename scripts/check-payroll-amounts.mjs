@@ -77,10 +77,18 @@ ok('the current month is not cached for hours', /CURRENT_MONTH_CACHE_TTL_MS = 3 
 ok('a manual refresh bypasses the metrics cache', /bypassCache: options\.forceFresh === true/.test(metricsFn) && /forceFresh: shouldManualFullRefresh === true/.test(metricsFn));
 ok('the pool reports its billable count per month', /monthlyBillable: Array\(12\)\.fill\(0\)/.test(metricsFn) && /monthlyBillable\[monthIndex\] \+= 1/.test(metricsFn));
 ok('the merged pool sums monthlyBillable too', /monthlyBillable: Array\(12\)\.fill\(0\)\.map/.test(metricsFn));
-ok('Admin Metrics refreshes itself instead of waiting for a click', /setInterval\(\(\) => \{ if \(!document\.hidden\) loadMetrics\(true\); \}, 90 \* 1000\)/.test(metricsPanel));
+ok('Admin Metrics refreshes itself instead of waiting for a click', /setInterval\(\(\) => \{ if \(!document\.hidden\) loadMetrics\(false\); \}, 90 \* 1000\)/.test(metricsPanel));
 ok('Admin Metrics re-gathers on focus', /window\.addEventListener\('focus', onFocus\)/.test(metricsPanel));
 ok('the payroll page re-gathers the pool on focus', /const refreshPool = \(\) =>/.test(card) && /forceRefreshCurrentYear: true/.test(card));
 ok('the fee row shows the billable count', /selectedMonthBillableCount != null/.test(card) && /billable/.test(card));
+
+
+// ── opening either page must update the current month ───────────────────────
+ok('the stored current month may not sit stale', /const CURRENT_MONTH_SUMMARY_MAX_AGE_MS = 60 \* 1000;/.test(metricsFn));
+ok('a stale current month is rebuilt on a plain load', /currentMonthRowAgeMs > CURRENT_MONTH_SUMMARY_MAX_AGE_MS/.test(metricsFn) && /refreshCurrentMonthSummary === true\s*\n\s*\|\| summaryRecords\.length < 12\s*\n\s*\|\| currentMonthRowAgeMs/.test(metricsFn));
+ok('the age comes from the row updated_date', /currentMonthRow\?\.updated_date/.test(metricsFn));
+ok('the panel refresh does not force a full-year rebuild', /loadMetrics\(false\); \}, 90 \* 1000\)/.test(metricsPanel));
+ok('the refresh button still forces', /onClick=\{\(\) => loadMetrics\(true\)\}/.test(metricsPanel));
 
 console.log(`\ncheck:payroll-amounts — ${pass} passed, ${fails.length} failed`);
 if (fails.length) { for (const f of fails) console.log('  FAIL', f); process.exit(1); }

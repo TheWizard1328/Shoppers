@@ -203,10 +203,14 @@ export default function StoreMetricsPanel() {
   // refresh button could bring in the rest of the month.
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
-    const onFocus = () => { if (!document.hidden) loadMetrics(true); };
+    // A plain load is enough: the server rebuilds the current month whenever its
+    // stored summary is more than a minute old, so opening the page (or coming
+    // back to it) updates the numbers without forcing a full-year re-gather on
+    // every tick. Only the refresh button forces the whole year.
+    const onFocus = () => { if (!document.hidden) loadMetrics(false); };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);
-    const timer = setInterval(() => { if (!document.hidden) loadMetrics(true); }, 90 * 1000);
+    const timer = setInterval(() => { if (!document.hidden) loadMetrics(false); }, 90 * 1000);
     return () => {
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onFocus);

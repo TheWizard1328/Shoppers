@@ -9,6 +9,10 @@ const CACHE_VERSION = '9';
 // month rather than by CACHE_VERSION, so without this a fresh-looking summary
 // would keep serving pre-split chunks that have no interstore counters.
 const SUMMARY_VERSION = '9';
+// How stale the stored current-month summary may be before any load rebuilds it.
+// Opening Admin Metrics or Payroll is the trigger; this floor only stops several
+// devices opening together from each paying for the same month rebuild.
+const CURRENT_MONTH_SUMMARY_MAX_AGE_MS = 60 * 1000;
 const LIVE_SYNC_WINDOW_DAYS = 7;
 const statsCache = new Map();
 // Months already rebuilt once because their summary was written by an older
@@ -1488,8 +1492,25 @@ Deno.serve(async (req) => {
       if (needsDamageRebuild) {
         console.warn(`[AdminMetricsSummary] rebuilding month(s) ${damagedMonths.join(', ')} for ${adminMetricsYear} (damaged ${damagedSummaryMonths.size}, older engine ${staleVersionMonths.length})`);
       }
+      // OWNER REPORT (Dec 24 2026): "the Admin metrics somehow stopped updating
+      // at Dec 16 even after I opened the admin metrics. only took a manual click
+      // of the refresh button ... Opening the Admin metrics or payroll should be
+      // updating the admin metrics and payroll data for more accurate values on
+      // both pages." The gate below only rebuilt the current month while fewer
+      // than 12 summary rows existed, so once December's row was written on
+      // Dec 16 every later open simply composed the stored rows and December
+      // stayed frozen until someone forced a full refresh. The current month is
+      // now rebuilt on any load whose stored row is older than a minute, so
+      // opening either page updates both.
+      const currentMonthNumber = new Date().getMonth() + 1;
+      const currentMonthRow = (summaryRecords || []).find((record) => summaryNum(record?.month) === currentMonthNumber);
+      const currentMonthRowAgeMs = currentMonthRow?.updated_date
+        ? Date.now() - new Date(currentMonthRow.updated_date).getTime()
+        : Number.POSITIVE_INFINITY;
       const needsCurrentMonthRefresh = adminMetricsYear === currentYear && (
-        refreshCurrentMonthSummary === true || summaryRecords.length < 12
+        refreshCurrentMonthSummary === true
+        || summaryRecords.length < 12
+        || currentMonthRowAgeMs > CURRENT_MONTH_SUMMARY_MAX_AGE_MS
       );
 
       if (needsInitialSummaryBuild || shouldManualFullRefresh || needsCurrentMonthRefresh || needsDamageRebuild) {

@@ -257,7 +257,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w664 (Dec 24 2026): Payroll gains payable_amount and base_pay (values copied from gross_pay/net_pay, never changed), one helper reads them, every writer dual-writes, and the assistant can see the app fee and tax.
 // w665 (Dec 24 2026): App Fees paint from the payroll snapshot instead of waiting 10-30s on the fee pool call.
 // w666 (Dec 24 2026): the app fee pool is never hours stale, the metrics page refreshes itself, and the fee row shows how many deliveries it billed.
-export const WEB_VERSION = 666;
+// w667 (Dec 24 2026): opening Admin Metrics or Payroll rebuilds the current month instead of serving a summary written days ago.
+export const WEB_VERSION = 667;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
