@@ -108,6 +108,11 @@ export function useProjectedRoutes({ activeDriver, activeDriverDeliveries, store
             return String(a.patient_name || '').localeCompare(String(b.patient_name || ''));
           });
 
+        // A store with no patients for this slot has nothing to pick up: drawing a
+        // projected pickup for it is the same phantom the owner keeps deleting
+        // (Dec 23 2026, the Wizard Worxx "My Store" test store).
+        if (storePatients.length === 0) return;
+
         const pickupCard = {
           id: `projected-pickup-${store.id}-${dateString}-${period}-${segmentIndex}`,
           patient_id: null, store_id: store.id, delivery_date: dateString,

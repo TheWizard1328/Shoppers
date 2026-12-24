@@ -352,6 +352,37 @@ Deno.serve(async (req) => {
       dateOverrides = overrides || [];
     }
 
+    // ── ZERO-PATIENT STORES NEVER GET A PICKUP (owner report Dec 23 2026) ───────
+    // "Also we are still getting default store pickups from stores that have no
+    //  patients. ie: Roberts route for tomorrow was created and the My Store for
+    //  Wizard Worxx was still created when the rest of his default stores were
+    //  created."
+    // The Add Pickup tab already refuses a zero-patient store, but THIS backend is
+    // the other creator: it only asked whether the driver is the store's default
+    // driver for the slot. The Wizard Worxx "My Store" test store (the owner's own
+    // home address, zero patients, Robert set as its default driver) therefore got a
+    // pickup every time a route was created. The exclusion test is patients assigned
+    // to the store, never deliveries — a quiet real store still gets its pickup.
+    const storeHasPatients = async (storeId) => {
+      if (!storeId) return false;
+      try {
+        const rows = await base44.asServiceRole.entities.Patient.filter({ store_id: storeId }, '-created_date', 1);
+        return Array.isArray(rows) && rows.length > 0;
+      } catch (error) {
+        // A failed read must never invent a pickup for a store we could not verify.
+        console.log(`[ensureDefaultPickups] Patient check failed for store ${storeId}: ${error?.message || error}`);
+        return false;
+      }
+    };
+    const patientChecks = await Promise.all((filteredStores || []).map((store) => storeHasPatients(store?.id)));
+    const skippedNoPatients = (filteredStores || [])
+      .filter((store, index) => !patientChecks[index])
+      .map((store) => store?.name || store?.abbreviation || store?.id);
+    filteredStores = (filteredStores || []).filter((store, index) => patientChecks[index]);
+    if (skippedNoPatients.length > 0) {
+      console.log(`[ensureDefaultPickups] Skipped ${skippedNoPatients.length} store(s) with no patients: ${skippedNoPatients.join(', ')} | driver=${driverId} date=${deliveryDate}`);
+    }
+
     const ensuredPickups = [];
 
     for (const store of filteredStores) {

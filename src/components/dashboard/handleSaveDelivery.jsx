@@ -328,12 +328,28 @@ export async function handleSaveDelivery(deliveryData, ctx) {
     const dayOfWeek = dateObj.getDay();
     const isSaturday = dayOfWeek === 6;
     const isSunday = dayOfWeek === 0;
+    // ── ZERO-PATIENT STORES NEVER GET A PICKUP (owner report Dec 23 2026) ──────
+    // "Also we are still getting default store pickups from stores that have no
+    //  patients. ie: Roberts route for tomorrow was created and the My Store for
+    //  Wizard Worxx was still created when the rest of his default stores were
+    //  created." This first-stop branch is the creator that did it: it asked only
+    // whether the driver is the store's assigned driver for the slot, so the Wizard
+    // Worxx "My Store" test store (the owner's own home address, zero patients,
+    // Robert assigned to it) got a pickup on every first save of the day. The test
+    // is patients assigned to the store, never deliveries: a quiet real store keeps
+    // its pickup. An unloaded patient list counts as unknown and creates nothing.
+    const storeHasPatients = (storeId) => {
+      if (!storeId) return false;
+      const rows = Array.isArray(patients) ? patients : [];
+      if (rows.length === 0) return false;
+      return rows.some((p) => p && String(p.store_id || '') === String(storeId));
+    };
     const assignedStores = (stores || []).filter((store) => {
       if (!store) return false;
       if (isSaturday) return isDriverAssignedToSlot(store, 'saturday_am') || isDriverAssignedToSlot(store, 'saturday_pm');
       if (isSunday) return isDriverAssignedToSlot(store, 'sunday_am') || isDriverAssignedToSlot(store, 'sunday_pm');
       return isDriverAssignedToSlot(store, 'weekday_am') || isDriverAssignedToSlot(store, 'weekday_pm');
-    });
+    }).filter((store) => storeHasPatients(store.id));
 
     const stopsToProcess = [];
     for (const existingDelivery of driverDeliveriesForDate) {
