@@ -22,6 +22,7 @@ import { useEffect, useState } from 'react';
 import { CreditCard } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { applyCodCardSpend, optimisticCodCardSpend, subscribeCodCardSpend } from './codCardSpendStore';
+import { useStoreHasSquareCard } from './useSquareStoreLink';
 
 export const CARD_SPEND_GREEN = '#16a34a';
 export const NOT_TAPPED_RED = '#dc2626';
@@ -42,6 +43,10 @@ export default function CodCardSpendBadge({
   size = 'xs',
   className = '',
   currentUserId = null,
+  // OWNER RULE (Dec 24 2026): a store with no Square card assigned has nothing
+  // for this COD to sit on, so the pill is disabled. The stop cards carry the
+  // store on the delivery; the delivery forms pass it explicitly.
+  storeId = null,
   // 'onBar' adds a white ring: the green pill would otherwise disappear against
   // the green COD Collected bar it sits on.
   variant = 'plain',
@@ -78,11 +83,19 @@ export default function CodCardSpendBadge({
   const cardSpend = controlled ? cardSpendProp : local;
   const iconSize = size === 'sm' ? 'w-3.5 h-3.5' : 'w-3 h-3';
   const pad = size === 'sm' ? 'px-2 py-1' : 'px-1.5 py-0.5';
-  const label = toggleLabelFor(cardSpend);
+  // null while the linkage read is in flight, so a slow read never disables a
+  // pill that should work.
+  const resolvedStoreId = storeId ?? delivery?.store_id ?? null;
+  const storeHasSquareCard = useStoreHasSquareCard(resolvedStoreId);
+  const noSquareCard = storeHasSquareCard === false;
+  const isDisabled = disabled || noSquareCard;
+  const label = noSquareCard
+    ? 'This store has no Square card assigned, so this COD cannot be marked as card spend.'
+    : toggleLabelFor(cardSpend);
 
   const handleClick = async (event) => {
     event?.stopPropagation?.();
-    if (disabled || readOnly) return; // a fast second tap is fine: the store keeps the newest choice
+    if (isDisabled || readOnly) return; // a fast second tap is fine: the store keeps the newest choice
     const next = !cardSpend;
     if (controlled) {
       onToggle?.(next);
@@ -116,12 +129,14 @@ export default function CodCardSpendBadge({
     <button
       type="button"
       onClick={handleClick}
-      disabled={disabled || readOnly}
-      title={readOnly ? label : label}
+      disabled={isDisabled || readOnly}
+      title={label}
       aria-label={label}
       aria-pressed={cardSpend}
       data-cod-card-badge={cardSpend ? 'card_spend' : 'not_tapped'}
       data-cod-card-badge-source={controlled ? 'form' : 'stop_card'}
+      data-cod-card-badge-disabled={isDisabled ? 'true' : 'false'}
+      data-cod-card-badge-store-linked={noSquareCard ? 'no' : (storeHasSquareCard === true ? 'yes' : 'unknown')}
       className={`inline-flex items-center rounded-md transition-transform active:scale-95 focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-60 disabled:pointer-events-none ${className}`}>
       <Badge
         className={`${pad} text-xs font-medium rounded-md inline-flex items-center gap-1 border-transparent shadow${variant === 'onBar' ? ' ring-2 ring-white/80' : ''}`}

@@ -2123,6 +2123,7 @@ export default function DeliveryFormView({
                                           saved stop comes back with the same colour. */}
                                       {formData.cod_total_amount_required > 0 && (
                                         <CodCardSpendBadge
+                                          storeId={formData.store_id || null}
                                           cardSpend={formData.cod_card_spend_expected !== false}
                                           onToggle={(next) => {
                                             setFormData((p) => ({ ...p, cod_card_spend_expected: next }));

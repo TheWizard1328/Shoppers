@@ -42,7 +42,8 @@
     "check:scan-address-local-first": "node scripts/check-scan-address-local-first.mjs",
     "check:refund-badge-square-stores": "node scripts/check-refund-badge-square-stores.mjs",
     "check:break-resume-no-reopt": "node scripts/check-break-resume-no-reopt.mjs",
-    "check:idle-detector-all-drivers": "node scripts/check-idle-detector-all-drivers.mjs"
+    "check:idle-detector-all-drivers": "node scripts/check-idle-detector-all-drivers.mjs",
+    "check:square-card-badge-store-gate": "node scripts/check-square-card-badge-store-gate.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.71",
