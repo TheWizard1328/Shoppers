@@ -177,6 +177,11 @@ Deno.serve(async (req) => {
       if (!driverStatsMap.has(driverId)) {
         driverStatsMap.set(driverId, {
           driverId: driverId,
+          // The name the stops themselves carry. A driver whose AppUser row is gone
+          // still gets a card on the client, and this is what names it — and what
+          // tells a genuine former driver apart from a stale duplicate id on
+          // someone else's stop (owner report Dec 23 2026).
+          driverName: delivery.driver_name || null,
           totalStops: 0,
           pickups: 0,
           completed: 0,
@@ -193,6 +198,7 @@ Deno.serve(async (req) => {
       }
 
       const stats = driverStatsMap.get(driverId);
+      if (!stats.driverName && delivery.driver_name) stats.driverName = delivery.driver_name;
       stats.totalStops++;
 
       // Routes badge: unique dates this driver worked (year-scoped deliveries only)

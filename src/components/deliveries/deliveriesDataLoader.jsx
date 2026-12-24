@@ -14,13 +14,13 @@ const QUARTER_DELAY_MS = 400; // light delay between quarter windows
 
 // Fetch ALL deliveries whose delivery_date falls within [startDateStr, endDateStr].
 // Returns a flat array (newest first). Caller is responsible for deleted-delivery filtering.
-export async function fetchDeliveriesInRange(startDateStr, endDateStr) {
+export async function fetchDeliveriesInRange(startDateStr, endDateStr, extraFilter = {}) {
   const all = [];
   let skip = 0;
   let hasMore = true;
   while (hasMore) {
     const page = await base44.entities.Delivery.filter(
-      { delivery_date: { $gte: startDateStr, $lte: endDateStr } },
+      { ...(extraFilter || {}), delivery_date: { $gte: startDateStr, $lte: endDateStr } },
       '-delivery_date',
       PAGE,
       skip

@@ -940,30 +940,37 @@ export default function DeliveriesPage() {
     return [];
   }, [currentUser, allPatients, effectiveDeliveries]);
 
-  const effectiveDrivers = useMemo(() => {
+  // ── SCOPED DRIVER POOL (owner report Dec 23 2026) ──────────────────────────
+  // "some drivers are missing from the Drivers filter". The pool is every
+  // driver/admin/dispatcher account in the picked company, ACTIVE OR NOT. The
+  // assignment pickers keep using the active-only list (effectiveDrivers) so a
+  // retired driver can never be assigned, while the ROUTES driver FILTER offers
+  // retired accounts that have real delivery history, so their days stay readable.
+  const scopedDriverPool = useMemo(() => {
     if (!currentUser || !allUsers || !Array.isArray(allUsers)) {
       return [];
     }
 
-
-    let driversOnly = allUsers.filter((u) => {
+    const pool = allUsers.filter((u) => {
       if (!u) {
         return false;
       }
 
-      const hasDriverRole = userHasRole(u, 'driver') || userHasRole(u, 'admin') || userHasRole(u, 'dispatcher');
-
-      if (!hasDriverRole) {
-        return false;
-      }
-
-      return true;
+      return userHasRole(u, 'driver') || userHasRole(u, 'admin') || userHasRole(u, 'dispatcher');
     });
 
     // COMPANY SCOPE (owner rule): a company owner's driver list is their own
     // company's drivers, never another company's. Rows with no company stamp are
     // kept rather than hidden on a guess.
-    driversOnly = filterRowsByCompany(driversOnly, getEffectiveCompanyIds());
+    return filterRowsByCompany(pool, getEffectiveCompanyIds());
+  }, [allUsers, currentUser]);
+
+  const effectiveDrivers = useMemo(() => {
+    if (!currentUser || !scopedDriverPool.length) {
+      return [];
+    }
+
+    const driversOnly = scopedDriverPool;
 
     if (userHasRole(currentUser, 'admin')) {
       // CRITICAL: Include specific driver from URL even if inactive (for history viewing or cleanup)
@@ -1010,7 +1017,7 @@ export default function DeliveriesPage() {
     }
 
     return [];
-  }, [currentUser, allUsers, isDriverOverviewMode]);
+  }, [currentUser, scopedDriverPool, isDriverOverviewMode]);
 
   useEffect(() => {
     if (!dataLoaded || !hasAccess || isLoadingData) return;
@@ -1089,6 +1096,40 @@ export default function DeliveriesPage() {
 
   }, [location.search, currentUser, dataLoaded, hasAccess, isLoadingData, cities, navigate, location.pathname]);
 
+  // ── PICKED DRIVER'S YEAR BACKFILL (owner report Dec 23 2026) ───────────────
+  // "when I view the Route Management page some drivers are still not showing
+  //  data". The page holds the selected month plus a rolling ~90-day window, so a
+  // retired driver whose last stop was months ago had nothing to show even once
+  // they could be picked. Picking a driver now pulls THAT driver's rows for the
+  // selected year once per session and merges them (and caches them in IDB).
+  const driverBackfillRef = useRef(new Set());
+  useEffect(() => {
+    if (!driverFilter || driverFilter === 'all' || isDriverOverviewMode || isLoadingData) return;
+    if (!allDeliveries || allDeliveries.length === 0) return; // wait for the first load
+    const year = Number(selectedYear) || new Date().getFullYear();
+    const key = `${driverFilter}|${year}`;
+    if (driverBackfillRef.current.has(key)) return;
+    const hasRows = allDeliveries.some((d) => d && d.driver_id === driverFilter);
+    if (hasRows) { driverBackfillRef.current.add(key); return; }
+    driverBackfillRef.current.add(key);
+    let cancelled = false;
+    (async () => {
+      try {
+        const { fetchDeliveriesInRange } = await import('../components/deliveries/deliveriesDataLoader');
+        const rows = await fetchDeliveriesInRange(`${year}-01-01`, `${year}-12-31`, { driver_id: driverFilter });
+        if (cancelled || !rows || rows.length === 0) return;
+        const { offlineDB: offlineDBInstance } = await import('../components/utils/offlineDatabase');
+        await offlineDBInstance.bulkSave(offlineDBInstance.STORES.DELIVERIES, rows);
+        setAllDeliveries((prev) => {
+          const byId = new Map((prev || []).map((d) => [d && d.id, d]));
+          rows.forEach((d) => { if (d && d.id && !byId.has(d.id)) byId.set(d.id, d); });
+          return byId.size > (prev || []).length ? Array.from(byId.values()) : prev;
+        });
+      } catch (_) { /* backfill is best-effort; the day still reads from the server */ }
+    })();
+    return () => { cancelled = true; };
+  }, [driverFilter, selectedYear, isDriverOverviewMode, isLoadingData, allDeliveries]);
+
   const driverFilteredDeliveries = useMemo(() => {
     // Route Management mode reads the month's loaded set directly (not
     // effectiveDeliveries) — now the COMPANY-SCOPED set, so the sidebar pick
@@ -1109,14 +1150,15 @@ export default function DeliveriesPage() {
       return filtered;
     }
 
-    const selectedDriver = (effectiveDrivers || []).find((d) => d.id === driverFilter || d.appUserId === driverFilter);
+    const selectedDriver = (effectiveDrivers || []).find((d) => d.id === driverFilter || d.appUserId === driverFilter || d.user_id === driverFilter) ||
+      (scopedDriverPool || []).find((d) => d.id === driverFilter || d.appUserId === driverFilter || d.user_id === driverFilter);
     if (!selectedDriver) return filtered.filter((d) => d && d.driver_id === driverFilter);
 
     return filtered.filter((d) =>
-    d.driver_id && (d.driver_id === selectedDriver.id || d.driver_id === selectedDriver.appUserId) ||
+    d.driver_id && (d.driver_id === selectedDriver.id || d.driver_id === selectedDriver.appUserId || d.driver_id === selectedDriver.user_id) ||
     !d.driver_id && d.driver_name && (d.driver_name === selectedDriver.full_name || d.driver_name === selectedDriver.user_name)
     );
-  }, [companyScopedDeliveries, effectiveDeliveries, effectiveDrivers, driverFilter, isDriverOverviewMode, currentUser]);
+  }, [companyScopedDeliveries, effectiveDeliveries, effectiveDrivers, scopedDriverPool, driverFilter, isDriverOverviewMode, currentUser]);
 
   const groupedDeliveries = useMemo(() => {
     // CRITICAL: Group deliveries by date within selected month/year
@@ -1158,7 +1200,12 @@ export default function DeliveriesPage() {
   }, [selectedDate, groupedDeliveries]);
 
   const routeScopedStoreOptions = useMemo(() => getRouteScopedStoreOptions(selectedDateDeliveries, stores), [selectedDateDeliveries, stores]);
-  const driverFilterOptions = useMemo(() => getDriverFilterOptions({ effectiveDrivers, effectiveDeliveries, selectedDate, currentUser, driverFilter }), [effectiveDrivers, effectiveDeliveries, selectedDate, currentUser, driverFilter]);
+  // The Routes driver FILTER is fed the FULL scoped pool (retired accounts
+  // included) for an admin or dispatcher only — a driver must still see just
+  // themselves — so no driver with history is ever unreachable in the dropdown.
+  const canBrowseAllDrivers = userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher');
+  const driverFilterSource = canBrowseAllDrivers && scopedDriverPool.length > 0 ? scopedDriverPool : effectiveDrivers;
+  const driverFilterOptions = useMemo(() => getDriverFilterOptions({ effectiveDrivers: driverFilterSource, effectiveDeliveries, selectedDate, currentUser, driverFilter, includeInactive: canBrowseAllDrivers }), [driverFilterSource, effectiveDeliveries, selectedDate, currentUser, driverFilter, canBrowseAllDrivers]);
 
   const availableYears = useMemo(() => {
     const years = [...new Set(sortedDates.map((date) => new Date(date.replace(/-/g, '/')).getFullYear()))];
@@ -2360,6 +2407,25 @@ export default function DeliveriesPage() {
     const driverNamesInDeliveries = [...new Set(yearFilteredDeliveries.map((d) => (d.driver_name || '').toLowerCase().trim()).filter(Boolean))];
     const driverIdsInDeliveries = [...new Set(yearFilteredDeliveries.map((d) => d.driver_id).filter(Boolean))];
 
+    // ── BACKEND-REPORTED DRIVERS (owner report Dec 23 2026) ───────────────────
+    // "still missing drivers on the Driver Overview page and stats for the some of
+    //  the visible drivers". The card LIST was built only from the stops this
+    // device holds (the selected month plus a rolling ~90-day window), while the
+    // year selector says 2026. A driver whose last stop was months ago (Sandy to
+    // May, Kyle J to Feb, Lisa to May, Shawn to May, Jas to Jun) therefore had no
+    // card, and a driver with few local rows showed partial numbers. The backend
+    // stats payload is YEAR-scoped and COMPANY-scoped over the whole table, so it
+    // is the authoritative list: any driver it reports gets a card, and the card
+    // already prefers those numbers over the local calculation.
+    const backendDriverIds = new Set(
+      (backendDriverStats || []).map((st) => (st && st.driverId ? String(st.driverId) : null)).filter(Boolean)
+    );
+    const backendDriverNameById = new Map(
+      (backendDriverStats || [])
+        .filter((st) => st && st.driverId)
+        .map((st) => [String(st.driverId), (st.driverName || '').trim()])
+    );
+
     const driversWithRoles = usersToUse.filter((u) => {
       if (!u) return false;
       const roles = Array.isArray(u.app_roles) ? u.app_roles : [];
@@ -2423,7 +2489,10 @@ export default function DeliveriesPage() {
       const hasDeliveries = driverIdsInDeliveries.includes(u.id) ||
       u.appUserId && driverIdsInDeliveries.includes(u.appUserId) ||
       driverNamesInDeliveries.includes(userFullNameLower) ||
-      driverNamesInDeliveries.includes(userUserNameLower);
+      driverNamesInDeliveries.includes(userUserNameLower) ||
+      backendDriverIds.has(String(u.id)) ||
+      (u.appUserId && backendDriverIds.has(String(u.appUserId))) ||
+      (u.user_id && backendDriverIds.has(String(u.user_id)));
 
       if (!hasDeliveries) {
         return false;
@@ -2470,6 +2539,17 @@ export default function DeliveriesPage() {
         if (nm && knownNames.has(nm.toLowerCase())) return;
         if (!byId.has(key)) byId.set(key, { names: new Map() });
         if (nm) byId.get(key).names.set(nm, (byId.get(key).names.get(nm) || 0) + 1);
+      });
+      // A driver the backend reports for the year who matches no account still gets
+      // a card, named from the stops themselves. If that name belongs to a REAL
+      // account the id is a stale duplicate on someone else's stop, not a separate
+      // driver (Shawn's old id carries 1 stop), so it gets no card.
+      backendDriverIds.forEach((id) => {
+        if (known.has(id) || byId.has(id)) return;
+        const nm = backendDriverNameById.get(id) || '';
+        if (nm && knownNames.has(nm.toLowerCase())) return;
+        if (!nm) return;
+        byId.set(id, { names: new Map([[nm, 1]]) });
       });
       return [...byId.entries()].map(([id, info]) => {
         const best = [...info.names.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || 'Former driver';

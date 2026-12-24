@@ -22,7 +22,8 @@
     "check:company-data-refresh": "node scripts/check-company-data-refresh.mjs",
     "check:company-scope-pages": "node scripts/check-company-scope-pages.mjs",
     "check:zero-patient-pickups": "node scripts/check-zero-patient-pickups.mjs",
-    "check:driver-overview-header": "node scripts/check-driver-overview-header.mjs"
+    "check:driver-overview-header": "node scripts/check-driver-overview-header.mjs",
+    "check:driver-visibility": "node scripts/check-driver-visibility.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.71",

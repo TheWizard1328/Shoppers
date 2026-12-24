@@ -36,12 +36,33 @@ const isActiveDriverAccount = (driver) => {
 // lists them in. The alphabetical sort was wrong.
 const sortByDriverName = (list) => sortUsers(list);
 
-export function getDriverFilterOptions({ effectiveDrivers = [], effectiveDeliveries = [], selectedDate, currentUser, driverFilter }) {
+// OWNER REPORT (Dec 23 2026): "some drivers are missing from the Drivers filter".
+// Retired accounts with real delivery history were unreachable, so their days could
+// not be opened at all. The rule is now: active accounts always, plus any retired
+// account that has a delivery in the loaded set, plus the current pick.
+const driverHasHistory = (driver, deliveries) => {
+  if (!driver) return false;
+  const ids = new Set([driver.id, driver.appUserId, driver.user_id].filter(Boolean).map(String));
+  const names = new Set(
+    [driver.full_name, driver.user_name].map((n) => String(n || '').toLowerCase().trim()).filter(Boolean)
+  );
+  return (deliveries || []).some((d) => {
+    if (!d) return false;
+    if (d.driver_id) return ids.has(String(d.driver_id));
+    return !!d.driver_name && names.has(String(d.driver_name).toLowerCase().trim());
+  });
+};
+
+export function getDriverFilterOptions({ effectiveDrivers = [], effectiveDeliveries = [], selectedDate, currentUser, driverFilter, includeInactive = false }) {
   return sortByDriverName(
     (effectiveDrivers || []).filter((d) => userHasRole(d, 'driver') && (() => {
       // Always include the currently selected driver so it doesn't vanish from the dropdown
       if (driverFilter !== 'all' && d.id === driverFilter) return true;
-      return isActiveDriverAccount(d);
+      if (isActiveDriverAccount(d)) return true;
+      // An admin/dispatcher browsing history sees every account, retired or not, so
+      // a driver can never be unreachable just because their stops are old.
+      if (includeInactive) return true;
+      return driverHasHistory(d, effectiveDeliveries);
     })())
   ).map((driver) => {
     const duplicateNames = (effectiveDrivers || []).filter((d) => getDriverDisplayName(d) === getDriverDisplayName(driver));
