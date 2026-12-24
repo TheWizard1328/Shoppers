@@ -30,7 +30,8 @@
     "check:cod-card-badge": "node scripts/check-cod-card-badge.mjs",
     "check:cod-spend-link": "node scripts/check-cod-spend-link.mjs",
     "check:stop-order-renumber": "node scripts/check-stop-order-renumber.mjs",
-    "check:pickup-defer": "node scripts/check-pickup-defer.mjs"
+    "check:pickup-defer": "node scripts/check-pickup-defer.mjs",
+    "check:shared-passes": "node scripts/check-shared-passes.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.71",

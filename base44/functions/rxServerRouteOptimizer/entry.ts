@@ -62,6 +62,7 @@ import {
   floorMinutesAtNow as sharedFloorMinutesAtNow,
   pickupGateWindow,
   deferEarlyPickups,
+  runSharedOrderingPasses,
   pickupWindowOrdersPickups,
   pickupFlexCloseMinutes,
 } from './routeRules.js';
@@ -2024,339 +2025,47 @@ Deno.serve(async (req) => {
       }
     };
 
-    // ── 4a1. PICKUP WINDOW RESCUE, LAST WORD ─────────────────────────────────
-    // Runs again after every ordering pass (not only inside resolveSequence), so
-    // no later pass can bury a pickup behind stops whose floors are later than
-    // its window start. Slot 0 stays pinned.
+    // ── 4a. ONE ORDERING PIPELINE (owner directive Dec 24 2026) ──────────────
+    // "Yes all three of the rope optimization engine should be using the same
+    // rules." These used to be eight separately maintained blocks (4a1 rescue,
+    // 4a2 floor chronology, 4a3 pickup re-assert, 4b pin, 4c cycling, 4d window
+    // ladder, 4e band 2-opt, 4e2 pickup defer) while the client engine ran a
+    // shorter list of its own, which is why the two engines disagreed on
+    // Sharuk's Dec 24 route. routeRules.runSharedOrderingPasses is now the only
+    // list and both engines call it; the AI path is covered too because its
+    // order is orderedStops here.
     try {
-      orderedStops = rescueLatePickupsServer(orderedStops, currentMinutes, _routeIsToday);
-    } catch (rescueErr: any) {
-      console.warn(`[rxServerRouteOptimizer] final pickup rescue skipped: ${rescueErr?.message || rescueErr}`);
-    }
-
-    // ── 4a2. FLOOR CHRONOLOGY GUARD (owner report Nov 30 2026) ───────────────
-    // "Stops with time windows later in the day are forcing stops with start times
-    // before now after them: a stop picked up at 10:30 lands behind a stop with a
-    // 1:30 start." A start time is a FLOOR, so an earlier floor can never sit
-    // behind a later one. Runs after every ordering pass, keeps slot 0 pinned, and
-    // only fires when an inversion of more than 15 minutes actually exists, so a
-    // correct order is never touched.
-    try {
-      const _floorOf = (st: any) => {
-        const m = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart);
-        if (!Number.isFinite(m)) return null;
-        // OWNER DIRECTIVE (Dec 14 2026): a start that has ALREADY PASSED is not a
-        // floor at all, so it can neither rank its stop nor be moved by this pass.
-        // Collapsing it to NOW (the Dec 9 2026 rule) still ranked it, and a tie at
-        // now preserved whatever order the windowless HERE answer happened to
-        // return, which is how Beverly landed ahead of 2717 Maple Way.
-        if (_routeIsToday && Number.isFinite(currentMinutes) && (m as number) < (currentMinutes as number)) return null;
-        return m as number;
-      };
-      const _inverted = orderedStops.some((a: any, i: number) => {
-        const fa = _floorOf(a);
-        if (!Number.isFinite(fa)) return false;
-        return orderedStops.slice(i + 1).some((b: any) => {
-          const fb = _floorOf(b);
-          return Number.isFinite(fb) && (fb as number) < (fa as number) - 15;
-        });
-      });
-      if (_inverted) {
-        // Only the stops that still carry a real floor trade places, and slot 0
-        // (the pinned/started stop) never moves. A stop whose start already passed
-        // has no floor and keeps its slot, so the pass can no longer drag it to the
-        // front or push it to the back.
-        const _slots = orderedStops
-          .map((st: any, i: number) => ({ st, i, f: _floorOf(st) }))
-          .filter((x: any) => Number.isFinite(x.f) && x.i > 0);
-        if (_slots.length >= 2) {
-          const _sorted = [..._slots].sort((a: any, b: any) => (a.f as number) - (b.f as number) || a.i - b.i);
-          const _next = orderedStops.slice();
-          _slots.forEach((slot: any, k: number) => { _next[slot.i] = _sorted[k].st; });
-          orderedStops = _next;
-          console.warn('[rxServerRouteOptimizer] floor chronology guard: re-sorted the floored stops in place (an earlier floor was sitting behind a later one)');
-        }
-      }
-    } catch (chronErr: any) {
-      console.warn(`[rxServerRouteOptimizer] floor chronology guard skipped: ${chronErr?.message || chronErr}`);
-    }
-
-    // ── 4a3. RE-ASSERT THE PICKUP RULES AFTER THE FLOOR GUARD (owner report
-    // Dec 1 2026): "there's a few pending stops for the Hamptons pickup that are
-    // before the pickup". The 4a2 floor guard sorts the whole route by window
-    // start floor and knows nothing about pickups, so a pending Hamptons stop
-    // floored at 12:00 (s5B) and one at 13:30 (Xaw) jumped AHEAD of the Hamptons
-    // pickup floored at 13:45 - positions 2 and 6 with the pickup at 8. That is
-    // the backtracking order the owner sees on the server engine. The two shared
-    // pickup constraints run again here, after every reordering pass, so nothing
-    // can leave a pending stop in front of the pickup that hands it the meds.
-    try {
-      orderedStops = sharedEnforcePickupBeforePending(orderedStops, {});
-      orderedStops = sharedEnforceIspBeforeIsd(orderedStops, {});
-      orderedStops = sharedEnforceInHandBeforePickup(orderedStops, {
+      const _passesBefore = orderedStops.map((st: any) => String(st?.puid || st?.id || '')).join(',');
+      orderedStops = runSharedOrderingPasses(orderedStops, {
+        nowMinutes: currentMinutes,
+        routeIsToday: _routeIsToday,
+        pinnedId: (explicitNextDeliveryId && !clearNextDeliveryLock) ? explicitNextDeliveryId : null,
+        log: (name: string) => console.warn(`[rxServerRouteOptimizer] shared pass: ${name}`),
         idOf: (st: any) => st?.id,
         patientOf: (st: any) => st?.patientId,
         puidOf: (st: any) => st?.puid,
         statusOf: (st: any) => st?.status,
-        isPickupOf: (st: any) => !!st?.isPickup,
-        pickupKeyOf: (st: any) => st?.stopId,
-        startOf: (st: any) => st?.deliveryTimeStart,
-        nextOf: (st: any) => !!st?.isNextDelivery,
-        nowMinutes: currentMinutes,
-      });
-      console.warn('[rxServerRouteOptimizer] pickup constraints re-asserted after the floor chronology guard');
-    } catch (reAssertErr: any) {
-      console.warn(`[rxServerRouteOptimizer] pickup re-assert skipped: ${reAssertErr?.message || reAssertErr}`);
-    }
-
-    // ── 4b. HARD RE-ASSERT THE PINNED NEXT STOP ──────────────────────────────
-    // OWNER REPORT (Nov 30 2026): "the optimizer is trying to put the pending
-    // stops all ahead of the rest, totally ignoring the isNextDelivery stop I am
-    // currently at" — Claudette came back as #11 at 16:34 with the Callingwood
-    // pending stops holding slots 2-8. The pinned stop is stitched first at step
-    // 1, but the post-passes (pickup-before-pending, pickup-window order,
-    // in-hand-before-pickup, ISP/ISD) can shuffle it back out of slot 0. Re-assert
-    // it last, together with its own pickup when that pickup is on the route, so
-    // the stop the driver has started is always first.
-    if (explicitNextDeliveryId && !clearNextDeliveryLock) {
-      const _pinIdx = orderedStops.findIndex((st: any) => String(st?.id) === String(explicitNextDeliveryId));
-      if (_pinIdx > 0) {
-        const _pinned = orderedStops[_pinIdx];
-        const _pinPuid = String((_pinned as any)?.puid || '');
-        const _pinPickupIdx = _pinPuid
-          ? orderedStops.findIndex((st: any, i: number) => i !== _pinIdx && (st?.isPickup === true || !st?.patientId) && String(st?.puid || '') === _pinPuid)
-          : -1;
-        const _pinPickup = _pinPickupIdx >= 0 ? orderedStops[_pinPickupIdx] : null;
-        orderedStops = orderedStops.filter((st: any, i: number) => i !== _pinIdx && i !== _pinPickupIdx);
-        orderedStops = _pinPickup ? [_pinPickup, _pinned, ...orderedStops] : [_pinned, ...orderedStops];
-        console.warn(`[rxServerRouteOptimizer] pinned next stop re-asserted at slot ${_pinPickup ? 2 : 1} (a post-pass had moved it to #${_pinIdx + 1})`);
-      }
-    }
-
-    // ── 4c. CYCLING BLOCK, FINAL WORD (owner report Nov 30 2026) ─────────────
-    // "One pickup and two stops are marked cycling and optimized in the right
-    // order, but then the cycling END marker is placed at the end of the remaining
-    // pending stops." The rescue and floor-chronology passes added today run AFTER
-    // the cycling block pass and can pull non-cycling pending stops (floored at
-    // their pickup +5) ahead of the end marker. Re-assert the loop LAST so it is
-    // always [start marker] cycling stops [end marker], with every driving stop
-    // after the end marker.
-    try {
-      const _cycIds = orderedStops.map((st: any) => String(st?.id)).join(',');
-      orderedStops = sharedEnforceCyclingBlock(orderedStops, {
-        idOf: (st: any) => st?.id,
-        notesOf: (st: any) => st?.deliveryNotes,
-        isMarkerOf: (st: any) => st?.isCyclingMarker === true,
-        transportModeOf: (st: any) => st?.transportMode,
-        statusOf: (st: any) => st?.status,
-      });
-      if (_cycIds !== orderedStops.map((st: any) => String(st?.id)).join(',')) {
-        console.warn('[rxServerRouteOptimizer] cycling block re-asserted after the rescue/chronology passes');
-      }
-    } catch (cycErr: any) {
-      console.warn(`[rxServerRouteOptimizer] final cycling block restore skipped: ${cycErr?.message || cycErr}`);
-    }
-
-    // ── 4d. WINDOW LADDER, FINAL WORD ON THE DRIVING TAIL ───────────────────
-    // OWNER REPORT (Dec 18 2026): "it's doing an extreme amount of backtracking by
-    // making me go all the way to Londonderry then Beverly then to a delivery near
-    // me ... it's ordering Londonderry before Beverly based on the time windows, it
-    // should be the other way around with the stop that's between them before them.
-    // It's actually Londonderry that's being squeezed in way too early."
-    // His 11:17 re-optimization came back with the Londonderry pickup (window
-    // 16:00-18:00) at position 10 and the Beverly pickup (14:00-15:30) at position
-    // 12, i.e. a stop whose window opens two hours later sitting in front of one
-    // that closes at 15:30 — the exact inversion the 4a2 floor guard exists to
-    // prevent. The later passes (4a3 pickup re-assert, 4b pin, 4c cycling block)
-    // run after it and can put the ladder back out, and the whole-route guard
-    // cannot simply be re-run because it also lifts stops across the cycling
-    // boundary.
-    // This pass is deliberately narrow: it only re-orders the DRIVING TAIL (every
-    // stop after the cycling end marker) and only permutes stops that carry a real
-    // window floor, so the loop, slot 0 and every windowless pending stop keep
-    // their exact slots.
-    try {
-      const _ladderIsToday = _routeIsToday;
-      const _ladderFloorOf = (st: any) => {
-        const m = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart);
-        if (!Number.isFinite(m)) return null;
-        if (_ladderIsToday && Number.isFinite(currentMinutes) && (m as number) < (currentMinutes as number)) return null;
-        return m as number;
-      };
-      let _ladderSplit = 0;
-      for (let i = 0; i < orderedStops.length; i++) {
-        const st: any = orderedStops[i];
-        if (st?.isCyclingMarker === true && /end/i.test(String(st?.deliveryNotes || ''))) { _ladderSplit = i + 1; break; }
-      }
-      // THE ROUTE HEAD IS NEVER PERMUTED BY THIS LADDER (owner report Dec 23 2026).
-      // The comment above already promised "the loop, slot 0 ... keep their exact
-      // slots", but with NO cycling end marker _ladderSplit is 0, so the "driving
-      // tail" was the WHOLE route and slot 0 was fair game. On Robert's Accept All
-      // the seven stops he had just accepted carry the accept stamp (02:12) while
-      // the pinned Hamptons pickup carries its store window (10:00), so this pass
-      // read 600 sitting in front of 132 as an inversion and sorted the pickup into
-      // slot 7 — "still sequencing the Hamptons pickup to stop #7". The pin
-      // re-assert at 4b runs BEFORE this pass, so the ladder silently undid it and
-      // the route came back with the flag on a stop in 7th place.
-      const _ladderLockIdx = (() => {
-        if (explicitNextDeliveryId && !clearNextDeliveryLock) {
-          const idx = orderedStops.findIndex((st: any) => String(st?.id) === String(explicitNextDeliveryId));
-          if (idx >= 0) return idx;
-        }
-        return _ladderSplit > 0 ? -1 : 0;
-      })();
-      const _ladderHead = orderedStops.slice(0, _ladderSplit);
-      const _ladderTail = orderedStops.slice(_ladderSplit);
-      const _ladderInverted = _ladderTail.some((a: any, i: number) => {
-        if (i === _ladderLockIdx) return false;
-        const fa = _ladderFloorOf(a);
-        if (!Number.isFinite(fa)) return false;
-        return _ladderTail.slice(i + 1).some((b: any, k: number) => {
-          if (i + 1 + k === _ladderLockIdx) return false;
-          const fb = _ladderFloorOf(b);
-          return Number.isFinite(fb) && (fb as number) < (fa as number) - 15;
-        });
-      });
-      if (_ladderInverted) {
-        const _ladderSlots = _ladderTail
-          .map((st: any, i: number) => ({ st, i, f: _ladderFloorOf(st) }))
-          .filter((x: any) => Number.isFinite(x.f) && x.i !== _ladderLockIdx);
-        if (_ladderSlots.length >= 2) {
-          const _ladderSorted = [..._ladderSlots].sort((a: any, b: any) => (a.f as number) - (b.f as number) || a.i - b.i);
-          const _ladderNext = _ladderTail.slice();
-          _ladderSlots.forEach((slot: any, k: number) => { _ladderNext[slot.i] = _ladderSorted[k].st; });
-          orderedStops = [..._ladderHead, ..._ladderNext];
-          console.warn('[rxServerRouteOptimizer] driving-tail window ladder repaired: a later window was sitting in front of an earlier one');
-        }
-      }
-    } catch (_ladderErr: any) {
-      console.warn(`[rxServerRouteOptimizer] driving-tail ladder skipped: ${_ladderErr?.message || _ladderErr}`);
-    }
-
-    // ── 4e. BAND 2-OPT (owner report Dec 21 2026) ───────────────────────────
-    // "Nothing changed it's still creating the exact same loop with stops number
-    // 29 30 and 31 being in the wrong order." The client repair pass shipped in
-    // w512 cannot reach this route: when server mode is armed the coordinator runs
-    // runServerSideOptimization and NEVER calls the client engine, so the client's
-    // repairClosingLoops never executes. Every log line for this route reads
-    // [ApiBudget] here=0 google=0, i.e. the client made no sequencing call at all
-    // and simply wrote the order this function returned. So the rule has to live
-    // on the engine that actually produces the order.
-    // Same rule as the client pass: the WINDOWS decide the bands and distance
-    // decides inside a band. A stop may only be reversed or relocated among stops
-    // carrying the SAME window (start and end), so no move can carry a stop across
-    // a window it has to respect. Slot 0 (the pinned next stop) and every cycling
-    // marker keep their slots, and a candidate order is rejected outright if any
-    // pickup would end up behind one of its own deliveries.
-    try {
-      const _bandKey = (st: any) => {
-        const s = parseTimeToMinutes(st?.windowStartRaw ?? st?.windowStart);
-        const e = parseTimeToMinutes(st?.windowEnd ?? st?.windowEndRaw);
-        return `${Number.isFinite(s) ? s : ''}|${Number.isFinite(e) ? e : ''}`;
-      };
-      const _bandMovable = (st: any) => st?.isCyclingMarker !== true;
-      const _orderLegal = (arr: any[]) => {
-        const firstPickup = new Map<string, number>();
-        arr.forEach((st: any, i: number) => {
-          const pu = String(st?.puid || '');
-          if (!st?.patientId && pu && !firstPickup.has(pu)) firstPickup.set(pu, i);
-        });
-        for (let i = 0; i < arr.length; i += 1) {
-          const st: any = arr[i];
-          if (!st?.patientId) continue;
-          const p = firstPickup.get(String(st?.puid || ''));
-          if (p != null && p > i) return false;
-        }
-        return true;
-      };
-      const _tourKm = (arr: any[]) => {
-        let total = 0;
-        let prev: any = null;
-        for (const st of arr) {
-          const la = Number(st?.lat), ln = Number(st?.lng);
-          if (!Number.isFinite(la) || !Number.isFinite(ln)) return Infinity;
-          if (prev) total += crowFliesKm(prev.lat, prev.lng, la, ln);
-          prev = { lat: la, lng: ln };
-        }
-        return total;
-      };
-      const _bandKeys = orderedStops.map(_bandKey);
-      let _bandBest = _tourKm(orderedStops);
-      if (Number.isFinite(_bandBest)) {
-        const _bandKmBefore = _bandBest;
-        let _bandMoves = 0;
-        for (let pass = 0; pass < 12; pass += 1) {
-          let _cand: any[] | null = null;
-          let _candKm = _bandBest;
-          for (let i = 1; i < orderedStops.length - 1; i += 1) {
-            if (!_bandMovable(orderedStops[i])) continue;
-            for (let j = i + 1; j < orderedStops.length; j += 1) {
-              if (!_bandMovable(orderedStops[j])) continue;
-              let _same = true;
-              for (let k = i; k <= j; k += 1) {
-                if (_bandKeys[k] !== _bandKeys[i] || !_bandMovable(orderedStops[k])) { _same = false; break; }
-              }
-              if (_same) {
-                const _span = orderedStops.slice(i, j + 1);
-                const _rev = [...orderedStops.slice(0, i), ..._span.slice().reverse(), ...orderedStops.slice(j + 1)];
-                const _revKm = _tourKm(_rev);
-                if (_revKm < _candKm - 0.05 && _orderLegal(_rev)) { _candKm = _revKm; _cand = _rev; }
-              }
-              let _relOk = true;
-              for (let k = i; k < j; k += 1) {
-                if (_bandKeys[k] !== _bandKeys[j] || !_bandMovable(orderedStops[k])) { _relOk = false; break; }
-              }
-              if (_relOk) {
-                const _cp = orderedStops.slice();
-                const [_moved] = _cp.splice(j, 1);
-                _cp.splice(i, 0, _moved);
-                const _cpKm = _tourKm(_cp);
-                if (_cpKm < _candKm - 0.05 && _orderLegal(_cp)) { _candKm = _cpKm; _cand = _cp; }
-              }
-            }
-          }
-          if (!_cand) break;
-          orderedStops = _cand;
-          for (let i = 0; i < orderedStops.length; i += 1) _bandKeys[i] = _bandKey(orderedStops[i]);
-          _bandBest = _candKm;
-          _bandMoves += 1;
-        }
-        if (_bandMoves > 0) {
-          console.warn(`[rxServerRouteOptimizer] band 2-opt: ${_bandMoves} pass(es), ${_bandKmBefore.toFixed(2)}km -> ${_bandBest.toFixed(2)}km (saved ${(_bandKmBefore - _bandBest).toFixed(2)}km) order=${orderedStops.map((st: any) => String(st?.puid || st?.id || '').slice(-3)).join(',')}`);
-        }
-      }
-    } catch (_bandErr: any) {
-      console.warn(`[rxServerRouteOptimizer] band 2-opt skipped: ${_bandErr?.message || _bandErr}`);
-    }
-
-    // ── 4e2. A PICKUP MAY NOT JUMP THE DELIVERIES IT CAN FOLLOW ─────────────
-    // OWNER REPORT (Dec 24 2026, Sharuk's route): "all of his deliveries get done
-    // before he goes out to Sherwood Park ... it keeps wanting to put Sherwood
-    // Park stores for the am delivery pickups before all of his deliveries even
-    // though there's plenty of time". Every pickup pass above only moves a pickup
-    // FORWARD; nothing pushed one back, so a far store's collection with a wide
-    // window could sit in front of the deliveries the driver was already beside.
-    // Runs last, before the draw, so the polylines are bought for this order.
-    try {
-      const _deferBefore = orderedStops.map((st: any) => String(st?.puid || st?.id || '')).join(',');
-      orderedStops = deferEarlyPickups(orderedStops, {
-        nowMinutes: currentMinutes,
-        idOf: (st: any) => st?.id,
         isPickupOf: (st: any) => _isPickupStopOf(st),
-        puidOf: (st: any) => st?.puid,
-        statusOf: (st: any) => st?.status,
-        startOf: (st: any) => st?.windowStartRaw ?? st?.windowStart ?? null,
+        pickupKeyOf: (st: any) => st?.stopId,
+        deliveryIdOf: (st: any) => st?.deliveryId,
+        startOf: (st: any) => st?.windowStartRaw ?? st?.windowStart ?? st?.deliveryTimeStart ?? null,
         endOf: (st: any) => st?.windowEnd ?? st?.windowEndRaw ?? null,
         coordsOf: (st: any) => (Number.isFinite(Number(st?.lat)) && Number.isFinite(Number(st?.lng))
           ? { lat: Number(st.lat), lng: Number(st.lng) } : null),
+        isMarkerOf: (st: any) => st?.isCyclingMarker === true,
+        notesOf: (st: any) => st?.deliveryNotes,
+        transportModeOf: (st: any) => st?.transportMode,
+        nextOf: (st: any) => st?.isNextDelivery,
         dwellOf: (st: any) => Number(st?.extraTime || (_isPickupStopOf(st) ? 15 : 5)),
+        unitOf: (st: any) => st?.unitNumber,
+        addressOf: (st: any) => st?.address,
       });
-      const _deferAfter = orderedStops.map((st: any) => String(st?.puid || st?.id || '')).join(',');
-      if (_deferBefore !== _deferAfter) {
-        console.warn(`[rxServerRouteOptimizer] [PickupDefer] moved a pickup behind the deliveries it can follow: ${_deferAfter.split(',').map((x: string) => x.slice(-3)).join(',')}`);
+      const _passesAfter = orderedStops.map((st: any) => String(st?.puid || st?.id || '')).join(',');
+      if (_passesBefore !== _passesAfter) {
+        console.warn(`[rxServerRouteOptimizer] shared ordering pipeline changed the order: ${_passesAfter.split(',').map((x: string) => x.slice(-3)).join(',')}`);
       }
-    } catch (_deferErr: any) {
-      console.warn(`[rxServerRouteOptimizer] pickup defer skipped: ${_deferErr?.message || _deferErr}`);
+    } catch (_passErr: any) {
+      console.warn(`[rxServerRouteOptimizer] shared ordering pipeline skipped: ${_passErr?.message || _passErr}`);
     }
 
     // ── 4f. THE FULL REDRAW (owner directive Dec 23 2026) ────────────────────

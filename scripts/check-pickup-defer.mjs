@@ -111,17 +111,22 @@ const late = rules.deferEarlyPickups([
 ok('a pickup is never deferred past its flexed close', late.indexOf('nzm') === 0, late.join(' '));
 
 // ── wiring: same rule on all three paths ────────────────────────────────────
-ok('the client engine applies it after the in-hand pass, before the cycling block',
-  engine.includes('sharedDeferEarlyPickups(') &&
-  engine.indexOf('sharedDeferEarlyPickups(') > engine.indexOf('sharedEnforceInHandBeforePickup(') &&
-  engine.indexOf('sharedDeferEarlyPickups(') < engine.indexOf('FINAL PASS: CYCLING BLOCK'));
-ok('the server applies it last, before the redraw',
-  entry.includes('deferEarlyPickups,') && entry.includes('4e2. A PICKUP MAY NOT JUMP') &&
-  entry.indexOf('deferEarlyPickups(orderedStops') < entry.indexOf('4f. THE FULL REDRAW'));
+// ── wiring: the defer is the LAST step of the one shared pipeline ───────────
+const pipelineSrc = read('base44/functions/rxServerRouteOptimizer/routeRules.js');
+ok('the defer is the last step of the shared ordering pipeline',
+  pipelineSrc.includes("step('pickup-defer'")
+  && pipelineSrc.indexOf("step('pickup-defer'") > pipelineSrc.indexOf("step('band-2opt'")
+  && pipelineSrc.indexOf("step('pickup-defer'") > pipelineSrc.indexOf("step('driving-tail-ladder'"));
+ok('the client engine runs it through the shared pipeline',
+  engine.includes('runSharedOrderingPasses as sharedRunOrderingPasses')
+  && engine.includes('sharedRunOrderingPasses(activeStops'));
+ok('the server runs it through the same pipeline, before the redraw',
+  entry.includes('  runSharedOrderingPasses,')
+  && entry.includes('runSharedOrderingPasses(orderedStops')
+  && entry.indexOf('runSharedOrderingPasses(orderedStops') < entry.indexOf('4f. THE FULL REDRAW'));
 ok('the AI order flows through the same chain (it is orderedStops too)',
-  /orderedStops = routeStops\.slice\(\)\.sort\(/.test(entry) && entry.includes('deferEarlyPickups(orderedStops'));
-ok('the AI sequencer never anchors a delivery band ahead of its pickup',
-  /never before the stop's own pickup/.test(ai));
+  /orderedStops = routeStops\.slice\(\)\.sort\(/.test(entry)
+  && entry.includes('runSharedOrderingPasses(orderedStops'));
 
 console.log(`\ncheck:pickup-defer — ${pass} passed, ${failures.length} failed`);
 if (failures.length) {

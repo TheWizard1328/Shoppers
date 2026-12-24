@@ -1608,6 +1608,11 @@ export function deferEarlyPickups(stops, adapters = {}) {
     endOf = (s) => s.windowEnd ?? s.delivery_time_end ?? null,
     coordsOf = null,
     dwellOf = (s) => (isPickupOf(s) ? 15 : 5),
+    // The caller knows its own record shape (patient_id on the client, patientId
+    // on the server), so it decides what counts as a live delivery. Reading
+    // patient_id here silently read FALSE on the server and switched the flexed
+    // pickup close off on that engine only.
+    hasActiveDelivery: hasActiveDeliveryAdapter = null,
     averageSpeedKph = 40,
     detourFactor = 1.3,
     maxMoves = 8,
@@ -1621,7 +1626,9 @@ export function deferEarlyPickups(stops, adapters = {}) {
     const m = parseTimeToMinutes(v || '');
     return Number.isFinite(m) && m > 0 ? m : null;
   };
-  const hasActiveDelivery = list.some((s) => !isPickupOf(s) && !s?.is_cycling_marker && !!s?.patient_id);
+  const hasActiveDelivery = hasActiveDeliveryAdapter === null
+    ? list.some((s) => !isPickupOf(s) && !s?.is_cycling_marker && !!s?.patient_id)
+    : !!hasActiveDeliveryAdapter(list);
   const closeOf = (st) => {
     const raw = toMin(endOf(st));
     if (!isPickupOf(st) || !hasActiveDelivery) return raw;
@@ -1722,4 +1729,375 @@ export function pickupFlexCloseMinutes({
     return e === null ? flexed : Math.max(e, flexed);
   }
   return e;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ONE ORDERING PIPELINE, THREE ENGINES (owner directive Dec 24 2026)
+// "Yes all three of the rope optimization engine should be using the same rules."
+//
+// Before this, the rules were shared but the LISTS were not: entry.ts ran its own
+// chain (4a1 rescue, 4a2 floor chronology, 4a3 pickup re-assert, 4b pin, 4c
+// cycling, 4d window ladder, 4e band 2-opt, 4e2 defer) and clientRouteEngine.js
+// ran a different one (pending, ISP/ISD, unit sort, pickup order, in-hand, defer,
+// cycling). The client also still carried a copy of rescueLatePickups that
+// nothing ever called. On Sharuk's Dec 24 route that drift is exactly why the
+// server answered "every delivery, then the collections" and the client answered
+// "Sherwood Park first": the passes that would have fixed it only existed on the
+// server. The list below is now the ONLY list. Both engines call it, and the AI
+// path gets it too because its order becomes orderedStops in the same chain.
+//
+// Every step is idempotent, so a caller may run the pipeline again after its own
+// extra work (the server does, after the polyline-drawing passes) without harm.
+export function runSharedOrderingPasses(stops, options = {}) {
+  const {
+    nowMinutes = null,
+    routeIsToday = false,
+    pinnedId = null,
+    log = () => {},
+    band2opt = true,
+    // ── adapters: the server's stops are camelCase, the client's are snake_case ──
+    idOf = (s) => s?.id,
+    patientOf = (s) => s?.patientId,
+    puidOf = (s) => s?.puid,
+    statusOf = (s) => s?.status,
+    isPickupOf = (s) => s?.isPickup === true,
+    pickupKeyOf = (s) => s?.stopId,
+    deliveryIdOf = (s) => s?.deliveryId,
+    startOf = (s) => s?.windowStart ?? s?.deliveryTimeStart ?? null,
+    endOf = (s) => s?.windowEnd ?? null,
+    coordsOf = (s) => (Number.isFinite(Number(s?.lat)) && Number.isFinite(Number(s?.lng))
+      ? { lat: Number(s.lat), lng: Number(s.lng) } : null),
+    isMarkerOf = (s) => s?.isCyclingMarker === true,
+    notesOf = (s) => s?.deliveryNotes,
+    transportModeOf = (s) => s?.transportMode,
+    nextOf = (s) => s?.isNextDelivery,
+    dwellOf = (s) => Number(s?.extraTime || (isPickupOf(s) ? 15 : 5)),
+    unitOf = (s) => s?.unitNumber,
+    addressOf = (s) => s?.address,
+    // The unit micro-sort must never touch a pickup, a cycling marker or a
+    // finished stop: the server's own 3d call restricts it the same way, and a
+    // blanket `true` here let it reorder collections on the way through.
+    unitEligible = (st) => !isPickupOf(st) && isMarkerOf(st) !== true
+      && ['pending', 'en_route', 'in_transit'].includes(String(statusOf(st) || '').toLowerCase()),
+  } = options || {};
+
+  let out = Array.isArray(stops) ? stops.slice() : [];
+  if (out.length < 2) return out;
+  // one definition of "the route carries a live delivery", taken from the
+  // caller's own record shape, so the flexed pickup close behaves identically
+  // on the client (patient_id) and the server (patientId).
+  const hasActiveDelivery = (list) => list.some((s) => !isPickupOf(s) && isMarkerOf(s) !== true && !!patientOf(s));
+  const step = (name, fn) => {
+    try {
+      const before = out;
+      out = fn(out) || out;
+      if (before !== out) log(name);
+    } catch (err) {
+      log(`${name} skipped: ${err?.message || err}`);
+    }
+  };
+
+  // 1-5. the pickup constraints, in the order both engines already agreed on
+  step('pending-follows-pickup', (list) => enforcePickupBeforePendingDeliveries(list, { idOf, patientOf, puidOf, statusOf, isPickupOf, pickupKeyOf }));
+  step('isp-before-isd', (list) => enforceIspBeforeIsd(list, { idOf, deliveryIdOf, puidOf, stopIdOf: pickupKeyOf }));
+  step('unit-micro-sort', (list) => unitNumberMicroSort(list, { idOf, unitOf, addressOf, coordsOf, puidOf, eligible: unitEligible }));
+  step('pickups-ascending', (list) => enforcePickupWindowOrder(list, { isPickupOf, statusOf, startOf }));
+  step('in-hand-before-pickup', (list) => enforceInHandBeforeItsPickup(list, {
+    idOf, patientOf, puidOf, statusOf, isPickupOf, pickupKeyOf, startOf, nextOf, nowMinutes,
+    latOf: (s) => coordsOf(s)?.lat, lngOf: (s) => coordsOf(s)?.lng,
+  }));
+
+  // 6. a collection that would be missed moves AHEAD (server 4a1)
+  step('late-pickup-rescue', (list) => rescueLatePickupsShared(list, { nowMinutes, routeIsToday, idOf, isPickupOf, puidOf, statusOf, startOf, endOf, coordsOf, dwellOf, hasActiveDelivery }));
+
+  // 7. an earlier start can never sit behind a later one (server 4a2)
+  step('floor-chronology', (list) => enforceFloorChronology(list, { nowMinutes, routeIsToday, startOf }));
+
+  // 8. the floor guard knows nothing about pickups, so re-assert them (4a3)
+  step('pickups-reassert', (list) => {
+    let next = enforcePickupBeforePendingDeliveries(list, { idOf, patientOf, puidOf, statusOf, isPickupOf, pickupKeyOf });
+    next = enforceIspBeforeIsd(next, { idOf, deliveryIdOf, puidOf, stopIdOf: pickupKeyOf });
+    return enforceInHandBeforeItsPickup(next, {
+      idOf, patientOf, puidOf, statusOf, isPickupOf, pickupKeyOf, startOf, nextOf, nowMinutes,
+      latOf: (s) => coordsOf(s)?.lat, lngOf: (s) => coordsOf(s)?.lng,
+    });
+  });
+
+  // 9. the pinned next stop holds its slot (server 4b)
+  step('pin-next-stop', (list) => pinPinnedStop(list, { pinnedId, idOf }));
+
+  // 10. a cycling loop stays whole (server 4c)
+  step('cycling-block', (list) => enforceCyclingBlock(list, { idOf, notesOf, isMarkerOf, transportModeOf, statusOf }));
+
+  // 11. the driving tail cannot run later windows in front of earlier ones (4d)
+  step('driving-tail-ladder', (list) => enforceDrivingTailLadder(list, {
+    nowMinutes, routeIsToday, pinnedId, startOf, isMarkerOf, notesOf,
+  }));
+
+  // 12. inside one window band, distance decides (server 4e)
+  if (band2opt) step('band-2opt', (list) => bandTwoOpt(list, { patientOf, puidOf, coordsOf, isMarkerOf, startOf, endOf }));
+
+  // 13. a pickup may not jump the deliveries it can follow (4e2, Dec 24 2026)
+  step('pickup-defer', (list) => deferEarlyPickups(list, {
+    nowMinutes, idOf, isPickupOf, puidOf, statusOf, startOf, endOf, coordsOf, dwellOf, hasActiveDelivery,
+  }));
+
+  return out;
+}
+
+// A collection whose flexed close the forward clock would miss is pulled ahead of
+// the stops whose own floors are later than its start (server 4a1, client parity).
+export function rescueLatePickupsShared(stops, adapters = {}) {
+  const {
+    nowMinutes = null, routeIsToday = false,
+    idOf = (s) => s?.id,
+    isPickupOf = (s) => s?.isPickup === true,
+    puidOf = (s) => s?.puid,
+    statusOf = (s) => s?.status,
+    startOf = (s) => s?.windowStart ?? null,
+    endOf = (s) => s?.windowEnd ?? null,
+    coordsOf = () => null,
+    dwellOf = (s) => (isPickupOf(s) ? 15 : 5),
+    hasActiveDelivery: hasActiveDeliveryAdapter = null,
+  } = adapters || {};
+  const list = Array.isArray(stops) ? stops.slice() : [];
+  if (list.length < 3 || !Number.isFinite(Number(nowMinutes))) return list;
+  if (list.filter((s) => isPickupOf(s)).length < 2) return list; // a lone pickup keeps its slot
+  const toMin = (v) => { const m = parseTimeToMinutes(v || ''); return Number.isFinite(m) && m > 0 ? m : null; };
+  const hasActiveDelivery = hasActiveDeliveryAdapter === null
+    ? list.some((s) => !isPickupOf(s) && !s?.is_cycling_marker && !!s?.patient_id)
+    : !!hasActiveDeliveryAdapter(list);
+  const startOfStop = (st) => {
+    const m = toMin(startOf(st));
+    if (!Number.isFinite(m)) return null;
+    if (routeIsToday && Number.isFinite(Number(nowMinutes)) && m < Number(nowMinutes)) return Number(nowMinutes);
+    return m;
+  };
+  const endOfStop = (st) => {
+    const raw = toMin(endOf(st));
+    if (isPickupOf(st) && hasActiveDelivery) {
+      const flexed = pickupFlexCloseMinutes({ startMin: startOfStop(st), endMin: raw, hasActiveDelivery: true });
+      return Number.isFinite(flexed) ? flexed : raw;
+    }
+    return raw;
+  };
+  const travel = (a, b) => {
+    const ca = coordsOf(a); const cb = coordsOf(b);
+    if (!ca || !cb) return 0;
+    const km = crowFliesKm(ca, cb);
+    return Number.isFinite(km) ? Math.ceil((km / 40) * 60 * 1.3) : 0;
+  };
+  const arrivals = (order) => {
+    const out = []; let t = Number(nowMinutes);
+    for (let i = 0; i < order.length; i += 1) {
+      if (i > 0) t += travel(order[i - 1], order[i]);
+      const st = startOfStop(order[i]);
+      if (Number.isFinite(st) && t < st) t = st;
+      out[i] = t;
+      t += Number(dwellOf(order[i])) || 0;
+    }
+    return out;
+  };
+  let order = list;
+  let moved = false;
+  for (let guard = 0; guard < order.length; guard += 1) {
+    const arr = arrivals(order);
+    const idx = order.findIndex((st, i) => i > 1 && isPickupOf(st)
+      && Number.isFinite(endOfStop(st)) && arr[i] > endOfStop(st) - 2);
+    if (idx < 0) break;
+    const pk = order[idx];
+    const pkStart = startOfStop(pk);
+    let target = idx;
+    while (target - 1 >= 1) {
+      const prev = order[target - 1];
+      const ps = startOfStop(prev);
+      if (Number.isFinite(pkStart) && Number.isFinite(ps) && ps <= pkStart) break;
+      target -= 1;
+      const trial = order.slice(); trial.splice(idx, 1); trial.splice(target, 0, pk);
+      if (arrivals(trial)[target] <= endOfStop(pk) - 2) break;
+    }
+    if (target === idx) break;
+    const trial = order.slice(); trial.splice(idx, 1); trial.splice(target, 0, pk);
+    order = trial; moved = true;
+  }
+  return order;
+}
+
+// An earlier start may never sit behind a later one. Only stops that still carry
+// a real floor trade places and slot 0 never moves, so a correct order is never
+// touched (server 4a2).
+export function enforceFloorChronology(stops, { nowMinutes = null, routeIsToday = false, startOf = (s) => s?.windowStart } = {}) {
+  const list = Array.isArray(stops) ? stops.slice() : [];
+  if (list.length < 3) return list;
+  const floorOf = (st) => {
+    const m = parseTimeToMinutes(startOf(st) || '');
+    if (!Number.isFinite(m) || m <= 0) return null;
+    if (routeIsToday && Number.isFinite(Number(nowMinutes)) && m < Number(nowMinutes)) return null;
+    return m;
+  };
+  const inverted = list.some((a, i) => {
+    const fa = floorOf(a);
+    if (!Number.isFinite(fa)) return false;
+    return list.slice(i + 1).some((b) => {
+      const fb = floorOf(b);
+      return Number.isFinite(fb) && fb < fa - 15;
+    });
+  });
+  if (!inverted) return list;
+  const slots = list.map((st, i) => ({ st, i, f: floorOf(st) })).filter((x) => Number.isFinite(x.f) && x.i > 0);
+  if (slots.length < 2) return list;
+  const sorted = [...slots].sort((a, b) => a.f - b.f || a.i - b.i);
+  const next = list.slice();
+  slots.forEach((slot, k) => { next[slot.i] = sorted[k].st; });
+  return next;
+}
+
+// The pinned next stop holds the slot it was given (server 4b).
+export function pinPinnedStop(stops, { pinnedId = null, idOf = (s) => s?.id } = {}) {
+  const list = Array.isArray(stops) ? stops.slice() : [];
+  if (!pinnedId || list.length < 2) return list;
+  const idx = list.findIndex((st) => String(idOf(st)) === String(pinnedId));
+  if (idx <= 0) return list;
+  const pinned = list[idx];
+  const next = list.slice();
+  next.splice(idx, 1);
+  next.unshift(pinned);
+  return next;
+}
+
+// On the driving tail (everything after a cycling end marker) a later window may
+// not sit in front of an earlier one. Only stops with a real floor permute, the
+// loop keeps its block and the pinned stop keeps its slot (server 4d).
+export function enforceDrivingTailLadder(stops, {
+  nowMinutes = null, routeIsToday = false, pinnedId = null,
+  startOf = (s) => s?.windowStart, isMarkerOf = (s) => s?.isCyclingMarker === true, notesOf = (s) => s?.deliveryNotes,
+} = {}) {
+  const list = Array.isArray(stops) ? stops.slice() : [];
+  if (list.length < 3) return list;
+  const floorOf = (st) => {
+    const m = parseTimeToMinutes(startOf(st) || '');
+    if (!Number.isFinite(m) || m <= 0) return null;
+    if (routeIsToday && Number.isFinite(Number(nowMinutes)) && m < Number(nowMinutes)) return null;
+    return m;
+  };
+  let split = 0;
+  for (let i = 0; i < list.length; i += 1) {
+    if (isMarkerOf(list[i]) === true && /end/i.test(String(notesOf(list[i]) || ''))) { split = i + 1; break; }
+  }
+  let lockIdx = split > 0 ? -1 : 0;
+  if (pinnedId) {
+    const idx = list.findIndex((st) => String(st?.id) === String(pinnedId));
+    if (idx >= 0) lockIdx = idx;
+  }
+  const head = list.slice(0, split);
+  const tail = list.slice(split);
+  const localLock = lockIdx >= split ? lockIdx - split : lockIdx;
+  const inverted = tail.some((a, i) => {
+    if (i === localLock) return false;
+    const fa = floorOf(a);
+    if (!Number.isFinite(fa)) return false;
+    return tail.slice(i + 1).some((b, k) => {
+      if (i + 1 + k === localLock) return false;
+      const fb = floorOf(b);
+      return Number.isFinite(fb) && fb < fa - 15;
+    });
+  });
+  if (!inverted) return list;
+  const slots = tail.map((st, i) => ({ st, i, f: floorOf(st) })).filter((x) => Number.isFinite(x.f) && x.i !== localLock);
+  if (slots.length < 2) return list;
+  const sorted = [...slots].sort((a, b) => a.f - b.f || a.i - b.i);
+  const nextTail = tail.slice();
+  slots.forEach((slot, k) => { nextTail[slot.i] = sorted[k].st; });
+  return [...head, ...nextTail];
+}
+
+// Inside one window band (same start and end) distance decides: reverse or
+// relocate, never across a window, never across a cycling marker, and never an
+// order that puts a pickup behind one of its own deliveries (server 4e).
+export function bandTwoOpt(stops, {
+  patientOf = (s) => s?.patientId,
+  puidOf = (s) => s?.puid,
+  coordsOf = () => null,
+  isMarkerOf = (s) => s?.isCyclingMarker === true,
+  startOf = (s) => s?.windowStart,
+  endOf = (s) => s?.windowEnd,
+} = {}) {
+  const list = Array.isArray(stops) ? stops.slice() : [];
+  if (list.length < 4) return list;
+  const bandKey = (st) => {
+    const s = parseTimeToMinutes(startOf(st) || '');
+    const e = parseTimeToMinutes(endOf(st) || '');
+    return `${Number.isFinite(s) ? s : ''}|${Number.isFinite(e) ? e : ''}`;
+  };
+  const movable = (st) => isMarkerOf(st) !== true;
+  const orderLegal = (arr) => {
+    const firstPickup = new Map();
+    arr.forEach((st, i) => {
+      const pu = String(puidOf(st) || '');
+      if (!patientOf(st) && pu && !firstPickup.has(pu)) firstPickup.set(pu, i);
+    });
+    for (let i = 0; i < arr.length; i += 1) {
+      const st = arr[i];
+      if (!patientOf(st)) continue;
+      const p = firstPickup.get(String(puidOf(st) || ''));
+      if (p != null && p > i) return false;
+    }
+    return true;
+  };
+  const tourKm = (arr) => {
+    let total = 0;
+    let prev = null;
+    for (const st of arr) {
+      const c = coordsOf(st);
+      if (!c || !Number.isFinite(c.lat) || !Number.isFinite(c.lng)) return Infinity;
+      if (prev) {
+        const km = crowFliesKm(prev, c); // two POINT objects, never four numbers
+        if (!Number.isFinite(km)) return Infinity;
+        total += km;
+      }
+      prev = c;
+    }
+    return total;
+  };
+  let best = tourKm(list);
+  if (!Number.isFinite(best)) return list;
+  let keys = list.map(bandKey);
+  let order = list;
+  let moves = 0;
+  for (let pass = 0; pass < 12; pass += 1) {
+    let cand = null;
+    let candKm = best;
+    for (let i = 1; i < order.length - 1; i += 1) {
+      if (!movable(order[i])) continue;
+      for (let j = i + 1; j < order.length; j += 1) {
+        if (!movable(order[j])) continue;
+        let same = true;
+        for (let k = i; k <= j; k += 1) {
+          if (keys[k] !== keys[i] || !movable(order[k])) { same = false; break; }
+        }
+        if (!same) continue;
+        const span = order.slice(i, j + 1);
+        const reversed = [...order.slice(0, i), ...span.slice().reverse(), ...order.slice(j + 1)];
+        const revKm = tourKm(reversed);
+        if (revKm < candKm - 0.05 && orderLegal(reversed)) { candKm = revKm; cand = reversed; }
+        let relOk = true;
+        for (let k = i; k < j; k += 1) {
+          if (keys[k] !== keys[j] || !movable(order[k])) { relOk = false; break; }
+        }
+        if (relOk) {
+          const cp = order.slice();
+          const [moved] = cp.splice(j, 1);
+          cp.splice(i, 0, moved);
+          const cpKm = tourKm(cp);
+          if (cpKm < candKm - 0.05 && orderLegal(cp)) { candKm = cpKm; cand = cp; }
+        }
+      }
+    }
+    if (!cand) break;
+    order = cand;
+    keys = order.map(bandKey);
+    best = candKm;
+    moves += 1;
+  }
+  return order;
 }

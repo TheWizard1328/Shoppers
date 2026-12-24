@@ -27,6 +27,7 @@ import {
   pickupWindowOrdersPickups,
   pickupFlexCloseMinutes,
   deferEarlyPickups as sharedDeferEarlyPickups,
+  runSharedOrderingPasses as sharedRunOrderingPasses,
 } from '../../../base44/functions/rxServerRouteOptimizer/routeRules.js';
 import { edmontonNowMinutes, edmontonNowHHmm, edmontonTodayKey, edmontonOffsetStringForWallDate } from './albertaTime';
 import { getLegTravelMinutes, SAME_ADDRESS_TRAVEL_MINUTES } from './legTravelMinutes';
@@ -3042,175 +3043,59 @@ let _inheritedWindowCount = 0;
     delivery_time_eta: stageEtaMap.get(stop.delivery.id) || stop.delivery.delivery_time_eta
   }));
 
-  // ── SHARED RULE: pending deliveries follow their pickup ───────────────────
-  // A pending stop can't precede its own source pickup on the live route
-  // (owner Oct 21 2026 'mixed up set of deliveries'). In-hand stops are free.
-  activeStops = sharedEnforcePickupBeforePending(activeStops, {
-    idOf: (st) => st.id,
-    patientOf: (st) => st.patient_id,
-    puidOf: (st) => st.puid,
-    statusOf: (st) => st.status,
-    // A pickup is a stop with no patient — `st.isPickup` only exists on the routeStops
-    // WRAPPER, never on the delivery record, so the old adapter matched no pickups and
-    // this rule was a no-op (owner report Nov 24 2026).
-    isPickupOf: (st) => isPickupRecord(st),
-    pickupKeyOf: (st) => st.stop_id,
-  });
-
-  // ── Enforce ISP-before-ISD ordering ──────────────────────────────────────
-  // The HERE optimizer treats ISP and ISD as independent stops and may sequence ISD before
-  // ISP-before-ISD ordering constraint (SHARED RULE: routeRules.js
-  // enforceIspBeforeIsd). ISD.puid === ISP.stop_id — the drop-off must never
-  // precede its source pickup.
-  activeStops = sharedEnforceIspBeforeIsd(activeStops, {
-    deliveryIdOf: (st) => st.delivery_id,
-    puidOf: (st) => st.puid,
-    stopIdOf: (st) => st.stop_id,
-  });
-
-  // ── WINDOW ORDER (owner spec Nov 3 2026) ─────────────────────────────────
-  // Windows are HERE's job now: they ride along with the waypoints, so the
-  // pickup/ISP swaps below cannot silently break a window and nothing needs a
-  // second sort or a hoist pass here. Hard constraints that remain below are
-  // purely about WHAT CAN PHYSICALLY HAPPEN (pickup before its delivery, an
-  // in-hand stop before nothing, the cycling block), not about time.
-
-  // ── SHARED RULE: UNIT-NUMBER MICRO-SORT (owner spec Nov 2 2026) ───────────
-  // Stops that share an address or GPS point are subsorted by unit number
-  // (210 -> 222 -> 312 -> 336) so the driver walks one building in order.
-  // PARITY (owner report Nov 3 2026: server and client gave different orders
-  // for the same stops): this pass existed ONLY on the server engine, so every
-  // multi-unit building could order differently engine to engine. Same call,
-  // same fields, same position (after ISP/ISD, before the in-hand repair).
+  // ── ONE ORDERING PIPELINE (owner directive Dec 24 2026) ───────────────────
+  // "Yes all three of the rope optimization engine should be using the same rules."
+  // This engine used to run its own list of passes while entry.ts ran a longer
+  // one, so the client was missing the late-pickup rescue, the floor chronology
+  // guard, the pickup re-assert, the pin re-assert, the driving-tail window
+  // ladder and the band 2-opt entirely — and it still carried a dead copy of the
+  // rescue that nothing called. On Sharuk's Dec 24 route that is exactly why the
+  // server answered "every delivery, then the collections" and the client put
+  // Sherwood Park first. routeRules.runSharedOrderingPasses is now the only list:
+  // pending-follows-pickup, ISP/ISD, unit sort, pickups ascending, in-hand,
+  // late-pickup rescue, floor chronology, pickup re-assert, pin, cycling block,
+  // driving-tail ladder, band 2-opt, pickup defer. The server calls the same
+  // function with the same adapters, and the AI path gets it too because its
+  // order becomes orderedStops in that chain.
   try {
-    sharedUnitNumberMicroSort(activeStops, {
-      idOf: (st) => st?.id,
-      unitOf: (st) => st?.unit_number || patientMap.get(st?.patient_id)?.unit_number || null,
-      addressOf: (st) => st?.patient_address || patientMap.get(st?.patient_id)?.address || null,
-      coordsOf: (st) => (Number.isFinite(Number(st?.lat)) && Number.isFinite(Number(st?.lng))
-        ? { lat: Number(st.lat), lng: Number(st.lng) } : null),
-      puidOf: (st) => st?.puid || null,
-      eligible: (st) => !!st && !st.isPickup && !st.is_cycling_marker &&
-        ['pending', 'en_route', 'in_transit'].includes(String(st?.status || '').toLowerCase()) &&
-        String(st?.delivery_id || '').toUpperCase().startsWith('DID'),
-    });
-  } catch (unitErr) {
-    console.warn(`[clientRouteEngine] ${source} — unit micro-sort skipped: ${unitErr?.message || unitErr}`);
-  }
-
-  // ── SHARED RULE (owner directive Nov 4 2026): unfilled pickups stay in ─────
-  // ascending WINDOW START order — at route start and in every live re-sequence.
-  // Pickup windows are ordering signals only; their end times are not absolute.
-  activeStops = sharedEnforcePickupWindowOrder(activeStops, {
-    isPickupOf: (st) => !!st.isPickup,
-    statusOf: (st) => st.status || st.delivery?.status,
-    startOf: (st) => st.delivery_time_start,
-    parseStart: parseTimeToMinutes,
-  });
-
-  // ── SHARED RULE (owner directive Nov 3 2026): an IN-HAND stop is never ────
-  // dragged behind its own pickup. The pickup-first constraint only exists
-  // because the driver cannot deliver meds still on the store shelf; an
-  // en_route/in_transit stop already holds them, so its own window decides its
-  // position. Runs LAST so no earlier swap can leave it behind the pickup.
-  //
-  // OWNER REPORT (Dec 3 2026): "is there still a rule in the route optimizer that
-  // forces a delivery to only be optimized after its pickup? ... only pending
-  // stops should be optimized after pickups ... there should be no gate preventing
-  // an in-transit delivery from being delivered before its pickup." Ali
-  // Abrishamian's Tuesday retry was in_transit with a 13:30 start against the
-  // Londonderry 16:00 pickup and still sat at stop_order 11 behind the pickup at
-  // 10. This pass was DEAD: the isPickupOf adapter read `st.isPickup` off a RAW
-  // delivery record, where it is always undefined (a pickup is simply a stop with
-  // no patient), so pickupByKey was empty and the rule returned the list
-  // untouched. Exactly the bug that made the pending rule a no-op until Nov 24.
-  // Coordinates are resolved here as well, because raw deliveries carry none and
-  // the rule then falls back to "immediately before the pickup" instead of the
-  // cheapest slot ahead of it.
-  activeStops = sharedEnforceInHandBeforePickup(activeStops, {
-    idOf: (st) => st.id,
-    patientOf: (st) => st.patient_id,
-    puidOf: (st) => st.puid,
-    statusOf: (st) => st.status,
-    // A pickup is a stop with NO patient — `isPickup` only exists on routeStops
-    // wrappers, never on a delivery record (same fix as the pending rule).
-    isPickupOf: (st) => isPickupRecord(st),
-    pickupKeyOf: (st) => st.stop_id,
-    startOf: (st) => st.delivery_time_start,
-    nextOf: (st) => st.isNextDelivery === true,
-    nowMinutes: currentMinutes,
-    parseStart: parseTimeToMinutes,
-    latOf: (st) => {
-      const c = getDeliveryCoords(st, patientMap, storeMap);
-      return c ? c.lat : null;
-    },
-    lngOf: (st) => {
-      const c = getDeliveryCoords(st, patientMap, storeMap);
-      return c ? c.lon : null;
-    },
-  });
-
-
-  // ── SHARED RULE (owner report Dec 24 2026): a pickup may not jump the ──────
-  // deliveries it can follow. "all of his deliveries get done before he goes out
-  // to Sherwood Park ... it keeps wanting to put Sherwood Park stores for the am
-  // delivery pickups before all of his deliveries even though there's plenty of
-  // time". Runs after every other ordering pass (the rescue above only ever pulls
-  // a pickup FORWARD) and before the cycling block, so the polylines drawn below
-  // are bought for this order. Server parity: entry.ts 4e2.
-  try {
-    const _deferBefore = activeStops.map((st) => String(st?.id)).join(',');
-    activeStops = sharedDeferEarlyPickups(activeStops, {
+    const _pipelineBefore = activeStops.map((st) => String(st.id)).join(',');
+    activeStops = sharedRunOrderingPasses(activeStops, {
       nowMinutes: currentMinutes,
+      // Computed here, not read from the polyline block's own routeIsToday: that
+      // one is declared inside a nested block, and a free variable would build
+      // green (Rollup does not check it) and then throw at runtime.
+      routeIsToday: deliveryDate === getEdmontonTodayDateString(),
+      pinnedId: activeStops.find((st) => st?.isNextDelivery === true)?.id ?? null,
+      log: (name) => console.log(`[clientRouteEngine] ${source} — shared pass: ${name}`),
+      // the client's stops are flat snake_case records
       idOf: (st) => st?.id,
-      isPickupOf: (st) => isPickupRecord(st),
+      patientOf: (st) => st?.patient_id,
       puidOf: (st) => st?.puid,
       statusOf: (st) => st?.status,
+      isPickupOf: (st) => isPickupRecord(st),
+      pickupKeyOf: (st) => st?.stop_id,
+      deliveryIdOf: (st) => st?.delivery_id,
       startOf: (st) => st?.delivery_time_start ?? null,
       endOf: (st) => st?.delivery_time_end ?? null,
       coordsOf: (st) => {
         const cd = getDeliveryCoords(st, patientMap, storeMap);
         return cd ? { lat: cd.lat, lng: cd.lon } : null;
       },
-      dwellOf: (st) => Number(st?.extra_time || (isPickupRecord(st) ? 15 : 5)),
-    });
-    const _deferAfter = activeStops.map((st) => String(st?.id)).join(',');
-    if (_deferBefore !== _deferAfter) {
-      console.log(`[clientRouteEngine] ${source} — pickup deferred behind the deliveries it can follow`);
-    }
-  } catch (_deferErr) {
-    console.warn(`[clientRouteEngine] ${source} — pickup defer skipped:`, _deferErr?.message || _deferErr);
-  }
-
-  // ── FINAL PASS: CYCLING BLOCK STRUCTURE (owner report Nov 3 2026) ─────────
-  // "the cycling stops keep getting optimized outside the loop, non-cycling
-  // stops before the cycling stops instead of after the cycling end marker" —
-  // on both the manual optimize FAB and the Start button. Every pass above
-  // reorders individual stops by window / pickup / ISP / unit / in-hand and has
-  // no idea the loop is structural, so any of them can drop a driving stop into
-  // the block or leave a cycling stop outside it. The shared rule runs LAST and
-  // restores [start marker] → [cycling stops] → [end marker] → [driving stops],
-  // keeping each group's internal order (SHARED RULE: routeRules.js
-  // enforceCyclingBlock — identical on the server engine).
-  try {
-    const _cycBefore = activeStops.map((st) => String(st.id)).join(',');
-    activeStops = sharedEnforceCyclingBlock(activeStops, {
-      idOf: (st) => st?.id,
-      notesOf: (st) => st?.delivery_notes,
-      // OWNER REPORT (Dec 4 2026): the flag alone let a loop read as a plain
-      // driving route when a lighter local record had dropped it. The marker's
-      // own note is the durable signal, so either one marks the stop.
       isMarkerOf: (st) => st?.is_cycling_marker === true
         || /cycling\s+route\s+(start|end)/i.test(String(st?.delivery_notes || '')),
+      notesOf: (st) => st?.delivery_notes,
       transportModeOf: (st) => st?.transport_mode,
-      statusOf: (st) => st?.status,
+      nextOf: (st) => st?.isNextDelivery,
+      dwellOf: (st) => Number(st?.extra_time || (isPickupRecord(st) ? 15 : 5)),
+      unitOf: (st) => st?.unit_number,
+      addressOf: (st) => st?.address,
     });
-    const _cycAfter = activeStops.map((st) => String(st.id)).join(',');
-    if (_cycBefore !== _cycAfter) {
-      console.log(`[clientRouteEngine] ${source} — cycling block restored: [start] cycling stops [end] then driving stops (a later ordering pass had scattered the loop)`);
+    const _pipelineAfter = activeStops.map((st) => String(st.id)).join(',');
+    if (_pipelineBefore !== _pipelineAfter) {
+      console.log(`[clientRouteEngine] ${source} — shared ordering pipeline changed the order`);
     }
-  } catch (cycErr) {
-    console.warn('[clientRouteEngine] cycling block enforcement skipped:', cycErr?.message || cycErr);
+  } catch (_passErr) {
+    console.warn(`[clientRouteEngine] ${source} — shared ordering pipeline skipped:`, _passErr?.message || _passErr);
   }
 
   // Use max completed stop_order + 1 (not just count) to avoid collisions when
