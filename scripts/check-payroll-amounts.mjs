@@ -69,6 +69,19 @@ ok('the snapshot is declared BEFORE the state that reads it (TDZ trap)', (() => 
   return decl > 0 && firstUse > 0 && decl < firstUse;
 })());
 
+
+// ── the fee pool must be fresh, and must explain its own arithmetic ──────────
+const metricsFn = readFileSync(join(root, 'base44/functions/getAdminMetricsAndPayrollData/entry.ts'), 'utf8');
+const metricsPanel = readFileSync(join(root, 'src/components/admin/StoreMetricsPanel.jsx'), 'utf8');
+ok('the current month is not cached for hours', /CURRENT_MONTH_CACHE_TTL_MS = 3 \* 60 \* 1000;/.test(metricsFn));
+ok('a manual refresh bypasses the metrics cache', /bypassCache: options\.forceFresh === true/.test(metricsFn) && /forceFresh: shouldManualFullRefresh === true/.test(metricsFn));
+ok('the pool reports its billable count per month', /monthlyBillable: Array\(12\)\.fill\(0\)/.test(metricsFn) && /monthlyBillable\[monthIndex\] \+= 1/.test(metricsFn));
+ok('the merged pool sums monthlyBillable too', /monthlyBillable: Array\(12\)\.fill\(0\)\.map/.test(metricsFn));
+ok('Admin Metrics refreshes itself instead of waiting for a click', /setInterval\(\(\) => \{ if \(!document\.hidden\) loadMetrics\(true\); \}, 90 \* 1000\)/.test(metricsPanel));
+ok('Admin Metrics re-gathers on focus', /window\.addEventListener\('focus', onFocus\)/.test(metricsPanel));
+ok('the payroll page re-gathers the pool on focus', /const refreshPool = \(\) =>/.test(card) && /forceRefreshCurrentYear: true/.test(card));
+ok('the fee row shows the billable count', /selectedMonthBillableCount != null/.test(card) && /billable/.test(card));
+
 console.log(`\ncheck:payroll-amounts — ${pass} passed, ${fails.length} failed`);
 if (fails.length) { for (const f of fails) console.log('  FAIL', f); process.exit(1); }
 console.log('  Payroll money has one meaning and one reader');

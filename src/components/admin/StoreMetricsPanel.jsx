@@ -155,12 +155,17 @@ export default function StoreMetricsPanel() {
     return () => { cancelled = true; };
   }, []);
 
-  const loadMetrics = useCallback(async () => {
+  const loadMetrics = useCallback(async (forceFresh = false) => {
     if (!cityId) { setIsLoading(false); return; }
     setIsLoading(true);
     setLoadError(null);
     try {
       const response = await base44.functions.invoke('getAdminMetricsAndPayrollData', {
+        // OWNER REPORT (Dec 24 2026): "Admin metrics seems to only be synced to
+        // Dec 16 and it is Dec 24 today. After sitting on the Admin Metrics page
+        // for several minutes it still did not sync." A refresh now asks the
+        // server to re-gather instead of re-reading its cache.
+        forceRefreshCurrentYear: forceFresh === true,
         adminMetricsYear: parseInt(selectedYear, 10),
         adminMetricsCityId: cityId,
         // Oct 15: paged single-month payroll — this panel only reads the
@@ -190,7 +195,23 @@ export default function StoreMetricsPanel() {
   }, [selectedYear, cityId]);
 
   useEffect(() => {
-    loadMetrics();
+    loadMetrics(false);
+  }, [loadMetrics]);
+
+  // Keep the panel current while it is open: coming back to the tab re-gathers,
+  // and a visible panel refreshes itself every 90 seconds. Before this, only the
+  // refresh button could bring in the rest of the month.
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onFocus = () => { if (!document.hidden) loadMetrics(true); };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    const timer = setInterval(() => { if (!document.hidden) loadMetrics(true); }, 90 * 1000);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+      clearInterval(timer);
+    };
   }, [loadMetrics]);
 
   // Shared CAD formatter (scan item 4, Nov 21 2026): this used to format USD.
@@ -483,7 +504,7 @@ export default function StoreMetricsPanel() {
                 </SelectContent>
               </Select>
 
-              <Button variant="outline" size="icon" onClick={loadMetrics} disabled={isLoading} aria-label="Refresh metrics" title="Refresh metrics" className="shrink-0">
+              <Button variant="outline" size="icon" onClick={() => loadMetrics(true)} disabled={isLoading} aria-label="Refresh metrics" title="Refresh metrics" className="shrink-0">
                 <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
               </Button>
 

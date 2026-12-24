@@ -1533,6 +1533,18 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
 
 
   const selectedMonthIndex = currentPeriod?.start?.getMonth?.() ?? null;
+
+  // OWNER REPORT (Dec 24 2026): "with the updated 1305 deliveries on the Admin
+  // Metrics * 0.45 I get 587.25 but the payroll page is showing only 426.25 ...
+  // Thats a 161.1 diff." The pool bills only PAYABLE deliveries at stores that
+  // pay fees, so fee / rate is not the delivery count on the metrics page. The
+  // billable count is now shown beside the fee so the arithmetic is visible
+  // instead of looking like a short payment.
+  const selectedMonthBillableCount = useMemo(() => {
+    const counts = adminMetricsFeeTotals?.monthlyBillable;
+    if (!Array.isArray(counts) || selectedMonthIndex == null) return null;
+    return Number(counts[selectedMonthIndex]) || 0;
+  }, [adminMetricsFeeTotals, selectedMonthIndex]);
   const monthlyAppFeeBaseTotal = useMemo(() => {
     if (selectedMonthIndex == null) return 0;
     return adminMetricsFeeTotals?.monthlyFees?.[selectedMonthIndex] || 0;
@@ -1578,6 +1590,33 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
     if (snap.extraAppFeePercent !== undefined) setExtraAppFeePercent(Number(snap.extraAppFeePercent) || 0);
     if (snap.otherAppFeePercent !== undefined) setOtherAppFeePercent(Number(snap.otherAppFeePercent) || 0);
   }, [feeScopeKey]);
+
+  // Re-gather the fee pool when the page comes back into view, so a device that
+  // sat on the page (or was opened before another device synced) does not keep
+  // showing an older pool than the Admin Metrics page.
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const refreshPool = () => {
+      if (document.hidden || !currentPeriod?.start || !selectedCityId || selectedCityId === 'all') return;
+      base44.functions.invoke('getAdminMetricsAndPayrollData', {
+        adminMetricsYear: currentPeriod.start.getFullYear(),
+        adminMetricsCityId: selectedCityId,
+        forceRefreshCurrentYear: true,
+        payrollYear: null,
+        payrollCityId: null
+      }).then((response) => {
+        const adminMetrics = response?.data?.adminMetrics || response?.adminMetrics;
+        const pool = adminMetrics?.storeFeeTotals || null;
+        if (pool) { setAdminMetricsFeeTotals(pool); writeFeeSnapshot(feeScopeKey, { adminMetricsFeeTotals: pool }); }
+      }).catch(() => {});
+    };
+    window.addEventListener('focus', refreshPool);
+    document.addEventListener('visibilitychange', refreshPool);
+    return () => {
+      window.removeEventListener('focus', refreshPool);
+      document.removeEventListener('visibilitychange', refreshPool);
+    };
+  }, [currentPeriod?.start, selectedCityId, feeScopeKey]);
 
   // Load app fees per delivery setting
   useEffect(() => {
@@ -3240,6 +3279,10 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                               <td className="text-right">$</td>
                               <td className="text-right font-semibold" style={{ width: '84px' }}>
                                 {formatPayrollAmount(monthlyAppFeeBaseTotal)}
+                                {selectedMonthBillableCount != null &&
+                                  <span className="block text-[10px] font-normal text-soft leading-tight">
+                                    {selectedMonthBillableCount} billable
+                                  </span>}
                               </td>
                             </tr>
                           </tbody>

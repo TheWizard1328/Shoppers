@@ -17,7 +17,15 @@ const statsCache = new Map();
 // full-year fetch trying again. One attempt per month per warm instance.
 const engineRebuildAttempted = new Set();
 const CACHE_DISABLED = false;
-const CURRENT_MONTH_CACHE_TTL_MS = 3 * 60 * 60 * 1000;
+// OWNER REPORT (Dec 24 2026): "Admin metrics seems to only be synced to Dec 16
+// and it is Dec 24 today. After sitting on the Admin Metrics page for several
+// minutes it still did not sync ... and even after the manual sync the new App
+// Fees total still has not reached other devices." A THREE HOUR cache on the
+// current month meant every device was served the same stale fee pool, so one
+// page could say 426.25 while another said 587.25 and neither was current. The
+// current month now stays fresh to 3 minutes; the 45s stampede floor below still
+// stops a fleet of devices opening payroll together from each paying for a gather.
+const CURRENT_MONTH_CACHE_TTL_MS = 3 * 60 * 1000;
 // Durable payroll payload summary (PayrollSummary entity, Oct 4 2026).
 // The payroll page renders its IDB cache instantly and resyncs quietly — this
 // summary makes that quiet resync take seconds instead of ~30s of entity
@@ -307,7 +315,8 @@ const mergeMetrics = (baseMetrics, incomingMetrics) => {
       total_stores: Math.max(baseMetrics.storeFeeTotals?.total_stores || 0, incomingMetrics.storeFeeTotals?.total_stores || 0),
       active_stores: Math.max(baseMetrics.storeFeeTotals?.active_stores || 0, incomingMetrics.storeFeeTotals?.active_stores || 0),
       total_billable_while_paying: (baseMetrics.storeFeeTotals?.total_billable_while_paying || 0) + (incomingMetrics.storeFeeTotals?.total_billable_while_paying || 0),
-      monthlyFees: Array(12).fill(0).map((_, index) => (baseMetrics.storeFeeTotals?.monthlyFees?.[index] || 0) + (incomingMetrics.storeFeeTotals?.monthlyFees?.[index] || 0))
+      monthlyFees: Array(12).fill(0).map((_, index) => (baseMetrics.storeFeeTotals?.monthlyFees?.[index] || 0) + (incomingMetrics.storeFeeTotals?.monthlyFees?.[index] || 0)),
+      monthlyBillable: Array(12).fill(0).map((_, index) => (baseMetrics.storeFeeTotals?.monthlyBillable?.[index] || 0) + (incomingMetrics.storeFeeTotals?.monthlyBillable?.[index] || 0))
     },
     entityCounts: incomingMetrics.entityCounts || baseMetrics.entityCounts || {}
   };
@@ -492,7 +501,8 @@ const subtractWindowFromMonthMetrics = (monthMetrics, windowMetrics, month) => {
       ...(windowMetrics.storeFeeTotals || {}),
       total_fees_owed: -(windowMetrics.storeFeeTotals?.total_fees_owed || 0),
       total_billable_while_paying: -(windowMetrics.storeFeeTotals?.total_billable_while_paying || 0),
-      monthlyFees: Array(12).fill(0).map((_, index) => index === month - 1 ? -(windowMetrics.storeFeeTotals?.monthlyFees?.[index] || 0) : 0)
+      monthlyFees: Array(12).fill(0).map((_, index) => index === month - 1 ? -(windowMetrics.storeFeeTotals?.monthlyFees?.[index] || 0) : 0),
+      monthlyBillable: Array(12).fill(0).map((_, index) => index === month - 1 ? -(windowMetrics.storeFeeTotals?.monthlyBillable?.[index] || 0) : 0)
     }
   });
 
@@ -1362,7 +1372,13 @@ Deno.serve(async (req) => {
     const buildSummaryBackfill = async (year, cityId, options = {}) => {
       const yearData = options.refreshCurrentMonthOnly
         ? null
-        : await fetchYearData(year, cityId, { includePayroll: !!options.includePayroll });
+        : await fetchYearData(year, cityId, {
+            includePayroll: !!options.includePayroll,
+            // A manual refresh must actually re-gather, otherwise the button
+            // reports success while serving the cached copy (owner report Dec 24
+            // 2026: "I had to do a manual sync" and the totals stayed put).
+            bypassCache: options.forceFresh === true
+          });
       const summaryRecords = [];
       const currentMonthNumber = new Date().getMonth() + 1;
 
@@ -1374,7 +1390,8 @@ Deno.serve(async (req) => {
           ? await fetchYearData(year, cityId, {
               includePayroll: !!options.includePayroll,
               startDate: start,
-              endDate: end
+              endDate: end,
+              bypassCache: options.forceFresh === true
             })
           : {
               ...yearData,
@@ -1478,6 +1495,8 @@ Deno.serve(async (req) => {
       if (needsInitialSummaryBuild || shouldManualFullRefresh || needsCurrentMonthRefresh || needsDamageRebuild) {
         const backfill = await buildSummaryBackfill(adminMetricsYear, normalizedCityId, {
           force: shouldManualFullRefresh || needsDamageRebuild,
+          // an explicit refresh re-gathers instead of re-reading the cache
+          forceFresh: shouldManualFullRefresh === true,
           includePayroll: false,
           onlyMonths: needsDamageRebuild && !shouldManualFullRefresh ? damagedMonths : null,
           refreshCurrentMonthOnly: !shouldManualFullRefresh && !needsDamageRebuild && adminMetricsYear === currentYear
@@ -1698,7 +1717,12 @@ function processAdminMetrics(deliveries, stores, appUsers, patients, year, appFe
       total_stores: stores.length,
       active_stores: stores.filter(s => s.status === 'active').length,
       total_billable_while_paying: 0,
-      monthlyFees: Array(12).fill(0)
+      monthlyFees: Array(12).fill(0),
+      // OWNER REPORT (Dec 24 2026): "888 * 0.45 does not calculate to the 290.25
+      // I am seeing" — the pool bills only PAYABLE deliveries at stores that pay
+      // fees, not every delivery, and nothing told him that. The monthly billable
+      // count is returned beside the fee so fee / rate always equals the count.
+      monthlyBillable: Array(12).fill(0)
     },
     entityCounts: {
       patients: patients.length,
@@ -1955,6 +1979,7 @@ function processAdminMetrics(deliveries, stores, appUsers, patients, year, appFe
         if (!storeMonthlyFees.has(store.id)) storeMonthlyFees.set(store.id, Array(12).fill(0));
         storeMonthlyFees.get(store.id)[monthIndex] += appFeeRate;
         metrics.storeFeeTotals.monthlyFees[monthIndex] += appFeeRate;
+        metrics.storeFeeTotals.monthlyBillable[monthIndex] += 1;
         metrics.storeFeeTotals.total_fees_owed += appFeeRate;
         metrics.storeFeeTotals.total_billable_while_paying++;
       }
