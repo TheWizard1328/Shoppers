@@ -3,6 +3,12 @@
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { format } from 'date-fns';
 import { haversineKm } from '@/components/utils/geoUtils';
+import {
+  crowFliesKm as sharedCrowFliesKm,
+  distanceAcceptStamp as sharedDistanceAcceptStamp,
+  parseTimeToMinutes as sharedParseTimeToMinutes,
+  formatMinutesToTime as sharedFormatMinutesToTime,
+} from '../../../base44/functions/rxServerRouteOptimizer/routeRules.js';
 
 // StatBadge - simple component without hooks to avoid violations
 export const StatBadge = ({ icon: Icon, value, color, label, tooltip, driverCount }) => {
@@ -193,9 +199,28 @@ export const acceptStampStart = () => addMinutesToTime(format(new Date(), 'HH:mm
 // the parent pickup's completion, ETA or slot start.
 export const populateTemporaryStartTimes = (deliveries, stores) => {
   const deliveriesCopy = deliveries.map((d) => ({ ...d }));
+  // One clock for the whole batch (owner directive Dec 24 2026): each stop then
+  // starts that many minutes after it according to its own distance from its
+  // store, so the batch arrives at the optimizer already in nearest-first order
+  // inside its time window instead of every stop sharing one identical stamp.
+  const baseMinutes = sharedParseTimeToMinutes(format(new Date(), 'HH:mm'));
   deliveriesCopy.forEach((delivery) => {
     if (!delivery.patient_id || delivery.delivery_time_start) return;
-    delivery.delivery_time_start = acceptStampStart();
+    const store = (stores || []).find((st) => st && st.id === delivery.store_id);
+    const lat = Number(delivery.latitude);
+    const lng = Number(delivery.longitude);
+    const sLat = Number(store?.latitude);
+    const sLng = Number(store?.longitude);
+    const km = (Number.isFinite(lat) && Number.isFinite(lng) && Number.isFinite(sLat) && Number.isFinite(sLng))
+      ? sharedCrowFliesKm({ lat: sLat, lon: sLng }, { lat, lon: lng })
+      : null;
+    const stampMin = sharedDistanceAcceptStamp({
+      acceptMinutes: baseMinutes,
+      distanceKm: km,
+      isCyclingStop: delivery.is_cycling_marker !== true
+        && String(delivery.transport_mode || '').toLowerCase() === 'cycling',
+    });
+    delivery.delivery_time_start = stampMin != null ? sharedFormatMinutesToTime(stampMin) : acceptStampStart();
     delivery.time_window_inferred = true;
   });
   return deliveriesCopy;

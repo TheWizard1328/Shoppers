@@ -33,7 +33,8 @@
     "check:pickup-defer": "node scripts/check-pickup-defer.mjs",
     "check:shared-passes": "node scripts/check-shared-passes.mjs",
     "check:card-spend-instant": "node scripts/check-card-spend-instant.mjs",
-    "check:cycling-loop": "node scripts/check-cycling-loop.mjs"
+    "check:cycling-loop": "node scripts/check-cycling-loop.mjs",
+    "check:accept-stamp": "node scripts/check-accept-stamp.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.71",

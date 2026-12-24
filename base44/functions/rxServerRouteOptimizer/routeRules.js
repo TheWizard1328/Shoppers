@@ -207,6 +207,71 @@ export function crowFliesKm(a, b) {
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
 }
 
+// ── RULE: the ACCEPT STAMP is distance-aware ────────────────────────────────
+// OWNER DIRECTIVE (Dec 24 2026): "that delivery start time for the deliveries
+// when they're being accepted should get stamped with these times that I'm
+// suggesting ... not an in-memory time stamp but an actual delivery time stamp.
+// This is why the accept all path would first sort all the accepted stops based
+// on their distance from store then stamp them with these new time stamps for the
+// delivery start times then sort them based on those times so that this way all
+// of these stops get sorted not only into the time windows but within those
+// windows are sorted based on the distance from the store in order to give the
+// optimizer fairly decent starting order to begin its optimization."
+//
+// WHY A RAMP AND NOT A STEP AT THE RADIUS: this value is not a private sort key.
+// It is stored on the record, printed on the stop card, and read as a HARD FLOOR
+// by enforceFloorChronology, the driving-tail ladder and the band seed. A cliff
+// at the radius would stamp two stops a block apart 30-60 minutes apart, and a
+// hard floor can never be undone afterwards. The ramp is continuous and monotone
+// in distance, so it produces exactly "nearest the store first" with no wall.
+//
+// WHY DISTANCE FROM ITS OWN STORE AND NOT TOWARDS THE NEXT PICKUP: at accept time
+// the next pickup is not settled and it moves once the driver starts, so a
+// direction baked into a persisted stamp goes stale. The store is fixed.
+export const ACCEPT_STAMP_BASE_MIN = 5;
+export const ACCEPT_STAMP_NEAR_KM = 3;
+export const ACCEPT_STAMP_MIN_PER_KM = 2.5;
+export const ACCEPT_STAMP_MAX_OFFSET_MIN = 60;
+
+/** Minutes added to the accept clock for a stop this far from its own store. */
+export function acceptStampOffsetMinutes(distanceKm) {
+  const d = Number(distanceKm);
+  if (!Number.isFinite(d) || d <= ACCEPT_STAMP_NEAR_KM) return ACCEPT_STAMP_BASE_MIN;
+  const ramp = ACCEPT_STAMP_BASE_MIN + (d - ACCEPT_STAMP_NEAR_KM) * ACCEPT_STAMP_MIN_PER_KM;
+  return Math.min(ACCEPT_STAMP_MAX_OFFSET_MIN, Math.round(ramp));
+}
+
+/**
+ * The delivery start a freshly ACCEPTED stop should carry: the batch's accept
+ * clock plus a distance offset from its own store, then the cycling loop's say
+ * (w688) so an accepted stop can never be stamped inside a loop it is not part
+ * of. Returns minutes-from-midnight, or null when the accept clock is unknown.
+ */
+export function distanceAcceptStamp({
+  acceptMinutes = null,
+  distanceKm = null,
+  isCyclingStop = false,
+  loopStartMinutes = null,
+  loopEndMinutes = null,
+} = {}) {
+  // Number(null) is 0, so a missing clock must be rejected BEFORE coercing.
+  const base = acceptMinutes == null || acceptMinutes === '' ? null : Number(acceptMinutes);
+  if (base != null && !Number.isFinite(base)) return null;
+  if (base == null) return null;
+  const stamped = base + acceptStampOffsetMinutes(distanceKm);
+  const looped = resolvePendingLoopStart({
+    isCyclingStop,
+    stopStartMinutes: stamped,
+    loopStartMinutes,
+    loopEndMinutes,
+  });
+  // null means "this route has no loop", NOT zero o'clock: Number(null) is 0 and
+  // a bare Number.isFinite(Number(x)) check would stamp midnight.
+  if (looped == null) return stamped;
+  const n = Number(looped);
+  return Number.isFinite(n) ? n : stamped;
+}
+
 // ── RULE: pickup-window inheritance ──────────────────────────────────────────
 // The single formula both engines use: a windowless patient delivery inherits
 // its pickup's window START + 5 min. Returns the formatted window or null.

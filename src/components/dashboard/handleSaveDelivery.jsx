@@ -12,6 +12,13 @@ import { invalidate } from '@/components/utils/dataManager';
 import { updateDeliveryLocal } from '@/components/utils/offlineMutations';
 import { pauseOfflineSync, resumeOfflineSync } from '@/components/utils/offlineSync';
 import { addMinutesToTime, generateUniqueSID, populateTemporaryStartTimes, acceptStampStart } from '@/components/dashboard/DashboardHelpers';
+import {
+  crowFliesKm as sharedCrowFliesKm,
+  cyclingLoopBounds as sharedCyclingLoopBounds,
+  distanceAcceptStamp as sharedDistanceAcceptStamp,
+  parseTimeToMinutes as sharedParseTimeToMinutes,
+  formatMinutesToTime as sharedFormatMinutesToTime,
+} from '../../../base44/functions/rxServerRouteOptimizer/routeRules.js';
 import { applyPatientWindowOnPending } from '@/components/utils/patientWindowSync';
 import { optimizeRoute } from '@/components/utils/routeOptimizer';
 import { filterDeleted } from '@/components/utils/deletedDeliveryRegistry';
@@ -407,6 +414,25 @@ export async function handleSaveDelivery(deliveryData, ctx) {
     }
 
     const finishedStatuses = ['completed', 'failed', 'cancelled'];
+    // ── DISTANCE-AWARE ACCEPT STAMP (owner directive Dec 24 2026) ───────────
+    // "the accept all path would first sort all the accepted stops based on their
+    // distance from store then stamp them with these new time stamps ... so that
+    // all of these stops get sorted not only into the time windows but within
+    // those windows are sorted based on the distance from the store."
+    // One clock for the whole batch, then each stop's own distance from its store
+    // decides how far after that clock it starts. Sorting by distance first is
+    // what the monotone offset already does, so the stamps come out in distance
+    // order without disturbing the stop_order sort that runs after this.
+    const _acceptBaseMin = sharedParseTimeToMinutes(format(new Date(), 'HH:mm'));
+    // A live cycling loop still owns its stops (w688): a stop accepted while the
+    // loop is being ridden must not be stamped before the loop closes.
+    const _acceptLoopBounds = sharedCyclingLoopBounds(deliveries || [], {
+      notesOf: (d) => d?.delivery_notes,
+      isMarkerOf: (d) => d?.is_cycling_marker === true,
+      statusOf: (d) => d?.status,
+      startOf: (d) => d?.delivery_time_start,
+      etaOf: (d) => d?.delivery_time_eta,
+    });
     const applyTimes = (list) => {
       for (const stop of list) {
         if (!stop || stop.patient_id === null) continue;
@@ -442,7 +468,30 @@ export async function handleSaveDelivery(deliveryData, ctx) {
         // fallback.
         if (!stop.delivery_time_start && sp?.time_window_start) { stop.delivery_time_start = sp.time_window_start; }
         else if (!stop.delivery_time_start) {
-          stop.delivery_time_start = acceptStampStart();
+          const _stampStore = (stores || []).find((st) => st && st.id === stop.store_id);
+          const _stopLat = Number(stop.latitude);
+          const _stopLng = Number(stop.longitude);
+          const _storeLat = Number(_stampStore?.latitude);
+          const _storeLng = Number(_stampStore?.longitude);
+          const _km = (Number.isFinite(_stopLat) && Number.isFinite(_stopLng)
+            && Number.isFinite(_storeLat) && Number.isFinite(_storeLng))
+            ? sharedCrowFliesKm({ lat: _storeLat, lon: _storeLng }, { lat: _stopLat, lon: _stopLng })
+            : null;
+          const _isCyclingStop = stop.is_cycling_marker !== true
+            && String(stop.transport_mode || '').toLowerCase() === 'cycling';
+          const _stampMin = sharedDistanceAcceptStamp({
+            acceptMinutes: _acceptBaseMin,
+            distanceKm: _km,
+            isCyclingStop: _isCyclingStop,
+            loopStartMinutes: _acceptLoopBounds?.startMinutes ?? null,
+            loopEndMinutes: _acceptLoopBounds?.endMinutes ?? null,
+          });
+          stop.delivery_time_start = _stampMin != null
+            ? sharedFormatMinutesToTime(_stampMin)
+            : acceptStampStart();
+          // Marks this as a synthetic start so a later accept may re-anchor it and
+          // a patient's own window is never treated as inferred.
+          stop.time_window_inferred = true;
         }
         if (!stop.delivery_time_end && sp?.time_window_end) stop.delivery_time_end = sp.time_window_end;
       }
