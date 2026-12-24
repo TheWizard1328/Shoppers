@@ -570,7 +570,7 @@ export default function DeliveryForm({
         const endIsUnedited = prev.delivery_time_end === baselineWindowEndRef.current;
         const nextEnd = endIsUnedited ? (canonicalTimeEnd || prev.delivery_time_end) : prev.delivery_time_end;
         if (endIsUnedited && nextEnd !== baselineWindowEndRef.current) baselineWindowEndRef.current = nextEnd;
-        return { ...prev, delivery_date: nextDate, delivery_time_start: nextStart, delivery_time_end: nextEnd, delivery_time_eta: d.delivery_time_eta || '', arrival_time: d.arrival_time || '', actual_delivery_time: d.actual_delivery_time || '', status: nextStatus, driver_name: d.driver_name || '', driver_id: d.driver_id || '', prescription_number: d.prescription_number || '', delivery_instructions: d.delivery_instructions || prev.delivery_instructions, delivery_notes: d.delivery_notes || '', cod_total_amount_required: d.cod_total_amount_required ? d.cod_total_amount_required * 100 : 0, cod_payments: d.cod_payments || [], cod_payment_type: d.cod_payment_type || 'No Payment', cod_amount: d.cod_amount || '', tracking_number: d.tracking_number || '', stop_id: d.stop_id || '', puid: d.puid || '', store_phone: stores?.find((s) => s && s.id === d.store_id)?.phone || d.store_phone || '', store_id: d.store_id || '', ampm_deliveries: d.ampm_deliveries || null, signature_needed: d.signature_needed || false, fridge_item: d.fridge_item || false, oversized: d.oversized || false, dmr_pickup: d.dmr_pickup || false, after_hours_pickup: d.after_hours_pickup || false, no_charge: d.no_charge || false, extra_time: d.extra_time || 0, barcode_values: d.barcode_values || [], receipt_barcode_values: d.receipt_barcode_values || [], paid_km_override: d.paid_km_override ?? null };
+        return { ...prev, delivery_date: nextDate, delivery_time_start: nextStart, delivery_time_end: nextEnd, delivery_time_eta: d.delivery_time_eta || '', arrival_time: d.arrival_time || '', actual_delivery_time: d.actual_delivery_time || '', status: nextStatus, driver_name: d.driver_name || '', driver_id: d.driver_id || '', prescription_number: d.prescription_number || '', delivery_instructions: d.delivery_instructions || prev.delivery_instructions, delivery_notes: d.delivery_notes || '', cod_total_amount_required: d.cod_total_amount_required ? d.cod_total_amount_required * 100 : 0, cod_card_spend_expected: d.cod_card_spend_expected !== false, cod_payments: d.cod_payments || [], cod_payment_type: d.cod_payment_type || 'No Payment', cod_amount: d.cod_amount || '', tracking_number: d.tracking_number || '', stop_id: d.stop_id || '', puid: d.puid || '', store_phone: stores?.find((s) => s && s.id === d.store_id)?.phone || d.store_phone || '', store_id: d.store_id || '', ampm_deliveries: d.ampm_deliveries || null, signature_needed: d.signature_needed || false, fridge_item: d.fridge_item || false, oversized: d.oversized || false, dmr_pickup: d.dmr_pickup || false, after_hours_pickup: d.after_hours_pickup || false, no_charge: d.no_charge || false, extra_time: d.extra_time || 0, barcode_values: d.barcode_values || [], receipt_barcode_values: d.receipt_barcode_values || [], paid_km_override: d.paid_km_override ?? null };
       });
       if (d.actual_delivery_time) { const _hm = edmontonHHmm(d.actual_delivery_time); if (_hm) setCompletionTime(_hm); }
     });
@@ -637,6 +637,8 @@ export default function DeliveryForm({
         cp_envelopes: delivery.cp_envelopes !== undefined && delivery.cp_envelopes !== null ? delivery.cp_envelopes : (patient?.cp_envelopes || 0),
         signature_needed: delivery.signature_needed || false, fridge_item: delivery.fridge_item || false, oversized: delivery.oversized || false, dmr_pickup: delivery.dmr_pickup || false,
         after_hours_pickup: delivery.after_hours_pickup || false, no_charge: delivery.no_charge || false, extra_time: delivery.extra_time || 0,
+        // Square card badge: absent on older rows reads as Card Spend (the default).
+        cod_card_spend_expected: delivery.cod_card_spend_expected !== false,
         barcode_values: delivery.barcode_values || [], receipt_barcode_values: delivery.receipt_barcode_values || [],
         transport_mode: delivery.transport_mode || delivery.finished_leg_transport_mode || 'driving',
         finished_leg_transport_mode: delivery.transport_mode || delivery.finished_leg_transport_mode || 'driving',
@@ -2504,7 +2506,8 @@ export default function DeliveryForm({
         'prescription_number', 'delivery_instructions', 'delivery_notes', 'tracking_number',
         'stop_id', 'puid', 'status', 'cod_total_amount_required', 'barcode_values',
         'receipt_barcode_values', 'paid_km_override', 'signature_needed', 'fridge_item',
-        'oversized', 'dmr_pickup', 'after_hours_pickup', 'no_charge', 'extra_time'
+        'oversized', 'dmr_pickup', 'after_hours_pickup', 'no_charge', 'extra_time',
+        'cod_card_spend_expected'
       ];
       const _normOverrideVal = (v) => (Array.isArray(v) ? JSON.stringify(v) : (v === null || v === undefined ? '' : String(v)));
       const _overrideCaughtUp = (it, ov) => OVERRIDE_FIELDS.every((f) => {

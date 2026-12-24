@@ -181,6 +181,10 @@
       "type": "number",
       "description": "Total COD amount required to be collected for this delivery"
     },
+    "cod_card_spend_expected": {
+      "type": "boolean",
+      "description": "The Square card badge on the Add to Route and Edit Delivery forms (owner request Dec 24 2026). true = GREEN = Card Spend, the COD is expected to be paid on the Square card; false = RED = Not Swiped. Defaults to true the moment COD Required is ticked, and is toggled by clicking the badge. Distinct from cod_card_spend_at, which records a correction made after collection."
+    },
     "cod_card_spend_at": {
       "type": "string",
       "format": "date-time",

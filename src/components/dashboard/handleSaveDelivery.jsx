@@ -200,7 +200,7 @@ export async function handleSaveDelivery(deliveryData, ctx) {
         'transport_mode', 'finished_leg_transport_mode',
         'puid', 'store_id', 'paid_km_override',
         'tracking_number', 'after_hours_pickup',
-        'delivery_date',
+        'delivery_date', 'cod_card_spend_expected',
       ];
 
       const anyFieldChanged = ALL_TRACKED_FIELDS.some((field) => {
@@ -536,6 +536,7 @@ export async function handleSaveDelivery(deliveryData, ctx) {
         patient_phone: stop.patient_id ? stopPatient?.phone || '' : '',
         store_phone: stopStore?.phone || '', cod_payments: stop.cod_payments || null,
         cod_total_amount_required: stop.cod_total_amount_required || 0,
+        cod_card_spend_expected: stop.cod_card_spend_expected !== false,
         barcode_values: Array.isArray(stop.barcode_values) ? stop.barcode_values : [],
         receipt_barcode_values: Array.isArray(stop.receipt_barcode_values) ? stop.receipt_barcode_values : [],
         ampm_deliveries: stop.ampm_deliveries, prescription_number: stop.prescription_number || '',

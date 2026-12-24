@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { format } from "date-fns";
-import { X, Save, Package, Plus, CheckCircle, Edit2, AlertCircle, Car, Bike, Footprints, Sparkles, MapPin } from "lucide-react";
+import { X, Save, Package, Plus, CheckCircle, Edit2, AlertCircle, Car, Bike, Footprints, Sparkles, MapPin, CreditCard } from "lucide-react";
 import StopPolylineDeviationMap from '../admin/StopPolylineDeviationMap';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from "@/components/ui/badge";
@@ -2073,8 +2073,43 @@ export default function DeliveryFormView({
                                   <Label className="text-sm font-semibold text-body">COD</Label>
                                   <div className="space-y-3">
                                     <div className="flex items-center space-x-2">
-                                      <Checkbox id="cod_enabled" checked={formData.cod_total_amount_required > 0} onCheckedChange={(checked) => {setFormData((p) => ({ ...p, cod_total_amount_required: 0 }));if (checked && shouldAutoFocusFields) setTimeout(() => codAmountInputRef.current?.focus(), 100);}} disabled={isSaving} />
+                                      <Checkbox id="cod_enabled" checked={formData.cod_total_amount_required > 0} onCheckedChange={(checked) => {setFormData((p) => ({ ...p, cod_total_amount_required: 0, ...(checked ? { cod_card_spend_expected: true } : {}) }));if (checked && shouldAutoFocusFields) setTimeout(() => codAmountInputRef.current?.focus(), 100);}} disabled={isSaving} />
                                       <Label htmlFor="cod_enabled" className="text-sm font-medium">COD Required</Label>
+                                      {/* ── SQUARE CARD BADGE (owner request Dec 24 2026) ──────────
+                                          "on the Add To Route form and the Edit Delivery form I need a
+                                          Square card image badge like on the Stores page cards. Place it
+                                          next to the COD Required Checkbox and text. Clicking it will
+                                          change it from green(Default) to red and back Red = Not Swiped
+                                          Green = Card Spend (Defualt when COD is initailly checked"
+                                          Same visual as StoreCard.jsx: the lucide CreditCard mark in a
+                                          small Badge. Green (#16a34a) = Card Spend, red (#dc2626) = Not
+                                          Swiped, and it only appears once a COD amount is on the stop,
+                                          because a COD that does not exist has nothing to swipe.
+                                          State lives on the delivery as cod_card_spend_expected, so a
+                                          saved stop comes back with the same colour. */}
+                                      {formData.cod_total_amount_required > 0 && (() => {
+                                        const cardSpend = formData.cod_card_spend_expected !== false;
+                                        const toggleLabel = cardSpend
+                                          ? 'Card spend: this COD is swiped on the Square card. Click for Not Swiped.'
+                                          : 'Not swiped: this COD is not going on the Square card. Click for Card Spend.';
+                                        return (
+                                          <button
+                                            type="button"
+                                            onClick={() => setFormData((p) => ({ ...p, cod_card_spend_expected: p.cod_card_spend_expected === false }))}
+                                            disabled={isSaving}
+                                            title={toggleLabel}
+                                            aria-label={toggleLabel}
+                                            aria-pressed={cardSpend}
+                                            data-cod-card-badge={cardSpend ? 'card_spend' : 'not_swiped'}
+                                            className="inline-flex items-center rounded-md transition-transform active:scale-95 focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50 disabled:pointer-events-none">
+                                            <Badge
+                                              className="px-1.5 py-0.5 text-xs font-medium rounded-md inline-flex items-center gap-1 border-transparent shadow"
+                                              style={{ backgroundColor: cardSpend ? '#16a34a' : '#dc2626', color: '#ffffff' }}>
+                                              <CreditCard className="w-3 h-3" />
+                                            </Badge>
+                                          </button>
+                                        );
+                                      })()}
                                     </div>
                                     {formData.cod_total_amount_required >= 0 &&
                                   <div className="relative">

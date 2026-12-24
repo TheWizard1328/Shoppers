@@ -26,7 +26,8 @@
     "check:driver-visibility": "node scripts/check-driver-visibility.mjs",
     "check:rxassist-query": "node scripts/check-rxassist-query.mjs",
     "check:payroll-amounts": "node scripts/check-payroll-amounts.mjs",
-    "check:cold-boot": "node scripts/check-cold-boot-torch.mjs"
+    "check:cold-boot": "node scripts/check-cold-boot-torch.mjs",
+    "check:cod-card-badge": "node scripts/check-cod-card-badge.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.71",

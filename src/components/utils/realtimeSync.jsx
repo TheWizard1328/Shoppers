@@ -1372,7 +1372,7 @@ const subscribeToEntity = (entityName) => {
                     'patient_name', 'patient_phone', 'delivery_instructions', 'unit_number',
                     // COD
                     'cod_total_amount_required', 'cod_payments',
-                    'cod_card_spend_at', 'cod_returned_at', 'cod_retried_at', 'cod_retry_delivery_id', 'cod_retried_amount',
+                    'cod_card_spend_at', 'cod_card_spend_expected', 'cod_returned_at', 'cod_retried_at', 'cod_retry_delivery_id', 'cod_retried_amount',
                     'cod_refund_requested', 'cod_refund_requested_at', 'cod_refund_requested_by_name',
                     'cod_refunded_at', 'cod_refunded_amount', 'cod_refunded_tender',
                     // Care Pro's

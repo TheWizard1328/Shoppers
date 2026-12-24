@@ -65,6 +65,8 @@ const FALLBACK_ALLOWED_FIELDS = new Set([
   'cod_total_amount_required',
   'cod_payments',
   'cod_card_spend_at',
+  // Green/red Square card badge chosen on the Add to Route / Edit Delivery forms.
+  'cod_card_spend_expected',
   'cod_returned_at',
   'cod_retried_at',
   'cod_retried_amount',

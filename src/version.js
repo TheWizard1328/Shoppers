@@ -258,7 +258,9 @@ export const APK_SUCCESS_BASELINE = 316;
 // w665 (Dec 24 2026): App Fees paint from the payroll snapshot instead of waiting 10-30s on the fee pool call.
 // w666 (Dec 24 2026): the app fee pool is never hours stale, the metrics page refreshes itself, and the fee row shows how many deliveries it billed.
 // w667 (Dec 24 2026): opening Admin Metrics or Payroll rebuilds the current month instead of serving a summary written days ago.
-export const WEB_VERSION = 0;
+// w668 (Dec 24 2026, before the APK 451 reset): a cold start on a weak network renders from the cached session instead of waiting on two round trips, and the flashlight works on the iPhone shell without the primary-device flag.
+// w670 (Dec 24 2026): a Square card badge sits beside COD Required on the Add to Route and Edit Delivery forms, green for Card Spend and red for Not Swiped. The APK 451 publish reset the counter to 0 in the same window; generate-version's monotonic guard kept the published digit counting up from 669 so no device is served a number it already has.
+export const WEB_VERSION = 670;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
