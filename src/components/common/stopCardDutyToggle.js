@@ -188,24 +188,14 @@ export function useStopCardDutyToggle({
           // Skip when the driver was already on_duty — the flags are already correct
           // and the refetch would clobber any optimistic writes from the Start action.
           if (deliveryDate && _prevStatus !== 'on_duty') {
-            // OWNER DIRECTIVE (Dec 17 2026 12:40): coming back on duty runs the road
-            // optimizer from the driver's CURRENT location, re-elects the next stop
-            // from that position, clears the deviation points on the active stops and
-            // repolylines the route from the most recent finish through live GPS into
-            // the new order. This replaces the old ETA-only resume.
-            let _resumeOptimized = false;
-            try {
-              const { resumeFromBreakAndReoptimize } = await import('../utils/dutyResumeReoptimize');
-              const _resume = await resumeFromBreakAndReoptimize({
-                driverId: targetUserId,
-                deliveryDate,
-                source: 'duty_resume',
-                appUsers,
-              });
-              _resumeOptimized = _resume?.optimized === true;
-            } catch (resumeErr) {
-              console.warn('[ensureDriverOnline] duty-resume optimization failed, falling back to ETAs:', resumeErr?.message || resumeErr);
-            }
+            // OWNER RULE (Dec 24 2026): "Once the driver returns back to on duty
+            // from a break just start the route back up no road optimization no
+            // clearing and resetting of the next delivery flag." This path used to
+            // call resumeFromBreakAndReoptimize (clear deviations, re-optimize from
+            // live GPS, re-elect the next stop, repolyline). A break no longer
+            // touches the order or the flag, so the resume is just the ETA refresh
+            // below — no optimizer, no election, no routing API calls.
+            const _resumeOptimized = false;
             try {
               const { base44 } = await import('@/api/base44Client');
               // Owner rule (Oct 16 2026): a REAL transition into on_duty — the

@@ -469,8 +469,16 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
       await offlineDB.save(offlineDB.STORES.APP_USERS, safeRecord);
       _publishDutyStatus(safeRecord);
 
-      // Clear isNextDelivery flags when going off_duty or on_break
-      if (newStatus === 'off_duty' || newStatus === 'on_break') {
+      // Clear isNextDelivery flags when going off_duty ONLY.
+      // OWNER RULE (Dec 24 2026): "let's remove the clearing of the next delivery
+      // flag prior to Route optimization when returning from a break. Once the
+      // driver returns back to on duty from a break just start the route back up
+      // no road optimization no clearing and resetting of the next delivery flag."
+      // A break is a pause, not the end of the route: the driver comes back to
+      // the same stop he was heading to, so the flag (and the polyline drawn from
+      // it) must survive the break untouched. Going off duty still clears, because
+      // that ends the route.
+      if (newStatus === 'off_duty') {
         // OWNER REPORT (Dec 17 2026 12:45): "my issue today was the fact that I
         // manually put myself on break and the current leg polyline cleared but the
         // next delivery state on the marker did not." The manual toggle DID clear the
@@ -628,8 +636,15 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
           // every flag, optimize in contest mode from the driver's live GPS, and let the
           // election further down run on the NEW order.
           const _isDutyResume = previousStatus === 'on_break' || previousStatus === 'off_duty';
+          // OWNER RULE (Dec 24 2026): returning from a BREAK is a resume, never a
+          // re-optimization. The pre-break order was built for this route and the
+          // flag was never cleared, so there is nothing to re-solve and nothing to
+          // re-elect — the driver simply carries on to the stop he was already
+          // heading to. An off_duty -> on_duty return still re-optimizes, because
+          // that is the start of a route day, not a pause.
+          const _isBreakResume = previousStatus === 'on_break';
           let _dutyResumeReoptimized = false;
-          if (_isDutyResume && allRouteDeliveries.length > 0) {
+          if (_isDutyResume && !_isBreakResume && allRouteDeliveries.length > 0) {
             const _resumeDates = [...new Set([today, selectedRouteDate, optimizerDate].filter(Boolean).map(String))];
             try {
               const { clearNextFlagsLocally, clearActiveDeviationPoints } = await import('../utils/nextFlagLocal');
@@ -696,7 +711,16 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
                   && !['completed', 'failed', 'cancelled'].includes(String(d?.status || '').toLowerCase())) || null;
               }
             } catch (_) { _remembered = null; }
-            const nextStop = _remembered || activeStops[0] || pendingStops[0] || null;
+            // OWNER RULE (Dec 24 2026): on a break resume the stop that already
+            // holds the flag IS the next stop. Re-electing here was the "resetting"
+            // half of the report: it could hand the flag to a different stop (and
+            // rewrite every row) the moment the driver came back on duty.
+            const _stillFlagged = _isBreakResume
+              ? allRouteDeliveries.filter((d) => d?.isNextDelivery === true
+                  && !['completed', 'failed', 'cancelled'].includes(String(d?.status || '').toLowerCase()))
+              : [];
+            const nextStop = (_stillFlagged.length === 1 ? _stillFlagged[0] : null)
+              || _remembered || activeStops[0] || pendingStops[0] || null;
             if (_isDutyResume) {
               try { localStorage.removeItem('rxdeliver_next_flag_before_break'); } catch (_) {}
             }
@@ -776,7 +800,7 @@ export default function DriverStatusToggle({ currentUser, targetUser, onStatusCh
             // The Nov 13 re-optimization is the fallback for the paths that did not
             // already optimize above; on a resume the optimizer has already run on the
             // new order, so running it again would only churn.
-            if (!_dutyResumeReoptimized && (previousStatus === 'on_break' || previousStatus === 'off_duty')
+            if (!_dutyResumeReoptimized && !_isBreakResume && (previousStatus === 'on_break' || previousStatus === 'off_duty')
               && Number.isFinite(Number(gps?.lat)) && Number.isFinite(Number(gps?.lng))) {
               const _TERMINAL_FOR_REOPT = new Set(['completed', 'failed', 'cancelled']);
               const _remainingForReopt = (allRouteDeliveries || []).filter(

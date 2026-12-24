@@ -370,12 +370,18 @@ export async function clearDuplicateNextFlags({
  * coming back to the dashboard that stop is marked next again even though I'm
  * still on break."
  *
- * Going on break / off duty clears the flag ON PURPOSE (DriverStatusToggle +
- * setDriverStatus). The guard only ever looked at the route, so an empty flag
- * read as damage and it put the flag straight back on the next refresh. While
- * the driver's own duty status is on_break or off_duty, an empty next flag is
- * CORRECT: leave it alone. Coming back on duty re-arms the flag itself in
- * DriverStatusToggle, so nothing is lost by staying quiet here.
+ * Going OFF DUTY clears the flag on purpose (DriverStatusToggle + setDriverStatus),
+ * so while the driver is off_duty an empty next flag is CORRECT and the guard must
+ * not put it back. The guard only ever looked at the route, so an empty flag read
+ * as damage and it re-flagged a stop on the next refresh.
+ *
+ * OWNER RULE (Dec 24 2026): a BREAK no longer clears the flag, so on break the
+ * route still has its next stop and this suppression simply never comes into play
+ * (the guard returns early at "the route already has a next stop"). It is kept for
+ * the off_duty case only.
+ *
+ * NOTE: this guard never CLEARS a flag, it only declines to restore a missing one,
+ * which is why a preserved flag survives any number of refreshes during a break.
  */
 async function routeIsDutySuppressed(driverId) {
   try {

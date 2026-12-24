@@ -433,14 +433,15 @@ Deno.serve(async (req) => {
     // CRITICAL: Broadcast the change to all connected clients immediately
     console.log(`📡 [setDriverStatus] Broadcasting driver status change to all clients...`);
 
-    // When going on_break, clear all next-stop flags for the selected driver/date
-    if (newStatus === 'on_break') {
-      const targetDate = selectedDate || edmontonTodayKey();
-      console.log(`🔄 [setDriverStatus] Driver going on break - clearing all isNextDelivery flags for ${targetDate}`);
-      const clearedCount = await clearNextDeliveryFlags(base44, subjectUserId, targetDate);
-      console.log(`✅ [setDriverStatus] Cleared isNextDelivery on ${clearedCount} deliveries for ${targetDate}`);
-    }
-    
+    // OWNER RULE (Dec 24 2026): going ON BREAK no longer clears the next-delivery
+    // flag. "let's remove the clearing of the next delivery flag prior to Route
+    // optimization when returning from a break. Once the driver returns back to on
+    // duty from a break just start the route back up no road optimization no
+    // clearing and resetting of the next delivery flag." A break is a pause: the
+    // driver comes back to the stop he was already heading to, and the leg drawn
+    // from that flag must still be there when he does. Going off_duty still clears
+    // (that ends the route) — see below.
+
     // When coming back on_duty (from on_break OR off_duty), restore isNextDelivery.
     //
     // OWNER REPORT (Oct 30 2026 14:48): "when a driver returns from a break back
@@ -450,9 +451,14 @@ Deno.serve(async (req) => {
     // through base44.functions.invoke(), and a backend→backend invoke does NOT
     // carry the caller's auth context, so the gateway rejected it with 401/403
     // before its code ran. The flag was therefore never re-established — going on
-    // break clears every flag (clearNextDeliveryFlags below), so the driver came
-    // back to a route with NO next stop and had to press Start, which runs the
-    // whole optimizer (HERE + Google) just to re-flag one stop.
+    // break used to clear every flag, so the driver came back to a route with NO
+    // next stop and had to press Start, which runs the whole optimizer (HERE +
+    // Google) just to re-flag one stop.
+    //
+    // OWNER RULE (Dec 24 2026) supersedes the re-arm below for breaks: a break no
+    // longer clears the flag at all, so a break resume finds the flag still in
+    // place and does nothing. The election below now only runs when the route has
+    // NO flag (an off_duty day start).
     //
     // The resolution is now INLINE and self-contained (no cross-function hop, no
     // optimizer, no routing API calls): active stops (in_transit/en_route/arrived,
@@ -479,10 +485,28 @@ Deno.serve(async (req) => {
         .filter((d) => d && d.status === 'pending' && !d.is_cycling_marker)
         .sort(byOrder);
 
-      const nextStop = activeStops[0] || pendingStops[0] || null;
-      console.log(`📦 [setDriverStatus] On-duty restore: ${routeDeliveries.length} stops, next=${nextStop?.id || 'none'} (order ${nextStop?.stop_order ?? '-'})`);
+      // OWNER RULE (Dec 24 2026): a break resume must NOT re-elect. The flag was
+      // never cleared, so the stop that already holds it is still the right next
+      // stop and the route is left exactly as the driver left it — no writes, no
+      // re-election, no reordering. Only a return with NO flag at all (an off_duty
+      // day start, where going off_duty did clear) needs the election below.
+      // Exactly one flag means the driver is mid-route and simply resumes. Zero
+      // (an off-duty day start) or a corrupt duplicate means the route still needs
+      // a flag elected.
+      const flaggedStops = routeDeliveries.filter(
+        (d) => d && d.isNextDelivery === true && !FINISHED.has(String(d.status || '').toLowerCase())
+      );
+      const alreadyFlagged = flaggedStops.length === 1 ? flaggedStops[0] : null;
+      const nextStop = alreadyFlagged ? null : (activeStops[0] || pendingStops[0] || null);
+      console.log(`📦 [setDriverStatus] On-duty restore: ${routeDeliveries.length} stops, ${
+        alreadyFlagged
+          ? `keeping the existing next stop ${alreadyFlagged.id} (order ${alreadyFlagged.stop_order ?? '-'}) — no re-election`
+          : `next=${nextStop?.id || 'none'} (order ${nextStop?.stop_order ?? '-'})`
+      }`);
 
-      if (nextStop) {
+      if (alreadyFlagged) {
+        console.log('✅ [setDriverStatus] Resume — the next-delivery flag was never cleared, route untouched');
+      } else if (nextStop) {
         const flagWrites = routeDeliveries
           .filter((d) => !!d?.isNextDelivery !== (d.id === nextStop.id))
           .map((d) => ({ id: d.id, isNextDelivery: d.id === nextStop.id }));
