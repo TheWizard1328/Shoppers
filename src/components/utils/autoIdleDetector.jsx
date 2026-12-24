@@ -6,16 +6,22 @@ import { locationTracker } from './locationTracker';
 import { haversineMeters } from './geoUtils';
 import { roundInstantToFiveMin } from './timeRoundingHelper';
 import { edmontonTodayKey, edmontonWallString, parseAnyTimestamp, edmontonNowMinutes } from './albertaTime';
-import { isAppOwner } from './userRoles';
 import setDriverStatusFn from '@/functions/setDriverStatus';
 import { applyDriverStatusLocally } from './driverStatusLocalFlip';
 
 /**
  * autoIdleDetector — automatic break / off-duty detection (owner spec Nov 6 2026)
  * ══════════════════════════════════════════════════════════════════════════
- * TEST GATE: runs ONLY for the App Owner. Everyone else: the component mounts
- * and does nothing (see the early return below). Remove the gate once the
- * owner has watched it behave.
+ * ACTIVE FOR EVERYONE (owner request Dec 24 2026 — the App Owner pilot gate is
+ * removed). It only ever acts on the current user's own duty status, and only
+ * while that user is on duty with stops on their route.
+ *
+ * DRIVEN BY THE NATIVE LOCATION FEED (same request): the tick used to run only on
+ * a 60 s JS interval, which Android throttles once the APK is backgrounded, so a
+ * driver parked at home with the app in the background was never asked. The
+ * detector now also subscribes to locationTracker.onFix, which fires on every
+ * delivered fix INCLUDING the native foreground service's fixes while hidden, and
+ * runs the same state machine from the fix's own timestamp.
  *
  * The rules, exactly as the owner spec'd them:
  *
@@ -194,6 +200,9 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
   });
   const timerRef = useRef(null);
   const busyRef = useRef(false);
+  // Timestamp of the last evaluation, so a fix can trigger a tick without the
+  // native feed (which can deliver every second) turning this into a busy loop.
+  const lastTickAtRef = useRef(0);
   // OWNER FIX (Dec 7 2026): the break write and the state machine must never
   // race. While a status write is in flight - and for 90 s after one lands - the
   // detector trusts the status it just applied instead of the offline mirror,
@@ -202,7 +211,12 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
   const writingRef = useRef(false);
   const lastWriteAtRef = useRef(0);
 
-  const allowed = enabled && isAppOwner(currentUser);
+  // OWNER REQUEST (Dec 24 2026): "let's remove that owner gate". The detector was
+  // pilot-gated to the App Owner while he watched it behave; it now runs for every
+  // signed-in user. It still cannot fire for the wrong person: it only acts on the
+  // current user's OWN status, only while that user is on_duty, and only when the
+  // route has stops today (see the no-work guard in the tick).
+  const allowed = enabled && !!currentUser?.id;
 
   // ── identity + status bootstrap ───────────────────────────────────────────
   useEffect(() => {
@@ -560,13 +574,25 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
   }, [allowed, finishPending]);
 
   // ── the tick ──────────────────────────────────────────────────────────────
-  const tick = useCallback(async () => {
+  const tick = useCallback(async (incomingFix = null) => {
+    lastTickAtRef.current = nowMs();
     const s = stateRef.current;
     if (busyRef.current) return;
     busyRef.current = true;
     try {
       const status = await readStatus();
-      const pos = locationTracker.getCachedPosition();
+      const cached = locationTracker.getCachedPosition();
+      // PREFER THE FIX THAT WOKE US (owner request Dec 24 2026): it carries the
+      // time the position was actually taken, which is what the parked window
+      // must be measured from. A throttled or frozen timer can leave a stale
+      // cached position, so only trust a fix timestamp from the last 10 minutes
+      // — an OS-cached position from earlier in the day must never backdate a
+      // break. Falls back to the cached position at "now".
+      const rawAt = Number(incomingFix?.timestamp);
+      const fixAt = Number.isFinite(rawAt) && rawAt > 0 && (nowMs() - rawAt) <= 10 * 60 * 1000 ? rawAt : nowMs();
+      const pos = (incomingFix && Number.isFinite(Number(incomingFix.latitude)) && Number.isFinite(Number(incomingFix.longitude)))
+        ? { latitude: Number(incomingFix.latitude), longitude: Number(incomingFix.longitude), at: fixAt }
+        : (cached ? { ...cached, at: nowMs() } : null);
       if (!pos) { log('no fix — skip'); return; }
 
       // OWNER REPORT (Nov 9 2026): 45 minutes on break, set back on duty, and the
@@ -590,8 +616,8 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
       }
 
       const prev = s.lastFix;
-      s.lastFix = { latitude: pos.latitude, longitude: pos.longitude, at: nowMs() };
-      const speed = prev ? kmhBetween(prev, s.lastFix, s.lastFix.at - prev.at) : 0;
+      s.lastFix = { latitude: pos.latitude, longitude: pos.longitude, at: pos.at || nowMs() };
+      const speed = prev ? kmhBetween(prev, s.lastFix, Math.max(1000, s.lastFix.at - prev.at)) : 0;
       const t = nowMs();
 
       // ── evening shutdown (owner spec Dec 2 2026) ─────────────────────────
@@ -810,7 +836,9 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
         if (speed <= slowLimit) {
           s.window = {
             anchor: { latitude: pos.latitude, longitude: pos.longitude },
-            startedAt: t,
+            // The parked clock starts when the fix says he stopped, so a tick that
+            // was throttled (or a background fix stream) still measures real time.
+            startedAt: Math.min(t, s.lastFix.at || t),
             radius: windowRadius,
           };
           log('window opened, speed', speed.toFixed(1), 'km/h', atHome ? '(home)' : '');
@@ -957,12 +985,26 @@ export default function AutoIdleDetector({ currentUser, enabled = true }) {
 
   useEffect(() => {
     if (!allowed) return undefined;
-    log('detector armed for the App Owner');
+    log('detector armed');
+
+    // OWNER REQUEST (Dec 24 2026): drive the detector from the NATIVE location
+    // feed. The 60 s interval below is throttled by Android once the APK is in the
+    // background, so a driver parked at home was never asked; locationTracker.onFix
+    // fires on every delivered fix including the native foreground service's, so
+    // the same state machine now advances while the app is hidden. Throttled to
+    // one evaluation per TICK_MS because the native feed can deliver every second.
+    const unsubscribeFixes = locationTracker.onFix?.((fix) => {
+      if (busyRef.current) return;
+      if (nowMs() - lastTickAtRef.current < TICK_MS) return;
+      tick(fix);
+    });
+
     timerRef.current = setInterval(() => { tick(); }, TICK_MS);
     const first = setTimeout(() => { tick(); }, 8000);
     return () => {
       clearInterval(timerRef.current);
       clearTimeout(first);
+      try { unsubscribeFixes?.(); } catch (_) { /* already gone */ }
       log('detector stopped');
     };
   }, [allowed, tick]);

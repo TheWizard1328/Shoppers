@@ -51,6 +51,13 @@ class LocationTracker {
         this._lastTokenUsed = null; // Last token sent to the native POST plugin
         this.isTracking = false;
         this.lastPosition = null;
+        // OWNER REQUEST (Dec 24 2026): the automatic break detector must be driven
+        // by the native background location fixes, not only by a JS timer that
+        // Android throttles once the APK is backgrounded. Every delivered fix —
+        // native foreground service included — notifies these listeners. They are
+        // plain callbacks, never React state, so notifying them while hidden costs
+        // nothing on the render path.
+        this._fixListeners = new Set();
         this.lastUpdate = 0;
         this.lastCoordinateUpdate = 0;
         this.currentUser = null;
@@ -288,6 +295,26 @@ class LocationTracker {
       return { ...this.lastPosition };
     }
     return null;
+  }
+
+  /**
+   * Subscribe to every delivered fix. Fires regardless of app visibility, which
+   * is what lets the break detector evaluate while the APK sits in the
+   * background (the native foreground service keeps delivering fixes).
+   * Returns an unsubscribe function.
+   */
+  onFix(listener) {
+    if (typeof listener !== 'function') return () => {};
+    if (!this._fixListeners) this._fixListeners = new Set();
+    this._fixListeners.add(listener);
+    return () => { try { this._fixListeners.delete(listener); } catch (_) {} };
+  }
+
+  _notifyFix(fix) {
+    if (!this._fixListeners || this._fixListeners.size === 0) return;
+    for (const listener of Array.from(this._fixListeners)) {
+      try { listener(fix); } catch (_) { /* a listener must never break tracking */ }
+    }
   }
 
   /**
@@ -1229,6 +1256,8 @@ class LocationTracker {
 
     // CRITICAL: Always update lastPosition so the heartbeat interval has a fresh fix.
     this.lastPosition = { latitude, longitude, accuracy };
+    // Fix stream (background included) — the automatic break detector listens here.
+    this._notifyFix({ latitude, longitude, accuracy, timestamp: Number(timestamp) || Date.now(), source: this.locationProvider?.name || 'web' });
     this._emitGpsHealth(Number.isFinite(Number(accuracy)) && Number(accuracy) > 100 ? 'weak' : 'good', {
       accuracy,
       source: this.locationProvider?.name || 'web'
