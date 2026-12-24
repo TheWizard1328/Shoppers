@@ -83,9 +83,25 @@ const dayAbbrevs = {
   sun: 'Sun'
 };
 
+// OWNER REPORT (Dec 24 2026): a patient created from a scanned label kept blank
+// latitude, longitude and distance. Cause: Number(null) is 0 and 0 is finite, so
+// every empty coordinate read back as 0 — a blank new form looked like it already
+// had coordinates and the geocode below never ran. Empty is now null, and a real
+// 0 (the string '0', or a number) still parses.
 const toFiniteNumber = (value) => {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
+};
+
+// One identity for "this store at these coordinates", shared by the distance
+// effect and the ref the edit form claims with, so the two can never disagree
+// about whether the distance needs re-measuring.
+const distanceKeyFor = (storeId, latitude, longitude) => {
+  const lat = toFiniteNumber(latitude);
+  const lng = toFiniteNumber(longitude);
+  return `${storeId || ''}|${lat === null ? '' : lat}|${lng === null ? '' : lng}`;
 };
 
 const calculateDistanceKm = (from, to) => {
@@ -223,19 +239,27 @@ export default function PatientForm({
   // Ref-seeded (not isInitialLoad) so it also works on brand-new patient forms,
   // where isInitialLoad never flips false: the first effect run seeds the ref with
   // the form's opening store and only SUBSEQUENT changes recompute.
+  // OWNER REPORT (Dec 24 2026): the distance stayed blank on a scan-created
+  // patient even once the address was filled, because this effect only watched
+  // the STORE. The coordinates arrive a moment after the form opens, so nothing
+  // ever measured them. It is now keyed on store + coordinates: a store change
+  // still refreshes (Sep 23 2026 rule), and so does a coordinate arriving.
   useEffect(() => {
+    const storeId = formData.store_id || null;
+    const lat = toFiniteNumber(formData.latitude);
+    const lng = toFiniteNumber(formData.longitude);
+    const key = distanceKeyFor(storeId, lat, lng);
     if (lastStoreIdForDistanceRef.current === undefined) {
-      lastStoreIdForDistanceRef.current = formData.store_id || null;
+      lastStoreIdForDistanceRef.current = key;
       return;
     }
-    const storeId = formData.store_id || null;
-    if (lastStoreIdForDistanceRef.current === storeId) return;
-    lastStoreIdForDistanceRef.current = storeId;
-    if (!storeId || !formData.latitude || !formData.longitude) return;
+    if (lastStoreIdForDistanceRef.current === key) return;
+    lastStoreIdForDistanceRef.current = key;
+    if (!storeId || lat === null || lng === null) return;
     const assignedStore = (stores || []).find((st) => st && st.id === storeId);
     if (!assignedStore?.latitude || !assignedStore?.longitude) return;
     const origin = { latitude: assignedStore.latitude, longitude: assignedStore.longitude };
-    const dest = { latitude: formData.latitude, longitude: formData.longitude };
+    const dest = { latitude: lat, longitude: lng };
     // Clear the stale value first so a save mid-fetch can't persist it.
     setFormData((prev) => ({ ...prev, distance_from_store: null }));
     base44.functions.invoke('getGoogleDrivingDistance', {
@@ -252,7 +276,7 @@ export default function PatientForm({
       // Haversine fallback — same last-resort the submit path already uses.
       setFormData((prev) => ({ ...prev, distance_from_store: calculateDistanceKm(origin, dest) }));
     });
-  }, [formData.store_id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [formData.store_id, formData.latitude, formData.longitude]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep ref in sync with latest allPatients without triggering re-renders
   useEffect(() => {allPatientsRef.current = allPatients;}, [allPatients]);
@@ -294,25 +318,72 @@ export default function PatientForm({
   }, [patient, isNewPatientRecord]);
 
   // Prefilled (scanned) addresses never passed through the address picker, so
-  // they carry no coordinates. Resolve them once so distance_from_store can run.
-  const _geocodeDoneRef = useRef(false);
+  // they carry no coordinates. Resolve them so the latitude, longitude and
+  // distance_from_store are all built for a patient created from a label.
+  //
+  // OWNER REPORT (Dec 24 2026): "when a new patient is created via the label
+  // scanner and the address is plugged into the address bar on the add new
+  // patient form that's a latitude longitude and distance from store is
+  // correctly entered because when I did it just now they were blank I had to
+  // manually edit the address to get them to come up to the Google address
+  // search." Three things were wrong:
+  //   • the has-coordinates gate read `Number.isFinite(toFiniteNumber(...))`, and
+  //     toFiniteNumber turned null into 0, so a blank form looked like it already
+  //     had coordinates and this never ran (zero geocodeAddress rows in today's
+  //     API log). Fixed in toFiniteNumber above, and the gate now compares null.
+  //   • a one-shot boolean ref blocked every later attempt, so editing the address
+  //     never retried; it now remembers the ADDRESS it resolved and retries when
+  //     that changes, and clears itself on failure.
+  //   • the query was the bare street line off the label ("5158 190A Street NW"),
+  //     which geocodes ambiguously, so the asker's city is appended when the
+  //     address carries no city of its own.
+  // A result that lands absurdly far from the patient's store is refused rather
+  // than saved: a blank coordinate the user can drop a pin on beats a wrong pin.
+  const _geocodedAddressRef = useRef('');
   useEffect(() => {
-    if (!isNewPatientRecord || _geocodeDoneRef.current) return;
+    if (!isNewPatientRecord) return;
     const address = String(formData.address || '').trim();
-    const hasCoords = Number.isFinite(toFiniteNumber(formData.latitude)) && Number.isFinite(toFiniteNumber(formData.longitude));
-    if (!address || hasCoords) return;
-    _geocodeDoneRef.current = true;
+    if (!address) return;
+    const lat0 = toFiniteNumber(formData.latitude);
+    const lng0 = toFiniteNumber(formData.longitude);
+    if (lat0 !== null && lng0 !== null) return;
+    if (_geocodedAddressRef.current === address) return;
+    _geocodedAddressRef.current = address;
+
+    // A label address is a street line; add the city so the geocoder cannot
+    // match the same street name in another town.
+    const cityName = (() => {
+      const cityId = currentUser?.city_id;
+      const city = (cities || []).find((c) => c && c.id === cityId);
+      return city?.name || city?.city_name || '';
+    })();
+    const query = address.includes(',') || !cityName ? address : `${address}, ${cityName}`;
+
     (async () => {
       try {
-        const res = await base44.functions.invoke('geocodeAddress', { address });
+        const res = await base44.functions.invoke('geocodeAddress', { address: query });
         const lat = toFiniteNumber(res?.data?.latitude ?? res?.data?.lat ?? res?.latitude ?? res?.lat);
         const lng = toFiniteNumber(res?.data?.longitude ?? res?.data?.lng ?? res?.longitude ?? res?.lng);
-        if (Number.isFinite(lat) && Number.isFinite(lng)) {
-          setFormData((prev) => ({ ...prev, latitude: lat, longitude: lng }));
+        if (lat === null || lng === null) throw new Error('geocode returned no coordinates');
+        const kmFromStore = cityCenter
+          ? calculateDistanceKm(cityCenter, { latitude: lat, longitude: lng })
+          : null;
+        if (kmFromStore !== null && kmFromStore > 150) {
+          throw new Error(`geocode landed ${kmFromStore.toFixed(0)} km from the store`);
         }
-      } catch (_) { /* distance stays blank; user can drop a pin */ }
+        setFormData((prev) => ({
+          ...prev,
+          latitude: parseFloat(lat.toFixed(10)),
+          longitude: parseFloat(lng.toFixed(10)),
+        }));
+      } catch (err) {
+        // Leave the coordinates blank for a manual pin, but let a later edit of
+        // the address try again instead of being blocked for the whole session.
+        _geocodedAddressRef.current = '';
+        console.warn('[PatientForm] scanned address geocode failed:', err?.message);
+      }
     })();
-  }, [isNewPatientRecord, formData.address, formData.latitude, formData.longitude]);
+  }, [isNewPatientRecord, formData.address, formData.latitude, formData.longitude]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const isAdmin = currentUser && userHasRole(currentUser, 'admin');
@@ -422,7 +493,7 @@ export default function PatientForm({
       // fresh Google lookup that could land after the owner had retyped it.
       // Seeding the ref here (same commit, patient already known) makes that
       // effect only ever fire on a genuine store change.
-      lastStoreIdForDistanceRef.current = patient.store_id || null;
+      lastStoreIdForDistanceRef.current = distanceKeyFor(patient.store_id, patient.latitude, patient.longitude);
 
       setTimeout(() => {
         isInitialLoad.current = false;

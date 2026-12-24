@@ -7,6 +7,7 @@ import { scanPrescriptionLabel } from "./prescriptionScanHelpers";
 import { formatPhoneNumber } from "../utils/phoneFormatter";
 import { BrowserMultiFormatReader } from '@zxing/browser';
 import { BarcodeFormat, DecodeHintType } from '@zxing/library';
+import { pickAutoSelectMatch } from './scanAutoSelect';
 
 // ── Laplacian sharpness ──
 const calculateSharpness = (canvas, ctx) => {
@@ -149,9 +150,12 @@ export default function DeliveryCameraOverlay({
       setScanResults(result);
 
       const allMatches = [...(result.exactMatches || []), ...(result.matches || [])];
-      if (allMatches.length === 1 && allMatches[0].matchScore >= CONFIDENCE_THRESHOLD) {
+      // OWNER REPORT (Dec 24 2026): a clear 98% beside a 63% decoy used to fall to
+      // the list because only a lone match auto-selected. See scanAutoSelect.js.
+      const _winner = pickAutoSelectMatch(allMatches, { threshold: CONFIDENCE_THRESHOLD });
+      if (_winner) {
         setScanState('selected');
-        if (onPatientSelect) await onPatientSelect(allMatches[0].patient, allMatches[0].matchScore === 100, { fridge: result?.extractedData?.fridge === true });
+        if (onPatientSelect) await onPatientSelect(_winner.patient, _winner.matchScore === 100, { fridge: result?.extractedData?.fridge === true });
         setTimeout(() => handleClose(), 600);
       } else {
         setScanState('results');
@@ -477,10 +481,11 @@ export default function DeliveryCameraOverlay({
         ...(result.matches || [])
       ];
 
-      if (allMatches.length === 1 && allMatches[0].matchScore >= CONFIDENCE_THRESHOLD) {
+      const _winner = pickAutoSelectMatch(allMatches, { threshold: CONFIDENCE_THRESHOLD });
+      if (_winner) {
         setScanState('selected');
         if (onPatientSelect) {
-          await onPatientSelect(allMatches[0].patient, allMatches[0].matchScore === 100, { fridge: result?.extractedData?.fridge === true });
+          await onPatientSelect(_winner.patient, _winner.matchScore === 100, { fridge: result?.extractedData?.fridge === true });
         }
         setTimeout(() => handleClose(), 600);
       } else {
@@ -731,7 +736,12 @@ export default function DeliveryCameraOverlay({
 // ── Results panel ──
 function ResultsPanel({ scanResults, stores, onSelectPatient, onCreateNew, onRetake }) {
   const { extractedData, exactMatches = [], matches = [] } = scanResults;
-  const allMatches = [...exactMatches, ...matches];
+  // OWNER REPORT (Dec 24 2026): best match first, always. The list used exact
+  // matches then partials in matcher order, so a 63% record could sit above or
+  // beside the 98% one with nothing to say which was right.
+  const allMatches = [...exactMatches, ...matches].sort(
+    (a, b) => (b.matchScore || b.score || 0) - (a.matchScore || a.score || 0)
+  );
 
   return (
     <div className="space-y-3">
@@ -779,16 +789,20 @@ function ResultsPanel({ scanResults, stores, onSelectPatient, onCreateNew, onRet
               const score = match.matchScore || match.score || 0;
               const isExact = score >= 100;
               const isHigh = score >= CONFIDENCE_THRESHOLD;
+              const isBest = i === 0 && isHigh && allMatches.length > 1;
               return (
                 <button
                   key={match.patient.id || i}
                   type="button"
                   onClick={() => onSelectPatient(match.patient)}
-                  className="w-full text-left p-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border-2 border-zinc-500 hover:border-zinc-300 transition touch-manipulation"
+                  className={`w-full text-left p-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border-2 transition touch-manipulation ${isBest ? 'border-emerald-400 hover:border-emerald-300' : 'border-zinc-500 hover:border-zinc-300'}`}
                   style={{ WebkitTapHighlightColor: 'transparent' }}
                 >
                   <div className="flex items-start justify-between mb-1.5">
-                    <div className="scan-text-white font-semibold text-white text-sm" style={{ color: "#ffffff" }}>{match.patient.full_name}</div>
+                    <div className="scan-text-white font-semibold text-white text-sm" style={{ color: "#ffffff" }}>
+                      {match.patient.full_name}
+                      {isBest && <span className="ml-2 text-[10px] font-bold uppercase tracking-wide text-emerald-300">Best match</span>}
+                    </div>
                     <div className={`text-xs font-bold px-2 py-0.5 rounded-full text-white ${
                       isExact ? 'bg-emerald-600' :
                       isHigh ? 'bg-blue-600' :
