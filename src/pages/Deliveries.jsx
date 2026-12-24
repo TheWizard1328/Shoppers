@@ -2435,8 +2435,62 @@ export default function DeliveriesPage() {
 
     let driversToShow = [];
 
+    // ── FORMER DRIVERS WITH NO ACCOUNT (owner report Dec 23 2026) ─────────────
+    // "now there are drivers missing for the RGistics company that have had
+    //  deliveries for 2026". The grid is built from AppUser rows, so a driver whose
+    // account was deleted had 475 real 2026 stops (Jas, May 19 to Jun 23) and no
+    // card at all: there was no AppUser to hang one on. Every driver_id that
+    // appears in the company-scoped stops but resolves to no account now gets an
+    // inactive stand-in built from the delivery rows themselves (name from the
+    // stops, "Inactive" badge, first/last delivery as the date span). Admins and
+    // dispatchers only: a driver sees only their own card. Rows with a blank
+    // driver_id are unassigned stops and correctly get no card.
+    const formerDriverStandIns = (() => {
+      if (!(userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher'))) return [];
+      const known = new Set();
+      usersToUse.forEach((u) => {
+        if (!u) return;
+        [u.id, u.appUserId, u.user_id].forEach((k) => { if (k) known.add(String(k)); });
+      });
+      const knownNames = new Set();
+      usersToUse.forEach((u) => {
+        [u?.full_name, u?.user_name].forEach((n) => {
+          const v = (n || '').toLowerCase().trim();
+          if (v) knownNames.add(v);
+        });
+      });
+      const byId = new Map();
+      yearFilteredDeliveries.forEach((d) => {
+        if (!d || !d.driver_id) return;
+        const key = String(d.driver_id);
+        if (known.has(key)) return;
+        const nm = (d.driver_name || '').trim();
+        // A row named after a driver who DOES have an account is a stale id on that
+        // person's own stop, not a separate driver.
+        if (nm && knownNames.has(nm.toLowerCase())) return;
+        if (!byId.has(key)) byId.set(key, { names: new Map() });
+        if (nm) byId.get(key).names.set(nm, (byId.get(key).names.get(nm) || 0) + 1);
+      });
+      return [...byId.entries()].map(([id, info]) => {
+        const best = [...info.names.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || 'Former driver';
+        return {
+          id,
+          appUserId: id,
+          user_id: id,
+          full_name: best,
+          user_name: best,
+          display_name: best,
+          first_name: best.split(' ')[0],
+          app_roles: ['driver'],
+          status: 'inactive',
+          is_active: false,
+          _formerDriver: true,
+        };
+      });
+    })();
+
     if (userHasRole(currentUser, 'admin') || userHasRole(currentUser, 'dispatcher')) {
-      driversToShow = driversWithDeliveries;
+      driversToShow = [...driversWithDeliveries, ...formerDriverStandIns];
     } else if (userHasRole(currentUser, 'driver')) {
       // Drivers can only see their own card
       driversToShow = driversWithDeliveries.filter((d) =>
@@ -2966,8 +3020,8 @@ export default function DeliveriesPage() {
         {isDriverOverviewMode ?
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-2">
             <div className="flex items-center gap-3">
-              <SmartRefreshIndicator inline={true} />
               <h1 className="text-xl font-bold text-body">Driver Overview</h1>
+              <SmartRefreshIndicator inline={true} />
             </div>
           </div> :
 
@@ -2983,11 +3037,11 @@ export default function DeliveriesPage() {
       <div className="hidden lg:block flex-shrink-0 z-20 px-4 py-2 bg-surface" style={{ borderBottom: '1px solid var(--border-slate-200)' }}>
         {isDriverOverviewMode ?
         <div className="flex items-center gap-3">
+          <h1 className="text-3xl font-bold text-body">Driver Overview</h1>
           <SmartRefreshIndicator inline={true} />
           {isLoadingStats &&
           <div className="animate-spin w-6 h-6 border-3 border-emerald-500 border-t-transparent rounded-full flex-shrink-0" />
           }
-          <h1 className="text-3xl font-bold text-body">Driver Overview</h1>
         </div> :
 
         <RouteManagementHeader

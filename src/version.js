@@ -245,7 +245,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w652 (Dec 23 2026): the Routes page follows the sidebar company pick.
 // w653 (Dec 23 2026): the driver card numbers follow that same pick, not just the cards.
 // w654 (Dec 23 2026): no store pickup is ever created for a store with zero patients.
-export const WEB_VERSION = 654;
+// w655 (Dec 23 2026): former drivers with no account keep a card; refresh spinner moved right of the title.
+export const WEB_VERSION = 655;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
