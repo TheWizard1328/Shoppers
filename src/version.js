@@ -258,7 +258,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // w665 (Dec 24 2026): App Fees paint from the payroll snapshot instead of waiting 10-30s on the fee pool call.
 // w666 (Dec 24 2026): the app fee pool is never hours stale, the metrics page refreshes itself, and the fee row shows how many deliveries it billed.
 // w667 (Dec 24 2026): opening Admin Metrics or Payroll rebuilds the current month instead of serving a summary written days ago.
-export const WEB_VERSION = 668;
+export const WEB_VERSION = 0;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
@@ -266,7 +266,7 @@ export const WEB_VERSION = 668;
 // published bundle is the APK version that existed when it went live. The live
 // site therefore keeps reading v2.[BAKED_APK_DIGIT].[its WEB digit] even after a
 // new APK run bumps the live success count, until the next web publish.
-export const BAKED_APK_DIGIT = 67;
+export const BAKED_APK_DIGIT = 80;
 
 
 /** Successful build-apk.yml run count → APK release count under this scheme. */
