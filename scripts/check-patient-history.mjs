@@ -57,15 +57,22 @@ const check = (name, cond, why) => (cond ? ok.push(name) : fail.push(`${name} â€
   const hist = [{ id: 'old', delivery_date: '2026-12-16', actual_delivery_time: '2026-12-16T10:00:00Z', status: 'completed' }];
   const r = mergeHistoryForTerminal({ history: hist, deliveryId: 'D4', deliveryDate: '2026-12-23', actualDeliveryTime: '2026-12-23T12:02:00Z', status: 'failed', lastDeliveryDate: '2026-12-16' });
   eq('failed stop is recorded', r.history[0].status, 'failed');
-  eq('failed stop does not move LD', r.last_delivery_date, '2026-12-16');
+  eq('failed stop DOES move LD (owner rule Dec 23)', r.last_delivery_date, '2026-12-23');
   check('failed is newest first', r.history[0].id === 'D4' && r.history[1].id === 'old', 'newest entry must lead');
 }
 
 // 5. Failed stop on a patient with no LD at all leaves LD empty.
 {
   const r = mergeHistoryForTerminal({ history: [], deliveryId: 'D5', deliveryDate: '2026-12-23', status: 'failed', lastDeliveryDate: null });
-  eq('no LD from a failure alone', r.last_delivery_date, null);
+  eq('a failure alone still stamps LD', r.last_delivery_date, '2026-12-23');
   eq('failure still recorded', r.history.length, 1);
+}
+
+// 5b. A failed stop dated EARLIER than the current LD must not drag LD backwards.
+{
+  const hist = [{ id: 'recent', delivery_date: '2026-12-23', actual_delivery_time: '2026-12-23T10:00:00Z', status: 'completed' }];
+  const r = mergeHistoryForTerminal({ history: hist, deliveryId: 'D5b', deliveryDate: '2026-12-20', status: 'failed', lastDeliveryDate: '2026-12-23' });
+  eq('backdated failure keeps the newer LD', r.last_delivery_date, '2026-12-23');
 }
 
 // 6. The 20-entry cap holds and the newest survives.

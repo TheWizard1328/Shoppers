@@ -29,8 +29,10 @@
 //   • idempotent by delivery id — a replay or a second surface writing the same
 //     stop never duplicates the entry (appendToHistory/capHistory also dedupe)
 //   • the array stays capped at MAX_HISTORY_ENTRIES (20), newest first
-//   • last_delivery_date means LAST DELIVERED, so only a completed entry sets
-//     it; a failed stop never claims the patient was delivered to
+//   • ANY finished stop moves last_delivery_date, completed or failed (owner
+//     rule Dec 23 2026: "Any finished delivery (Complete or fail)"), matching the
+//     admin Backfill History & Last Delivery tool, which always took the newest
+//     entry whatever its status
 //   • the patient is re-read from IDB immediately before the merge, so a newer
 //     history written by another device is merged rather than stomped
 //   • fire-and-forget from the caller: completion latency is unchanged
@@ -38,6 +40,18 @@
 import { buildHistoryEntry, appendToHistory } from './patientHistoryUtils.js';
 
 export const TERMINAL_HISTORY_STATUSES = ['completed', 'failed'];
+
+/**
+ * LD only ever moves FORWARD. A stop finished late for an earlier date (a
+ * backdated completion, or a queued offline replay landing after a newer one)
+ * must never drag a patient's last delivery date backwards. Dates are
+ * YYYY-MM-DD so a plain string compare is chronological.
+ */
+export function laterDate(a, b) {
+  if (!a) return b || null;
+  if (!b) return a || null;
+  return String(a) >= String(b) ? a : b;
+}
 
 /**
  * Append (or confirm) a patient's delivery_history entry for a finished stop.
@@ -63,9 +77,10 @@ export async function stampPatientHistoryForTerminalDelivery({
     if (already) {
       // The entry exists. Still make sure a completed stop has stamped LD, which
       // is the half-fix case: history written but last_delivery_date left stale.
-      if (status === 'completed' && deliveryDate && patient.last_delivery_date !== deliveryDate) {
+      const repairedLd = laterDate(deliveryDate, patient.last_delivery_date);
+      if (repairedLd && patient.last_delivery_date !== repairedLd) {
         const { updatePatientLocal } = await import('./offlineMutations');
-        await updatePatientLocal(patientId, { last_delivery_date: deliveryDate });
+        await updatePatientLocal(patientId, { last_delivery_date: repairedLd });
         return { changed: true, reason: 'ld only', entries: history.length };
       }
       return { changed: false, reason: 'already stamped' };
@@ -75,14 +90,14 @@ export async function stampPatientHistoryForTerminalDelivery({
     const next = appendToHistory(history, entry);
 
     const patch = { delivery_history: next };
-    if (status === 'completed' && deliveryDate) {
-      patch.last_delivery_date = deliveryDate;
-    } else if (!patient.last_delivery_date) {
-      // A failed stop never sets LD, but a patient whose only record is this one
-      // keeps whatever completed date the merged array already holds.
-      const newestCompleted = next.find((h) => h && h.status === 'completed');
-      if (newestCompleted?.delivery_date) patch.last_delivery_date = newestCompleted.delivery_date;
-    }
+    // OWNER RULE (Dec 23 2026): "Any finished delivery (Complete or fail)" stamps
+    // the Last delivery date. A failed stop is a finished stop, so it moves LD
+    // exactly like a completed one — the admin Backfill History & Last Delivery
+    // tool has always behaved this way (buildCleanHistory takes the newest entry
+    // whatever its status), and the live stamp now matches it instead of leaving
+    // a failed-today patient reading yesterday.
+    const nextLd = laterDate(deliveryDate, patient.last_delivery_date);
+    if (nextLd) patch.last_delivery_date = nextLd;
 
     const { updatePatientLocal } = await import('./offlineMutations');
     await updatePatientLocal(patientId, patch);
@@ -110,16 +125,11 @@ export function mergeHistoryForTerminal({
     return { changed: false, history: arr, last_delivery_date: lastDeliveryDate };
   }
   if (arr.some((h) => h && String(h.id) === String(deliveryId))) {
-    const ld = status === 'completed' && deliveryDate ? deliveryDate : lastDeliveryDate;
+    const ld = laterDate(deliveryDate, lastDeliveryDate);
     return { changed: ld !== lastDeliveryDate, history: arr, last_delivery_date: ld };
   }
   const next = appendToHistory(arr, buildHistoryEntry(deliveryId, deliveryDate || null, actualDeliveryTime || null, status));
-  let ld = lastDeliveryDate;
-  if (status === 'completed' && deliveryDate) {
-    ld = deliveryDate;
-  } else if (!lastDeliveryDate) {
-    const newestCompleted = next.find((h) => h && h.status === 'completed');
-    if (newestCompleted?.delivery_date) ld = newestCompleted.delivery_date;
-  }
+  // Any finished stop (completed or failed) moves LD — see the owner rule above.
+  const ld = laterDate(deliveryDate, lastDeliveryDate);
   return { changed: true, history: next, last_delivery_date: ld };
 }
