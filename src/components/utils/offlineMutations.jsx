@@ -896,6 +896,31 @@ export const updateDeliveryLocal = async (deliveryId, updates, options = {}) => 
       }
     }
 
+    // --- Fire-and-forget patient delivery_history stamp on a terminal transition ---
+    // OWNER REPORT (Dec 23 2026): "we are still having issues with the delivery
+    // history getting updated when stops are finished." Measured on that day: 56
+    // of the 78 patient stops finished had NO delivery_history entry, because the
+    // stop-card Complete path never touched the patient record — only the status
+    // dropdown, batch save and return stamp did. This is the gateway every client
+    // delivery write passes through, so stamping here covers the stop card, the
+    // tap-and-hold fail, bulk status changes and any queued replay, all idempotent
+    // by delivery id. Fire-and-forget: completion latency is unchanged.
+    if (newStatus && newStatus !== oldStatus && existingDelivery?.patient_id
+        && (newStatus === 'completed' || newStatus === 'failed')) {
+      import('./patientHistoryStamp').then(({ stampPatientHistoryForTerminalDelivery }) =>
+        stampPatientHistoryForTerminalDelivery({
+          patientId: existingDelivery.patient_id,
+          deliveryId,
+          deliveryDate: updatedDelivery.delivery_date || existingDelivery.delivery_date,
+          actualDeliveryTime: updatedDelivery.actual_delivery_time
+            || updatedDelivery.completion_time
+            || existingDelivery.actual_delivery_time
+            || getLocalTimestamp(),
+          status: newStatus,
+        })
+      ).catch(() => { /* history stamp is best-effort, never blocks the stop */ });
+    }
+
     // Queue BEFORE networking. This closes the weak-signal window where the
     // SDK request could hang while a stale pull overwrote the local stop.
     const isStatusMutation = ('status' in meaningfulUpdates) || ('actual_delivery_time' in meaningfulUpdates);

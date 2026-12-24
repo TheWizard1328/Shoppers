@@ -235,7 +235,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w643 tried to also force the last cluster to end nearest the far delivery and
 // broke the owner's habitual order; reverted in w644.
 // w645 (Dec 23 2026): sweep a tight cluster in one direction instead.
-export const WEB_VERSION = 645;
+// w646 (Dec 23 2026): a finished stop stamps the patient's delivery history.
+export const WEB_VERSION = 646;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

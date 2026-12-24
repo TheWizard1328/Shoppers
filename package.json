@@ -15,7 +15,8 @@
     "check:demo-isolation": "node scripts/check-demo-isolation.mjs",
     "check:device-type": "node scripts/check-ios-device-type.mjs",
     "check:dmr-rules": "node scripts/check-dmr-rules.mjs",
-    "check:store-preselect": "node scripts/check-store-preselect.mjs"
+    "check:store-preselect": "node scripts/check-store-preselect.mjs",
+    "check:patient-history": "node scripts/check-patient-history.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.71",
