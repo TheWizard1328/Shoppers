@@ -1848,14 +1848,35 @@ export function bandNearestFirst(stops, adapters = {}) {
     let j = i + 1;
     while (j < out.length && seedable(out[j]) && (bandOf(out[j]) === band || carriesBand(out[j]))) j += 1;
     const run = out.slice(i, j);
-    // A pickup whose own pending deliveries sit inside this run must keep its
-    // slot: those deliveries cannot be sequenced before their collection.
-    const blocked = run.some((pk) => isPickupOf(pk) && run.some((d) => !isPickupOf(d)
-      && String(statusOf(d) || '').toLowerCase() === 'pending'
-      && String(puidOf(d) || '') === String(puidOf(pk) || '')));
-    if (run.length >= 3 && !blocked) {
-      const anchor = i > 0 ? out[i - 1] : null;
-      const seeded = seedRun(run, anchor);
+    if (run.length >= 3) {
+      // The stop the driver is already on, or the first stop of the route, is not
+      // a candidate: with no anchor the seed had no origin and picked whatever
+      // came first, which threw stop 18 (the stop he selected) to 8th place.
+      const anchor = i > 0 ? out[i - 1] : run[0];
+      const rest = i > 0 ? run : run.slice(1);
+      let seeded = i > 0 ? seedRun(run, anchor) : [run[0]].concat(seedRun(rest, anchor));
+      // A collection must still come before its OWN pending deliveries.
+      //
+      // OWNER REPORT (Dec 24 2026): "The latest fix did resort a couple of stops
+      // but it restarted three of these stops at the end of the group instead of
+      // in the middle of the group nearest the driver." On his route the added
+      // Hamptons pickup had one pending delivery of its own sitting inside the
+      // same group, and the old guard refused to sweep the WHOLE run because of
+      // it: the three 0.9 km stops stayed behind the 3.4 km pickup. A pickup's own
+      // pending delivery constrains the PICKUP, not its neighbours, so the sweep
+      // now runs and the pickup is simply lifted back in front of that delivery.
+      for (const pk of seeded) {
+        if (!isPickupOf(pk)) continue;
+        const ownAt = seeded.findIndex((d) => !isPickupOf(d)
+          && String(statusOf(d) || '').toLowerCase() === 'pending'
+          && String(puidOf(d) || '') === String(puidOf(pk) || ''));
+        const pkAt = seeded.indexOf(pk);
+        if (ownAt === -1 || pkAt < ownAt) continue;
+        const without = seeded.filter((st) => st !== pk);
+        const insertAt = without.indexOf(seeded[ownAt]);
+        without.splice(insertAt, 0, pk);
+        seeded = without;
+      }
       // Nearest-first is the RULE here, not a suggestion, and it is deliberately
       // not gated on total crow-flies distance: on Robert's Dec 24 run the
       // provider's zigzag (out to Hamptons and back to the 0.9 km stops) measured

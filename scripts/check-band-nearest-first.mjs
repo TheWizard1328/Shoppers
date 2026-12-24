@@ -87,6 +87,42 @@ ok('the two Meadows stops come before The Meadows pickup',
 ok('the far stops keep their band order (14:00 before the 17:00 collection)',
   pos(26) < pos(28) && pos(27) < pos(28));
 
+// ── 2b. THE LIVE ROUTE HE WAS LOOKING AT (Dec 24 2026, 13:30 Edmonton) ─────
+// Exactly the 13 rows the server returned, including the pending Hamptons
+// delivery (Mary Shinkaruk) that sits INSIDE the group. That pending delivery is
+// what the old guard used to veto the whole sweep with, which is why three 0.9 km
+// stops stayed behind the 3.4 km pickup.
+const LIVE = [
+  [18, 'in_transit', '2hu', '13:30', '', 53.5065592911, -113.6180573702, 'p18'],
+  [19, 'in_transit', 'Vsa', '13:30', '', 53.4987246, -113.6406043, 'p19'],
+  [20, 'in_transit', 'Vsa', '13:30', '', 53.488873, -113.6533958, 'p20'],
+  [21, 'en_route', 'zAH', '13:30', '', 53.4954693, -113.6659074, null],
+  [22, 'in_transit', 'sBa', '13:30', '', 53.4954693, -113.6659074, 'p22'],
+  [23, 'in_transit', 'Vsa', '13:30', '', 53.4983952, -113.62066, 'p23'],
+  [24, 'in_transit', 'Vsa', '13:30', '', 53.4989839, -113.620274, 'p24'],
+  [25, 'in_transit', 'Vsa', '13:30', '', 53.4963726, -113.6124646, 'p25'],
+  [26, 'in_transit', '2hu', '14:00', '', 53.4609826, -113.439641, 'p26'],
+  [27, 'in_transit', '2hu', '14:00', '', 53.478228545727404, -113.38472460596572, 'p27'],
+  [28, 'en_route', '3Nk', '17:00', '18:00', 53.45521634765615, -113.37851941784068, null],
+  [29, 'pending', 'zAH', '12:16', '', 53.496468483481166, -113.66713048117467, 'p29'],
+  [30, 'pending', '3Nk', '', '', 53.4483572, -113.3915697, 'p30'],
+];
+const liveMk = (row) => {
+  const [order, status, puid, start, end, lat, lng, patientId] = row;
+  return { id: 'L' + order, order, status, puid, stopId: puid, patientId, isPickup: patientId === null,
+    lat, lng, deliveryTimeStart: start || null, deliveryTimeEnd: end || null, deliveryId: 'LD' + order,
+    isCyclingMarker: false, extraTime: patientId === null ? 15 : 5, isNextDelivery: false };
+};
+const liveOut = rules.runSharedOrderingPasses(LIVE.map(liveMk), { nowMinutes: 810, routeIsToday: true });
+const liveLabel = label(liveOut);
+ok('the live 13 stops sweep the three near stops ahead of the Hamptons pickup',
+  liveLabel.startsWith('18 24 23 25 19 20 21 22'), liveLabel);
+ok('the pending Hamptons delivery no longer vetoes the sweep',
+  liveLabel.indexOf('29') > liveLabel.indexOf('22'), liveLabel);
+ok('the live run keeps stop 18 first', liveOut[0].order === 18, liveLabel);
+ok('the Meadows pair still follows the near group',
+  liveLabel.indexOf('26') > liveLabel.indexOf('22') && liveLabel.indexOf('27') > liveLabel.indexOf('26'), liveLabel);
+
 // ── 3. the guards that make the sweep safe ────────────────────────────────
 // the sweep is asked DIRECTLY, so the answer is about the sweep and nothing else
 const sweepInput = R.map(mk);
