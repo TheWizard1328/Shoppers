@@ -242,7 +242,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w650 (Dec 23 2026): demo data carries its own company, never RGistics.
 // w651 (Dec 23 2026): Companies Refresh reconciles the server and the device cache;
 //                     regular mode stops counting cached demo rows as real ones.
-export const WEB_VERSION = 651;
+// w652 (Dec 23 2026): the Routes page follows the sidebar company pick.
+export const WEB_VERSION = 652;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

@@ -76,7 +76,7 @@ import RouteMapView from "../components/deliveries/RouteMapView";
 const debounce = (fn, delay) => { let t; return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), delay); }; };
 import { globalFilters } from "../components/utils/globalFilters";
 import { userHasRole, isAppOwner } from '../components/utils/userRoles';
-import { filterRowsByCompany, getEffectiveCompanyIds } from '../components/utils/companyScope';
+import { filterRowsByCompany, getEffectiveCompanyIds, useCompanyStoreScope, filterDeliveriesByCompanyScope } from '../components/utils/companyScope';
 import { formatPhoneNumber } from "../components/utils/phoneFormatter";
 import { useUser } from '../components/utils/UserContext';
 
@@ -735,14 +735,27 @@ export default function DeliveriesPage() {
     prevYMRef.current = { y: selectedYear, m: selectedMonth };
   }, [isDriverOverviewMode, driverFilter, loadData, selectedYear, selectedMonth]);
 
+  // ── COMPANY SCOPE (owner request Dec 23 2026): "i now need the Routes page to
+  // follow the Side bars company selection." ──────────────────────────────────
+  // The Routes page is this page's route tab, and nothing on it was company-aware:
+  // an admin's role gate returned allDeliveries untouched, and Route Management mode
+  // reads allDeliveries directly, so both paths showed every company's stops. This
+  // is the SAME scope the dashboard uses, so a pick in the sidebar narrows the two
+  // pages identically; with no pick (or a single-company account) it narrows nothing.
+  const { storeIds: companyStoreIds, companyIds: activeCompanyIds } = useCompanyStoreScope();
+  const companyScopedDeliveries = useMemo(
+    () => filterDeliveriesByCompanyScope(allDeliveries, companyStoreIds, activeCompanyIds),
+    [allDeliveries, companyStoreIds, activeCompanyIds]
+  );
+
   const availableOverviewYears = useMemo(() => {
 
-    if (!allDeliveries || !Array.isArray(allDeliveries) || allDeliveries.length === 0) {
+    if (!companyScopedDeliveries || !Array.isArray(companyScopedDeliveries) || companyScopedDeliveries.length === 0) {
       return [];
     }
 
 
-    const years = [...new Set(allDeliveries.map((d) => {
+    const years = [...new Set(companyScopedDeliveries.map((d) => {
       if (!d || !d.delivery_date) return null;
       try {
         return new Date(d.delivery_date.replace(/-/g, '/')).getFullYear();
@@ -755,7 +768,7 @@ export default function DeliveriesPage() {
     const sortedYears = years.sort((a, b) => b - a);
 
     return sortedYears;
-  }, [allDeliveries.length]);
+  }, [companyScopedDeliveries]);
 
   useEffect(() => {
     if (!isDriverOverviewMode || !dataLoaded || !hasAccess) return;
@@ -880,12 +893,12 @@ export default function DeliveriesPage() {
   const handleStatusChange = useCallback((value) => {setStatusFilter(value);const params = new URLSearchParams(location.search);if (!value || value === 'all') params.delete('status');else params.set('status', value);navigate(`${location.pathname}?${params.toString()}`, { replace: true });}, [location.search, location.pathname, navigate]);
 
   const effectiveDeliveries = useMemo(() => {
-    if (!currentUser || !allDeliveries || !Array.isArray(allDeliveries)) return [];
-    if (userHasRole(currentUser, 'admin')) return allDeliveries.filter((d) => d);
+    if (!currentUser || !companyScopedDeliveries || !Array.isArray(companyScopedDeliveries)) return [];
+    if (userHasRole(currentUser, 'admin')) return companyScopedDeliveries.filter((d) => d);
 
     if (userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) {
       const dispatcherStoreIds = currentUser.store_ids || [];
-      return allDeliveries.filter((d) => d).filter((d) => {
+      return companyScopedDeliveries.filter((d) => d).filter((d) => {
         if (!d) return false;
         if (d.store_id && dispatcherStoreIds.includes(d.store_id)) {
           return true;
@@ -902,14 +915,14 @@ export default function DeliveriesPage() {
     }
 
     if (userHasRole(currentUser, 'driver') && !userHasRole(currentUser, 'admin')) {
-      return allDeliveries.filter((d) =>
+      return companyScopedDeliveries.filter((d) =>
       d && (
       d.driver_id && d.driver_id === currentUser.id ||
       !d.driver_id && d.driver_name && (d.driver_name === currentUser.full_name || d.driver_name === currentUser.user_name))
       );
     }
     return [];
-  }, [currentUser, allDeliveries, allPatients]);
+  }, [currentUser, companyScopedDeliveries, allPatients]);
 
   const effectivePatients = useMemo(() => {
     if (!currentUser || !allPatients || !Array.isArray(allPatients)) return [];
@@ -1077,9 +1090,10 @@ export default function DeliveriesPage() {
   }, [location.search, currentUser, dataLoaded, hasAccess, isLoadingData, cities, navigate, location.pathname]);
 
   const driverFilteredDeliveries = useMemo(() => {
-    // CRITICAL: Use allDeliveries in Route Management mode (not effectiveDeliveries)
-    // because we've already loaded the full month's data
-    const source = !isDriverOverviewMode ? allDeliveries : effectiveDeliveries;
+    // Route Management mode reads the month's loaded set directly (not
+    // effectiveDeliveries) — now the COMPANY-SCOPED set, so the sidebar pick
+    // reaches this path too.
+    const source = !isDriverOverviewMode ? companyScopedDeliveries : effectiveDeliveries;
 
     if (!source || !Array.isArray(source)) return [];
 
@@ -1102,7 +1116,7 @@ export default function DeliveriesPage() {
     d.driver_id && (d.driver_id === selectedDriver.id || d.driver_id === selectedDriver.appUserId) ||
     !d.driver_id && d.driver_name && (d.driver_name === selectedDriver.full_name || d.driver_name === selectedDriver.user_name)
     );
-  }, [allDeliveries, effectiveDeliveries, effectiveDrivers, driverFilter, isDriverOverviewMode, currentUser]);
+  }, [companyScopedDeliveries, effectiveDeliveries, effectiveDrivers, driverFilter, isDriverOverviewMode, currentUser]);
 
   const groupedDeliveries = useMemo(() => {
     // CRITICAL: Group deliveries by date within selected month/year
@@ -2279,8 +2293,9 @@ export default function DeliveriesPage() {
     }
 
 
-    // CRITICAL: Always use allDeliveries for Driver Overview (never fall back to contextDeliveries which is date-filtered)
-    const deliveriesToUse = allDeliveries?.length > 0 ? allDeliveries : [];
+    // Driver Overview reads the company-scoped set (never contextDeliveries, which
+    // is date-filtered), so the cards count only the picked company's stops.
+    const deliveriesToUse = companyScopedDeliveries?.length > 0 ? companyScopedDeliveries : [];
     const patientsToUse = allPatients?.length > 0 ? allPatients : contextPatients;
     const usersToUse = allUsers?.length > 0 ? allUsers : contextUsers;
 
@@ -2566,7 +2581,7 @@ export default function DeliveriesPage() {
       if (date < cur.first) cur.first = date;
       if (date > cur.last) cur.last = date;
     };
-    (allDeliveries || []).forEach((d) => {
+    (companyScopedDeliveries || []).forEach((d) => {
       if (!d || !d.delivery_date) return;
       const date = String(d.delivery_date).slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}/.test(date)) return;
@@ -2575,7 +2590,7 @@ export default function DeliveriesPage() {
       if (name) bump(name, date);
     });
     return map;
-  }, [allDeliveries]);
+  }, [companyScopedDeliveries]);
 
   // Resolve a card's driver to its span (id first, then appUserId, then name).
   const getDriverDateSpan = (driver) => {
@@ -2978,7 +2993,7 @@ export default function DeliveriesPage() {
             </div>
             <div className="flex-1 p-1 sm:p-2 overflow-y-auto">
               <DateListPanel
-              deliveries={(userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin') ? allDeliveries.filter((d) => d && (currentUser.store_ids || []).includes(d.store_id)) : driverFilteredDeliveries}
+              deliveries={(userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin') ? companyScopedDeliveries.filter((d) => d && (currentUser.store_ids || []).includes(d.store_id)) : driverFilteredDeliveries}
               selectedDate={selectedDate ? format(selectedDate, 'yyyy-MM-dd') : null}
               dateListWithStats={filteredDatesBySearch}
               visibleDates={searchVisibleDates}
@@ -3079,7 +3094,7 @@ export default function DeliveriesPage() {
               </div>
               <div className="flex-1 p-2 sm:p-4 overflow-y-auto">
                 <DateListPanel
-                deliveries={(userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin') ? allDeliveries.filter((d) => d && (currentUser.store_ids || []).includes(d.store_id)) : driverFilteredDeliveries}
+                deliveries={(userHasRole(currentUser, 'dispatcher') || userHasRole(currentUser, 'store_owner')) && !userHasRole(currentUser, 'admin') ? companyScopedDeliveries.filter((d) => d && (currentUser.store_ids || []).includes(d.store_id)) : driverFilteredDeliveries}
                 selectedDate={selectedDate ? format(selectedDate, 'yyyy-MM-dd') : null}
                 dateListWithStats={filteredDatesBySearch}
                 visibleDates={searchVisibleDates}
