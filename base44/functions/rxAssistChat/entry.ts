@@ -38,7 +38,21 @@ const DAILY_CAP = parseInt(Deno.env.get('RXASSIST_DAILY_CAP') || '30', 10);
 // Exchanges kept in the per-user rolling transcript. Six is enough for pronouns
 // and follow-ups ("and the next one") without turning the prompt into a log.
 const MEMORY_TURNS = 6;
-const AGENT_TIMEOUT_MS = 27000; // client times out at 30s — stay under it
+const AGENT_TIMEOUT_MS = 27000; // ceiling for ONE agent call
+// REQUEST DEADLINE (owner report Dec 24 2026): the record-search path makes TWO
+// agent calls (name the search, then word the exact result) and each one could
+// retry through three auth forms, every attempt with its own 27s limit, so one
+// slow reply let the request run far past the client's budget and the panel fell
+// through to the scripted COD tutorial. Every agent fetch now draws from ONE
+// shared clock: a call gets what is left of the budget (never more than
+// AGENT_TIMEOUT_MS), and the wording call is skipped when too little is left so
+// the app-computed answer is returned instead of nothing.
+const REQUEST_BUDGET_MS = 52000;      // client waits 60s; leave room to reply
+const MIN_WORDING_BUDGET_MS = 6000;   // below this, answer from the computed summary
+let _requestStartedAt = Date.now();
+function resetRequestClock() { _requestStartedAt = Date.now(); }
+function requestMsLeft() { return REQUEST_BUDGET_MS - (Date.now() - _requestStartedAt); }
+function agentTimeoutMs() { return Math.max(1500, Math.min(AGENT_TIMEOUT_MS, requestMsLeft())); }
 const FINISHED_STATUSES = new Set(['completed', 'failed', 'cancelled']);
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -239,14 +253,14 @@ async function agentFetch(path: string, init: any, apiKey: string): Promise<any>
   let res = await fetch(`${RXASSIST_BASE}${path}`, {
     ...init,
     headers: { ...baseHeaders, 'Authorization': `Bearer ${apiKey}`, ...(init?.headers || {}) },
-    signal: AbortSignal.timeout(AGENT_TIMEOUT_MS),
+    signal: AbortSignal.timeout(agentTimeoutMs()),
   }).catch((err: any) => { throw new Error(`agent_fetch_failed: ${err?.message || err}`); });
 
   if (res.status === 401 || res.status === 403) {
     res = await fetch(`${RXASSIST_BASE}${path}`, {
       ...init,
       headers: { ...baseHeaders, 'api_key': apiKey, ...(init?.headers || {}) },
-      signal: AbortSignal.timeout(AGENT_TIMEOUT_MS),
+      signal: AbortSignal.timeout(agentTimeoutMs()),
     }).catch((err: any) => { throw new Error(`agent_fetch_failed: ${err?.message || err}`); });
   }
 
@@ -254,7 +268,7 @@ async function agentFetch(path: string, init: any, apiKey: string): Promise<any>
     res = await fetch(urlWithKey, {
       ...init,
       headers: { ...baseHeaders, ...(init?.headers || {}) },
-      signal: AbortSignal.timeout(AGENT_TIMEOUT_MS),
+      signal: AbortSignal.timeout(agentTimeoutMs()),
     }).catch((err: any) => { throw new Error(`agent_fetch_failed: ${err?.message || err}`); });
   }
   const raw = await res.text();
@@ -1107,6 +1121,10 @@ async function answerWithQueryTool(args: {
     `If ok is false, say in one line what could not be read and what to ask instead. ` +
     `If truncated is true, say the result stopped at the row cap. Keep it under 60 words.`;
 
+  if (requestMsLeft() < MIN_WORDING_BUDGET_MS) {
+    console.warn('[rxAssistChat] wording call skipped, budget spent; answering from the computed summary');
+    return { reply: fallback, query: raw, result };
+  }
   try {
     const sent = await agentFetch(`/conversations/${encodeURIComponent(args.conversationId)}/messages`, {
       method: 'POST',
@@ -1500,6 +1518,7 @@ async function buildContext(base44: any, body: any, platformUser: any, appUser: 
 // ── Main handler ─────────────────────────────────────────────────────────────
 
 Deno.serve(async (req) => {
+  resetRequestClock();
   try {
     const base44 = createClientFromRequest(req);
 

@@ -250,7 +250,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w657 (Dec 23 2026): that wider driver filter is admin/dispatcher only, never a driver account.
 // w658 (Dec 23 2026): the stats payload carries driverName so a stale duplicate id cannot draw a phantom card.
 // w659 (Dec 24 2026): RxAssist answers data questions through a scoped, read-only [QUERY] tool.
-export const WEB_VERSION = 659;
+// w660 (Dec 24 2026): a data question is never answered with a how-to tutorial; both agent calls share one deadline.
+export const WEB_VERSION = 660;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

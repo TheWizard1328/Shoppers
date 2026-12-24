@@ -69,6 +69,53 @@ if (start > 0 && end > start) {
   }
 }
 
+
+// ── routing: a data question is never answered with a how-to tutorial ──────
+// Owner report Dec 24 2026: "are there any deliveries with a COD for $103.57 in
+// the past week?" got the scripted "Collecting COD Payments" flow.
+const clientSrc = readFileSync(join(root, 'src/components/utils/rxAssistClient.js'), 'utf8');
+const panelSrc = readFileSync(join(root, 'src/components/guide/GuideAssistant.jsx'), 'utf8');
+ok('panel imports the data-question detector', /looksLikeDataQuestion\s*}\s*from '@\/components\/utils\/rxAssistClient'/.test(panelSrc));
+{
+  const i = panelSrc.indexOf('const aiOk = await handleAiAsk(text, {}, { quietFallback: true });');
+  const j = panelSrc.indexOf('const match = matchIntent(text);', i);
+  ok('data questions are refused BEFORE the keyword matcher runs', i > 0 && j > i && /looksLikeDataQuestion\(text\)/.test(panelSrc.slice(i, j)));
+  ok('the refusal does not teach a tutorial', i > 0 && !/startFlow/.test(panelSrc.slice(i, panelSrc.indexOf('const match = matchIntent(text);', i))));
+}
+{
+  const m = clientSrc.match(/export function looksLikeDataQuestion[\s\S]*?\n}\n/);
+  ok('detector located', !!m);
+  if (m) {
+    const fn = new Function(m[0].replace('export function', 'function') + '; return looksLikeDataQuestion;')();
+    const data = [
+      'are there any deliveries with a COD for $103.57 in the past week?',
+      'how many deliveries did Robert complete last month',
+      'total payroll for Sharuk this month',
+      'which driver had the most failed stops this week',
+      'any COD over $90 yesterday?',
+      'who delivered to the Kingsway store this week',
+    ];
+    const howto = [
+      'how do I collect a COD payment', 'how to complete a delivery',
+      'what is the process for a failed delivery', 'explain how payroll works',
+      'show me how to add a patient', 'help', 'hi', 'where is the square reader button',
+    ];
+    ok('every data phrasing is recognised', data.every((q) => fn(q)));
+    ok('no how-to phrasing is mistaken for a data question', howto.every((q) => !fn(q)));
+  }
+}
+
+
+// ── one shared deadline across both agent calls ─────────────────────────────
+ok('no agent fetch keeps its own fixed 27s limit', !/signal: AbortSignal\.timeout\(AGENT_TIMEOUT_MS\)/.test(src));
+ok('every agent fetch draws from the shared clock', (src.match(/signal: AbortSignal\.timeout\(agentTimeoutMs\(\)\)/g) || []).length === 3);
+ok('the request clock resets at the start of each request', /Deno\.serve\(async \(req\) => \{\s*resetRequestClock\(\);/.test(src));
+ok('the wording call is skipped when the budget is spent', /requestMsLeft\(\) < MIN_WORDING_BUDGET_MS/.test(src) && /return \{ reply: fallback, query: raw, result \};/.test(src));
+ok('the request budget stays inside the client wait', (() => {
+  const m = src.match(/REQUEST_BUDGET_MS = (\d+)/); const c = clientSrc.match(/RXASSIST_TIMEOUT_MS = (\d+)/);
+  return !!m && !!c && Number(m[1]) < Number(c[1]);
+})());
+
 console.log(`\ncheck:rxassist-query — ${pass} passed, ${fails.length} failed`);
 if (fails.length) {
   for (const f of fails) console.log('  FAIL', f);

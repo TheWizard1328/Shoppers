@@ -23,7 +23,7 @@ import {
   buildPatientResponse,
 } from './patientQueryHandler';
 import { getLocalDeliveryPredictions } from '@/components/deliveries/getLocalDeliveryPredictions';
-import { askRxAssist, notifyOwnerOfEscalation, isRxAssistLikelyUnavailable, resolveRxAssistAction } from '@/components/utils/rxAssistClient';
+import { askRxAssist, notifyOwnerOfEscalation, isRxAssistLikelyUnavailable, resolveRxAssistAction, looksLikeDataQuestion } from '@/components/utils/rxAssistClient';
 import { base44 } from '@/api/base44Client';
 import { updateDeliveryLocal } from '@/components/utils/offlineMutations';
 
@@ -1219,6 +1219,14 @@ export default function GuideAssistant() {
     (async () => {
       const aiOk = await handleAiAsk(text, {}, { quietFallback: true });
       if (aiOk) return;
+      // A question that asks the RECORDS something must never be answered with a
+      // how-to tutorial (owner report Dec 24 2026: a COD amount search got the
+      // "Collecting COD Payments" flow). Say plainly that the search did not run.
+      if (looksLikeDataQuestion(text)) {
+        addBotMessage("I couldn't run that search just now, so I won't guess. Please try the same question again in a minute. If it keeps happening, tell Robert.");
+        setShowQuickActions(true);
+        return;
+      }
       // Scripted fallback chain (original behavior)
       const match = matchIntent(text);
       if (match) {

@@ -109,6 +109,34 @@ export async function askRxAssist({ question, page, patientId, patientName, deli
   }
 }
 
+
+/**
+ * DATA-SEARCH QUESTIONS (owner report Dec 24 2026): "are there any deliveries with
+ * a COD for $103.57 in the past week?" was answered with the scripted "Collecting
+ * COD Payments" tutorial. The assistant had been given a record-search tool, but
+ * when RxAssist could not answer (deploy window, timeout, cap) the panel fell
+ * through to the keyword matcher, which saw the word COD and played a how-to. A
+ * how-to is a wrong answer to a data question and reads as the assistant
+ * ignoring what was asked. This recognises a question that is asking the
+ * RECORDS something (a money amount, a time window plus a record noun, "how many",
+ * "total", "who delivered") so the panel can say plainly it could not search
+ * instead of teaching the wrong thing.
+ */
+export function looksLikeDataQuestion(text) {
+  const t = String(text || '').toLowerCase().trim();
+  if (t.length < 8) return false;
+  // A how-to is a procedure question, even when it mentions the same nouns.
+  if (/^(how (do|can|should|to)|what('| i)?s the (process|way|steps?)|show me how|teach|explain how|walk me through)/.test(t)) return false;
+  const hasMoney = /\$\s?\d|\b\d+\.\d{2}\b/.test(t);
+  const hasWindow = /\b(today|yesterday|tonight|this (week|month|year)|last (week|month|year)|past (day|week|month|year|\d+ (days?|weeks?|months?))|so far|since|between|in (january|february|march|april|may|june|july|august|september|october|november|december))\b/.test(t);
+  const hasNoun = /\b(deliver(y|ies)|stops?|routes?|cods?|payments?|payroll|paid|pay ?stubs?|invoices?|drivers?|patients?|stores?|shifts?|km|kilomet(er|re)s?|mileage|refunds?|returns?|failed|completed)\b/.test(t);
+  const asksCount = /\b(how many|how much|total|count|sum|average|number of|any|which|who|list|show me)\b/.test(t);
+  if (hasMoney && hasNoun) return true;
+  if (hasNoun && hasWindow && asksCount) return true;
+  if (hasNoun && asksCount && /\b(for|by|of)\b.*\b(driver|store|city|company)\b|\b(robert|sharuk|erin|mathew|anna|jas|shawn|sandy|lisa|kyle)\b/.test(t)) return true;
+  return false;
+}
+
 /** Coarse availability flag — if the last call failed, skip straight to scripted mode for a while. */
 export function isRxAssistLikelyUnavailable(cooldownMs = 120000) {
   return _availability.unavailable && (Date.now() - _availability.checkedAt) < cooldownMs;
