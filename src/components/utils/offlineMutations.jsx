@@ -435,6 +435,24 @@ export const updatePatientLocal = async (patientId, updates, options = {}) => {
       data: updatedPatient 
     });
 
+    // OWNER REPORT (Dec 23 2026): "I clicked Update GPS with the cross hairs here
+    // and it updated the marker GPS to here" — while the pin stayed drawn at the
+    // old spot. The record really moved: two PatientGPSLog rows 17s apart, both
+    // user/crosshair, 41 m then 2 m, and the pin sat ~43 m from the crosshair on
+    // screen. A local patient write only reached the offlineMutations bus, which
+    // no React consumer listens to, and the server echo that WOULD refresh the
+    // dashboard's patient list is deliberately suppressed for local writes
+    // (window.__localPatientWrites) — so the marker kept the pre-write record
+    // until some unrelated refresh. Store and InterStore pickups had this same
+    // bug fixed on Nov 20 2026 with their own window events, but a patient marker
+    // is built from the patients ARRAY, so the record itself has to reach state.
+    // Pushing it onto the realtime bus is what AppDataContext already consumes,
+    // so the list (and every marker built from it) updates at once. Same record,
+    // merged into state: no extra server write, no echo.
+    import('./realtimeSync')
+      .then(({ broadcastMutation }) => broadcastMutation('Patient', 'update', patientId, updatedPatient))
+      .catch(() => { /* marker refresh is best-effort; the write already landed */ });
+
     // Queue before networking, then attempt a non-blocking immediate upload.
     // Patient editing must remain responsive in dead zones and weak signal.
     const pendingMutationId = await offlineDB.addPendingMutation({

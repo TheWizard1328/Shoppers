@@ -16,7 +16,8 @@
     "check:device-type": "node scripts/check-ios-device-type.mjs",
     "check:dmr-rules": "node scripts/check-dmr-rules.mjs",
     "check:store-preselect": "node scripts/check-store-preselect.mjs",
-    "check:patient-history": "node scripts/check-patient-history.mjs"
+    "check:patient-history": "node scripts/check-patient-history.mjs",
+    "check:patient-gps-marker": "node scripts/check-patient-gps-marker.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.71",
