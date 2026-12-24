@@ -38,6 +38,7 @@ import { base44 } from '@/api/base44Client';
 import { isAppOwner } from './userRoles';
 import { getDeliveryCoords, getLatestFinishedDelivery } from './clientRouteEngine';
 import { pickPolylineOrigin, polylineEndPoint, seedNearestNeighborOrder as sharedSeedNearestNeighborOrder } from '../../../base44/functions/rxServerRouteOptimizer/routeRules.js';
+import { runSharedOrderingPasses as sharedRunOrderingPasses } from '../../../base44/functions/rxServerRouteOptimizer/routeRules.js';
 
 const MODE_CACHE_TTL_MS = 60 * 1000;
 
@@ -1229,6 +1230,57 @@ export const runServerSideOptimization = async (buildArgs) => {
       }
     } catch (_) {}
   } catch (_) {}
+  // ── THE CLIENT RE-APPLIES THE SHARED RULES TO THE SERVER'S ANSWER ──────────
+  // OWNER DIRECTIVE (Dec 24 2026, mid-shift): "See that's the whole point of the
+  // preview path we make these changes to things like the optimizer I can test
+  // them on my end without affecting the other drivers. Just build the fixes to
+  // the optimizer so that I can test it on my phone."
+  //
+  // Testing on preview is only meaningful if the preview bundle's rules are the
+  // ones that decide the order. The server path wins over the client engine, and a
+  // backend function trails a push by 3-5 minutes (and once lagged long enough
+  // that a shipped ordering fix was invisible while the client had already been
+  // updated), so an order that predates the bundle he is testing on would be
+  // written over it. The pipeline is idempotent - running it on an order it
+  // produced changes nothing - so re-applying it here costs one pass and makes the
+  // bundle he is testing authoritative, whichever backend is deployed.
+  try {
+    const _stopsForRules = Array.isArray(request?.stops) ? request.stops : [];
+    if (_stopsForRules.length >= 2) {
+      const _serverIds = (result.orderedDeliveryIds || []).map(String);
+      const _rulesOrder = sharedRunOrderingPasses(_stopsForRules.map((st) => ({ ...st })), {
+        nowMinutes: Number.isFinite(Number(request?.currentMinutes)) ? Number(request.currentMinutes) : null,
+        routeIsToday: true,
+        pinnedId: request?.options?.explicitNextDeliveryId || null,
+      }).map((st) => String(st.id));
+      const _changed = _rulesOrder.length === _serverIds.length
+        && _rulesOrder.some((id, i) => id !== _serverIds[i]);
+      if (_changed) {
+        console.warn('[SeqParity] shared rules changed the server order — using the rules order (server backend may predate this bundle)');
+        result.orderedDeliveryIds = _rulesOrder;
+        // The written order comes from writeBatch stop_order (the coordinator
+        // re-stamps it contiguously in that order), so the batch is re-sequenced
+        // to the rules order. Rows the batch does not carry (the locked pinned
+        // stop) keep their own numbers and are reserved at the head by the
+        // coordinator's renumber.
+        const _batch = Array.isArray(result.writeBatch) ? result.writeBatch : [];
+        if (_batch.length > 0) {
+          const _pos = new Map(_rulesOrder.map((id, i) => [id, i]));
+          const _nums = _batch.map((w) => Number(w?.data?.stop_order)).filter((n) => Number.isFinite(n) && n > 0);
+          const _base = _nums.length > 0 ? Math.min(..._nums) : 1;
+          const _sorted = _batch
+            .map((w, i) => ({ w, i, p: _pos.has(String(w?.id)) ? _pos.get(String(w?.id)) : Number.MAX_SAFE_INTEGER }))
+            .sort((a, b) => (a.p - b.p) || (a.i - b.i));
+          _sorted.forEach(({ w }, i) => {
+            if (w?.data && typeof w.data === 'object') w.data.stop_order = _base + i;
+          });
+          result.writeBatch = _sorted.map(({ w }) => w);
+        }
+      }
+    }
+  } catch (_rulesErr) {
+    console.warn('[SeqParity] shared-rules re-apply skipped:', _rulesErr?.message || _rulesErr);
+  }
   return {
     supported: true,
     success: true,
