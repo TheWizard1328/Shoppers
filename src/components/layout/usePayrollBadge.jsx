@@ -39,7 +39,14 @@ export function usePayrollBadge(currentUser, appUsers, dataLoaded) {
         let primaryCompanyIds = null;
         try { primaryCompanyIds = await ensurePrimaryContactCompanyIds(currentUser); } catch (_) { primaryCompanyIds = null; }
         if (primaryCompanyIds && primaryCompanyIds.size > 0) {
-          const sumRow = (p) => (Number(p?.gross_pay) || 0) + (Number(p?.app_fee_amount) || 0) + (Number(p?.bonus_pay) || 0);
+          // OWNER REPORT (Dec 24 2026): "the side bar is wrong with the missing
+          // bonus and app fees" — the badge read $1,765.90 while Payroll showed
+          // $1,325.65, a $440.25 gap. gross_pay is NOT the raw delivery pay here:
+          // PayrollSummaryCard writes gross_pay = getPeriodNetAmount(...), which is
+          // base + tax - deductions + bonus + app fee. net_pay is the raw base.
+          // Adding bonus_pay and app_fee_amount again double-counted both, so the
+          // badge must read gross_pay alone.
+          const sumRow = (p) => Number(p?.gross_pay) || 0;
           const inPeriod = (p) => p && primaryCompanyIds.has(String(p.company_id || '')) &&
             p.pay_period_start <= selectedDate && p.pay_period_end >= selectedDate;
           let rows = [];
@@ -82,7 +89,7 @@ export function usePayrollBadge(currentUser, appUsers, dataLoaded) {
           if (match) {
             // OWNER SPEC (Oct 26 2026): a matched pay period with $0 (or negative)
             // must STILL show — the old `|| null` zero-eater hid the badge for $0.
-            const total = (Number(match.gross_pay) || 0) + (Number(match.app_fee_amount) || 0) + (Number(match.bonus_pay) || 0);
+            const total = Number(match.gross_pay) || 0;
             setCurrentPayrollGrossPay(total);
             return;
           }
@@ -99,9 +106,7 @@ export function usePayrollBadge(currentUser, appUsers, dataLoaded) {
         const c = (ps || []).find(p =>
           p.pay_period_start <= selectedDate && p.pay_period_end >= selectedDate
         );
-        setCurrentPayrollGrossPay(c
-          ? (Number(c.gross_pay) || 0) + (Number(c.app_fee_amount) || 0) + (Number(c.bonus_pay) || 0)
-          : null);
+        setCurrentPayrollGrossPay(c ? Number(c.gross_pay) || 0 : null);
       } catch {
         setCurrentPayrollGrossPay(null);
       }

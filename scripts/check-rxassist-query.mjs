@@ -130,6 +130,18 @@ ok('a not-started route is never described as moving', /Never say "you are on yo
 ok('route state carries the local clock and day part', /now_local: hhmmFromMinutes\(nowMin\)/.test(src) && /day_part:/.test(src));
 ok('a running route names its next stop, an untouched one does not', /next_stop: state === 'in_progress'/.test(src));
 
+
+// ── payroll money: one formula, no double count (owner report Dec 24 2026) ───
+const badgeSrc = readFileSync(join(root, 'src/components/layout/usePayrollBadge.jsx'), 'utf8');
+ok('the sidebar badge no longer adds bonus or app fee to gross_pay',
+  !/gross_pay\) \|\| 0\) \+ \(Number\([^)]*app_fee_amount/.test(badgeSrc) &&
+  !/\+ \(Number\((match|c)\.bonus_pay\) \|\| 0\)/.test(badgeSrc));
+ok('every badge site reads gross_pay alone', (badgeSrc.match(/Number\((match|c|p)\??\.gross_pay\) \|\| 0/g) || []).length === 3);
+ok('the assistant can query the app fee and tax', /app_fee_amount: 'number', app_fee_percentage: 'number', tax_amount: 'number'/.test(src));
+ok('the assistant exposes the amount owed and what is still owed', /amount_owed: \(r: any\) => qNum\(r\?\.gross_pay\)/.test(src) && /still_owed:/.test(src));
+ok('the payroll rule forbids adding bonus or fee to gross_pay', /NEVER add bonus_pay or app_fee_amount on top of gross_pay/.test(src));
+ok('the payroll rule states the swapped field names', /gross_pay is NOT the raw delivery pay/.test(src));
+
 // ── end to end: run the real handler with a mocked SDK, agent and entities ──
 // A `let` used above its declaration (scopeNames) passed the build and every
 // static check, then 500'd on EVERY request in production. Only running it catches

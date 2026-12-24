@@ -253,7 +253,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w660 (Dec 24 2026): a data question is never answered with a how-to tutorial; both agent calls share one deadline.
 // w661 (Dec 24 2026): the query protocol reads scopeNames after it is declared (TDZ 500 fix), and the proxy now runs end to end in the guard.
 // w662 (Dec 24 2026): COD answers read both the stop's COD fields and the Square ledger; route answers follow the route's real state with the local clock.
-export const WEB_VERSION = 661;
+// w663 (Dec 24 2026): the sidebar payroll badge reads gross_pay alone (bonus and app fee were counted twice, $1,765.90 vs $1,325.65), and the assistant can see bonus, app fee and tax.
+export const WEB_VERSION = 663;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

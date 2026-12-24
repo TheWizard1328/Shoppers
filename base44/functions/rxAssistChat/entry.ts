@@ -740,6 +740,9 @@ const QUERY_ENTITIES: Record<string, QEntitySpec> = {
       pay_period_start: 'date', pay_period_end: 'date', pay_period_type: 'string',
       total_deliveries: 'number', total_extra_km: 'number', total_deductions: 'number',
       gross_pay: 'number', net_pay: 'number', paid_amount: 'number', bonus_pay: 'number',
+      // OWNER REPORT (Dec 24 2026): the app fee and tax were not queryable, so the
+      // assistant could not explain what moved a driver's pay.
+      app_fee_amount: 'number', app_fee_percentage: 'number', tax_amount: 'number',
       status: 'string', company_id: 'string', city_id: 'string',
       pay_rate_per_delivery: 'number', extra_km_rate: 'number',
     },
@@ -849,6 +852,19 @@ const qCodCollected = (r: any): number => {
 };
 
 const Q_DERIVED: Record<string, Record<string, (row: any) => number>> = {
+  // OWNER REPORT (Dec 24 2026): "the assistant is not taking into account bonuses
+  // and app fees in its net calculations." In this app the Payroll row keeps the
+  // PAYABLE amount in gross_pay (PayrollSummaryCard writes gross_pay =
+  // getPeriodNetAmount = base + tax - deductions + bonus + app fee) and keeps the
+  // RAW delivery pay in net_pay — the two names are swapped from what they look
+  // like. So the amount owed IS gross_pay, and adding bonus_pay or app_fee_amount
+  // on top double counts, which is the exact bug the sidebar badge had. These
+  // derived fields make the right answer explicit and queryable.
+  Payroll: {
+    amount_owed: (r: any) => qNum(r?.gross_pay),
+    still_owed: (r: any) => Math.round((qNum(r?.gross_pay) - qNum(r?.paid_amount)) * 100) / 100,
+    adjustments_total: (r: any) => Math.round((qNum(r?.bonus_pay) + qNum(r?.app_fee_amount) + qNum(r?.tax_amount) - qNum(r?.total_deductions)) * 100) / 100,
+  },
   Delivery: {
     cod_collected_total: qCodCollected,
     cod_outstanding: (r: any) => Math.round((qNum(r?.cod_total_amount_required) - qCodCollected(r) - qNum(r?.cod_refunded_amount)) * 100) / 100,
@@ -1803,13 +1819,14 @@ Deno.serve(async (req) => {
       `The app runs it and sends you the exact result, then you word the answer. Never invent a result yourself.\n` +
       `ENTITIES AND FIELDS (only these exist; anything else is rejected):\n` +
       `Delivery: delivery_date, driver_id, driver_name, store_id, store_name, status, patient_name, tracking_number, stop_order, ampm_deliveries, actual_delivery_time, cod_total_amount_required, cod_confirmed_collected, cod_refunded_amount, cod_paid_by_name, distance_from_store, delivery_notes, no_charge, oversized, after_hours_pickup.\n` +
-      `Payroll: pay_period_start, pay_period_end, pay_period_type, driver_id, driver_name, total_deliveries, total_extra_km, gross_pay, net_pay, paid_amount, total_deductions, status, pay_rate_per_delivery, extra_km_rate.\n` +
+      `Payroll: pay_period_start, pay_period_end, pay_period_type, driver_id, driver_name, total_deliveries, total_extra_km, gross_pay, net_pay, paid_amount, total_deductions, bonus_pay, app_fee_amount, app_fee_percentage, tax_amount, status, pay_rate_per_delivery, extra_km_rate, amount_owed, still_owed, adjustments_total.\n` +
       `AppUser: user_id, user_name, status, driver_status, pay_rate_per_delivery, extra_km_rate, pay_cycle_type, sort_order, phone.\n` +
       `Store: name, abbreviation, status, phone, weekday_am_driver_id, weekday_pm_driver_id.\n` +
       `Patient: store_id, status, full_name (counts preferred).\n` +
       `DriverDailyActivity: driver_id, driver_name, activity_date.\n` +
       `DriverAvailabilityRequest: status, city_name, store_name, dispatcher_name, responded_driver_name, timeout_expires_at.\n` +
       `SquareLedgerEntry (app owner only): entry_kind (payment/refund/fee), tender_type, amount_cents, fee_cents, status, occurred_at, location_name, card_last4, delivery_id, order_id, refund_of_payment_id.\n` +
+      `PAYROLL RULES (owner correction Dec 24 2026): gross_pay is NOT the raw delivery pay. Payroll stores the PAYABLE amount in gross_pay (base + tax - deductions + bonus + app fee) and keeps the raw base in net_pay, so the names look swapped and they are. The amount a driver is owed is gross_pay (also exposed as amount_owed); what is left is still_owed = gross_pay - paid_amount. NEVER add bonus_pay or app_fee_amount on top of gross_pay — they are already inside it and adding them double counts, which is the bug that made the sidebar read $1,765.90 while Payroll read $1,325.65. When asked to explain a driver's pay, show the base (net_pay), then tax, bonus, app fee and deductions as the adjustments that got to gross_pay, and quote each from the row rather than estimating.\n` +
       `COD RULES — a COD is answered from BOTH sides, never one:\n` +
       `  Delivery side: cod_total_amount_required (what was owed), cod_collected_total (what was actually taken: the cod_payments ledger, falling back to cod_confirmed_collected), cod_refunded_amount, cod_outstanding (owed minus taken minus refunded), cod_paid_by_name.\n` +
       `  Square side (app owner only): SquareLedgerEntry payments and refunds, matched to a stop by delivery_id or order_id; amount_cents is cents, so $103.57 is 10357.\n` +
