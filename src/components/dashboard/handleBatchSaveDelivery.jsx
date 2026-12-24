@@ -2,6 +2,7 @@ import { format } from 'date-fns';
 import { generateUniqueSID, acceptStampStart } from "@/components/dashboard/DashboardHelpers";
 import { batchCreateDeliveriesLocal, updateDeliveryLocal, enterBatchSilentMode, exitBatchSilentMode } from "@/components/utils/entityMutations";
 import { base44 } from "@/api/base44Client";
+import { syncCodCardSpendMarks } from '@/components/square/codCardSpendMarkSync';
 import { determineAMPMFromTime } from '@/components/utils/ampmUtils';
 import {
   resolvePickupBaseNumbering,
@@ -582,6 +583,21 @@ export const handleBatchSaveDelivery = async ({
   });
 
   const allProcessedDeliveries = Array.from(new Map([...allCreatedDeliveries, ...createdPickupRecords, ...resolvedEnsuredPickups, ...allUpdatedDeliveries].filter(Boolean).map((delivery) => [delivery.id, delivery])).values());
+
+  // SQUARE BALANCES LINK (owner request Dec 24 2026): every stop saved here that
+  // carries a COD hands its card badge choice to the Square Balances page, in ONE
+  // batch (one marks read, one write) after the records land. Without this the
+  // pill stayed on Card Spend and the card totals kept deducting a COD the form
+  // had already marked Not Swiped.
+  try {
+    const codMarkEntries = allProcessedDeliveries
+      .filter((d) => d?.id)
+      .map((d) => ({
+        deliveryId: d.id,
+        cardSpend: Number(d?.cod_total_amount_required || 0) > 0 ? d?.cod_card_spend_expected !== false : null,
+      }));
+    if (codMarkEntries.length) syncCodCardSpendMarks(codMarkEntries, currentUser?.id).catch(() => {});
+  } catch (_) { /* never block the batch save */ }
   console.log('[AddToRoute] handleBatchSaveDelivery:allProcessedDeliveries', allProcessedDeliveries.map((delivery) => ({
     id: delivery?.id || null,
     patient_id: delivery?.patient_id || null,

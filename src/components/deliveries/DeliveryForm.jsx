@@ -53,6 +53,7 @@ import useDeliveryCamera from './useDeliveryCamera';
 import { sortStagedDeliveries, sortProjectedDeliveries } from './deliverySortHelpers';
 import { isCareProSearch } from '../utils/careProSearchHelper';
 import { buildUpdatedDeliveryPayload } from './deliveryCodSaveHelpers';
+import { syncCodCardSpendMark } from '@/components/square/codCardSpendMarkSync';
 import { resolveTransferPlacement } from '../utils/transferStopPlacement';
 import { resolveProjectedDeliveryDriver, buildProjectedStagedItem } from './projectedDeliveryHelpers';
 import { prepareDeliverySaveData, buildPickupSnapshot, getDeliverySubmitFlags, shouldInheritSlotFromPickup } from './deliverySubmitHelpers';
@@ -2148,6 +2149,17 @@ export default function DeliveryForm({
         // transfer the record write goes out SILENT and the single route_commit
         // marker fired at the end of the placement run carries the whole change.
         await updateDeliveryLocal(delivery.id, buildUpdatedDeliveryPayload({ dataToSave, formData }), { skipSmartRefresh: true, silentServer: Boolean(transferTarget) });
+        // SQUARE BALANCES LINK (owner request Dec 24 2026): "we need that to link
+        // to the square balances page so that the not tapped in the card spend
+        // badge and totals match up." The badge chosen here is the same choice the
+        // balances page's pill shows, and the card math reads that pill's mark, so
+        // red writes Not Tapped and green writes Card Spend. A stop whose COD was
+        // cleared drops its mark. Fire-and-forget: the delivery write never waits.
+        syncCodCardSpendMark(
+          delivery.id,
+          Number(formData.cod_total_amount_required || 0) > 0 ? formData.cod_card_spend_expected !== false : null,
+          currentUser?.id
+        ).catch(() => {});
         // OWNER REPORT (Nov 9 2026): Update must resequence TR#s for the same
         // Store + Date + Driver, sorted by distance from store first. This is the
         // path the Edit Delivery form actually takes, so the resequence lives here

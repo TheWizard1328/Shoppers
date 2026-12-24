@@ -32,6 +32,7 @@ import { EDITOR_HOST_DEVICE_NAME, getCurrentDevice } from "@/components/utils/de
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { StoreAbbrevBadge, DriverBadge, registerDriverColors } from "./CodCardBadges";
 import useManualSwipes from "./useManualSwipes";
+import { syncCodCardSpendMarks, writeDeliveryCardSpendFlag } from './codCardSpendMarkSync';
 import LogSwipeDialog from "./LogSwipeDialog";
 
 /**
@@ -827,6 +828,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         spendMarksRecordIdRef.current = created?.id || null;
       }
       toast.success(nextMode === 'driver_tapped' ? 'Driver Tapped' : nextMode === 'not_tapped' ? 'Not Tapped' : 'Card Spend');
+      // SQUARE BALANCES LINK (owner request Dec 24 2026): "we need that to link to
+      // the square balances page so that the not tapped in the card spend badge and
+      // totals match up." The pill is the same choice as the Square card badge on
+      // the Add to Route / Edit Delivery forms, so write it back onto the delivery.
+      // Fire-and-forget, never blocks the pill.
+      writeDeliveryCardSpendFlag(deliveryId, nextMode === 'card').catch(() => {});
       // OWNER REPORT (Nov 26 2026): the card balance did not move on a toggle.
       // The shared summary caches for 60s, so the marks write must force it.
       // The AppSettings cache is refreshed too: the summary reads this key
@@ -874,6 +881,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         spendMarksRecordIdRef.current = created?.id || null;
       }
       toast.success(nextMode === 'driver_tapped' ? 'Driver Tapped' : nextMode === 'not_tapped' ? 'Not Tapped' : 'Card Spend');
+      // SQUARE BALANCES LINK (owner request Dec 24 2026): "we need that to link to
+      // the square balances page so that the not tapped in the card spend badge and
+      // totals match up." The pill is the same choice as the Square card badge on
+      // the Add to Route / Edit Delivery forms, so write it back onto the delivery.
+      // Fire-and-forget, never blocks the pill.
+      writeDeliveryCardSpendFlag(deliveryId, nextMode === 'card').catch(() => {});
       // OWNER REPORT (Nov 26 2026): the card balance did not move on a toggle.
       // The shared summary caches for 60s, so the marks write must force it.
       // The AppSettings cache is refreshed too: the summary reads this key
@@ -1615,6 +1628,18 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         const ntRows = await readDeliveries({ id: { $in: notTappedIds.slice(0, 200) } }, 'not-tapped');
         if (ntRows !== null) collect(ntRows || []);
       }
+      // SELF-HEAL THE FORM BADGE (owner request Dec 24 2026). A delivery whose
+      // Square card badge says Not Swiped but which has no mark yet — saved
+      // before this link shipped, or while the device was offline — gets its mark
+      // written here in ONE batch, so the pill, the card estimate and the totals
+      // match the badge the form already shows. Self-limiting: once the marks
+      // exist this does nothing.
+      try {
+        const missingMarks = deliveryList.filter((d) => d?.id && d.cod_card_spend_expected === false && !manualSpendMarksRef.current?.[String(d.id)]);
+        if (missingMarks.length) {
+          syncCodCardSpendMarks(missingMarks.slice(0, 200).map((d) => ({ deliveryId: d.id, cardSpend: false })), null).catch(() => {});
+        }
+      } catch (_) { /* never break the page compute */ }
       // ONE REFUNDED CARD PER REFUNDED COD (owner report Nov 27 2026: Paul's
       // $50.75 Bonnie Doon COD showed TWO Refunded cards after it was marked
       // refunded twice — once on the failed original and once on its retry).

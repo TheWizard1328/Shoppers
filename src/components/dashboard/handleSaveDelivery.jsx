@@ -4,6 +4,7 @@
  */
 import { format } from 'date-fns';
 import { base44 } from '@/api/base44Client';
+import { syncCodCardSpendMark } from '@/components/square/codCardSpendMarkSync';
 import { determineAMPMFromTime, getPickupStopIdForDelivery } from '@/components/utils/ampmUtils';
 import { saveDriverChangedDelivery } from '@/components/utils/saveDriverChangedDelivery';
 import { fabControlEvents } from '@/components/utils/fabControlEvents';
@@ -548,7 +549,14 @@ export async function handleSaveDelivery(deliveryData, ctx) {
         extra_time: stop.extra_time || 5, first_delivery: stop.first_delivery || false,
       };
       if (stop.isNew) {
-        await base44.entities.Delivery.create(payload);
+        const createdStop = await base44.entities.Delivery.create(payload);
+        // SQUARE BALANCES LINK (owner request Dec 24 2026): the created stop's card
+        // badge choice becomes the balances pill, so the page and the form agree.
+        syncCodCardSpendMark(
+          createdStop?.id,
+          Number(payload.cod_total_amount_required || 0) > 0 ? payload.cod_card_spend_expected !== false : null,
+          currentUser?.id
+        ).catch(() => {});
       } else {
         const upd = { stop_id: payload.stop_id, puid: payload.puid, stop_order: payload.stop_order, delivery_time_start: payload.delivery_time_start, delivery_time_end: payload.delivery_time_end, delivery_time_eta: payload.delivery_time_eta, time_window_start: payload.time_window_start, time_window_end: payload.time_window_end, ampm_deliveries: payload.ampm_deliveries };
         if (!stop.tracking_number || stop.tracking_number === '' || stop.tracking_number === '99') upd.tracking_number = payload.tracking_number;
