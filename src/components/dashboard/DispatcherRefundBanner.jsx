@@ -19,6 +19,7 @@ import {
   invalidateRefundBannerReads,
 } from "@/components/utils/refundBannerReads";
 import { refundCodDelivery } from "@/components/square/codTenderActions";
+import { getLinkedStoreLocationMap, filterRowsToSquareLinkedStores } from "@/components/square/squareStoreLink";
 import { toast } from "sonner";
 
 // OWNER RULE (Nov 29 2026, trigger revised Dec 24 2026): a failed COD delivery
@@ -234,7 +235,19 @@ export default function DispatcherRefundBanner({ currentUser, inline = false, fl
             .reduce((sum, pm) => sum + (Number(pm?.amount) || 0), 0);
           return { ...d, _refundRequested: true, _refundAmount: refundSum > 0 ? refundSum : Number(d.cod_total_amount_required || 0) };
         });
-        const combined = [...stillNeeded, ...refundRows];
+        // OWNER RULE (Dec 24 2026): "we need to make sure that the only refunds
+        // that show in there are for stores that have a linked Square location.
+        // Because I'm seeing one for Beverly but Beverly doesn't have a square
+        // card or Square location set up for it." Every row here is cleared by
+        // marking the COD refunded on the Square Balances page, and a store with
+        // no linked Square location has nothing to mark, so its row could never
+        // leave the badge. Beverly's $16.37 Dec 10 failed COD was exactly that.
+        // Applies to both kinds of row: a driver's Refund request and a failed
+        // COD whose return has been clicked. The linkage read is offline-first and
+        // app-wide cached (squareStoreLink.js); if it cannot be read at all the
+        // list is left alone rather than emptied.
+        const linkedStores = await getLinkedStoreLocationMap();
+        const combined = filterRowsToSquareLinkedStores([...stillNeeded, ...refundRows], linkedStores);
 
         // OWNER RULE (Nov 29 2026): never show "Patient" when a name exists.
         // Deliveries outside the loaded window have no patient record in app
