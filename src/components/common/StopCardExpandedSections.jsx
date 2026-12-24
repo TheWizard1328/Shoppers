@@ -120,14 +120,15 @@ export function StopCardCodSection(props) {
           <span className="text-lg font-semibold" style={{ color: '#374151' }}>
             COD Required: ${codTotalRequired.toFixed(2)}
           </span>
-          {codPayments.length === 0 &&
+          {/* ALWAYS here, collected or not (owner Dec 24 2026): "that should
+              actually be up on the field requested line always whether it's
+              collected or uncollected". It never moves to the collected bar. */}
           <CodCardSpendBadge
             delivery={delivery}
             disabled={isCompleting}
             readOnly={!((userHasRole(currentUser, 'driver') || userHasRole(currentUser, 'admin')) && !isStrippedForDriver)}
             currentUserId={currentUser?.id ?? null}
           />
-          }
         </div>
         {(userHasRole(currentUser, 'driver') && !isStrippedForDriver || userHasRole(currentUser, 'admin') && !isStrippedForDriver) &&
         <Button
@@ -176,16 +177,6 @@ export function StopCardCodSection(props) {
               Edit
             </Button>
         }
-        {/* the same pill sits on the collected bar, right where the owner
-            circled it, so the amount and its card treatment read together */}
-        <CodCardSpendBadge
-          delivery={delivery}
-          disabled={isCompleting}
-          readOnly={!((userHasRole(currentUser, 'driver') || userHasRole(currentUser, 'admin')) && !isStrippedForDriver)}
-          currentUserId={currentUser?.id ?? null}
-          className="ml-1"
-          variant="onBar"
-        />
         </div>
       }
 
