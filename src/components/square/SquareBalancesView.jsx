@@ -3059,11 +3059,39 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
     const onRouteReordered = () => scheduleCodRecompute();
     window.addEventListener('deliveriesUpdated', onDeliveriesUpdated);
     window.addEventListener('routeReordered', onRouteReordered);
+    // ── INSTANT CARD MATH ON A BADGE TAP (owner Dec 24 2026) ─────────────────
+    // "if I tap the badge to change it to not tapped ... I need those to reflect
+    // right away and the money back on the card ... if I tap it again to say card
+    // spend I need you to reflect right away throughout the app that the money
+    // has been deducted off the card."
+    // The store fires this on the tap itself, before any write reaches the
+    // server, so the estimate on this page moves on the same tick instead of
+    // waiting for the marks row to come back over the websocket. The saved row
+    // still lands later and takes over (same value), and the retry queue makes
+    // sure a tap made offline is not lost.
+    const onCardSpendChanged = (event) => {
+      const { deliveryId, cardSpend } = event?.detail || {};
+      if (!deliveryId) return;
+      const prev = manualSpendMarksRef.current || {};
+      const next = {
+        ...prev,
+        [String(deliveryId)]: {
+          mode: cardSpend === false ? 'not_tapped' : 'card',
+          notTapped: cardSpend === false,
+          touchedAt: new Date().toISOString(),
+        },
+      };
+      setManualSpendMarks(next);
+      manualSpendMarksRef.current = next;
+      computeCodCollectedTodayRef.current?.();
+    };
+    window.addEventListener('rxdeliver:cod-card-spend-changed', onCardSpendChanged);
     return () => {
       clearTimeout(cfgTimer);clearTimeout(ledgerTimer);clearTimeout(deliveryTimer);clearTimeout(codTimer);clearTimeout(catalogTimer);clearTimeout(cardCollectedTimer);
       unsubs.forEach((u) => {try {u?.();} catch {}});
       window.removeEventListener('deliveriesUpdated', onDeliveriesUpdated);
       window.removeEventListener('routeReordered', onRouteReordered);
+      window.removeEventListener('rxdeliver:cod-card-spend-changed', onCardSpendChanged);
     };
   }, []);
 

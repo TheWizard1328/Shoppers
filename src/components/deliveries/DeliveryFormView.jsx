@@ -20,6 +20,7 @@ import StopPolylineDeviationMap from '../admin/StopPolylineDeviationMap';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Badge } from "@/components/ui/badge";
 import CodCardSpendBadge from '@/components/square/CodCardSpendBadge';
+import { applyCodCardSpend, revertCodCardSpend } from '@/components/square/codCardSpendStore';
 import { locationTracker } from "@/components/utils/locationTracker";
 import { Checkbox } from "@/components/ui/checkbox";
 import { PhoneInput } from "@/components/ui/phone-input";
@@ -163,7 +164,7 @@ export default function DeliveryFormView({
   pidInputValue, setPidInputValue, pidLookupStatus, setPidLookupStatus,
   originalPidRef, updatePatientLocal, codAmountInputRef, barcodeInputRef,
   // Actions
-  handleCancelClick, handleBatchSave, handleUpdateStaged, handleAddToStaging, handleAddInterStoreTransfer,
+  handleCancelClick: _handleCancelClickProp, handleBatchSave, handleUpdateStaged, handleAddToStaging, handleAddInterStoreTransfer,
   handleSubmit, handleClearForm: _handleClearForm,
   buttonState, cancelButtonState, isFormValid, hasChanges, isPatientFormOpen,
   closeOnSave, onCancel, openMode, forceOpenDriverOnLoad = false, driverRequiredPrompt = false, pickupsAddedCount = 0,
@@ -176,6 +177,38 @@ export default function DeliveryFormView({
   pastDateAddBlocked = false,
   pastDateTarget = false
 }) {
+  // ── CARD SPEND: INSTANT EVERYWHERE, AND UNDONE ON CANCEL (owner Dec 24 2026) ──
+  // "if I tap the badge to change it to not tapped on the stop card or in the edit
+  // delivery form I need those to reflect right away and the money back on the
+  // card ... if I tap it again to say card spend I need you to reflect right away
+  // throughout the app that the money has been deducted off the card."
+  // The form used to keep the colour in formData and only push it on save, so the
+  // Square Balances card figure sat still until the whole delivery was saved. A
+  // tap now applies immediately through the shared store (badges, balances and
+  // totals all move on the same tick) and the mark write is queued durably. The
+  // colour the record had when the form opened is remembered so Cancel puts it
+  // back instead of leaving a mark the user walked away from.
+  const _codCardSpendOriginalRef = useRef(null);
+  useEffect(() => {
+    if (!delivery?.id) { _codCardSpendOriginalRef.current = null; return; }
+    if (_codCardSpendOriginalRef.current?.id === String(delivery.id)) return;
+    _codCardSpendOriginalRef.current = {
+      id: String(delivery.id),
+      cardSpend: delivery.cod_card_spend_expected !== false,
+    };
+  }, [delivery?.id, delivery?.cod_card_spend_expected]);
+
+  const handleCancelClick = useCallback((...args) => {
+    const original = _codCardSpendOriginalRef.current;
+    if (original?.id) {
+      const current = formData?.cod_card_spend_expected !== false;
+      if (current !== original.cardSpend) {
+        revertCodCardSpend(original.id, original.cardSpend, { by: currentUser?.id ?? null });
+      }
+    }
+    return _handleCancelClickProp?.(...args);
+  }, [_handleCancelClickProp, formData?.cod_card_spend_expected, currentUser?.id]);
+
   const activeFieldScrollFrameRef = useRef(null);
 
   // Owner spec (Sep 24 2026): PAUSE the deferred 5s window-edit reoptimization
@@ -2091,7 +2124,11 @@ export default function DeliveryFormView({
                                       {formData.cod_total_amount_required > 0 && (
                                         <CodCardSpendBadge
                                           cardSpend={formData.cod_card_spend_expected !== false}
-                                          onToggle={(next) => setFormData((p) => ({ ...p, cod_card_spend_expected: next }))}
+                                          onToggle={(next) => {
+                                            setFormData((p) => ({ ...p, cod_card_spend_expected: next }));
+                                            // immediate app-wide effect + durable mark write
+                                            if (delivery?.id) applyCodCardSpend(String(delivery.id), next, { by: currentUser?.id ?? null });
+                                          }}
                                           disabled={isSaving}
                                           currentUserId={currentUser?.id ?? null}
                                         />

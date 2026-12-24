@@ -21,7 +21,7 @@
 import { useEffect, useState } from 'react';
 import { CreditCard } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { syncCodCardSpendMark } from './codCardSpendMarkSync';
+import { applyCodCardSpend, optimisticCodCardSpend, subscribeCodCardSpend } from './codCardSpendStore';
 
 export const CARD_SPEND_GREEN = '#16a34a';
 export const NOT_TAPPED_RED = '#dc2626';
@@ -47,7 +47,14 @@ export default function CodCardSpendBadge({
   variant = 'plain',
 }) {
   const controlled = typeof cardSpendProp === 'boolean';
-  const [local, setLocal] = useState(controlled ? cardSpendProp : isCodCardSpend(delivery));
+  const deliveryId = delivery?.id ?? null;
+  // A live tap outranks the record until the record catches up, so the pill the
+  // driver just tapped never snaps back to the old colour while the write lands.
+  const [local, setLocal] = useState(() => {
+    if (controlled) return cardSpendProp;
+    const pending = optimisticCodCardSpend(deliveryId);
+    return pending == null ? isCodCardSpend(delivery) : pending;
+  });
   const [busy, setBusy] = useState(false);
 
   // Follow the record when it changes underneath us (another device, a balances
@@ -56,8 +63,17 @@ export default function CodCardSpendBadge({
     if (controlled) setLocal(cardSpendProp);
   }, [controlled, cardSpendProp]);
   useEffect(() => {
-    if (!controlled && !busy) setLocal(isCodCardSpend(delivery));
-  }, [controlled, busy, delivery?.id, delivery?.cod_card_spend_expected]);
+    if (controlled) return;
+    const pending = optimisticCodCardSpend(deliveryId);
+    setLocal(pending == null ? isCodCardSpend(delivery) : pending);
+  }, [controlled, deliveryId, delivery?.cod_card_spend_expected]);
+  // Any tap anywhere in the app repaints every pill for that stop at once.
+  useEffect(() => {
+    if (controlled) return;
+    return subscribeCodCardSpend((changedId, cardSpend) => {
+      if (deliveryId != null && String(changedId) === String(deliveryId)) setLocal(cardSpend);
+    });
+  }, [controlled, deliveryId]);
 
   const cardSpend = controlled ? cardSpendProp : local;
   const iconSize = size === 'sm' ? 'w-3.5 h-3.5' : 'w-3 h-3';
@@ -66,7 +82,7 @@ export default function CodCardSpendBadge({
 
   const handleClick = async (event) => {
     event?.stopPropagation?.();
-    if (disabled || readOnly || busy) return;
+    if (disabled || readOnly) return; // a fast second tap is fine: the store keeps the newest choice
     const next = !cardSpend;
     if (controlled) {
       onToggle?.(next);
@@ -75,25 +91,24 @@ export default function CodCardSpendBadge({
     if (!delivery?.id) return;
     setLocal(next);
     setBusy(true);
+    // ONE tap does two things at once: the colour and the card math move for the
+    // whole app immediately (the store notifies every view on this tick), and the
+    // write is queued durably so an offline tap still lands later.
+    applyCodCardSpend(String(delivery.id), next, { by: currentUserId });
     try {
       // Offline-first: the same gateway every other stop-card write uses, so the
-      // tap lands in IndexedDB and syncs when the device is back online.
+      // flag lands in IndexedDB and syncs when the device is back online.
       const { updateDeliveryLocal } = await import('@/components/utils/offlineMutations');
       await updateDeliveryLocal(String(delivery.id), { cod_card_spend_expected: next }, { skipSmartRefresh: true });
     } catch (err) {
       console.warn('[CodCardSpendBadge] stop write failed:', err?.message || err);
-      setLocal(!next); // put the pill back rather than lie about the record
+      // The delivery flag stays queued by the offline layer, so the pill keeps
+      // the driver's choice; only a hard failure puts the colour back.
+      setLocal(!next);
+      applyCodCardSpend(String(delivery.id), !next, { by: currentUserId });
       setBusy(false);
       return;
     }
-    // Keep Square Balances in step: red never deducts from the card estimate,
-    // green deducts. Fire-and-forget so a slow settings write never blocks the tap.
-    syncCodCardSpendMark(String(delivery.id), next, currentUserId).catch(() => {});
-    try {
-      window.dispatchEvent(new CustomEvent('rxdeliver:cod-card-spend-changed', {
-        detail: { deliveryId: String(delivery.id), cardSpend: next },
-      }));
-    } catch { /* non-fatal */ }
     setBusy(false);
   };
 
@@ -101,7 +116,7 @@ export default function CodCardSpendBadge({
     <button
       type="button"
       onClick={handleClick}
-      disabled={disabled || readOnly || busy}
+      disabled={disabled || readOnly}
       title={readOnly ? label : label}
       aria-label={label}
       aria-pressed={cardSpend}

@@ -3,6 +3,7 @@ import RouteDatesDrawer from '@/components/dashboard/RouteDatesDrawer';
 import { resolveExpansionConflict } from '@/components/dashboard/expansionExclusivity';
 import { useCompanyStoreScope, filterDeliveriesByCompanyScope } from '@/components/utils/companyScope';
 import { useDevice } from '@/components/utils/DeviceContext'; import { base44 } from "@/api/base44Client";
+import { flushCodCardSpendWrites } from '@/components/square/codCardSpendStore';
 import { useDashboardPolylineMaintenance } from "@/components/dashboard/useDashboardPolylineMaintenance";
 import { format, startOfDay } from 'date-fns';
 import { invalidate, loadPriorityDeliveriesForSelection } from "@/components/utils/dataManager";
@@ -101,6 +102,11 @@ function Dashboard() {
     const raw = globalFilters.getSelectedStoreId?.();
     return raw && raw !== 'all' ? raw : 'all';
   });
+  // A Card Spend / Not Tapped tap made offline is queued durably; push anything
+  // left over as soon as the dashboard boots, so the card math agrees even if the
+  // app was closed before the write landed (owner Dec 24 2026).
+  useEffect(() => { flushCodCardSpendWrites(); }, []);
+
   useEffect(() => {
     if (!currentUser?.id) return undefined;
     const sync = () => setSoStoreFilter(readSoStoreFilter());

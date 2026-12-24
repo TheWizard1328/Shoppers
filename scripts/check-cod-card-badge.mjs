@@ -53,7 +53,7 @@ ok('ticking COD Required defaults the badge to green',
   /cod_total_amount_required: 0, \.\.\.\(checked \? \{ cod_card_spend_expected: true \} : \{\}\)/.test(view));
 ok('it is a real button (keyboard and screen reader reachable)',
   /<button[\s\S]{0,900}aria-pressed=\{cardSpend\}/.test(badge));
-ok('it respects the saving lock', /disabled=\{disabled \|\| readOnly \|\| busy\}/.test(badge)
+ok('it respects the saving lock', /disabled=\{disabled \|\| readOnly\}/.test(badge)
   && /disabled=\{isSaving\}/.test(view));
 
 // ── the round trip ──────────────────────────────────────────────────────────
@@ -89,8 +89,9 @@ ok('the stop card pill hides when there is no COD to swipe',
   /if \(!hasCODRequired \|\| isPickup\) return null;/.test(stopCard));
 ok('tapping it on a stop writes offline-first',
   /updateDeliveryLocal\(String\(delivery\.id\), \{ cod_card_spend_expected: next \}/.test(badge));
-ok('tapping it keeps Square Balances in step',
-  /syncCodCardSpendMark\(String\(delivery\.id\), next/.test(badge));
+ok('tapping it keeps Square Balances in step (through the durable queue)',
+  /applyCodCardSpend\(String\(delivery\.id\), next/.test(badge)
+  && /syncCodCardSpendMark\(id, entry\.cardSpend !== false/.test(read('src/components/square/codCardSpendStore.js')));
 ok('a failed write puts the pill back instead of lying',
   /setLocal\(!next\)/.test(badge));
 ok('stripped/dispatcher viewers cannot toggle it',
