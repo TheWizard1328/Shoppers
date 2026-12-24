@@ -110,7 +110,9 @@ Deno.serve(async (req) => {
     let totalOwed = 0;
 
     for (const [driverId, r] of latest) {
-      const net = round2(r.gross_pay);   // SWAPPED: gross_pay IS the true net
+      // SWAPPED legacy names: read payable_amount when the row carries it (every
+      // row is backfilled as of Dec 24 2026), else the legacy gross_pay.
+      const net = round2(r.payable_amount ?? r.gross_pay);
       const paidRaw = r.paid_amount;
       const name = r.driver_name || nameById.get(String(driverId)) || 'Unknown driver';
 

@@ -254,7 +254,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w661 (Dec 24 2026): the query protocol reads scopeNames after it is declared (TDZ 500 fix), and the proxy now runs end to end in the guard.
 // w662 (Dec 24 2026): COD answers read both the stop's COD fields and the Square ledger; route answers follow the route's real state with the local clock.
 // w663 (Dec 24 2026): the sidebar payroll badge reads gross_pay alone (bonus and app fee were counted twice, $1,765.90 vs $1,325.65), and the assistant can see bonus, app fee and tax.
-export const WEB_VERSION = 663;
+// w664 (Dec 24 2026): Payroll gains payable_amount and base_pay (values copied from gross_pay/net_pay, never changed), one helper reads them, every writer dual-writes, and the assistant can see the app fee and tax.
+export const WEB_VERSION = 664;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

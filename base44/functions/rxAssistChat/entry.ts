@@ -736,9 +736,10 @@ const QUERY_ENTITIES: Record<string, QEntitySpec> = {
     cityField: 'city_id',
     maxRows: 800,
     fields: {
-      id: 'string', driver_id: 'string', driver_name: 'string',
+      id: 'string', driver_id: 'string',
       pay_period_start: 'date', pay_period_end: 'date', pay_period_type: 'string',
       total_deliveries: 'number', total_extra_km: 'number', total_deductions: 'number',
+      payable_amount: 'number', base_pay: 'number',
       gross_pay: 'number', net_pay: 'number', paid_amount: 'number', bonus_pay: 'number',
       // OWNER REPORT (Dec 24 2026): the app fee and tax were not queryable, so the
       // assistant could not explain what moved a driver's pay.
@@ -861,8 +862,8 @@ const Q_DERIVED: Record<string, Record<string, (row: any) => number>> = {
   // on top double counts, which is the exact bug the sidebar badge had. These
   // derived fields make the right answer explicit and queryable.
   Payroll: {
-    amount_owed: (r: any) => qNum(r?.gross_pay),
-    still_owed: (r: any) => Math.round((qNum(r?.gross_pay) - qNum(r?.paid_amount)) * 100) / 100,
+    amount_owed: (r: any) => (r?.payable_amount != null ? qNum(r.payable_amount) : qNum(r?.gross_pay)),
+    still_owed: (r: any) => Math.round(((r?.payable_amount != null ? qNum(r.payable_amount) : qNum(r?.gross_pay)) - qNum(r?.paid_amount)) * 100) / 100,
     adjustments_total: (r: any) => Math.round((qNum(r?.bonus_pay) + qNum(r?.app_fee_amount) + qNum(r?.tax_amount) - qNum(r?.total_deductions)) * 100) / 100,
   },
   Delivery: {

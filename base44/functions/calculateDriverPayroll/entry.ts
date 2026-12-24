@@ -305,6 +305,12 @@ Deno.serve(async (req) => {
       total_after_hours_deliveries: afterHoursCount,
       gross_pay: grossPay,
       net_pay: netPay,
+      // CORRECTLY NAMED COLUMNS (owner request Dec 24 2026). This function's
+      // legacy names run the opposite way to PayrollSummaryCard's: here gross_pay
+      // is the delivery pay and net_pay is the amount owed. payable_amount and
+      // base_pay always mean the same thing on every row, whatever wrote it.
+      payable_amount: netPay,
+      base_pay: grossPay,
       tax_amount: taxAmount,
       pay_rate_per_delivery: round2(payRatePerDelivery),
       extra_km_rate: round2(extraKmRate),
@@ -324,6 +330,7 @@ Deno.serve(async (req) => {
       await base44.asServiceRole.entities.Payroll.update(existingRecord.id, {
         ...payrollFields,
         net_pay: updatedNetPay,
+        payable_amount: updatedNetPay,
         total_deductions: existingTotalDeductions,
       });
       recordId = existingRecord.id;

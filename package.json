@@ -24,7 +24,8 @@
     "check:zero-patient-pickups": "node scripts/check-zero-patient-pickups.mjs",
     "check:driver-overview-header": "node scripts/check-driver-overview-header.mjs",
     "check:driver-visibility": "node scripts/check-driver-visibility.mjs",
-    "check:rxassist-query": "node scripts/check-rxassist-query.mjs"
+    "check:rxassist-query": "node scripts/check-rxassist-query.mjs",
+    "check:payroll-amounts": "node scripts/check-payroll-amounts.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.71",

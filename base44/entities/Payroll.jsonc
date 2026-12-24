@@ -54,15 +54,25 @@
       "default": 0,
       "description": "Total number of after-hours deliveries in this pay period"
     },
+    "payable_amount": {
+      "type": "number",
+      "default": 0,
+      "description": "What the driver is owed for this period, with bonus, app fee, tax and deductions already applied. Read this, never gross_pay (which holds the same number under a misleading name)."
+    },
+    "base_pay": {
+      "type": "number",
+      "default": 0,
+      "description": "Raw delivery pay before any adjustment. Read this, never net_pay (which holds the same number under a misleading name)."
+    },
     "gross_pay": {
       "type": "number",
       "default": 0,
-      "description": "Calculated gross pay for this period"
+      "description": "LEGACY NAME (see payable_amount). This holds the amount the driver is PAID: base + tax - deductions + bonus + app fee. Kept in step by payrollAmounts.payrollAmountFields."
     },
     "net_pay": {
       "type": "number",
       "default": 0,
-      "description": "Calculated net pay (gross - Deductions) for this period"
+      "description": "LEGACY NAME (see base_pay). This holds the raw delivery pay BEFORE adjustments (delivery units + extra km + oversized + after hours). Kept in step by payrollAmounts.payrollAmountFields."
     },
     "paid_amount": {
       "type": "number",

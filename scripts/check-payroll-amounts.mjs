@@ -1,0 +1,59 @@
+#!/usr/bin/env node
+// PAYROLL MONEY NAMES (owner request Dec 24 2026): "is there a way to fix the
+// swapped net and gross variable names without affecting the actually values so
+// this issue doesn't keep happening?"
+// The columns are named backwards from what they hold, and two writers used
+// OPPOSITE conventions, which is how the sidebar double counted bonus + app fee
+// and how the assistant's net ignored the app fee. payable_amount and base_pay
+// now carry the same numbers under names that mean one thing everywhere, and
+// every reader goes through src/components/payroll/payrollAmounts.js.
+import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+const root = process.cwd();
+const read = (p) => readFileSync(join(root, p), 'utf8');
+let pass = 0; const fails = [];
+const ok = (label, cond) => { if (cond) pass += 1; else fails.push(label); };
+
+const helper = read('src/components/payroll/payrollAmounts.js');
+const badge = read('src/components/layout/usePayrollBadge.jsx');
+const sync = read('src/components/utils/payrollEntitySync.jsx');
+const card = read('src/components/payroll/PayrollSummaryCard.jsx');
+const calc = read('base44/functions/calculateDriverPayroll/entry.ts');
+const arrears = read('base44/functions/payrollArrearsCheck/entry.ts');
+const assist = read('base44/functions/rxAssistChat/entry.ts');
+const schema = read('base44/entities/Payroll.jsonc');
+
+// schema
+ok('Payroll declares payable_amount', /"payable_amount"\s*:\s*\{/.test(schema));
+ok('Payroll declares base_pay', /"base_pay"\s*:\s*\{/.test(schema));
+ok('the legacy descriptions are marked LEGACY', (schema.match(/LEGACY NAME/g) || []).length >= 2);
+
+// the helper is the only place the mapping lives
+ok('helper prefers the new name and falls back to the legacy one',
+  /payable_amount.*\?\s*Number\(row\.payable_amount\)[\s\S]*?row\?\.gross_pay/.test(helper.replace(/\n/g, ' ')));
+ok('helper exposes payable/base/still-owed/normalise',
+  ['getPayableAmount', 'getBasePay', 'getStillOwed', 'normalizePayrollWrite'].every((n) => helper.includes(`export const ${n}`)));
+
+// no reader adds the adjustments a second time
+ok('the sidebar reads the helper, never the raw column', badge.includes('getPayableAmount(') && !/Number\(p\?\.gross_pay\)/.test(badge));
+ok('no reader adds bonus or app fee on top of the payable',
+  !/payable_amount[^;]*\+\s*[^;]*bonus_pay/.test(badge + sync + card));
+
+// every writer keeps both pairs in step
+ok('PayrollSummaryCard normalises every save', card.includes('normalizePayrollWrite(rounded)'));
+ok('the entity sync writes both pairs', /payable_amount: round2\(getPeriodNetAmount/.test(sync) && /base_pay: round2\(data\.grandTotal\)/.test(sync));
+ok('calculateDriverPayroll writes both pairs', /payable_amount: netPay/.test(calc) && /base_pay: grossPay/.test(calc));
+ok('calculateDriverPayroll keeps payable in step on update', /payable_amount: updatedNetPay/.test(calc));
+
+// backend readers
+ok('the arrears check reads payable_amount first', /r\.payable_amount \?\? r\.gross_pay/.test(arrears));
+ok('the assistant prefers payable_amount', /payable_amount != null \? qNum\(r\.payable_amount\)/.test(assist));
+ok('the assistant can query both new columns', /payable_amount: 'number', base_pay: 'number'/.test(assist));
+// the assistant must not filter on a column Payroll does not have
+const payrollSpec = assist.slice(assist.indexOf('Payroll: {'), assist.indexOf('AppUser: {'));
+ok('the assistant does not filter Payroll by driver_name (no such column)', !/driver_name/.test(payrollSpec));
+
+console.log(`\ncheck:payroll-amounts — ${pass} passed, ${fails.length} failed`);
+if (fails.length) { for (const f of fails) console.log('  FAIL', f); process.exit(1); }
+console.log('  Payroll money has one meaning and one reader');

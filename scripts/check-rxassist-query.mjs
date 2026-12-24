@@ -136,9 +136,10 @@ const badgeSrc = readFileSync(join(root, 'src/components/layout/usePayrollBadge.
 ok('the sidebar badge no longer adds bonus or app fee to gross_pay',
   !/gross_pay\) \|\| 0\) \+ \(Number\([^)]*app_fee_amount/.test(badgeSrc) &&
   !/\+ \(Number\((match|c)\.bonus_pay\) \|\| 0\)/.test(badgeSrc));
-ok('every badge site reads gross_pay alone', (badgeSrc.match(/Number\((match|c|p)\??\.gross_pay\) \|\| 0/g) || []).length === 3);
+ok('every badge site reads the payable helper', (badgeSrc.match(/getPayableAmount\(/g) || []).length >= 3 && !/Number\((match|c|p)\??\.gross_pay\) \|\| 0/.test(badgeSrc));
 ok('the assistant can query the app fee and tax', /app_fee_amount: 'number', app_fee_percentage: 'number', tax_amount: 'number'/.test(src));
-ok('the assistant exposes the amount owed and what is still owed', /amount_owed: \(r: any\) => qNum\(r\?\.gross_pay\)/.test(src) && /still_owed:/.test(src));
+ok('the assistant sees the correctly named payroll columns', /payable_amount: 'number', base_pay: 'number'/.test(src));
+ok('the assistant exposes the amount owed and what is still owed', /amount_owed: \(r: any\) => \(r\?\.payable_amount != null \? qNum\(r\.payable_amount\) : qNum\(r\?\.gross_pay\)\)/.test(src) && /still_owed:/.test(src));
 ok('the payroll rule forbids adding bonus or fee to gross_pay', /NEVER add bonus_pay or app_fee_amount on top of gross_pay/.test(src));
 ok('the payroll rule states the swapped field names', /gross_pay is NOT the raw delivery pay/.test(src));
 

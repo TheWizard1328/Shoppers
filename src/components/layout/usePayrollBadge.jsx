@@ -5,6 +5,7 @@ import { globalFilters } from '@/components/utils/globalFilters';
 import { userHasRole } from '@/components/utils/userRoles';
 import { ensurePrimaryContactCompanyIds } from '@/components/utils/companyScope';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
+import { getPayableAmount } from '@/components/payroll/payrollAmounts';
 
 /**
  * Hook that resolves the gross_pay badge amount for the selected driver
@@ -45,8 +46,10 @@ export function usePayrollBadge(currentUser, appUsers, dataLoaded) {
           // PayrollSummaryCard writes gross_pay = getPeriodNetAmount(...), which is
           // base + tax - deductions + bonus + app fee. net_pay is the raw base.
           // Adding bonus_pay and app_fee_amount again double-counted both, so the
-          // badge must read gross_pay alone.
-          const sumRow = (p) => Number(p?.gross_pay) || 0;
+          // badge must read the payable amount alone — through the shared helper,
+          // which prefers the correctly named payable_amount and falls back to the
+          // legacy gross_pay so a cached row still reads right.
+          const sumRow = (p) => getPayableAmount(p);
           const inPeriod = (p) => p && primaryCompanyIds.has(String(p.company_id || '')) &&
             p.pay_period_start <= selectedDate && p.pay_period_end >= selectedDate;
           let rows = [];
@@ -89,7 +92,7 @@ export function usePayrollBadge(currentUser, appUsers, dataLoaded) {
           if (match) {
             // OWNER SPEC (Oct 26 2026): a matched pay period with $0 (or negative)
             // must STILL show — the old `|| null` zero-eater hid the badge for $0.
-            const total = Number(match.gross_pay) || 0;
+            const total = getPayableAmount(match);
             setCurrentPayrollGrossPay(total);
             return;
           }
@@ -106,7 +109,7 @@ export function usePayrollBadge(currentUser, appUsers, dataLoaded) {
         const c = (ps || []).find(p =>
           p.pay_period_start <= selectedDate && p.pay_period_end >= selectedDate
         );
-        setCurrentPayrollGrossPay(c ? Number(c.gross_pay) || 0 : null);
+        setCurrentPayrollGrossPay(c ? getPayableAmount(c) : null);
       } catch {
         setCurrentPayrollGrossPay(null);
       }

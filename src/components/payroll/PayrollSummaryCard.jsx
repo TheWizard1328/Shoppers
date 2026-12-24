@@ -34,6 +34,7 @@ import { freezePayrollKmOverrides } from './freezePayrollKmOverrides';
 import { exportPayrollPdf } from './payrollPdfExport';
 import PayrollSummaryRangeDialog from './PayrollSummaryRangeDialog';
 import { getDefaultPaidAmount, getPeriodNetAmount, sumDeductionAmounts, roundCurrency } from './payrollSummaryCalculations';
+import { normalizePayrollWrite, getPayableAmount, getBasePay, getStillOwed } from './payrollAmounts';
 import { applyStillOwedToNotes } from './stillOwedNote';
 import { applyRolloverToNotes, nextPayPeriodFor, hasRolloverLine, rolloverSignedAmount, clearRolloverLines } from './forwardPayrollNote';
 import { toDateOnlyStr } from '@/components/utils/dateOnly';
@@ -1443,8 +1444,10 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   };
   const roundPayrollData = (data) => {
     const rounded = { ...data };
-    ['gross_pay', 'net_pay', 'total_deductions', 'bonus_pay', 'app_fee_amount', 'paid_amount', 'tax_amount', 'pay_rate_per_delivery', 'extra_km_rate', 'extra_km_limit', 'oversized_item_rate', 'total_extra_km'].forEach((f) => {if (rounded[f] != null) rounded[f] = Math.round(rounded[f] * 100) / 100;});
-    return rounded;
+    ['gross_pay', 'net_pay', 'payable_amount', 'base_pay', 'total_deductions', 'bonus_pay', 'app_fee_amount', 'paid_amount', 'tax_amount', 'pay_rate_per_delivery', 'extra_km_rate', 'extra_km_limit', 'oversized_item_rate', 'total_extra_km'].forEach((f) => {if (rounded[f] != null) rounded[f] = Math.round(rounded[f] * 100) / 100;});
+    // OWNER REQUEST (Dec 24 2026): keep the correctly named columns in step with
+    // the legacy gross_pay / net_pay on every save, so a reader can trust either.
+    return normalizePayrollWrite(rounded);
   };
 
   const driversWithDeliveries = useMemo(() => payrollData.filter((d) => d.graphDeliveryCount > 0), [payrollData]);

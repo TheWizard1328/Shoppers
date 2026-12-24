@@ -91,6 +91,15 @@ export async function syncPayrollRecordsWithLiveData(payrollData, getDriverPayro
           appFeeAmount: liveAppFeeAmount,
         })),
         net_pay: round2(data.grandTotal),
+        // Correctly named mirrors (owner request Dec 24 2026).
+        payable_amount: round2(getPeriodNetAmount({
+          grandTotal: data.grandTotal || 0,
+          taxAmount: data.taxAmount || 0,
+          bonusPay: liveBonusPay,
+          deductions: data.deductionsArray || [],
+          appFeeAmount: liveAppFeeAmount,
+        })),
+        base_pay: round2(data.grandTotal),
         tax_amount: round2(data.taxAmount),
         pay_rate_per_delivery: round2(data.payRate),
         extra_km_rate: round2(data.extraKmRate),
