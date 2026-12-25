@@ -2521,8 +2521,19 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         if (!r) return false;
         if (r.notTapped || r.carriedOver || r.refunded || r.isCardActivity || r.nonCounted) return true;
         const ms = Number(r.sortMs);
-        if (!Number.isFinite(ms) || ms <= 0) return true; // no moment on record: leave it to the compute
-        return edmontonBusinessDayKey(new Date(ms)) === todayBiz;
+        if (Number.isFinite(ms) && ms > 0) return edmontonBusinessDayKey(new Date(ms)) === todayBiz;
+        // OWNER REPORT (Dec 25 2026): "i am also still seeing a collected item
+        // from yesterday in the Balances page for the CW card." A STORED row with
+        // no collection moment used to be kept unconditionally ("leave it to the
+        // compute"), so a snapshot written before rows carried sortMs could paint
+        // yesterday's collection on the card for ever — most visibly on a quiet
+        // day (Christmas: no sales today, so nothing overwrote it) or while a
+        // fresh compute is rate-limited. The row's own printed day is the
+        // fallback: a row that says it was collected on an earlier business day
+        // is dropped exactly like a live one.
+        const rowDay = String(r.date || '').slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(rowDay)) return rowDay >= todayBiz;
+        return true; // nothing on the row says when: leave it to the compute
       });
     }
     return out;
@@ -5199,7 +5210,23 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                     }
                     return rows;
                   })];
-                  const allCollectedRows = [...(dropStaleCollectedRows({ [loc.location_id]: codCollectedTodayByLoc[loc.location_id] || [] })[loc.location_id] || []), ...carryOverNotTappedRows, ...dayActivityRows];
+                  // RENDER-TIME DAY GUARD (owner report Dec 25 2026, CW): every
+                  // Collected path now passes the same business-day test, so no
+                  // stored snapshot, carry-over, ledger or activity row can paint
+                  // an earlier day's collection after the 05:00 rollover. Rows
+                  // that carry their own keep rule (a Not Tapped mark, a row
+                  // switched to Card Spend today, a refunded row, card activity)
+                  // are untouched.
+                  const _keepCollectedRow = (r) => {
+                    if (!r) return false;
+                    if (r.notTapped || r.carriedOver || r.refunded || r.isCardActivity || r.nonCounted) return true;
+                    const ms = Number(r.sortMs);
+                    if (Number.isFinite(ms) && ms > 0) return edmontonBusinessDayKey(new Date(ms)) === todayStr;
+                    const day = String(r.date || '').slice(0, 10);
+                    if (/^\d{4}-\d{2}-\d{2}$/.test(day)) return day >= todayStr;
+                    return true;
+                  };
+                  const allCollectedRows = [...(dropStaleCollectedRows({ [loc.location_id]: codCollectedTodayByLoc[loc.location_id] || [] })[loc.location_id] || []), ...carryOverNotTappedRows, ...dayActivityRows].filter(_keepCollectedRow);
                   // OWNER REQUEST (Dec 5 2026): "make sure all the collected items are
                   // sorted via the time stamps." Collected mixes delivery collections,
                   // Square payment cards, top ups and transfers, so each row is ordered
