@@ -260,7 +260,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // w667 (Dec 24 2026): opening Admin Metrics or Payroll rebuilds the current month instead of serving a summary written days ago.
 // w668 (Dec 24 2026, before the APK 451 reset): a cold start on a weak network renders from the cached session instead of waiting on two round trips, and the flashlight works on the iPhone shell without the primary-device flag.
 // w670 (Dec 24 2026): a Square card badge sits beside COD Required on the Add to Route and Edit Delivery forms, green for Card Spend and red for Not Swiped. The APK 451 publish reset the counter to 0 in the same window; generate-version's monotonic guard kept the published digit counting up from 669 so no device is served a number it already has.
-export const WEB_VERSION = 705;
+export const WEB_VERSION = 706;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

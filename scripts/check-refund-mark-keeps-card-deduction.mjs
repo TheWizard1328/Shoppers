@@ -43,6 +43,12 @@ ok(/if \(!_ledgerRefunded && \(manualRefundMarks\[String\(d\.id\)\] \|\| String\
 ok(/\.\.\.\(refundKeptByLoc\.get\(String\(loc\.location_id\)\) \|\| \[\]\),/.test(backend),
   'backend counts the kept rows in the pending deduction');
 
+// 2b. Refunded rows clear at the 05:00 rollover like collected rows.
+const view = readFileSync('src/components/square/SquareBalancesView.jsx', 'utf8');
+ok(/const refundKeepOk = refundDay \? refundDay === today : false;/.test(view),
+  'a refunded row is kept only on the business day it was marked Refunded');
+ok(!/refundDay >= weekAgoEdm/.test(view), 'the old week-long refund keep is gone');
+
 // 3. The decision table, in plain terms.
 const decide = ({ failed, marked, ledgerRefund, completedCollected }) => {
   if (!failed) return completedCollected && marked ? 'credit-card' : 'normal';

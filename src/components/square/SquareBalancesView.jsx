@@ -1706,9 +1706,13 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // failed-COD refunds keep their week (owner report Nov 24 2026).
         const refundRequestFlow = d?.cod_refund_requested === true ||
         (Array.isArray(d?.cod_payments) && d.cod_payments.some((pm) => String(pm?.type || '').toLowerCase().startsWith('refund')));
-        const refundKeepOk = refundDay
-          ? (refundRequestFlow ? refundDay === today : refundDay >= weekAgoEdm)
-          : false;
+        // OWNER RULE (Dec 25 2026): "Refunded items should be getting cleared at
+        // the 5am time as the collected items." Every refunded row now rolls off
+        // at the 05:00 business-day rollover, exactly like a collected row. This
+        // replaces the Nov 24 2026 week-long keep for the older failed-COD
+        // refunds: a refunded COD no longer moves the card balance (w705), so
+        // leaving the row up for a week only re-litigated money that never moved.
+        const refundKeepOk = refundDay ? refundDay === today : false;
         // OWNER RULE (Dec 11 2026): "it is the square transactions that decide if
         // a cash collected has finally been settled to the square and made final
         // as a reconciled collection." A COD whose own tender still says Cash but
