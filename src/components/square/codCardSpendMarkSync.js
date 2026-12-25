@@ -123,6 +123,28 @@ export function syncCodCardSpendMark(deliveryId, cardSpend, userId = null) {
   return syncCodCardSpendMarks([{ deliveryId, cardSpend }], userId);
 }
 
+/**
+ * ONE ANSWER FOR THE COLOUR, everywhere (owner rule Dec 25 2026).
+ *
+ * "now we need to make sure that all of the Card tapped badges on the stop cards,
+ * and Edit Delivery form show the correct Green or red to match the Balances
+ * page."
+ *
+ * The Square Balances page reads the shared marks row, while the pill on a stop
+ * card and in the Edit Delivery form read the delivery's own
+ * cod_card_spend_expected flag. When a tap on the balances page reached the marks
+ * row but the delivery write did not land (offline, throttled, or a row saved
+ * before the link shipped), the surfaces disagreed: red on the balances page,
+ * green on the stop card. The order is fixed and shared now:
+ *   an explicit mark wins (the owner's last choice), then the delivery flag,
+ *   then green (Card Spend) as the default.
+ */
+export function resolveCardSpendMode({ deliveryId = null, delivery = null, marks = null } = {}) {
+  const marked = currentSpendMode(marks, deliveryId ?? delivery?.id);
+  if (marked === 'not_tapped' || marked === 'card') return marked;
+  return deliveryPrefersNotTapped(delivery) ? 'not_tapped' : 'card';
+}
+
 /** True when this delivery should read as Not Tapped even with no mark yet. */
 export function deliveryPrefersNotTapped(delivery) {
   return delivery?.cod_card_spend_expected === false;

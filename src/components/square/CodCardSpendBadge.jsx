@@ -80,7 +80,14 @@ export default function CodCardSpendBadge({
     });
   }, [controlled, deliveryId]);
 
-  const cardSpend = controlled ? cardSpendProp : local;
+  // ONE COLOUR EVERYWHERE (owner rule Dec 25 2026): "all of the Card tapped badges
+  // on the stop cards, and Edit Delivery form show the correct Green or red to
+  // match the Balances page." The store is seeded from the same marks row the
+  // balances page paints from and is updated on every tap, so it outranks the
+  // record here too. Undefined (marks not loaded yet) falls back to the prop on a
+  // controlled form or to the delivery flag on a stop card.
+  const seeded = optimisticCodCardSpend(deliveryId);
+  const cardSpend = typeof seeded === 'boolean' ? seeded : (controlled ? cardSpendProp : local);
   const iconSize = size === 'sm' ? 'w-3.5 h-3.5' : 'w-3 h-3';
   const pad = size === 'sm' ? 'px-2 py-1' : 'px-1.5 py-0.5';
   // null while the linkage read is in flight, so a slow read never disables a

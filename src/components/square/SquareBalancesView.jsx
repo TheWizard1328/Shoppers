@@ -32,7 +32,7 @@ import { EDITOR_HOST_DEVICE_NAME, getCurrentDevice } from "@/components/utils/de
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { StoreAbbrevBadge, DriverBadge, registerDriverColors } from "./CodCardBadges";
 import useManualSwipes from "./useManualSwipes";
-import { syncCodCardSpendMarks, writeDeliveryCardSpendFlag } from './codCardSpendMarkSync';
+import { syncCodCardSpendMarks, writeDeliveryCardSpendFlag, currentSpendMode } from './codCardSpendMarkSync';
 import LogSwipeDialog from "./LogSwipeDialog";
 
 /**
@@ -1639,6 +1639,26 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         if (missingMarks.length) {
           syncCodCardSpendMarks(missingMarks.slice(0, 200).map((d) => ({ deliveryId: d.id, cardSpend: false })), null).catch(() => {});
         }
+        // THE OTHER DIRECTION (owner rule Dec 25 2026): "all of the Card tapped
+        // badges on the stop cards, and Edit Delivery form show the correct Green
+        // or red to match the Balances page." A MARK is the owner's last choice and
+        // the page paints from it, so when a delivery row still disagrees (a tap
+        // whose delivery write never landed, or a row saved before the link
+        // shipped) the ROW is healed to the mark, not the other way round. That
+        // makes the stop card and the Edit Delivery form agree on every device and
+        // after any reload, not just in the session that made the tap.
+        try {
+          const driftToMark = [];
+          for (const d of deliveryList) {
+            if (!d?.id) continue;
+            const mode = currentSpendMode(manualSpendMarksRef.current, d.id);
+            if (!mode) continue;
+            const wantsGreen = mode === 'card';
+            if (wantsGreen !== (d.cod_card_spend_expected !== false)) driftToMark.push({ deliveryId: String(d.id), cardSpend: wantsGreen });
+            if (driftToMark.length >= 100) break;
+          }
+          for (const row of driftToMark) writeDeliveryCardSpendFlag(row.deliveryId, row.cardSpend).catch(() => {});
+        } catch (_) { /* never break the page compute */ }
       } catch (_) { /* never break the page compute */ }
       // ONE REFUNDED CARD PER REFUNDED COD (owner report Nov 27 2026: Paul's
       // $50.75 Bonnie Doon COD showed TWO Refunded cards after it was marked

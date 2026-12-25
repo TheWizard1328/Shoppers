@@ -2124,6 +2124,7 @@ export default function DeliveryFormView({
                                       {formData.cod_total_amount_required > 0 && (
                                         <CodCardSpendBadge
                                           storeId={formData.store_id || null}
+                                          disabled={isSaving}
                                           cardSpend={formData.cod_card_spend_expected !== false}
                                           onToggle={(next) => {
                                             setFormData((p) => ({ ...p, cod_card_spend_expected: next }));

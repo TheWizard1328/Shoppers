@@ -53,7 +53,8 @@ ok('ticking COD Required defaults the badge to green',
   /cod_total_amount_required: 0, \.\.\.\(checked \? \{ cod_card_spend_expected: true \} : \{\}\)/.test(view));
 ok('it is a real button (keyboard and screen reader reachable)',
   /<button[\s\S]{0,900}aria-pressed=\{cardSpend\}/.test(badge));
-ok('it respects the saving lock', /disabled=\{disabled \|\| readOnly\}/.test(badge)
+ok('it respects the saving lock', /const isDisabled = disabled \|\| noSquareCard;/.test(badge)
+  && /disabled=\{isDisabled \|\| readOnly\}/.test(badge)
   && /disabled=\{isSaving\}/.test(view));
 
 // ── the round trip ──────────────────────────────────────────────────────────

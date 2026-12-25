@@ -12,6 +12,7 @@ import { codIsCollectedOnCard } from '@/components/square/codTenderAuthority';
 import { saveSummarySnapshot, getSummarySnapshot, deserializeSummary, saveLedgerWindows, getLedgerWindows } from '@/components/square/squareBalancesOfflineManager';
 import { buildSummaryPayload, publishSharedSnapshot, fetchLatestSharedSnapshot, subscribeSharedSnapshot } from '@/components/square/squareBalancesSharedSnapshot';
 import { countedCodCentsByLocOf, pendingSwipeCentsFor, dismissedSwipeCreditCentsFor } from '@/components/square/pendingSwipeDeduction';
+import { seedCodCardSpendFromMarks } from '@/components/square/codCardSpendStore';
 import { offlineDB } from '@/components/utils/offlineDatabase';
 import { EDITOR_HOST_DEVICE_NAME } from '@/components/utils/deviceManager';
 // w329 moved these to ./balanceLevels.js. The re-export below does NOT create a local
@@ -2692,6 +2693,12 @@ async function loadSummary(force, uid, fresh = false) {
       lastGoodSpendMarks.clear();
       for (const [k, v] of Object.entries(marksMap)) lastGoodSpendMarks.set(k, v);
     }
+    // SEED THE PILLS FROM THE SAME MARKS THE PAGE USES (owner rule Dec 25 2026):
+    // "all of the Card tapped badges on the stop cards, and Edit Delivery form
+    // show the correct Green or red to match the Balances page." This hook runs
+    // in the app shell for every role, so seeding here means a stop card paints
+    // the owner's last choice even when its own delivery row is stale.
+    try { seedCodCardSpendFromMarks(marksMap); } catch (_) { /* never break the compute */ }
     // One detailed pass — the totals map used by the card math is derived from
     // it, and the detailed output (items/patient names) is kept so the Square
     // Balances page can hydrate offline from the IDB snapshot without a
