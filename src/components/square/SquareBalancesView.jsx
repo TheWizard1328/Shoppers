@@ -4987,6 +4987,13 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                   for (const [bucket, rowsIn] of [['today', uncollectedTodayRows], ['past', pastUncollectedRows]]) {
                     for (const rowIn of rowsIn) {
                       if (!rowIn) continue;
+                      // OWNER RULE (Dec 25 2026): "if a COD is in the Refunding
+                      // state it should not show up on the Uncollected By driver
+                      // cards." The driver is not on the hook for a COD that is
+                      // already being refunded, so the row stays on the store's
+                      // Uncollected list (money still to settle, orange Refunding
+                      // badge per the Dec 19 2026 rule) and never on a driver card.
+                      if (rowIn.refunding) continue;
                       const gKey = String(rowIn.driver_id || '') || (rowIn.driverName ? `name:${rowIn.driverName}` : '');
                       if (!gKey) continue;
                       if (!uncollectedByDriver.has(gKey)) {
