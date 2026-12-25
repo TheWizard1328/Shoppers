@@ -11,7 +11,7 @@ import { edmontonBusinessDayKey, edmontonWallString } from '@/components/utils/a
 import { codIsCollectedOnCard } from '@/components/square/codTenderAuthority';
 import { saveSummarySnapshot, getSummarySnapshot, deserializeSummary, saveLedgerWindows, getLedgerWindows } from '@/components/square/squareBalancesOfflineManager';
 import { buildSummaryPayload, publishSharedSnapshot, fetchLatestSharedSnapshot, subscribeSharedSnapshot } from '@/components/square/squareBalancesSharedSnapshot';
-import { countedCodCentsByLocOf, pendingSwipeCentsFor } from '@/components/square/pendingSwipeDeduction';
+import { countedCodCentsByLocOf, pendingSwipeCentsFor, dismissedSwipeCreditCentsFor } from '@/components/square/pendingSwipeDeduction';
 import { offlineDB } from '@/components/utils/offlineDatabase';
 import { EDITOR_HOST_DEVICE_NAME } from '@/components/utils/deviceManager';
 // w329 moved these to ./balanceLevels.js. The re-export below does NOT create a local
@@ -2457,7 +2457,7 @@ function sumCardAdjustmentsByLoc(config, sinceIso = null) {
   return out;
 }
 
-function computeByLocId({ config, deliveryCredits, weeklyAvgByLoc, payoutsByLoc, payoutCentsByLoc, codOutstandingDetailed, marksMap, truedUpAt, countedIdsSet, pendingSwipesByLoc, manualSwipeRows, storeToLoc }) {
+function computeByLocId({ config, deliveryCredits, weeklyAvgByLoc, payoutsByLoc, payoutCentsByLoc, codOutstandingDetailed, marksMap, truedUpAt, countedIdsSet, pendingSwipesByLoc, manualSwipeRows, dismissedSwipeRows, storeToLoc }) {
   // The true-up's counted money identity, once for every location (see
   // pendingSwipeDeduction.js).
   const swipeCountedCents = countedCodCentsByLocOf(config?.trued_up_counted_keys, storeToLoc);
@@ -2543,6 +2543,14 @@ function computeByLocId({ config, deliveryCredits, weeklyAvgByLoc, payoutsByLoc,
       truedUpAt,
       storeToLoc
     }).cents;
+    // OWNER RULE (Dec 25 2026): a dismissed swipe hands its amount back to the
+    // card ALWAYS, including when it predates the true-up and its deduction is
+    // baked into the typed balance. Status-based, so it survives later true-ups.
+    const dismissedSwipeCreditCents = dismissedSwipeCreditCentsFor({
+      locId: loc.location_id,
+      rows: dismissedSwipeRows || [],
+      deductedCents: swipeDeductedCents
+    });
     // Owner rule Oct 6 2026 + Oct 7 2026 fix: deducted CODs (active OR
     // completed post-True-Up) keep deducting; "Not Tapped" marks never deduct.
     // Pre-True-Up CODs flagged "already counted" (Oct 8 2026): IDs snapshotted
@@ -2589,7 +2597,7 @@ function computeByLocId({ config, deliveryCredits, weeklyAvgByLoc, payoutsByLoc,
     // is added back so the estimate stops reading short by that amount.
     const adjCents = adjustmentCentsByLoc.get(String(loc.location_id)) || 0;
     const transferCents = transferCentsByLoc.get(String(loc.location_id)) || 0;
-    const cardEstimate = (Math.round(Number(loc.card_start || 0) * 100) + Math.round(credits * 100) - Math.round(withdrawn * 100) - pendingDeductCents - swipeCents + adjCents + transferCents) / 100;
+    const cardEstimate = (Math.round(Number(loc.card_start || 0) * 100) + Math.round(credits * 100) - Math.round(withdrawn * 100) - pendingDeductCents - swipeCents + dismissedSwipeCreditCents + adjCents + transferCents) / 100;
     const codAvg = Math.round(Number(weeklyAvgByLoc?.[loc.location_id] || 0) * 100) / 100;
     byLocId.set(loc.location_id, {
       name: loc.name || loc.location_id,
@@ -2606,6 +2614,7 @@ function computeByLocId({ config, deliveryCredits, weeklyAvgByLoc, payoutsByLoc,
       balanceDeduction: Math.round(pendingDeductCents) / 100,
       storeCardSpend: Math.round(storeCardSpend * 100) / 100,
       pendingSwipeCents: Math.round(swipeCents) / 100,
+      dismissedSwipeCredit: Math.round(dismissedSwipeCreditCents) / 100,
       level: safeBalanceLevel(cardEstimate, codAvg),
     });
   }
@@ -2722,15 +2731,18 @@ async function loadSummary(force, uid, fresh = false) {
         ? base44.functions.invoke('squarePendingSwipes', { hours: 18, location_ids: swipeLocIds }).catch(() => null)
         : Promise.resolve(null),
       base44.entities.PendingCardSwipe.filter(
-        { status: { $in: ['open', 'cleared'] } },
+        { status: { $in: ['open', 'cleared', 'dismissed'] } },
         { sort: '-swiped_at', limit: 200 }
       ).catch(() => [])
     ]);
     const pendingSwipesByLoc = (squareSwipesRes?.data || squareSwipesRes || {})?.by_location || {};
     const manualSwipeRows = (Array.isArray(manualSwipePage) ? manualSwipePage : (manualSwipePage?.items || []))
       .filter((r) => String(r?.status || '') === 'open');
+    // Dismissed swipes are read for the credit side only (owner rule Dec 25 2026).
+    const dismissedSwipeRows = (Array.isArray(manualSwipePage) ? manualSwipePage : (manualSwipePage?.items || []))
+      .filter((r) => String(r?.status || '') === 'dismissed');
     const data = {
-      byLocId: config ? computeByLocId({ config, deliveryCredits, codOutstanding, weeklyAvgByLoc: weeklyAvgByLocFromStores(stl, weekly), payoutsByLoc: payoutsLoc, payoutCentsByLoc, codOutstandingDetailed, marksMap, truedUpAt: config?.trued_up_at || null, countedIdsSet: new Set((config?.trued_up_counted_ids || []).map(String)), pendingSwipesByLoc, manualSwipeRows, storeToLoc: stl }) : new Map(),
+      byLocId: config ? computeByLocId({ config, deliveryCredits, codOutstanding, weeklyAvgByLoc: weeklyAvgByLocFromStores(stl, weekly), payoutsByLoc: payoutsLoc, payoutCentsByLoc, codOutstandingDetailed, marksMap, truedUpAt: config?.trued_up_at || null, countedIdsSet: new Set((config?.trued_up_counted_ids || []).map(String)), pendingSwipesByLoc, manualSwipeRows, dismissedSwipeRows, storeToLoc: stl }) : new Map(),
       payoutsByLoc: payoutsLoc,
       storeToLoc: stl,
       weeklyByStore: weekly,

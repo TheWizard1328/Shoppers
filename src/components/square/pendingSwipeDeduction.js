@@ -166,3 +166,53 @@ export function pendingSwipeCentsFor({
     .reduce((sum, r) => sum + Math.round(Number(r.amount_cents || 0)), 0);
   return { cents: squareCents + manualCents, squareCents, manualCents };
 }
+
+/**
+ * DISMISSALS HAND THE MONEY BACK (owner rule, Dec 25 2026).
+ *
+ * "we need to make sure that if a pending swipe is Dismisses even after a true
+ * up that the amount is returned to the card always."
+ *
+ * A logged pending swipe deducts from the card while it sits open. Dismissing it
+ * means the charge was never real, so the card must get that amount back — and
+ * that has to hold even when the swipe predates the last true-up, where the
+ * deduction is baked into the balance the owner typed and there is nothing left
+ * to release. So a dismissal is a CREDIT, not just the absence of a deduction.
+ *
+ * The credit is status-based, so it survives every later true-up: once a swipe is
+ * dismissed, its amount stays back on the card and can never be deducted again.
+ * Only dismissals from SWIPE_DISMISS_CREDIT_SINCE onward are credited, so rows
+ * dismissed before this rule existed do not move historical balances.
+ *
+ * Guards mirror the open-swipe path: a dismissal whose cents are still deducting
+ * as a COD at that location is the same money and is skipped, never credited
+ * twice. (Londonderry, Dec 25 2026: the $103.57 swipe dismissed at 19:34Z was
+ * dated Dec 22, inside the Dec 23 true-up, so dismissing it moved nothing and
+ * the card stayed at $18.64.)
+ */
+export const SWIPE_DISMISS_CREDIT_SINCE = '2026-12-25T19:00:00Z';
+
+export function dismissedSwipeCreditCentsFor({
+  locId,
+  rows = [],
+  deductedCents = null,
+  since = SWIPE_DISMISS_CREDIT_SINCE,
+}) {
+  const from = new Date(String(since)).getTime();
+  if (!Number.isFinite(from)) return 0;
+  return (rows || [])
+    .filter((r) => String(r?.status || '') === 'dismissed')
+    .filter((r) => String(r?.location_id || '') === String(locId))
+    .filter((r) => {
+      const at = new Date(String(r?.cleared_at || '')).getTime();
+      return Number.isFinite(at) && at >= from;
+    })
+    .filter((r) => {
+      const cents = Math.round(Number(r?.amount_cents || 0));
+      if (!(cents > 0)) return false;
+      // Same money still deducting as a COD here: never hand it back twice.
+      if (deductedCents && deductedCents.has(cents)) return false;
+      return true;
+    })
+    .reduce((sum, r) => sum + Math.round(Number(r.amount_cents || 0)), 0);
+}

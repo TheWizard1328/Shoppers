@@ -807,6 +807,16 @@ async function computeSummary(b44, userId) {
   const openSwipeRows = await b44.asServiceRole.entities.PendingCardSwipe
     .filter({ status: 'open' }, { sort: '-swiped_at', limit: 200 })
     .catch(() => []);
+  // OWNER RULE (Dec 25 2026): "if a pending swipe is Dismissed even after a true
+  // up the amount is returned to the card always." Dismissals are a CREDIT, not
+  // just the absence of a deduction, because a swipe that predates the true-up
+  // has its deduction baked into the typed balance and has nothing left to
+  // release. Only dismissals from SWIPE_DISMISS_CREDIT_SINCE are credited, so
+  // rows dismissed before this rule existed never move historical balances.
+  const SWIPE_DISMISS_CREDIT_SINCE = '2026-12-25T19:00:00Z';
+  const dismissedSwipeRows = await b44.asServiceRole.entities.PendingCardSwipe
+    .filter({ status: 'dismissed' }, { sort: '-cleared_at', limit: 200 })
+    .catch(() => []);
   const swipeStampOf = (row: any) => {
     const raw = row?.created_date || row?.created_at || row?.swiped_at || null;
     if (!raw) return NaN;
@@ -889,12 +899,28 @@ async function computeSummary(b44, userId) {
     }
     const adjCents = adjCentsByLoc.get(String(loc.location_id)) || 0;
     const transferCents = transferCentsByLoc.get(String(loc.location_id)) || 0;
-    const cardEstimate = (Math.round(Number(loc.card_start || 0) * 100) + Math.round(credits * 100) - Math.round(withdrawn * 100) - pendingDeductCents - swipeCents + adjCents + transferCents) / 100;
+    // Dismissed swipes hand their amount back to the card (owner rule Dec 25 2026).
+    const _dismissFrom = new Date(SWIPE_DISMISS_CREDIT_SINCE).getTime();
+    const dismissedSwipeCreditCents = (dismissedSwipeRows || [])
+      .filter((r: any) => String(r?.location_id || '') === String(loc.location_id))
+      .filter((r: any) => {
+        const at = new Date(String(r?.cleared_at || '')).getTime();
+        return Number.isFinite(at) && Number.isFinite(_dismissFrom) && at >= _dismissFrom;
+      })
+      .filter((r: any) => {
+        const c = Math.round(Number(r?.amount_cents || 0));
+        if (!(c > 0)) return false;
+        // Same money still deducting as a COD here: never hand it back twice.
+        return !deductedCents.has(c);
+      })
+      .reduce((sum: number, r: any) => sum + Math.round(Number(r.amount_cents || 0)), 0);
+    const cardEstimate = (Math.round(Number(loc.card_start || 0) * 100) + Math.round(credits * 100) - Math.round(withdrawn * 100) - pendingDeductCents - swipeCents + dismissedSwipeCreditCents + adjCents + transferCents) / 100;
     const codAvg = Math.round(Number(weeklyAvgByLoc?.[loc.location_id] || 0) * 100) / 100;
     byLocId.set(loc.location_id, {
       name: loc.name || loc.location_id,
       cardEstimate,
       pendingSwipeCents: Math.round(swipeCents) / 100,
+      dismissedSwipeCredit: Math.round(dismissedSwipeCreditCents) / 100,
       loanRemaining: Math.round(Math.max(0, Number(loc.loan_start || 0) - loan) * 100) / 100,
       codAvg,
       sweptOut: Math.round(withdrawn * 100) / 100,
