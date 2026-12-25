@@ -511,6 +511,9 @@ async function computeSummary(b44, userId) {
     return /return|redeliver|re-deliver|retry/i.test(text);
   };
 
+  // Failed CODs whose Refunded mark is bookkeeping only (no Square refund):
+  // they keep deducting the card but never show in the Uncollected lists.
+  const refundKeptByLoc = new Map();
   const coversByFailed = new Map();
   const failedHiddenByCompleted = new Set(); // completed same-amount retry collected it
   // RETRY-PAIR REGISTRY (owner report Oct 27 2026 evening, Carmen $64.38
@@ -585,6 +588,16 @@ async function computeSummary(b44, userId) {
       const item = { delivery_id: d.id, status, amount: outstanding / 100, reason: status === 'failed' ? 'failed_uncollected' : 'pending_or_in_transit', date: String(d.delivery_date || '').slice(0, 10), created_date: d.created_date || null, spend_at: d?.cod_card_spend_at || null, patient: patientNameOf(d.patient_id), store_id: d.store_id, driver_id: d.driver_id || null, delivery_notes: d.delivery_notes || null, ...storeBadgeOf(d.store_id) };
       if (status === 'failed' && failedKeepIds.has(String(d.id))) item.covers_retry_ids = coversByFailed.get(String(d.id)) || [];
       if (status === 'failed') {
+        // OWNER REPORT (Dec 25 2026, Bonnie Doon + Callingwood): a manual
+        // Refunded mark on a failed COD is bookkeeping — the refund was handled
+        // outside the card, so the card keeps its deduction until Square itself
+        // shows the refund. Client parity with useSquareBalancesSummary.
+        const _ledgerRefunded = isFailedCodRefunded(item, (sid) => storeToLoc.get(String(sid || '')));
+        if (!_ledgerRefunded && (manualRefundMarks[String(d.id)] || String(d?.cod_refunded_at || ''))) {
+          if (!refundKeptByLoc.has(locId)) refundKeptByLoc.set(locId, []);
+          refundKeptByLoc.get(locId).push({ ...item, reason: 'refunded_bookkeeping' });
+          continue;
+        }
         if (manualRefundMarks[String(d.id)]) continue;
         if (isFailedCodRefunded(item, (sid) => storeToLoc.get(String(sid || '')))) {
           const amtC = Math.round(centsOf(required));
@@ -810,6 +823,7 @@ async function computeSummary(b44, userId) {
     const outstandingItems = [
       ...((codOutstandingDetailed?.[loc.location_id]?.items) || []),
       ...((codOutstandingDetailed?.[loc.location_id]?.deductItems) || []),
+      ...(refundKeptByLoc.get(String(loc.location_id)) || []),
     ];
     // computePendingCodDeduction port
     let pendingDeductCents = 0; let pendingDeductCount = 0;

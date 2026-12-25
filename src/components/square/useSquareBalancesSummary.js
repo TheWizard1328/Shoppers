@@ -1865,10 +1865,21 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
         // the AppSettings marks and the ledger, so a throttled marks read left
         // the failed card sitting in Uncollected next to the new Refunded card.
         // The delivery's own stamp is authoritative now.
-        if (String(d?.cod_refunded_at || '')) continue;
-        const manualRefund = !!manualRefundMarks[String(d.id)];
-        const autoRefundNow = !manualRefund && isFailedCodRefunded(item, refundRows, (sid) => storeToLoc.get(String(sid || '')));
-        if (manualRefund) continue; // manual mark — no alert (owner did it himself)
+        // OWNER REPORT (Dec 25 2026, Bonnie Doon + Callingwood): "These were
+        // refunded and cleared back ... and have returned and double refunded to
+        // the card. Bonnie Doon should be at $2.57 Not $54.78." Marking a failed
+        // COD Refunded on the badge is BOOKKEEPING: it closes the row because the
+        // refund was already handled, NOT because money came back onto the store
+        // card. The card paid for that prescription and the driver never
+        // collected the cash, so the deduction has to STAY until Square itself
+        // shows the refund. Only a refund the ledger can see releases the money
+        // (that is the auto-detected path below). A manual mark — or the delivery
+        // stamp a manual mark writes — now rides the legacy deduction instead of
+        // vanishing, so the row leaves the lists and the card stays honest.
+        const manualMarked = !!manualRefundMarks[String(d.id)] || !!String(d?.cod_refunded_at || '');
+        const autoRefundNow = isFailedCodRefunded(item, refundRows, (sid) => storeToLoc.get(String(sid || '')));
+        if (manualMarked && !autoRefundNow) { pushLegacy(locId, item); continue; }
+        if (manualMarked) continue; // ledger refund + mark: money really came back
         if (autoRefundNow) {
           // AUTO-DETECTED refund — collect for the refund-posted alert
           // (owner spec Oct 9 2026: notify owner + assigned driver, one
