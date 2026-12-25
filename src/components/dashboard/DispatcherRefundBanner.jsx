@@ -196,7 +196,31 @@ export default function DispatcherRefundBanner({ currentUser, inline = false, fl
               // order for the same patient has a different PUID and never clears.
               const samePuid = !!puid && String(x.puid || '') === puid;
               const redelivery = /redeliver/i.test(String(x.delivery_notes || ''));
-              return samePuid || redelivery;
+              // OWNER REPORT (Dec 24 2026): "that bevelry Fails COD is still
+              // there." Marianna Stopka's $16.37 Beverly stop failed Dec 10, its
+              // Rx was reissued and DELIVERED on Dec 16 for the same $16.37 — and
+              // the patient paid it in cash — but the reissue carried a NEW PUID
+              // (cmV -> lbO) and no redelivery note, so the retry test could not
+              // see it and the row sat on the badge forever. A later completed
+              // delivery for the same patient, at the same store, owing exactly
+              // the same COD, with the money actually taken, is the same money
+              // collected: there is nothing left to refund on the failed attempt.
+              // Amount AND store AND payment are required together so an
+              // unrelated later order can never clear a real refund.
+              const money = (rec) => {
+                const ledger = (Array.isArray(rec?.cod_payments) ? rec.cod_payments : [])
+                  .reduce((sum, p) => sum + (Number(p?.amount) || 0), 0);
+                if (ledger > 0) return ledger;
+                const collected = Number(rec?.cod_collected_amount || 0);
+                if (collected > 0) return collected;
+                return rec?.cod_confirmed_collected ? Number(rec?.cod_total_amount_required || 0) : 0;
+              };
+              const owed = Number(d.cod_total_amount_required || 0);
+              const sameMoney = owed > 0
+                && Math.abs(Number(x.cod_total_amount_required || 0) - owed) < 0.005
+                && String(x.store_id || '') === String(d.store_id || '')
+                && money(x) >= owed - 0.005;
+              return samePuid || redelivery || sameMoney;
             });
           } catch { return false; }
         };

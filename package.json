@@ -43,7 +43,8 @@
     "check:refund-badge-square-stores": "node scripts/check-refund-badge-square-stores.mjs",
     "check:break-resume-no-reopt": "node scripts/check-break-resume-no-reopt.mjs",
     "check:idle-detector-all-drivers": "node scripts/check-idle-detector-all-drivers.mjs",
-    "check:square-card-badge-store-gate": "node scripts/check-square-card-badge-store-gate.mjs"
+    "check:square-card-badge-store-gate": "node scripts/check-square-card-badge-store-gate.mjs",
+    "check:refund-retry-collected": "node scripts/check-refund-retry-collected.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.71",
