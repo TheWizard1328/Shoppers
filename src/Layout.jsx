@@ -81,6 +81,9 @@ import PatientViewOverlay from './components/patient-portal/PatientViewOverlay';
 import MobileBottomNav from './components/layout/MobileBottomNav';
 // TEMPORARY iOS/PWA layout diagnostics (owner request Nov 15 2026).
 import GuideAssistant from './components/guide/GuideAssistant';
+// OWNER REQUEST (Dec 25 2026): one device can be restarted from the Devices panel.
+// This listens for that device's own request stamp and reloads only this device.
+import DeviceReloadCommand from './components/devices/DeviceReloadCommand';
 import NonDriverSignInAlerts from './components/common/NonDriverSignInAlerts';
 import PresenceStamp from './components/common/PresenceStamp';
 import AutoIdleDetector from './components/utils/autoIdleDetector';
@@ -2306,6 +2309,7 @@ export default function Layout({ children, currentPageName }) {
               </div>
             </div>
             <GuideAssistant />
+            <DeviceReloadCommand />
             {/* OWNER REQUEST (Dec 19 2026): an in-app toast whenever a non-driver
                 account opens the app or signs in. Owner/admin viewers only. */}
             <NonDriverSignInAlerts currentUser={currentUser} />

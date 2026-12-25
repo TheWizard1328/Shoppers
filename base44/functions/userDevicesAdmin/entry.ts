@@ -26,6 +26,12 @@ const WRITABLE_FIELDS = [
   'is_primary_tracker',
   'device_info',
   'last_active_at',
+  // OWNER REQUEST (Dec 25 2026): the Devices panel can ask one device to
+  // restart. Without these three fields in the whitelist the request was
+  // silently dropped for any device that is not the caller's own.
+  'reload_requested_at',
+  'reload_requested_by',
+  'reload_ack_at',
   'user_id',
   'user_name',
   'device_identifier',

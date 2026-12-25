@@ -74,6 +74,20 @@
       "type": "string",
       "description": "Domain this device is running on. Written as a FLAT field (and mirrored into device_info.host) because older SDK versions strip undeclared nested device_info properties on write."
     },
+    "reload_requested_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "OWNER REQUEST (Dec 25 2026): the App Owner can ask ONE device to restart from the Devices panel. The stamp is the request; the device compares it with its own local ack and reloads when the request is newer. Written through userDevicesAdmin for another user's device."
+    },
+    "reload_requested_by": {
+      "type": "string",
+      "description": "Who asked this device to restart (owner email or user id), shown on the device card so a stale request is identifiable."
+    },
+    "reload_ack_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When this device acknowledged the restart request, written by the device itself right before it reloads. The Devices panel shows it as 'Restarted <time>' so the owner can see the request landed."
+    },
     "status": {
       "type": "string",
       "enum": [

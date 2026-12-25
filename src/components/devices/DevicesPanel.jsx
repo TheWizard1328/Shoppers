@@ -25,6 +25,11 @@ import { userHasRole, isAppOwner } from '@/components/utils/userRoles';
 // InkbirdBleLog moved to Admin Utilities - BLE Diag tab
 
 const DEVICE_ID_KEY = 'rxdeliver_device_identifier';
+// Names the App Owner has seen on this panel. A device setting whose last
+// device was renamed or deleted keeps its name here so it can be re-attached
+// from the dropdown instead of retyped (owner spec Dec 25 2026: "no Color (No
+// devices attached to it)").
+const DEVICE_NAME_REGISTRY_KEY = 'rxdeliver_device_name_registry';
 
 // Owner spec Oct 29 2026: a preview/sandbox host is shown simply as "Preview" —
 // the full base44 sandbox URL is noise in the Devices panel.
@@ -67,6 +72,16 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
   // user_id -> { kind, count } for EVERY user, so the picker can be coloured
   // (green/yellow/red/blue) without switching to each user first.
   const [userDomainStatus, setUserDomainStatus] = useState({});
+  // ── Device setting (name) census + one-device restart (owner spec Dec 25 2026) ──
+  // APP OWNER ONLY. Every device row the panel knows about, system wide, so a
+  // setting's device IDs are counted for real; plus the remembered names above.
+  const [allDeviceRows, setAllDeviceRows] = useState([]);
+  const [nameRegistry, setNameRegistry] = useState(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(DEVICE_NAME_REGISTRY_KEY) || '[]');
+      return Array.isArray(raw) ? raw.filter((n) => typeof n === 'string' && n.trim()) : [];
+    } catch { return []; }
+  });
   const isAdminViewer = !!currentUser &&
     (currentUser.app_roles?.includes?.('admin') || currentUser.role === 'admin');
 
@@ -92,6 +107,90 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
     ? (viewUser.user_name || viewUser.full_name || viewUser.ETrans_Email || 'this user')
     : null;
   const devicesCacheKey = viewUserId ? `rxdeliver_devices_${viewUserId}` : null;
+
+  // ── Device setting census (owner spec Dec 25 2026) ───────────────────────────
+  // A "device setting" is the device NAME. Green = exactly one device ID is on
+  // it, yellow = several device IDs share it, no colour = no device attached.
+  // Counted across every device row the panel can see, so the card's "used by N"
+  // line and the dropdown agree.
+  const deviceSettingCensus = (() => {
+    const byRowId = new Map();
+    for (const r of [...allDeviceRows, ...devices]) {
+      if (!r?.id) continue;
+      byRowId.set(String(r.id), r);
+    }
+    const byName = new Map(); // name -> Set of device_identifier
+    for (const r of byRowId.values()) {
+      const name = String(r.device_name || '').trim();
+      if (!name) continue;
+      if (!byName.has(name)) byName.set(name, new Set());
+      const id = String(r.device_identifier || '').trim();
+      if (id) byName.get(name).add(id);
+    }
+    const known = new Set([...byName.keys(), ...nameRegistry.filter(Boolean)]);
+    return [...known]
+      .filter((n) => String(n || '').trim())
+      .sort((a, b) => String(a).localeCompare(String(b)))
+      .map((name) => {
+        const ids = [...(byName.get(name) || [])];
+        return {
+          name,
+          ids,
+          count: ids.length,
+          kind: ids.length === 0 ? 'none' : ids.length === 1 ? 'single' : 'shared'
+        };
+      });
+  })();
+  const censusForName = (name) => {
+    const key = String(name || '').trim();
+    return deviceSettingCensus.find((c) => c.name === key) || null;
+  };
+
+  // Remember every name that appears, so a setting with no device left still
+  // shows in the dropdown (uncoloured) instead of vanishing.
+  useEffect(() => {
+    const names = new Set(nameRegistry);
+    let changed = false;
+    for (const r of [...allDeviceRows, ...devices]) {
+      const n = String(r?.device_name || '').trim();
+      if (n && !names.has(n)) { names.add(n); changed = true; }
+    }
+    if (!changed) return;
+    const next = [...names];
+    setNameRegistry(next);
+    try { localStorage.setItem(DEVICE_NAME_REGISTRY_KEY, JSON.stringify(next)); } catch {/* best effort */}
+  }, [allDeviceRows, devices, nameRegistry]);
+
+  // Attach THIS device ID to the chosen device setting (its name).
+  const handleAttachDeviceSetting = async (device, name) => {
+    const target = String(name || '').trim();
+    const current = String(device?.device_name || '').trim();
+    if (!device?.id || !target || target === current) return;
+    try {
+      await updateDeviceRecord(device.id, { device_name: target });
+      setDevices((prev) => prev.map((d) => (d.id === device.id ? { ...d, device_name: target } : d)));
+      toast.success(`${current || 'Device'} is now on the ${target} setting`);
+    } catch {
+      toast.error('Failed to attach this device to that setting');
+    }
+  };
+
+  // Ask ONE device to restart (owner spec Dec 25 2026, item 4). The request is a
+  // stamp on the device's own row; DeviceReloadCommand on that device sees it and
+  // reloads. Nothing is pushed to it, so a device that is asleep simply restarts
+  // the next time it opens.
+  const handleRequestDeviceReload = async (device) => {
+    if (!device?.id) return;
+    const stamp = new Date().toISOString();
+    const who = currentUser?.email || currentUser?.id || 'owner';
+    try {
+      await updateDeviceRecord(device.id, { reload_requested_at: stamp, reload_requested_by: who });
+      setDevices((prev) => prev.map((d) => (d.id === device.id ? { ...d, reload_requested_at: stamp, reload_requested_by: who } : d)));
+      toast.success(`Restart requested for ${device.device_name}`);
+    } catch {
+      toast.error('Failed to request a restart for that device');
+    }
+  };
 
   // ── Data layer (owner report Oct 29 2026) ────────────────────────────────────
   // The UserDevice entity is RLS-scoped to created_by === {{user.email}}, so a
@@ -168,7 +267,11 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
         for (const [uid, list] of byUser.entries()) {
           next[uid] = { kind: summarizeUserDevices(list), count: list.length };
         }
-        if (!cancelled) setUserDomainStatus(next);
+        if (!cancelled) {
+          setUserDomainStatus(next);
+          // The same rows feed the device-setting census below — no extra read.
+          setAllDeviceRows(all);
+        }
       } catch (_) { /* picker simply stays uncoloured */ }
     };
     loadAll();
@@ -734,6 +837,90 @@ export default function DevicesPanel({ currentUser, onColumnCountChange }) {
               </div>
             </CardHeader>
             <CardContent className="space-y-3">
+              {/* OWNER SPEC (Dec 25 2026), APP OWNER ONLY:
+                  1) the individual device ID using this device setting, above the
+                     Status section, plus the other IDs on the same setting;
+                  2) a colour-coded picker of every other device setting —
+                     green = one device ID on it, yellow = several, no colour = none;
+                  3) picking one attaches THIS device ID to that setting;
+                  4) restart just this device now, or leave it to restart on its own. */}
+              {canPickUsers && (() => {
+                const census = censusForName(device.device_name);
+                const ownId = String(device.device_identifier || '');
+                const otherIds = (census?.ids || []).filter((id) => id !== ownId);
+                const reqMs = device.reload_requested_at ? new Date(device.reload_requested_at).getTime() : 0;
+                const ackMs = device.reload_ack_at ? new Date(device.reload_ack_at).getTime() : 0;
+                const waiting = reqMs > 0 && reqMs > ackMs;
+                const ackLabel = (() => {
+                  if (waiting) return 'Restart requested, waiting for the device';
+                  if (ackMs) {
+                    try { return `Restarted ${new Date(ackMs).toLocaleTimeString('en-US', { timeZone: 'America/Edmonton', hour: 'numeric', minute: '2-digit' })}`; } catch { return 'Restarted'; }
+                  }
+                  return 'No restart requested — it will restart on its own';
+                })();
+                return (
+                  <div className="rounded-lg border p-2 space-y-1.5 border-slate-300 dark:border-slate-600" style={{ background: 'var(--bg-slate-50)' }}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-soft">Device ID</span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 px-1.5 text-[11px] text-body"
+                        onClick={() => {
+                          try { navigator.clipboard?.writeText(ownId); toast.success('Device ID copied'); } catch { toast.error('Could not copy the device ID'); }
+                        }}>Copy</Button>
+                    </div>
+                    <p className="font-mono text-[11px] leading-4 break-all text-body">{ownId || 'no device ID recorded'}</p>
+                    <p className="text-[11px] text-soft">
+                      Setting <span className="font-semibold text-body">{device.device_name}</span>
+                      {' · '}
+                      {census ? (census.count === 1 ? 'used by 1 device ID' : `used by ${census.count} device IDs`) : 'used by 1 device ID'}
+                      {otherIds.length > 0 && (
+                        <span className="block font-mono text-[10px] break-all">{otherIds.join(', ')}</span>
+                      )}
+                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-soft shrink-0">Attach to:</span>
+                      <Select value="" onValueChange={(name) => handleAttachDeviceSetting(device, name)}>
+                        <SelectTrigger className="h-7 text-[11px] flex-1 min-w-0">
+                          <SelectValue placeholder="Choose a device setting" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {deviceSettingCensus
+                            .filter((c) => c.name !== String(device.device_name || '').trim())
+                            .map((c) => (
+                              <SelectItem key={c.name} value={c.name}>
+                                <span className="flex items-center gap-2">
+                                  <span
+                                    className="inline-block w-2 h-2 rounded-full shrink-0"
+                                    style={{
+                                      background: c.kind === 'single' ? '#16a34a' : c.kind === 'shared' ? '#eab308' : 'transparent',
+                                      border: c.kind === 'none' ? '1px solid var(--border-slate-400)' : 'none'
+                                    }} />
+                                  <span className="truncate">{c.name}</span>
+                                  <span className="text-[10px] text-soft shrink-0">
+                                    {c.count === 0 ? 'no devices' : c.count === 1 ? '1 device' : `${c.count} devices`}
+                                  </span>
+                                </span>
+                              </SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-soft">{ackLabel}</span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 px-2 text-[11px] gap-1 shrink-0 border-slate-300 dark:border-slate-600 bg-surface hover:bg-slate-100 dark:hover:bg-slate-700 text-body"
+                        title="Ask this one device to restart and reload with fresh data"
+                        onClick={() => handleRequestDeviceReload(device)}>
+                        <RefreshCw className="w-3 h-3" /> Restart
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })()}
               {editingSettings[device.id] ? (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-3 p-2 rounded-lg" style={{ background: 'var(--bg-slate-50)' }}>

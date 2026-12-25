@@ -49,7 +49,8 @@
     "check:swipe-dismiss-returns-money": "node scripts/check-swipe-dismiss-returns-money.mjs",
     "check:refunding-off-driver-cards": "node scripts/check-refunding-off-driver-cards.mjs",
     "check:card-badge-matches-balances": "node scripts/check-card-badge-matches-balances.mjs",
-    "check:collected-rolls-at-5am": "node scripts/check-collected-rolls-at-5am.mjs"
+    "check:collected-rolls-at-5am": "node scripts/check-collected-rolls-at-5am.mjs",
+    "check:device-setting-attach-and-reload": "node scripts/check-device-setting-attach-and-reload.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.71",
