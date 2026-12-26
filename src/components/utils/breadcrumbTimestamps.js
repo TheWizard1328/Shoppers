@@ -69,8 +69,20 @@ export const backfillTimestamps = ({
 
   // Normalise to exactly `count` slots: a short list pads with 0, a long one is cut
   // (the polyline is the source of truth for how many points exist).
-  const out = parseTsList(timestamps).slice(0, total);
+  const stored = parseTsList(timestamps);
+  const out = stored.slice(0, total);
   while (out.length < total) out.push(0);
+
+  // OWNER REPORT (Dec 26 2026): "I just edited and resaved the breadcrumb for stop 1 for
+  // Robert on Dec 24. and still the time line is showing 10:06 for a time stamp for a point
+  // less then half way to stop 1." His stop-1 slice holds 1,272 points but only 243
+  // timestamps: the polyline was re-encoded (5x denser) while the old time list stayed
+  // behind. Padding the list left the 243 real times pinned to the FIRST 243 points, so the
+  // clock reached the end of the leg after only 19% of the drive. A list whose length does
+  // not match the polyline cannot be trusted position by position, so a big mismatch is
+  // treated like an out-of-window list: the leg is re-spread evenly across its window.
+  // A small edit (a handful of added or removed points) still keeps its real fix times.
+  const bigMismatch = stored.length > 0 && Math.abs(stored.length - total) > Math.max(2, total * 0.1);
 
   const anchors = [];
   for (let i = 0; i < out.length; i += 1) if (out[i] > 0) anchors.push(i);
@@ -98,7 +110,8 @@ export const backfillTimestamps = ({
   const windowStart = windowEnd
     ? (Number(startMs) > 0 && Number(startMs) < windowEnd ? Number(startMs) : windowEnd - spacingMs * (total - 1))
     : 0;
-  const outsideWindow = windowEnd > 0 && anchors.some((i) => out[i] < windowStart - 1000 || out[i] > windowEnd + 1000);
+  const outsideWindow = windowEnd > 0 && (bigMismatch
+    || anchors.some((i) => out[i] < windowStart - 1000 || out[i] > windowEnd + 1000));
 
   if (outsideWindow) {
     const step = total > 1 ? (windowEnd - windowStart) / (total - 1) : 0;

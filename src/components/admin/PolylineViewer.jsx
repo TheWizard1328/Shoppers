@@ -169,6 +169,19 @@ const decodePolylineForItem = (item, isBreadcrumb) => {
     : decodePolyline(item.encoded_polyline);
 };
 
+// OWNER REPORT (Dec 26 2026): a saved slice was left with 1,272 points and only 243
+// timestamps, so the replay pinned the old times to the first fifth of the drive. The
+// stamp must always be built against the number of points the polyline we WRITE really
+// decodes to, not against whatever list the editor happened to be holding.
+const savePointCount = (item, points, polyToSave, isBreadcrumb) => {
+  try {
+    const decoded = decodePolylineForItem({ ...item, encoded_polyline: polyToSave }, isBreadcrumb);
+    return Math.max(decoded.length, Array.isArray(points) ? points.length : 0);
+  } catch {
+    return Array.isArray(points) ? points.length : 0;
+  }
+};
+
 // Helper: encode polyline using the right precision based on item type
 const encodePolylineForItem = (points, isBreadcrumb) => {
   return isBreadcrumb
@@ -1109,15 +1122,16 @@ export default function PolylineViewer({ users = [] }) {
       try {
         // The auto-save is a save too: an edited point list must not leave the
         // record with fewer timestamps than points (replay holes).
-        const autoTs = buildTimestampList(pending.item, points.length, null, await resolveOnDutyMs(pending.item));
+        const autoCount = savePointCount(pending.item, points, newPoly, pendingIsBreadcrumb);
+        const autoTs = buildTimestampList(pending.item, autoCount, null, await resolveOnDutyMs(pending.item));
         await base44.entities.DeliveryBreadcrumbs.update(pending.item.id, {
           encoded_polyline: newPoly,
-          point_count: points.length,
+          point_count: autoCount,
           timestamps: autoTs,
           saved_to_route: true,
         });
         setBreadcrumbs(prev => prev.map(b =>
-          b.id === pending.item.id ? { ...b, encoded_polyline: newPoly, point_count: points.length, timestamps: autoTs, saved_to_route: true } : b
+          b.id === pending.item.id ? { ...b, encoded_polyline: newPoly, point_count: autoCount, timestamps: autoTs, saved_to_route: true } : b
         ));
         toast.success('Route overview auto-saved.');
       } catch (e) {
@@ -1129,7 +1143,8 @@ export default function PolylineViewer({ users = [] }) {
     // ── Regular stop: update breadcrumb + delivery polyline ──
     try {
       const { offlineDB } = await import('../utils/offlineDatabase').catch(() => ({ offlineDB: null }));
-      const autoTsSlice = buildTimestampList(pending.item, points.length, null, await resolveOnDutyMs(pending.item));
+      const autoCountSlice = savePointCount(pending.item, points, newPoly, pendingIsBreadcrumb);
+      const autoTsSlice = buildTimestampList(pending.item, autoCountSlice, null, await resolveOnDutyMs(pending.item));
       await base44.entities.DeliveryBreadcrumbs.update(pending.item.id, {
         encoded_polyline: newPoly,
         point_count: points.length,
@@ -1145,7 +1160,7 @@ export default function PolylineViewer({ users = [] }) {
         offlineDB
           ? offlineDB.getById(offlineDB.STORES.DELIVERY_BREADCRUMBS, pending.item.id)
               .then(existing => existing
-                ? offlineDB.save(offlineDB.STORES.DELIVERY_BREADCRUMBS, { ...existing, encoded_polyline: newPoly, point_count: points.length, timestamps: autoTsSlice })
+                ? offlineDB.save(offlineDB.STORES.DELIVERY_BREADCRUMBS, { ...existing, encoded_polyline: newPoly, point_count: autoCountSlice, timestamps: autoTsSlice })
                 : Promise.resolve()
               ).catch(() => {})
           : Promise.resolve(),
@@ -1157,7 +1172,7 @@ export default function PolylineViewer({ users = [] }) {
           ? `Stop #${pending.item.stop_order} auto-saved to breadcrumb only — matching delivery no longer exists.`
           : `Stop #${pending.item.stop_order} auto-saved.`);
         setBreadcrumbs(prev => prev.map(b =>
-          b.id === pending.item.id ? { ...b, encoded_polyline: newPoly, point_count: points.length, timestamps: autoTsSlice } : b
+          b.id === pending.item.id ? { ...b, encoded_polyline: newPoly, point_count: autoCountSlice, timestamps: autoTsSlice } : b
         ));
         window.dispatchEvent(new CustomEvent('breadcrumbSavedToDelivery', {
           detail: { breadcrumbId: pending.item.id, deliveryId, stopOrder: pending.item.stop_order, driverId: pending.item.driver_id, deliveryDate: pending.item.delivery_date, travelDistKm }
@@ -1410,10 +1425,11 @@ export default function PolylineViewer({ users = [] }) {
         // Every point gets a time (see buildTimestampList): an edit can leave the
         // stored list shorter than the polyline, and an untimed point is a hole in
         // the Dashboard Route Replay.
-        const tsToSave = buildTimestampList(item, points.length, null, await resolveOnDutyMs(item));
+        const saveCount = savePointCount(item, points, polyToSave, saveIsBreadcrumb);
+        const tsToSave = buildTimestampList(item, saveCount, null, await resolveOnDutyMs(item));
         await base44.entities.DeliveryBreadcrumbs.update(item.id, {
           encoded_polyline: polyToSave,
-          point_count: points.length,
+          point_count: saveCount,
           timestamps: tsToSave,
           saved_to_route: true,
         });
@@ -1433,7 +1449,7 @@ export default function PolylineViewer({ users = [] }) {
         setIsBrushPickMode(false);
         setCleanedPoints([]);
         setUndoStack([]);
-        toast.success(`Route overview breadcrumb saved (${points.length} pts).`);
+        toast.success(`Route overview breadcrumb saved (${saveCount} pts).`);
       } catch (e) {
         toast.error(`Save failed: ${e.message}`);
       } finally {
@@ -1449,9 +1465,10 @@ export default function PolylineViewer({ users = [] }) {
       // breadcrumb record too — previously only the Delivery record + offline
       // DB were updated, so the breadcrumb's point_count stayed stale (e.g. 5
       // while the polyline actually decoded to 273).
-      const tsToSaveSlice = buildTimestampList(item, points.length, null, await resolveOnDutyMs(item));
+      const sliceCount = savePointCount(item, points, polyToSave, saveIsBreadcrumb);
+      const tsToSaveSlice = buildTimestampList(item, sliceCount, null, await resolveOnDutyMs(item));
       const onlineBcUpdate = base44.entities.DeliveryBreadcrumbs
-        .update(item.id, { encoded_polyline: polyToSave, point_count: points.length, timestamps: tsToSaveSlice, saved_to_route: true })
+        .update(item.id, { encoded_polyline: polyToSave, point_count: sliceCount, timestamps: tsToSaveSlice, saved_to_route: true })
         .catch(e => console.warn('[PolylineViewer] breadcrumb point_count persist failed', e?.message));
       const [res] = await Promise.all([
         saveCrumbPolylineToDelivery({
@@ -1464,7 +1481,7 @@ export default function PolylineViewer({ users = [] }) {
         offlineDB
           ? offlineDB.getById(offlineDB.STORES.DELIVERY_BREADCRUMBS, item.id)
               .then(existing => existing
-                ? offlineDB.save(offlineDB.STORES.DELIVERY_BREADCRUMBS, { ...existing, encoded_polyline: polyToSave, point_count: points.length, timestamps: tsToSaveSlice, saved_to_route: true })
+                ? offlineDB.save(offlineDB.STORES.DELIVERY_BREADCRUMBS, { ...existing, encoded_polyline: polyToSave, point_count: sliceCount, timestamps: tsToSaveSlice, saved_to_route: true })
                 : Promise.resolve()
               ).catch(() => {})
           : Promise.resolve(),
@@ -1480,7 +1497,7 @@ export default function PolylineViewer({ users = [] }) {
           toast.success(`Stop #${item.stop_order} saved — ${travelDistKm != null ? travelDistKm.toFixed(2) + ' km' : ''}`);
         }
         pendingCleanRef.current = null;
-        const updatedItem = { ...item, encoded_polyline: polyToSave, point_count: points.length, timestamps: tsToSaveSlice, saved_to_route: true, imported_from_delivery: false };
+        const updatedItem = { ...item, encoded_polyline: polyToSave, point_count: sliceCount, timestamps: tsToSaveSlice, saved_to_route: true, imported_from_delivery: false };
         setBreadcrumbs(prev => prev.map(b => b.id === item.id ? updatedItem : b));
         setFocusedItem(updatedItem);
         // Combined Overlay: refresh the focused group's breadcrumb immediately

@@ -28,8 +28,12 @@ export const REPLAY_SPEED = 120;
 // that the FAB row and the timeline bar are not re-rendering 8x a second on a
 // driver's phone while a replay plays.
 export const REPLAY_TICK_MS = 200;
-// OWNER REQUEST (Dec 26 2026): "lets make the forward and back buttons jump 15 sec."
-// (Was 5 minutes, then 1 minute.)
+// OWNER REQUEST (Dec 26 2026): "Change the forward and back buttons to every 5 points
+// instead of 15 sec." So a step is counted in BREADCRUMB POINTS, not in time: the clock
+// jumps to the fifth recorded crumb ahead of (or behind) the current one. That makes a
+// step the same size everywhere on the map, however densely the trail was recorded.
+export const REPLAY_STEP_POINTS = 5;
+// Kept for the store's own fallback when a day has no samples to count.
 export const REPLAY_STEP_MS = 15000;
 
 const listeners = new Set();
@@ -204,15 +208,22 @@ export const toggleReplayPlayback = () => {
   else playReplay(state.direction || 1);
 };
 
-/** One tap = 15 seconds of the day, and it pauses so the map holds still. */
+/** One tap = five breadcrumb points, and it pauses so the map holds still. */
 export const stepReplay = (direction = 1) => {
   if (!state.active || !state.track) return;
   stopTimer();
+  const samples = state.track.samples || [];
   const base = Number.isFinite(state.cursorMs) ? state.cursorMs : state.track.startMs;
-  set({
-    playing: false,
-    cursorMs: clampCursor(base + REPLAY_STEP_MS * (direction >= 0 ? 1 : -1))
-  });
+  const dir = direction >= 0 ? 1 : -1;
+  // Index of the crumb the clock is sitting on (or just before it).
+  let idx = 0;
+  for (let i = 0; i < samples.length; i += 1) {
+    if (samples[i].t <= base) idx = i;
+    else break;
+  }
+  const target = Math.max(0, Math.min(samples.length - 1, idx + dir * REPLAY_STEP_POINTS));
+  const ms = samples.length ? samples[target].t : base + REPLAY_STEP_MS * dir;
+  set({ playing: false, cursorMs: clampCursor(ms) });
 };
 
 /** Back to the start of the recorded day, paused. */

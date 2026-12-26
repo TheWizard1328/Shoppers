@@ -72,12 +72,12 @@ const sliceTrack = buildReplayTrack({ current, historical: editedSlices, deliver
 // all crumb points have a time stamp."
 const viewer = read('src/components/admin/PolylineViewer.jsx');
 ok('the viewer has one timestamp builder', /const buildTimestampList = useCallback\(/.test(viewer));
-ok('saving the overview breadcrumb fills the times', /const tsToSave = buildTimestampList\(item, points\.length, null, await resolveOnDutyMs\(item\)\);/.test(viewer));
-ok('saving a stop slice fills the times', /const tsToSaveSlice = buildTimestampList\(item, points\.length, null, await resolveOnDutyMs\(item\)\);/.test(viewer));
+ok('saving the overview breadcrumb fills the times', /const tsToSave = buildTimestampList\(item, saveCount, null, await resolveOnDutyMs\(item\)\);/.test(viewer));
+ok('saving a stop slice fills the times', /const tsToSaveSlice = buildTimestampList\(item, sliceCount, null, await resolveOnDutyMs\(item\)\);/.test(viewer));
 ok('the slice save writes the filled list to the record', /timestamps: tsToSaveSlice, saved_to_route: true/.test(viewer));
 ok('confirm import sends a timestamp for every snapped point', /save_timestamps: snappedTimestamps/.test(viewer));
 ok('confirm import counts the points it is filling', /const snappedPointCount = Number\(snapPreview\.pointCount\)/.test(viewer));
-ok('the auto-save path fills the times too', /const autoTsSlice = buildTimestampList\(pending\.item, points\.length, null, await resolveOnDutyMs\(pending\.item\)\);/.test(viewer) && /timestamps: autoTs,/.test(viewer));
+ok('the auto-save path fills the times too', /const autoTsSlice = buildTimestampList\(pending\.item, autoCountSlice, null, await resolveOnDutyMs\(pending\.item\)\);/.test(viewer) && /timestamps: autoTs,/.test(viewer));
 ok('the viewer no longer keeps a stale timestamp list on save', !/cleanedTsRef\.current\.length === points\.length \? cleanedTsRef\.current\.join/.test(viewer));
 ok('the slices win over the master trail', sliceTrack.samples.length === 4 && sliceTrack.samples[0].lat === 53.4);
 ok('the replay follows an edited slice, not the master', Math.abs(positionAt(sliceTrack, T0 + 25 * MIN).lat - 53.4025) < 1e-9);
@@ -172,6 +172,29 @@ ok('a first leg with no on-duty time still replays', (() => {
   return noDuty.samples.length === 2;
 })());
 
+// ── OWNER REPORT Dec 26 2026: a slice whose timestamp list is far shorter than its
+// polyline must not pin the old times to the first few points.
+// "I just edited and resaved the breadcrumb for stop 1 for Robert on Dec 24. and still
+// the time line is showing 10:06 for a time stamp for a point less then half way to
+// stop 1." His slice: 1,272 points, 243 timestamps.
+const sparse = backfillTimestamps({
+  timestamps: Array.from({ length: 243 }, (_, i) => T0 + i * 5000),
+  count: 1272,
+  startMs: T0,
+  endMs: T0 + 31 * MIN,
+  enforceWindow: true
+});
+const sparseTs = parseTsList(sparse.timestamps);
+ok('a short timestamp list is re-spread across the leg', sparseTs.length === 1272 && sparse.windowed === true);
+ok('the leg no longer ends a fifth of the way in', sparseTs[243] < T0 + 31 * MIN - 5 * MIN);
+ok('the leg still ends at its arrival', sparseTs[1271] === T0 + 31 * MIN);
+ok('a small edit keeps its real fix times', (() => {
+  const times = Array.from({ length: 20 }, (_, i) => T0 + i * MIN);
+  const small = backfillTimestamps({ timestamps: times, count: 22, startMs: T0, endMs: T0 + 40 * MIN, enforceWindow: true });
+  const got = parseTsList(small.timestamps);
+  return got.length === 22 && got[0] === T0 && got[19] === T0 + 19 * MIN;
+})());
+
 // ── the timeline bar's per-stop thickness (arrival -> completion) ───────────
 const barFile = read('src/components/dashboard/ReplayTimelineBar.jsx');
 ok('stop ticks carry the arrival time', /arrivalMs: Number\.isFinite\(arrivalMs\)/.test(read('src/components/simulator/routeReplayTrack.js')));
@@ -183,6 +206,7 @@ ok('the stop bar extends the rail instead of adding a band', /absolute left-0 ri
 ok('the green band is gone', !/bg-emerald-500/.test(barFile));
 ok('the stop bar names the stop and its minutes', /\$\{mins\} min/.test(barFile));
 ok('the replay loads the on-duty time for the first leg', /DriverDailyActivity\.filter\(\{ driver_id: driverId, activity_date: date \}/.test(read('src/components/simulator/replayStore.js')) && /onDutyMs\n\s*\}\);/.test(read('src/components/simulator/replayStore.js')));
+ok('a save stamps against the polyline it writes', /const savePointCount = \(item, points, polyToSave, isBreadcrumb\)/.test(viewer) && /const saveCount = savePointCount\(item, points, polyToSave, saveIsBreadcrumb\)/.test(viewer) && /const sliceCount = savePointCount\(item, points, polyToSave, saveIsBreadcrumb\)/.test(viewer));
 ok('the viewer resolves the on-duty time before saving', /const resolveOnDutyMs = useCallback\(async \(item\)/.test(viewer) && /await resolveOnDutyMs\(item\)/.test(viewer));
 ok('the day bounds are the first and last breadcrumb', track.startMs === T0 && track.endMs === T0 + 60 * MIN);
 ok('a repeated timestamp is collapsed', buildReplayTrack({ current: [...current, { lat: 53.5, lng: -113.6, timestamp: T0 + 60 * MIN }], date: '2026-12-24' }).samples.length === 4);
@@ -301,7 +325,7 @@ ok('the replay does not re-apply phase 1 on a timer', !/setTimeout\(apply, 260\)
 ok('phases 2 and 3 frame on every marker update', /if \(!isPhaseChange && phase === 1\) return;/.test(marker) && !/now - lastApplyRef\.current\.at < 500/.test(marker));
 ok('the follow move is shorter than a tick', /duration: phase === 1 \? 0\.5 : 0\.3/.test(marker));
 const fabRow = read('src/components/dashboard/RouteActionButtons.jsx');
-ok('one step is 15 seconds of the route day', /REPLAY_STEP_MS = 15000/.test(read('src/components/simulator/replayStore.js')));
+ok('one step is five breadcrumb points', /REPLAY_STEP_POINTS = 5/.test(read('src/components/simulator/replayStore.js')) && /idx \+ dir \* REPLAY_STEP_POINTS/.test(read('src/components/simulator/replayStore.js')));
 ok('the arrows step one step instead of playing', /onClick=\{\(\) => stepReplay\(-1\)\}/.test(fabRow) && /onClick=\{\(\) => stepReplay\(1\)\}/.test(fabRow) && !/onClick=\{\(\) => playReplay/.test(fabRow));
 ok('the arrows are labelled as steps', /title="Step back"/.test(fabRow) && /title="Step forward"/.test(fabRow));
 // OWNER REPORT Dec 26 2026: the replay used none of the live padding values. It now
