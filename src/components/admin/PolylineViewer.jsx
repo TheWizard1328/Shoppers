@@ -1109,7 +1109,7 @@ export default function PolylineViewer({ users = [] }) {
       try {
         // The auto-save is a save too: an edited point list must not leave the
         // record with fewer timestamps than points (replay holes).
-        const autoTs = buildTimestampList(pending.item, points.length);
+        const autoTs = buildTimestampList(pending.item, points.length, null, await resolveOnDutyMs(pending.item));
         await base44.entities.DeliveryBreadcrumbs.update(pending.item.id, {
           encoded_polyline: newPoly,
           point_count: points.length,
@@ -1129,7 +1129,7 @@ export default function PolylineViewer({ users = [] }) {
     // ── Regular stop: update breadcrumb + delivery polyline ──
     try {
       const { offlineDB } = await import('../utils/offlineDatabase').catch(() => ({ offlineDB: null }));
-      const autoTsSlice = buildTimestampList(pending.item, points.length);
+      const autoTsSlice = buildTimestampList(pending.item, points.length, null, await resolveOnDutyMs(pending.item));
       await base44.entities.DeliveryBreadcrumbs.update(pending.item.id, {
         encoded_polyline: newPoly,
         point_count: points.length,
@@ -1338,7 +1338,7 @@ export default function PolylineViewer({ users = [] }) {
   //
   // So a leg is bounded by the previous stop's completion and this stop's completion.
   // Points stamped outside that window are re-spread across it rather than trusted.
-  const legWindowMs = useCallback((item) => {
+  const legWindowMs = useCallback((item, onDutyMs = 0) => {
     const delivery = resolveDeliveryForRecord(item);
     const dateKey = delivery?.delivery_date || item?.delivery_date;
     const endMs = stopTimeMs(delivery?.actual_delivery_time, dateKey)
@@ -1350,12 +1350,39 @@ export default function PolylineViewer({ users = [] }) {
       .map((d) => stopTimeMs(d.actual_delivery_time, d.delivery_date))
       .filter((ms) => Number.isFinite(ms) && ms > 0 && ms < endMs)
       .sort((a, b) => a - b);
-    return { startMs: earlier.length ? earlier[earlier.length - 1] : 0, endMs };
+    // OWNER REPORT (Dec 26 2026): "Robert went on duty at 9:35, so the first crumb marker
+    // should have had a time stamp of 9:35 ... each of the crumb points for stop 1 should
+    // start from 9:35 and end at 10:06." The FIRST leg has no previous stop, so it starts
+    // when the driver went on duty.
+    const departure = earlier.length ? earlier[earlier.length - 1] : (Number(onDutyMs) > 0 && Number(onDutyMs) < endMs ? Number(onDutyMs) : 0);
+    return { startMs: departure, endMs };
   }, [deliveries, resolveDeliveryForRecord]);
 
-  const buildTimestampList = useCallback((item, count, baseOverride = null) => {
+  // The on-duty time lives on DriverDailyActivity's first activity segment. Read once per
+  // driver + day and cache it; the save handlers await it before building timestamps.
+  const onDutyCacheRef = useRef(new Map());
+  const resolveOnDutyMs = useCallback(async (item) => {
+    const key = `${item?.driver_id}|${item?.delivery_date}`;
+    if (!item?.driver_id || !item?.delivery_date) return 0;
+    if (onDutyCacheRef.current.has(key)) return onDutyCacheRef.current.get(key);
+    let ms = 0;
+    try {
+      const rows = await base44.entities.DriverDailyActivity
+        .filter({ driver_id: item.driver_id, activity_date: item.delivery_date }, 'activity_date', 5)
+        .catch(() => []);
+      const starts = (Array.isArray(rows) ? rows : [])
+        .flatMap((row) => (Array.isArray(row?.activity_segments) ? row.activity_segments : []))
+        .map((seg) => stopTimeMs(seg?.start_time, item.delivery_date))
+        .filter((v) => Number.isFinite(v) && v > 0);
+      ms = starts.length ? Math.min(...starts) : 0;
+    } catch { ms = 0; }
+    onDutyCacheRef.current.set(key, ms);
+    return ms;
+  }, []);
+
+  const buildTimestampList = useCallback((item, count, baseOverride = null, onDutyMs = 0) => {
     if (!item || !count) return item?.timestamps || '';
-    const { startMs, endMs } = legWindowMs(item);
+    const { startMs, endMs } = legWindowMs(item, onDutyMs);
     const base = baseOverride != null
       ? parseTsList(baseOverride)
       : (isCleaningMode && focusedItem?.id === item.id && cleanedTsRef.current.length
@@ -1377,7 +1404,7 @@ export default function PolylineViewer({ users = [] }) {
         // Every point gets a time (see buildTimestampList): an edit can leave the
         // stored list shorter than the polyline, and an untimed point is a hole in
         // the Dashboard Route Replay.
-        const tsToSave = buildTimestampList(item, points.length);
+        const tsToSave = buildTimestampList(item, points.length, null, await resolveOnDutyMs(item));
         await base44.entities.DeliveryBreadcrumbs.update(item.id, {
           encoded_polyline: polyToSave,
           point_count: points.length,
@@ -1416,7 +1443,7 @@ export default function PolylineViewer({ users = [] }) {
       // breadcrumb record too — previously only the Delivery record + offline
       // DB were updated, so the breadcrumb's point_count stayed stale (e.g. 5
       // while the polyline actually decoded to 273).
-      const tsToSaveSlice = buildTimestampList(item, points.length);
+      const tsToSaveSlice = buildTimestampList(item, points.length, null, await resolveOnDutyMs(item));
       const onlineBcUpdate = base44.entities.DeliveryBreadcrumbs
         .update(item.id, { encoded_polyline: polyToSave, point_count: points.length, timestamps: tsToSaveSlice, saved_to_route: true })
         .catch(e => console.warn('[PolylineViewer] breadcrumb point_count persist failed', e?.message));
@@ -1800,7 +1827,7 @@ stops used ${d.stopsUsed} (skipped ${d.skippedStops}), vias ${d.viaCount}`);
       // re-encoded master can come back with holes; fill them before saving.
       const snappedPointCount = Number(snapPreview.pointCount)
         || (decodeBreadcrumbPolyline(snapPreview.encodedPolyline) || []).length;
-      const snappedTimestamps = buildTimestampList(snapPreview.item, snappedPointCount, snapPreview.timestamps);
+      const snappedTimestamps = buildTimestampList(snapPreview.item, snappedPointCount, snapPreview.timestamps, await resolveOnDutyMs(snapPreview.item));
       const res = await base44.functions.invoke('snapMasterTimeline', {
         driver_id: snapPreview.item.driver_id,
         delivery_date: snapPreview.item.delivery_date,

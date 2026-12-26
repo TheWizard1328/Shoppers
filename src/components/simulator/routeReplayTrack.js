@@ -81,10 +81,16 @@ export const buildStopTicks = (deliveries, dateKey) => {
       const ms = stopTimeMs(d.actual_delivery_time, dateKey);
       if (!Number.isFinite(ms)) return null;
       const order = Number.isFinite(Number(d.stop_order)) ? Number(d.stop_order) : null;
+      // OWNER REQUEST (Dec 26 2026): "the timeline bar should also show thicker bars for
+      // each stop based on the arrival and actual completion times for each stop. So stop
+      // 1 should have a 39 min thickness bar too." `ms` is the completion; the band on the
+      // bar runs from the arrival to it.
+      const arrivalMs = stopTimeMs(d.arrival_time, dateKey);
       return {
         id: d.id,
         order,
         ms,
+        arrivalMs: Number.isFinite(arrivalMs) && arrivalMs > 0 && arrivalMs <= ms ? arrivalMs : null,
         status: String(d.status || ''),
         label: d.patient_name || d.store_name || (d.patient_id ? 'Patient' : 'Store'),
         isPickup: !String(d.patient_id || '').trim()
@@ -99,7 +105,7 @@ export const buildStopTicks = (deliveries, dateKey) => {
  * ticks. `current` is the master trail (already date-filtered and time-sorted by
  * the loader); `historical` is the per-stop slices.
  */
-export const buildReplayTrack = ({ current = [], historical = [], deliveries = [], date = '' } = {}) => {
+export const buildReplayTrack = ({ current = [], historical = [], deliveries = [], date = '', onDutyMs = 0 } = {}) => {
   const samples = [];
   const push = (lat, lng, t, seg = null) => {
     if (isBadPoint(lat, lng)) return;
@@ -126,13 +132,20 @@ export const buildReplayTrack = ({ current = [], historical = [], deliveries = [
   // path at 10:30, AFTER he had already arrived at the next stop. A leg's points must
   // sit between leaving the previous stop (or going on duty, for the first leg) and
   // arriving at this one, so each slice is bounded by that window.
+  // OWNER REPORT (Dec 26 2026): "according to the Driver activity logs, Robert went on
+  // duty at 9:35, so the first crumb marker should have had a time stamp of 9:35 and his
+  // first stop has an arrival time of 10:06, so each of the crumb points for stop 1
+  // should start from 9:35 and end at 10:06." The FIRST leg has no previous stop, so it
+  // is anchored on the driver's on-duty time; later legs start when the previous stop
+  // finished.
   const previousStopMs = (endMs) => {
     if (!Number.isFinite(endMs)) return 0;
     let best = 0;
     for (const tick of stopTicks) {
       if (Number.isFinite(tick?.ms) && tick.ms < endMs && tick.ms > best) best = tick.ms;
     }
-    return best;
+    if (best > 0) return best;
+    return Number(onDutyMs) > 0 && Number(onDutyMs) < endMs ? Number(onDutyMs) : 0;
   };
 
   const stitchSlices = () => {

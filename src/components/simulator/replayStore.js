@@ -19,7 +19,7 @@
 import { base44 } from '@/api/base44Client';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
 import { loadBreadcrumbsForDriver } from '@/components/utils/breadcrumbsManager';
-import { buildReplayTrack, canReplayDay, positionAt, progressAt, timeAtProgress } from './routeReplayTrack';
+import { buildReplayTrack, canReplayDay, positionAt, progressAt, timeAtProgress, stopTimeMs } from './routeReplayTrack';
 
 // 2 minutes of the day per real second: a 10-hour route replays in about 5
 // minutes, and a scrub still lands within a few seconds of the moment wanted.
@@ -130,15 +130,31 @@ export const armReplay = async () => {
   if (!driverId || !date) return;
   set({ loading: true, error: null });
   try {
-    const [crumbs, deliveries] = await Promise.all([
+    const [crumbs, deliveries, activity] = await Promise.all([
       loadBreadcrumbsForDriver(driverId, date).catch(() => ({ historical: [], current: [] })),
-      base44.entities.Delivery.filter({ driver_id: driverId, delivery_date: date }, 'stop_order', 300).catch(() => [])
+      base44.entities.Delivery.filter({ driver_id: driverId, delivery_date: date }, 'stop_order', 300).catch(() => []),
+      // OWNER REPORT (Dec 26 2026): the first leg of the day has no previous stop, so it
+      // is anchored on when the driver went on duty. Robert's Dec 24 first leg must run
+      // 9:35 -> 10:06, not from an invented window.
+      base44.entities.DriverDailyActivity.filter({ driver_id: driverId, activity_date: date }, 'activity_date', 5).catch(() => [])
     ]);
+    const onDutyMs = (() => {
+      let best = 0;
+      for (const row of Array.isArray(activity) ? activity : []) {
+        const segs = Array.isArray(row?.activity_segments) ? row.activity_segments : [];
+        for (const seg of segs) {
+          const ms = stopTimeMs(seg?.start_time, date);
+          if (Number.isFinite(ms) && ms > 0 && (!best || ms < best)) best = ms;
+        }
+      }
+      return best;
+    })();
     const track = buildReplayTrack({
       current: crumbs?.current || [],
       historical: crumbs?.historical || [],
       deliveries: Array.isArray(deliveries) ? deliveries : [],
-      date
+      date,
+      onDutyMs
     });
     if (!track.hasTrack) {
       set({ loading: false, active: false, playing: false, track: null, cursorMs: null, error: 'No breadcrumb trail recorded for that day.' });

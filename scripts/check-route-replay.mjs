@@ -72,12 +72,12 @@ const sliceTrack = buildReplayTrack({ current, historical: editedSlices, deliver
 // all crumb points have a time stamp."
 const viewer = read('src/components/admin/PolylineViewer.jsx');
 ok('the viewer has one timestamp builder', /const buildTimestampList = useCallback\(/.test(viewer));
-ok('saving the overview breadcrumb fills the times', /const tsToSave = buildTimestampList\(item, points\.length\);/.test(viewer));
-ok('saving a stop slice fills the times', /const tsToSaveSlice = buildTimestampList\(item, points\.length\);/.test(viewer));
+ok('saving the overview breadcrumb fills the times', /const tsToSave = buildTimestampList\(item, points\.length, null, await resolveOnDutyMs\(item\)\);/.test(viewer));
+ok('saving a stop slice fills the times', /const tsToSaveSlice = buildTimestampList\(item, points\.length, null, await resolveOnDutyMs\(item\)\);/.test(viewer));
 ok('the slice save writes the filled list to the record', /timestamps: tsToSaveSlice, saved_to_route: true/.test(viewer));
 ok('confirm import sends a timestamp for every snapped point', /save_timestamps: snappedTimestamps/.test(viewer));
 ok('confirm import counts the points it is filling', /const snappedPointCount = Number\(snapPreview\.pointCount\)/.test(viewer));
-ok('the auto-save path fills the times too', /const autoTsSlice = buildTimestampList\(pending\.item, points\.length\);/.test(viewer) && /timestamps: autoTs,/.test(viewer));
+ok('the auto-save path fills the times too', /const autoTsSlice = buildTimestampList\(pending\.item, points\.length, null, await resolveOnDutyMs\(pending\.item\)\);/.test(viewer) && /timestamps: autoTs,/.test(viewer));
 ok('the viewer no longer keeps a stale timestamp list on save', !/cleanedTsRef\.current\.length === points\.length \? cleanedTsRef\.current\.join/.test(viewer));
 ok('the slices win over the master trail', sliceTrack.samples.length === 4 && sliceTrack.samples[0].lat === 53.4);
 ok('the replay follows an edited slice, not the master', Math.abs(positionAt(sliceTrack, T0 + 25 * MIN).lat - 53.4025) < 1e-9);
@@ -138,6 +138,37 @@ ok('the gap between two legs holds the last real crumb', midGap.lat === 53.401 &
 ok('the replay bounds each slice by its own leg window', /startMs: previousStopMs\(/.test(read('src/components/simulator/routeReplayTrack.js')) && /enforceWindow: true/.test(read('src/components/simulator/routeReplayTrack.js')));
 ok('the viewer bounds each leg by departure and arrival', /const legWindowMs = useCallback/.test(viewer) && /enforceWindow: true/.test(viewer));
 ok('the viewer anchors on the stop times, not on record metadata alone', /stopTimeMs\(delivery\?\.actual_delivery_time, dateKey\)/.test(viewer));
+
+// ── OWNER REPORT Dec 26 2026: the first leg starts at the on-duty time ──────
+// "according to the Driver activity logs, Robert went on duty at 9:35, so the first
+// crumb marker should have had a time stamp of 9:35 and his first stop has an arrival
+// time of 10:06, so each of the crumb points for stop 1 should start from 9:35 and end
+// at 10:06."
+const firstLegEnd = T0 + 10 * MIN;   // d1 completes at 09:10
+const staleFirst = buildReplayTrack({
+  current: [],
+  historical: [sliceRec(1, [[53.40, -113.50], [53.401, -113.501], [53.402, -113.502]], [T0 - 30 * MIN, 0, T0 + 45 * MIN])],
+  deliveries,
+  date: '2026-12-24',
+  onDutyMs: T0
+});
+ok('the first leg starts at the on-duty time', staleFirst.samples[0].t === T0);
+ok('the first leg ends at the stop completion', staleFirst.samples[staleFirst.samples.length - 1].t === firstLegEnd);
+ok('every crumb of the first leg lands inside its window', staleFirst.samples.every((p) => p.t >= T0 && p.t <= firstLegEnd));
+ok('a first leg with no on-duty time still replays', (() => {
+  const noDuty = buildReplayTrack({ current: [], historical: [sliceRec(1, [[53.40, -113.50], [53.401, -113.501]], [0, 0])], deliveries, date: '2026-12-24' });
+  return noDuty.samples.length === 2;
+})());
+
+// ── the timeline bar's per-stop thickness (arrival -> completion) ───────────
+const barFile = read('src/components/dashboard/ReplayTimelineBar.jsx');
+ok('stop ticks carry the arrival time', /arrivalMs: Number\.isFinite\(arrivalMs\)/.test(read('src/components/simulator/routeReplayTrack.js')));
+ok('the bar draws one band per stop', /replay\.track\.stops \|\| \[\]\)\.map\(\(s\) => \{/.test(barFile) && /band-\$\{s\.id\}/.test(barFile));
+ok('the band runs from arrival to completion', /const startMs = Number\.isFinite\(s\.arrivalMs\) \? s\.arrivalMs : s\.ms;/.test(barFile) && /heightPct = Math\.max\(0\.8, \(p1 - p0\) \* 100\)/.test(barFile));
+ok('the band is thicker than the rail', /w-\[26px\]/.test(barFile) && /w-\[16px\]/.test(barFile));
+ok('the band names the stop and its minutes', /\$\{mins\} min/.test(barFile));
+ok('the replay loads the on-duty time for the first leg', /DriverDailyActivity\.filter\(\{ driver_id: driverId, activity_date: date \}/.test(read('src/components/simulator/replayStore.js')) && /onDutyMs\n\s*\}\);/.test(read('src/components/simulator/replayStore.js')));
+ok('the viewer resolves the on-duty time before saving', /const resolveOnDutyMs = useCallback\(async \(item\)/.test(viewer) && /await resolveOnDutyMs\(item\)/.test(viewer));
 ok('the day bounds are the first and last breadcrumb', track.startMs === T0 && track.endMs === T0 + 60 * MIN);
 ok('a repeated timestamp is collapsed', buildReplayTrack({ current: [...current, { lat: 53.5, lng: -113.6, timestamp: T0 + 60 * MIN }], date: '2026-12-24' }).samples.length === 4);
 ok('a corrupt point is dropped', buildReplayTrack({ current: [...current, { lat: 53.5, lng: 0.0001, timestamp: T0 + 70 * MIN }], date: '2026-12-24' }).samples.length === 4);
@@ -238,9 +269,9 @@ ok('the control order is reverse, play/pause, forward, stop/restart',
 ok('the replay FAB is drawn after them, so they appear to its left', rab.indexOf('Replay this day') > rab.indexOf('Stop replay'));
 ok('the timeline bar only mounts during a replay', /\{canReplay && replay\.active && \(\s*<ReplayTimelineBar/.test(rab));
 ok('the flashlight FAB hides during a replay', /hidden=\{immersiveHidden \|\| replayState\.active\}/.test(fab));
-ok('the bar spans the right side under the stats card', /position: 'absolute', right: '4px', top: `\$\{topInset\}px`, bottom: `\$\{bottomInset\}px`/.test(bar));
-ok('the bar seeks on press, drag and tap', /onPointerDown/.test(bar) && /onPointerMove/.test(bar) && /seekFromEvent\(e\.clientY\)/.test(bar));
-ok('the bar marks each stop', /replay\.track\.stops \|\| \[\]\)\.map/.test(bar));
+ok('the bar spans the right side under the stats card', /position: 'absolute', right: '4px', top: `\$\{topInset\}px`, bottom: `\$\{bottomInset\}px`/.test(barFile));
+ok('the bar seeks on press, drag and tap', /onPointerDown/.test(barFile) && /onPointerMove/.test(barFile) && /seekFromEvent\(e\.clientY\)/.test(barFile));
+ok('the bar marks each stop', /replay\.track\.stops \|\| \[\]\)\.map/.test(barFile));
 ok('the map layer draws the interpolated position', /positionAt\(track, cursorMs\)/.test(read('src/components/simulator/replayStore.js')) && /CircleMarker/.test(marker));
 ok('the map frames the replay camera', /map\.fitBounds\(/.test(marker));
 // OWNER REPORT Dec 26 2026: the dot hid behind the stop cards and the next stop
