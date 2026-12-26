@@ -29,6 +29,15 @@ export const REPLAY_SPEED = 30;
 // that the FAB row and the timeline bar are not re-rendering 8x a second on a
 // driver's phone while a replay plays.
 export const REPLAY_TICK_MS = 200;
+// OWNER REQUEST (Dec 26 2026): "can we better animate between crumb jumps so the marker
+// slides along the path instead of jumping." The clock still moves once per tick, but the
+// map dot is drawn from its own eased position: each tick starts a short linear glide from
+// where the dot is to the new crumb, so it slides instead of stepping. The camera keeps
+// following the store's position, so the follow rate is unchanged.
+export const REPLAY_GLIDE_MS = 200;
+// A glide only covers a short hop; a bigger move is a different place (a leg boundary or
+// a timeline jump) and the dot snaps there rather than flying across the map.
+export const REPLAY_GLIDE_MAX_M = 400;
 // OWNER REQUEST (Dec 26 2026): "Change the forward and back buttons to every 5 points
 // instead of 15 sec." So a step is counted in BREADCRUMB POINTS, not in time: the clock
 // jumps to the fifth recorded crumb ahead of (or behind) the current one. That makes a

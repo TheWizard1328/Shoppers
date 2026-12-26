@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CircleMarker, Tooltip, useMap } from 'react-leaflet';
 import { useRouteReplayState } from '@/components/simulator/useRouteReplayState';
-import { replayFrame } from '@/components/simulator/replayStore';
+import { replayFrame, REPLAY_GLIDE_MS, REPLAY_GLIDE_MAX_M } from '@/components/simulator/replayStore';
 import { replayClock, stopsAt } from '@/components/simulator/routeReplayTrack';
 
 /**
@@ -95,8 +95,55 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
 
   const frame = replay.active ? replayFrame() : null;
   const cursorMs = Number.isFinite(frame?.cursorMs) ? frame.cursorMs : null;
-  const dot = pointOf(frame?.position);
+  // Memoised on the COORDINATES, not the object: replayFrame() builds a new object every
+  // render, and the dot now re-renders on every glide frame. Without this the phase
+  // targets would look new each frame and the camera would re-fit 60 times a second.
+  const dotLat = Number(frame?.position?.lat);
+  const dotLng = Number(frame?.position?.lng);
+  const dot = useMemo(() => pointOf({ lat: dotLat, lng: dotLng }), [dotLat, dotLng]);
   const home = pointOf(replay.home);
+
+  // OWNER REQUEST (Dec 26 2026): "can we better animate between crumb jumps so the
+  // marker slides along the path instead of jumping." The store advances the clock once
+  // per tick, so the dot used to land on a new crumb in one step. It is now drawn from
+  // its own eased position: every tick starts a short linear glide from where the dot is
+  // to the new crumb, so it slides along the trail. The camera keeps framing the store's
+  // own position (below), so the follow behaviour and its rate are unchanged.
+  const [animDot, setAnimDot] = useState(null);
+  const animRef = useRef(null);
+  const glideRafRef = useRef(0);
+  useEffect(() => {
+    if (!replay.active || !dot) {
+      animRef.current = null;
+      setAnimDot(null);
+      return;
+    }
+    const from = animRef.current;
+    const to = { lat: dot.lat, lng: dot.lng };
+    // Only short hops glide: a leg boundary or a timeline jump is a different place, and
+    // gliding across it would fly the dot over the map off the path.
+    let metres = Infinity;
+    if (from) {
+      const dLat = (to.lat - from.lat) * 111320;
+      const dLng = (to.lng - from.lng) * 111320 * Math.cos((to.lat * Math.PI) / 180);
+      metres = Math.sqrt(dLat * dLat + dLng * dLng);
+    }
+    if (!from || !(metres <= REPLAY_GLIDE_MAX_M) || typeof requestAnimationFrame !== 'function') {
+      animRef.current = to;
+      setAnimDot(to);
+      return;
+    }
+    const started = Date.now();
+    const step = () => {
+      const f = Math.min(1, (Date.now() - started) / REPLAY_GLIDE_MS);
+      const next = { lat: from.lat + (to.lat - from.lat) * f, lng: from.lng + (to.lng - from.lng) * f };
+      animRef.current = next;
+      setAnimDot(next);
+      if (f < 1) glideRafRef.current = requestAnimationFrame(step);
+    };
+    glideRafRef.current = requestAnimationFrame(step);
+    return () => { try { cancelAnimationFrame(glideRafRef.current); } catch { /* no window */ } };
+  }, [replay.active, dotLat, dotLng]);
 
   const sets = useMemo(() => {
     const track = replay.track;
@@ -198,6 +245,10 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
 
   if (!replay.active) return null;
 
+  // The dot is drawn where the glide has reached; everything else (the camera, the
+  // next-stop label, the timeline) keeps using the store's own position.
+  const shown = animDot || dot;
+
   return (
     <>
       {home && (
@@ -213,9 +264,9 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
           </Tooltip>
         </CircleMarker>
       )}
-      {dot && (
+      {shown && (
         <CircleMarker
-          center={[dot.lat, dot.lng]}
+          center={[shown.lat, shown.lng]}
           radius={9}
           pathOptions={{ color: '#ffffff', weight: 3, fillColor: '#0ea5e9', fillOpacity: 1 }}
         >

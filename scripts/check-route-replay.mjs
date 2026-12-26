@@ -326,6 +326,13 @@ const fab = read('src/components/dashboard/FABControls.jsx');
 const map = read('src/components/dashboard/DeliveryMap.jsx');
 const bar = read('src/components/dashboard/ReplayTimelineBar.jsx');
 const marker = read('src/components/dashboard/ReplayMarkerLayer.jsx');
+// OWNER REQUEST (Dec 26 2026): "can we better animate between crumb jumps so the marker
+// slides along the path instead of jumping."
+ok('the store exposes a glide duration', /REPLAY_GLIDE_MS = 200/.test(read('src/components/simulator/replayStore.js')));
+ok('only a short hop glides, a jump snaps', /REPLAY_GLIDE_MAX_M = 400/.test(read('src/components/simulator/replayStore.js')) && /metres <= REPLAY_GLIDE_MAX_M/.test(marker));
+ok('the dot is drawn from its eased position', /const shown = animDot \|\| dot;/.test(marker) && /center=\{\[shown\.lat, shown\.lng\]\}/.test(marker));
+ok('the camera still frames the store position, not the glide', !/uniquePoints\(\[animDot/.test(marker) && /const dot = useMemo\(\(\) => pointOf\(\{ lat: dotLat, lng: dotLng \}\), \[dotLat, dotLng\]\)/.test(marker));
+ok('the glide does not re-fit the camera every frame', /\}, \[replay\.active, dotLat, dotLng\]\)/.test(marker));
 
 ok('the optimization FAB is not rendered when replay is available', /\{!canReplay && \(<Button/.test(rab));
 ok('the Replay FAB replaces it in the same slot', /\{canReplay && \(\s*<>/.test(rab) && /Replay this day/.test(rab));
