@@ -154,6 +154,16 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
         // by getMapPadding. fitBounds is used even for a single point:
         // Leaflet shifts the centre by half the padding difference, which is what
         // lifts a lone dot out from under the bottom panel. panTo cannot do that.
+        // OWNER REPORT (Dec 26 2026): "the FAB keeps unlocking when in phase 2 or 3
+        // and I manualy slide the timeline bar or the route is live replaying." Every
+        // Leaflet move fires moveend/zoomend, and MapSection treats a move as a user
+        // gesture unless a PROGRAMMATIC move was stamped within the last 1200ms. The
+        // replay's own frames were never stamped, so each one unlocked the FAB - which
+        // then (correctly) stopped the follow. Stamp it like every other programmatic
+        // move in the app: a real drag or pinch still unlocks, because MapController
+        // stamps window._lastUserGestureStart on touchstart/pointerdown and that takes
+        // precedence in the same check.
+        try { window._lastProgrammaticMapMove = Date.now(); } catch { /* no window */ }
         const pad = buildPad(getMapPadding, immersiveHidden);
         map.fitBounds(targets.map((t) => [t.lat, t.lng]), {
           paddingTopLeft: pad.paddingTopLeft,
@@ -171,13 +181,19 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
     };
 
     apply();
+    // The move's own moveend lands a few hundred ms later; keep the programmatic
+    // stamp fresh so that end-of-animation event cannot be mistaken for a gesture.
+    let stampTimer = null;
+    try {
+      stampTimer = setTimeout(() => { try { window._lastProgrammaticMapMove = Date.now(); } catch { /* no window */ } }, 420);
+    } catch { /* no window */ }
     // OWNER REPORT (Dec 26 2026): "phase 1 has some kind of a bounce as it
     // activates. First the map centers without the replay driver marker or the
     // home location then it recenters with them." That was two fits: the
     // Dashboard's live phase-1 fit landed first (it knows nothing about the replay
     // dot or home) and this layer's frame landed second. Phase 1 now stands the
     // live fit down for the whole of a replay, so there is exactly one move.
-    return undefined;
+    return () => { if (stampTimer) clearTimeout(stampTimer); };
   }, [map, replay.active, phase, targets, nextId, pendingKey, allKey, getMapPadding, immersiveHidden]);
 
   if (!replay.active) return null;

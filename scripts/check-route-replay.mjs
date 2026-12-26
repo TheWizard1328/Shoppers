@@ -246,6 +246,13 @@ ok('a lone dot is not centred with panTo', !/map\.panTo\(/.test(marker));
 // it, so a tap always frames.)
 ok('the follow needs the FAB to hold the map', /if \(!isPhaseChange && !fabHoldsMap\(\)\) return;/.test(marker));
 ok('a released FAB lock stops the camera snapping back', /return window\.__fabIsLocked === true/.test(marker));
+// OWNER REPORT Dec 26 2026: the FAB kept unlocking while the replay played or the
+// timeline was dragged. MapSection reads a move as a user gesture unless a
+// programmatic move was stamped in the last 1200ms, and the replay's frames were
+// never stamped.
+ok('replay frames are stamped as programmatic moves', /window\._lastProgrammaticMapMove = Date\.now\(\);/.test(marker));
+ok('the programmatic stamp outlives the frame animation', /setTimeout\(\(\) => \{ try \{ window\._lastProgrammaticMapMove = Date\.now\(\); \} catch/.test(marker));
+ok('a real gesture still wins over the stamp', /_lastUserGestureStart/.test(read('src/components/dashboard/MapSection.jsx')));
 ok('a finger on the map beats the camera', /_isUserTouchingMap === true\) return;/.test(marker));
 ok('the map layer is mounted in DeliveryMap', /<ReplayMarkerLayer getMapPadding=\{getMapPadding\} immersiveHidden=\{immersiveHidden\} \/>/.test(map));
 // ── the MapCycleFAB reaches all three phases during a replay ────────────────
