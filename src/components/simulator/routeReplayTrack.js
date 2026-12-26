@@ -286,6 +286,36 @@ export const buildReplayTrack = ({ current = [], historical = [], deliveries = [
   };
 };
 
+/**
+ * OWNER REPORT (Dec 26 2026): "it does not seem to be slowing down when the map hits or is
+ * greater the zoom 17." The clock's rate is now driven by how fast the dot crosses the SCREEN,
+ * and that needs the route speed at the cursor: metres per route-second between the crumbs
+ * either side. Returns 0 when the trail is not moving (a stop, a gap).
+ */
+export const speedAt = (track, ms) => {
+  const samples = track?.samples || [];
+  if (samples.length < 2 || !Number.isFinite(ms)) return 0;
+  // Same binary search positionAt uses: the last sample at or before the cursor.
+  let lo = 0;
+  let hi = samples.length - 1;
+  if (ms <= samples[0].t) hi = 0;
+  else if (ms >= samples[hi].t) lo = hi;
+  else {
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (samples[mid].t <= ms) lo = mid; else hi = mid;
+    }
+  }
+  const i = lo;
+  const a = samples[Math.max(0, i - 1)];
+  const b = samples[Math.min(samples.length - 1, i + 1)];
+  const dt = (b.t - a.t) / 1000;
+  if (!(dt > 0)) return 0;
+  const dLat = (b.lat - a.lat) * 111320;
+  const dLng = (b.lng - a.lng) * 111320 * Math.cos((b.lat * Math.PI) / 180);
+  return Math.sqrt(dLat * dLat + dLng * dLng) / dt;
+};
+
 /** Position on the trail at a moment in time, interpolated between samples. */
 export const positionAt = (track, ms) => {
   const samples = track?.samples || [];

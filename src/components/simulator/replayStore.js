@@ -19,7 +19,7 @@
 import { base44 } from '@/api/base44Client';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
 import { loadBreadcrumbsForDriver } from '@/components/utils/breadcrumbsManager';
-import { buildReplayTrack, canReplayDay, isWalkingAt, positionAt, progressAt, timeAtProgress, stopTimeMs } from './routeReplayTrack';
+import { buildReplayTrack, canReplayDay, isWalkingAt, positionAt, progressAt, speedAt, timeAtProgress, stopTimeMs } from './routeReplayTrack';
 import { isWaitAt, REPLAY_WAIT_BOOST, REPLAY_WAIT_MIN_MS } from './waitSpeed';
 // Winter mode routes cycling as walking and shows the walking man for it, so a winter bike
 // leg counts as a walked leg for the clock too.
@@ -40,6 +40,29 @@ export const REPLAY_SPEED = 60;
 // zoomed-out view still runs at the doubled 60x. Two numbers to tune.
 export const REPLAY_ZOOM_SLOW_FROM = 17;
 export const REPLAY_ZOOMED_SPEED_SCALE = 0.25;
+/**
+ * OWNER REPORT (Dec 26 2026): "it does not seem to be slowing down when the map hits or is
+ * greater the zoom 17." The zoom rule almost never bit, because the camera frames the dot
+ * TOGETHER with the next stop: a 500 m leg fits at about zoom 16, a 2 km leg at about 13, so
+ * the map only reached 17 in the last few metres. The rate is therefore driven by what the
+ * owner actually sees - how fast the dot crosses the SCREEN - and the zoom rule is kept as a
+ * cap: at zoom 17 or more the clock is never faster than REPLAY_ZOOMED_SPEED_SCALE.
+ *
+ * pixels per second on screen = routeMetresPerSecond * REPLAY_SPEED * scale / metresPerPixel
+ * so scale = REPLAY_SCREEN_PX_PER_SEC * metresPerPixel / (routeMetresPerSecond * REPLAY_SPEED)
+ */
+export const REPLAY_SCREEN_PX_PER_SEC = 150;
+export const REPLAY_MIN_SPEED_SCALE = 0.1;
+export const replaySpeedScaleFor = ({ mps, mpp, zoom } = {}) => {
+  const speed = Number(mps);
+  const perPixel = Number(mpp);
+  if (!(speed > 0.2) || !(perPixel > 0)) return 1;
+  const want = (REPLAY_SCREEN_PX_PER_SEC * perPixel) / (speed * REPLAY_SPEED);
+  let scale = Math.min(1, Math.max(REPLAY_MIN_SPEED_SCALE, want));
+  const z = Number(zoom);
+  if (Number.isFinite(z) && z >= REPLAY_ZOOM_SLOW_FROM) scale = Math.min(scale, REPLAY_ZOOMED_SPEED_SCALE);
+  return scale;
+};
 // 5 ticks a second: enough for a smooth dot and an animated pan, and few enough
 // that the FAB row and the timeline bar are not re-rendering 8x a second on a
 // driver's phone while a replay plays.
@@ -104,13 +127,35 @@ let zoomProvider = null;
 export const setReplayZoomProvider = (fn) => {
   zoomProvider = typeof fn === 'function' ? fn : null;
 };
+const cameraNow = () => {
+  if (!zoomProvider) return null;
+  try {
+    const cam = zoomProvider();
+    if (cam && typeof cam === 'object') {
+      const zoom = Number(cam.zoom);
+      const mpp = Number(cam.mpp);
+      return Number.isFinite(zoom) && Number.isFinite(mpp) && mpp > 0 ? { zoom, mpp } : null;
+    }
+    const z = Number(cam);
+    return Number.isFinite(z) ? { zoom: z, mpp: null } : null;
+  } catch { return null; }
+};
 export const getReplaySpeedScale = () => {
-  if (zoomProvider) {
-    try {
-      const z = Number(zoomProvider());
-      if (Number.isFinite(z)) return z >= REPLAY_ZOOM_SLOW_FROM ? REPLAY_ZOOMED_SPEED_SCALE : 1;
-    } catch { /* a detached map falls back to the stored scale */ }
+  const cam = cameraNow();
+  if (cam) {
+    // No pixel scale (an old caller): fall back to the zoom rule alone.
+    if (cam.mpp == null) return cam.zoom >= REPLAY_ZOOM_SLOW_FROM ? REPLAY_ZOOMED_SPEED_SCALE : 1;
+    return replaySpeedScaleFor({ mps: Infinity, mpp: cam.mpp, zoom: cam.zoom });
   }
+  return speedScale;
+};
+/** The scale for a cursor, using the leg's own speed and the camera's pixel scale. */
+const speedScaleForCursor = (track, ms) => {
+  const cam = cameraNow();
+  if (cam && cam.mpp != null) {
+    return replaySpeedScaleFor({ mps: speedAt(track, ms), mpp: cam.mpp, zoom: cam.zoom });
+  }
+  if (cam) return cam.zoom >= REPLAY_ZOOM_SLOW_FROM ? REPLAY_ZOOMED_SPEED_SCALE : 1;
   return speedScale;
 };
 
@@ -153,7 +198,7 @@ const startTimer = () => {
     // already pulled in. OWNER REQUEST (Dec 26 2026): "also we can speed up the movement even
     // at zoom 17 or greater when on walking mode paths." A walked leg crawls at a close zoom,
     // so the damping is skipped there and the clock keeps the full rate.
-    const speedScaleNow = isWalkingAt(track, here, { cyclingAsWalking: winterCyclingAsWalkingSync() }) ? 1 : getReplaySpeedScale();
+    const speedScaleNow = isWalkingAt(track, here, { cyclingAsWalking: winterCyclingAsWalkingSync() }) ? 1 : speedScaleForCursor(track, here);
     const next = here + REPLAY_TICK_MS * REPLAY_SPEED * boost * speedScaleNow * direction;
     const atEnd = direction > 0 ? next >= track.endMs : next <= track.startMs;
     set({ cursorMs: clampCursor(next), playing: !atEnd, direction });
