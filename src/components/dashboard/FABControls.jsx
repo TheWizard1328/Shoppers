@@ -9,6 +9,7 @@ import MapNorthCompass from '@/components/dashboard/MapNorthCompass';
 import DispatcherRefundBanner from '@/components/dashboard/DispatcherRefundBanner';
 import RouteActionButtons from '@/components/dashboard/RouteActionButtons';
 import TorchFAB from '@/components/dashboard/TorchFAB';
+import { useRouteReplayState } from '@/components/simulator/useRouteReplayState';
 import { Navigation } from 'lucide-react';
 import CallButtonWithText from '@/components/common/CallButtonWithText';
 import { motion } from 'framer-motion';
@@ -68,6 +69,10 @@ export default function FABControls({
 }) {
   const optimizationEngineMode = useOptimizationEngineMode(currentUser);
   const { isMobile } = useDevice();
+  // OWNER SPEC (Dec 25 2026): "the Flashlight FAB hides too" while a route replay
+  // is loaded — the replay owns the right-hand stack and a torch button in the
+  // middle of the replay controls would be tapped by mistake.
+  const replayState = useRouteReplayState();
   const hasVisibleCards = deliveriesWithStopOrder.length > 0 && cardsReadyForFAB;
 
   // Mirror GuideAssistant's pattern: hide the map FABs while a stop card is
@@ -234,7 +239,7 @@ export default function FABControls({
         rightPx={immersiveHidden ? 12 : 16}
         driverLocation={driverLocation}
         hideForExpandedCard={false}
-        hidden={immersiveHidden}
+        hidden={immersiveHidden || replayState.active}
       />
       <MapViewCycleFAB
         key="map-view-cycle-fab"
@@ -323,6 +328,7 @@ export default function FABControls({
         setMapViewTrigger={setMapViewTrigger}
         appUsers={appUsers}
         immersiveHidden={immersiveHidden}
+        topOverlayHeight={topOverlayHeight}
       />
     </AnimatePresence>
   );

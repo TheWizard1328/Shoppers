@@ -1,4 +1,16 @@
 import React, { useState } from "react";
+import { Rewind, FastForward, Play, Pause, RotateCcw, History } from 'lucide-react';
+import { useRouteReplayState } from '@/components/simulator/useRouteReplayState';
+import {
+  syncReplayContext,
+  armReplay,
+  disarmReplay,
+  playReplay,
+  pauseReplay,
+  toggleReplayPlayback,
+  restartReplay
+} from '@/components/simulator/replayStore';
+import ReplayTimelineBar from '@/components/dashboard/ReplayTimelineBar';
 import { useOptimizationEngineMode } from '@/components/utils/serverOptimizationMode';
 import { useEffect, useRef } from "react";
 import { motion } from "framer-motion";
@@ -63,6 +75,27 @@ async function runClientSideOptimize({
   });
 }
 
+/**
+ * OWNER SPEC (Dec 25 2026): the replay controls "appear to the left of the Replay
+ * FAB". They are ordinary 40px buttons inside the same flex row as the Replay FAB
+ * (right-anchored at 64px), so the row simply grows leftwards and nothing has to
+ * re-measure the stop-card panel.
+ */
+const ReplayMiniFab = ({ icon: Icon, title, onClick, active = false }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    title={title}
+    aria-label={title}
+    className={`inline-flex h-10 w-10 items-center justify-center rounded-lg shadow-2xl p-0 transition-all duration-200 ${
+      active ? 'bg-sky-600 hover:bg-sky-700 text-white' : 'bg-slate-800/90 hover:bg-slate-700 text-white'
+    }`}
+    style={{ pointerEvents: 'auto', touchAction: 'manipulation', WebkitTapHighlightColor: 'transparent' }}
+  >
+    <Icon className="w-5 h-5" />
+  </button>
+);
+
 export default function RouteActionButtons({
   currentUser,
   selectedDriverId,
@@ -85,8 +118,19 @@ export default function RouteActionButtons({
   immersiveHidden,
   updateDeliveriesLocally,
   hideForExpandedCard = false,
+  topOverlayHeight = 84,
 }) {
   const optimizationEngineMode = useOptimizationEngineMode(currentUser);
+  const replay = useRouteReplayState();
+  const selectedDateKey = selectedDate instanceof Date ? format(selectedDate, 'yyyy-MM-dd') : String(selectedDate || '');
+
+  // Tell the replay store what the Dashboard is showing. It only reacts when the
+  // driver or the date actually changed, and a past day with one driver selected
+  // is the only state where the Replay FAB replaces the optimize FAB.
+  useEffect(() => {
+    syncReplayContext({ driverId: selectedDriverId, dateKey: selectedDateKey });
+  }, [selectedDriverId, selectedDateKey]);
+  const canReplay = replay.canReplay;
 
   // OWNER REPORT (Nov 26 2026): "fix the manual route optimization FAB so it
   // aligns with the rest of them." This button still used the remembered
@@ -447,7 +491,64 @@ export default function RouteActionButtons({
           pointerEvents: hideForExpandedCard ? 'none' : 'auto',
         }}
       >
-        <Button
+        {/* OWNER SPEC (Dec 25 2026): "Maybe have the Manual Route Optimization FAB
+            change into a Route Replay FAB and the Flashlight FAB hides too. When
+            Clicked Extra FABs will appear to the left of the Replay FAB for
+            Reverse, Play/Pause, forward & Stop/Restart." On a PAST day with ONE
+            driver selected this slot is the Replay FAB; the optimization button
+            below is not rendered at all, so the two can never be tapped together
+            (a replay must not be able to trigger a re-optimization of history). */}
+        {canReplay && (
+          <>
+            {replay.active && (
+              <>
+                <ReplayMiniFab
+                  icon={Rewind}
+                  title="Replay backward"
+                  onClick={() => playReplay(-1)}
+                  active={replay.playing && replay.direction === -1}
+                />
+                <ReplayMiniFab
+                  icon={replay.playing ? Pause : Play}
+                  title={replay.playing ? 'Pause replay' : 'Play replay'}
+                  onClick={toggleReplayPlayback}
+                  active={replay.playing}
+                />
+                <ReplayMiniFab
+                  icon={FastForward}
+                  title="Replay forward"
+                  onClick={() => playReplay(1)}
+                  active={replay.playing && replay.direction === 1}
+                />
+                <ReplayMiniFab
+                  icon={RotateCcw}
+                  title={replay.playing ? 'Stop replay' : 'Restart replay'}
+                  onClick={() => (replay.playing ? pauseReplay() : restartReplay())}
+                />
+              </>
+            )}
+            <Button
+              onClick={() => {
+                if (replay.loading) return;
+                if (replay.active) disarmReplay();
+                else armReplay();
+              }}
+              title={replay.active ? 'Exit route replay' : 'Replay this day\'s route'}
+              className={`relative inline-flex items-center justify-center h-10 w-10 rounded-lg shadow-2xl p-0 transition-all duration-200 ${
+                replay.active ? 'bg-sky-600 hover:bg-sky-700' : 'bg-slate-800 hover:bg-slate-700'
+              } ${replay.loading ? 'opacity-70' : ''}`}
+              style={{ pointerEvents: 'auto', touchAction: 'manipulation' }}
+            >
+              {replay.loading ? (
+                <div className="animate-spin w-5 h-5 border-2 border-white border-t-transparent rounded-full" />
+              ) : (
+                <History className="w-5 h-5 text-white" />
+              )}
+              <span className="absolute top-1 left-1 font-bold text-[10px] text-white pointer-events-none">R</span>
+            </Button>
+          </>
+        )}
+        {!canReplay && (<Button
           ref={reoptimizeBtnRef}
           onPointerDown={beginEngineHold}
           onPointerUp={endEngineHold}
@@ -688,8 +789,18 @@ export default function RouteActionButtons({
               )}
             </span>
           )}
-        </Button>
+        </Button>)}
       </motion.div>
+
+      {/* OWNER SPEC (Dec 25 2026): "a timeline bar spanning the right side of the
+          screen just like the Temperature bar does on the left." It sits above the
+          FAB row and below the stats card, and only while a replay is loaded. */}
+      {canReplay && replay.active && (
+        <ReplayTimelineBar
+          topInset={Math.max(76, Number(topOverlayHeight) || 0)}
+          bottomInset={optimizeFabBottom + 56}
+        />
+      )}
     </>
   );
 }

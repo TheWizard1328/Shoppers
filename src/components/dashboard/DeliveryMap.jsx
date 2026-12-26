@@ -4,6 +4,9 @@ import { isFirstDeliveryForDisplay } from '../utils/SpecialSymbolsBadges';
 import { haversineMeters } from '@/components/utils/geoUtils';
 import { isAppDarkTheme } from '@/lib/utils';
 import { MapContainer, Pane, Polyline } from "react-leaflet";
+// OWNER SPEC (Dec 25 2026): the Dashboard Route Replay draws the driver's
+// interpolated breadcrumb position and pans the camera with it.
+import ReplayMarkerLayer from "@/components/dashboard/ReplayMarkerLayer";
 import "leaflet-rotate";
 import '@/components/utils/leafletPatch';
 
@@ -3242,6 +3245,10 @@ function DeliveryMap({
               onMarkerClick={onMarkerClickWithImmersive}
             />
           )}
+
+          {/* Replay dot: only paints while a replay is loaded (it reads the
+              replay store itself, so DeliveryMap needs no extra props). */}
+          {mapReady && <ReplayMarkerLayer />}
 
           {mapReady && (
             <DriverLocationMarkers users={routeAwareDriverLocationMarkers} currentUser={currentUser} activeDriver={null} deliveries={deliveriesForLocationFilter} selectedDate={selectedDate} selectedDriverId={selectedDriverId} showOtherDriverDeliveries={showOtherDriverDeliveries} overlayDriverId={overlayDriverId} onVisibleDriversChange={handleVisibleDriversChange} />

@@ -1,0 +1,188 @@
+/**
+ * routeReplayTrack — the pure half of the Dashboard Route Replay.
+ *
+ * OWNER SPEC (Dec 25 2026): "a way to replay the selected date + Drivers route on
+ * the Dashboard ... Sliding or clicking this bar will show the selected drivers
+ * location at that time of the day along his route and it will progress as the
+ * route is auto played forward or backward."
+ *
+ * So the replay is a TIME -> POSITION lookup over the trail the driver actually
+ * drove. The points come from the app's own breadcrumb loader
+ * (breadcrumbsManager.loadBreadcrumbsForDriver): the master trail (stop_order -1)
+ * carries one timestamp per point for the whole day, and when it is missing the
+ * per-stop slices are stitched in stop_order instead. Nothing here reads or
+ * writes; the store feeds it and the map consumes it.
+ */
+import { edmontonHHmm, edmontonWallToUTC, parseAnyTimestamp } from '../utils/albertaTime.js';
+
+/**
+ * A corrupt breadcrumb is the 1e7-overflow signature the app already guards
+ * against (lat beyond 1 while longitude collapsed to ~0), plus anything outside
+ * real latitude/longitude range. A normal Edmonton point (53.5, -113.6) is fine.
+ */
+const isBadPoint = (lat, lng) =>
+  !Number.isFinite(lat) || !Number.isFinite(lng) ||
+  Math.abs(lat) > 90 || Math.abs(lng) > 180 ||
+  (Math.abs(lat) > 1 && Math.abs(lng) < 0.01);
+
+/**
+ * OWNER SPEC (Dec 25 2026): the Replay FAB stands in for the Manual Route
+ * Optimization FAB, so it may only appear where a replay is meaningful — a PAST
+ * day with ONE driver selected. Today's route is still being driven and 'all'
+ * has no single trail, so both stay on the optimization FAB.
+ */
+export const canReplayDay = ({ driverId, dateKey, todayKey }) => {
+  const id = driverId && driverId !== 'all' ? String(driverId) : '';
+  if (!id || !dateKey || !todayKey) return false;
+  return String(dateKey) < String(todayKey);
+};
+
+/** 'HH:MM' + the day key -> epoch ms on the Edmonton wall clock. */
+export const stopTimeMs = (value, dateKey) => {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  if (raw.includes('T') || /^\d{4}-\d{2}-\d{2}/.test(raw)) {
+    // These helpers hand back a Date, never a number.
+    const d = parseAnyTimestamp(raw);
+    const ms = d instanceof Date ? d.getTime() : Number(d);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  const m = raw.match(/^(\d{1,2}):(\d{2})/);
+  if (!m || !dateKey) return null;
+  const [y, mo, d] = String(dateKey).split('-').map(Number);
+  if (!y || !mo || !d) return null;
+  const wall = edmontonWallToUTC(y, mo, d, Number(m[1]), Number(m[2]));
+  const ms = wall instanceof Date ? wall.getTime() : Number(wall);
+  return Number.isFinite(ms) ? ms : null;
+};
+
+/** The day's stops as timeline ticks (used for the bar's marks and the label). */
+export const buildStopTicks = (deliveries, dateKey) => {
+  const rows = Array.isArray(deliveries) ? deliveries : [];
+  return rows
+    .map((d) => {
+      if (!d) return null;
+      const ms = stopTimeMs(d.actual_delivery_time, dateKey);
+      if (!Number.isFinite(ms)) return null;
+      const order = Number.isFinite(Number(d.stop_order)) ? Number(d.stop_order) : null;
+      return {
+        id: d.id,
+        order,
+        ms,
+        status: String(d.status || ''),
+        label: d.patient_name || d.store_name || (d.patient_id ? 'Patient' : 'Store'),
+        isPickup: !String(d.patient_id || '').trim()
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.ms - b.ms);
+};
+
+/**
+ * Build the replay track: ordered samples [{ lat, lng, t }] plus the day's stop
+ * ticks. `current` is the master trail (already date-filtered and time-sorted by
+ * the loader); `historical` is the per-stop slices.
+ */
+export const buildReplayTrack = ({ current = [], historical = [], deliveries = [], date = '' } = {}) => {
+  const samples = [];
+  const push = (lat, lng, t) => {
+    if (isBadPoint(lat, lng)) return;
+    if (!Number.isFinite(t) || t <= 0) return;
+    const last = samples[samples.length - 1];
+    // A repeated timestamp is the same instant: keep the first position.
+    if (last && t <= last.t) return;
+    samples.push({ lat, lng, t });
+  };
+
+  if (Array.isArray(current) && current.length) {
+    for (const p of current) push(Number(p?.lat), Number(p?.lng), Number(p?.timestamp));
+  }
+
+  if (samples.length < 2 && Array.isArray(historical) && historical.length) {
+    // No master trail for that day: stitch the per-stop slices in stop_order.
+    const ordered = [...historical].sort(
+      (a, b) => Number(a?.stop_order ?? 0) - Number(b?.stop_order ?? 0)
+    );
+    const stitched = [];
+    for (const rec of ordered) {
+      const coords = Array.isArray(rec?._coords) ? rec._coords : [];
+      const ts = Array.isArray(rec?._tsArr) ? rec._tsArr : [];
+      coords.forEach((c, i) => {
+        const lat = Number(c?.[0]);
+        const lng = Number(c?.[1]);
+        const t = Number(ts[i]);
+        if (isBadPoint(lat, lng) || !Number.isFinite(t) || t <= 0) return;
+        stitched.push({ lat, lng, t });
+      });
+    }
+    stitched.sort((a, b) => a.t - b.t);
+    for (const p of stitched) push(p.lat, p.lng, p.t);
+  }
+
+  const stops = buildStopTicks(deliveries, date);
+  const startMs = samples.length ? samples[0].t : null;
+  const endMs = samples.length ? samples[samples.length - 1].t : null;
+
+  return {
+    samples,
+    stops,
+    startMs,
+    endMs,
+    hasTrack: samples.length >= 2 && Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs
+  };
+};
+
+/** Position on the trail at a moment in time, interpolated between samples. */
+export const positionAt = (track, ms) => {
+  const samples = track?.samples || [];
+  if (samples.length === 0 || !Number.isFinite(ms)) return null;
+  if (ms <= samples[0].t) return { lat: samples[0].lat, lng: samples[0].lng, t: samples[0].t };
+  const last = samples[samples.length - 1];
+  if (ms >= last.t) return { lat: last.lat, lng: last.lng, t: last.t };
+
+  let lo = 0;
+  let hi = samples.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].t <= ms) lo = mid; else hi = mid;
+  }
+  const a = samples[lo];
+  const b = samples[hi];
+  const span = b.t - a.t;
+  const f = span > 0 ? (ms - a.t) / span : 0;
+  return {
+    lat: a.lat + (b.lat - a.lat) * f,
+    lng: a.lng + (b.lng - a.lng) * f,
+    t: ms
+  };
+};
+
+/** 0..1 across the recorded day. */
+export const progressAt = (track, ms) => {
+  if (!track || !Number.isFinite(track.startMs) || !Number.isFinite(track.endMs)) return 0;
+  const span = track.endMs - track.startMs;
+  if (!(span > 0)) return 0;
+  return Math.min(1, Math.max(0, (ms - track.startMs) / span));
+};
+
+/** The inverse: a 0..1 bar position back to a moment. */
+export const timeAtProgress = (track, progress) => {
+  if (!track || !Number.isFinite(track.startMs) || !Number.isFinite(track.endMs)) return null;
+  const p = Math.min(1, Math.max(0, Number(progress) || 0));
+  return track.startMs + (track.endMs - track.startMs) * p;
+};
+
+/** Which stop the replay is at, and which one is next. */
+export const stopsUpTo = (track, ms) => {
+  const stops = track?.stops || [];
+  if (!stops.length || !Number.isFinite(ms)) return { done: [], next: null };
+  const done = stops.filter((s) => s.ms <= ms);
+  const next = stops.find((s) => s.ms > ms) || null;
+  return { done, next };
+};
+
+/** '3:42 PM' style clock in Edmonton, for the bar's label. */
+export const replayClock = (ms) => {
+  if (!Number.isFinite(ms)) return '—';
+  return edmontonHHmm(ms);
+};

@@ -1,0 +1,213 @@
+/**
+ * replayStore — the Dashboard Route Replay's single source of truth.
+ *
+ * OWNER SPEC (Dec 25 2026): "replay the selected date + Drivers route on the
+ * Dashboard ... Maybe have the Manual Route Optimization FAB change into a Route
+ * Replay FAB and the Flashlight FAB hides too. When Clicked Extra FABs will
+ * appear to the left of the Replay FAB For Reverse, Play/Pause, forward &
+ * Stop/Restart and a timeline bar spanning the right side of the screen ... The
+ * map will also follow along based on the selected MapCycleFAB phase setting too."
+ *
+ * A tiny module store (the same shape globalFilters uses) rather than a prop
+ * chain: the FAB row, the torch FAB and the Leaflet marker layer all sit deep in
+ * DashboardView and DeliveryMap, and threading replay state through those prop
+ * lists would touch far more surface than the feature needs.
+ *
+ * READ ONLY. It reads breadcrumbs and the day's deliveries, and never writes an
+ * entity, never optimizes, never calls HERE.
+ */
+import { base44 } from '@/api/base44Client';
+import { edmontonTodayKey } from '@/components/utils/albertaTime';
+import { loadBreadcrumbsForDriver } from '@/components/utils/breadcrumbsManager';
+import { buildReplayTrack, canReplayDay, positionAt, progressAt, timeAtProgress } from './routeReplayTrack';
+
+// 2 minutes of the day per real second: a 10-hour route replays in about 5
+// minutes, and a scrub still lands within a few seconds of the moment wanted.
+export const REPLAY_SPEED = 120;
+// 5 ticks a second: enough for a smooth dot and an animated pan, and few enough
+// that the FAB row and the timeline bar are not re-rendering 8x a second on a
+// driver's phone while a replay plays.
+export const REPLAY_TICK_MS = 200;
+export const REPLAY_STEP_MS = 5 * 60000;
+
+const listeners = new Set();
+
+let state = {
+  active: false,
+  loading: false,
+  error: null,
+  playing: false,
+  direction: 1,
+  cursorMs: null,
+  track: null,
+  contextKey: '',
+  canReplay: false,
+  driverId: null,
+  date: null,
+  driverName: ''
+};
+
+let timer = null;
+
+export const getReplayState = () => state;
+
+export const subscribeReplay = (fn) => {
+  listeners.add(fn);
+  return () => { listeners.delete(fn); };
+};
+
+const emit = () => { for (const fn of listeners) { try { fn(); } catch { /* a dead listener must not stop the rest */ } } };
+
+const set = (patch) => {
+  state = { ...state, ...patch };
+  emit();
+};
+
+const stopTimer = () => {
+  if (timer) { clearInterval(timer); timer = null; }
+};
+
+const clampCursor = (ms) => {
+  const { track } = state;
+  if (!track || !Number.isFinite(track.startMs) || !Number.isFinite(track.endMs)) return ms;
+  return Math.min(track.endMs, Math.max(track.startMs, ms));
+};
+
+const startTimer = () => {
+  stopTimer();
+  timer = setInterval(() => {
+    const { active, playing, track, cursorMs, direction } = state;
+    if (!active || !playing || !track) { stopTimer(); return; }
+    const next = (Number.isFinite(cursorMs) ? cursorMs : track.startMs) + REPLAY_TICK_MS * REPLAY_SPEED * direction;
+    const atEnd = direction > 0 ? next >= track.endMs : next <= track.startMs;
+    set({ cursorMs: clampCursor(next), playing: !atEnd, direction });
+    if (atEnd) stopTimer();
+  }, REPLAY_TICK_MS);
+};
+
+/**
+ * Keep the store honest about what the Dashboard is showing. Called on every
+ * render of the FAB row; it only acts when the driver or the date actually
+ * changed, so it cannot churn.
+ */
+export const syncReplayContext = ({ driverId, dateKey, driverName = '' }) => {
+  const id = driverId && driverId !== 'all' ? String(driverId) : null;
+  const canReplay = canReplayDay({ driverId, dateKey, todayKey: edmontonTodayKey() });
+  const contextKey = `${id || ''}|${dateKey || ''}`;
+  if (state.contextKey === contextKey && state.canReplay === canReplay) {
+    if (driverName && state.driverName !== driverName) set({ driverName });
+    return;
+  }
+  const contextChanged = state.contextKey !== contextKey;
+  const patch = { contextKey, canReplay, driverId: id, date: dateKey || null, driverName: driverName || state.driverName };
+  if (contextChanged && state.active) {
+    // A different driver or day means the loaded trail no longer belongs to what
+    // is on screen: leave replay rather than draw the wrong person's trail.
+    stopTimer();
+    Object.assign(patch, { active: false, playing: false, track: null, cursorMs: null, error: null, loading: false });
+  }
+  set(patch);
+};
+
+/** Enter replay for the current context and load the trail. */
+export const armReplay = async () => {
+  const { driverId, date } = state;
+  if (!driverId || !date) return;
+  set({ loading: true, error: null });
+  try {
+    const [crumbs, deliveries] = await Promise.all([
+      loadBreadcrumbsForDriver(driverId, date).catch(() => ({ historical: [], current: [] })),
+      base44.entities.Delivery.filter({ driver_id: driverId, delivery_date: date }, 'stop_order', 300).catch(() => [])
+    ]);
+    const track = buildReplayTrack({
+      current: crumbs?.current || [],
+      historical: crumbs?.historical || [],
+      deliveries: Array.isArray(deliveries) ? deliveries : [],
+      date
+    });
+    if (!track.hasTrack) {
+      set({ loading: false, active: false, playing: false, track: null, cursorMs: null, error: 'No breadcrumb trail recorded for that day.' });
+      return;
+    }
+    stopTimer();
+    set({
+      loading: false,
+      active: true,
+      playing: false,
+      direction: 1,
+      track,
+      cursorMs: track.startMs,
+      error: null
+    });
+  } catch (err) {
+    set({ loading: false, active: false, playing: false, error: String(err?.message || err) });
+  }
+};
+
+/** Leave replay entirely. */
+export const disarmReplay = () => {
+  stopTimer();
+  set({ active: false, playing: false, cursorMs: null, track: null, error: null, loading: false });
+};
+
+export const playReplay = (direction = 1) => {
+  if (!state.active || !state.track) return;
+  const dir = direction >= 0 ? 1 : -1;
+  let cursor = state.cursorMs;
+  if (!Number.isFinite(cursor)) cursor = state.track.startMs;
+  // Pressing play at the end rewinds to the other end instead of doing nothing.
+  if (dir > 0 && cursor >= state.track.endMs) cursor = state.track.startMs;
+  if (dir < 0 && cursor <= state.track.startMs) cursor = state.track.endMs;
+  set({ playing: true, direction: dir, cursorMs: cursor });
+  startTimer();
+};
+
+export const pauseReplay = () => {
+  stopTimer();
+  set({ playing: false });
+};
+
+export const toggleReplayPlayback = () => {
+  if (!state.active) return;
+  if (state.playing) pauseReplay();
+  else playReplay(state.direction || 1);
+};
+
+/** One tap = five minutes of the day, and it pauses so the map holds still. */
+export const stepReplay = (direction = 1) => {
+  if (!state.active || !state.track) return;
+  stopTimer();
+  const base = Number.isFinite(state.cursorMs) ? state.cursorMs : state.track.startMs;
+  set({
+    playing: false,
+    cursorMs: clampCursor(base + REPLAY_STEP_MS * (direction >= 0 ? 1 : -1))
+  });
+};
+
+/** Back to the start of the recorded day, paused. */
+export const restartReplay = () => {
+  if (!state.active || !state.track) return;
+  stopTimer();
+  set({ playing: false, cursorMs: state.track.startMs, direction: 1 });
+};
+
+/** Sliding or clicking the bar: 0 is the start of the day, 1 the end. */
+export const seekReplayProgress = (progress) => {
+  if (!state.active || !state.track) return;
+  const ms = timeAtProgress(state.track, progress);
+  if (!Number.isFinite(ms)) return;
+  set({ cursorMs: clampCursor(ms) });
+};
+
+/** What the map should draw right now. */
+export const replayFrame = () => {
+  const { track, cursorMs, active } = state;
+  if (!active || !track || !Number.isFinite(cursorMs)) return null;
+  const position = positionAt(track, cursorMs);
+  if (!position) return null;
+  return {
+    position,
+    progress: progressAt(track, cursorMs),
+    cursorMs
+  };
+};

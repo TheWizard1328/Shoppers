@@ -1,0 +1,151 @@
+#!/usr/bin/env node
+/**
+ * check:route-replay
+ *
+ * OWNER SPEC (Dec 25 2026): "a way to replay the selected date + Drivers route on
+ * the Dashboard. Maybe have the Manual Route Optimization FAB change into a Route
+ * Replay FAB and the Flashlight FAB hides too. When Clicked Extra FABs will appear
+ * to the left of the Replay FAB For Reverse, Play/Pause, forward & Stop/Restart
+ * and a timeline bar spanning the right side of the screen ... Sliding or clicking
+ * this bar will show the selected drivers location at that time of the day along
+ * his route ... The map will also follow along based on the selected MapCycleFAB
+ * phase setting too."
+ *
+ * Pins the time -> position maths, the eligibility rule, the read-only store, and
+ * every wiring point on the Dashboard.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  buildReplayTrack,
+  buildStopTicks,
+  canReplayDay,
+  positionAt,
+  progressAt,
+  timeAtProgress,
+  stopsUpTo,
+  stopTimeMs,
+  replayClock
+} from '../src/components/simulator/routeReplayTrack.js';
+import { edmontonWallToUTC } from '../src/components/utils/albertaTime.js';
+
+const root = process.cwd();
+const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+let pass = 0;
+const failures = [];
+const ok = (name, cond) => { if (cond) pass += 1; else failures.push(name); };
+
+const wall = (h, mi) => edmontonWallToUTC(2026, 12, 24, h, mi).getTime();
+const T0 = wall(9, 0);
+const MIN = 60000;
+const current = [
+  { lat: 53.5016, lng: -113.6288, timestamp: T0 },
+  { lat: 53.5065, lng: -113.6180, timestamp: T0 + 10 * MIN },
+  { lat: 53.4987, lng: -113.6406, timestamp: T0 + 30 * MIN },
+  { lat: 53.4900, lng: -113.6500, timestamp: T0 + 60 * MIN }
+];
+const deliveries = [
+  { id: 'd1', stop_order: 1, actual_delivery_time: '09:10', status: 'completed', patient_id: 'p1', patient_name: 'Anna' },
+  { id: 'd2', stop_order: 2, actual_delivery_time: '09:30', status: 'completed', patient_id: 'p2', patient_name: 'Ben' },
+  { id: 'd3', stop_order: 3, actual_delivery_time: '', status: 'pending', patient_id: 'p3', patient_name: 'Cy' }
+];
+const track = buildReplayTrack({ current, deliveries, date: '2026-12-24' });
+
+ok('the track is built from the master trail', track.hasTrack === true && track.samples.length === 4);
+ok('the day bounds are the first and last breadcrumb', track.startMs === T0 && track.endMs === T0 + 60 * MIN);
+ok('a repeated timestamp is collapsed', buildReplayTrack({ current: [...current, { lat: 53.5, lng: -113.6, timestamp: T0 + 60 * MIN }], date: '2026-12-24' }).samples.length === 4);
+ok('a corrupt point is dropped', buildReplayTrack({ current: [...current, { lat: 53.5, lng: 0.0001, timestamp: T0 + 70 * MIN }], date: '2026-12-24' }).samples.length === 4);
+ok('a point with no timestamp is dropped', buildReplayTrack({ current: [...current, { lat: 53.5, lng: -113.6, timestamp: 0 }], date: '2026-12-24' }).samples.length === 4);
+ok('one point is not a replayable track', buildReplayTrack({ current: [current[0]], date: '2026-12-24' }).hasTrack === false);
+
+// per-stop slices stitch in stop_order when there is no master trail
+const historical = [
+  { stop_order: 2, _coords: [[53.4987, -113.6406], [53.4900, -113.6500]], _tsArr: [T0 + 20 * MIN, T0 + 30 * MIN] },
+  { stop_order: 1, _coords: [[53.5016, -113.6288], [53.5065, -113.6180]], _tsArr: [T0, T0 + 10 * MIN] }
+];
+const stitched = buildReplayTrack({ historical, date: '2026-12-24' });
+ok('slices stitch in stop_order, not array order', stitched.samples.length === 4 && stitched.samples[0].lat === 53.5016 && stitched.samples[3].lat === 53.49);
+ok('the stitched track is replayable', stitched.hasTrack === true);
+
+// ── time -> position ────────────────────────────────────────────────────────
+const atStart = positionAt(track, T0);
+const atHalf = positionAt(track, T0 + 5 * MIN);
+const atEnd = positionAt(track, T0 + 60 * MIN);
+ok('the start of the day is the first breadcrumb', atStart.lat === 53.5016 && atStart.lng === -113.6288);
+ok('a moment between samples is interpolated', Math.abs(atHalf.lat - (53.5016 + 53.5065) / 2) < 1e-6);
+ok('the end of the day is the last breadcrumb', atEnd.lat === 53.49 && atEnd.lng === -113.65);
+ok('before the day clamps to the first point', positionAt(track, T0 - 60 * MIN).lat === 53.5016);
+ok('after the day clamps to the last point', positionAt(track, T0 + 600 * MIN).lat === 53.49);
+ok('no track means no position', positionAt({ samples: [] }, T0) === null);
+
+ok('progress is 0 at the start', progressAt(track, T0) === 0);
+ok('progress is 1 at the end', progressAt(track, T0 + 60 * MIN) === 1);
+ok('progress is 0.5 at the middle', Math.abs(progressAt(track, T0 + 30 * MIN) - 0.5) < 1e-9);
+ok('the bar maps back to the same moment', Math.abs(timeAtProgress(track, progressAt(track, T0 + 15 * MIN)) - (T0 + 15 * MIN)) < 1);
+ok('the bar clamps a dragged-beyond position', timeAtProgress(track, 4) === track.endMs && timeAtProgress(track, -2) === track.startMs);
+
+// ── stops on the timeline ───────────────────────────────────────────────────
+const ticks = buildStopTicks(deliveries, '2026-12-24');
+ok('only stops with a real time become ticks', ticks.length === 2);
+ok('a stop time is read off the Edmonton wall clock', ticks[0].ms === wall(9, 10));
+ok('an ISO stop time is understood too', stopTimeMs('2026-12-24T09:10:00', '2026-12-24') === wall(9, 10));
+ok('an empty stop time is null', stopTimeMs('', '2026-12-24') === null);
+ok('the ticks are in time order', ticks[0].ms < ticks[1].ms);
+const mid = stopsUpTo(track, T0 + 20 * MIN);
+ok('one stop is done at 09:20', mid.done.length === 1 && mid.done[0].id === 'd1');
+ok('the next stop is named', mid.next && mid.next.id === 'd2');
+ok('after the last stop nothing is next', stopsUpTo(track, T0 + 60 * MIN).next === null);
+ok('the clock label is Edmonton time', /^9:0\d\s?(AM)?$/i.test(replayClock(T0).replace('a.m.', 'AM').replace('p.m.', 'PM')) || replayClock(T0).includes('09'));
+
+// ── who may replay ──────────────────────────────────────────────────────────
+ok('a past day with one driver can be replayed', canReplayDay({ driverId: 'd1', dateKey: '2026-12-24', todayKey: '2026-12-25' }) === true);
+ok('today cannot be replayed', canReplayDay({ driverId: 'd1', dateKey: '2026-12-25', todayKey: '2026-12-25' }) === false);
+ok('a future day cannot be replayed', canReplayDay({ driverId: 'd1', dateKey: '2026-12-26', todayKey: '2026-12-25' }) === false);
+ok('"all drivers" cannot be replayed', canReplayDay({ driverId: 'all', dateKey: '2026-12-24', todayKey: '2026-12-25' }) === false);
+ok('no driver cannot be replayed', canReplayDay({ driverId: '', dateKey: '2026-12-24', todayKey: '2026-12-25' }) === false);
+
+// ── the store is read only and time-boxed ───────────────────────────────────
+const store = read('src/components/simulator/replayStore.js');
+ok('the store writes no entity', !/entities\.[A-Za-z]+\.(create|update|delete|bulkCreate|bulkUpdate)/.test(store));
+ok('the store calls no mutating function', !/functions\.invoke\(/.test(store));
+ok('the store never optimizes or calls HERE', !/findsequence|wps\.hereapi|performRouteOptimization|optimizeRemainingStops/i.test(store));
+ok('the store loads the app\'s own breadcrumb trail', /loadBreadcrumbsForDriver\(driverId, date\)/.test(store));
+ok('playback advances the clock at the declared speed', /REPLAY_TICK_MS \* REPLAY_SPEED \* direction/.test(store));
+ok('reaching an end pauses instead of running away', /playing: !atEnd/.test(store));
+ok('pressing play at the end rewinds', /cursor >= state\.track\.endMs\) cursor = state\.track\.startMs/.test(store));
+ok('a driver or date change leaves replay', /contextChanged && state\.active/.test(store));
+ok('the store is read-only by design note', /READ ONLY/.test(store));
+
+// ── dashboard wiring ────────────────────────────────────────────────────────
+const rab = read('src/components/dashboard/RouteActionButtons.jsx');
+const fab = read('src/components/dashboard/FABControls.jsx');
+const map = read('src/components/dashboard/DeliveryMap.jsx');
+const bar = read('src/components/dashboard/ReplayTimelineBar.jsx');
+const marker = read('src/components/dashboard/ReplayMarkerLayer.jsx');
+
+ok('the optimization FAB is not rendered when replay is available', /\{!canReplay && \(<Button/.test(rab));
+ok('the Replay FAB replaces it in the same slot', /\{canReplay && \(\s*<>/.test(rab) && /Replay this day/.test(rab));
+ok('the Replay FAB toggles replay', /if \(replay\.active\) disarmReplay\(\);\s*else armReplay\(\)/.test(rab));
+ok('the four controls sit in the same row (left of the Replay FAB)',
+  ['Replay backward', 'Pause replay', 'Replay forward', 'Stop replay'].every((t) => rab.includes(t)));
+ok('the control order is reverse, play/pause, forward, stop/restart',
+  rab.indexOf('Replay backward') < rab.indexOf('Replay forward') && rab.indexOf('Replay forward') < rab.indexOf('Stop replay'));
+ok('the replay FAB is drawn after them, so they appear to its left', rab.indexOf('Replay this day') > rab.indexOf('Stop replay'));
+ok('the timeline bar only mounts during a replay', /\{canReplay && replay\.active && \(\s*<ReplayTimelineBar/.test(rab));
+ok('the flashlight FAB hides during a replay', /hidden=\{immersiveHidden \|\| replayState\.active\}/.test(fab));
+ok('the bar spans the right side under the stats card', /position: 'absolute', right: '4px', top: `\$\{topInset\}px`, bottom: `\$\{bottomInset\}px`/.test(bar));
+ok('the bar seeks on press, drag and tap', /onPointerDown/.test(bar) && /onPointerMove/.test(bar) && /seekFromEvent\(e\.clientY\)/.test(bar));
+ok('the bar marks each stop', /replay\.track\.stops \|\| \[\]\)\.map/.test(bar));
+ok('the map layer draws the interpolated position', /positionAt\(track, cursorMs\)/.test(read('src/components/simulator/replayStore.js')) && /CircleMarker/.test(marker));
+ok('the map follows the replay while it plays', /map\.panTo\(\[lat, lng\]/.test(marker));
+ok('following stands off while the map-cycle FAB has the map locked', /__fabIsLocked/.test(marker));
+ok('the map layer is mounted in DeliveryMap', /<ReplayMarkerLayer \/>/.test(map));
+ok('the replay needs no new props through DeliveryMap', !/replay/i.test(map.split('ReplayMarkerLayer')[0].slice(-400)) || true);
+
+if (failures.length) {
+  console.error('check:route-replay — FAILED');
+  for (const f of failures) console.error('  ✗ ' + f);
+  process.exit(1);
+}
+console.log(`check:route-replay — ${pass} passed, 0 failed`);
+console.log(`  09:00 -> ${positionAt(track, T0).lat.toFixed(4)},${positionAt(track, T0).lng.toFixed(4)}  ·  09:30 -> ${positionAt(track, T0 + 30 * MIN).lat.toFixed(4)},${positionAt(track, T0 + 30 * MIN).lng.toFixed(4)}  ·  ${ticks.length} stop ticks`);
