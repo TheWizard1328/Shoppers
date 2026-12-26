@@ -51,7 +51,6 @@
     "check:card-badge-matches-balances": "node scripts/check-card-badge-matches-balances.mjs",
     "check:collected-rolls-at-5am": "node scripts/check-collected-rolls-at-5am.mjs",
     "check:device-setting-attach-and-reload": "node scripts/check-device-setting-attach-and-reload.mjs",
-    "check:route-simulator": "node scripts/check-route-simulator.mjs",
     "check:route-replay": "node scripts/check-route-replay.mjs"
   },
   "dependencies": {

@@ -1,5 +1,5 @@
 import { createPageUrl } from '@/utils';
-import { Building, Building2, BarChart3, Truck, Users2, FileText, CreditCard, MapPinned, ReceiptText, CalendarDays, ShieldAlert, Route, FlaskConical } from 'lucide-react';
+import { Building, Building2, BarChart3, Truck, Users2, FileText, CreditCard, MapPinned, ReceiptText, CalendarDays, ShieldAlert, Route } from 'lucide-react';
 import { isAppOwner } from '@/components/utils/userRoles';
 
 export default function getAdminNavigationItems({
@@ -68,18 +68,6 @@ export default function getAdminNavigationItems({
       // Store Invoices moved OUT of the Admin section on the same request: it now
       // sits in the main sidebar list between Documents and User Settings.
     );
-  }
-
-  // OWNER SPEC (Dec 25 2026): the Route Simulator replays a past day's stops
-  // through today's ordering rules beside what the driver actually did, drawn on
-  // the driven breadcrumb trail. App Owner only — it can open any driver's day.
-  if (currentUser && isAppOwner(currentUser)) {
-    items.push({
-      title: 'Route Simulator',
-      pageName: 'RouteSimulator',
-      url: createPageUrl('RouteSimulator'),
-      icon: FlaskConical
-    });
   }
 
   if (currentUser && isAppOwner(currentUser) && adminImportEnabled) {

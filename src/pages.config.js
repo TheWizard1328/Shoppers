@@ -25,9 +25,6 @@ const Home = lazy(() => import('./pages/Home'));
 const PatientActivityReview = lazy(() => import('./pages/PatientActivityReview'));
 const Patients = lazy(() => import('./pages/Patients'));
 const PolylineRouteViewer = lazy(() => import('./pages/PolylineRouteViewer'));
-// OWNER SPEC (Dec 25 2026): the Route Simulator replays a past day through the
-// current ordering rules and draws the driven breadcrumb trail. App Owner only.
-const RouteSimulator = lazy(() => import('./pages/RouteSimulator'));
 const Settings = lazy(() => import('./pages/Settings'));
 const SquareLocationConfigs = lazy(() => import('./pages/SquareLocationConfigs'));
 const SquareManagement = lazy(() => import('./pages/SquareManagement'));
@@ -54,7 +51,6 @@ export const PAGES = {
     "PatientActivityReview": PatientActivityReview,
     "Patients": Patients,
     "PolylineRouteViewer": PolylineRouteViewer,
-    "RouteSimulator": RouteSimulator,
     "Settings": Settings,
     "SquareLocationConfigs": SquareLocationConfigs,
     "SquareManagement": SquareManagement,
