@@ -21,9 +21,10 @@ import { edmontonTodayKey } from '@/components/utils/albertaTime';
 import { loadBreadcrumbsForDriver } from '@/components/utils/breadcrumbsManager';
 import { buildReplayTrack, canReplayDay, positionAt, progressAt, timeAtProgress, stopTimeMs } from './routeReplayTrack';
 
-// 2 minutes of the day per real second: a 10-hour route replays in about 5
-// minutes, and a scrub still lands within a few seconds of the moment wanted.
-export const REPLAY_SPEED = 120;
+// OWNER REPORT (Dec 26 2026): "the actual play time when the playback is playing is way
+// too fast." Was 120x (2 minutes of the day per real second, a 10-hour route in 5
+// minutes); now 30x, so a route plays over about 15 minutes and the dot can be watched.
+export const REPLAY_SPEED = 30;
 // 5 ticks a second: enough for a smooth dot and an animated pan, and few enough
 // that the FAB row and the timeline bar are not re-rendering 8x a second on a
 // driver's phone while a replay plays.

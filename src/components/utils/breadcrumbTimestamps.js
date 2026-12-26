@@ -62,7 +62,8 @@ export const backfillTimestamps = ({
   endMs = 0,
   startMs = 0,
   spacingMs = 5000,
-  enforceWindow = false
+  enforceWindow = false,
+  forceWindow = false
 } = {}) => {
   const total = Math.max(0, Math.floor(Number(count) || 0));
   if (!total) return null;
@@ -86,6 +87,28 @@ export const backfillTimestamps = ({
 
   const anchors = [];
   for (let i = 0; i < out.length; i += 1) if (out[i] > 0) anchors.push(i);
+
+  // OWNER SPEC (Dec 26 2026), for the Dashboard replay: "each of the crumb points for
+  // stop 1 should start from 9:35 and end at 10:06." The replay therefore FORCES every
+  // leg onto its window and ignores the stored crumb clock. Robert's Dec 24 crumbs are
+  // stamped up to an hour before the taps that closed the same stop (stop 1's last crumb
+  // reads 09:44 while its arrival is 10:06), so trusting them slides the whole day early
+  // and the marker reaches the stop in the wrong place at the wrong time. Forcing the
+  // window is deterministic and is exactly the mapping the owner asked for. The Route
+  // Viewer's save does NOT force: it keeps real fix times and only fills holes.
+  if (forceWindow && Number(endMs) > 0) {
+    const end = Number(endMs);
+    // A leg whose window collapsed (two stops recorded the same arrival) becomes an
+    // instant at its arrival instead of reaching back by a fixed spacing, so it cannot
+    // overlap the leg before it by minutes.
+    const start = Number(startMs) > 0 && Number(startMs) < end
+      ? Number(startMs)
+      : end - Math.max(1, total - 1);
+    const step = total > 1 ? (end - start) / (total - 1) : 0;
+    for (let i = 0; i < total; i += 1) out[i] = Math.round(start + step * i);
+    for (let i = 1; i < total; i += 1) if (!(out[i] > out[i - 1])) out[i] = out[i - 1] + 1;
+    return { timestamps: out.join(','), filled: total, anchors: anchors.length, firstMs: out[0], lastMs: out[total - 1], windowed: true, forced: true };
+  }
 
   // Already complete: nothing to invent, and the real times stay byte-identical.
   if (anchors.length === total && strictlyIncreasing(out)) {

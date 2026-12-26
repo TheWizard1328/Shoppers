@@ -157,6 +157,11 @@ export const buildReplayTrack = ({ current = [], historical = [], deliveries = [
       (a, b) => Number(a?.stop_order ?? 0) - Number(b?.stop_order ?? 0)
     );
     const stitched = [];
+    // Legs must not overlap in time: Robert's Dec 24 stops 6 and 7 both recorded an
+    // arrival of 11:10, which gave both legs the same window and made the dot zig-zag
+    // between two roads at once. Each leg now starts no earlier than the leg before it
+    // ended, so the day is one continuous chain of legs.
+    let prevLegEnd = 0;
     for (const rec of ordered) {
       const coords = Array.isArray(rec?._coords) ? rec._coords : [];
       if (!coords.length) continue;
@@ -173,13 +178,25 @@ export const buildReplayTrack = ({ current = [], historical = [], deliveries = [
       // is only the fallback when a stop never recorded an arrival.
       const legKey = String(rec?.stop_order ?? '');
       const legEnd = stopArrivalByOrder.get(legKey) || stopMsByOrder.get(legKey) || 0;
+      // OWNER REPORT (Dec 26 2026): "stop #1's still hitting less then half way to the stop
+      // and the time is still showing 10:06." Robert's Dec 24 stop-1 slice is 712 points
+      // with 712 timestamps, and its crumbs are stamped up to an hour BEFORE the taps that
+      // closed the same stops (last crumb 09:44, arrival 10:06). A complete-looking list
+      // used to be trusted byte-for-byte, so the leg ran 08:39 -> 09:44 and the clock only
+      // lined up with the arrival by accident. The replay now FORCES every leg onto its
+      // window - departure (previous stop's completion, or on-duty for the first leg) to
+      // this stop's ARRIVAL - across every point, which is the mapping the owner asked for
+      // twice: "each of the crumb points for stop 1 should start from 9:35 and end at 10:06."
+      const legStart = Math.max(prevLegEnd, previousStopMs(legEnd));
       const filled = backfillTimestamps({
         timestamps: Array.isArray(rec?._tsArr) ? rec._tsArr : parseTsList(rec?.timestamps),
         count: coords.length,
-        startMs: previousStopMs(legEnd),
+        startMs: legStart,
         endMs: legEnd,
-        enforceWindow: true
+        enforceWindow: true,
+        forceWindow: true
       });
+      if (legEnd > prevLegEnd) prevLegEnd = legEnd;
       const ts = filled ? parseTsList(filled.timestamps) : [];
       coords.forEach((c, i) => {
         // The shared decoder hands back { lat, lng } objects; a decoded pair can

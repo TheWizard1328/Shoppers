@@ -80,7 +80,11 @@ ok('confirm import counts the points it is filling', /const snappedPointCount = 
 ok('the auto-save path fills the times too', /const autoTsSlice = buildTimestampList\(pending\.item, autoCountSlice, null, await resolveOnDutyMs\(pending\.item\)\);/.test(viewer) && /timestamps: autoTs,/.test(viewer));
 ok('the viewer no longer keeps a stale timestamp list on save', !/cleanedTsRef\.current\.length === points\.length \? cleanedTsRef\.current\.join/.test(viewer));
 ok('the slices win over the master trail', sliceTrack.samples.length === 4 && sliceTrack.samples[0].lat === 53.4);
-ok('the replay follows an edited slice, not the master', Math.abs(positionAt(sliceTrack, T0 + 25 * MIN).lat - 53.4025) < 1e-9);
+// Forced windows (w750): leg 1 is on-duty -> stop 1's arrival, leg 2 runs from stop 1's
+// completion to stop 2's arrival, so the dot is AT stop 2 exactly at its arrival time.
+ok('the replay follows an edited slice, not the master', sliceTrack.samples.length === 4 && sliceTrack.samples[3].lat === 53.403);
+ok('a leg lands on its stop exactly at the arrival', Math.abs(positionAt(sliceTrack, wall(9, 25)).lat - 53.403) < 1e-9);
+ok('a leg starts at the previous stop\'s completion', sliceTrack.samples[2].t === wall(9, 10));
 ok('the master is still the fallback when a day has no slices', (() => {
   const noSlices = buildReplayTrack({ current, historical: [], deliveries, date: '2026-12-24' });
   return noSlices.samples.length === 4 && noSlices.samples[0].lat === 53.5016;
@@ -130,12 +134,19 @@ const twoLegs = buildReplayTrack({
     sliceRec(1, [[53.40, -113.50], [53.401, -113.501]], [T0 + 10 * MIN, T0 + 12 * MIN]),
     sliceRec(2, [[53.60, -113.70], [53.601, -113.701]], [T0 + 28 * MIN, T0 + 30 * MIN])
   ],
-  deliveries,
+  // No deliveries: with no window to force, the stored crumb times stand and the gap
+  // between the two legs must hold the last crumb rather than drawing a straight line.
+  deliveries: [],
   date: '2026-12-24'
 });
 const midGap = positionAt(twoLegs, T0 + 20 * MIN);
 ok('the gap between two legs holds the last real crumb', midGap.lat === 53.401 && midGap.lng === -113.501);
-ok('the replay bounds each slice by its own leg window', /startMs: previousStopMs\(/.test(read('src/components/simulator/routeReplayTrack.js')) && /enforceWindow: true/.test(read('src/components/simulator/routeReplayTrack.js')));
+ok('the replay bounds each slice by its own leg window', /const legStart = Math\.max\(prevLegEnd, previousStopMs\(legEnd\)\)/.test(read('src/components/simulator/routeReplayTrack.js')) && /forceWindow: true/.test(read('src/components/simulator/routeReplayTrack.js')));
+ok('legs never overlap in time', (() => {
+  const s = sliceTrack.samples;
+  for (let i = 1; i < s.length; i += 1) if (s[i].t <= s[i - 1].t) return false;
+  return s[s.length - 1].t === wall(9, 25);
+})());
 ok('the viewer bounds each leg by departure and arrival', /const legWindowMs = useCallback/.test(viewer) && /enforceWindow: true/.test(viewer));
 // OWNER REPORT Dec 26 2026: the SLICER still stamped each leg's final crumb with the
 // completion tap. It now uses the arrival (minute-only arrivals resolved against the
@@ -194,6 +205,24 @@ ok('a small edit keeps its real fix times', (() => {
   const got = parseTsList(small.timestamps);
   return got.length === 22 && got[0] === T0 && got[19] === T0 + 19 * MIN;
 })());
+
+// ── OWNER SPEC Dec 26 2026, pinned on Robert's real shape ───────────────────
+// "each of the crumb points for stop 1 should start from 9:35 and end at 10:06."
+// Robert's Dec 24 stop-1 slice: 712 points, 712 timestamps, and the stored crumb clock
+// reads 08:39 -> 09:44 while the stop's arrival is 10:06. A complete, increasing list
+// must still be forced onto the window.
+const robertLeg = buildReplayTrack({
+  current: [],
+  historical: [sliceRec(1, Array.from({ length: 712 }, (_, i) => [53.40 + i * 1e-5, -113.50]), Array.from({ length: 712 }, (_, i) => wall(8, 39) + i * 5500))],
+  deliveries: [{ id: 'r1', stop_order: 1, arrival_time: '10:06', actual_delivery_time: '10:45', status: 'completed' }],
+  date: '2026-12-24',
+  onDutyMs: wall(9, 35)
+});
+ok('the first leg starts at the on-duty time', robertLeg.samples[0].t === wall(9, 35));
+ok('the first leg ends at the arrival', robertLeg.samples[711].t === wall(10, 6));
+ok('the marker is halfway along at the halfway time', Math.abs(positionAt(robertLeg, wall(9, 50) + 30 * 1000).lat - robertLeg.samples[355].lat) < 2e-5);
+ok('the stored crumb clock is ignored for the replay', robertLeg.samples[711].t !== wall(9, 44));
+ok('playback runs at 30x, not 120x', /REPLAY_SPEED = 30/.test(read('src/components/simulator/replayStore.js')));
 
 // ── the timeline bar's per-stop thickness (arrival -> completion) ───────────
 const barFile = read('src/components/dashboard/ReplayTimelineBar.jsx');
