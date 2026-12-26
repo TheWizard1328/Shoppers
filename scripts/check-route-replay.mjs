@@ -59,9 +59,11 @@ ok('a point with no timestamp is dropped', buildReplayTrack({ current: [...curre
 ok('one point is not a replayable track', buildReplayTrack({ current: [current[0]], date: '2026-12-24' }).hasTrack === false);
 
 // per-stop slices stitch in stop_order when there is no master trail
+// The real shape: parseBreadcrumbRecord stores the shared decoder's output,
+// which is { lat, lng } OBJECTS (the [lat, lng] pair form is accepted too).
 const historical = [
-  { stop_order: 2, _coords: [[53.4987, -113.6406], [53.4900, -113.6500]], _tsArr: [T0 + 20 * MIN, T0 + 30 * MIN] },
-  { stop_order: 1, _coords: [[53.5016, -113.6288], [53.5065, -113.6180]], _tsArr: [T0, T0 + 10 * MIN] }
+  { stop_order: 2, _coords: [{ lat: 53.4987, lng: -113.6406 }, [53.4900, -113.6500]], _tsArr: [T0 + 20 * MIN, T0 + 30 * MIN] },
+  { stop_order: 1, _coords: [{ lat: 53.5016, lng: -113.6288 }, { lat: 53.5065, lng: -113.6180 }], _tsArr: [T0, T0 + 10 * MIN] }
 ];
 const stitched = buildReplayTrack({ historical, date: '2026-12-24' });
 ok('slices stitch in stop_order, not array order', stitched.samples.length === 4 && stitched.samples[0].lat === 53.5016 && stitched.samples[3].lat === 53.49);

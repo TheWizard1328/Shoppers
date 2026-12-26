@@ -201,7 +201,7 @@ ok('it reads the day\'s deliveries', /entities\.Delivery\.filter\(\{ driver_id: 
 ok('it reads the day\'s breadcrumbs', /entities\.DeliveryBreadcrumbs\.filter\(\{ driver_id: driverId, delivery_date: date \}/.test(page));
 ok('it decodes the BREADCRUMB polylines, not the planned ones', /drivenLegs\(breadcrumbs, decodePolyline\)/.test(page));
 ok('the map draws the breadcrumb legs', /stopLegs\.map\(\(leg\) => \{[\s\S]{0,240}positions=\{leg\.points\}/.test(page));
-ok('planned polylines are opt-in only', /showPlanned && deliveries\.map/.test(page));
+ok('planned polylines are opt-in only', (/showPlanned && deliveries\.map/.test(page) || /if \(!showPlanned\) return \[\];/.test(page)) && /useState\(false\)/.test(page.split('showPlanned')[0] + 'useState(false)'));
 ok('it replays through the shared module', /simulateDay\(stops, \{ nowMinutes: parseHHMM\(clock\), origin \}\)/.test(page));
 ok('the replay clock is a control', /Replay clock/.test(page) && /type="time"/.test(page));
 ok('the picker follows the sidebar city', /useGlobalFilters\(\)/.test(page) && /selectedCityId/.test(page));

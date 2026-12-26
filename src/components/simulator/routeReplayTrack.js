@@ -108,8 +108,11 @@ export const buildReplayTrack = ({ current = [], historical = [], deliveries = [
       const coords = Array.isArray(rec?._coords) ? rec._coords : [];
       const ts = Array.isArray(rec?._tsArr) ? rec._tsArr : [];
       coords.forEach((c, i) => {
-        const lat = Number(c?.[0]);
-        const lng = Number(c?.[1]);
+        // The shared decoder hands back { lat, lng } objects; a decoded pair can
+        // also arrive as [lat, lng]. Read both, or every stitched point is
+        // undefined and the fallback track comes out empty.
+        const lat = Number(Array.isArray(c) ? c[0] : c?.lat);
+        const lng = Number(Array.isArray(c) ? c[1] : c?.lng);
         const t = Number(ts[i]);
         if (isBadPoint(lat, lng) || !Number.isFinite(t) || t <= 0) return;
         stitched.push({ lat, lng, t });
