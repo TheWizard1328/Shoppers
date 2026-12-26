@@ -122,7 +122,10 @@ export default function ReplayMarkerLayer() {
     // A replay tick is 200ms; re-framing every tick is seasick, so a moving dot
     // re-frames at most twice a second while a phase change or a new next stop
     // frames immediately.
-    if (!isPhaseChange && now - lastApplyRef.current.at < 500) return;
+    // Phase 1 frames a fixed set (the whole day + dot + home), so re-framing it on a
+    // timer would just jiggle the map while the dot moves inside a view that has not
+    // changed. Phases 2 and 3 follow the dot, so they re-frame at most twice a second.
+    if (!isPhaseChange && (phase === 1 || now - lastApplyRef.current.at < 500)) return;
     lastApplyRef.current = { at: now, key };
 
     const apply = () => {
@@ -145,14 +148,12 @@ export default function ReplayMarkerLayer() {
     };
 
     apply();
-    // A FAB tap also bumps the Dashboard's own fit, and a child effect runs BEFORE
-    // the Dashboard's, so its live fit would land on top of ours. Re-apply once
-    // after it settles. Phase 1 is the one that needs it: phases 2 and 3 have no
-    // live fit to fight because the Dashboard stands them down during a replay.
-    if (isPhaseChange && phase === 1) {
-      const t = setTimeout(apply, 260);
-      return () => clearTimeout(t);
-    }
+    // OWNER REPORT (Dec 26 2026): "phase 1 has some kind of a bounce as it
+    // activates. First the map centers without the replay driver marker or the
+    // home location then it recenters with them." That was two fits: the
+    // Dashboard's live phase-1 fit landed first (it knows nothing about the replay
+    // dot or home) and this layer's frame landed second. Phase 1 now stands the
+    // live fit down for the whole of a replay, so there is exactly one move.
     return undefined;
   }, [map, replay.active, phase, targets, nextId, pendingKey, allKey]);
 

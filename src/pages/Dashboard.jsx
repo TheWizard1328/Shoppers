@@ -1669,6 +1669,12 @@ function Dashboard() {
 
     switch (activePhase) {
       case 1: { // "Show All Stops"
+        // OWNER REPORT (Dec 26 2026): the phase-1 activation bounced, because this
+        // live fit (which cannot see the replay dot or the driver's home) landed
+        // first and the replay layer's frame landed second. During a replay the
+        // replay layer owns all three phases, so stand the live fit down here the
+        // same way phases 2 and 3 already do.
+        if (replayOn) break;
         // Completed route → zoom OUT to the city-center overview instead of
         // fitting all (finished) markers. Drivers-only: AppOwners, admins, and
         // dispatchers fall through to the normal fit-all-markers Phase 1 below so

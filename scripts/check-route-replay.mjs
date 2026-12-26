@@ -162,6 +162,10 @@ ok('the map frames the replay camera', /map\.fitBounds\(/.test(marker));
 // behind the Stats card, because the camera framed with a flat pad. It must frame
 // with the live padding, and a lone dot must go through fitBounds (which shifts the
 // centre by the padding) rather than panTo (which cannot).
+// The bounce was two fits: the live phase-1 fit then the replay frame. There must be
+// no delayed second move left behind now that phase 1 owns a single frame.
+ok('the replay does not re-apply phase 1 on a timer', !/setTimeout\(apply, 260\)/.test(marker));
+ok('phase 1 does not re-frame on a timer', /phase === 1 \|\| now - lastApplyRef\.current\.at < 500/.test(marker));
 ok('the replay frames with the live map padding', /readFitPadding\(\)/.test(marker) && /paddingTopLeft: pad\.paddingTopLeft/.test(marker) && /paddingBottomRight: pad\.paddingBottomRight/.test(marker));
 ok('a lone dot is not centred with panTo', !/map\.panTo\(/.test(marker));
 // The lock gate is GONE on purpose: the FAB locks the map for the whole of
@@ -188,6 +192,7 @@ ok('the dashboard publishes the live fit padding', /window\.__mapFitPadding = p/
 ok('the replay re-measures the padding before framing', /__publishMapFitPadding/.test(marker) && /window\.__publishMapFitPadding = publish/.test(dash));
 ok('the dashboard reads the replay inside the trigger effect', /const replayOn = \(\(\) => \{ try \{ return getReplayState\(\)\.active === true/.test(dash));
 ok('the phase-2 bail-out no longer blocks a replay', /mapViewPhaseRef\.current === 2 && !replayOn &&/.test(dash));
+ok('the live phase-1 fit stands down during a replay', /case 1: \{[^]*?if \(replayOn\) break;/.test(dash));
 ok('the live phase-2 fit stands down during a replay', /case 2: \{[^]*?if \(replayOn\) break;/.test(dash));
 ok('the live phase-3 fit stands down during a replay', /case 3: \{[^]*?if \(replayOn\) break;/.test(dash));
 ok('the replay layer reads the FAB phase', /window\.__fabPhase/.test(marker));
