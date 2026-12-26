@@ -58,7 +58,11 @@ ok('the single create path writes the mark for the created stop',
   /syncCodCardSpendMark\(\s*createdStop\?\.id,/.test(single));
 
 // ── balances -> form, and the self-heal ─────────────────────────────────────
-ok('the balances page imports the link', /import \{ syncCodCardSpendMarks, writeDeliveryCardSpendFlag \} from '\.\/codCardSpendMarkSync';/.test(balances));
+ok('the balances page imports the link',
+  // Tolerant of extra named imports: the page also pulls in currentSpendMode, and an
+  // exact-list match turned this into a false failure. What matters is that BOTH
+  // writers come from the link module.
+  /import \{[^}]*\bsyncCodCardSpendMarks\b[^}]*\bwriteDeliveryCardSpendFlag\b[^}]*\} from '\.\/codCardSpendMarkSync';/.test(balances));
 ok('a pill tap writes the delivery badge back',
   (balances.match(/writeDeliveryCardSpendFlag\(deliveryId, nextMode === 'card'\)/g) || []).length === 2);
 ok('a red delivery with no mark heals itself on load',
