@@ -31,6 +31,8 @@ import {
 import { backfillTimestamps, parseTsList, hasCompleteTimestamps } from '../src/components/utils/breadcrumbTimestamps.js';
 import { edmontonWallToUTC } from '../src/components/utils/albertaTime.js';
 
+import { isWaitAt } from '../src/components/simulator/waitSpeed.js';
+
 const root = process.cwd();
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 let pass = 0;
@@ -224,6 +226,20 @@ ok('the marker is halfway along at the halfway time', Math.abs(positionAt(robert
 ok('the stored crumb clock is ignored for the replay', robertLeg.samples[711].t !== wall(9, 44));
 ok('playback runs at 30x, not 120x', /REPLAY_SPEED = 30/.test(read('src/components/simulator/replayStore.js')));
 
+// ── waits are skipped faster (behaviour, not just wiring) ───────────────────
+const waitTrack = {
+  samples: [
+    { t: T0, lat: 1, lng: 1, seg: 1 }, { t: T0 + 10 * MIN, lat: 1.001, lng: 1, seg: 1 },
+    { t: T0 + 60 * MIN, lat: 1.002, lng: 1, seg: 2 }, { t: T0 + 70 * MIN, lat: 1.003, lng: 1, seg: 2 }
+  ],
+  stops: [{ arrivalMs: T0 + 10 * MIN, ms: T0 + 40 * MIN }, { arrivalMs: T0 + 62 * MIN, ms: T0 + 63 * MIN }]
+};
+ok('a 30 minute wait at a stop is a wait', isWaitAt(waitTrack, T0 + 20 * MIN) === true);
+ok('driving is not a wait', isWaitAt(waitTrack, T0 + 5 * MIN) === false);
+ok('a one minute stop is not skipped', isWaitAt(waitTrack, T0 + 62.5 * MIN) === false);
+ok('a long gap between legs is a wait', isWaitAt(waitTrack, T0 + 35 * MIN) === true);
+ok('the end of a wait plays normally again', isWaitAt(waitTrack, T0 + 40 * MIN) === true && isWaitAt(waitTrack, T0 + 65 * MIN) === false);
+
 // ── the timeline bar's per-stop thickness (arrival -> completion) ───────────
 const barFile = read('src/components/dashboard/ReplayTimelineBar.jsx');
 ok('stop ticks carry the arrival time', /arrivalMs: Number\.isFinite\(arrivalMs\)/.test(read('src/components/simulator/routeReplayTrack.js')));
@@ -314,7 +330,7 @@ ok('the store writes no entity', !/entities\.[A-Za-z]+\.(create|update|delete|bu
 ok('the store calls no mutating function', !/functions\.invoke\(/.test(store));
 ok('the store never optimizes or calls HERE', !/findsequence|wps\.hereapi|performRouteOptimization|optimizeRemainingStops/i.test(store));
 ok('the store loads the app\'s own breadcrumb trail', /loadBreadcrumbsForDriver\(driverId, date\)/.test(store));
-ok('playback advances the clock at the declared speed', /REPLAY_TICK_MS \* REPLAY_SPEED \* direction/.test(store));
+ok('playback advances the clock at the declared speed', /REPLAY_TICK_MS \* REPLAY_SPEED \* boost \* direction/.test(store));
 ok('reaching an end pauses instead of running away', /playing: !atEnd/.test(store));
 ok('pressing play at the end rewinds', /cursor >= state\.track\.endMs\) cursor = state\.track\.startMs/.test(store));
 ok('a driver or date change leaves replay', /contextChanged && state\.active/.test(store));
@@ -326,13 +342,21 @@ const fab = read('src/components/dashboard/FABControls.jsx');
 const map = read('src/components/dashboard/DeliveryMap.jsx');
 const bar = read('src/components/dashboard/ReplayTimelineBar.jsx');
 const marker = read('src/components/dashboard/ReplayMarkerLayer.jsx');
+// OWNER REPORT (Dec 26 2026): "The marker is jumping still but only when the map zoomed
+// while it is animating each move."
+ok('the glide stands down while the map zooms', /map\.on\('zoomstart', begin\)/.test(marker) && /map\._animatingZoom === true/.test(marker) && /const mapIsZooming = zoomingRef\.current === true/.test(marker));
+ok('a glide in flight finishes at once when a zoom begins', /The map began zooming mid-glide/.test(marker));
+// OWNER REQUEST (Dec 26 2026): "we can speed up the time line when there are long waits at stops too."
+const storeSrc = read('src/components/simulator/replayStore.js');
+ok('the clock runs faster through a wait', /REPLAY_WAIT_BOOST = 8/.test(read('src/components/simulator/waitSpeed.js')) && /REPLAY_TICK_MS \* REPLAY_SPEED \* boost \* direction/.test(storeSrc));
+ok('only a wait of two minutes or more is skipped', /REPLAY_WAIT_MIN_MS = 2 \* 60 \* 1000/.test(read('src/components/simulator/waitSpeed.js')));
 // OWNER REQUEST (Dec 26 2026): "can we better animate between crumb jumps so the marker
 // slides along the path instead of jumping."
 ok('the store exposes a glide duration', /REPLAY_GLIDE_MS = 200/.test(read('src/components/simulator/replayStore.js')));
 ok('only a short hop glides, a jump snaps', /REPLAY_GLIDE_MAX_M = 400/.test(read('src/components/simulator/replayStore.js')) && /metres <= REPLAY_GLIDE_MAX_M/.test(marker));
 ok('the dot is drawn from its eased position', /const shown = animDot \|\| dot;/.test(marker) && /center=\{\[shown\.lat, shown\.lng\]\}/.test(marker));
 ok('the camera still frames the store position, not the glide', !/uniquePoints\(\[animDot/.test(marker) && /const dot = useMemo\(\(\) => pointOf\(\{ lat: dotLat, lng: dotLng \}\), \[dotLat, dotLng\]\)/.test(marker));
-ok('the glide does not re-fit the camera every frame', /\}, \[replay\.active, dotLat, dotLng\]\)/.test(marker));
+ok('the glide does not re-fit the camera every frame', /\}, \[replay\.active, dotLat, dotLng, map\]\)/.test(marker));
 
 ok('the optimization FAB is not rendered when replay is available', /\{!canReplay && \(<Button/.test(rab));
 ok('the Replay FAB replaces it in the same slot', /\{canReplay && \(\s*<>/.test(rab) && /Replay this day/.test(rab));

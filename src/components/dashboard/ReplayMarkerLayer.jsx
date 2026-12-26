@@ -112,6 +112,23 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
   const [animDot, setAnimDot] = useState(null);
   const animRef = useRef(null);
   const glideRafRef = useRef(0);
+  // OWNER REPORT (Dec 26 2026): "The marker is jumping still but only when the map zoomed
+  // while it is animating each move." Every replay frame can zoom the map (0.3s), and a
+  // zoom animation re-projects the dot's layer in one go at its end. Gliding the dot
+  // through lat/lng DURING that zoom fights Leaflet's own transform, so the dot visibly
+  // hopped back and forth. While Leaflet is zooming the glide stands down and the dot is
+  // held at the store position; when the zoom ends it snaps once, already in the right
+  // place on the new scale, and gliding resumes on the next tick.
+  const zoomingRef = useRef(false);
+  useEffect(() => {
+    if (!map) return undefined;
+    const begin = () => { zoomingRef.current = true; };
+    const end = () => { zoomingRef.current = false; };
+    map.on('zoomstart', begin);
+    map.on('zoomend', end);
+    map.on('moveend', end);
+    return () => { map.off('zoomstart', begin); map.off('zoomend', end); map.off('moveend', end); };
+  }, [map]);
   useEffect(() => {
     if (!replay.active || !dot) {
       animRef.current = null;
@@ -128,13 +145,22 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
       const dLng = (to.lng - from.lng) * 111320 * Math.cos((to.lat * Math.PI) / 180);
       metres = Math.sqrt(dLat * dLat + dLng * dLng);
     }
-    if (!from || !(metres <= REPLAY_GLIDE_MAX_M) || typeof requestAnimationFrame !== 'function') {
+    // A frame that zooms the map is drawn at the final position outright: the dot and the
+    // zoom then move as one thing instead of two animations fighting.
+    const mapIsZooming = zoomingRef.current === true || (map && map._animatingZoom === true);
+    if (!from || mapIsZooming || !(metres <= REPLAY_GLIDE_MAX_M) || typeof requestAnimationFrame !== 'function') {
       animRef.current = to;
       setAnimDot(to);
       return;
     }
     const started = Date.now();
     const step = () => {
+      if (zoomingRef.current === true || (map && map._animatingZoom === true)) {
+        // The map began zooming mid-glide: finish at the target right now.
+        animRef.current = to;
+        setAnimDot(to);
+        return;
+      }
       const f = Math.min(1, (Date.now() - started) / REPLAY_GLIDE_MS);
       const next = { lat: from.lat + (to.lat - from.lat) * f, lng: from.lng + (to.lng - from.lng) * f };
       animRef.current = next;
@@ -143,7 +169,7 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
     };
     glideRafRef.current = requestAnimationFrame(step);
     return () => { try { cancelAnimationFrame(glideRafRef.current); } catch { /* no window */ } };
-  }, [replay.active, dotLat, dotLng]);
+  }, [replay.active, dotLat, dotLng, map]);
 
   const sets = useMemo(() => {
     const track = replay.track;

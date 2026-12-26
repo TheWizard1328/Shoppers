@@ -20,6 +20,8 @@ import { base44 } from '@/api/base44Client';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
 import { loadBreadcrumbsForDriver } from '@/components/utils/breadcrumbsManager';
 import { buildReplayTrack, canReplayDay, positionAt, progressAt, timeAtProgress, stopTimeMs } from './routeReplayTrack';
+import { isWaitAt, REPLAY_WAIT_BOOST, REPLAY_WAIT_MIN_MS } from './waitSpeed';
+export { isWaitAt, REPLAY_WAIT_BOOST, REPLAY_WAIT_MIN_MS };
 
 // OWNER REPORT (Dec 26 2026): "the actual play time when the playback is playing is way
 // too fast." Was 120x (2 minutes of the day per real second, a 10-hour route in 5
@@ -97,7 +99,13 @@ const startTimer = () => {
   timer = setInterval(() => {
     const { active, playing, track, cursorMs, direction } = state;
     if (!active || !playing || !track) { stopTimer(); return; }
-    const next = (Number.isFinite(cursorMs) ? cursorMs : track.startMs) + REPLAY_TICK_MS * REPLAY_SPEED * direction;
+    const here = Number.isFinite(cursorMs) ? cursorMs : track.startMs;
+    // OWNER REQUEST (Dec 26 2026): "we can speed up the time line when there are long
+    // waits at stops too." While the clock sits inside a stop's arrival -> completion
+    // span, or in a dead gap where the driver recorded no movement (between legs, a
+    // break), the dot is standing still, so the clock runs REPLAY_WAIT_BOOST times faster.
+    const boost = isWaitAt(track, here) ? REPLAY_WAIT_BOOST : 1;
+    const next = here + REPLAY_TICK_MS * REPLAY_SPEED * boost * direction;
     const atEnd = direction > 0 ? next >= track.endMs : next <= track.startMs;
     set({ cursorMs: clampCursor(next), playing: !atEnd, direction });
     if (atEnd) stopTimer();
