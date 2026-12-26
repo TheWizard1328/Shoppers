@@ -71,7 +71,11 @@ const FitToPoints = ({ points }) => {
   const lastKey = useRef('');
   useEffect(() => {
     if (!map || !Array.isArray(points) || points.length === 0) return;
-    const key = `${points.length}:${points[0][0].toFixed(4)}:${points[0][1].toFixed(4)}`;
+    const first = points[0];
+    const lat = Number(Array.isArray(first) ? first[0] : first?.lat);
+    const lng = Number(Array.isArray(first) ? first[1] : first?.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    const key = `${points.length}:${lat.toFixed(4)}:${lng.toFixed(4)}`;
     if (lastKey.current === key) return;
     lastKey.current = key;
     try { map.fitBounds(points, { padding: [24, 24] }); } catch {/* one bad point is not fatal */}
@@ -327,12 +331,31 @@ export default function RouteSimulator() {
     return times.length ? Math.max(...times) : null;
   }, [actual]);
 
+  // Map points are always [lat, lng] pairs of real numbers: drivenLegs normalises
+  // the decoded trail, and stops are checked, so the map can never be centred on
+  // an undefined coordinate.
   const mapPoints = useMemo(() => {
     const pts = [];
     for (const leg of legs) for (const p of leg.points) pts.push([p[0], p[1]]);
-    for (const s of sim.order) if (Number.isFinite(s.lat) && Number.isFinite(s.lng)) pts.push([s.lat, s.lng]);
+    for (const s of sim.order) {
+      const lat = Number(s.lat);
+      const lng = Number(s.lng);
+      if (Number.isFinite(lat) && Number.isFinite(lng)) pts.push([lat, lng]);
+    }
     return pts;
   }, [legs, sim.order]);
+
+  const plannedTrails = useMemo(() => {
+    if (!showPlanned) return [];
+    return deliveries
+      .map((d) => {
+        const pts = (decodePolyline(d.encoded_polyline) || [])
+          .map((p) => [Number(p?.lat), Number(p?.lng)])
+          .filter(([lat, lng]) => Number.isFinite(lat) && Number.isFinite(lng));
+        return { id: d.id, points: pts };
+      })
+      .filter((t) => t.points.length >= 2);
+  }, [showPlanned, deliveries]);
 
   if (!authChecked) {
     return (
@@ -477,16 +500,12 @@ export default function RouteSimulator() {
                       pathOptions={{ color: statusColour(status), weight: 4, opacity: 0.9 }} />
                   );
                 })}
-                {showPlanned && deliveries.map((d) => {
-                  const pts = decodePolyline(d.encoded_polyline);
-                  if (!pts || pts.length < 2) return null;
-                  return (
-                    <Polyline
-                      key={`planned-${d.id}`}
-                      positions={pts}
-                      pathOptions={{ color: '#6366f1', weight: 2, opacity: 0.55, dashArray: '6 6' }} />
-                  );
-                })}
+                {plannedTrails.map((t) => (
+                  <Polyline
+                    key={`planned-${t.id}`}
+                    positions={t.points}
+                    pathOptions={{ color: '#6366f1', weight: 2, opacity: 0.55, dashArray: '6 6' }} />
+                ))}
                 {sim.order.map((s) => (
                   Number.isFinite(s.lat) && Number.isFinite(s.lng) ? (
                     <CircleMarker

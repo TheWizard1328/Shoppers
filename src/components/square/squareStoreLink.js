@@ -14,10 +14,18 @@
 import { base44 } from "@/api/base44Client";
 import { offlineDB } from "@/components/utils/offlineDatabase";
 
-export {
+import {
   buildLinkedStoreLocationMap,
   filterRowsToSquareLinkedStores,
 } from "./squareStoreLinkRules";
+
+// Re-exported for callers that only need the pure rules. The import above is what
+// gives this file its own binding — `export { x } from` alone does not, which is
+// why buildLinkedStoreLocationMap was undefined inside the loader below.
+export {
+  buildLinkedStoreLocationMap,
+  filterRowsToSquareLinkedStores,
+};
 
 // ── Loader ──────────────────────────────────────────────────────────────────
 // Server-first since Dec 24 2026 (a stale local store copy re-linked Beverly),

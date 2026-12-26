@@ -246,11 +246,28 @@ export const actualOrder = (stops) => {
  * master trail for the whole day; a positive stop_order is the leg that leads to
  * that stop, which is what the map colours per stop.
  */
+/**
+ * One decoded point to a [lat, lng] pair. The shared decoder returns
+ * { lat, lng } objects, so the trail is normalised to pairs here once: the map
+ * centre, the polyline positions and the km maths then all read the same shape
+ * instead of indexing an object to get undefined (the "Invalid LatLng object:
+ * (undefined, undefined)" crash when the map centred on the first point).
+ */
+const toLatLngPair = (p) => {
+  const lat = Number(Array.isArray(p) ? p[0] : p?.lat);
+  const lng = Number(Array.isArray(p) ? p[1] : p?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  return [lat, lng];
+};
+
 export const drivenLegs = (rows, decode) => {
   const list = Array.isArray(rows) ? rows : [];
   return list
     .map((row) => {
-      const points = typeof decode === 'function' ? (decode(row.encoded_polyline) || []) : [];
+      const points = (typeof decode === 'function' ? (decode(row.encoded_polyline) || []) : [])
+        .map(toLatLngPair)
+        .filter(Boolean);
       let km = 0;
       for (let i = 1; i < points.length; i += 1) {
         km += haversineKm({ lat: points[i - 1][0], lng: points[i - 1][1] }, { lat: points[i][0], lng: points[i][1] });

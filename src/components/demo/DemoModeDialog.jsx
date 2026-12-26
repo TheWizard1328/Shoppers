@@ -125,7 +125,7 @@ export default function DemoModeDialog({ open, onOpenChange }) {
     if (settings?.id) {
       await base44.entities.DemoSettings.update(settings.id, { is_demo_mode_active: true });
     } else {
-      await base44.entities.DemoSettings.create({ user_id: me.id, is_demo_mode_active: true, demo_store_id: activeStore?.id || null });
+      await base44.entities.DemoSettings.create({ user_id: me.id, is_demo_mode_active: true, demo_store_id: stores[0]?.id || null });
     }
     window.dispatchEvent(new CustomEvent('demoModeChanged'));
     onOpenChange(false);
