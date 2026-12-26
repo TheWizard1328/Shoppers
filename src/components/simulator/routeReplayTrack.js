@@ -37,6 +37,21 @@ export const canReplayDay = ({ driverId, dateKey, todayKey }) => {
   return String(dateKey) < String(todayKey);
 };
 
+/**
+ * OWNER SPEC (Dec 26 2026), the three phases during a replay:
+ *   phase 1 - the whole day's route, the replay dot AND the driver's home;
+ *   phase 2 - the replay dot with the NEXT stop;
+ *   phase 3 - the replay dot with every stop still ahead of the replay clock.
+ * Everything here is time-derived, so it needs no live route state.
+ */
+export const stopsAt = (track, ms) => {
+  const list = (track?.stops || []).filter((s) => Number.isFinite(s?.ms));
+  const cursor = Number.isFinite(ms) ? ms : (track?.startMs ?? 0);
+  const done = list.filter((s) => s.ms <= cursor);
+  const pending = list.filter((s) => s.ms > cursor);
+  return { all: list, done, pending, next: pending[0] || null };
+};
+
 /** 'HH:MM' + the day key -> epoch ms on the Edmonton wall clock. */
 export const stopTimeMs = (value, dateKey) => {
   const raw = String(value || '').trim();
@@ -122,9 +137,20 @@ export const buildReplayTrack = ({ current = [], historical = [], deliveries = [
     for (const p of stitched) push(p.lat, p.lng, p.t);
   }
 
-  const stops = buildStopTicks(deliveries, date);
   const startMs = samples.length ? samples[0].t : null;
   const endMs = samples.length ? samples[samples.length - 1].t : null;
+
+  // OWNER REPORT (Dec 26 2026): "Phase 2 is not seeing the next stop along with
+  // the replay marker." A stop's own coordinates are what phase 2 and phase 3 need
+  // to frame, and the trail already carries them: the driver was AT that stop when
+  // its completion time came round, so sampling the trail at the stop's timestamp
+  // puts the stop where the driver really stood. No patient or store read, and it
+  // works for pickups, inter-store legs and cycling markers alike.
+  const bare = { samples, startMs, endMs };
+  const stops = buildStopTicks(deliveries, date).map((tick) => {
+    const at = Number.isFinite(tick.ms) ? positionAt(bare, tick.ms) : null;
+    return at ? { ...tick, lat: at.lat, lng: at.lng } : tick;
+  });
 
   return {
     samples,

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import { Rewind, FastForward, Play, Pause, RotateCcw, History } from 'lucide-react';
 import { useRouteReplayState } from '@/components/simulator/useRouteReplayState';
 import {
@@ -127,9 +127,23 @@ export default function RouteActionButtons({
   // Tell the replay store what the Dashboard is showing. It only reacts when the
   // driver or the date actually changed, and a past day with one driver selected
   // is the only state where the Replay FAB replaces the optimize FAB.
+  // The driver's saved home coordinates ride along: the map's own home markers are
+  // switched off for a past date, so a replay would otherwise never frame home in
+  // phase 1 (owner report Dec 26 2026).
+  const replayHome = useMemo(() => {
+    const wanted = String(selectedDriverId || '');
+    if (!wanted || wanted === 'all') return null;
+    const user = (Array.isArray(appUsers) ? appUsers : []).find((u) => u && (
+      String(u.id) === wanted || String(u.user_id) === wanted || String(u.appUserId) === wanted
+    ));
+    const lat = Number(user?.home_latitude);
+    const lng = Number(user?.home_longitude);
+    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+  }, [appUsers, selectedDriverId]);
+
   useEffect(() => {
-    syncReplayContext({ driverId: selectedDriverId, dateKey: selectedDateKey });
-  }, [selectedDriverId, selectedDateKey]);
+    syncReplayContext({ driverId: selectedDriverId, dateKey: selectedDateKey, home: replayHome });
+  }, [selectedDriverId, selectedDateKey, replayHome]);
   const canReplay = replay.canReplay;
 
   // OWNER REPORT (Nov 26 2026): "fix the manual route optimization FAB so it

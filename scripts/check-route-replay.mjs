@@ -19,6 +19,7 @@ import path from 'node:path';
 import {
   buildReplayTrack,
   buildStopTicks,
+  stopsAt,
   canReplayDay,
   positionAt,
   progressAt,
@@ -57,6 +58,23 @@ ok('a repeated timestamp is collapsed', buildReplayTrack({ current: [...current,
 ok('a corrupt point is dropped', buildReplayTrack({ current: [...current, { lat: 53.5, lng: 0.0001, timestamp: T0 + 70 * MIN }], date: '2026-12-24' }).samples.length === 4);
 ok('a point with no timestamp is dropped', buildReplayTrack({ current: [...current, { lat: 53.5, lng: -113.6, timestamp: 0 }], date: '2026-12-24' }).samples.length === 4);
 ok('one point is not a replayable track', buildReplayTrack({ current: [current[0]], date: '2026-12-24' }).hasTrack === false);
+
+// ── OWNER REPORT Dec 26 2026: what each FAB phase has to frame ──────────────
+// A stop's coordinates come from sampling the trail at the stop's own completion
+// time, which is where the driver actually stood - no patient or store read.
+const timed = buildReplayTrack({ current, deliveries, date: '2026-12-24' });
+const withCoords = timed.stops.filter((s) => Number.isFinite(s.lat) && Number.isFinite(s.lng));
+ok('stops carry trail coordinates for the phase framing', withCoords.length === 2);
+ok('a stop sits where the trail was at its completion time', (() => {
+  const s = timed.stops.find((x) => x.id === 'd1');
+  const at = positionAt(timed, s.ms);
+  return s && at && Math.abs(s.lat - at.lat) < 1e-9 && Math.abs(s.lng - at.lng) < 1e-9;
+})());
+const early = stopsAt(timed, T0 + 5 * MIN);
+ok('phase 3 sees the stops still ahead of the clock', early.pending.length === 2 && early.done.length === 0 && early.next.id === 'd1');
+const later = stopsAt(timed, T0 + 25 * MIN);
+ok('a passed stop leaves the pending set', later.done.length === 1 && later.pending.length === 1 && later.next.id === 'd2');
+ok('every stop is listed once for the phase 1 frame', stopsAt(timed, T0).all.length === 2);
 
 // per-stop slices stitch in stop_order when there is no master trail
 // The real shape: parseBreadcrumbRecord stores the shared decoder's output,
@@ -139,12 +157,15 @@ ok('the bar spans the right side under the stats card', /position: 'absolute', r
 ok('the bar seeks on press, drag and tap', /onPointerDown/.test(bar) && /onPointerMove/.test(bar) && /seekFromEvent\(e\.clientY\)/.test(bar));
 ok('the bar marks each stop', /replay\.track\.stops \|\| \[\]\)\.map/.test(bar));
 ok('the map layer draws the interpolated position', /positionAt\(track, cursorMs\)/.test(read('src/components/simulator/replayStore.js')) && /CircleMarker/.test(marker));
-ok('the map follows the replay while it plays', /map\.panTo\(\[lat, lng\]/.test(marker));
+ok('the map frames the replay camera', /map\.panTo\(/.test(marker) && /map\.fitBounds\(/.test(marker));
 // The lock gate is GONE on purpose: the FAB locks the map for the whole of
 // phases 2 and 3, so gating the follow on it meant a replay could never follow in
 // the very phase that means 'follow the driver'. Phase 1 (overview) is the stand-off
 // now, and a deliberate pan still wins.
-ok('following is gated by the FAB phase, not the FAB lock', !/__fabIsLocked/.test(marker) && /phase === 1\) return;/.test(marker));
+// The lock gate stays gone: the FAB holds it through phases 2 and 3, so gating the
+// camera on it would kill the very phases that mean 'follow the driver'.
+ok('the camera is gated by the FAB phase, not the FAB lock', !/__fabIsLocked/.test(marker) && /const targets = useMemo/.test(marker));
+ok('a finger on the map beats the camera', /_isUserTouchingMap === true\) return;/.test(marker));
 ok('the map layer is mounted in DeliveryMap', /<ReplayMarkerLayer \/>/.test(map));
 // ── the MapCycleFAB reaches all three phases during a replay ────────────────
 // The FAB's handler lives INLINE in Dashboard.jsx (w729). The old
@@ -162,9 +183,13 @@ ok('the phase-2 bail-out no longer blocks a replay', /mapViewPhaseRef\.current =
 ok('the live phase-2 fit stands down during a replay', /case 2: \{[^]*?if \(replayOn\) break;/.test(dash));
 ok('the live phase-3 fit stands down during a replay', /case 3: \{[^]*?if \(replayOn\) break;/.test(dash));
 ok('the replay layer reads the FAB phase', /window\.__fabPhase/.test(marker));
-ok('phase 1 leaves the camera alone', /if \(phase === 1\) return;/.test(marker));
-ok('phase 2 follows the dot', /map\.panTo\(\[lat, lng\]/.test(marker));
-ok('phase 3 pulls the follow in to street level', /phase === 3[^]*?map\.setView\(\[lat, lng\], 16\.5/.test(marker));
+// OWNER REPORT Dec 26 2026: phase 1 must show the dot AND home, phase 2 the dot
+// with the next stop, phase 3 the dot with every stop still ahead of the clock.
+ok('phase 1 frames the dot with home and the whole day', /return uniquePoints\(\[dot, home, \.\.\.sets\.all\]\)/.test(marker));
+ok('phase 1 draws the home marker', /Home\{replay\.driverName/.test(marker));
+ok('phase 2 frames the dot with the next stop', /if \(phase === 2\) return uniquePoints\(\[dot, sets\.next\]\)/.test(marker));
+ok('phase 3 frames the dot with every stop ahead of the clock', /if \(phase === 3\) return uniquePoints\(\[dot, \.\.\.sets\.pending\]\)/.test(marker));
+ok('the phase sets come from the replay clock', /stopsAt\(track, cursorMs\)/.test(marker));
 ok('a deliberate pan still wins over the follow', /_userMapControlUntil \|\| 0\) > Date\.now\(\)\) return;/.test(marker));
 ok('the layer re-aims the moment the phase changes', /addEventListener\('fab-phase-changed'/.test(marker));
 // The dispatch happens on the click, before React commits, so window.__fabPhase is

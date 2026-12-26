@@ -44,7 +44,10 @@ let state = {
   canReplay: false,
   driverId: null,
   date: null,
-  driverName: ''
+  driverName: '',
+  // The replay driver's saved home coordinates, framed in phase 1. A past date has
+  // no home marker on the map itself, so the replay carries its own.
+  home: null
 };
 
 let timer = null;
@@ -90,16 +93,26 @@ const startTimer = () => {
  * render of the FAB row; it only acts when the driver or the date actually
  * changed, so it cannot churn.
  */
-export const syncReplayContext = ({ driverId, dateKey, driverName = '' }) => {
+export const syncReplayContext = ({ driverId, dateKey, driverName = '', home = null }) => {
   const id = driverId && driverId !== 'all' ? String(driverId) : null;
   const canReplay = canReplayDay({ driverId, dateKey, todayKey: edmontonTodayKey() });
   const contextKey = `${id || ''}|${dateKey || ''}`;
+  // OWNER REPORT (Dec 26 2026): "Phase 1 is not seeing ... his home location."
+  // A replayed day is finished, so the map's own home markers are switched off for
+  // past dates; the replay carries the driver's saved home coordinates itself.
+  const homeLat = Number(home?.lat);
+  const homeLng = Number(home?.lng);
+  const homePatch = Number.isFinite(homeLat) && Number.isFinite(homeLng) ? { home: { lat: homeLat, lng: homeLng } } : null;
   if (state.contextKey === contextKey && state.canReplay === canReplay) {
-    if (driverName && state.driverName !== driverName) set({ driverName });
+    const patch = {};
+    if (driverName && state.driverName !== driverName) patch.driverName = driverName;
+    if (homePatch && (state.home?.lat !== homePatch.home.lat || state.home?.lng !== homePatch.home.lng)) patch.home = homePatch.home;
+    if (Object.keys(patch).length) set(patch);
     return;
   }
   const contextChanged = state.contextKey !== contextKey;
   const patch = { contextKey, canReplay, driverId: id, date: dateKey || null, driverName: driverName || state.driverName };
+  if (homePatch) patch.home = homePatch.home;
   if (contextChanged && state.active) {
     // A different driver or day means the loaded trail no longer belongs to what
     // is on screen: leave replay rather than draw the wrong person's trail.

@@ -1,48 +1,63 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CircleMarker, Tooltip, useMap } from 'react-leaflet';
 import { useRouteReplayState } from '@/components/simulator/useRouteReplayState';
 import { replayFrame } from '@/components/simulator/replayStore';
-import { replayClock, stopsUpTo } from '@/components/simulator/routeReplayTrack';
+import { replayClock, stopsAt } from '@/components/simulator/routeReplayTrack';
 
-/** The FAB phase the map-cycle button is currently in (1, 2 or 3). */
+/**
+ * The replay dot, the driver's home, and the camera for a Route Replay.
+ *
+ * OWNER SPEC (Dec 25 2026): "the map will also follow along based on the selected
+ * MapCycleFAB phase setting too."
+ * OWNER REPORT (Dec 26 2026), what each phase must actually show:
+ *   "Phase 1 is not seeing the drivers replay marker or his home location.
+ *    Phase 2 is not seeing the next stop along with the replay marker.
+ *    Phase 3 is only seeing the driver replay marker and no other markers that
+ *    are beyond the current replay time."
+ *
+ * So the phases frame exactly what the live phases frame, built from the replay
+ * clock instead of live state:
+ *   phase 1 - the whole day's stops, the replay dot and the driver's home;
+ *   phase 2 - the replay dot together with the next stop ahead of the clock;
+ *   phase 3 - the replay dot together with every stop still ahead of the clock,
+ *             so the markers beyond the current replay time are on screen.
+ * A live day gets these from the driver's GPS and the incomplete stops; a replayed
+ * day is finished and has neither, which is why the live fit found nothing.
+ */
+
 const readPhase = () => {
   try {
     const p = Number(window.__fabPhase);
     return Number.isFinite(p) && p >= 1 && p <= 3 ? p : 1;
-  } catch {
-    return 1;
-  }
+  } catch { return 1; }
 };
 
-/**
- * The replay dot on the dashboard map, and the camera that goes with it.
- *
- * OWNER SPEC (Dec 25 2026): "Sliding or clicking this bar will show the selected
- * drivers location at that time of the day along his route ... The map will also
- * follow along based on the selected MapCycleFAB phase setting too" and, later
- * the same night, "when the Route replay is active I want the MapCycleFAB to be
- * able to switch through all 3 phases."
- *
- * So the FAB phase decides what the camera does while a replay is loaded:
- *   Phase 1 - overview. The Dashboard fits the day's whole route; this layer
- *             leaves the camera alone so the driver can pan around freely.
- *   Phase 2 - follow. The camera tracks the replay dot at the current zoom, on
- *             playback AND on a scrub, which is how the driver's position at a
- *             moment in the day is shown.
- *   Phase 3 - close follow. Same tracking, pulled in to street level, which is
- *             the replay's stand-in for the live 'incomplete stops' view (a
- *             replayed day has no incomplete stops left to fit).
- *
- * A deliberate pan always wins: while window._userMapControlUntil is in the
- * future, or a finger is on the map, the camera is not moved.
- */
-export default function ReplayMarkerLayer() {
-  const replay = useRouteReplayState();
-  const map = useMap();
-  const [phase, setPhase] = useState(readPhase);
+const readClock = (ms) => replayClock(ms) || '';
 
-  // The phase lives in Dashboard state; window.__fabPhase mirrors it and the FAB
-  // announces every switch, so a phase change re-aims the camera immediately.
+const pointOf = (p) => (p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng))
+  ? { lat: Number(p.lat), lng: Number(p.lng) }
+  : null);
+
+const uniquePoints = (list) => {
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const p = pointOf(item);
+    if (!p) continue;
+    const key = `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(p);
+  }
+  return out;
+};
+
+export default function ReplayMarkerLayer() {
+  const map = useMap();
+  const replay = useRouteReplayState();
+  const [phase, setPhase] = useState(readPhase);
+  const lastApplyRef = useRef({ at: 0, key: '' });
+
   useEffect(() => {
     // The FAB dispatches on the click, before React has committed the new phase,
     // so window.__fabPhase still holds the old one. The event carries the phase.
@@ -54,50 +69,103 @@ export default function ReplayMarkerLayer() {
     return () => window.removeEventListener('fab-phase-changed', onChange);
   }, []);
 
-  // Keep the mirror honest even if something else changed the phase.
-  useEffect(() => {
-    const next = readPhase();
-    if (next !== phase) setPhase(next);
-  }, [replay.cursorMs, phase]);
-
   const frame = replay.active ? replayFrame() : null;
-  const lat = frame?.position?.lat;
-  const lng = frame?.position?.lng;
+  const cursorMs = Number.isFinite(frame?.cursorMs) ? frame.cursorMs : null;
+  const dot = pointOf(frame?.position);
+  const home = pointOf(replay.home);
+
+  const sets = useMemo(() => {
+    const track = replay.track;
+    if (!track || cursorMs == null) return { all: [], pending: [], next: null };
+    return stopsAt(track, cursorMs);
+  }, [replay.track, cursorMs]);
+
+  const nextId = sets.next?.id || '';
+  const pendingKey = sets.pending.map((s) => s.id).join(',');
+  const allKey = sets.all.map((s) => s.id).join(',');
+
+  // What this phase frames, in priority order.
+  const targets = useMemo(() => {
+    if (!replay.active || !dot) return [];
+    if (phase === 2) return uniquePoints([dot, sets.next]);
+    if (phase === 3) return uniquePoints([dot, ...sets.pending]);
+    return uniquePoints([dot, home, ...sets.all]);
+  }, [replay.active, dot, home, phase, sets, pendingKey, allKey]);
 
   useEffect(() => {
-    if (!map || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
-    if (phase === 1) return; // overview: the driver owns the camera
-    // A pan or pinch the driver made in the last few seconds wins.
+    if (!map || !replay.active || targets.length === 0) return;
+    // A finger on the map wins over the camera, exactly like the live phases.
     try {
-      if ((window._userMapControlUntil || 0) > Date.now()) return;
       if (window._isUserTouchingMap === true) return;
-    } catch { /* treat as no user control */ }
-    try {
-      if (phase === 3) {
-        const zoom = map.getZoom();
-        if (!Number.isFinite(zoom) || zoom < 16.5) {
-          map.setView([lat, lng], 16.5, { animate: true, duration: 0.35 });
-          return;
+      if ((window._userMapControlUntil || 0) > Date.now()) return;
+    } catch { /* no window */ }
+
+    const key = `${phase}|${nextId}|${pendingKey.length}|${allKey.length}|${targets.length}`;
+    const now = Date.now();
+    const isPhaseChange = lastApplyRef.current.key !== key;
+    // A replay tick is 200ms; re-framing every tick is seasick, so a moving dot
+    // re-frames at most twice a second while a phase change or a new next stop
+    // frames immediately.
+    if (!isPhaseChange && now - lastApplyRef.current.at < 500) return;
+    lastApplyRef.current = { at: now, key };
+
+    const apply = () => {
+      try {
+        if (targets.length === 1) {
+          map.panTo([targets[0].lat, targets[0].lng], { animate: true, duration: 0.4 });
+        } else {
+          map.fitBounds(targets.map((p) => [p.lat, p.lng]), {
+            padding: [56, 56],
+            animate: true,
+            duration: 0.5,
+            maxZoom: 16
+          });
         }
-      }
-      map.panTo([lat, lng], { animate: true, duration: 0.35, easeLinearity: 0.4 });
-    } catch { /* a camera move is cosmetic; the dot is already correct */ }
-  }, [map, lat, lng, phase, replay.playing, replay.cursorMs]);
+      } catch { /* the map may be mid-teardown */ }
+    };
 
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    apply();
+    // A FAB tap also bumps the Dashboard's own fit, and a child effect runs BEFORE
+    // the Dashboard's, so its live fit would land on top of ours. Re-apply once
+    // after it settles. Phase 1 is the one that needs it: phases 2 and 3 have no
+    // live fit to fight because the Dashboard stands them down during a replay.
+    if (isPhaseChange && phase === 1) {
+      const t = setTimeout(apply, 260);
+      return () => clearTimeout(t);
+    }
+    return undefined;
+  }, [map, replay.active, phase, targets, nextId, pendingKey, allKey]);
 
-  const { next } = stopsUpTo(replay.track, frame?.cursorMs);
-  const label = `${replayClock(frame?.cursorMs)}${next ? ` · next ${next.label}` : ' · route finished'}`;
+  if (!replay.active) return null;
 
   return (
-    <CircleMarker
-      center={[lat, lng]}
-      radius={10}
-      pathOptions={{ color: '#ffffff', weight: 3, fillColor: '#0284c7', fillOpacity: 1 }}
-    >
-      <Tooltip permanent direction="top" offset={[0, -10]} opacity={1}>
-        <span style={{ fontSize: 11, fontWeight: 700 }}>{label}</span>
-      </Tooltip>
-    </CircleMarker>
+    <>
+      {home && (
+        <CircleMarker
+          center={[home.lat, home.lng]}
+          radius={7}
+          pathOptions={{ color: '#ffffff', weight: 2, fillColor: '#0f172a', fillOpacity: 1 }}
+        >
+          <Tooltip direction="top" offset={[0, -6]}>
+            <span style={{ fontSize: 11, fontWeight: 700 }}>
+              Home{replay.driverName ? ` · ${replay.driverName}` : ''}
+            </span>
+          </Tooltip>
+        </CircleMarker>
+      )}
+      {dot && (
+        <CircleMarker
+          center={[dot.lat, dot.lng]}
+          radius={9}
+          pathOptions={{ color: '#ffffff', weight: 3, fillColor: '#0ea5e9', fillOpacity: 1 }}
+        >
+          <Tooltip permanent direction="top" offset={[0, -10]}>
+            <span style={{ fontSize: 11, fontWeight: 700 }}>
+              {readClock(cursorMs)}{sets.next ? ` · next ${sets.next.label || 'stop'}` : ' · route finished'}
+            </span>
+          </Tooltip>
+        </CircleMarker>
+      )}
+    </>
   );
 }
