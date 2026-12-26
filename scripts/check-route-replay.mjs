@@ -224,7 +224,7 @@ ok('the first leg starts at the on-duty time', robertLeg.samples[0].t === wall(9
 ok('the first leg ends at the arrival', robertLeg.samples[711].t === wall(10, 6));
 ok('the marker is halfway along at the halfway time', Math.abs(positionAt(robertLeg, wall(9, 50) + 30 * 1000).lat - robertLeg.samples[355].lat) < 2e-5);
 ok('the stored crumb clock is ignored for the replay', robertLeg.samples[711].t !== wall(9, 44));
-ok('playback runs at 30x, not 120x', /REPLAY_SPEED = 30/.test(read('src/components/simulator/replayStore.js')));
+ok('playback runs at the declared rate, not 120x', /REPLAY_SPEED = 60/.test(read('src/components/simulator/replayStore.js')));
 
 // ── waits are skipped faster (behaviour, not just wiring) ───────────────────
 const waitTrack = {
@@ -330,7 +330,8 @@ ok('the store writes no entity', !/entities\.[A-Za-z]+\.(create|update|delete|bu
 ok('the store calls no mutating function', !/functions\.invoke\(/.test(store));
 ok('the store never optimizes or calls HERE', !/findsequence|wps\.hereapi|performRouteOptimization|optimizeRemainingStops/i.test(store));
 ok('the store loads the app\'s own breadcrumb trail', /loadBreadcrumbsForDriver\(driverId, date\)/.test(store));
-ok('playback advances the clock at the declared speed', /REPLAY_TICK_MS \* REPLAY_SPEED \* boost \* direction/.test(store));
+ok('playback advances the clock at the declared speed', /REPLAY_TICK_MS \* REPLAY_SPEED \* boost \* speedScale \* direction/.test(store));
+
 ok('reaching an end pauses instead of running away', /playing: !atEnd/.test(store));
 ok('pressing play at the end rewinds', /cursor >= state\.track\.endMs\) cursor = state\.track\.startMs/.test(store));
 ok('a driver or date change leaves replay', /contextChanged && state\.active/.test(store));
@@ -346,9 +347,17 @@ const marker = read('src/components/dashboard/ReplayMarkerLayer.jsx');
 // while it is animating each move."
 ok('the glide stands down while the map zooms', /map\.on\('zoomstart', begin\)/.test(marker) && /map\._animatingZoom === true/.test(marker) && /const mapIsZooming = zoomingRef\.current === true/.test(marker));
 ok('a glide in flight finishes at once when a zoom begins', /The map began zooming mid-glide/.test(marker));
+// OWNER REQUEST (Dec 26 2026): "Lets doubly the play back speed and slow it back down once
+// the map has reached it max zoom level."
+ok('the base playback rate is doubled', /export const REPLAY_SPEED = 60;/.test(store));
+ok('the clock slows below today\'s 30x at the zoom ceiling', /export const REPLAY_ZOOMED_SPEED_SCALE = 0\.35;/.test(store) && 60 * 0.35 < 30 && /setReplaySpeedScale\(atCeiling \? REPLAY_ZOOMED_SPEED_SCALE : 1\)/.test(marker));
+ok('the camera tells the clock when it is at the ceiling', /atCeiling = Number\.isFinite\(z\) && z >= Math\.min\(REPLAY_MAX_ZOOM, map\.getMaxZoom\(\)\) - 0\.05;/.test(marker));
+ok('the speed is re-checked after every frame and every map move', /updateSpeedScale\(\);\n/.test(marker) && /const end = \(\) => \{ zoomingRef\.current = false; updateSpeedScale\(\); \};/.test(marker));
+ok('a torn-down replay leaves the clock at full speed', /setReplaySpeedScale\(1\);\n    \};\n  \}, \[map, updateSpeedScale\]\)/.test(marker) && /disarmReplay = \(\) => \{\n  speedScale = 1;/.test(store));
+ok('the camera and the clock share one ceiling', /const MAX_ZOOM = REPLAY_MAX_ZOOM;/.test(marker) && /export const REPLAY_MAX_ZOOM = 17\.5;/.test(marker));
 // OWNER REQUEST (Dec 26 2026): "we can speed up the time line when there are long waits at stops too."
 const storeSrc = read('src/components/simulator/replayStore.js');
-ok('the clock runs faster through a wait', /REPLAY_WAIT_BOOST = 8/.test(read('src/components/simulator/waitSpeed.js')) && /REPLAY_TICK_MS \* REPLAY_SPEED \* boost \* direction/.test(storeSrc));
+ok('the clock runs faster through a wait', /REPLAY_WAIT_BOOST = 8/.test(read('src/components/simulator/waitSpeed.js')) && /REPLAY_TICK_MS \* REPLAY_SPEED \* boost \* speedScale \* direction/.test(storeSrc));
 ok('only a wait of two minutes or more is skipped', /REPLAY_WAIT_MIN_MS = 2 \* 60 \* 1000/.test(read('src/components/simulator/waitSpeed.js')));
 // OWNER REQUEST (Dec 26 2026): "can we better animate between crumb jumps so the marker
 // slides along the path instead of jumping."
@@ -393,7 +402,7 @@ ok('the arrows are labelled as steps', /title="Step back"/.test(fabRow) && /titl
 // of a mirrored copy, and frames at the live phase-2 ceiling of 17.5.
 ok('the replay frames with the live padding helper', /buildPad\(getMapPadding, immersiveHidden\)/.test(marker));
 ok('the live padding values reach the map', /paddingTopLeft: pad\.paddingTopLeft/.test(marker) && /paddingBottomRight: pad\.paddingBottomRight/.test(marker));
-ok('the replay frames at the live phase-2 zoom ceiling', /const MAX_ZOOM = 17\.5;/.test(marker) && /maxZoom: MAX_ZOOM/.test(marker));
+ok('the replay frames at the live phase-2 zoom ceiling', /const MAX_ZOOM = REPLAY_MAX_ZOOM;/.test(marker) && /maxZoom: MAX_ZOOM/.test(marker) && /export const REPLAY_MAX_ZOOM = 17\.5;/.test(marker));
 // OWNER REPORT (Dec 26 2026): "The map zoom is still fighting the replay drivers markers
 // updates." A moving dot must PAN; the camera only zooms when the framing really needs a
 // different level, otherwise it zoom-animates on every tick and fights the marker.

@@ -26,7 +26,16 @@ export { isWaitAt, REPLAY_WAIT_BOOST, REPLAY_WAIT_MIN_MS };
 // OWNER REPORT (Dec 26 2026): "the actual play time when the playback is playing is way
 // too fast." Was 120x (2 minutes of the day per real second, a 10-hour route in 5
 // minutes); now 30x, so a route plays over about 15 minutes and the dot can be watched.
-export const REPLAY_SPEED = 30;
+// OWNER REQUEST (Dec 26 2026): "Lets doubly the play back speed and slow it back down once
+// the map has reached it max zoom level." So the base rate is doubled, and the clock runs at
+// REPLAY_ZOOMED_SPEED_SCALE of it while the replay camera is sitting at its zoom ceiling,
+// where fast movement is hard to follow.
+export const REPLAY_SPEED = 60;
+// OWNER REQUEST (Dec 26 2026): "At max zoom it should be slower then it currently is at
+// now." Today's rate was 30x, so the damped rate must land BELOW that, not back on it:
+// 0.35 x 60 = 21x, about 30% slower than the old pace, while the zoomed-out view runs at the
+// doubled 60x. One number to tune.
+export const REPLAY_ZOOMED_SPEED_SCALE = 0.35;
 // 5 ticks a second: enough for a smooth dot and an animated pan, and few enough
 // that the FAB row and the timeline bar are not re-rendering 8x a second on a
 // driver's phone while a replay plays.
@@ -70,6 +79,17 @@ let state = {
 
 let timer = null;
 
+/**
+ * The camera tells the clock how fast to run. ReplayMarkerLayer calls this whenever the map's
+ * zoom changes: 1 normally, REPLAY_ZOOMED_SPEED_SCALE once the camera is at its ceiling.
+ */
+let speedScale = 1;
+export const setReplaySpeedScale = (value) => {
+  const next = Number(value);
+  speedScale = Number.isFinite(next) && next > 0 ? next : 1;
+};
+export const getReplaySpeedScale = () => speedScale;
+
 export const getReplayState = () => state;
 
 export const subscribeReplay = (fn) => {
@@ -105,7 +125,7 @@ const startTimer = () => {
     // span, or in a dead gap where the driver recorded no movement (between legs, a
     // break), the dot is standing still, so the clock runs REPLAY_WAIT_BOOST times faster.
     const boost = isWaitAt(track, here) ? REPLAY_WAIT_BOOST : 1;
-    const next = here + REPLAY_TICK_MS * REPLAY_SPEED * boost * direction;
+    const next = here + REPLAY_TICK_MS * REPLAY_SPEED * boost * speedScale * direction;
     const atEnd = direction > 0 ? next >= track.endMs : next <= track.startMs;
     set({ cursorMs: clampCursor(next), playing: !atEnd, direction });
     if (atEnd) stopTimer();
@@ -199,6 +219,7 @@ export const armReplay = async () => {
 
 /** Leave replay entirely. */
 export const disarmReplay = () => {
+  speedScale = 1;
   stopTimer();
   set({ active: false, playing: false, cursorMs: null, track: null, error: null, loading: false });
 };

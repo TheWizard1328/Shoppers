@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import { CircleMarker, Tooltip, useMap } from 'react-leaflet';
 import { useRouteReplayState } from '@/components/simulator/useRouteReplayState';
-import { replayFrame, REPLAY_GLIDE_MS, REPLAY_GLIDE_MAX_M } from '@/components/simulator/replayStore';
+import { replayFrame, setReplaySpeedScale, REPLAY_GLIDE_MS, REPLAY_GLIDE_MAX_M, REPLAY_ZOOMED_SPEED_SCALE } from '@/components/simulator/replayStore';
 import { replayClock, stopsAt } from '@/components/simulator/routeReplayTrack';
 
 /**
@@ -79,6 +79,8 @@ const uniquePoints = (list) => {
 
 /** How far the required zoom may drift before the replay camera zooms again. */
 export const REPLAY_ZOOM_DEADBAND = 0.4;
+/** The zoom the replay camera stops zooming in at (live phase 2 parity). */
+export const REPLAY_MAX_ZOOM = 17.5;
 
 export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidden = false } = {}) {
   const map = useMap();
@@ -124,15 +126,36 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
   // held at the store position; when the zoom ends it snaps once, already in the right
   // place on the new scale, and gliding resumes on the next tick.
   const zoomingRef = useRef(false);
+  // The clock's speed follows the camera's zoom: full rate until the camera hits its
+  // ceiling, then REPLAY_ZOOMED_SPEED_SCALE of it.
+  const updateSpeedScale = useCallback(() => {
+    let atCeiling = false;
+    try {
+      const z = map.getZoom();
+      atCeiling = Number.isFinite(z) && z >= Math.min(REPLAY_MAX_ZOOM, map.getMaxZoom()) - 0.05;
+    } catch { /* the map may be mid-teardown */ }
+    setReplaySpeedScale(atCeiling ? REPLAY_ZOOMED_SPEED_SCALE : 1);
+  }, [map]);
   useEffect(() => {
     if (!map) return undefined;
     const begin = () => { zoomingRef.current = true; };
-    const end = () => { zoomingRef.current = false; };
+    // OWNER REQUEST (Dec 26 2026): "Lets doubly the play back speed and slow it back down
+    // once the map has reached it max zoom level." At the ceiling the camera is as close as
+    // it goes and the dot crosses the screen quickly, so the clock halves back down; zoomed
+    // out it runs at the doubled rate. moveend is included because a pan also changes what
+    // is on screen, and the check is cheap.
+    const end = () => { zoomingRef.current = false; updateSpeedScale(); };
     map.on('zoomstart', begin);
     map.on('zoomend', end);
     map.on('moveend', end);
-    return () => { map.off('zoomstart', begin); map.off('zoomend', end); map.off('moveend', end); };
-  }, [map]);
+    return () => {
+      map.off('zoomstart', begin);
+      map.off('zoomend', end);
+      map.off('moveend', end);
+      // A stopped or torn-down replay must never leave the clock damped.
+      setReplaySpeedScale(1);
+    };
+  }, [map, updateSpeedScale]);
   useEffect(() => {
     if (!replay.active || !dot) {
       animRef.current = null;
@@ -254,7 +277,7 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
         const pad = buildPad(getMapPadding, immersiveHidden);
         const pts = targets.map((t) => [t.lat, t.lng]);
         const bounds = L.latLngBounds(pts);
-        const MAX_ZOOM = 17.5;
+        const MAX_ZOOM = REPLAY_MAX_ZOOM;
         // OWNER REPORT (Dec 26 2026): "The map zoom is still fighting the replay drivers
         // markers updates." Phases 2 and 3 re-frame on EVERY replay move, and a fitBounds
         // re-zooms every time: as the dot moves, the dot+next-stop bounds change slightly,
@@ -298,6 +321,7 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
     };
 
     apply();
+    updateSpeedScale();
     // The move's own moveend lands a few hundred ms later; keep the programmatic
     // stamp fresh so that end-of-animation event cannot be mistaken for a gesture.
     let stampTimer = null;
@@ -311,7 +335,7 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
     // dot or home) and this layer's frame landed second. Phase 1 now stands the
     // live fit down for the whole of a replay, so there is exactly one move.
     return () => { if (stampTimer) clearTimeout(stampTimer); };
-  }, [map, replay.active, phase, targets, nextId, currentId, lastId, pendingKey, allKey, getMapPadding, immersiveHidden]);
+  }, [map, replay.active, phase, targets, nextId, currentId, lastId, pendingKey, allKey, getMapPadding, immersiveHidden, updateSpeedScale]);
 
   if (!replay.active) return null;
 
