@@ -369,9 +369,26 @@ ok('a stopped replay drops the zoom getter', /setReplayZoomProvider\(null\);/.te
 // OWNER REQUEST (Dec 26 2026): "also we can speed up the movement even at zoom 17 or greater
 // when on walking mode paths."
 // OWNER REQUEST (Dec 26 2026): "maybe we can also auto center the corrisponding stop card
-// too for each stop."
-ok('the replay centres the stop card of the stop it is at', /const target = at\.at \|\| at\.next \|\| null;/.test(marker) && /getElementById\(`stop-card-\$\{id\}`\)/.test(marker) && /inline: 'center'/.test(marker));
-ok('a card is centred once per stop, not every tick', /if \(!id \|\| centredStopRef\.current === id\) return;/.test(marker));
+// too for each stop", then "it should be the card that the replay marker is heading to that
+// auto centers."
+ok('the replay centres the card of the stop it is heading to', /const heading = at\.next \|\| null;/.test(marker) && /getElementById\(`stop-card-\$\{id\}`\)/.test(marker));
+ok('the rail is moved directly, not via scrollIntoView', /\/\(auto\|scroll\)\/\.test\(style\.overflowX\)/.test(marker) && /scroller\.scrollTo\(\{ left, behavior: fresh \? 'smooth' : 'auto' \}\)/.test(marker));
+ok('a card that is already centred is left alone', /if \(!fresh && Math\.abs\(offBy\) <= RAIL_CENTER_TOLERANCE_PX\) return;/.test(marker));
+ok('a card that has not mounted yet is retried, not marked done', /if \(!el\) return; \/\/ the card has not mounted yet/.test(marker));
+// The rail arithmetic itself, checked for real (no DOM needed).
+{
+  const rail = await import('../src/components/simulator/cardRailCenter.js');
+  const box = { left: 0, width: 340 };            // a phone-wide rail
+  const scroll = { scrollLeft: 200, scrollWidth: 3000, clientWidth: 340 };
+  // A card sitting 120px right of the middle needs the rail to scroll 120px further.
+  const right = rail.railScrollLeftFor({ cardRect: { left: 290, width: 60 }, boxRect: box, ...scroll });
+  // ... and a card 120px left of the middle needs 120px less.
+  const left = rail.railScrollLeftFor({ cardRect: { left: 50, width: 60 }, boxRect: box, ...scroll });
+  ok('a card right of centre scrolls the rail forward', Math.round(right) === 350);
+  ok('a card left of centre scrolls the rail back', Math.round(left) === 110);
+  ok('the rail never scrolls past its ends', rail.railScrollLeftFor({ cardRect: { left: 3000, width: 60 }, boxRect: box, ...scroll }) === 2660 && rail.railScrollLeftFor({ cardRect: { left: -900, width: 60 }, boxRect: box, ...scroll }) === 0);
+  ok('a centred card needs no move', rail.railOffBy({ left: 140, width: 60 }, box) === 0);
+}
 ok('a user card swipe beats the replay centring', /window\.__isUserCardSwipe === true\) return;/.test(marker) && /__suppressCardAutoCenterUntil/.test(marker));
 ok('a stop knows whether its leg is walked', /const walking = travelMode === 'pedestrian' \|\| travelMode === 'walking';/.test(trackSrc) && /travelMode,\n        walking,/.test(trackSrc));
 ok('the clock skips the damping on a walked leg', /isWalkingAt\(track, here, \{ cyclingAsWalking: winterCyclingAsWalkingSync\(\) \}\) \? 1/.test(store));

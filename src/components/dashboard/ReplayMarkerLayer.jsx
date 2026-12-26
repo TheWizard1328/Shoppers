@@ -5,6 +5,7 @@ import { useRouteReplayState } from '@/components/simulator/useRouteReplayState'
 import { replayFrame, setReplaySpeedScale, setReplayZoomProvider, REPLAY_GLIDE_MS, REPLAY_GLIDE_MAX_M, REPLAY_ZOOM_SLOW_FROM, REPLAY_ZOOMED_SPEED_SCALE } from '@/components/simulator/replayStore';
 import { replayClock, stopsAt } from '@/components/simulator/routeReplayTrack';
 import { isWaitAt } from '@/components/simulator/waitSpeed';
+import { RAIL_CENTER_TOLERANCE_PX, railOffBy, railScrollLeftFor } from '@/components/simulator/cardRailCenter';
 
 /**
  * The replay dot, the driver's home, and the camera for a Route Replay.
@@ -261,26 +262,59 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
   }, [replay.active, dot, home, phase, sets, pendingKey, allKey]);
 
   // OWNER REQUEST (Dec 26 2026): "maybe we can also auto center the corrisponding stop card
-  // too for each stop." As the replay reaches a stop, the stop-card rail scrolls that card to
-  // the middle, the same way the live completion flow centres the next card. Only the stop
-  // the replay is at (or heading to) is centred, and only when it CHANGES, so a playing clock
-  // does not re-scroll on every tick.
+  // too for each stop", then "it should be the card that the replay marker is heading to that
+  // auto centers." So the card is sets.next - the first stop the clock has not finished, which
+  // is the stop he is standing at while he is there and the next one ahead once it is
+  // completed - never the stop behind him.
+  //
+  // The first version used scrollIntoView and only fired once per stop, which failed in the
+  // app: the rail is its own horizontal scroller, and a touch anywhere (the Play button)
+  // stamps __suppressCardAutoCenterUntil for 3.5s, so the one attempt was swallowed and the
+  // stop was marked done anyway. Now the rail's own scroller is measured and moved directly,
+  // the attempt is repeated on the next tick until the card really is centred, and a stop is
+  // only remembered once it has actually been moved.
   const centredStopRef = useRef(null);
   useEffect(() => {
     if (!replay.active) { centredStopRef.current = null; return; }
     if (!frame?.track) return;
     const at = stopsAt(frame.track, frame.cursorMs);
-    const target = at.at || at.next || null;
-    const id = target?.id ? String(target.id) : null;
-    if (!id || centredStopRef.current === id) return;
-    centredStopRef.current = id;
+    const heading = at.next || null;
+    const id = heading?.id ? String(heading.id) : null;
+    if (!id) return;
     // A real card swipe or a recent swipe lock wins over the replay, exactly like the map.
     try {
       if (window.__isUserCardSwipe === true) return;
       if ((window.__suppressCardAutoCenterUntil || 0) > Date.now()) return;
     } catch { /* no window */ }
+    const fresh = centredStopRef.current !== id;
     const el = typeof document !== 'undefined' ? document.getElementById(`stop-card-${id}`) : null;
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    if (!el) return; // the card has not mounted yet - try again on the next tick
+    // The rail is the nearest ancestor that actually scrolls sideways.
+    let rail = el.parentElement;
+    let scroller = null;
+    while (rail && rail !== document.body) {
+      const style = typeof window !== 'undefined' ? window.getComputedStyle(rail) : null;
+      if (style && /(auto|scroll)/.test(style.overflowX) && rail.scrollWidth > rail.clientWidth + 4) { scroller = rail; break; }
+      rail = rail.parentElement;
+    }
+    if (!scroller) {
+      el.scrollIntoView({ behavior: fresh ? 'smooth' : 'auto', block: 'nearest', inline: 'center' });
+      centredStopRef.current = id;
+      return;
+    }
+    const cardRect = el.getBoundingClientRect();
+    const boxRect = scroller.getBoundingClientRect();
+    const offBy = railOffBy(cardRect, boxRect);
+    if (!fresh && Math.abs(offBy) <= RAIL_CENTER_TOLERANCE_PX) return; // already centred - leave it
+    const left = railScrollLeftFor({
+      cardRect,
+      boxRect,
+      scrollLeft: scroller.scrollLeft,
+      scrollWidth: scroller.scrollWidth,
+      clientWidth: scroller.clientWidth
+    });
+    scroller.scrollTo({ left, behavior: fresh ? 'smooth' : 'auto' });
+    centredStopRef.current = id;
   }, [replay.active, frame?.cursorMs, frame?.track]);
 
   useEffect(() => {
