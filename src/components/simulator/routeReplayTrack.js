@@ -101,13 +101,13 @@ export const buildStopTicks = (deliveries, dateKey) => {
  */
 export const buildReplayTrack = ({ current = [], historical = [], deliveries = [], date = '' } = {}) => {
   const samples = [];
-  const push = (lat, lng, t) => {
+  const push = (lat, lng, t, seg = null) => {
     if (isBadPoint(lat, lng)) return;
     if (!Number.isFinite(t) || t <= 0) return;
     const last = samples[samples.length - 1];
     // A repeated timestamp is the same instant: keep the first position.
     if (last && t <= last.t) return;
-    samples.push({ lat, lng, t });
+    samples.push({ lat, lng, t, seg });
   };
 
   // OWNER DIRECTIVE (Dec 26 2026): "we need to have it load the per stop slices
@@ -121,6 +121,19 @@ export const buildReplayTrack = ({ current = [], historical = [], deliveries = [
   for (const tick of stopTicks) {
     if (Number.isFinite(tick?.ms)) stopMsByOrder.set(String(tick.order ?? tick.stop_order ?? ''), tick.ms);
   }
+
+  // OWNER REPORT (Dec 26 2026): Robert's Dec 24 replay jumped several km off the
+  // path at 10:30, AFTER he had already arrived at the next stop. A leg's points must
+  // sit between leaving the previous stop (or going on duty, for the first leg) and
+  // arriving at this one, so each slice is bounded by that window.
+  const previousStopMs = (endMs) => {
+    if (!Number.isFinite(endMs)) return 0;
+    let best = 0;
+    for (const tick of stopTicks) {
+      if (Number.isFinite(tick?.ms) && tick.ms < endMs && tick.ms > best) best = tick.ms;
+    }
+    return best;
+  };
 
   const stitchSlices = () => {
     if (!Array.isArray(historical) || !historical.length) return;
@@ -137,7 +150,9 @@ export const buildReplayTrack = ({ current = [], historical = [], deliveries = [
       const filled = backfillTimestamps({
         timestamps: Array.isArray(rec?._tsArr) ? rec._tsArr : parseTsList(rec?.timestamps),
         count: coords.length,
-        endMs: stopMsByOrder.get(String(rec?.stop_order ?? '')) || 0
+        startMs: previousStopMs(stopMsByOrder.get(String(rec?.stop_order ?? '')) || 0),
+        endMs: stopMsByOrder.get(String(rec?.stop_order ?? '')) || 0,
+        enforceWindow: true
       });
       const ts = filled ? parseTsList(filled.timestamps) : [];
       coords.forEach((c, i) => {
@@ -148,16 +163,16 @@ export const buildReplayTrack = ({ current = [], historical = [], deliveries = [
         const lng = Number(Array.isArray(c) ? c[1] : c?.lng);
         const t = Number(ts[i]);
         if (isBadPoint(lat, lng) || !Number.isFinite(t) || t <= 0) return;
-        stitched.push({ lat, lng, t });
+        stitched.push({ lat, lng, t, seg: String(rec?.stop_order ?? '') });
       });
     }
     stitched.sort((a, b) => a.t - b.t);
-    for (const p of stitched) push(p.lat, p.lng, p.t);
+    for (const p of stitched) push(p.lat, p.lng, p.t, p.seg);
   };
 
   const stitchMaster = () => {
     if (!Array.isArray(current) || !current.length) return;
-    for (const p of current) push(Number(p?.lat), Number(p?.lng), Number(p?.timestamp));
+    for (const p of current) push(Number(p?.lat), Number(p?.lng), Number(p?.timestamp), 'master');
   };
 
   stitchSlices();
@@ -206,6 +221,14 @@ export const positionAt = (track, ms) => {
   }
   const a = samples[lo];
   const b = samples[hi];
+  // OWNER REPORT (Dec 26 2026): the replay jumped to "a point that is not even on the
+  // path". That is exactly what interpolating ACROSS two legs draws: the gap between
+  // the last point of one stop's slice and the first point of the next is a straight
+  // line the driver never drove. Hold the last recorded position instead, so the dot
+  // only ever sits on crumbs that exist.
+  if (a.seg != null && b.seg != null && a.seg !== b.seg) {
+    return { lat: a.lat, lng: a.lng, t: a.t };
+  }
   const span = b.t - a.t;
   const f = span > 0 ? (ms - a.t) / span : 0;
   return {

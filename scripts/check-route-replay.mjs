@@ -106,6 +106,38 @@ ok('the backfill leaves a complete list untouched', (() => {
 })());
 ok('the backfill interpolates the gaps it must', backfillTimestamps({ timestamps: '1000,0,0,4000', count: 4 }).timestamps === '1000,2000,3000,4000');
 ok('the backfill never invents a time without an anchor', backfillTimestamps({ timestamps: '', count: 3 }) === null);
+
+// ── OWNER REPORT Dec 26 2026: the Dec 24 10:30 jump ────────────────────────
+// "it suddenly jumps to several Km's farther down the path to a point that is not
+// even on the path ... at this point where the jump happens is actually after the
+// time where the driver actually arrived at the next stop. So ... it needs to take
+// into account the departure time of the previous stop ... and the actual arrival
+// time of the edited stop."
+const LEG_START = T0 + 10 * MIN;      // previous stop completed
+const LEG_END = T0 + 30 * MIN;        // this stop arrived
+// Stored times that belong to another span (what an edit leaves behind).
+const staleLeg = backfillTimestamps({ timestamps: [T0, 0, 0, T0 + 60 * MIN], count: 4, startMs: LEG_START, endMs: LEG_END, enforceWindow: true });
+ok('a leg stamped outside its window is re-spread inside it', staleLeg.windowed === true && staleLeg.firstMs === LEG_START && staleLeg.lastMs === LEG_END);
+ok('no leg point lands after the arrival time', parseTsList(staleLeg.timestamps).every((ms) => ms <= LEG_END));
+ok('no leg point lands before the departure time', parseTsList(staleLeg.timestamps).every((ms) => ms >= LEG_START));
+// Real times inside the window are still the truth; only the holes are filled.
+const goodLeg = backfillTimestamps({ timestamps: [T0 + 12 * MIN, 0, 0, T0 + 28 * MIN], count: 4, startMs: LEG_START, endMs: LEG_END, enforceWindow: true });
+ok('a leg stamped inside its window keeps its real times', goodLeg.windowed === false && goodLeg.firstMs === T0 + 12 * MIN && goodLeg.lastMs === T0 + 28 * MIN);
+// The replay must never draw a point between two legs: that line was never driven.
+const twoLegs = buildReplayTrack({
+  current: [],
+  historical: [
+    sliceRec(1, [[53.40, -113.50], [53.401, -113.501]], [T0 + 10 * MIN, T0 + 12 * MIN]),
+    sliceRec(2, [[53.60, -113.70], [53.601, -113.701]], [T0 + 28 * MIN, T0 + 30 * MIN])
+  ],
+  deliveries,
+  date: '2026-12-24'
+});
+const midGap = positionAt(twoLegs, T0 + 20 * MIN);
+ok('the gap between two legs holds the last real crumb', midGap.lat === 53.401 && midGap.lng === -113.501);
+ok('the replay bounds each slice by its own leg window', /startMs: previousStopMs\(/.test(read('src/components/simulator/routeReplayTrack.js')) && /enforceWindow: true/.test(read('src/components/simulator/routeReplayTrack.js')));
+ok('the viewer bounds each leg by departure and arrival', /const legWindowMs = useCallback/.test(viewer) && /enforceWindow: true/.test(viewer));
+ok('the viewer anchors on the stop times, not on record metadata alone', /stopTimeMs\(delivery\?\.actual_delivery_time, dateKey\)/.test(viewer));
 ok('the day bounds are the first and last breadcrumb', track.startMs === T0 && track.endMs === T0 + 60 * MIN);
 ok('a repeated timestamp is collapsed', buildReplayTrack({ current: [...current, { lat: 53.5, lng: -113.6, timestamp: T0 + 60 * MIN }], date: '2026-12-24' }).samples.length === 4);
 ok('a corrupt point is dropped', buildReplayTrack({ current: [...current, { lat: 53.5, lng: 0.0001, timestamp: T0 + 70 * MIN }], date: '2026-12-24' }).samples.length === 4);

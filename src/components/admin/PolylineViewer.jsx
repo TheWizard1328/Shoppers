@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { toValidRecordIds } from '@/components/utils/recordIdUtils';
 import { backfillTimestamps, parseTsList, timestampToMs } from '@/components/utils/breadcrumbTimestamps';
+import { stopTimeMs } from '@/components/simulator/routeReplayTrack';
 import { haversineKm as geoHaversineKm } from '@/components/utils/geoUtils';
 import { base44 } from '@/api/base44Client';
 import { MapContainer, Polyline, Marker, Popup, CircleMarker, useMap, useMapEvents } from 'react-leaflet';
@@ -1328,20 +1329,41 @@ export default function PolylineViewer({ users = [] }) {
   // have a time stamp." Every save now writes one timestamp per point: real fix
   // times are kept, the zeros an edit left behind are interpolated, and a slice
   // with no times at all is pinned to the stop's own completion time.
-  const buildTimestampList = useCallback((item, count, baseOverride = null) => {
-    if (!item || !count) return item?.timestamps || '';
+  // OWNER REPORT (Dec 26 2026): "on Dec 24 for Robert at around 10:30am ... it suddenly
+  // jumps ... to a point that is not even on the path ... at this point where the jump
+  // happens is actually after the time where the driver actually arrived at the next
+  // stop. So if the editor is reextrapolating the new time stamps it needs to take into
+  // account the departure time of the previous stop (or the time the driver went on duty
+  // for the first stop) and the actual arrival time of the edited stop."
+  //
+  // So a leg is bounded by the previous stop's completion and this stop's completion.
+  // Points stamped outside that window are re-spread across it rather than trusted.
+  const legWindowMs = useCallback((item) => {
     const delivery = resolveDeliveryForRecord(item);
-    const endMs = timestampToMs(delivery?.actual_delivery_time)
+    const dateKey = delivery?.delivery_date || item?.delivery_date;
+    const endMs = stopTimeMs(delivery?.actual_delivery_time, dateKey)
       || timestampToMs(item?.snapped_at)
       || timestampToMs(item?.created_date);
+    if (!endMs) return { startMs: 0, endMs: 0 };
+    const earlier = (deliveries || [])
+      .filter((d) => d && d.driver_id === item.driver_id && d.delivery_date === item.delivery_date)
+      .map((d) => stopTimeMs(d.actual_delivery_time, d.delivery_date))
+      .filter((ms) => Number.isFinite(ms) && ms > 0 && ms < endMs)
+      .sort((a, b) => a - b);
+    return { startMs: earlier.length ? earlier[earlier.length - 1] : 0, endMs };
+  }, [deliveries, resolveDeliveryForRecord]);
+
+  const buildTimestampList = useCallback((item, count, baseOverride = null) => {
+    if (!item || !count) return item?.timestamps || '';
+    const { startMs, endMs } = legWindowMs(item);
     const base = baseOverride != null
       ? parseTsList(baseOverride)
       : (isCleaningMode && focusedItem?.id === item.id && cleanedTsRef.current.length
         ? cleanedTsRef.current
         : parseTsList(item?.timestamps));
-    const filled = backfillTimestamps({ timestamps: base, count, endMs });
+    const filled = backfillTimestamps({ timestamps: base, count, startMs, endMs, enforceWindow: true });
     return filled?.timestamps || item?.timestamps || '';
-  }, [resolveDeliveryForRecord, isCleaningMode, focusedItem]);
+  }, [legWindowMs, isCleaningMode, focusedItem]);
 
   const handleSaveCrumbToDelivery = async (item) => {
     setIsSavingCrumb(true);

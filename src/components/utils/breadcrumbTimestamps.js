@@ -61,7 +61,8 @@ export const backfillTimestamps = ({
   count,
   endMs = 0,
   startMs = 0,
-  spacingMs = 5000
+  spacingMs = 5000,
+  enforceWindow = false
 } = {}) => {
   const total = Math.max(0, Math.floor(Number(count) || 0));
   if (!total) return null;
@@ -77,6 +78,33 @@ export const backfillTimestamps = ({
   // Already complete: nothing to invent, and the real times stay byte-identical.
   if (anchors.length === total && strictlyIncreasing(out)) {
     return { timestamps: out.join(','), filled: 0, anchors, firstMs: out[0], lastMs: out[out.length - 1] };
+  }
+
+  // ── LEG WINDOW ────────────────────────────────────────────────────────────
+  // OWNER REPORT (Dec 26 2026): "on Dec 24 for Robert at around 10:30am along the
+  // time line it suddenly jumps to several Km's farther down the path ... at this
+  // point where the jump happens is actually after the time where the driver
+  // actually arrived at the next stop. So ... it needs to take into account the
+  // departure time of the previous stop (or the time the driver went on duty for
+  // the first stop) and the actual arrival time of the edited stop."
+  //
+  // So a leg is BOUNDED: it cannot start before the driver left the previous stop
+  // (or went on duty, for the first leg) and it cannot end after he arrived at this
+  // one. When the stored times disagree with that window - an edit left them from
+  // the pre-edit point list, or they belong to another span - the whole leg is
+  // re-spread evenly across the window instead of trusting them, which is what put
+  // a point hours past the arrival and made the replay jump off the path.
+  const windowEnd = enforceWindow && Number(endMs) > 0 ? Number(endMs) : 0;
+  const windowStart = windowEnd
+    ? (Number(startMs) > 0 && Number(startMs) < windowEnd ? Number(startMs) : windowEnd - spacingMs * (total - 1))
+    : 0;
+  const outsideWindow = windowEnd > 0 && anchors.some((i) => out[i] < windowStart - 1000 || out[i] > windowEnd + 1000);
+
+  if (outsideWindow) {
+    const step = total > 1 ? (windowEnd - windowStart) / (total - 1) : 0;
+    for (let i = 0; i < total; i += 1) out[i] = Math.round(windowStart + step * i);
+    for (let i = 1; i < total; i += 1) if (!(out[i] > out[i - 1])) out[i] = out[i - 1] + 1;
+    return { timestamps: out.join(','), filled: total, anchors: anchors.length, firstMs: out[0], lastMs: out[total - 1], windowed: true };
   }
 
   const known = anchors.length;
@@ -121,6 +149,13 @@ export const backfillTimestamps = ({
     }
   }
 
+  if (windowEnd > 0) {
+    for (let i = 0; i < total; i += 1) {
+      if (out[i] < windowStart) out[i] = Math.round(windowStart);
+      else if (out[i] > windowEnd) out[i] = Math.round(windowEnd);
+    }
+  }
+
   // Never let two points share an instant (the replay collapses duplicates) and
   // never let the clock run backwards through the slice.
   for (let i = 1; i < total; i += 1) {
@@ -132,7 +167,7 @@ export const backfillTimestamps = ({
     for (let i = 1; i < total; i += 1) if (!(out[i] > out[i - 1])) out[i] = out[i - 1] + 1;
   }
 
-  return { timestamps: out.join(','), filled, anchors: known, firstMs: out[0], lastMs: out[total - 1] };
+  return { timestamps: out.join(','), filled, anchors: known, firstMs: out[0], lastMs: out[total - 1], windowed: false };
 };
 
 /** True when every one of `count` points already has a strictly increasing time. */
