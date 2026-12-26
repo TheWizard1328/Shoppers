@@ -177,18 +177,28 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
 
   const sets = useMemo(() => {
     const track = replay.track;
-    if (!track || cursorMs == null) return { all: [], pending: [], next: null };
+    if (!track || cursorMs == null) return { all: [], pending: [], next: null, current: null, last: null };
     return stopsAt(track, cursorMs);
   }, [replay.track, cursorMs]);
 
   const nextId = sets.next?.id || '';
+  const currentId = sets.current?.id || '';
+  const lastId = sets.last?.id || '';
   const pendingKey = sets.pending.map((s) => s.id).join(',');
   const allKey = sets.all.map((s) => s.id).join(',');
 
   // What this phase frames, in priority order.
   const targets = useMemo(() => {
     if (!replay.active || !dot) return [];
-    if (phase === 2) return uniquePoints([dot, sets.next]);
+    // OWNER REQUEST (Dec 26 2026): "Instead make Phase 2 always keep the current and last
+    // stop in view and not the Driver and next stop only." Phase 2 frames the stop he is at
+    // (or the last one he was at, between stops) together with the one before it, plus the
+    // dot. Before the first stop there is no pair yet, so it falls back to the dot and the
+    // next stop.
+    if (phase === 2) {
+      const pair = uniquePoints([dot, sets.current, sets.last]);
+      return pair.length >= 2 ? pair : uniquePoints([dot, sets.next]);
+    }
     if (phase === 3) return uniquePoints([dot, ...sets.pending]);
     return uniquePoints([dot, home, ...sets.all]);
   }, [replay.active, dot, home, phase, sets, pendingKey, allKey]);
@@ -201,7 +211,7 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
       if ((window._userMapControlUntil || 0) > Date.now()) return;
     } catch { /* no window */ }
 
-    const key = `${phase}|${nextId}|${pendingKey.length}|${allKey.length}|${targets.length}`;
+    const key = `${phase}|${nextId}|${currentId}|${lastId}|${pendingKey.length}|${allKey.length}|${targets.length}`;
     const now = Date.now();
     const isPhaseChange = lastApplyRef.current.key !== key;
     // A replay tick is 200ms; re-framing every tick is seasick, so a moving dot
@@ -301,7 +311,7 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
     // dot or home) and this layer's frame landed second. Phase 1 now stands the
     // live fit down for the whole of a replay, so there is exactly one move.
     return () => { if (stampTimer) clearTimeout(stampTimer); };
-  }, [map, replay.active, phase, targets, nextId, pendingKey, allKey, getMapPadding, immersiveHidden]);
+  }, [map, replay.active, phase, targets, nextId, currentId, lastId, pendingKey, allKey, getMapPadding, immersiveHidden]);
 
   if (!replay.active) return null;
 

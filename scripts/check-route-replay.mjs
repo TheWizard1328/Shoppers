@@ -446,7 +446,25 @@ ok('the replay layer reads the FAB phase', /window\.__fabPhase/.test(marker));
 // with the next stop, phase 3 the dot with every stop still ahead of the clock.
 ok('phase 1 frames the dot with home and the whole day', /return uniquePoints\(\[dot, home, \.\.\.sets\.all\]\)/.test(marker));
 ok('phase 1 draws the home marker', /Home\{replay\.driverName/.test(marker));
-ok('phase 2 frames the dot with the next stop', /if \(phase === 2\) return uniquePoints\(\[dot, sets\.next\]\)/.test(marker));
+// OWNER REQUEST (Dec 26 2026): "Instead make Phase 2 always keep the current and last
+// stop in view and not the Driver and next stop only."
+ok('phase 2 frames the current and last stop with the dot', /const pair = uniquePoints\(\[dot, sets\.current, sets\.last\]\)/.test(marker));
+ok('phase 2 falls back to the next stop before the first one', /return pair\.length >= 2 \? pair : uniquePoints\(\[dot, sets\.next\]\)/.test(marker));
+{
+  const st = (order, arrival, done) => ({ id: `s${order}`, order, arrivalMs: T0 + arrival * MIN, ms: T0 + done * MIN, lat: 53.5, lng: -113.5 });
+  const tr = { startMs: T0, endMs: T0 + 200 * MIN, samples: [], stops: [st(1, 10, 20), st(2, 40, 50), st(3, 70, 80)] };
+  const inside1 = stopsAt(tr, T0 + 15 * MIN);
+  ok('while he is at stop 1 it is the current stop', inside1.current?.order === 1 && inside1.at?.order === 1 && inside1.last === null);
+  const between = stopsAt(tr, T0 + 30 * MIN);
+  ok('between stops the last one he was at is current', between.current?.order === 1 && between.at === null);
+  const at2 = stopsAt(tr, T0 + 45 * MIN);
+  ok('at stop 2 the current is stop 2 and the last is stop 1', at2.current?.order === 2 && at2.last?.order === 1);
+  const after2 = stopsAt(tr, T0 + 60 * MIN);
+  ok('after stop 2 the pair is stop 2 and stop 1', after2.current?.order === 2 && after2.last?.order === 1);
+  const before = stopsAt(tr, T0 + 5 * MIN);
+  ok('before the first stop there is no pair yet', before.current === null && before.last === null && before.next?.order === 1);
+  ok('the pair holds steady between stops', between.current?.order === stopsAt(tr, T0 + 35 * MIN).current?.order);
+}
 ok('phase 3 frames the dot with every stop ahead of the clock', /if \(phase === 3\) return uniquePoints\(\[dot, \.\.\.sets\.pending\]\)/.test(marker));
 ok('the phase sets come from the replay clock', /stopsAt\(track, cursorMs\)/.test(marker));
 ok('a deliberate pan still wins over the follow', /_userMapControlUntil \|\| 0\) > Date\.now\(\)\) return;/.test(marker));

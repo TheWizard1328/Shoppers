@@ -50,7 +50,19 @@ export const stopsAt = (track, ms) => {
   const cursor = Number.isFinite(ms) ? ms : (track?.startMs ?? 0);
   const done = list.filter((s) => s.ms <= cursor);
   const pending = list.filter((s) => s.ms > cursor);
-  return { all: list, done, pending, next: pending[0] || null };
+  // OWNER REQUEST (Dec 26 2026): "Instead make Phase 2 always keep the current and last
+  // stop in view and not the Driver and next stop only." So the replay needs the stop he
+  // is AT (arrived, not yet completed) and the one he was at before it, not just the one
+  // ahead. `arrival` is the honest test for "reached": a stop completed from behind the
+  // wheel would otherwise only count once he was already gone.
+  const arrivedMs = (s) => (Number.isFinite(s?.arrivalMs) ? s.arrivalMs : s?.ms);
+  const reached = list.filter((s) => Number.isFinite(arrivedMs(s)) && arrivedMs(s) <= cursor);
+  const at = reached.filter((s) => Number.isFinite(s?.ms) && cursor < s.ms).pop() || null;
+  // The stop he is at, or - between stops - the last one he was at.
+  const current = at || reached[reached.length - 1] || null;
+  const currentIdx = current ? reached.indexOf(current) : -1;
+  const last = currentIdx > 0 ? reached[currentIdx - 1] : null;
+  return { all: list, done, pending, next: pending[0] || null, reached, at, current, last };
 };
 
 /** 'HH:MM' + the day key -> epoch ms on the Edmonton wall clock. */
