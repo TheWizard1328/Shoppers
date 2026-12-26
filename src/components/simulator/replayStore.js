@@ -28,9 +28,9 @@ export const REPLAY_SPEED = 120;
 // that the FAB row and the timeline bar are not re-rendering 8x a second on a
 // driver's phone while a replay plays.
 export const REPLAY_TICK_MS = 200;
-// OWNER REQUEST (Dec 26 2026): "The moves on the path are vary far apart. Each jump
-// is 5 min apart for the forward and back buttons. Maybe 1 min jumps would be better."
-export const REPLAY_STEP_MS = 60000;
+// OWNER REQUEST (Dec 26 2026): "lets make the forward and back buttons jump 15 sec."
+// (Was 5 minutes, then 1 minute.)
+export const REPLAY_STEP_MS = 15000;
 
 const listeners = new Set();
 
@@ -204,7 +204,7 @@ export const toggleReplayPlayback = () => {
   else playReplay(state.direction || 1);
 };
 
-/** One tap = one minute of the day, and it pauses so the map holds still. */
+/** One tap = 15 seconds of the day, and it pauses so the map holds still. */
 export const stepReplay = (direction = 1) => {
   if (!state.active || !state.track) return;
   stopTimer();

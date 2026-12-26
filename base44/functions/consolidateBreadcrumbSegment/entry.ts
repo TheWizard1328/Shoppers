@@ -160,6 +160,32 @@ function edmontonOffsetMs(utcMs) {
   }
 }
 
+// OWNER REPORT (Dec 26 2026): "the route viewer is still slicing and marking the last
+// time stamp on each leg at the actual delivery time instead of The arrival times."
+// The slice's final crumb is the stop's own pin, and it was stamped with dtMs (the
+// completion tap). The leg is the DRIVE to the stop, so that pin belongs at the ARRIVAL.
+// arrival_time is often minute-only ("HH:MM") on older writes, so it is resolved against
+// the delivery's own date here instead of being thrown away.
+function stopArrivalEpochMs(delivery, dtMs) {
+  if (!delivery) return null;
+  const raw = delivery.arrival_time;
+  if (raw == null || raw === '') return null;
+  let ms = null;
+  if (typeof raw === 'string' && /^\d{1,2}:\d{2}/.test(raw.trim()) && !/\d{4}-\d{2}-\d{2}/.test(raw)) {
+    const dateKey = String(delivery.delivery_date || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+      const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(raw.trim());
+      ms = deliveryTimeToEpochMs(`${dateKey} ${String(m[1]).padStart(2, '0')}:${m[2]}:${m[3] || '00'}`);
+    }
+  } else {
+    ms = deliveryTimeToEpochMs(raw);
+  }
+  if (ms == null) return null;
+  // Bad data: an arrival after the completion tap cannot be real.
+  if (dtMs != null && ms > dtMs + 60000) return null;
+  return ms;
+}
+
 function deliveryTimeToEpochMs(raw) {
   if (raw == null) return null;
   if (typeof raw === 'number' && Number.isFinite(raw)) {
@@ -834,14 +860,7 @@ async function handleSingle(base44, body) {
     for (const d of stops) {
       const coords = resolveDeliveryCoords(d, phoneToInterStore, patientMap, storeMap);
       const dtMs = deliveryTimeToEpochMs(d.actual_delivery_time);
-      // arrival_time is sometimes minute-only "HH:MM" with no date (older
-      // writes) — only trust full timestamps, and only if it is not AFTER the
-      // completion tap (bad data).
-      let arrMs = null;
-      if (typeof d.arrival_time === 'string' && /\d{4}-\d{2}-\d{2}/.test(d.arrival_time)) {
-        arrMs = deliveryTimeToEpochMs(d.arrival_time);
-        if (arrMs != null && dtMs != null && arrMs > dtMs + 60000) arrMs = null;
-      }
+      const arrMs = stopArrivalEpochMs(d, dtMs);
       if (coords) {
         stopsWithCoords.push({ delivery: d, coords, dtMs, arrMs });
       } else {
@@ -986,7 +1005,7 @@ async function handleSingle(base44, body) {
       } else if (win.closestIdx !== null && win.closestDist <= NEAR_MISS_MAX_M) {
         segPts = masterPoints.slice(cursorStart, win.closestIdx + 1).map((p) => [p[0], p[1], p[2] || 0]);
         if (anchorPoint) segPts.unshift(anchorPoint);
-        segPts.push([target.coords.lat, target.coords.lng, target.dtMs ?? 0]);
+        segPts.push([target.coords.lat, target.coords.lng, target.arrMs ?? target.dtMs ?? 0]);
         matchDistance = win.closestDist;
         method = 'incremental-near-miss-anchor';
       } else if (win.timePriorityIdx !== null) {
@@ -996,7 +1015,7 @@ async function handleSingle(base44, body) {
         segPts = masterPoints.slice(cursorStart, win.timePriorityIdx + 1).map((p) => [p[0], p[1], p[2] || 0]);
         if (anchorPoint) segPts.unshift(anchorPoint);
         const tpDist = haversineMeters(target.coords.lat, target.coords.lng, masterPoints[win.timePriorityIdx][0], masterPoints[win.timePriorityIdx][1]);
-        if (tpDist > MATCH_RADIUS_M) segPts.push([target.coords.lat, target.coords.lng, target.dtMs ?? 0]);
+        if (tpDist > MATCH_RADIUS_M) segPts.push([target.coords.lat, target.coords.lng, target.arrMs ?? target.dtMs ?? 0]);
         matchDistance = tpDist;
         method = 'incremental-time-priority';
       } else if (target.dtMs != null) {
@@ -1014,14 +1033,14 @@ async function handleSingle(base44, body) {
           segPts = masterPoints.slice(cursorStart, ubIdx + 1).map((p) => [p[0], p[1], p[2] || 0]);
           if (anchorPoint) segPts.unshift(anchorPoint);
           const ubDist = haversineMeters(target.coords.lat, target.coords.lng, masterPoints[ubIdx][0], masterPoints[ubIdx][1]);
-          if (ubDist > MATCH_RADIUS_M) segPts.push([target.coords.lat, target.coords.lng, target.dtMs ?? 0]);
+          if (ubDist > MATCH_RADIUS_M) segPts.push([target.coords.lat, target.coords.lng, target.arrMs ?? target.dtMs ?? 0]);
           matchDistance = ubDist;
           method = 'incremental-time-priority-unbounded';
         } else {
           const anchorCoords = cursor >= 0
             ? [masterPoints[cursor][0], masterPoints[cursor][1], masterPoints[cursor][2] || 0]
             : (anchorPoint || [masterPoints[0][0], masterPoints[0][1], masterPoints[0][2] || 0]);
-          segPts = [anchorCoords, [target.coords.lat, target.coords.lng, target.dtMs ?? 0]];
+          segPts = [anchorCoords, [target.coords.lat, target.coords.lng, target.arrMs ?? target.dtMs ?? 0]];
           matchDistance = win.closestDist;
           method = 'incremental-synthetic';
         }
@@ -1029,7 +1048,7 @@ async function handleSingle(base44, body) {
         const anchorCoords = cursor >= 0
           ? [masterPoints[cursor][0], masterPoints[cursor][1], masterPoints[cursor][2] || 0]
           : (anchorPoint || [masterPoints[0][0], masterPoints[0][1], masterPoints[0][2] || 0]);
-        segPts = [anchorCoords, [target.coords.lat, target.coords.lng, target.dtMs ?? 0]];
+        segPts = [anchorCoords, [target.coords.lat, target.coords.lng, target.arrMs ?? target.dtMs ?? 0]];
         matchDistance = win.closestDist;
         method = 'incremental-synthetic';
       }
@@ -1219,7 +1238,7 @@ async function handleSingle(base44, body) {
           // the closest approach and append the stop coords as the leg anchor.
           pts = masterPoints.slice(cursor, win.closestIdx + 1).map((p) => [p[0], p[1], p[2] || 0]);
           if (s === 0 && homePrepend) pts.unshift(homePrepend);
-          pts.push([stopLat, stopLng, swc.dtMs ?? 0]);
+          pts.push([stopLat, stopLng, swc.arrMs ?? swc.dtMs ?? 0]);
           matchDistance = win.closestDist;
           method = 'near-miss-anchor';
           boundaryIdx = win.closestIdx;
@@ -1232,7 +1251,7 @@ async function handleSingle(base44, body) {
           pts = masterPoints.slice(cursor, win.timePriorityIdx + 1).map((p) => [p[0], p[1], p[2] || 0]);
           if (s === 0 && homePrepend) pts.unshift(homePrepend);
           const tpDist = haversineMeters(stopLat, stopLng, masterPoints[win.timePriorityIdx][0], masterPoints[win.timePriorityIdx][1]);
-          if (tpDist > MATCH_RADIUS_M) pts.push([stopLat, stopLng, swc.dtMs ?? 0]);
+          if (tpDist > MATCH_RADIUS_M) pts.push([stopLat, stopLng, swc.arrMs ?? swc.dtMs ?? 0]);
           matchDistance = tpDist;
           method = 'time-priority';
           boundaryIdx = win.timePriorityIdx;
@@ -1255,7 +1274,7 @@ async function handleSingle(base44, body) {
             pts = masterPoints.slice(cursor, ubIdx + 1).map((p) => [p[0], p[1], p[2] || 0]);
             if (s === 0 && homePrepend) pts.unshift(homePrepend);
             const ubDist = haversineMeters(stopLat, stopLng, masterPoints[ubIdx][0], masterPoints[ubIdx][1]);
-            if (ubDist > MATCH_RADIUS_M) pts.push([stopLat, stopLng, swc.dtMs ?? 0]);
+            if (ubDist > MATCH_RADIUS_M) pts.push([stopLat, stopLng, swc.arrMs ?? swc.dtMs ?? 0]);
             matchDistance = ubDist;
             method = 'time-priority-unbounded';
             boundaryIdx = ubIdx;
@@ -1275,7 +1294,7 @@ async function handleSingle(base44, body) {
                 : (s === 0 && homePrepend
                   ? [homePrepend[0], homePrepend[1], homePrepend[2]]
                   : [stopLat, stopLng, 0]));
-            pts = [anchor, [stopLat, stopLng, swc.dtMs ?? 0]];
+            pts = [anchor, [stopLat, stopLng, swc.arrMs ?? swc.dtMs ?? 0]];
             matchDistance = win.closestDist;
             method = 'far-miss-synthetic';
             synthetic = true;
@@ -1295,7 +1314,7 @@ async function handleSingle(base44, body) {
               : (s === 0 && homePrepend
                 ? [homePrepend[0], homePrepend[1], homePrepend[2]]
                 : [stopLat, stopLng, 0]));
-          pts = [anchor, [stopLat, stopLng, swc.dtMs ?? 0]];
+          pts = [anchor, [stopLat, stopLng, swc.arrMs ?? swc.dtMs ?? 0]];
           matchDistance = win.closestDist;
           method = 'far-miss-synthetic';
           synthetic = true;

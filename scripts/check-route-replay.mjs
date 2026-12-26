@@ -137,6 +137,13 @@ const midGap = positionAt(twoLegs, T0 + 20 * MIN);
 ok('the gap between two legs holds the last real crumb', midGap.lat === 53.401 && midGap.lng === -113.501);
 ok('the replay bounds each slice by its own leg window', /startMs: previousStopMs\(/.test(read('src/components/simulator/routeReplayTrack.js')) && /enforceWindow: true/.test(read('src/components/simulator/routeReplayTrack.js')));
 ok('the viewer bounds each leg by departure and arrival', /const legWindowMs = useCallback/.test(viewer) && /enforceWindow: true/.test(viewer));
+// OWNER REPORT Dec 26 2026: the SLICER still stamped each leg's final crumb with the
+// completion tap. It now uses the arrival (minute-only arrivals resolved against the
+// delivery's own date), falling back to the completion only when no arrival exists.
+const slicer = read('base44/functions/consolidateBreadcrumbSegment/entry.ts');
+ok('the slicer resolves minute-only arrival times', /function stopArrivalEpochMs\(delivery, dtMs\)/.test(slicer));
+ok('the slicer stamps the leg pin at the arrival', /\[target\.coords\.lat, target\.coords\.lng, target\.arrMs \?\? target\.dtMs \?\? 0\]/.test(slicer) && /\[stopLat, stopLng, swc\.arrMs \?\? swc\.dtMs \?\? 0\]/.test(slicer));
+ok('no slicer pin is stamped with the completion alone', !/target\.coords\.lng, target\.dtMs \?\? 0\]/.test(slicer) && !/stopLng, swc\.dtMs \?\? 0\]/.test(slicer));
 ok('the viewer ends a leg at the arrival time', /const endMs = stopTimeMs\(delivery\?\.arrival_time, dateKey\)/.test(viewer));
 ok('the replay ends a leg at the arrival time', /const legEnd = stopArrivalByOrder\.get\(legKey\) \|\| stopMsByOrder\.get\(legKey\) \|\| 0;/.test(read('src/components/simulator/routeReplayTrack.js')));
 ok('the viewer anchors on the stop times, not on record metadata alone', /stopTimeMs\(delivery\?\.actual_delivery_time, dateKey\)/.test(viewer));
@@ -294,7 +301,7 @@ ok('the replay does not re-apply phase 1 on a timer', !/setTimeout\(apply, 260\)
 ok('phases 2 and 3 frame on every marker update', /if \(!isPhaseChange && phase === 1\) return;/.test(marker) && !/now - lastApplyRef\.current\.at < 500/.test(marker));
 ok('the follow move is shorter than a tick', /duration: phase === 1 \? 0\.5 : 0\.3/.test(marker));
 const fabRow = read('src/components/dashboard/RouteActionButtons.jsx');
-ok('one step is one minute of the route day', /REPLAY_STEP_MS = 60000/.test(read('src/components/simulator/replayStore.js')));
+ok('one step is 15 seconds of the route day', /REPLAY_STEP_MS = 15000/.test(read('src/components/simulator/replayStore.js')));
 ok('the arrows step one step instead of playing', /onClick=\{\(\) => stepReplay\(-1\)\}/.test(fabRow) && /onClick=\{\(\) => stepReplay\(1\)\}/.test(fabRow) && !/onClick=\{\(\) => playReplay/.test(fabRow));
 ok('the arrows are labelled as steps', /title="Step back"/.test(fabRow) && /title="Step forward"/.test(fabRow));
 // OWNER REPORT Dec 26 2026: the replay used none of the live padding values. It now
