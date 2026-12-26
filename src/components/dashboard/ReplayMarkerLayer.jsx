@@ -42,6 +42,13 @@ const buildPad = (getMapPadding, immersiveHidden) => {
   return { paddingTopLeft: [35, 120], paddingBottomRight: [35, 120] };
 };
 
+// Is the map-cycle FAB holding the map? Phases 2 and 3 lock it on purpose; the lock
+// is released the moment the user pans or pinches, and that is the signal to stop
+// following until the next FAB tap.
+const fabHoldsMap = () => {
+  try { return window.__fabIsLocked === true; } catch { return false; }
+};
+
 const readPhase = () => {
   try {
     const p = Number(window.__fabPhase);
@@ -130,6 +137,13 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
     // changes: it frames the whole day, so re-framing while the dot moves inside that
     // view would only jiggle the map.
     if (!isPhaseChange && phase === 1) return;
+    // OWNER REQUEST (Dec 26 2026): "We also need to make sure the map does not keep
+    // auto snapping back to the mapcycleFAB's phase if the FAB is not locked." While
+    // the FAB holds the map (phases 2 and 3), every marker move re-frames. The moment
+    // the user pans or pinches, the FAB releases the lock, and from then on the camera
+    // is the driver's until they tap the FAB again. A FAB tap always frames, even
+    // though the lock only lands on the mirror a commit later.
+    if (!isPhaseChange && !fabHoldsMap()) return;
     lastApplyRef.current = { at: now, key };
 
     const apply = () => {

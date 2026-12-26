@@ -223,6 +223,7 @@ ok('the replay does not re-apply phase 1 on a timer', !/setTimeout\(apply, 260\)
 ok('phases 2 and 3 frame on every marker update', /if \(!isPhaseChange && phase === 1\) return;/.test(marker) && !/now - lastApplyRef\.current\.at < 500/.test(marker));
 ok('the follow move is shorter than a tick', /duration: phase === 1 \? 0\.5 : 0\.3/.test(marker));
 const fabRow = read('src/components/dashboard/RouteActionButtons.jsx');
+ok('one step is one minute of the route day', /REPLAY_STEP_MS = 60000/.test(read('src/components/simulator/replayStore.js')));
 ok('the arrows step one step instead of playing', /onClick=\{\(\) => stepReplay\(-1\)\}/.test(fabRow) && /onClick=\{\(\) => stepReplay\(1\)\}/.test(fabRow) && !/onClick=\{\(\) => playReplay/.test(fabRow));
 ok('the arrows are labelled as steps', /title="Step back"/.test(fabRow) && /title="Step forward"/.test(fabRow));
 // OWNER REPORT Dec 26 2026: the replay used none of the live padding values. It now
@@ -237,9 +238,14 @@ ok('a lone dot is not centred with panTo', !/map\.panTo\(/.test(marker));
 // phases 2 and 3, so gating the follow on it meant a replay could never follow in
 // the very phase that means 'follow the driver'. Phase 1 (overview) is the stand-off
 // now, and a deliberate pan still wins.
-// The lock gate stays gone: the FAB holds it through phases 2 and 3, so gating the
-// camera on it would kill the very phases that mean 'follow the driver'.
-ok('the camera is gated by the FAB phase, not the FAB lock', !/__fabIsLocked/.test(marker) && /const targets = useMemo/.test(marker));
+// OWNER REQUEST Dec 26 2026: "We also need to make sure the map does not keep auto
+// snapping back to the mapcycleFAB's phase if the FAB is not locked." The follow is
+// gated on the FAB's own lock: it runs while the FAB holds the map and stops the
+// moment a pan or pinch releases it. (w727 removed a lock gate that never ran because
+// the lock was not mirrored then; this gate reads the mirror and a FAB tap bypasses
+// it, so a tap always frames.)
+ok('the follow needs the FAB to hold the map', /if \(!isPhaseChange && !fabHoldsMap\(\)\) return;/.test(marker));
+ok('a released FAB lock stops the camera snapping back', /return window\.__fabIsLocked === true/.test(marker));
 ok('a finger on the map beats the camera', /_isUserTouchingMap === true\) return;/.test(marker));
 ok('the map layer is mounted in DeliveryMap', /<ReplayMarkerLayer getMapPadding=\{getMapPadding\} immersiveHidden=\{immersiveHidden\} \/>/.test(map));
 // ── the MapCycleFAB reaches all three phases during a replay ────────────────
