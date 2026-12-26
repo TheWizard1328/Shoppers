@@ -65,8 +65,9 @@ module.exports = {
     // A bare stray 'dark' (or '.dark') no longer turns anything dark.
     darkMode: ['selector', ':is(html.dark-theme, html.auto-theme.dark) &'],
     // Dec 25 2026 (w726): unchanged globs, deliberately re-written so Tailwind
-    // rebuilds its content list instead of reusing one that still names a deleted
-    // page (src/pages/RouteSimulator.jsx, removed with the old Route Simulator).
+    // rebuilds its content list instead of reusing one that still names the page
+    // file deleted with the old Route Simulator. No path is named here on purpose:
+    // nothing in this tree should point at that removed file again.
     content: ["./index.html", "./src/**/*.{ts,tsx,js,jsx}"],
   theme: {
   	extend: {
