@@ -31,11 +31,12 @@ export { isWaitAt, REPLAY_WAIT_BOOST, REPLAY_WAIT_MIN_MS };
 // REPLAY_ZOOMED_SPEED_SCALE of it while the replay camera is sitting at its zoom ceiling,
 // where fast movement is hard to follow.
 export const REPLAY_SPEED = 60;
-// OWNER REQUEST (Dec 26 2026): "At max zoom it should be slower then it currently is at
-// now." Today's rate was 30x, so the damped rate must land BELOW that, not back on it:
-// 0.35 x 60 = 21x, about 30% slower than the old pace, while the zoomed-out view runs at the
-// doubled 60x. One number to tune.
-export const REPLAY_ZOOMED_SPEED_SCALE = 0.35;
+// OWNER REQUEST (Dec 26 2026): "at max zoom it is still too fast. Lets make it slow down at
+// zoom 17 instead." So the slow zone starts at 17, not at the 17.5 ceiling, and the damped
+// rate is well below the old 30x: 0.25 x 60 = 15x, half the pace he used to watch, while the
+// zoomed-out view still runs at the doubled 60x. Two numbers to tune.
+export const REPLAY_ZOOM_SLOW_FROM = 17;
+export const REPLAY_ZOOMED_SPEED_SCALE = 0.25;
 // 5 ticks a second: enough for a smooth dot and an animated pan, and few enough
 // that the FAB row and the timeline bar are not re-rendering 8x a second on a
 // driver's phone while a replay plays.
@@ -88,7 +89,27 @@ export const setReplaySpeedScale = (value) => {
   const next = Number(value);
   speedScale = Number.isFinite(next) && next > 0 ? next : 1;
 };
-export const getReplaySpeedScale = () => speedScale;
+/**
+ * OWNER REPORT (Dec 26 2026): "it needs to check the zoom before it continues after each
+ * stop because it seems to be restarting each new run at full speed even if the zoom it
+ * maxed." Map events alone were not enough - a new leg starts right after a wait, and if no
+ * zoomend/moveend had landed at that moment the clock kept the full rate. So the camera hands
+ * the store a live zoom getter and the CLOCK ITSELF checks the zoom on every tick, before it
+ * moves. The stored scale stays as the fallback for a replay with no map attached.
+ */
+let zoomProvider = null;
+export const setReplayZoomProvider = (fn) => {
+  zoomProvider = typeof fn === 'function' ? fn : null;
+};
+export const getReplaySpeedScale = () => {
+  if (zoomProvider) {
+    try {
+      const z = Number(zoomProvider());
+      if (Number.isFinite(z)) return z >= REPLAY_ZOOM_SLOW_FROM ? REPLAY_ZOOMED_SPEED_SCALE : 1;
+    } catch { /* a detached map falls back to the stored scale */ }
+  }
+  return speedScale;
+};
 
 export const getReplayState = () => state;
 
@@ -125,7 +146,10 @@ const startTimer = () => {
     // span, or in a dead gap where the driver recorded no movement (between legs, a
     // break), the dot is standing still, so the clock runs REPLAY_WAIT_BOOST times faster.
     const boost = isWaitAt(track, here) ? REPLAY_WAIT_BOOST : 1;
-    const next = here + REPLAY_TICK_MS * REPLAY_SPEED * boost * speedScale * direction;
+    // Checked per tick, so a new leg can never restart at the full rate while the map is
+    // already pulled in.
+    const speedScaleNow = getReplaySpeedScale();
+    const next = here + REPLAY_TICK_MS * REPLAY_SPEED * boost * speedScaleNow * direction;
     const atEnd = direction > 0 ? next >= track.endMs : next <= track.startMs;
     set({ cursorMs: clampCursor(next), playing: !atEnd, direction });
     if (atEnd) stopTimer();
@@ -220,6 +244,7 @@ export const armReplay = async () => {
 /** Leave replay entirely. */
 export const disarmReplay = () => {
   speedScale = 1;
+  zoomProvider = null;
   stopTimer();
   set({ active: false, playing: false, cursorMs: null, track: null, error: null, loading: false });
 };

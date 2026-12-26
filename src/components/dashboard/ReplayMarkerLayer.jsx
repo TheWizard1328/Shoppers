@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet';
 import { CircleMarker, Tooltip, useMap } from 'react-leaflet';
 import { useRouteReplayState } from '@/components/simulator/useRouteReplayState';
-import { replayFrame, setReplaySpeedScale, REPLAY_GLIDE_MS, REPLAY_GLIDE_MAX_M, REPLAY_ZOOMED_SPEED_SCALE } from '@/components/simulator/replayStore';
+import { replayFrame, setReplaySpeedScale, setReplayZoomProvider, REPLAY_GLIDE_MS, REPLAY_GLIDE_MAX_M, REPLAY_ZOOM_SLOW_FROM, REPLAY_ZOOMED_SPEED_SCALE } from '@/components/simulator/replayStore';
 import { replayClock, stopsAt } from '@/components/simulator/routeReplayTrack';
 
 /**
@@ -129,13 +129,24 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
   // The clock's speed follows the camera's zoom: full rate until the camera hits its
   // ceiling, then REPLAY_ZOOMED_SPEED_SCALE of it.
   const updateSpeedScale = useCallback(() => {
-    let atCeiling = false;
+    let pulledIn = false;
     try {
       const z = map.getZoom();
-      atCeiling = Number.isFinite(z) && z >= Math.min(REPLAY_MAX_ZOOM, map.getMaxZoom()) - 0.05;
+      // OWNER REQUEST (Dec 26 2026): "Lets make it slow down at zoom 17 instead."
+      pulledIn = Number.isFinite(z) && z >= REPLAY_ZOOM_SLOW_FROM - 0.001;
     } catch { /* the map may be mid-teardown */ }
-    setReplaySpeedScale(atCeiling ? REPLAY_ZOOMED_SPEED_SCALE : 1);
+    setReplaySpeedScale(pulledIn ? REPLAY_ZOOMED_SPEED_SCALE : 1);
   }, [map]);
+  // The clock also reads the zoom itself on every tick, so it can never carry a stale rate
+  // into a new leg after a stop (owner report, Dec 26 2026).
+  useEffect(() => {
+    if (!map) return undefined;
+    setReplayZoomProvider(() => {
+      try { return map.getZoom(); } catch { return null; }
+    });
+    updateSpeedScale();
+    return () => setReplayZoomProvider(null);
+  }, [map, updateSpeedScale]);
   useEffect(() => {
     if (!map) return undefined;
     const begin = () => { zoomingRef.current = true; };
