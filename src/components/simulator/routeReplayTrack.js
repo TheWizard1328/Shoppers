@@ -14,6 +14,7 @@
  * writes; the store feeds it and the map consumes it.
  */
 import { edmontonHHmm, edmontonWallToUTC, parseAnyTimestamp } from '../utils/albertaTime.js';
+import { backfillTimestamps, parseTsList } from '../utils/breadcrumbTimestamps.js';
 
 /**
  * A corrupt breadcrumb is the 1e7-overflow signature the app already guards
@@ -109,23 +110,40 @@ export const buildReplayTrack = ({ current = [], historical = [], deliveries = [
     samples.push({ lat, lng, t });
   };
 
-  if (Array.isArray(current) && current.length) {
-    for (const p of current) push(Number(p?.lat), Number(p?.lng), Number(p?.timestamp));
+  // OWNER DIRECTIVE (Dec 26 2026): "we need to have it load the per stop slices
+  // because those could be updated edited versions that the masters do not have."
+  // The slices are the edited source of truth — the Route Viewer's cleaning mode,
+  // the scissors and the resegment all rewrite slices — so the replay stitches the
+  // slices FIRST and only falls back to the master trail when a day has no usable
+  // slices (or they yield fewer than two points).
+  const stopTicks = buildStopTicks(deliveries, date);
+  const stopMsByOrder = new Map();
+  for (const tick of stopTicks) {
+    if (Number.isFinite(tick?.ms)) stopMsByOrder.set(String(tick.order ?? tick.stop_order ?? ''), tick.ms);
   }
 
-  if (samples.length < 2 && Array.isArray(historical) && historical.length) {
-    // No master trail for that day: stitch the per-stop slices in stop_order.
+  const stitchSlices = () => {
+    if (!Array.isArray(historical) || !historical.length) return;
     const ordered = [...historical].sort(
       (a, b) => Number(a?.stop_order ?? 0) - Number(b?.stop_order ?? 0)
     );
     const stitched = [];
     for (const rec of ordered) {
       const coords = Array.isArray(rec?._coords) ? rec._coords : [];
-      const ts = Array.isArray(rec?._tsArr) ? rec._tsArr : [];
+      if (!coords.length) continue;
+      // An edited slice can carry fewer timestamps than points (a cleaned point
+      // list, a hand-added point). Fill the holes here as well as at save time, so
+      // days edited BEFORE the viewer started filling them still replay cleanly.
+      const filled = backfillTimestamps({
+        timestamps: Array.isArray(rec?._tsArr) ? rec._tsArr : parseTsList(rec?.timestamps),
+        count: coords.length,
+        endMs: stopMsByOrder.get(String(rec?.stop_order ?? '')) || 0
+      });
+      const ts = filled ? parseTsList(filled.timestamps) : [];
       coords.forEach((c, i) => {
         // The shared decoder hands back { lat, lng } objects; a decoded pair can
         // also arrive as [lat, lng]. Read both, or every stitched point is
-        // undefined and the fallback track comes out empty.
+        // undefined and the stitched track comes out empty.
         const lat = Number(Array.isArray(c) ? c[0] : c?.lat);
         const lng = Number(Array.isArray(c) ? c[1] : c?.lng);
         const t = Number(ts[i]);
@@ -135,6 +153,17 @@ export const buildReplayTrack = ({ current = [], historical = [], deliveries = [
     }
     stitched.sort((a, b) => a.t - b.t);
     for (const p of stitched) push(p.lat, p.lng, p.t);
+  };
+
+  const stitchMaster = () => {
+    if (!Array.isArray(current) || !current.length) return;
+    for (const p of current) push(Number(p?.lat), Number(p?.lng), Number(p?.timestamp));
+  };
+
+  stitchSlices();
+  if (samples.length < 2) {
+    samples.length = 0;
+    stitchMaster();
   }
 
   const startMs = samples.length ? samples[0].t : null;
@@ -147,7 +176,7 @@ export const buildReplayTrack = ({ current = [], historical = [], deliveries = [
   // puts the stop where the driver really stood. No patient or store read, and it
   // works for pickups, inter-store legs and cycling markers alike.
   const bare = { samples, startMs, endMs };
-  const stops = buildStopTicks(deliveries, date).map((tick) => {
+  const stops = stopTicks.map((tick) => {
     const at = Number.isFinite(tick.ms) ? positionAt(bare, tick.ms) : null;
     return at ? { ...tick, lat: at.lat, lng: at.lng } : tick;
   });

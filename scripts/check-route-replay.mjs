@@ -28,6 +28,7 @@ import {
   stopTimeMs,
   replayClock
 } from '../src/components/simulator/routeReplayTrack.js';
+import { backfillTimestamps, parseTsList, hasCompleteTimestamps } from '../src/components/utils/breadcrumbTimestamps.js';
 import { edmontonWallToUTC } from '../src/components/utils/albertaTime.js';
 
 const root = process.cwd();
@@ -53,6 +54,58 @@ const deliveries = [
 const track = buildReplayTrack({ current, deliveries, date: '2026-12-24' });
 
 ok('the track is built from the master trail', track.hasTrack === true && track.samples.length === 4);
+
+// ── OWNER DIRECTIVE Dec 26 2026: slices first, master only as a fallback ────
+// "we need to have it load the per stop slices because those could be updated
+// edited versions that the masters do not have."
+const sliceRec = (order, pts, ts) => ({ stop_order: order, _coords: pts.map(([lat, lng]) => ({ lat, lng })), _tsArr: ts });
+const editedSlices = [
+  // Deliberately NOT where the master trail runs (53.50, -113.62): a slice edit
+  // moved this leg south, and the replay must follow the edit.
+  sliceRec(1, [[53.40, -113.50], [53.401, -113.501]], [T0, T0 + 10 * MIN]),
+  sliceRec(2, [[53.402, -113.502], [53.403, -113.503]], [T0 + 20 * MIN, T0 + 30 * MIN])
+];
+const sliceTrack = buildReplayTrack({ current, historical: editedSlices, deliveries, date: '2026-12-24' });
+// ── the Route Viewer fills the times when a save happens ────────────────────
+// OWNER REQUEST (Dec 26 2026): "we need to have the route viewer update the crumb
+// timestamps when the confirm import or the save bread crumbs are clicked, so that
+// all crumb points have a time stamp."
+const viewer = read('src/components/admin/PolylineViewer.jsx');
+ok('the viewer has one timestamp builder', /const buildTimestampList = useCallback\(/.test(viewer));
+ok('saving the overview breadcrumb fills the times', /const tsToSave = buildTimestampList\(item, points\.length\);/.test(viewer));
+ok('saving a stop slice fills the times', /const tsToSaveSlice = buildTimestampList\(item, points\.length\);/.test(viewer));
+ok('the slice save writes the filled list to the record', /timestamps: tsToSaveSlice, saved_to_route: true/.test(viewer));
+ok('confirm import sends a timestamp for every snapped point', /save_timestamps: snappedTimestamps/.test(viewer));
+ok('confirm import counts the points it is filling', /const snappedPointCount = Number\(snapPreview\.pointCount\)/.test(viewer));
+ok('the auto-save path fills the times too', /const autoTsSlice = buildTimestampList\(pending\.item, points\.length\);/.test(viewer) && /timestamps: autoTs,/.test(viewer));
+ok('the viewer no longer keeps a stale timestamp list on save', !/cleanedTsRef\.current\.length === points\.length \? cleanedTsRef\.current\.join/.test(viewer));
+ok('the slices win over the master trail', sliceTrack.samples.length === 4 && sliceTrack.samples[0].lat === 53.4);
+ok('the replay follows an edited slice, not the master', Math.abs(positionAt(sliceTrack, T0 + 25 * MIN).lat - 53.4025) < 1e-9);
+ok('the master is still the fallback when a day has no slices', (() => {
+  const noSlices = buildReplayTrack({ current, historical: [], deliveries, date: '2026-12-24' });
+  return noSlices.samples.length === 4 && noSlices.samples[0].lat === 53.5016;
+})());
+ok('a single-point slice set falls back to the master', (() => {
+  const thin = buildReplayTrack({ current, historical: [sliceRec(1, [[53.4, -113.5]], [T0])], deliveries, date: '2026-12-24' });
+  return thin.samples.length === 4 && thin.samples[0].lat === 53.5016;
+})());
+
+// An edited slice can carry more points than timestamps (a cleaned point list, a
+// hand-added point). The extra points used to be dropped; they are now filled.
+const ragged = [sliceRec(1, [[53.40, -113.50], [53.401, -113.501], [53.402, -113.502]], [T0, 0, 0])];
+const raggedTrack = buildReplayTrack({ current, historical: ragged, deliveries, date: '2026-12-24' });
+ok('untimed slice points are kept, not dropped', raggedTrack.samples.length === 3);
+ok('the filled points are strictly increasing', raggedTrack.samples.every((p, i, a) => i === 0 || p.t > a[i - 1].t));
+const untimed = [sliceRec(2, [[53.41, -113.51], [53.411, -113.511]], [0, 0])];
+const untimedTrack = buildReplayTrack({ current, historical: untimed, deliveries, date: '2026-12-24' });
+ok('a slice with no times at all is anchored to its stop completion', untimedTrack.samples.length === 2
+  && untimedTrack.samples[1].t === buildStopTicks(deliveries, '2026-12-24').find((x) => x.id === 'd2').ms);
+ok('the backfill leaves a complete list untouched', (() => {
+  const list = '1000,2000,3000';
+  return backfillTimestamps({ timestamps: list, count: 3 }).timestamps === list;
+})());
+ok('the backfill interpolates the gaps it must', backfillTimestamps({ timestamps: '1000,0,0,4000', count: 4 }).timestamps === '1000,2000,3000,4000');
+ok('the backfill never invents a time without an anchor', backfillTimestamps({ timestamps: '', count: 3 }) === null);
 ok('the day bounds are the first and last breadcrumb', track.startMs === T0 && track.endMs === T0 + 60 * MIN);
 ok('a repeated timestamp is collapsed', buildReplayTrack({ current: [...current, { lat: 53.5, lng: -113.6, timestamp: T0 + 60 * MIN }], date: '2026-12-24' }).samples.length === 4);
 ok('a corrupt point is dropped', buildReplayTrack({ current: [...current, { lat: 53.5, lng: 0.0001, timestamp: T0 + 70 * MIN }], date: '2026-12-24' }).samples.length === 4);
