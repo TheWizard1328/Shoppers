@@ -110,9 +110,19 @@ export const buildStopTicks = (deliveries, dateKey) => {
       // 1 should have a 39 min thickness bar too." `ms` is the completion; the band on the
       // bar runs from the arrival to it.
       const arrivalMs = stopTimeMs(d.arrival_time, dateKey);
+      // OWNER REQUEST (Dec 26 2026): "also we can speed up the movement even at zoom 17 or
+      // greater when on walking mode paths." The LEG INTO this stop is walked at a person's
+      // pace, so at a close zoom it crawls; the replay clock is allowed to run at full speed
+      // there. The mode is the stop's STORED transport_mode (the same source turnAutoZoom
+      // uses), never the winter substitution: a cycling stop routed as pedestrian in winter
+      // is still a bike leg. 'walking' is accepted as a spelling of pedestrian.
+      const travelMode = String(d.transport_mode || 'driving').toLowerCase();
+      const walking = travelMode === 'pedestrian' || travelMode === 'walking';
       return {
         id: d.id,
         order,
+        travelMode,
+        walking,
         ms,
         arrivalMs: Number.isFinite(arrivalMs) && arrivalMs > 0 && arrivalMs <= ms ? arrivalMs : null,
         status: String(d.status || ''),
@@ -325,6 +335,24 @@ export const timeAtProgress = (track, progress) => {
 };
 
 /** Which stop the replay is at, and which one is next. */
+/**
+ * OWNER REQUEST (Dec 26 2026): "also we can speed up the movement even at zoom 17 or greater
+ * when on walking mode paths." True when the leg the clock is on is walked. The leg in
+ * progress is the one INTO the stop he is at or heading to - that stop's own mode - and a
+ * gap between stops belongs to the stop ahead, exactly like phase 2's target.
+ */
+export const isWalkingAt = (track, ms, { cyclingAsWalking = false } = {}) => {
+  const at = stopsAt(track, ms);
+  const leg = at.at || at.next || null;
+  if (!leg) return false;
+  if (leg.walking === true) return true;
+  // Winter mode routes every cycling leg as pedestrian and shows the walking man for it
+  // (travelModeDisplay / WINTER_SUBSTITUTE_FOR_CYCLING), so a winter bike leg is really
+  // walked and is just as slow on the map. The caller passes the live winter flag; the
+  // stored mode is untouched.
+  return cyclingAsWalking === true && leg.travelMode === 'cycling';
+};
+
 export const stopsUpTo = (track, ms) => {
   const stops = track?.stops || [];
   if (!stops.length || !Number.isFinite(ms)) return { done: [], next: null };

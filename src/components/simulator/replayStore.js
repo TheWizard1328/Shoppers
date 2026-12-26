@@ -19,8 +19,11 @@
 import { base44 } from '@/api/base44Client';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
 import { loadBreadcrumbsForDriver } from '@/components/utils/breadcrumbsManager';
-import { buildReplayTrack, canReplayDay, positionAt, progressAt, timeAtProgress, stopTimeMs } from './routeReplayTrack';
+import { buildReplayTrack, canReplayDay, isWalkingAt, positionAt, progressAt, timeAtProgress, stopTimeMs } from './routeReplayTrack';
 import { isWaitAt, REPLAY_WAIT_BOOST, REPLAY_WAIT_MIN_MS } from './waitSpeed';
+// Winter mode routes cycling as walking and shows the walking man for it, so a winter bike
+// leg counts as a walked leg for the clock too.
+import { winterCyclingAsWalkingSync } from '@/components/utils/travelModeDisplay';
 export { isWaitAt, REPLAY_WAIT_BOOST, REPLAY_WAIT_MIN_MS };
 
 // OWNER REPORT (Dec 26 2026): "the actual play time when the playback is playing is way
@@ -147,8 +150,10 @@ const startTimer = () => {
     // break), the dot is standing still, so the clock runs REPLAY_WAIT_BOOST times faster.
     const boost = isWaitAt(track, here) ? REPLAY_WAIT_BOOST : 1;
     // Checked per tick, so a new leg can never restart at the full rate while the map is
-    // already pulled in.
-    const speedScaleNow = getReplaySpeedScale();
+    // already pulled in. OWNER REQUEST (Dec 26 2026): "also we can speed up the movement even
+    // at zoom 17 or greater when on walking mode paths." A walked leg crawls at a close zoom,
+    // so the damping is skipped there and the clock keeps the full rate.
+    const speedScaleNow = isWalkingAt(track, here, { cyclingAsWalking: winterCyclingAsWalkingSync() }) ? 1 : getReplaySpeedScale();
     const next = here + REPLAY_TICK_MS * REPLAY_SPEED * boost * speedScaleNow * direction;
     const atEnd = direction > 0 ? next >= track.endMs : next <= track.startMs;
     set({ cursorMs: clampCursor(next), playing: !atEnd, direction });

@@ -78,9 +78,24 @@ const uniquePoints = (list) => {
 };
 
 /** How far the required zoom may drift before the replay camera zooms again. */
-export const REPLAY_ZOOM_DEADBAND = 0.4;
+// OWNER DIAGNOSIS (Dec 26 2026): "the issue with the Auto zoom on every tick and the replay
+// drivers marker was that the zoom & pan animation were slower then the replay markers
+// animation was. It we make then update an animate at the same time it should be way more
+// fluid on mapCycle Phase 2 updating the map pan and zoom on each move." Right: the camera
+// eased over 0.3s while the dot glided in 0.2s, so the dot always arrived first and the map
+// kept catching up. Both now run over ONE duration, REPLAY_CAMERA_MS, started in the same
+// frame, so pan, zoom and dot move as one. The deadband only suppresses micro-churn below a
+// 0.02 zoom step; anything bigger is followed smoothly rather than in 0.4 jumps.
+export const REPLAY_ZOOM_DEADBAND = 0.02;
 /** The zoom the replay camera stops zooming in at (live phase 2 parity). */
 export const REPLAY_MAX_ZOOM = 17.5;
+/**
+ * OWNER DIAGNOSIS (Dec 26 2026): the camera was easing slower than the dot glided, so the
+ * marker always arrived first. The follow move now lasts exactly as long as the dot's glide
+ * (REPLAY_GLIDE_MS) and both are kicked off in the same animation frame, so a tick moves the
+ * marker, the pan and the zoom as one motion.
+ */
+export const REPLAY_CAMERA_MS = REPLAY_GLIDE_MS;
 
 export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidden = false } = {}) {
   const map = useMap();
@@ -126,6 +141,12 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
   // held at the store position; when the zoom ends it snaps once, already in the right
   // place on the new scale, and gliding resumes on the next tick.
   const zoomingRef = useRef(false);
+  // OWNER DIAGNOSIS (Dec 26 2026): the camera eased slower than the dot glided. Now that pan
+  // and zoom run over the dot's own glide duration, a replay-driven zoom must NOT stand the
+  // glide down any more - it is part of the same motion. This marks the window in which the
+  // replay itself is animating the map, so the glide keeps running through it while a user or
+  // Leaflet zoom still stands it down.
+  const followZoomUntilRef = useRef(0);
   // The clock's speed follows the camera's zoom: full rate until the camera hits its
   // ceiling, then REPLAY_ZOOMED_SPEED_SCALE of it.
   const updateSpeedScale = useCallback(() => {
@@ -185,7 +206,8 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
     }
     // A frame that zooms the map is drawn at the final position outright: the dot and the
     // zoom then move as one thing instead of two animations fighting.
-    const mapIsZooming = zoomingRef.current === true || (map && map._animatingZoom === true);
+    const replayDrivenZoom = typeof performance !== 'undefined' && performance.now() < followZoomUntilRef.current;
+    const mapIsZooming = !replayDrivenZoom && (zoomingRef.current === true || (map && map._animatingZoom === true));
     if (!from || mapIsZooming || !(metres <= REPLAY_GLIDE_MAX_M) || typeof requestAnimationFrame !== 'function') {
       animRef.current = to;
       setAnimDot(to);
@@ -193,8 +215,9 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
     }
     const started = Date.now();
     const step = () => {
-      if (zoomingRef.current === true || (map && map._animatingZoom === true)) {
-        // The map began zooming mid-glide: finish at the target right now.
+      const ownZoom = typeof performance !== 'undefined' && performance.now() < followZoomUntilRef.current;
+      if (!ownZoom && (zoomingRef.current === true || (map && map._animatingZoom === true))) {
+        // A zoom the replay did not start began mid-glide: finish at the target right now.
         animRef.current = to;
         setAnimDot(to);
         return;
@@ -236,6 +259,29 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
     if (phase === 3) return uniquePoints([dot, ...sets.pending]);
     return uniquePoints([dot, home, ...sets.all]);
   }, [replay.active, dot, home, phase, sets, pendingKey, allKey]);
+
+  // OWNER REQUEST (Dec 26 2026): "maybe we can also auto center the corrisponding stop card
+  // too for each stop." As the replay reaches a stop, the stop-card rail scrolls that card to
+  // the middle, the same way the live completion flow centres the next card. Only the stop
+  // the replay is at (or heading to) is centred, and only when it CHANGES, so a playing clock
+  // does not re-scroll on every tick.
+  const centredStopRef = useRef(null);
+  useEffect(() => {
+    if (!replay.active) { centredStopRef.current = null; return; }
+    if (!frame?.track) return;
+    const at = stopsAt(frame.track, frame.cursorMs);
+    const target = at.at || at.next || null;
+    const id = target?.id ? String(target.id) : null;
+    if (!id || centredStopRef.current === id) return;
+    centredStopRef.current = id;
+    // A real card swipe or a recent swipe lock wins over the replay, exactly like the map.
+    try {
+      if (window.__isUserCardSwipe === true) return;
+      if ((window.__suppressCardAutoCenterUntil || 0) > Date.now()) return;
+    } catch { /* no window */ }
+    const el = typeof document !== 'undefined' ? document.getElementById(`stop-card-${id}`) : null;
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+  }, [replay.active, frame?.cursorMs, frame?.track]);
 
   useEffect(() => {
     if (!map || !replay.active || targets.length === 0) return;
@@ -304,29 +350,39 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
         );
         const wantZoom = pts.length >= 2 ? Math.min(MAX_ZOOM, map.getBoundsZoom(bounds, false, padPoint)) : null;
         const zoomOff = wantZoom == null ? 0 : Math.abs(wantZoom - map.getZoom());
-        const needFit = isPhaseChange || zoomOff > REPLAY_ZOOM_DEADBAND;
-        if (needFit) {
+        // Phase 1 is a one-time framing, so it keeps its slower eased fit. Every follow
+        // frame in phases 2 and 3 animates pan AND zoom over REPLAY_CAMERA_MS, the same
+        // duration the dot glides over, so the marker and the map arrive together.
+        const followMs = phase === 1 ? 500 : REPLAY_CAMERA_MS;
+        if (isPhaseChange) {
+          if (typeof performance !== 'undefined') followZoomUntilRef.current = performance.now() + followMs + 60;
           map.fitBounds(bounds, {
             paddingTopLeft: pad.paddingTopLeft,
             paddingBottomRight: pad.paddingBottomRight,
             animate: true,
-            // A tick is 200ms while playing, so the follow move stays shorter than that:
-            // a 0.5s animation would still be easing when the next frame arrives.
-            duration: phase === 1 ? 0.5 : 0.3,
-            easeLinearity: 0.15,
+            duration: followMs / 1000,
+            easeLinearity: phase === 1 ? 0.15 : 1,
             // Live phase 2 fits driver + next stop at 17.5; every replay phase uses the
             // same ceiling so the framing reads the same as a live route.
             maxZoom: MAX_ZOOM
           });
         } else {
-          // Pan only, at the zoom the map already has, offset by the same padding so the
-          // dot keeps sitting where the padded fit would put it. Linear and shorter than a
-          // tick, so consecutive pans join into one continuous slide.
-          const z = map.getZoom();
+          // One setView carries the pan AND the zoom for this frame. The target zoom is the
+          // padded fit's zoom unless it is within the deadband of the current one, in which
+          // case the map keeps its level and only pans; either way the centre is computed at
+          // the TARGET zoom with the same padding offset, so the dot lands exactly where the
+          // padded fit would have put it.
+          const current = map.getZoom();
+          const z = wantZoom == null || Math.abs(wantZoom - current) <= REPLAY_ZOOM_DEADBAND ? current : wantZoom;
           const offX = ((pad.paddingTopLeft[0] || 0) - (pad.paddingBottomRight[0] || 0)) / 2;
           const offY = ((pad.paddingTopLeft[1] || 0) - (pad.paddingBottomRight[1] || 0)) / 2;
           const centre = map.unproject(map.project(bounds.getCenter(), z).subtract([offX, offY]), z);
-          map.setView(centre, z, { animate: true, duration: 0.2, easeLinearity: 1 });
+          // The dot glides over this same window, so the marker, the pan and the zoom are one
+          // motion (owner diagnosis, Dec 26 2026).
+          if (Math.abs(z - current) > 0.001 && typeof performance !== 'undefined') {
+            followZoomUntilRef.current = performance.now() + REPLAY_CAMERA_MS + 60;
+          }
+          map.setView(centre, z, { animate: true, duration: REPLAY_CAMERA_MS / 1000, easeLinearity: 1 });
         }
       } catch { /* the map may be mid-teardown */ }
     };

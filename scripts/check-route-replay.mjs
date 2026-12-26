@@ -345,8 +345,8 @@ const bar = read('src/components/dashboard/ReplayTimelineBar.jsx');
 const marker = read('src/components/dashboard/ReplayMarkerLayer.jsx');
 // OWNER REPORT (Dec 26 2026): "The marker is jumping still but only when the map zoomed
 // while it is animating each move."
-ok('the glide stands down while the map zooms', /map\.on\('zoomstart', begin\)/.test(marker) && /map\._animatingZoom === true/.test(marker) && /const mapIsZooming = zoomingRef\.current === true/.test(marker));
-ok('a glide in flight finishes at once when a zoom begins', /The map began zooming mid-glide/.test(marker));
+ok('the glide stands down for a zoom the replay did not start', /map\.on\('zoomstart', begin\)/.test(marker) && /map\._animatingZoom === true/.test(marker) && /const mapIsZooming = !replayDrivenZoom && \(zoomingRef\.current === true/.test(marker));
+ok('a glide in flight finishes at once when an outside zoom begins', /A zoom the replay did not start began mid-glide/.test(marker));
 // OWNER REQUEST (Dec 26 2026): "Lets doubly the play back speed and slow it back down once
 // the map has reached it max zoom level."
 ok('the base playback rate is doubled', /export const REPLAY_SPEED = 60;/.test(store));
@@ -355,9 +355,21 @@ ok('the clock slows well below the old 30x when pulled in', /export const REPLAY
 ok('the slow zone starts at zoom 17', /export const REPLAY_ZOOM_SLOW_FROM = 17;/.test(store) && /pulledIn = Number\.isFinite\(z\) && z >= REPLAY_ZOOM_SLOW_FROM - 0\.001;/.test(marker));
 // OWNER REPORT (Dec 26 2026): "it needs to check the zoom before it continues after each
 // stop because it seems to be restarting each new run at full speed even if the zoom it maxed."
-ok('the clock reads the map zoom on every tick', /const speedScaleNow = getReplaySpeedScale\(\);/.test(store) && /if \(zoomProvider\)/.test(store) && /z >= REPLAY_ZOOM_SLOW_FROM \? REPLAY_ZOOMED_SPEED_SCALE : 1/.test(store));
+ok('the clock reads the map zoom on every tick', /const speedScaleNow = isWalkingAt\(track, here, \{ cyclingAsWalking: winterCyclingAsWalkingSync\(\) \}\) \? 1 : getReplaySpeedScale\(\);/.test(store) && /if \(zoomProvider\)/.test(store) && /z >= REPLAY_ZOOM_SLOW_FROM \? REPLAY_ZOOMED_SPEED_SCALE : 1/.test(store));
 ok('the camera hands the clock a live zoom getter', /setReplayZoomProvider\(\(\) => \{/.test(marker) && /try \{ return map\.getZoom\(\); \} catch \{ return null; \}/.test(marker));
 ok('a stopped replay drops the zoom getter', /setReplayZoomProvider\(null\);/.test(marker) && /zoomProvider = null;/.test(store));
+// OWNER REQUEST (Dec 26 2026): "also we can speed up the movement even at zoom 17 or greater
+// when on walking mode paths."
+const trackSrc = read('src/components/simulator/routeReplayTrack.js');
+// OWNER REQUEST (Dec 26 2026): "maybe we can also auto center the corrisponding stop card
+// too for each stop."
+ok('the replay centres the stop card of the stop it is at', /const target = at\.at \|\| at\.next \|\| null;/.test(marker) && /getElementById\(`stop-card-\$\{id\}`\)/.test(marker) && /inline: 'center'/.test(marker));
+ok('a card is centred once per stop, not every tick', /if \(!id \|\| centredStopRef\.current === id\) return;/.test(marker));
+ok('a user card swipe beats the replay centring', /window\.__isUserCardSwipe === true\) return;/.test(marker) && /__suppressCardAutoCenterUntil/.test(marker));
+ok('a stop knows whether its leg is walked', /const walking = travelMode === 'pedestrian' \|\| travelMode === 'walking';/.test(trackSrc) && /travelMode,\n        walking,/.test(trackSrc));
+ok('the clock skips the zoom damping on a walked leg', /isWalkingAt\(track, here, \{ cyclingAsWalking: winterCyclingAsWalkingSync\(\) \}\) \? 1/.test(store));
+ok('a winter bike leg counts as walked', /cyclingAsWalking === true && leg\.travelMode === 'cycling'/.test(trackSrc));
+ok('the leg in progress decides walking, not the stop behind', /const leg = at\.at \|\| at\.next \|\| null;/.test(trackSrc) && /export const isWalkingAt = \(track, ms, \{ cyclingAsWalking = false \} = \{\}\) =>/.test(trackSrc));
 ok('the speed is re-checked after every frame and every map move', /updateSpeedScale\(\);\n/.test(marker) && /const end = \(\) => \{ zoomingRef\.current = false; updateSpeedScale\(\); \};/.test(marker));
 ok('a torn-down replay leaves the clock at full speed', /setReplaySpeedScale\(1\);\n    \};\n  \}, \[map, updateSpeedScale\]\)/.test(marker) && /disarmReplay = \(\) => \{\n  speedScale = 1;/.test(store));
 ok('the camera and the clock share one ceiling', /const MAX_ZOOM = REPLAY_MAX_ZOOM;/.test(marker) && /export const REPLAY_MAX_ZOOM = 17\.5;/.test(marker));
@@ -398,7 +410,12 @@ ok('the replay does not re-apply phase 1 on a timer', !/setTimeout\(apply, 260\)
 // OWNER REQUEST Dec 26 2026: phases 2 and 3 follow on EVERY marker update, and the
 // arrows step instead of starting playback.
 ok('phases 2 and 3 frame on every marker update', /if \(!isPhaseChange && phase === 1\) return;/.test(marker) && !/now - lastApplyRef\.current\.at < 500/.test(marker));
-ok('the follow move is shorter than a tick', /duration: phase === 1 \? 0\.5 : 0\.3/.test(marker));
+// OWNER DIAGNOSIS (Dec 26 2026): "the zoom & pan animation were slower then the replay
+// markers animation was. It we make then update an animate at the same time it should be way
+// more fluid on mapCycle Phase 2 updating the map pan and zoom on each move."
+ok('the follow move lasts exactly as long as the dot glide', /export const REPLAY_CAMERA_MS = REPLAY_GLIDE_MS;/.test(marker) && /const followMs = phase === 1 \? 500 : REPLAY_CAMERA_MS;/.test(marker) && /duration: REPLAY_CAMERA_MS \/ 1000, easeLinearity: 1/.test(marker));
+ok('phase 2 and 3 animate the zoom with the pan', /const z = wantZoom == null \|\| Math\.abs\(wantZoom - current\) <= REPLAY_ZOOM_DEADBAND \? current : wantZoom;/.test(marker) && /map\.setView\(centre, z, \{ animate: true/.test(marker));
+ok('a replay-driven zoom keeps the dot gliding', /const replayDrivenZoom = typeof performance !== 'undefined' && performance\.now\(\) < followZoomUntilRef\.current;/.test(marker) && /const mapIsZooming = !replayDrivenZoom &&/.test(marker));
 const fabRow = read('src/components/dashboard/RouteActionButtons.jsx');
 ok('one step is five breadcrumb points', /REPLAY_STEP_POINTS = 5/.test(read('src/components/simulator/replayStore.js')) && /idx \+ dir \* REPLAY_STEP_POINTS/.test(read('src/components/simulator/replayStore.js')));
 ok('the arrows step one step instead of playing', /onClick=\{\(\) => stepReplay\(-1\)\}/.test(fabRow) && /onClick=\{\(\) => stepReplay\(1\)\}/.test(fabRow) && !/onClick=\{\(\) => playReplay/.test(fabRow));
@@ -412,10 +429,10 @@ ok('the replay frames at the live phase-2 zoom ceiling', /const MAX_ZOOM = REPLA
 // OWNER REPORT (Dec 26 2026): "The map zoom is still fighting the replay drivers markers
 // updates." A moving dot must PAN; the camera only zooms when the framing really needs a
 // different level, otherwise it zoom-animates on every tick and fights the marker.
-ok('a moving dot pans instead of re-zooming every tick', /const needFit = isPhaseChange \|\| zoomOff > REPLAY_ZOOM_DEADBAND;/.test(marker) && /map\.setView\(centre, z, \{ animate: true, duration: 0\.2, easeLinearity: 1 \}\)/.test(marker));
+ok('a moving dot pans at the current zoom when no zoom change is needed', /Math\.abs\(wantZoom - current\) <= REPLAY_ZOOM_DEADBAND \? current : wantZoom/.test(marker));
 ok('the pan keeps the live padding offset', /const centre = map\.unproject\(map\.project\(bounds\.getCenter\(\), z\)\.subtract\(\[offX, offY\]\), z\);/.test(marker));
 ok('a single target never re-zooms the camera', /const wantZoom = pts\.length >= 2 \?/.test(marker));
-ok('the zoom deadband is small enough to still reframe when needed', /REPLAY_ZOOM_DEADBAND = 0\.4/.test(marker));
+ok('the zoom deadband only suppresses micro-churn', /REPLAY_ZOOM_DEADBAND = 0\.02/.test(marker));
 ok('getMapPadding is plumbed to the map', /getMapPadding=\{getMapPadding\}/.test(read('src/components/dashboard/DeliveryMap.jsx')) && /getMapPadding,/.test(read('src/components/dashboard/MapSection.jsx')) && /getMapPadding=\{getMapPadding\}/.test(read('src/components/dashboard/DashboardView.jsx')));
 ok('a lone dot is not centred with panTo', !/map\.panTo\(/.test(marker));
 // The lock gate is GONE on purpose: the FAB locks the map for the whole of
