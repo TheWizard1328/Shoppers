@@ -274,8 +274,9 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
   // the attempt is repeated on the next tick until the card really is centred, and a stop is
   // only remembered once it has actually been moved.
   const centredStopRef = useRef(null);
+  const centreAskedAtRef = useRef(0);
   useEffect(() => {
-    if (!replay.active) { centredStopRef.current = null; return; }
+    if (!replay.active) { centredStopRef.current = null; centreAskedAtRef.current = 0; return; }
     if (!frame?.track) return;
     const at = stopsAt(frame.track, frame.cursorMs);
     const heading = at.next || null;
@@ -286,10 +287,36 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
       if (window.__isUserCardSwipe === true) return;
       if ((window.__suppressCardAutoCenterUntil || 0) > Date.now()) return;
     } catch { /* no window */ }
-    const fresh = centredStopRef.current !== id;
+    // OWNER REPORT (Dec 26 2026): "the stop cards are still not auto centering once the next
+    // stop has started." The rail has its OWN working centring - the app dispatches
+    // centerStopCard with a deliveryId and HorizontalStopCards scrolls its containerRef with
+    // scrollToCenterCard. That is the path a marker tap already uses, so the replay asks for
+    // the same thing instead of guessing at the scroller itself. fromMarkerClick skips the
+    // map repositioning, because the replay camera owns the map.
+    //
+    // The dispatch must NOT wait for a `stop-card-<id>` element: most replay stops are patient
+    // stops and the rail's cards are their pickup containers, so that element does not exist.
+    // StopCardsSection maps the stop to its card (PUID) and fires centerStopCard itself.
+    if (centredStopRef.current !== id) {
+      centredStopRef.current = id;
+      centreAskedAtRef.current = Date.now();
+      try {
+        // Ask for the stop first. If the stop IS a pickup it has a card of its own; if it is a
+        // patient stop the rail resolves it through the PUID to the pickup card that owns it.
+        window.dispatchEvent(new CustomEvent('replayFocusStop', {
+          detail: { deliveryId: id, puid: heading?.puid || '', stopOrder: heading?.order ?? null }
+        }));
+        window.dispatchEvent(new CustomEvent('centerStopCard', { detail: { deliveryId: id, fromMarkerClick: true } }));
+      } catch { /* no window */ }
+      return;
+    }
+
+    // Fallback, only if the app's own centring did not take: after 600ms, measure the card
+    // against the rail that really scrolls sideways and move it directly. The 8px tolerance
+    // means a card that is already in the middle is never touched again.
+    if (Date.now() - centreAskedAtRef.current < 600) return;
     const el = typeof document !== 'undefined' ? document.getElementById(`stop-card-${id}`) : null;
-    if (!el) return; // the card has not mounted yet - try again on the next tick
-    // The rail is the nearest ancestor that actually scrolls sideways.
+    if (!el) return; // a patient stop has no card of its own; the PUID mapping covers it
     let rail = el.parentElement;
     let scroller = null;
     while (rail && rail !== document.body) {
@@ -297,15 +324,11 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
       if (style && /(auto|scroll)/.test(style.overflowX) && rail.scrollWidth > rail.clientWidth + 4) { scroller = rail; break; }
       rail = rail.parentElement;
     }
-    if (!scroller) {
-      el.scrollIntoView({ behavior: fresh ? 'smooth' : 'auto', block: 'nearest', inline: 'center' });
-      centredStopRef.current = id;
-      return;
-    }
+    if (!scroller) return;
     const cardRect = el.getBoundingClientRect();
     const boxRect = scroller.getBoundingClientRect();
     const offBy = railOffBy(cardRect, boxRect);
-    if (!fresh && Math.abs(offBy) <= RAIL_CENTER_TOLERANCE_PX) return; // already centred - leave it
+    if (Math.abs(offBy) <= RAIL_CENTER_TOLERANCE_PX) return; // already centred - leave it alone
     const left = railScrollLeftFor({
       cardRect,
       boxRect,
@@ -313,8 +336,8 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
       scrollWidth: scroller.scrollWidth,
       clientWidth: scroller.clientWidth
     });
-    scroller.scrollTo({ left, behavior: fresh ? 'smooth' : 'auto' });
-    centredStopRef.current = id;
+    scroller.scrollTo({ left, behavior: 'auto' });
+    centreAskedAtRef.current = Date.now();
   }, [replay.active, frame?.cursorMs, frame?.track]);
 
   useEffect(() => {

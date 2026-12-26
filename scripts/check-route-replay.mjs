@@ -327,6 +327,7 @@ ok('no driver cannot be replayed', canReplayDay({ driverId: '', dateKey: '2026-1
 // ── the store is read only and time-boxed ───────────────────────────────────
 const store = read('src/components/simulator/replayStore.js');
 const trackSrc = read('src/components/simulator/routeReplayTrack.js');
+const cardsSection = read('src/components/dashboard/StopCardsSection.jsx');
 ok('the store writes no entity', !/entities\.[A-Za-z]+\.(create|update|delete|bulkCreate|bulkUpdate)/.test(store));
 ok('the store calls no mutating function', !/functions\.invoke\(/.test(store));
 ok('the store never optimizes or calls HERE', !/findsequence|wps\.hereapi|performRouteOptimization|optimizeRemainingStops/i.test(store));
@@ -372,9 +373,18 @@ ok('a stopped replay drops the zoom getter', /setReplayZoomProvider\(null\);/.te
 // too for each stop", then "it should be the card that the replay marker is heading to that
 // auto centers."
 ok('the replay centres the card of the stop it is heading to', /const heading = at\.next \|\| null;/.test(marker) && /getElementById\(`stop-card-\$\{id\}`\)/.test(marker));
-ok('the rail is moved directly, not via scrollIntoView', /\/\(auto\|scroll\)\/\.test\(style\.overflowX\)/.test(marker) && /scroller\.scrollTo\(\{ left, behavior: fresh \? 'smooth' : 'auto' \}\)/.test(marker));
-ok('a card that is already centred is left alone', /if \(!fresh && Math\.abs\(offBy\) <= RAIL_CENTER_TOLERANCE_PX\) return;/.test(marker));
-ok('a card that has not mounted yet is retried, not marked done', /if \(!el\) return; \/\/ the card has not mounted yet/.test(marker));
+// OWNER REPORT (Dec 26 2026): "the stop cards are still not auto centering once the next
+// stop has started." The rail already has a working centring path (the app's own
+// centerStopCard event -> containerRef -> scrollToCenterCard), so the replay asks for that.
+ok('a stop tick carries the PUID of the pickup that owns it', /puid: String\(d\.puid \|\| d\.stop_id \|\| ''\)/.test(trackSrc));
+ok('the replay announces the stop it is heading to', /new CustomEvent\('replayFocusStop'/.test(marker) && /puid: heading\?\.puid \|\| ''/.test(marker));
+// The rail's cards are pickup containers, so a patient stop's id matches no card: this is the
+// mapping that was missing (owner report Dec 26 2026).
+ok('the rail resolves a stop to the card that owns it', /addEventListener\('replayFocusStop'/.test(cardsSection) && /d\.stop_id === puid \|\| d\.puid === puid/.test(cardsSection) && /Number\(d\.stop_order\) === Number\(stopOrder\)/.test(cardsSection));
+ok('the replay asks the rail to centre the heading-to card', /window\.dispatchEvent\(new CustomEvent\('centerStopCard', \{ detail: \{ deliveryId: id, fromMarkerClick: true \} \}\)\)/.test(marker));
+ok('the direct rail scroll is only a fallback', /if \(Date\.now\(\) - centreAskedAtRef\.current < 600\) return;/.test(marker) && /scroller\.scrollTo\(\{ left, behavior: 'auto' \}\)/.test(marker));
+ok('a card that is already centred is left alone', /if \(Math\.abs\(offBy\) <= RAIL_CENTER_TOLERANCE_PX\) return;/.test(marker));
+ok('the dispatch does not wait for a card element a patient stop never has', marker.indexOf("new CustomEvent('replayFocusStop'") < marker.indexOf('a patient stop has no card of its own'));
 // The rail arithmetic itself, checked for real (no DOM needed).
 {
   const rail = await import('../src/components/simulator/cardRailCenter.js');

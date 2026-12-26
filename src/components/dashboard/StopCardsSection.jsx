@@ -213,6 +213,40 @@ function StopCardsSection({
       });
   }, [deliveriesWithStopOrder, patients, isDispatcher, isDriver, isAdmin, currentUser?.id, currentUser?.store_ids]);
 
+
+  // OWNER REPORT (Dec 26 2026): "the stop cards are still not auto centering once the next
+  // stop has started." Route Replay used to centre the card whose id matched the stop the
+  // replay marker is heading to, but the rail's cards are PICKUP containers, not patient
+  // stops, so a patient stop's id matches no card and nothing ever moved. The replay now
+  // announces the stop it is heading to and this resolves it to the card that owns it: the
+  // stop's own id when the stop IS a pickup, otherwise the pickup whose stop_id is the stop's
+  // PUID, and as a last resort the card with the same stop_order. The resolved card id goes
+  // through the app's own centring (the centerStopCard event HorizontalStopCards already
+  // handles), so the replay scrolls the rail exactly like tapping a map marker does.
+  useEffect(() => {
+    const handleReplayFocusStop = (event) => {
+      const deliveryId = String(event?.detail?.deliveryId || '');
+      if (!deliveryId) return;
+      const puid = String(event?.detail?.puid || '');
+      const stopOrder = event?.detail?.stopOrder;
+      const rows = Array.isArray(deliveriesWithStopOrder) ? deliveriesWithStopOrder : [];
+      const cardIds = new Set((pickupCards || []).map((c) => c && c.id).filter(Boolean));
+      const isCard = (d) => d && cardIds.has(d.id);
+      const own = rows.find((d) => d && d.id === deliveryId && isCard(d));
+      const byPuid = !own && puid
+        ? rows.find((d) => isCard(d) && !d.patient_id && (d.stop_id === puid || d.puid === puid))
+        : null;
+      const byOrder = (!own && !byPuid && Number.isFinite(Number(stopOrder)))
+        ? rows.find((d) => isCard(d) && Number(d.stop_order) === Number(stopOrder))
+        : null;
+      const cardId = (own || byPuid || byOrder)?.id;
+      if (!cardId) return;
+      window.dispatchEvent(new CustomEvent('centerStopCard', { detail: { deliveryId: cardId, fromMarkerClick: true } }));
+    };
+    window.addEventListener('replayFocusStop', handleReplayFocusStop);
+    return () => window.removeEventListener('replayFocusStop', handleReplayFocusStop);
+  }, [deliveriesWithStopOrder, pickupCards]);
+
   return (
     <div
       ref={stopCardsContainerRef}

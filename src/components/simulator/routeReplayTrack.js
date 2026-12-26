@@ -127,7 +127,12 @@ export const buildStopTicks = (deliveries, dateKey) => {
         arrivalMs: Number.isFinite(arrivalMs) && arrivalMs > 0 && arrivalMs <= ms ? arrivalMs : null,
         status: String(d.status || ''),
         label: d.patient_name || d.store_name || (d.patient_id ? 'Patient' : 'Store'),
-        isPickup: !String(d.patient_id || '').trim()
+        isPickup: !String(d.patient_id || '').trim(),
+        // OWNER REPORT (Dec 26 2026): "the stop cards are still not auto centering once the
+        // next stop has started." The stop cards in the rail are PICKUP containers, not patient
+        // stops, so a patient stop's id has no card. The PUID is how a stop names its pickup, so
+        // the replay carries it and the rail resolves stop -> card with it.
+        puid: String(d.puid || d.stop_id || '')
       };
     })
     .filter(Boolean)
