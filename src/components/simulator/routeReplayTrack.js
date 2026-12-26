@@ -124,8 +124,11 @@ export const buildReplayTrack = ({ current = [], historical = [], deliveries = [
   // slices (or they yield fewer than two points).
   const stopTicks = buildStopTicks(deliveries, date);
   const stopMsByOrder = new Map();
+  const stopArrivalByOrder = new Map();
   for (const tick of stopTicks) {
-    if (Number.isFinite(tick?.ms)) stopMsByOrder.set(String(tick.order ?? tick.stop_order ?? ''), tick.ms);
+    const key = String(tick.order ?? tick.stop_order ?? '');
+    if (Number.isFinite(tick?.ms)) stopMsByOrder.set(key, tick.ms);
+    if (Number.isFinite(tick?.arrivalMs)) stopArrivalByOrder.set(key, tick.arrivalMs);
   }
 
   // OWNER REPORT (Dec 26 2026): Robert's Dec 24 replay jumped several km off the
@@ -160,11 +163,21 @@ export const buildReplayTrack = ({ current = [], historical = [], deliveries = [
       // An edited slice can carry fewer timestamps than points (a cleaned point
       // list, a hand-added point). Fill the holes here as well as at save time, so
       // days edited BEFORE the viewer started filling them still replay cleanly.
+      // OWNER REPORT (Dec 26 2026): "it is starting now at 9:35 but the replay driver
+      // marker is less then halfway to stop 1 at 10:06 when the driver was shown as at
+      // the 1st marker at 10:06. The replay or the route viewer seems to actually be
+      // using the Actual delivery time as the final time for the last crumb point or the
+      // end of the leg when it should be the Arrival time." Exactly right: a leg's crumbs
+      // are the DRIVE to that stop, so the leg ENDS at the arrival; the time spent at the
+      // stop belongs to the stop (the bar's band), not to the drive. The completion time
+      // is only the fallback when a stop never recorded an arrival.
+      const legKey = String(rec?.stop_order ?? '');
+      const legEnd = stopArrivalByOrder.get(legKey) || stopMsByOrder.get(legKey) || 0;
       const filled = backfillTimestamps({
         timestamps: Array.isArray(rec?._tsArr) ? rec._tsArr : parseTsList(rec?.timestamps),
         count: coords.length,
-        startMs: previousStopMs(stopMsByOrder.get(String(rec?.stop_order ?? '')) || 0),
-        endMs: stopMsByOrder.get(String(rec?.stop_order ?? '')) || 0,
+        startMs: previousStopMs(legEnd),
+        endMs: legEnd,
         enforceWindow: true
       });
       const ts = filled ? parseTsList(filled.timestamps) : [];
@@ -205,7 +218,11 @@ export const buildReplayTrack = ({ current = [], historical = [], deliveries = [
   // works for pickups, inter-store legs and cycling markers alike.
   const bare = { samples, startMs, endMs };
   const stops = stopTicks.map((tick) => {
-    const at = Number.isFinite(tick.ms) ? positionAt(bare, tick.ms) : null;
+    // The stop's own position is where the driver was when he ARRIVED there, so phase 2
+    // and phase 3 frame the marker he actually walked into (a stop completed from behind
+    // the wheel would otherwise sample the next leg's road).
+    const atMs = Number.isFinite(tick.arrivalMs) ? tick.arrivalMs : tick.ms;
+    const at = Number.isFinite(atMs) ? positionAt(bare, atMs) : null;
     return at ? { ...tick, lat: at.lat, lng: at.lng } : tick;
   });
 

@@ -47,8 +47,8 @@ const current = [
   { lat: 53.4900, lng: -113.6500, timestamp: T0 + 60 * MIN }
 ];
 const deliveries = [
-  { id: 'd1', stop_order: 1, actual_delivery_time: '09:10', status: 'completed', patient_id: 'p1', patient_name: 'Anna' },
-  { id: 'd2', stop_order: 2, actual_delivery_time: '09:30', status: 'completed', patient_id: 'p2', patient_name: 'Ben' },
+  { id: 'd1', stop_order: 1, arrival_time: '09:05', actual_delivery_time: '09:10', status: 'completed', patient_id: 'p1', patient_name: 'Anna' },
+  { id: 'd2', stop_order: 2, arrival_time: '09:25', actual_delivery_time: '09:30', status: 'completed', patient_id: 'p2', patient_name: 'Ben' },
   { id: 'd3', stop_order: 3, actual_delivery_time: '', status: 'pending', patient_id: 'p3', patient_name: 'Cy' }
 ];
 const track = buildReplayTrack({ current, deliveries, date: '2026-12-24' });
@@ -98,8 +98,8 @@ ok('untimed slice points are kept, not dropped', raggedTrack.samples.length === 
 ok('the filled points are strictly increasing', raggedTrack.samples.every((p, i, a) => i === 0 || p.t > a[i - 1].t));
 const untimed = [sliceRec(2, [[53.41, -113.51], [53.411, -113.511]], [0, 0])];
 const untimedTrack = buildReplayTrack({ current, historical: untimed, deliveries, date: '2026-12-24' });
-ok('a slice with no times at all is anchored to its stop completion', untimedTrack.samples.length === 2
-  && untimedTrack.samples[1].t === buildStopTicks(deliveries, '2026-12-24').find((x) => x.id === 'd2').ms);
+ok('a slice with no times at all is anchored to its stop arrival', untimedTrack.samples.length === 2
+  && untimedTrack.samples[1].t === buildStopTicks(deliveries, '2026-12-24').find((x) => x.id === 'd2').arrivalMs);
 ok('the backfill leaves a complete list untouched', (() => {
   const list = '1000,2000,3000';
   return backfillTimestamps({ timestamps: list, count: 3 }).timestamps === list;
@@ -137,6 +137,8 @@ const midGap = positionAt(twoLegs, T0 + 20 * MIN);
 ok('the gap between two legs holds the last real crumb', midGap.lat === 53.401 && midGap.lng === -113.501);
 ok('the replay bounds each slice by its own leg window', /startMs: previousStopMs\(/.test(read('src/components/simulator/routeReplayTrack.js')) && /enforceWindow: true/.test(read('src/components/simulator/routeReplayTrack.js')));
 ok('the viewer bounds each leg by departure and arrival', /const legWindowMs = useCallback/.test(viewer) && /enforceWindow: true/.test(viewer));
+ok('the viewer ends a leg at the arrival time', /const endMs = stopTimeMs\(delivery\?\.arrival_time, dateKey\)/.test(viewer));
+ok('the replay ends a leg at the arrival time', /const legEnd = stopArrivalByOrder\.get\(legKey\) \|\| stopMsByOrder\.get\(legKey\) \|\| 0;/.test(read('src/components/simulator/routeReplayTrack.js')));
 ok('the viewer anchors on the stop times, not on record metadata alone', /stopTimeMs\(delivery\?\.actual_delivery_time, dateKey\)/.test(viewer));
 
 // ── OWNER REPORT Dec 26 2026: the first leg starts at the on-duty time ──────
@@ -144,7 +146,7 @@ ok('the viewer anchors on the stop times, not on record metadata alone', /stopTi
 // crumb marker should have had a time stamp of 9:35 and his first stop has an arrival
 // time of 10:06, so each of the crumb points for stop 1 should start from 9:35 and end
 // at 10:06."
-const firstLegEnd = T0 + 10 * MIN;   // d1 completes at 09:10
+const firstLegEnd = T0 + 5 * MIN;    // d1 ARRIVES at 09:05 (completes 09:10)
 const staleFirst = buildReplayTrack({
   current: [],
   historical: [sliceRec(1, [[53.40, -113.50], [53.401, -113.501], [53.402, -113.502]], [T0 - 30 * MIN, 0, T0 + 45 * MIN])],
@@ -153,7 +155,10 @@ const staleFirst = buildReplayTrack({
   onDutyMs: T0
 });
 ok('the first leg starts at the on-duty time', staleFirst.samples[0].t === T0);
-ok('the first leg ends at the stop completion', staleFirst.samples[staleFirst.samples.length - 1].t === firstLegEnd);
+// OWNER REPORT Dec 26 2026: a leg ends at the ARRIVAL, not the completion - otherwise the
+// dot is still short of stop 1 at the arrival time. d1 arrives 09:05 and completes 09:10.
+ok('the first leg ends at the stop arrival, not its completion', staleFirst.samples[staleFirst.samples.length - 1].t === T0 + 5 * MIN);
+ok('a leg never runs past the arrival', staleFirst.samples.every((p) => p.t <= T0 + 5 * MIN));
 ok('every crumb of the first leg lands inside its window', staleFirst.samples.every((p) => p.t >= T0 && p.t <= firstLegEnd));
 ok('a first leg with no on-duty time still replays', (() => {
   const noDuty = buildReplayTrack({ current: [], historical: [sliceRec(1, [[53.40, -113.50], [53.401, -113.501]], [0, 0])], deliveries, date: '2026-12-24' });
@@ -181,9 +186,9 @@ ok('one point is not a replayable track', buildReplayTrack({ current: [current[0
 const timed = buildReplayTrack({ current, deliveries, date: '2026-12-24' });
 const withCoords = timed.stops.filter((s) => Number.isFinite(s.lat) && Number.isFinite(s.lng));
 ok('stops carry trail coordinates for the phase framing', withCoords.length === 2);
-ok('a stop sits where the trail was at its completion time', (() => {
+ok('a stop sits where the trail was when the driver arrived', (() => {
   const s = timed.stops.find((x) => x.id === 'd1');
-  const at = positionAt(timed, s.ms);
+  const at = positionAt(timed, s.arrivalMs);
   return s && at && Math.abs(s.lat - at.lat) < 1e-9 && Math.abs(s.lng - at.lng) < 1e-9;
 })());
 const early = stopsAt(timed, T0 + 5 * MIN);

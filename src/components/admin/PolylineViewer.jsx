@@ -1341,7 +1341,13 @@ export default function PolylineViewer({ users = [] }) {
   const legWindowMs = useCallback((item, onDutyMs = 0) => {
     const delivery = resolveDeliveryForRecord(item);
     const dateKey = delivery?.delivery_date || item?.delivery_date;
-    const endMs = stopTimeMs(delivery?.actual_delivery_time, dateKey)
+    // OWNER REPORT (Dec 26 2026): "it ... seems to actually be using the Actual delivery
+    // time as the final time for the last crumb point or the end of the leg when it should
+    // be the Arrival time." A leg's crumbs are the drive TO the stop, so the leg ends when
+    // the driver ARRIVED. The completion time is only the fallback when no arrival was
+    // recorded, because the time spent at the stop belongs to the stop, not the drive.
+    const endMs = stopTimeMs(delivery?.arrival_time, dateKey)
+      || stopTimeMs(delivery?.actual_delivery_time, dateKey)
       || timestampToMs(item?.snapped_at)
       || timestampToMs(item?.created_date);
     if (!endMs) return { startMs: 0, endMs: 0 };
