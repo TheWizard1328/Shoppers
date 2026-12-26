@@ -168,10 +168,13 @@ ok('a first leg with no on-duty time still replays', (() => {
 // ── the timeline bar's per-stop thickness (arrival -> completion) ───────────
 const barFile = read('src/components/dashboard/ReplayTimelineBar.jsx');
 ok('stop ticks carry the arrival time', /arrivalMs: Number\.isFinite\(arrivalMs\)/.test(read('src/components/simulator/routeReplayTrack.js')));
-ok('the bar draws one band per stop', /replay\.track\.stops \|\| \[\]\)\.map\(\(s\) => \{/.test(barFile) && /band-\$\{s\.id\}/.test(barFile));
-ok('the band runs from arrival to completion', /const startMs = Number\.isFinite\(s\.arrivalMs\) \? s\.arrivalMs : s\.ms;/.test(barFile) && /heightPct = Math\.max\(0\.8, \(p1 - p0\) \* 100\)/.test(barFile));
-ok('the band is thicker than the rail', /w-\[26px\]/.test(barFile) && /w-\[16px\]/.test(barFile));
-ok('the band names the stop and its minutes', /\$\{mins\} min/.test(barFile));
+ok('the bar draws one bar per stop', /replay\.track\.stops \|\| \[\]\)\.map\(\(s\) => \{/.test(barFile) && /key=\{s\.id\}/.test(barFile));
+ok('the stop bar runs from arrival to completion', /const startMs = Number\.isFinite\(s\.arrivalMs\) \? s\.arrivalMs : s\.ms;/.test(barFile) && /heightPct = Math\.max\(0\.8, \(p1 - p0\) \* 100\)/.test(barFile));
+// OWNER REQUEST Dec 26 2026: no green bands - the stop's bar extends the rail itself,
+// same width, gray tone, from the arrival to the completion.
+ok('the stop bar extends the rail instead of adding a band', /absolute left-0 right-0 bg-slate-300\/80/.test(barFile));
+ok('the green band is gone', !/bg-emerald-500/.test(barFile));
+ok('the stop bar names the stop and its minutes', /\$\{mins\} min/.test(barFile));
 ok('the replay loads the on-duty time for the first leg', /DriverDailyActivity\.filter\(\{ driver_id: driverId, activity_date: date \}/.test(read('src/components/simulator/replayStore.js')) && /onDutyMs\n\s*\}\);/.test(read('src/components/simulator/replayStore.js')));
 ok('the viewer resolves the on-duty time before saving', /const resolveOnDutyMs = useCallback\(async \(item\)/.test(viewer) && /await resolveOnDutyMs\(item\)/.test(viewer));
 ok('the day bounds are the first and last breadcrumb', track.startMs === T0 && track.endMs === T0 + 60 * MIN);

@@ -43,27 +43,6 @@ export default function ReplayTimelineBar({ topInset = 84, bottomInset = 120 }) 
       data-immersive-keep="true"
     >
       <div className="relative h-full w-full">
-        {/* OWNER REQUEST (Dec 26 2026): "the timeline bar should also show thicker bars for
-            each stop based on the arrival and actual completion times for each stop. So stop 1
-            should have a 39 min thickness bar too." One band per stop, drawn wider than the
-            rail so it reads as a bar, its height is the time spent at that stop (arrival ->
-            completion). Drawn BEFORE the rail so the rail and its elapsed fill stay on top. */}
-        {(replay.track.stops || []).map((s) => {
-          const startMs = Number.isFinite(s.arrivalMs) ? s.arrivalMs : s.ms;
-          const p0 = progressAt(replay.track, startMs);
-          const p1 = progressAt(replay.track, s.ms);
-          const heightPct = Math.max(0.8, (p1 - p0) * 100);
-          const mins = Math.max(0, Math.round((s.ms - startMs) / 60000));
-          return (
-            <div
-              key={`band-${s.id}`}
-              title={`${s.isPickup ? 'Pickup' : `Stop ${s.order ?? ''}`} · ${s.label || ''} · ${mins} min`}
-              className="absolute left-1/2 -translate-x-1/2 w-[26px] rounded-full border border-emerald-200/70 bg-emerald-500/80 pointer-events-none"
-              style={{ top: `${Math.round(p0 * 1000) / 10}%`, height: `${heightPct}%` }}
-            />
-          );
-        })}
-
         {/* the rail */}
         <div
           ref={trackRef}
@@ -104,14 +83,23 @@ export default function ReplayTimelineBar({ topInset = 84, bottomInset = 120 }) 
             className="absolute left-0 right-0 top-0 rounded-full bg-gradient-to-b from-sky-400 to-sky-600"
             style={{ height: pct }}
           />
-          {/* one dash per completed stop */}
+          {/* OWNER REQUEST (Dec 26 2026): "instead of those green bars for the time at the
+              stop, just extend the gray bars for the time at the stop." So the stop's own bar
+              IS the rail: it keeps the rail's width and its gray tone and simply extends from
+              the arrival down to the completion, which is the time spent at that stop. No
+              separate coloured band. */}
           {(replay.track.stops || []).map((s) => {
-            const sp = progressAt(replay.track, s.ms);
+            const startMs = Number.isFinite(s.arrivalMs) ? s.arrivalMs : s.ms;
+            const p0 = progressAt(replay.track, startMs);
+            const p1 = progressAt(replay.track, s.ms);
+            const heightPct = Math.max(0.8, (p1 - p0) * 100);
+            const mins = Math.max(0, Math.round((s.ms - startMs) / 60000));
             return (
               <span
                 key={s.id}
-                className="absolute left-0 right-0 h-[2px] bg-white/70"
-                style={{ top: `${Math.round(sp * 1000) / 10}%` }}
+                title={`${s.isPickup ? 'Pickup' : `Stop ${s.order ?? ''}`} · ${s.label || ''} · ${mins} min`}
+                className="absolute left-0 right-0 bg-slate-300/80 pointer-events-none"
+                style={{ top: `${Math.round(p0 * 1000) / 10}%`, height: `${heightPct}%` }}
               />
             );
           })}
