@@ -6,6 +6,7 @@ import {
   armReplay,
   disarmReplay,
   playReplay,
+  stepReplay,
   pauseReplay,
   toggleReplayPlayback,
   restartReplay
@@ -518,9 +519,8 @@ export default function RouteActionButtons({
               <>
                 <ReplayMiniFab
                   icon={Rewind}
-                  title="Replay backward"
-                  onClick={() => playReplay(-1)}
-                  active={replay.playing && replay.direction === -1}
+                  title="Step back"
+                  onClick={() => stepReplay(-1)}
                 />
                 <ReplayMiniFab
                   icon={replay.playing ? Pause : Play}
@@ -530,9 +530,8 @@ export default function RouteActionButtons({
                 />
                 <ReplayMiniFab
                   icon={FastForward}
-                  title="Replay forward"
-                  onClick={() => playReplay(1)}
-                  active={replay.playing && replay.direction === 1}
+                  title="Step forward"
+                  onClick={() => stepReplay(1)}
                 />
                 <ReplayMiniFab
                   icon={RotateCcw}

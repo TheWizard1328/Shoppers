@@ -200,9 +200,9 @@ ok('the optimization FAB is not rendered when replay is available', /\{!canRepla
 ok('the Replay FAB replaces it in the same slot', /\{canReplay && \(\s*<>/.test(rab) && /Replay this day/.test(rab));
 ok('the Replay FAB toggles replay', /if \(replay\.active\) disarmReplay\(\);\s*else armReplay\(\)/.test(rab));
 ok('the four controls sit in the same row (left of the Replay FAB)',
-  ['Replay backward', 'Pause replay', 'Replay forward', 'Stop replay'].every((t) => rab.includes(t)));
+  ['Step back', 'Pause replay', 'Step forward', 'Stop replay'].every((t) => rab.includes(t)));
 ok('the control order is reverse, play/pause, forward, stop/restart',
-  rab.indexOf('Replay backward') < rab.indexOf('Replay forward') && rab.indexOf('Replay forward') < rab.indexOf('Stop replay'));
+  rab.indexOf('Step back') < rab.indexOf('Step forward') && rab.indexOf('Step forward') < rab.indexOf('Stop replay'));
 ok('the replay FAB is drawn after them, so they appear to its left', rab.indexOf('Replay this day') > rab.indexOf('Stop replay'));
 ok('the timeline bar only mounts during a replay', /\{canReplay && replay\.active && \(\s*<ReplayTimelineBar/.test(rab));
 ok('the flashlight FAB hides during a replay', /hidden=\{immersiveHidden \|\| replayState\.active\}/.test(fab));
@@ -218,7 +218,13 @@ ok('the map frames the replay camera', /map\.fitBounds\(/.test(marker));
 // The bounce was two fits: the live phase-1 fit then the replay frame. There must be
 // no delayed second move left behind now that phase 1 owns a single frame.
 ok('the replay does not re-apply phase 1 on a timer', !/setTimeout\(apply, 260\)/.test(marker));
-ok('phase 1 does not re-frame on a timer', /phase === 1 \|\| now - lastApplyRef\.current\.at < 500/.test(marker));
+// OWNER REQUEST Dec 26 2026: phases 2 and 3 follow on EVERY marker update, and the
+// arrows step instead of starting playback.
+ok('phases 2 and 3 frame on every marker update', /if \(!isPhaseChange && phase === 1\) return;/.test(marker) && !/now - lastApplyRef\.current\.at < 500/.test(marker));
+ok('the follow move is shorter than a tick', /duration: phase === 1 \? 0\.5 : 0\.3/.test(marker));
+const fabRow = read('src/components/dashboard/RouteActionButtons.jsx');
+ok('the arrows step one step instead of playing', /onClick=\{\(\) => stepReplay\(-1\)\}/.test(fabRow) && /onClick=\{\(\) => stepReplay\(1\)\}/.test(fabRow) && !/onClick=\{\(\) => playReplay/.test(fabRow));
+ok('the arrows are labelled as steps', /title="Step back"/.test(fabRow) && /title="Step forward"/.test(fabRow));
 // OWNER REPORT Dec 26 2026: the replay used none of the live padding values. It now
 // calls the Dashboard's own getMapPadding, the function every live fit uses, instead
 // of a mirrored copy, and frames at the live phase-2 ceiling of 17.5.

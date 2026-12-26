@@ -123,10 +123,13 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
     // A replay tick is 200ms; re-framing every tick is seasick, so a moving dot
     // re-frames at most twice a second while a phase change or a new next stop
     // frames immediately.
-    // Phase 1 frames a fixed set (the whole day + dot + home), so re-framing it on a
-    // timer would just jiggle the map while the dot moves inside a view that has not
-    // changed. Phases 2 and 3 follow the dot, so they re-frame at most twice a second.
-    if (!isPhaseChange && (phase === 1 || now - lastApplyRef.current.at < 500)) return;
+    // OWNER REQUEST (Dec 26 2026): "I need the map to auto pan and zoom in replay mode
+    // on mapCycleFAB phases 2 & 3 on every move or update of the drivers replay
+    // marker." So phases 2 and 3 frame on every cursor change - every playback tick and
+    // every step tap - with no throttle. Phase 1 frames only when its target set
+    // changes: it frames the whole day, so re-framing while the dot moves inside that
+    // view would only jiggle the map.
+    if (!isPhaseChange && phase === 1) return;
     lastApplyRef.current = { at: now, key };
 
     const apply = () => {
@@ -142,7 +145,9 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
           paddingTopLeft: pad.paddingTopLeft,
           paddingBottomRight: pad.paddingBottomRight,
           animate: true,
-          duration: 0.5,
+          // A tick is 200ms while playing, so the follow move stays shorter than that:
+          // a 0.5s animation would still be easing when the next frame arrives.
+          duration: phase === 1 ? 0.5 : 0.3,
           easeLinearity: 0.15,
           // Live phase 2 fits driver + next stop at 17.5; every replay phase uses the
           // same ceiling so the framing reads the same as a live route.
