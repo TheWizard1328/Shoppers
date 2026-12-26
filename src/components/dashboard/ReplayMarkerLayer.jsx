@@ -25,6 +25,22 @@ import { replayClock, stopsAt } from '@/components/simulator/routeReplayTrack';
  * day is finished and has neither, which is why the live fit found nothing.
  */
 
+// The Dashboard publishes the live fit padding (stats container top, stop cards
+// bottom) so the replay frames exactly like a live phase. Fallback values are the
+// live defaults from buildMapPadding: 35px sides, 120px top and bottom.
+const readFitPadding = () => {
+  try {
+    // Ask the Dashboard to re-measure first: an expanded stop card changes the
+    // bottom inset without changing anything the publisher depends on.
+    if (typeof window.__publishMapFitPadding === 'function') window.__publishMapFitPadding();
+    const p = window.__mapFitPadding;
+    if (p && Array.isArray(p.paddingTopLeft) && Array.isArray(p.paddingBottomRight)) {
+      return { paddingTopLeft: p.paddingTopLeft, paddingBottomRight: p.paddingBottomRight };
+    }
+  } catch { /* no window */ }
+  return { paddingTopLeft: [35, 120], paddingBottomRight: [35, 120] };
+};
+
 const readPhase = () => {
   try {
     const p = Number(window.__fabPhase);
@@ -111,16 +127,20 @@ export default function ReplayMarkerLayer() {
 
     const apply = () => {
       try {
-        if (targets.length === 1) {
-          map.panTo([targets[0].lat, targets[0].lng], { animate: true, duration: 0.4 });
-        } else {
-          map.fitBounds(targets.map((p) => [p.lat, p.lng]), {
-            padding: [56, 56],
-            animate: true,
-            duration: 0.5,
-            maxZoom: 16
-          });
-        }
+        // OWNER REPORT (Dec 26 2026): the dot sat behind the stop cards and the next
+        // stop behind the Stats card. Frame with the SAME padding every live fit uses
+        // (stats container on top, stop cards at the bottom), published by Dashboard
+        // as window.__mapFitPadding. fitBounds is used even for a single point:
+        // Leaflet shifts the centre by half the padding difference, which is what
+        // lifts a lone dot out from under the bottom panel. panTo cannot do that.
+        const pad = readFitPadding();
+        map.fitBounds(targets.map((t) => [t.lat, t.lng]), {
+          paddingTopLeft: pad.paddingTopLeft,
+          paddingBottomRight: pad.paddingBottomRight,
+          animate: true,
+          duration: 0.5,
+          maxZoom: 16
+        });
       } catch { /* the map may be mid-teardown */ }
     };
 

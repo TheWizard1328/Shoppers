@@ -157,7 +157,13 @@ ok('the bar spans the right side under the stats card', /position: 'absolute', r
 ok('the bar seeks on press, drag and tap', /onPointerDown/.test(bar) && /onPointerMove/.test(bar) && /seekFromEvent\(e\.clientY\)/.test(bar));
 ok('the bar marks each stop', /replay\.track\.stops \|\| \[\]\)\.map/.test(bar));
 ok('the map layer draws the interpolated position', /positionAt\(track, cursorMs\)/.test(read('src/components/simulator/replayStore.js')) && /CircleMarker/.test(marker));
-ok('the map frames the replay camera', /map\.panTo\(/.test(marker) && /map\.fitBounds\(/.test(marker));
+ok('the map frames the replay camera', /map\.fitBounds\(/.test(marker));
+// OWNER REPORT Dec 26 2026: the dot hid behind the stop cards and the next stop
+// behind the Stats card, because the camera framed with a flat pad. It must frame
+// with the live padding, and a lone dot must go through fitBounds (which shifts the
+// centre by the padding) rather than panTo (which cannot).
+ok('the replay frames with the live map padding', /readFitPadding\(\)/.test(marker) && /paddingTopLeft: pad\.paddingTopLeft/.test(marker) && /paddingBottomRight: pad\.paddingBottomRight/.test(marker));
+ok('a lone dot is not centred with panTo', !/map\.panTo\(/.test(marker));
 // The lock gate is GONE on purpose: the FAB locks the map for the whole of
 // phases 2 and 3, so gating the follow on it meant a replay could never follow in
 // the very phase that means 'follow the driver'. Phase 1 (overview) is the stand-off
@@ -178,6 +184,8 @@ ok('the FAB handler reads the replay state', /const replayNow = \(\(\) => \{[^]*
 ok('phase 2 is reachable on a finished replayed day', /const p2Available = replayNow\s*\? true/.test(dash));
 ok('phase 3 is reachable on a finished replayed day', /const p3Available = replayNow\s*\? true/.test(dash));
 ok('the FAB announces every phase switch', /fab-phase-changed/.test(dash));
+ok('the dashboard publishes the live fit padding', /window\.__mapFitPadding = p/.test(dash));
+ok('the replay re-measures the padding before framing', /__publishMapFitPadding/.test(marker) && /window\.__publishMapFitPadding = publish/.test(dash));
 ok('the dashboard reads the replay inside the trigger effect', /const replayOn = \(\(\) => \{ try \{ return getReplayState\(\)\.active === true/.test(dash));
 ok('the phase-2 bail-out no longer blocks a replay', /mapViewPhaseRef\.current === 2 && !replayOn &&/.test(dash));
 ok('the live phase-2 fit stands down during a replay', /case 2: \{[^]*?if \(replayOn\) break;/.test(dash));
