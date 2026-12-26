@@ -393,7 +393,14 @@ ok('the arrows are labelled as steps', /title="Step back"/.test(fabRow) && /titl
 // of a mirrored copy, and frames at the live phase-2 ceiling of 17.5.
 ok('the replay frames with the live padding helper', /buildPad\(getMapPadding, immersiveHidden\)/.test(marker));
 ok('the live padding values reach the map', /paddingTopLeft: pad\.paddingTopLeft/.test(marker) && /paddingBottomRight: pad\.paddingBottomRight/.test(marker));
-ok('the replay frames at the live phase-2 zoom ceiling', /maxZoom: 17\.5/.test(marker));
+ok('the replay frames at the live phase-2 zoom ceiling', /const MAX_ZOOM = 17\.5;/.test(marker) && /maxZoom: MAX_ZOOM/.test(marker));
+// OWNER REPORT (Dec 26 2026): "The map zoom is still fighting the replay drivers markers
+// updates." A moving dot must PAN; the camera only zooms when the framing really needs a
+// different level, otherwise it zoom-animates on every tick and fights the marker.
+ok('a moving dot pans instead of re-zooming every tick', /const needFit = isPhaseChange \|\| zoomOff > REPLAY_ZOOM_DEADBAND;/.test(marker) && /map\.setView\(centre, z, \{ animate: true, duration: 0\.2, easeLinearity: 1 \}\)/.test(marker));
+ok('the pan keeps the live padding offset', /const centre = map\.unproject\(map\.project\(bounds\.getCenter\(\), z\)\.subtract\(\[offX, offY\]\), z\);/.test(marker));
+ok('a single target never re-zooms the camera', /const wantZoom = pts\.length >= 2 \?/.test(marker));
+ok('the zoom deadband is small enough to still reframe when needed', /REPLAY_ZOOM_DEADBAND = 0\.4/.test(marker));
 ok('getMapPadding is plumbed to the map', /getMapPadding=\{getMapPadding\}/.test(read('src/components/dashboard/DeliveryMap.jsx')) && /getMapPadding,/.test(read('src/components/dashboard/MapSection.jsx')) && /getMapPadding=\{getMapPadding\}/.test(read('src/components/dashboard/DashboardView.jsx')));
 ok('a lone dot is not centred with panTo', !/map\.panTo\(/.test(marker));
 // The lock gate is GONE on purpose: the FAB locks the map for the whole of

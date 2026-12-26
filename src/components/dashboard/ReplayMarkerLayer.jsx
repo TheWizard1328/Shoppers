@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import L from 'leaflet';
 import { CircleMarker, Tooltip, useMap } from 'react-leaflet';
 import { useRouteReplayState } from '@/components/simulator/useRouteReplayState';
 import { replayFrame, REPLAY_GLIDE_MS, REPLAY_GLIDE_MAX_M } from '@/components/simulator/replayStore';
@@ -75,6 +76,9 @@ const uniquePoints = (list) => {
   }
   return out;
 };
+
+/** How far the required zoom may drift before the replay camera zooms again. */
+export const REPLAY_ZOOM_DEADBAND = 0.4;
 
 export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidden = false } = {}) {
   const map = useMap();
@@ -238,18 +242,48 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
         // precedence in the same check.
         try { window._lastProgrammaticMapMove = Date.now(); } catch { /* no window */ }
         const pad = buildPad(getMapPadding, immersiveHidden);
-        map.fitBounds(targets.map((t) => [t.lat, t.lng]), {
-          paddingTopLeft: pad.paddingTopLeft,
-          paddingBottomRight: pad.paddingBottomRight,
-          animate: true,
-          // A tick is 200ms while playing, so the follow move stays shorter than that:
-          // a 0.5s animation would still be easing when the next frame arrives.
-          duration: phase === 1 ? 0.5 : 0.3,
-          easeLinearity: 0.15,
-          // Live phase 2 fits driver + next stop at 17.5; every replay phase uses the
-          // same ceiling so the framing reads the same as a live route.
-          maxZoom: 17.5
-        });
+        const pts = targets.map((t) => [t.lat, t.lng]);
+        const bounds = L.latLngBounds(pts);
+        const MAX_ZOOM = 17.5;
+        // OWNER REPORT (Dec 26 2026): "The map zoom is still fighting the replay drivers
+        // markers updates." Phases 2 and 3 re-frame on EVERY replay move, and a fitBounds
+        // re-zooms every time: as the dot moves, the dot+next-stop bounds change slightly,
+        // so the map was zoom-animating five times a second and that animation was what the
+        // dot appeared to fight. The camera now PANS on a moving dot and only ZOOMS when the
+        // framing genuinely needs a different level - a phase change, a new next stop, or
+        // the dot drifting far enough that the required zoom moved by more than
+        // REPLAY_ZOOM_DEADBAND. A single target (phase 2 with nothing left ahead) never
+        // re-zooms: fitting one point would slam it to the ceiling on every tick.
+        const padPoint = L.point(
+          (pad.paddingTopLeft[0] || 0) + (pad.paddingBottomRight[0] || 0),
+          (pad.paddingTopLeft[1] || 0) + (pad.paddingBottomRight[1] || 0)
+        );
+        const wantZoom = pts.length >= 2 ? Math.min(MAX_ZOOM, map.getBoundsZoom(bounds, false, padPoint)) : null;
+        const zoomOff = wantZoom == null ? 0 : Math.abs(wantZoom - map.getZoom());
+        const needFit = isPhaseChange || zoomOff > REPLAY_ZOOM_DEADBAND;
+        if (needFit) {
+          map.fitBounds(bounds, {
+            paddingTopLeft: pad.paddingTopLeft,
+            paddingBottomRight: pad.paddingBottomRight,
+            animate: true,
+            // A tick is 200ms while playing, so the follow move stays shorter than that:
+            // a 0.5s animation would still be easing when the next frame arrives.
+            duration: phase === 1 ? 0.5 : 0.3,
+            easeLinearity: 0.15,
+            // Live phase 2 fits driver + next stop at 17.5; every replay phase uses the
+            // same ceiling so the framing reads the same as a live route.
+            maxZoom: MAX_ZOOM
+          });
+        } else {
+          // Pan only, at the zoom the map already has, offset by the same padding so the
+          // dot keeps sitting where the padded fit would put it. Linear and shorter than a
+          // tick, so consecutive pans join into one continuous slide.
+          const z = map.getZoom();
+          const offX = ((pad.paddingTopLeft[0] || 0) - (pad.paddingBottomRight[0] || 0)) / 2;
+          const offY = ((pad.paddingTopLeft[1] || 0) - (pad.paddingBottomRight[1] || 0)) / 2;
+          const centre = map.unproject(map.project(bounds.getCenter(), z).subtract([offX, offY]), z);
+          map.setView(centre, z, { animate: true, duration: 0.2, easeLinearity: 1 });
+        }
       } catch { /* the map may be mid-teardown */ }
     };
 
