@@ -62,7 +62,19 @@ export const stopsAt = (track, ms) => {
   const current = at || reached[reached.length - 1] || null;
   const currentIdx = current ? reached.indexOf(current) : -1;
   const last = currentIdx > 0 ? reached[currentIdx - 1] : null;
-  return { all: list, done, pending, next: pending[0] || null, reached, at, current, last };
+  // OWNER CORRECTION (Dec 26 2026): phase 2 must frame "the top marker the driver is going
+  // to not from". Among the stops he has not finished, the one he is heading to is the one he
+  // will ARRIVE at first, so the pick is ordered by arrival and only then by completion. Two
+  // stops completed at the same minute (Robert's Dec 24 stops 13-15 all finish at 12:30) used
+  // to hand back whichever came first in the list, which could be a stop he was not driving to.
+  const byArrival = pending.slice().sort((a, b) => {
+    const da = arrivedMs(a);
+    const db = arrivedMs(b);
+    const fa = Number.isFinite(da) ? da : a.ms;
+    const fb = Number.isFinite(db) ? db : b.ms;
+    return (fa - fb) || (a.ms - b.ms);
+  });
+  return { all: list, done, pending, next: byArrival[0] || null, reached, at, current, last };
 };
 
 /** 'HH:MM' + the day key -> epoch ms on the Edmonton wall clock. */

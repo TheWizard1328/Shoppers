@@ -446,10 +446,10 @@ ok('the replay layer reads the FAB phase', /window\.__fabPhase/.test(marker));
 // with the next stop, phase 3 the dot with every stop still ahead of the clock.
 ok('phase 1 frames the dot with home and the whole day', /return uniquePoints\(\[dot, home, \.\.\.sets\.all\]\)/.test(marker));
 ok('phase 1 draws the home marker', /Home\{replay\.driverName/.test(marker));
-// OWNER REQUEST (Dec 26 2026): "Instead make Phase 2 always keep the current and last
-// stop in view and not the Driver and next stop only."
-ok('phase 2 frames the current and last stop with the dot', /const pair = uniquePoints\(\[dot, sets\.current, sets\.last\]\)/.test(marker));
-ok('phase 2 falls back to the next stop before the first one', /return pair\.length >= 2 \? pair : uniquePoints\(\[dot, sets\.next\]\)/.test(marker));
+// OWNER CORRECTION (Dec 26 2026): "So phase 2 should be the Replay drivers marker and the
+// top marker the driver is going to not from."
+ok('phase 2 frames the dot with the stop he is heading to', /if \(phase === 2\) return uniquePoints\(\[dot, sets\.next\]\)/.test(marker));
+ok('phase 2 does not frame the stop he came from', !/uniquePoints\(\[dot, sets\.current/.test(marker) && !/uniquePoints\(\[dot, sets\.last/.test(marker));
 {
   const st = (order, arrival, done) => ({ id: `s${order}`, order, arrivalMs: T0 + arrival * MIN, ms: T0 + done * MIN, lat: 53.5, lng: -113.5 });
   const tr = { startMs: T0, endMs: T0 + 200 * MIN, samples: [], stops: [st(1, 10, 20), st(2, 40, 50), st(3, 70, 80)] };
@@ -464,6 +464,19 @@ ok('phase 2 falls back to the next stop before the first one', /return pair\.len
   const before = stopsAt(tr, T0 + 5 * MIN);
   ok('before the first stop there is no pair yet', before.current === null && before.last === null && before.next?.order === 1);
   ok('the pair holds steady between stops', between.current?.order === stopsAt(tr, T0 + 35 * MIN).current?.order);
+  // Phase 2's target is the stop the clock has not finished yet: the one he is at while he
+  // is at it, then the next one once it is completed.
+  ok('phase 2 heads to stop 1 before he gets there', stopsAt(tr, T0 + 5 * MIN).next?.order === 1);
+  ok('phase 2 still heads to stop 1 while he is at it', stopsAt(tr, T0 + 15 * MIN).next?.order === 1);
+  ok('phase 2 moves to stop 2 once stop 1 is completed', stopsAt(tr, T0 + 25 * MIN).next?.order === 2);
+  ok('phase 2 heads to stop 3 after stop 2', stopsAt(tr, T0 + 55 * MIN).next?.order === 3);
+  // Two stops finished at the same minute: the one he is heading to is the one he arrives at
+  // first, not whichever happens to sit earlier in the list.
+  const tie = { startMs: T0, endMs: T0 + 200 * MIN, samples: [], stops: [
+    { id: 'a', order: 1, arrivalMs: T0 + 20 * MIN, ms: T0 + 30 * MIN },
+    { id: 'b', order: 2, arrivalMs: T0 + 30 * MIN, ms: T0 + 30 * MIN }
+  ] };
+  ok('a completion tie does not send phase 2 to the wrong stop', stopsAt(tie, T0 + 10 * MIN).next?.order === 1);
 }
 ok('phase 3 frames the dot with every stop ahead of the clock', /if \(phase === 3\) return uniquePoints\(\[dot, \.\.\.sets\.pending\]\)/.test(marker));
 ok('the phase sets come from the replay clock', /stopsAt\(track, cursorMs\)/.test(marker));

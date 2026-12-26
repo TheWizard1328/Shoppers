@@ -190,15 +190,15 @@ export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidde
   // What this phase frames, in priority order.
   const targets = useMemo(() => {
     if (!replay.active || !dot) return [];
-    // OWNER REQUEST (Dec 26 2026): "Instead make Phase 2 always keep the current and last
-    // stop in view and not the Driver and next stop only." Phase 2 frames the stop he is at
-    // (or the last one he was at, between stops) together with the one before it, plus the
-    // dot. Before the first stop there is no pair yet, so it falls back to the dot and the
-    // next stop.
-    if (phase === 2) {
-      const pair = uniquePoints([dot, sets.current, sets.last]);
-      return pair.length >= 2 ? pair : uniquePoints([dot, sets.next]);
-    }
+    // OWNER CORRECTION (Dec 26 2026): "You are actually using the the replay drivers marker
+    // and the last stop marker instead of the current stops mark the driver is heading
+    // towards in phase 2. So phase 2 should be the Replay drivers marker and the top marker
+    // the driver is going to not from." So phase 2 frames exactly two things: the replay dot
+    // and the stop he is heading to - the first stop the clock has not finished, which is
+    // the one he is at while he is at it, and the next one ahead once he has completed it.
+    // `next` is completion-based on purpose: an arrival-based test would jump to the
+    // following stop while he is still standing at this one.
+    if (phase === 2) return uniquePoints([dot, sets.next]);
     if (phase === 3) return uniquePoints([dot, ...sets.pending]);
     return uniquePoints([dot, home, ...sets.all]);
   }, [replay.active, dot, home, phase, sets, pendingKey, allKey]);
