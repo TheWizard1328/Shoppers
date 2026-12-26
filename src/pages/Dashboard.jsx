@@ -9,7 +9,7 @@ import { format, startOfDay } from 'date-fns';
 import { invalidate, loadPriorityDeliveriesForSelection } from "@/components/utils/dataManager";
 import { offlineDB } from "@/components/utils/offlineDatabase";
 import DashboardScreen from '@/features/dashboard/components/DashboardScreen';
-import { getReplayState } from '@/components/simulator/replayStore';
+import { getReplayState, replayFrame } from '@/components/simulator/replayStore';
 import HorizontalStopCards from "@/components/dashboard/HorizontalStopCards";
 import DeliveryForm from "@/components/deliveries/DeliveryForm";
 import { setFormOverlayBlocked } from "@/components/utils/formOverlayLock";
@@ -1482,6 +1482,12 @@ function Dashboard() {
       // or a pending immersive toggle can't fire a second fitBounds and bounce the view.
       window._suppressMapRepositionUntil = Date.now() + 1500;
       setMapViewTrigger((p) => p + 1);
+      // OWNER SPEC (Dec 25 2026): "I need the FAB to be able to cycle like it would
+      // if on a live route, using the simulated drivers marker as the live drivers
+      // marker." The replay marker layer owns the camera in phases 2 and 3, so it is
+      // told about the switch on the tap itself rather than waiting for a tick.
+      try { window.__fabPhase = nextPhase; } catch { /* no window */ }
+      try { window.dispatchEvent(new CustomEvent('fab-phase-changed', { detail: { phase: nextPhase } })); } catch { /* cosmetic */ }
       if (currentUser?.id && (!isAdmin || selectedDriverId === currentUser.id)) saveSetting(currentUser.id, 'fab_map_cycle_phase', nextPhase);
       setTimeout(() => { setAreCardsVisible(true); centerNextDeliveryCard(deliveriesWithStopOrder); }, 500);
       if (unlockMs != null) {
@@ -1503,10 +1509,38 @@ function Dashboard() {
     const p2HasStop = !tgtOffDuty && (tgtId
     ? deliveriesWithStopOrder.some((d) => d && d.driver_id === tgtId && d.isNextDelivery && !['completed', 'failed', 'cancelled', 'pending'].includes(d.status))
       : false);
-    const p2Available = p2HasStop && getFabTargetDriverMapLocation({ selectedDriverId, currentUser, isDriver, appUsers, driverLocation, allDriverLocations, isPrimaryDevice });
+    /**
+     * OWNER REPORT (Dec 25 2026): "when I am in Route Replay all I can do is activate
+     * MapCycleFAB Phase 1. I need the FAB to be able to cycle like it would if on a
+     * live route, using the simulated drivers marker as the live drivers marker."
+     *
+     * w727 patched the wrong copy: createHandleMapViewCycle in
+     * components/dashboard/handleMapViewCycle.jsx is imported by nothing, while THIS
+     * inline handler is the one FABControls wires to the button. So the live rules
+     * still decided everything: a replayed day is finished, so phase 2 found no
+     * isNextDelivery stop plus live location, phase 3 found no unfinished stop, and
+     * every tap fell straight back to phase 1.
+     *
+     * During a replay the replay supplies both: the interpolated dot IS the driver's
+     * marker, so phase 2 is always reachable, and the stop at the replay clock is the
+     * stop in play, so phase 3 is too. The marker layer then moves the camera for
+     * them (follow / close follow), exactly as it would on a live route.
+     */
+    const replayNow = (() => {
+      try {
+        if (getReplayState().active !== true) return false;
+        return replayFrame() != null;
+      } catch { return false; }
+    })();
+
+    const p2Available = replayNow
+      ? true
+      : (p2HasStop && getFabTargetDriverMapLocation({ selectedDriverId, currentUser, isDriver, appUsers, driverLocation, allDriverLocations, isPrimaryDevice }));
     const _rd = tgtId ? deliveriesWithStopOrder.filter((d) => d && d.driver_id === tgtId) : deliveriesWithStopOrder;
     // Phase 3: any non-finished stop means the route is still active
-    const p3Available = _rd.length === 0 || _rd.some((d) => d && !['completed', 'failed', 'cancelled'].includes(d.status));
+    const p3Available = replayNow
+      ? true
+      : (_rd.length === 0 || _rd.some((d) => d && !['completed', 'failed', 'cancelled'].includes(d.status)));
     // Determine if the selected driver has any stops at all
     const _tgtDeliveries = tgtId
       ? deliveriesWithStopOrder.filter((d) => d && d.driver_id === tgtId)

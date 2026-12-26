@@ -44,7 +44,12 @@ export default function ReplayMarkerLayer() {
   // The phase lives in Dashboard state; window.__fabPhase mirrors it and the FAB
   // announces every switch, so a phase change re-aims the camera immediately.
   useEffect(() => {
-    const onChange = () => setPhase(readPhase());
+    // The FAB dispatches on the click, before React has committed the new phase,
+    // so window.__fabPhase still holds the old one. The event carries the phase.
+    const onChange = (event) => {
+      const fromEvent = Number(event?.detail?.phase);
+      setPhase(Number.isFinite(fromEvent) && fromEvent >= 1 && fromEvent <= 3 ? fromEvent : readPhase());
+    };
     window.addEventListener('fab-phase-changed', onChange);
     return () => window.removeEventListener('fab-phase-changed', onChange);
   }, []);

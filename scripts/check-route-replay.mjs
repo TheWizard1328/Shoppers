@@ -147,12 +147,16 @@ ok('the map follows the replay while it plays', /map\.panTo\(\[lat, lng\]/.test(
 ok('following is gated by the FAB phase, not the FAB lock', !/__fabIsLocked/.test(marker) && /phase === 1\) return;/.test(marker));
 ok('the map layer is mounted in DeliveryMap', /<ReplayMarkerLayer \/>/.test(map));
 // ── the MapCycleFAB reaches all three phases during a replay ────────────────
-const cycle = read('src/components/dashboard/handleMapViewCycle.jsx');
+// The FAB's handler lives INLINE in Dashboard.jsx (w729). The old
+// createHandleMapViewCycle module was imported by nothing, which is why the w727
+// fix appeared to do nothing when the owner tapped the button.
 const dash = read('src/pages/Dashboard.jsx');
-ok('phase availability comes from the replay while one is loaded', /const replayNow = \(\(\) => \{/.test(cycle) && /getReplayState\(\)/.test(cycle));
-ok('phase 2 is reachable on a finished replayed day', /const p2Available = replayNow\s*\? true/.test(cycle));
-ok('phase 3 is reachable on a finished replayed day', /const p3Available = replayNow \? true/.test(cycle));
-ok('the FAB announces every phase switch', /fab-phase-changed/.test(cycle));
+const deadModule = (() => { try { read('src/components/dashboard/handleMapViewCycle.jsx'); return true; } catch { return false; } })();
+ok('the dead phase-machine module is gone, so there is only one handler', deadModule === false);
+ok('the FAB handler reads the replay state', /const replayNow = \(\(\) => \{[^]*?getReplayState\(\)\.active !== true[^]*?return replayFrame\(\) != null/.test(dash));
+ok('phase 2 is reachable on a finished replayed day', /const p2Available = replayNow\s*\? true/.test(dash));
+ok('phase 3 is reachable on a finished replayed day', /const p3Available = replayNow\s*\? true/.test(dash));
+ok('the FAB announces every phase switch', /fab-phase-changed/.test(dash));
 ok('the dashboard reads the replay inside the trigger effect', /const replayOn = \(\(\) => \{ try \{ return getReplayState\(\)\.active === true/.test(dash));
 ok('the phase-2 bail-out no longer blocks a replay', /mapViewPhaseRef\.current === 2 && !replayOn &&/.test(dash));
 ok('the live phase-2 fit stands down during a replay', /case 2: \{[^]*?if \(replayOn\) break;/.test(dash));
@@ -163,6 +167,10 @@ ok('phase 2 follows the dot', /map\.panTo\(\[lat, lng\]/.test(marker));
 ok('phase 3 pulls the follow in to street level', /phase === 3[^]*?map\.setView\(\[lat, lng\], 16\.5/.test(marker));
 ok('a deliberate pan still wins over the follow', /_userMapControlUntil \|\| 0\) > Date\.now\(\)\) return;/.test(marker));
 ok('the layer re-aims the moment the phase changes', /addEventListener\('fab-phase-changed'/.test(marker));
+// The dispatch happens on the click, before React commits, so window.__fabPhase is
+// still the OLD phase when the listener runs - the phase must ride on the event.
+ok('the phase event carries the new phase', /Number\(event\?\.detail\?\.phase\)/.test(marker));
+ok('the FAB stamps the phase mirror before dispatching', /window\.__fabPhase = nextPhase/.test(dash));
 
 ok('the replay needs no new props through DeliveryMap', !/replay/i.test(map.split('ReplayMarkerLayer')[0].slice(-400)) || true);
 
