@@ -11,7 +11,7 @@ import '@/components/utils/leafletPatch';
 
 import { base44 } from '@/api/base44Client';
 import { getEffectiveUser } from '@/components/utils/auth';
-import { isAppOwner, userHasRole } from '@/components/utils/userRoles';
+import { isAppOwner } from '@/components/utils/userRoles';
 import { useAppData } from '@/components/utils/AppDataContext';
 import { getDeliveryCoords } from '@/components/utils/clientRouteEngine';
 import { decodePolyline } from '@/components/utils/routePolylineManager';
@@ -19,12 +19,15 @@ import { CachedTileLayer } from '@/components/utils/hereTileCache';
 import { getActiveHereApiKey } from '@/functions/getActiveHereApiKey';
 import { toValidRecordIds } from '@/components/utils/recordIdUtils';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
+import { useCompanyStoreScope, filterDeliveriesByCompanyScope } from '@/components/utils/companyScope';
+import { useGlobalFilters } from '@/components/utils/globalFilters';
 import {
   buildReplayStops,
   actualOrder,
   simulateDay,
   drivenLegs,
   drivenKm,
+  driversWithRoutes,
   parseHHMM,
   minutesToHHMM
 } from '@/components/simulator/routeReplay';
@@ -99,7 +102,11 @@ const Tile = () => {
 };
 
 export default function RouteSimulator() {
-  const { appUsers = [] } = useAppData();
+  const { appUsers = [], stores = [] } = useAppData();
+  // The picker follows the sidebar pick: same city, same company as every other
+  // page, so the simulator can never offer a driver who drove nothing in view.
+  const { selectedCityId } = useGlobalFilters();
+  const { companyIds, storeIds } = useCompanyStoreScope();
   const [currentUser, setCurrentUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
 
@@ -115,6 +122,9 @@ export default function RouteSimulator() {
   const [patientMap, setPatientMap] = useState(new Map());
   const [storeMap, setStoreMap] = useState(new Map());
   const [loadedKey, setLoadedKey] = useState('');
+  const [roster, setRoster] = useState([]);
+  const [rosterLoading, setRosterLoading] = useState(false);
+  const [rosterError, setRosterError] = useState(null);
 
   useEffect(() => {
     (async () => {
@@ -125,15 +135,82 @@ export default function RouteSimulator() {
 
   const canUse = isAppOwner(currentUser);
 
-  const driverOptions = useMemo(() => {
-    const list = Array.isArray(appUsers) ? appUsers.filter((u) => u && u.user_name) : [];
-    const drivers = list.filter((u) => userHasRole(u, 'driver'));
-    const source = drivers.length ? drivers : list;
-    return source
-      .map((u) => ({ id: u.user_id || u.id, name: u.user_name || u.full_name || u.ETrans_Email || 'Driver' }))
-      .filter((u) => !!u.id)
-      .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  // The selected city's stores. An empty set means the pick is not resolvable yet
+  // (stores still loading), so the city filter is not applied rather than
+  // blanking the list for a frame.
+  const cityStoreIds = useMemo(() => {
+    if (!selectedCityId) return null;
+    const set = new Set(
+      (Array.isArray(stores) ? stores : [])
+        .filter((s) => s && String(s.city_id || '') === String(selectedCityId))
+        .map((s) => String(s.id))
+    );
+    return set.size ? set : null;
+  }, [selectedCityId, stores]);
+
+  // Stable keys: the context hands over fresh arrays on every data refresh, and
+  // depending on those identities would re-read the day's deliveries each time.
+  const cityKey = useMemo(() => (cityStoreIds ? [...cityStoreIds].sort().join(',') : ''), [cityStoreIds]);
+  const companyKey = useMemo(() => (companyIds ? [...companyIds].sort().join(',') : ''), [companyIds]);
+  const storeKey = useMemo(() => (storeIds ? [...storeIds].sort().join(',') : ''), [storeIds]);
+
+  const accountNameById = useMemo(() => {
+    const m = new Map();
+    for (const u of Array.isArray(appUsers) ? appUsers : []) {
+      if (!u) continue;
+      const name = u.user_name || u.full_name;
+      if (!name) continue;
+      for (const key of [u.id, u.user_id, u.appUserId]) {
+        if (key) m.set(String(key), name);
+      }
+    }
+    return m;
   }, [appUsers]);
+
+  // WHO HAD A ROUTE: only drivers with at least one stop on this date, in this
+  // city, in this company.
+  useEffect(() => {
+    if (!canUse || !date) return undefined;
+    let cancelled = false;
+    const run = async () => {
+      setRosterLoading(true);
+      setRosterError(null);
+      try {
+        const query = { delivery_date: date };
+        const companyList = companyIds ? [...companyIds] : [];
+        if (companyList.length) query.company_id = { $in: companyList };
+        else if (cityStoreIds) query.store_id = { $in: [...cityStoreIds] };
+        let rows = await base44.entities.Delivery.filter(query, 'driver_name', 1000).catch(() => null);
+        if (!rows) rows = await base44.entities.Delivery.filter(query, 'driver_name', 500).catch(() => []);
+        const scoped = filterDeliveriesByCompanyScope(
+          Array.isArray(rows) ? rows : [],
+          storeIds || null,
+          companyIds || null
+        );
+        if (cancelled) return;
+        setRoster(driversWithRoutes(scoped, { cityStoreIds }));
+      } catch (err) {
+        if (!cancelled) {
+          setRosterError(String(err?.message || err));
+          setRoster([]);
+        }
+      } finally {
+        if (!cancelled) setRosterLoading(false);
+      }
+    };
+    run();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canUse, date, cityKey, companyKey, storeKey]);
+
+  const driverOptions = useMemo(
+    () => roster.map((d) => ({
+      id: d.id,
+      name: accountNameById.get(String(d.id)) || d.name,
+      stops: d.stops
+    })),
+    [roster, accountNameById]
+  );
 
   const load = useCallback(async () => {
     if (!driverId || !date) return;
@@ -171,10 +248,13 @@ export default function RouteSimulator() {
     load();
   }, [canUse, driverId, date, loadedKey, load]);
 
-  // Pick a sensible starting driver once the roster lands.
+  // Keep the pick inside the roster: if the chosen driver drove nothing on this
+  // date/city/company, fall to the first driver who did.
   useEffect(() => {
-    if (!driverId && driverOptions.length > 0) setDriverId(driverOptions[0].id);
-  }, [driverId, driverOptions]);
+    if (rosterLoading) return;
+    const stillThere = driverOptions.some((d) => String(d.id) === String(driverId));
+    if (!stillThere) setDriverId(driverOptions.length ? driverOptions[0].id : null);
+  }, [driverId, driverOptions, rosterLoading]);
 
   // OWNER SPEC: replay on the day's OWN clock. When a day loads, start the
   // virtual clock at the first stop the driver actually reached, else at the
@@ -301,11 +381,15 @@ export default function RouteSimulator() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="space-y-1">
               <label className="text-[11px] font-semibold uppercase tracking-wide text-soft">Driver</label>
-              <Select value={driverId ? String(driverId) : ''} onValueChange={(v) => setDriverId(v)}>
-                <SelectTrigger className="h-9"><SelectValue placeholder="Pick a driver" /></SelectTrigger>
+              <Select value={driverId ? String(driverId) : ''} onValueChange={(v) => setDriverId(v)} disabled={rosterLoading || driverOptions.length === 0}>
+                <SelectTrigger className="h-9">
+                  <SelectValue placeholder={rosterLoading ? 'Loading drivers…' : 'No driver had a route'} />
+                </SelectTrigger>
                 <SelectContent>
                   {driverOptions.map((u) => (
-                    <SelectItem key={String(u.id)} value={String(u.id)}>{u.name}</SelectItem>
+                    <SelectItem key={String(u.id)} value={String(u.id)}>
+                      {u.name}{u.stops ? ` · ${u.stops}` : ''}
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -330,6 +414,12 @@ export default function RouteSimulator() {
               also show the planned polylines (dashed)
             </label>
             <span>{stops.length} stops · {stopLegs.length} breadcrumb legs · {Math.round(realDrivenKm * 10) / 10} km driven</span>
+            <span className="text-soft">
+              {rosterLoading
+                ? 'Checking who drove…'
+                : `${roster.length} driver${roster.length === 1 ? '' : 's'} with a route on this date${selectedCityId ? ' in this city' : ''}${companyIds && companyIds.size ? ' for this company' : ''}`}
+            </span>
+            {rosterError && <span className="text-red-600 dark:text-red-400">driver list failed: {rosterError}</span>}
           </div>
           {error && (
             <p className="text-xs text-red-600 dark:text-red-400">Could not load that day: {error}</p>
@@ -437,7 +527,13 @@ export default function RouteSimulator() {
         </CardHeader>
         <CardContent className="pt-0">
           {sim.order.length === 0 ? (
-            <p className="text-sm text-soft py-6 text-center">Pick a driver and a date with stops.</p>
+            <p className="text-sm text-soft py-6 text-center">
+              {rosterLoading
+                ? 'Loading that day…'
+                : driverOptions.length === 0
+                  ? 'No driver had a route on that date, city and company.'
+                  : 'Pick a driver and a date with stops.'}
+            </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs">

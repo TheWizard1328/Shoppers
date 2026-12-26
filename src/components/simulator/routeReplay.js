@@ -275,3 +275,47 @@ export const drivenKm = (legs) => {
   const use = perStop.length ? perStop : list;
   return use.reduce((sum, l) => sum + (Number(l.km) || 0), 0);
 };
+
+/**
+ * OWNER REQUEST (Dec 25 2026): "on the route simulator only show drivers names
+ * that have routes for the selected date + City + Company."
+ *
+ * One entry per driver who actually has a stop that day, in the caller's scope:
+ *   • the day comes from the caller's query (delivery_date), so a driver with no
+ *     stop that date simply never appears;
+ *   • the city keeps a stop only when its store is one of that city's stores, so
+ *     a driver who only drove another city's stores is left out (a store-less
+ *     row, i.e. a cycling marker, is evidence of nothing on its own and cannot
+ *     keep a driver in the list by itself);
+ *   • the name prefers the account's own name and falls back to the name printed
+ *     on the stops, so a former driver whose account is gone is still selectable
+ *     instead of their day becoming unreachable.
+ */
+export const driversWithRoutes = (rows, { cityStoreIds = null, accountNameById = null } = {}) => {
+  const list = Array.isArray(rows) ? rows : [];
+  const citySet = cityStoreIds instanceof Set
+    ? cityStoreIds
+    : (Array.isArray(cityStoreIds) && cityStoreIds.length ? new Set(cityStoreIds.map(String)) : null);
+  const byId = new Map();
+  for (const row of list) {
+    if (!row) continue;
+    const id = String(row.driver_id || '').trim();
+    if (!id) continue;
+    const storeId = String(row.store_id || '').trim();
+    if (citySet) {
+      // A city pick means only that city's stores count; an unstamped row tells
+      // us nothing about where the driver worked.
+      if (!storeId || !citySet.has(storeId)) continue;
+    }
+    const prev = byId.get(id) || { id, name: '', stops: 0, printedName: '' };
+    prev.stops += 1;
+    if (!prev.printedName && row.driver_name) prev.printedName = String(row.driver_name);
+    byId.set(id, prev);
+  }
+  return [...byId.values()]
+    .map((d) => ({
+      ...d,
+      name: (accountNameById?.get ? accountNameById.get(d.id) : null) || d.printedName || 'Driver'
+    }))
+    .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+};

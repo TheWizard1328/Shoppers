@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   buildReplayStops,
+  driversWithRoutes,
   simulateDay,
   actualOrder,
   drivenLegs,
@@ -159,6 +160,35 @@ ok('parseHHMM reads a window start', parseHHMM('13:30') === 810);
 ok('parseHHMM rejects junk', parseHHMM('') === null && parseHHMM('25:00') === null);
 ok('minutesToHHMM round-trips', minutesToHHMM(810) === '13:30' && minutesToHHMM(0) === '00:00');
 
+// ── who is offered in the picker ────────────────────────────────────────────
+// OWNER REQUEST (Dec 25 2026): "on the route simulator only show drivers names
+// that have routes for the selected date + City + Company."
+const dayRows = [
+  { driver_id: 'd-robert', driver_name: 'Robert', store_id: 's-cw', delivery_date: '2026-12-24', status: 'completed' },
+  { driver_id: 'd-robert', driver_name: 'Robert', store_id: 's-cw', delivery_date: '2026-12-24', status: 'pending' },
+  { driver_id: 'd-anna', driver_name: 'Anna', store_id: 's-bd', delivery_date: '2026-12-24', status: 'completed' },
+  // drove only another city's store that day -> must not be offered
+  { driver_id: 'd-sharuk', driver_name: 'Sharuk', store_id: 's-rd', delivery_date: '2026-12-24', status: 'completed' },
+  // a cycling marker with no store is not evidence on its own
+  { driver_id: 'd-marker', driver_name: 'Marker', store_id: '', delivery_date: '2026-12-24', is_cycling_marker: true },
+  // an unassigned stop has no driver and must not invent one
+  { driver_id: '', driver_name: '', store_id: 's-cw', delivery_date: '2026-12-24', status: 'pending' }
+];
+const cityStores = new Set(['s-cw', 's-bd']);
+const names = new Map([['d-robert', 'Robert Tauber'], ['d-anna', 'Anna Lee']]);
+const offered = driversWithRoutes(dayRows, { cityStoreIds: cityStores, accountNameById: names });
+const offeredAll = driversWithRoutes(dayRows, { accountNameById: names });
+
+ok('only drivers with a stop in this city are offered', offered.map((d) => d.id).sort().join(',') === 'd-anna,d-robert');
+ok('a driver from another city is left out', !offered.some((d) => d.id === 'd-sharuk'));
+ok('a store-less marker alone does not offer a driver', !offered.some((d) => d.id === 'd-marker'));
+ok('a stop with no driver offers nobody', !offered.some((d) => !d.id));
+ok('the stop count is the day\'s real stops', offered.find((d) => d.id === 'd-robert').stops === 2);
+ok('the account name wins over the printed name', offered.find((d) => d.id === 'd-robert').name === 'Robert Tauber');
+ok('a driver with no account keeps the name printed on the stops', offeredAll.find((d) => d.id === 'd-sharuk').name === 'Sharuk');
+ok('the list is alphabetical', offered.map((d) => d.name).join('|') === 'Anna Lee|Robert Tauber');
+ok('no city pick keeps every driver who drove', offeredAll.length === 4);
+
 // ── the page ────────────────────────────────────────────────────────────────
 const page = read('src/pages/RouteSimulator.jsx');
 const config = read('src/pages.config.js');
@@ -174,6 +204,16 @@ ok('the map draws the breadcrumb legs', /stopLegs\.map\(\(leg\) => \{[\s\S]{0,24
 ok('planned polylines are opt-in only', /showPlanned && deliveries\.map/.test(page));
 ok('it replays through the shared module', /simulateDay\(stops, \{ nowMinutes: parseHHMM\(clock\), origin \}\)/.test(page));
 ok('the replay clock is a control', /Replay clock/.test(page) && /type="time"/.test(page));
+ok('the picker follows the sidebar city', /useGlobalFilters\(\)/.test(page) && /selectedCityId/.test(page));
+ok('the picker follows the sidebar company', /useCompanyStoreScope\(\)/.test(page) && /filterDeliveriesByCompanyScope\(/.test(page));
+ok('the roster is queried for the chosen date', /const query = \{ delivery_date: date \}/.test(page));
+ok('the roster is narrowed by the company server-side', /query\.company_id = \{ \$in: companyList \}/.test(page));
+ok('the roster is narrowed by the city\'s stores server-side', /query\.store_id = \{ \$in: \[\.\.\.cityStoreIds\] \}/.test(page));
+ok('the picker is built from the roster, not from every account', /driversWithRoutes\(scoped, \{ cityStoreIds \}\)/.test(page) && !/appUsers\.filter\(\(u\) => u && u\.user_name\)/.test(page));
+ok('a renamed account shows its account name', /accountNameById\.get\(String\(d\.id\)\) \|\| d\.name/.test(page));
+ok('a data refresh cannot re-fire the day read', /\[canUse, date, cityKey, companyKey, storeKey\]/.test(page));
+ok('the pick never points outside the roster', /const stillThere = driverOptions\.some/.test(page));
+ok('an empty day says so instead of offering a driver', /No driver had a route on that date, city and company/.test(page));
 ok('it compares the simulated order to the actual one', /actualById\.get\(s\.id\)/.test(page) && /actualIndex/.test(page));
 
 // READ ONLY: no entity writes and no provider call anywhere on the page
