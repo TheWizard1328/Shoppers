@@ -660,6 +660,7 @@ function DashboardView({
           mapAreaRef={mapAreaRef}
         />
         <DashboardMapSection
+          getMapPadding={getMapPadding}
           currentUser={currentUser} isDriver={isDriver} isDispatcher={isDispatcher} isMobile={isMobile}
           deliveries={deliveries} patients={patients} stores={stores} drivers={drivers} appUsers={appUsers} cities={cities}
           filteredDeliveries={filteredDeliveries} deliveriesWithStopOrder={deliveriesWithStopOrder}

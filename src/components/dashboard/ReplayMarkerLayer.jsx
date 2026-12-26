@@ -25,19 +25,20 @@ import { replayClock, stopsAt } from '@/components/simulator/routeReplayTrack';
  * day is finished and has neither, which is why the live fit found nothing.
  */
 
-// The Dashboard publishes the live fit padding (stats container top, stop cards
-// bottom) so the replay frames exactly like a live phase. Fallback values are the
-// live defaults from buildMapPadding: 35px sides, 120px top and bottom.
-const readFitPadding = () => {
+// OWNER REPORT (Dec 26 2026): "the replay mode is not using any of the same top,
+// bottom, left or right padding values that the app uses when in live mode." The
+// window mirror could be missing or stale, so the replay now asks the Dashboard's own
+// getMapPadding - the exact function every live fitBounds calls - at the moment it
+// frames. That reserves the stats container on top, the stop cards at the bottom and
+// the same 35px sides, immersive-aware, with no second copy of the numbers.
+const buildPad = (getMapPadding, immersiveHidden) => {
   try {
-    // Ask the Dashboard to re-measure first: an expanded stop card changes the
-    // bottom inset without changing anything the publisher depends on.
-    if (typeof window.__publishMapFitPadding === 'function') window.__publishMapFitPadding();
-    const p = window.__mapFitPadding;
-    if (p && Array.isArray(p.paddingTopLeft) && Array.isArray(p.paddingBottomRight)) {
-      return { paddingTopLeft: p.paddingTopLeft, paddingBottomRight: p.paddingBottomRight };
+    if (typeof getMapPadding === 'function') {
+      const pad = getMapPadding(immersiveHidden === true);
+      if (pad && Array.isArray(pad.paddingTopLeft) && Array.isArray(pad.paddingBottomRight)) return pad;
     }
-  } catch { /* no window */ }
+  } catch { /* fall through to the live defaults */ }
+  // Live defaults from buildMapPadding, only if the helper is unavailable.
   return { paddingTopLeft: [35, 120], paddingBottomRight: [35, 120] };
 };
 
@@ -68,7 +69,7 @@ const uniquePoints = (list) => {
   return out;
 };
 
-export default function ReplayMarkerLayer() {
+export default function ReplayMarkerLayer({ getMapPadding = null, immersiveHidden = false } = {}) {
   const map = useMap();
   const replay = useRouteReplayState();
   const [phase, setPhase] = useState(readPhase);
@@ -133,16 +134,19 @@ export default function ReplayMarkerLayer() {
         // OWNER REPORT (Dec 26 2026): the dot sat behind the stop cards and the next
         // stop behind the Stats card. Frame with the SAME padding every live fit uses
         // (stats container on top, stop cards at the bottom), published by Dashboard
-        // as window.__mapFitPadding. fitBounds is used even for a single point:
+        // by getMapPadding. fitBounds is used even for a single point:
         // Leaflet shifts the centre by half the padding difference, which is what
         // lifts a lone dot out from under the bottom panel. panTo cannot do that.
-        const pad = readFitPadding();
+        const pad = buildPad(getMapPadding, immersiveHidden);
         map.fitBounds(targets.map((t) => [t.lat, t.lng]), {
           paddingTopLeft: pad.paddingTopLeft,
           paddingBottomRight: pad.paddingBottomRight,
           animate: true,
           duration: 0.5,
-          maxZoom: 16
+          easeLinearity: 0.15,
+          // Live phase 2 fits driver + next stop at 17.5; every replay phase uses the
+          // same ceiling so the framing reads the same as a live route.
+          maxZoom: 17.5
         });
       } catch { /* the map may be mid-teardown */ }
     };
@@ -155,7 +159,7 @@ export default function ReplayMarkerLayer() {
     // dot or home) and this layer's frame landed second. Phase 1 now stands the
     // live fit down for the whole of a replay, so there is exactly one move.
     return undefined;
-  }, [map, replay.active, phase, targets, nextId, pendingKey, allKey]);
+  }, [map, replay.active, phase, targets, nextId, pendingKey, allKey, getMapPadding, immersiveHidden]);
 
   if (!replay.active) return null;
 

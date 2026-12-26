@@ -166,7 +166,13 @@ ok('the map frames the replay camera', /map\.fitBounds\(/.test(marker));
 // no delayed second move left behind now that phase 1 owns a single frame.
 ok('the replay does not re-apply phase 1 on a timer', !/setTimeout\(apply, 260\)/.test(marker));
 ok('phase 1 does not re-frame on a timer', /phase === 1 \|\| now - lastApplyRef\.current\.at < 500/.test(marker));
-ok('the replay frames with the live map padding', /readFitPadding\(\)/.test(marker) && /paddingTopLeft: pad\.paddingTopLeft/.test(marker) && /paddingBottomRight: pad\.paddingBottomRight/.test(marker));
+// OWNER REPORT Dec 26 2026: the replay used none of the live padding values. It now
+// calls the Dashboard's own getMapPadding, the function every live fit uses, instead
+// of a mirrored copy, and frames at the live phase-2 ceiling of 17.5.
+ok('the replay frames with the live padding helper', /buildPad\(getMapPadding, immersiveHidden\)/.test(marker));
+ok('the live padding values reach the map', /paddingTopLeft: pad\.paddingTopLeft/.test(marker) && /paddingBottomRight: pad\.paddingBottomRight/.test(marker));
+ok('the replay frames at the live phase-2 zoom ceiling', /maxZoom: 17\.5/.test(marker));
+ok('getMapPadding is plumbed to the map', /getMapPadding=\{getMapPadding\}/.test(read('src/components/dashboard/DeliveryMap.jsx')) && /getMapPadding,/.test(read('src/components/dashboard/MapSection.jsx')) && /getMapPadding=\{getMapPadding\}/.test(read('src/components/dashboard/DashboardView.jsx')));
 ok('a lone dot is not centred with panTo', !/map\.panTo\(/.test(marker));
 // The lock gate is GONE on purpose: the FAB locks the map for the whole of
 // phases 2 and 3, so gating the follow on it meant a replay could never follow in
@@ -176,7 +182,7 @@ ok('a lone dot is not centred with panTo', !/map\.panTo\(/.test(marker));
 // camera on it would kill the very phases that mean 'follow the driver'.
 ok('the camera is gated by the FAB phase, not the FAB lock', !/__fabIsLocked/.test(marker) && /const targets = useMemo/.test(marker));
 ok('a finger on the map beats the camera', /_isUserTouchingMap === true\) return;/.test(marker));
-ok('the map layer is mounted in DeliveryMap', /<ReplayMarkerLayer \/>/.test(map));
+ok('the map layer is mounted in DeliveryMap', /<ReplayMarkerLayer getMapPadding=\{getMapPadding\} immersiveHidden=\{immersiveHidden\} \/>/.test(map));
 // ── the MapCycleFAB reaches all three phases during a replay ────────────────
 // The FAB's handler lives INLINE in Dashboard.jsx (w729). The old
 // createHandleMapViewCycle module was imported by nothing, which is why the w727
@@ -188,8 +194,7 @@ ok('the FAB handler reads the replay state', /const replayNow = \(\(\) => \{[^]*
 ok('phase 2 is reachable on a finished replayed day', /const p2Available = replayNow\s*\? true/.test(dash));
 ok('phase 3 is reachable on a finished replayed day', /const p3Available = replayNow\s*\? true/.test(dash));
 ok('the FAB announces every phase switch', /fab-phase-changed/.test(dash));
-ok('the dashboard publishes the live fit padding', /window\.__mapFitPadding = p/.test(dash));
-ok('the replay re-measures the padding before framing', /__publishMapFitPadding/.test(marker) && /window\.__publishMapFitPadding = publish/.test(dash));
+ok('there is no second copy of the padding numbers', !/__mapFitPadding/.test(marker) && !/__mapFitPadding/.test(dash));
 ok('the dashboard reads the replay inside the trigger effect', /const replayOn = \(\(\) => \{ try \{ return getReplayState\(\)\.active === true/.test(dash));
 ok('the phase-2 bail-out no longer blocks a replay', /mapViewPhaseRef\.current === 2 && !replayOn &&/.test(dash));
 ok('the live phase-1 fit stands down during a replay', /case 1: \{[^]*?if \(replayOn\) break;/.test(dash));

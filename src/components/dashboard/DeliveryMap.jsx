@@ -283,6 +283,7 @@ function DeliveryMap({
   topOverlayHeight = 0,
   statsContainerBaseHeight = 0,
   immersiveHidden = false,
+  getMapPadding = null,
   mapStyle = "explore",
   statsOverlayElRef = null,
 }) {
@@ -3248,7 +3249,7 @@ function DeliveryMap({
 
           {/* Replay dot: only paints while a replay is loaded (it reads the
               replay store itself, so DeliveryMap needs no extra props). */}
-          {mapReady && <ReplayMarkerLayer />}
+          {mapReady && <ReplayMarkerLayer getMapPadding={getMapPadding} immersiveHidden={immersiveHidden} />}
 
           {mapReady && (
             <DriverLocationMarkers users={routeAwareDriverLocationMarkers} currentUser={currentUser} activeDriver={null} deliveries={deliveriesForLocationFilter} selectedDate={selectedDate} selectedDriverId={selectedDriverId} showOtherDriverDeliveries={showOtherDriverDeliveries} overlayDriverId={overlayDriverId} onVisibleDriversChange={handleVisibleDriversChange} />

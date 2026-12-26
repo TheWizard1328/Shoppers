@@ -15,6 +15,7 @@ export default function MapSection({
   deliveries, patients, stores, drivers, appUsers, filteredDeliveries, deliveriesWithStopOrder,
   selectedDate, selectedDateStr, selectedDriverId,
   mapCenter, mapZoom, shouldFitBounds, setShouldFitBounds, setMapCenter, setMapZoom,
+  getMapPadding,
   mapMode, setMapMode, driverLocation, allDriverLocations, currentToNextPolyline,
   showRoutes, setShowRoutes, showAllDriverMarkers, overlayDriverId, showBreadcrumbs, setShowBreadcrumbs: setShowBreadcrumbsProp, setBreadcrumbsData: setBreadcrumbsDataProp, breadcrumbsData,
   highlightedCardId, retractClustersRef,
@@ -160,6 +161,7 @@ export default function MapSection({
             avoidance) silently did nothing. The device log proved it: mode
             "no-panel-ref" on every desktop fit while the panel was on screen. */}
         <DeliveryMap
+          getMapPadding={getMapPadding}
           deliveries={deliveriesWithStopOrder}
           allDeliveriesForDate={deliveries}
           preferredTravelMode={preferredTravelMode}

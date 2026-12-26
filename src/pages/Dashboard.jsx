@@ -1056,33 +1056,6 @@ function Dashboard() {
       stopCardsBaseHeight: liveStopCardsHeight || stopCardsBaseHeight,
     });
   }, [isMobile, stopCardsBaseHeight, statsCardBaseHeight, statsContainerBaseHeight]);
-  // OWNER REPORT (Dec 26 2026): "My replay driver marker is hidden behind the stop
-  // cards and the next stop marker is getting hidden behind the Stats card." The
-  // replay camera was framing with a flat 56px pad, so it knew nothing about the
-  // panels that actually cover the map. Publish the same padding every live
-  // fitBounds uses (stats container on top, stop cards at the bottom) for the
-  // replay layer to frame with.
-  useEffect(() => {
-    const publish = () => {
-      try {
-        const p = getMapPadding(immersiveHiddenRef.current === true);
-        if (p) window.__mapFitPadding = p;
-      } catch { /* padding is cosmetic */ }
-    };
-    publish();
-    // The replay camera asks for a fresh read at the moment it frames (panels grow
-    // and shrink without changing this callback's identity), so expose the reader.
-    try { window.__publishMapFitPadding = publish; } catch { /* no window */ }
-    // Panel heights settle a frame or two after a collapse/expand.
-    const t1 = setTimeout(publish, 250);
-    const t2 = setTimeout(publish, 900);
-    return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
-      try { if (window.__publishMapFitPadding === publish) delete window.__publishMapFitPadding; } catch { /* no window */ }
-    };
-  }, [getMapPadding]);
-
   const handleCardInteraction = useCallback((show) => { if (fadeTimeoutRef.current) { clearTimeout(fadeTimeoutRef.current); fadeTimeoutRef.current = null; } setAreCardsVisible(show); if (show && !isExpanded && !isRouteComplete) fadeTimeoutRef.current = setTimeout(() => setAreCardsVisible(false), 3000); }, [isExpanded, isRouteComplete]);
   // Stats card + driver legend stay fully opaque at all times — no auto fade-out.
   const handleStatsPanelInteraction = useCallback(() => {}, []);
