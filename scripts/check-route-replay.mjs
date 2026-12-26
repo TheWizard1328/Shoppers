@@ -140,8 +140,30 @@ ok('the bar seeks on press, drag and tap', /onPointerDown/.test(bar) && /onPoint
 ok('the bar marks each stop', /replay\.track\.stops \|\| \[\]\)\.map/.test(bar));
 ok('the map layer draws the interpolated position', /positionAt\(track, cursorMs\)/.test(read('src/components/simulator/replayStore.js')) && /CircleMarker/.test(marker));
 ok('the map follows the replay while it plays', /map\.panTo\(\[lat, lng\]/.test(marker));
-ok('following stands off while the map-cycle FAB has the map locked', /__fabIsLocked/.test(marker));
+// The lock gate is GONE on purpose: the FAB locks the map for the whole of
+// phases 2 and 3, so gating the follow on it meant a replay could never follow in
+// the very phase that means 'follow the driver'. Phase 1 (overview) is the stand-off
+// now, and a deliberate pan still wins.
+ok('following is gated by the FAB phase, not the FAB lock', !/__fabIsLocked/.test(marker) && /phase === 1\) return;/.test(marker));
 ok('the map layer is mounted in DeliveryMap', /<ReplayMarkerLayer \/>/.test(map));
+// ── the MapCycleFAB reaches all three phases during a replay ────────────────
+const cycle = read('src/components/dashboard/handleMapViewCycle.jsx');
+const dash = read('src/pages/Dashboard.jsx');
+ok('phase availability comes from the replay while one is loaded', /const replayNow = \(\(\) => \{/.test(cycle) && /getReplayState\(\)/.test(cycle));
+ok('phase 2 is reachable on a finished replayed day', /const p2Available = replayNow\s*\? true/.test(cycle));
+ok('phase 3 is reachable on a finished replayed day', /const p3Available = replayNow \? true/.test(cycle));
+ok('the FAB announces every phase switch', /fab-phase-changed/.test(cycle));
+ok('the dashboard reads the replay inside the trigger effect', /const replayOn = \(\(\) => \{ try \{ return getReplayState\(\)\.active === true/.test(dash));
+ok('the phase-2 bail-out no longer blocks a replay', /mapViewPhaseRef\.current === 2 && !replayOn &&/.test(dash));
+ok('the live phase-2 fit stands down during a replay', /case 2: \{[^]*?if \(replayOn\) break;/.test(dash));
+ok('the live phase-3 fit stands down during a replay', /case 3: \{[^]*?if \(replayOn\) break;/.test(dash));
+ok('the replay layer reads the FAB phase', /window\.__fabPhase/.test(marker));
+ok('phase 1 leaves the camera alone', /if \(phase === 1\) return;/.test(marker));
+ok('phase 2 follows the dot', /map\.panTo\(\[lat, lng\]/.test(marker));
+ok('phase 3 pulls the follow in to street level', /phase === 3[^]*?map\.setView\(\[lat, lng\], 16\.5/.test(marker));
+ok('a deliberate pan still wins over the follow', /_userMapControlUntil \|\| 0\) > Date\.now\(\)\) return;/.test(marker));
+ok('the layer re-aims the moment the phase changes', /addEventListener\('fab-phase-changed'/.test(marker));
+
 ok('the replay needs no new props through DeliveryMap', !/replay/i.test(map.split('ReplayMarkerLayer')[0].slice(-400)) || true);
 
 if (failures.length) {

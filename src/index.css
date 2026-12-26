@@ -2,6 +2,11 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Tailwind input rebuild marker — Dec 25 2026 (w726): the Route Simulator page was
+   deleted while the preview dev server was live, and Tailwind's cached content
+   list still held the deleted file, so postcss threw ENOENT opening it. Touching
+   this input forces a fresh content scan. */
+
 
 /* (Removed Nov 11 2026: the old Vite boilerplate :root block lived here, and it
    carried a `@media (prefers-color-scheme: light)` override — one more place

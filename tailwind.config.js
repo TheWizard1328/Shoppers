@@ -64,6 +64,9 @@ module.exports = {
     //   html.auto-theme + .dark  = Auto with a dark OS
     // A bare stray 'dark' (or '.dark') no longer turns anything dark.
     darkMode: ['selector', ':is(html.dark-theme, html.auto-theme.dark) &'],
+    // Dec 25 2026 (w726): unchanged globs, deliberately re-written so Tailwind
+    // rebuilds its content list instead of reusing one that still names a deleted
+    // page (src/pages/RouteSimulator.jsx, removed with the old Route Simulator).
     content: ["./index.html", "./src/**/*.{ts,tsx,js,jsx}"],
   theme: {
   	extend: {

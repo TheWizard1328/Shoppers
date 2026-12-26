@@ -9,6 +9,7 @@ import { format, startOfDay } from 'date-fns';
 import { invalidate, loadPriorityDeliveriesForSelection } from "@/components/utils/dataManager";
 import { offlineDB } from "@/components/utils/offlineDatabase";
 import DashboardScreen from '@/features/dashboard/components/DashboardScreen';
+import { getReplayState } from '@/components/simulator/replayStore';
 import HorizontalStopCards from "@/components/dashboard/HorizontalStopCards";
 import DeliveryForm from "@/components/deliveries/DeliveryForm";
 import { setFormOverlayBlocked } from "@/components/utils/formOverlayLock";
@@ -1562,6 +1563,13 @@ function Dashboard() {
 
     // CRITICAL: Only run when mapViewTrigger changes - prevent re-runs from data updates
     if (mapViewTrigger === 0 || mapViewTrigger === lastAppliedTriggerRef.current) return;
+
+    // OWNER SPEC (Dec 25 2026): during a Route Replay the day is finished, so
+    // phases 2 and 3 have no live driver location and no incomplete stops to fit -
+    // they used to bail out and the FAB could not leave phase 1. Phase 1 still fits
+    // the day's route here; phases 2 and 3 hand the camera to the replay marker
+    // layer (follow / close follow), so the switch below skips their live fits.
+    const replayOn = (() => { try { return getReplayState().active === true; } catch { return false; } })();
     if (mapViewPhaseRef.current === 0) return;
 
     // Update last applied trigger FIRST
@@ -1588,7 +1596,7 @@ function Dashboard() {
     // MUST use refs here — this effect runs on every GPS tick via setMapViewTrigger,
     // and setDriverLocation/setAppUsers React state updates may not have committed yet
     // when the effect fires, causing stale driverLocation=null to falsely bail early.
-    if (mapViewPhaseRef.current === 2 && !(isDispatcher && !isAdmin || isAdmin && selectedDriverIdRef.current === 'all') && !getFabTargetDriverMapLocation({ selectedDriverId: selectedDriverIdRef.current, currentUser, isDriver, appUsers: appUsersRef.current, driverLocation: driverLocationRef.current, allDriverLocations: allDriverLocationsRef.current, isPrimaryDevice: isPrimaryDeviceRef.current })) {
+    if (mapViewPhaseRef.current === 2 && !replayOn && !(isDispatcher && !isAdmin || isAdmin && selectedDriverIdRef.current === 'all') && !getFabTargetDriverMapLocation({ selectedDriverId: selectedDriverIdRef.current, currentUser, isDriver, appUsers: appUsersRef.current, driverLocation: driverLocationRef.current, allDriverLocations: allDriverLocationsRef.current, isPrimaryDevice: isPrimaryDeviceRef.current })) {
       return;
     }
 
@@ -1960,6 +1968,8 @@ function Dashboard() {
         break; } // end case 1
 
       case 2: { // "Center on Driver & Next Stop" (drivers) OR "All active driver locations + next stops" (dispatchers)
+        // A replay's follow camera is the marker layer's job (see replayOn above).
+        if (replayOn) break;
         // CRITICAL: Do NOT stamp lastProgrammaticMapMoveRef here.
         // Stamping inside the switch effect resets the GPS interval clock on every pan
         // (including REACTIVATE_FAB-triggered ones), causing the very next GPS tick to
@@ -2238,6 +2248,8 @@ function Dashboard() {
         break; } // end case 2
 
       case 3: { // "Center on Incomplete Stops Only + Their Drivers + Pending"
+        // A replay's close follow is the marker layer's job (see replayOn above).
+        if (replayOn) break;
         const allCoordinatesPhase3 = [];
 
         // Check if viewing today's date

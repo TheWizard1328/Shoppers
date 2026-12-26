@@ -1,5 +1,7 @@
 import { getFabTargetDriverMapLocation } from '@/components/dashboard/mapViewPhaseHelpers';
 import { saveSetting } from '@/components/utils/userSettingsManager';
+import { getReplayState, replayFrame } from '@/components/simulator/replayStore';
+import { stopsUpTo } from '@/components/simulator/routeReplayTrack';
 
 /**
  * Creates the handleMapViewCycle callback for Dashboard.
@@ -47,6 +49,11 @@ export function createHandleMapViewCycle({
       setIsMapViewLocked(shouldLock);
       lastProgrammaticMapMoveRef.current = Date.now();
       window._lastProgrammaticMapMove = Date.now();
+      // OWNER SPEC (Dec 25 2026): "when the Route replay is active I want the
+      // MapCycleFAB to be able to switch through all 3 phases." The replay marker
+      // layer owns the camera in phases 2 and 3, and it needs to hear about the
+      // switch immediately rather than waiting for the next playback tick.
+      try { window.dispatchEvent(new CustomEvent('fab-phase-changed', { detail: { phase: nextPhase } })); } catch { /* cosmetic */ }
       if (!skipMapTrigger) setMapViewTrigger((p) => p + 1);
       // OWN-ROUTE SAVE ONLY (owner report Oct 20 2026): an admin cycling phases
       // while viewing ANOTHER driver's route must not overwrite their own saved
@@ -73,6 +80,26 @@ export function createHandleMapViewCycle({
     // Phase availability checks
     const tgtId = selectedDriverId !== 'all' ? selectedDriverId : (isDriver ? currentUser?.id : null);
 
+    /**
+     * OWNER SPEC (Dec 25 2026): the MapCycleFAB must reach all three phases while a
+     * Route Replay is loaded. A replayed day is FINISHED, so the live rules skip
+     * phase 2 (it needs a driver location and an isNextDelivery stop) and phase 3
+     * (it needs an in_transit/en_route stop) and the FAB could only ever fall back
+     * to phase 1 - it looked dead. During a replay the replay itself supplies both:
+     * the interpolated dot IS the driver's position, and the stop at the replay
+     * clock is the stop in play, so both phases are reachable and the marker layer
+     * moves the camera for them.
+     */
+    const replayNow = (() => {
+      try {
+        const snap = getReplayState();
+        if (!snap.active || !snap.track) return null;
+        const frame = replayFrame();
+        if (!frame) return null;
+        return { frame, next: stopsUpTo(snap.track, snap.cursorMs).next };
+      } catch { return null; }
+    })();
+
     // Phase 2: skip if driver is off_duty OR no isNextDelivery stop
 
     const tgtAppUser = tgtId ? appUsers.find((au) => au?.user_id === tgtId) : null;
@@ -80,7 +107,9 @@ export function createHandleMapViewCycle({
     const p2HasStop = !tgtOffDuty && (tgtId
       ? deliveriesWithStopOrder.some((d) => d && d.driver_id === tgtId && d.isNextDelivery && !['completed', 'failed', 'cancelled'].includes(d.status))
       : false);
-    const p2Available = p2HasStop && getFabTargetDriverMapLocation({ selectedDriverId, currentUser, isDriver, appUsers, driverLocation, allDriverLocations, isPrimaryDevice });
+    const p2Available = replayNow
+      ? true
+      : (p2HasStop && getFabTargetDriverMapLocation({ selectedDriverId, currentUser, isDriver, appUsers, driverLocation, allDriverLocations, isPrimaryDevice }));
 
     // Phase 3: skip if no in_transit or en_route stops
 
@@ -90,7 +119,8 @@ export function createHandleMapViewCycle({
       ? deliveriesWithStopOrder.filter((d) => d && d.driver_id === tgtId)
       : deliveriesWithStopOrder;
 
-    const p3Available = _rd.some((d) => d && (d.status === 'in_transit' || d.status === 'en_route'));
+    // During a replay phase 3 always exists: the dot plus the stop at the clock.
+    const p3Available = replayNow ? true : _rd.some((d) => d && (d.status === 'in_transit' || d.status === 'en_route'));
 
 
     // Phase 1 lock: 3s when p2 or p3 exist, 250ms when no stops at all (fast unlock, city-center view)
