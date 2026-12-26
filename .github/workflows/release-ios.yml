@@ -19,7 +19,10 @@ on:
 
 jobs:
   testflight:
-    runs-on: macos-26
+    # ITMS-90725 (Build 18, Dec 26 2026): built with the iOS 26.5 SDK, which Apple
+    # stops accepting in April 2027. The xcode-27 image ships Xcode 27.x with the
+    # iOS 27 SDK, which clears the warning now instead of at the deadline.
+    runs-on: xcode-27
     timeout-minutes: 60
     permissions:
       contents: read
@@ -148,22 +151,34 @@ jobs:
           </plist>
           PLIST
 
-      - name: Select the iOS 26 SDK
-        # Apple refused the Xcode 16.4 build on Dec 20 2026: "iOS and iPadOS apps
-        # must be built with the iOS 26 SDK or later, included in Xcode 26 or
-        # later, in order to be uploaded to App Store Connect". The runner image
-        # defaults to Xcode 16.4 (iOS 18.5 SDK), so pin the newest 26+ Xcode that
-        # is actually installed instead of trusting the default.
+      - name: Select the iOS 27 SDK
+        # Apple refused the Xcode 16.4 build on Dec 20 2026 (needed the iOS 26 SDK),
+        # then flagged the Xcode 26.5 build on Dec 26 2026 with ITMS-90725 because
+        # uploads must use the iOS 27 SDK from April 2027. Xcode 27 is out now, so
+        # this pins 27+ and hard-fails rather than quietly shipping another 26 build.
         run: |
-          XCODE_APP=$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | sort -V | tail -1)
+          # Prefer the highest STABLE Xcode 27+ (an RC shares its build identifier with
+          # the GA, but a stable app is the safest thing to archive with), then fall
+          # back to any 27+, and never fall back to 26: a 26 build uploads fine today
+          # but re-raises ITMS-90725.
+          pick_stable() { ls -d "$@" 2>/dev/null | grep -viE 'beta|release_candidate' | sort -V | tail -1; }
+          XCODE_APP=$(pick_stable /Applications/Xcode_2[7-9]*.app)
           if [ -z "$XCODE_APP" ]; then
-            echo "No Xcode 26 or later on this runner. Installed:"
+            XCODE_APP=$(ls -d /Applications/Xcode_2[7-9]*.app 2>/dev/null | sort -V | tail -1)
+          fi
+          if [ -z "$XCODE_APP" ]; then
+            echo "No Xcode 27 or later on this runner. Installed:"
             ls -d /Applications/Xcode*.app
             exit 1
           fi
           sudo xcode-select -switch "$XCODE_APP"
           xcodebuild -version
           xcodebuild -showsdks | grep -i iphoneos || true
+          MAJOR=$(xcodebuild -version | head -1 | sed -E 's/^Xcode ([0-9]+).*/\1/')
+          if [ -z "$MAJOR" ] || [ "$MAJOR" -lt 27 ]; then
+            echo "::error::Selected Xcode $MAJOR is below 27; Apple requires the iOS 27 SDK."
+            exit 1
+          fi
 
       - name: Archive
         # OWNER REPORT Dec 21 2026 (build 1.0 (15) on the iPhone): Push Diagnostics
