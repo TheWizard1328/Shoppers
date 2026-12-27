@@ -185,7 +185,9 @@ self.addEventListener('activate', (event) => {
 // React never mounts - a white page with no error. The shell cache below makes
 // a cold start work with no network at all.
 // v18: new cache name so the entries the old worker stored are never read again.
-const SHELL_CACHE = 'rxdeliver-shell-v2';
+// v19 (owner report Dec 27 2026): v2 held only the HTML entry, so a cold offline
+// start had no JS chunks. The whole build is precached from the manifest now.
+const SHELL_CACHE = 'rxdeliver-shell-v3';
 const SHELL_URLS = ['/', '/index.html', '/manifest.json', '/favicon-32.png'];
 // v18 (owner report Nov 21 2026): cache-first on DEV/preview module requests
 // served two React copies into one page ("Cannot read properties of null
@@ -214,7 +216,27 @@ async function precacheShell() {
         if (res && res.ok) await cache.put(u, res.clone());
       } catch (_) { /* one missing file must not fail the install */ }
     }));
-    console.log(`[TileSW ${SW_VERSION}] shell precached`);
+    // v19: precache EVERY built asset from the manifest so a cold start with no
+    // signal has the whole build, not just the HTML that references it.
+    try {
+      const res = await fetch('/precache-manifest.json', { cache: 'reload' });
+      if (res && res.ok) {
+        const manifest = await res.json().catch(() => null);
+        const files = Array.isArray(manifest && manifest.files) ? manifest.files : [];
+        await Promise.all(files.map(async (u) => {
+          try {
+            if (await cache.match(u)) return;
+            const r = await fetch(u, { cache: 'reload' });
+            if (r && r.ok) await cache.put(u, r.clone());
+          } catch (_) { /* one bad asset must not fail the install */ }
+        }));
+        console.log(`[TileSW ${SW_VERSION}] shell precached (${files.length} manifest file(s))`);
+      } else {
+        console.log(`[TileSW ${SW_VERSION}] shell precached (no manifest)`);
+      }
+    } catch (_) {
+      console.log(`[TileSW ${SW_VERSION}] shell precached (manifest read failed)`);
+    }
   } catch (_) {}
 }
 

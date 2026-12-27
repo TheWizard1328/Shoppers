@@ -90,6 +90,43 @@ export default defineConfig({
       visualEditAgent: true
     }),
     react(),
+    // ── OFFLINE SHELL PRECACHE MANIFEST (owner request Dec 27 2026) ──────────
+    // The app-shell worker cached only '/' and '/index.html', so a cold start with
+    // no signal got the HTML but none of the JS it references — the restart died on
+    // a blank or Chrome error page. This emits dist/precache-manifest.json listing
+    // the entry HTML plus every built asset, and map-tile-sw.js precaches the whole
+    // list on install, so one complete and consistent build is always available
+    // offline. Never list the manifest itself.
+    {
+      name: 'rx-precache-manifest',
+      apply: 'build',
+      enforce: 'post',
+      closeBundle: async () => {
+        try {
+          const fs = await import('node:fs');
+          const path = await import('node:path');
+          const dir = path.resolve(process.cwd(), 'dist');
+          const files = [];
+          const walk = (d, rel = '') => {
+            for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+              const r = rel ? `${rel}/${e.name}` : e.name;
+              if (e.isDirectory()) { if (e.name === 'assets') walk(path.join(d, e.name), r); continue; }
+              if (e.name === 'precache-manifest.json') continue;
+              if (/\.(js|css|woff2?|ttf|png|jpe?g|svg|webp|ico)$/i.test(e.name)) files.push('/' + r);
+            }
+          };
+          walk(dir);
+          const html = ['/', '/index.html'].filter((u) => fs.existsSync(path.join(dir, u === '/' ? 'index.html' : u)));
+          fs.writeFileSync(
+            path.join(dir, 'precache-manifest.json'),
+            JSON.stringify({ version: Date.now().toString(36), files: [...html, ...files] })
+          );
+          console.log(`[precache-manifest] ${html.length + files.length} file(s) listed for offline shell`);
+        } catch (e) {
+          console.warn('[precache-manifest] failed:', e && e.message ? e.message : e);
+        }
+      },
+    },
   ],
   resolve: {
     alias: [

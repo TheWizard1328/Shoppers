@@ -99,13 +99,31 @@ const recoverFromStaleChunk = async (tag) => {
     sessionStorage.setItem(CHUNK_ATTEMPT_COUNT, String(count + 1));
   } catch {}
   markChunkReloadTried();
-  console.warn(`⚠️ [ChunkLoad] Stale chunk (${tag}) — purging caches and service worker, then loading the current build`);
-  try {
-    await Promise.race([
-      purgeStaleServiceWorkerAndCaches(),
-      new Promise((resolve) => setTimeout(resolve, 2500)),
-    ]);
-  } catch (_) { /* best effort: reload anyway */ }
+  // OWNER REPORT (Dec 27 2026): purging on the FIRST attempt destroyed the offline
+  // shell. The purge deletes every cache AND unregisters the service worker, so the
+  // device was left with no shell and no chunks; the owner then turned the data off
+  // and a restart gave Chrome's "web page not available", and the next lazy import
+  // (handleSaveDelivery) could not be fetched either. A stale chunk only means THIS
+  // page still holds old chunk names — the shell worker is network-first for
+  // navigations, so a plain reload already fetches fresh HTML. Keep the caches and
+  // just ask the worker to update; the full purge stays as the LAST-resort attempt
+  // so a genuine loop still has a break-glass.
+  const _isLastAttempt = count + 1 >= CHUNK_RECOVERY_MAX;
+  if (_isLastAttempt) {
+    console.warn(`⚠️ [ChunkLoad] Stale chunk (${tag}) — last attempt, purging caches and service worker`);
+    try {
+      await Promise.race([
+        purgeStaleServiceWorkerAndCaches(),
+        new Promise((resolve) => setTimeout(resolve, 2500)),
+      ]);
+    } catch (_) { /* best effort: reload anyway */ }
+  } else {
+    console.warn(`⚠️ [ChunkLoad] Stale chunk (${tag}) — updating the shell worker and reloading (offline caches kept)`);
+    try {
+      const regs = (await navigator.serviceWorker?.getRegistrations?.()) || [];
+      await Promise.all(regs.map((r) => r.update().catch(() => {})));
+    } catch (_) { /* reload regardless */ }
+  }
   hardReload(0);
 };
 
