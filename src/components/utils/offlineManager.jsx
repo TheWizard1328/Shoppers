@@ -62,9 +62,19 @@ const cleanupLegacyCacheDatabases = async () => {
 class OfflineManager {
   constructor() { // Skip IndexedDB in editor preview to prevent dual-DB switching 
   const isPreviewEnv = typeof window !== 'undefined' && ( window.location.hostname.includes('preview') || window.location.hostname.includes('sandbox') ); 
+  // OWNER REPORT (Dec 27 2026): "I turned the data back on but it's still showing
+  // a red dot on the dashboard status card like it's still offline". The red dot is
+  // driven by this manager's notifyListeners(), but the preview early-return below
+  // used to bail out BEFORE window.addEventListener('online'/'offline') ever ran, so
+  // on the preview host the dot was frozen at whatever navigator.onLine said when the
+  // module first loaded (the owner had restarted the app several times with data off).
+  // Listeners are now wired first, in every mode, and a slow re-check catches the
+  // 'online' event Android sometimes never fires when data is toggled back on.
+  this.previewMode = !!isPreviewEnv;
+  this.listeners = new Set();
+  this.isOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+  this._wireConnectivity();
   if (isPreviewEnv) { 
-    this.isOnline = navigator.onLine; 
-    this.listeners = new Set(); 
     this.cachedData = {}; 
     this.pendingActions = []; 
     return; // Exit early - no IndexedDB in preview 
@@ -97,9 +107,8 @@ class OfflineManager {
     this.conflictStrategy = ConflictResolution.LAST_WRITE_WINS;
     this.pendingConflicts = [];
     
-    // Listen for online/offline events
-    window.addEventListener('online', () => this.handleOnline());
-    window.addEventListener('offline', () => this.handleOffline());
+    // Online/offline listeners are wired in _wireConnectivity() above, before the
+    // preview early-return, so they exist in every mode and are never doubled up.
     
     // Listen for visibility changes for background sync
     document.addEventListener('visibilitychange', () => this.handleVisibilityChange());
@@ -114,11 +123,30 @@ class OfflineManager {
     this.registerBackgroundSync();
   }
 
+  // Wires connectivity tracking once. Safe in preview: it touches no IndexedDB.
+  _wireConnectivity() {
+    if (typeof window === 'undefined' || this._connectivityWired) return;
+    this._connectivityWired = true;
+    window.addEventListener('online', () => this.handleOnline());
+    window.addEventListener('offline', () => this.handleOffline());
+    // Android does not always fire 'online' when mobile data is switched back on, and
+    // a device that BOOTED offline keeps a stale false forever. Re-read the flag and,
+    // when it changes, notify exactly like a real event would.
+    try {
+      this._connectivityTimer = setInterval(() => {
+        const nowOnline = typeof navigator !== 'undefined' ? navigator.onLine !== false : true;
+        if (nowOnline === this.isOnline) return;
+        if (nowOnline) this.handleOnline(); else this.handleOffline();
+      }, 15000);
+    } catch (_) { /* non-fatal */ }
+  }
+
   handleOnline() {
     this.isOnline = true;
     this.syncRetryCount = 0; // Reset retry count when coming online
     this.notifyListeners();
-    this.syncPendingActions();
+    // Preview keeps no IndexedDB store, so there is nothing to replay there.
+    if (!this.previewMode) this.syncPendingActions();
   }
 
   handleOffline() {
