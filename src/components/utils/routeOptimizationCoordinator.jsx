@@ -1063,7 +1063,14 @@ async function _performRouteOptimizationInner({
               return st === 'on_break' || st === 'off_duty';
             } catch (_) { return false; }
           })();
-          if (_clearsFlag && !_setsFlag && !_holdsEmpty) {
+          // CONTEST-MODE EXEMPTION (owner challenge Dec 27 2026): the Return,
+          // Retry, ISD/ISP and flag-reset flows deliberately sweep every flag to
+          // false FIRST (a separate silent commit, not this batch) so the new stop
+          // can win position 1, and they own the election afterwards. Both engines
+          // also re-elect firstActiveInOrder inside a contest run, so such a batch
+          // always carries exactly one true. Skip them explicitly anyway: the
+          // invariant must never second-guess a caller that owns the election.
+          if (_clearsFlag && !_setsFlag && !_holdsEmpty && !clearNextDeliveryLock) {
             const _orderById = new Map((optimizeData.writeBatch || []).map((w) => [String(w.id), Number(w?.data?.stop_order)]));
             const _open = (resolvedDeliveries || [])
               .filter((d) => d && !TERMINAL_STATUSES.includes(String(d.status || '').toLowerCase()))

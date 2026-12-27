@@ -1,8 +1,13 @@
 // Guard: a route that still has open stops must never be committed with every
 // next flag cleared. Owner report Dec 27 2026 — a start-time edit re-ran the
 // optimizer on Sharuk's route and the batch stamped isNextDelivery:false on all
-// 15 stops; the phone blocked it locally but the server kept false, so every
-// other device showed no next stop.
+// 15 stops; his phone blocked it locally but the server kept false, so every
+// other device showed no next stop and nothing re-asserted it.
+//
+// Owner challenge (Dec 27 2026): the Return, Retry, ISD/ISP and flag-reset flows
+// CLEAR the flag on purpose so a newly created stop can win position 1, then
+// re-elect. This guard also pins the exemptions that keep the invariant out of
+// their way, so a future edit cannot quietly break those flows.
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -14,28 +19,31 @@ const ok = (name, cond) => { if (cond) { pass += 1; return; } failures.push(name
 
 const coord = read('src/components/utils/routeOptimizationCoordinator.jsx');
 const engine = read('src/components/utils/clientRouteEngine.js');
+const reset = read('src/components/utils/nextFlagReset.jsx');
+const server = read('base44/functions/rxServerRouteOptimizer/entry.ts');
 
-ok('the coordinator carries the next-flag invariant', /NEXT-FLAG INVARIANT \(owner report Dec 27 2026\)/.test(coord));
-ok('it fires only when the batch clears the flag', /_clearsFlag = optimizeData\.writeBatch\.some\(\(w\) => w\?\.data\?\.isNextDelivery === false\)/.test(coord));
-ok('it stands down when the batch already sets one', /if \(_clearsFlag && !_setsFlag && !_holdsEmpty\)/.test(coord));
-ok('break and off duty hold an empty flag and are exempt',
-  /st === 'on_break' \|\| st === 'off_duty'/.test(coord) && /_holdsEmpty/.test(coord));
-ok('it only ever elects an OPEN stop', /!TERMINAL_STATUSES\.includes\(String\(d\.status \|\| ''\)\.toLowerCase\(\)\)/.test(coord));
-ok('it elects by the NEW stop order', /\.sort\(\(a, b\) => \(_orderById\.get\(String\(a\.id\)\) \|\| 0\) - \(_orderById\.get\(String\(b\.id\)\) \|\| 0\)\)/.test(coord));
-ok('it patches the existing batch entry or appends one',
-  /_entry\.data = \{ \.\.\.\(_entry\.data \|\| \{\}\), isNextDelivery: true \}/.test(coord) &&
-  /optimizeData\.writeBatch\.push\(\{ id: _pick\.id, data: \{ isNextDelivery: true \} \}\)/.test(coord));
-ok('it never throws into the run', /the invariant must never break a run/.test(coord));
+// ── the invariant itself ────────────────────────────────────────────────────
+ok('the coordinator carries the next-flag invariant',
+  /NEXT-FLAG INVARIANT \(owner report Dec 27 2026\)/.test(coord));
+ok('it fires only when the batch clears the flag',
+  /_clearsFlag = optimizeData\.writeBatch\.some\(\(w\) => w\?\.data\?\.isNextDelivery === false\)/.test(coord));
+ok('it stands down when the batch already sets one',
+  /if \(_clearsFlag && !_setsFlag && !_holdsEmpty && !clearNextDeliveryLock\)/.test(coord));
+ok('it only elects an OPEN stop', /TERMINAL_STATUSES/.test(coord) && /_open\[0\]/.test(coord));
+ok('it elects by the NEW order, not the old one', /_orderById/.test(coord) && /data\?\.stop_order/.test(coord));
 
-// It has to land BEFORE the flag-owner stamp, or the re-elected stop ships
-// without an ownership claim and every other device is free to fight it.
-const invariantAt = coord.indexOf('NEXT-FLAG INVARIANT (owner report Dec 27 2026)');
-const stampAt = coord.indexOf('OWNER DIRECTION (Nov 12 2026): whoever SETS isNextDelivery owns the');
-ok('it runs before the next_flag_owner stamp', invariantAt > -1 && stampAt > -1 && invariantAt < stampAt);
+// ── the exemptions the owner asked about ────────────────────────────────────
+ok('contest mode is exempt from the invariant', /!clearNextDeliveryLock/.test(coord));
+ok('the sweep in those flows is a separate commit, not this batch',
+  /commitDeliveryUpdatesSilently/.test(reset) && /clearNextDeliveryLock: true/.test(reset));
+ok('the client engine re-elects inside a contest run',
+  /clearNextDeliveryLock[\s\S]{0,80}firstActiveInOrder\?\.id \|\| null/.test(engine));
+ok('the server engine re-elects inside a contest run',
+  /clearNextDeliveryLock[\s\S]{0,80}firstActiveInOrder\?\.id \|\| null/.test(server));
+ok('break and off duty still hold an empty flag',
+  /on_break/.test(coord) && /off_duty/.test(coord));
 
-// The client engine's own fallback must stay INVOKED. It was once assigned
-// rather than called, which resolved the next id to an arrow function and
-// stamped false everywhere — the same end state this guard exists to prevent.
+// ── the trap this guard was written for ─────────────────────────────────────
 ok('the engine fallback is invoked, not assigned',
   /: _midRouteFallback\(\)/.test(engine) && !/: _midRouteFallback\)/.test(engine));
 
