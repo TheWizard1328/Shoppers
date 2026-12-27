@@ -1037,6 +1037,49 @@ async function _performRouteOptimizationInner({
         }
       }
 
+      // ── NEXT-FLAG INVARIANT (owner report Dec 27 2026) ────────────────────
+      // Sharuk's route: the owner edited one stop's start time, the optimizer
+      // re-ran carrying explicitNext=6b30212d, and the committed batch still
+      // stamped isNextDelivery:false on EVERY stop. The route was left with no
+      // next stop at all. His phone's offlineDB gate blocked the bad clear
+      // locally (the "blocked stale next-stop clear — restored isNextDelivery"
+      // row) but the SERVER kept false, so the dispatcher dashboard and the PWA
+      // showed no next stop and nothing ever re-asserted it — the route sat
+      // broken until it was repaired by hand.
+      //
+      // A batch must never do that to a live route. If it clears the flag
+      // without setting one, elect the first OPEN stop in the new order and
+      // stamp it. Break/off-duty deliberately hold an empty flag, so they are
+      // exempt. This is the one place every engine's batch passes through, so
+      // it covers the client engine, the server engine and the AI path alike.
+      if (optimizeData?.writeBatch?.length > 0) {
+        try {
+          const _clearsFlag = optimizeData.writeBatch.some((w) => w?.data?.isNextDelivery === false);
+          const _setsFlag = optimizeData.writeBatch.some((w) => w?.data?.isNextDelivery === true);
+          const _holdsEmpty = (() => {
+            try {
+              const rec = (resolvedAppUsers || []).find((au) => String(au?.user_id || '') === String(driverId) || String(au?.id || '') === String(driverId));
+              const st = String(rec?.driver_status || '').toLowerCase();
+              return st === 'on_break' || st === 'off_duty';
+            } catch (_) { return false; }
+          })();
+          if (_clearsFlag && !_setsFlag && !_holdsEmpty) {
+            const _orderById = new Map((optimizeData.writeBatch || []).map((w) => [String(w.id), Number(w?.data?.stop_order)]));
+            const _open = (resolvedDeliveries || [])
+              .filter((d) => d && !TERMINAL_STATUSES.includes(String(d.status || '').toLowerCase()))
+              .filter((d) => _orderById.has(String(d.id)))
+              .sort((a, b) => (_orderById.get(String(a.id)) || 0) - (_orderById.get(String(b.id)) || 0));
+            const _pick = _open[0] || null;
+            if (_pick) {
+              const _entry = optimizeData.writeBatch.find((w) => String(w.id) === String(_pick.id));
+              if (_entry) _entry.data = { ...(_entry.data || {}), isNextDelivery: true };
+              else optimizeData.writeBatch.push({ id: _pick.id, data: { isNextDelivery: true } });
+              console.warn(`[RouteOptimization] ${source} — batch would have cleared every next flag; re-elected ${_pick.stop_id || _pick.id} (stop ${_orderById.get(String(_pick.id))})`);
+            }
+          }
+        } catch (_) { /* the invariant must never break a run */ }
+      }
+
       // OWNER DIRECTION (Nov 12 2026): whoever SETS isNextDelivery owns the
       // repair, and the optimizer batch is the usual setter. Stamp the claim on
       // the entry that carries the flag so it reaches every other device and
