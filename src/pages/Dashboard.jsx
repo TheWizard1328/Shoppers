@@ -55,6 +55,17 @@ import useImmersiveMode from '@/components/dashboard/useImmersiveMode';
 import { getBoundsSpanKm, getPhaseBoundsMaxZoom } from '@/components/dashboard/mapCycleZoomHelpers';
 import { handleNotesUpdate as _handleNotesUpdate, handleCODUpdate as _handleCODUpdate } from '@/components/dashboard/handleSimpleDeliveryUpdates';
 import { handleCreateReturn as _handleCreateReturn } from '@/components/dashboard/handleCreateReturn';
+// OFFLINE-CRITICAL HANDLERS (owner report Dec 27 2026): these were pulled in with
+// `await import()` at the moment the user tapped Done / Start. With the data off
+// that fetch has nothing to fall back on, so the save never ran at all - the owner
+// got "Failed to save: Failed to fetch dynamically imported module:
+// .../handleSaveDelivery-*.js" and nothing reached IndexedDB, so there was no
+// pending mutation to replay either. Imported statically now, so the code that
+// saves is already in the bundle the page booted with and an offline save works
+// the way the offline queue always intended.
+import { handleSaveDelivery as _handleSaveDeliveryStatic } from '@/components/dashboard/handleSaveDelivery';
+import { handleStartDelivery as _handleStartDeliveryStatic } from '@/components/dashboard/handleStartDelivery';
+import { handleQuickReorder as _handleQuickReorderStatic } from '@/components/dashboard/handleQuickReorder';
 import { handleStatusUpdate as _handleStatusUpdateImpl } from '@/components/dashboard/handleStatusUpdate';
 import { useFabControlEventHandler } from '@/components/dashboard/useFabControlEventHandler';
 import { remoteLogger } from '@/components/utils/remoteLogger';
@@ -3249,7 +3260,7 @@ function Dashboard() {
 
   const handleSaveDeliveryRef = useRef(null);
   const handleSaveDelivery = useCallback(async (deliveryData) => {
-    const { handleSaveDelivery: _doSave } = await import('@/components/dashboard/handleSaveDelivery');
+    const _doSave = _handleSaveDeliveryStatic; // static: must work with no signal
     return _doSave(deliveryData, { editingDelivery, drivers, deliveries, patients, stores, currentUser, selectedDate, updateDeliveriesLocally, applyDeliveryChangesLocally, refreshData, setShowDeliveryForm, setEditingDelivery, hasAutoSelectedRef, setIsEntityUpdating, smartRefreshManager, handleDualDriverOptimization });
   }, [editingDelivery, drivers, deliveries, patients, stores, currentUserId, selectedDate, updateDeliveriesLocally, applyDeliveryChangesLocally, refreshData, setIsEntityUpdating]);
   handleSaveDeliveryRef.current = handleSaveDelivery;
@@ -3564,7 +3575,7 @@ function Dashboard() {
   const handleCreateReturn = useCallback((args) => _handleCreateReturn(args, { currentUser, deliveries, patients, appUsers, stores, setIsEntityUpdating, forceRefreshDriverDeliveries, updateDeliveriesLocally }), [currentUser, deliveries, patients, appUsers, stores, setIsEntityUpdating, forceRefreshDriverDeliveries, updateDeliveriesLocally]);
 
   const handleStartDelivery = useCallback(async (deliveryId) => {
-    const { handleStartDelivery: _doStart } = await import('@/components/dashboard/handleStartDelivery');
+    const _doStart = _handleStartDeliveryStatic; // static: must work with no signal
     return _doStart({ deliveryId, deliveriesWithStopOrder, deliveries, users, patients, stores, appUsers, currentUser, driverLocation, updateDeliveriesLocally, setIsEntityUpdating, setCurrentToNextPolyline });
   }, [deliveriesWithStopOrder, deliveries, patients, stores, appUsers, currentUserId, driverLocation, updateDeliveriesLocally, setIsEntityUpdating]);
 
@@ -3592,7 +3603,7 @@ function Dashboard() {
       setIsEntityUpdating(true);
       pauseOfflineMutations();
       pauseOfflineSync();
-      const { handleQuickReorder: _doQuickReorder } = await import('@/components/dashboard/handleQuickReorder');
+      const _doQuickReorder = _handleQuickReorderStatic; // static: must work with no signal
       await _doQuickReorder(reorderUpdates, selectedDate, currentUser, updateDeliveryLocal, { appUsers });
       setShowQuickAdjustments(false);
     } catch (error) {
