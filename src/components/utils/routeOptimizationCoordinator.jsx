@@ -26,6 +26,7 @@ import { getAllLocations, isInterStoreDelivery } from '@/components/utils/interS
 import { cancelDeferredReoptimization } from '@/components/utils/deferredRouteReoptimization';
 import { retryTrace, retryTraceRoute } from '@/components/utils/retryTrace';
 import { notifyApiUsageChanged } from '@/components/utils/apiCountsCache';
+import { normalizeNextFlagExclusive } from './nextFlagNormalize';
 
 /**
  * Core route optimization engine (client-side).
@@ -849,6 +850,25 @@ async function _performRouteOptimizationInner({
         }
       }
 
+      // ── Settle the next flag BEFORE anything is drawn (owner report Dec 28 2026)
+      // The chain treats the flagged stop as the current leg, so two flags draw
+      // two legs off one origin and no flag leaves the chain without an anchor.
+      // Normalizing here means the polylines below are always generated from
+      // exactly one next stop.
+      let _flagNormalizedDeliveries = resolvedDeliveries || [];
+      try {
+        const _preNorm = normalizeNextFlagExclusive({
+          deliveries: resolvedDeliveries || [],
+          writeBatch: optimizeData?.writeBatch || [],
+          terminalStatuses: TERMINAL_STATUSES,
+          clearNextDeliveryLock,
+        });
+        if (_preNorm.changed) {
+          _flagNormalizedDeliveries = _preNorm.deliveries;
+          console.warn(`[RouteOptimization] ${source} — next flag normalized before the polyline pass (${_preNorm.elected ? 'elected 1' : `cleared ${_preNorm.cleared} duplicate(s)`})`);
+        }
+      } catch (_) { /* never block the redraw */ }
+
       // ── Step 1a2: FULL ACTIVE-SET REPOLYLINE (owner rule Nov 27 2026) ──────
       // No staleness guessing. After every successful optimization the WHOLE
       // active set is re-drawn in one chain: most recent finished stop -> every
@@ -932,7 +952,7 @@ async function _performRouteOptimizationInner({
         try {
           const { repolylineActiveRoute } = await import('./repolylineActiveRoute');
           const _reline = await repolylineActiveRoute({
-            deliveries: resolvedDeliveries || [],
+            deliveries: _flagNormalizedDeliveries,
             writeBatch: optimizeData?.writeBatch || [],
             patients: resolvedPatients || [],
             stores: resolvedStores || [],
@@ -1126,6 +1146,42 @@ async function _performRouteOptimizationInner({
               if (_entry) _entry.data = { ...(_entry.data || {}), isNextDelivery: true };
               else optimizeData.writeBatch.push({ id: _pick.id, data: { isNextDelivery: true } });
               console.warn(`[RouteOptimization] ${source} — batch would have cleared every next flag; re-elected ${_pick.stop_id || _pick.id} (stop ${_orderById.get(String(_pick.id))})`);
+            }
+          }
+        } catch (_) { /* the invariant must never break a run */ }
+      }
+
+      // ── EXACTLY-ONE-NEXT-FLAG INVARIANT (owner report Dec 28 2026) ─────────
+      // A batch must never leave TWO next stops (two legs anchor off one origin)
+      // and must never leave a live route with NONE (a re-optimize after a
+      // return appeared to do nothing). See nextFlagNormalize for the rules and
+      // the Return/break exemptions.
+      if (optimizeData?.writeBatch?.length > 0) {
+        try {
+          const _holdsEmptyForDedupe = (() => {
+            try {
+              const rec = (resolvedAppUsers || []).find((au) => String(au?.user_id || '') === String(driverId) || String(au?.id || '') === String(driverId));
+              const st = String(rec?.driver_status || '').toLowerCase();
+              return st === 'on_break' || st === 'off_duty';
+            } catch (_) { return false; }
+          })();
+          if (!_holdsEmptyForDedupe) {
+            const _norm = normalizeNextFlagExclusive({
+              deliveries: resolvedDeliveries || [],
+              writeBatch: optimizeData.writeBatch,
+              terminalStatuses: TERMINAL_STATUSES,
+              clearNextDeliveryLock,
+            });
+            if (_norm.changed) {
+              const _label = (id) => {
+                const d = (resolvedDeliveries || []).find((x) => String(x.id) === String(id));
+                return d?.stop_id || String(id).slice(-6);
+              };
+              if (_norm.elected) {
+                console.warn(`[RouteOptimization] ${source} — route had NO next flag after the run; elected ${_label(_norm.keptId)}`);
+              } else {
+                console.warn(`[RouteOptimization] ${source} — duplicate next flags; kept ${_label(_norm.keptId)} and cleared ${_norm.cleared}`);
+              }
             }
           }
         } catch (_) { /* the invariant must never break a run */ }
