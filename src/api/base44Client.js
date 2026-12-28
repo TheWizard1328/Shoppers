@@ -153,6 +153,26 @@ const isResumeHeartbeatFailure = (url, method, error) => {
   return typeof navigator !== 'undefined' && navigator.onLine === false;
 };
 
+// OWNER REPORT (Dec 28 2026): offline testing buried him in 'Get & Put' balloons.
+// Every failed SDK request publishes an issue balloon tagged entity+method, and a
+// dead link fails EVERY read (GET) and write (PUT). A transport failure while the
+// device is offline, or while the monitor already knows the link is bad, is
+// expected and already handled by the offline queue: not an API issue.
+const isExpectedOfflineFailure = (error) => {
+  const status = Number(error?.response?.status || error?.status || 0);
+  if (status >= 400) return false;
+  const msg = String(error?.message || '').toLowerCase();
+  const transport = error?.code === 'ECONNABORTED' || msg.includes('network error') ||
+    msg.includes('timeout') || msg.includes('failed to fetch') || msg.includes('networkerror');
+  if (!transport) return false;
+  try { if (typeof navigator !== 'undefined' && navigator.onLine === false) return true; } catch (_) {}
+  try {
+    if (connectionMonitor?.canAttemptNetwork && !connectionMonitor.canAttemptNetwork()) return true;
+    if (connectionMonitor?.quality === 'offline' || connectionMonitor?.quality === 'poor') return true;
+  } catch (_) {}
+  return false;
+};
+
 const originalAxiosCreate = axios.create.bind(axios);
 axios.create = (config) => {
   const instance = originalAxiosCreate(config);
@@ -161,7 +181,7 @@ axios.create = (config) => {
   instance.interceptors.response.use((r) => r, (error) => {
     const failedUrl = error?.config?.url || error?.response?.config?.url;
     const failedMethod = error?.config?.method || error?.response?.config?.method;
-    if (!isSilentBackground(failedUrl, failedMethod) && !isResumeHeartbeatFailure(failedUrl, failedMethod, error) && !isResumeQuietRead(failedUrl, failedMethod)) publishApiIssue(error);
+    if (!isExpectedOfflineFailure(error) && !isSilentBackground(failedUrl, failedMethod) && !isResumeHeartbeatFailure(failedUrl, failedMethod, error) && !isResumeQuietRead(failedUrl, failedMethod)) publishApiIssue(error);
     return Promise.reject(error);
   });
   instance.interceptors.request.use((cfg) => {

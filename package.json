@@ -57,7 +57,8 @@
     "check:offline-shell": "node scripts/check-offline-shell.mjs",
     "check:connectivity-recovery": "node scripts/check-connectivity-recovery.mjs",
     "check:offline-first-reads": "node scripts/check-offline-first-reads.mjs",
-    "check:offline-logo-and-reload": "node scripts/check-offline-logo-and-reload.mjs"
+    "check:offline-logo-and-reload": "node scripts/check-offline-logo-and-reload.mjs",
+    "check:offline-api-noise": "node scripts/check-offline-api-noise.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.72",
