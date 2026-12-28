@@ -49,6 +49,10 @@ export default function SquareNavBadge({
       }
     }
     if (!Number.isFinite(total)) return null;
+    // OWNER RULE (Dec 4 2026): a Square Card has no overdraft, so a negative
+    // balance is always an app math error. Never paint one in the nav — show
+    // nothing and let the next compute correct it.
+    if (total < -0.005) return null;
     return total >= 1000 ? `$${(total / 1000).toFixed(1)}k` : `$${total.toFixed(2)}`;
   }, [ready, byLocId, storeToLoc, isAdminNav, isDriverNav, isDispatcherNav, currentUser, driverNavStoreIds]);
 

@@ -3531,12 +3531,19 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   const pagePublishLastRef = useRef(0);
   const pagePublishTimerRef = useRef(null);
   const pagePublishDataRef = useRef(null);
+  // When the settle window was first armed, so the hard cap can land a publish
+  // even while inputs keep streaming.
+  const pagePublishArmedAtRef = useRef(null);
+  // Newest publisher, read by the unmount flush below (the cleanup must not
+  // re-run every time runPagePublish changes identity).
+  const runPagePublishRef = useRef(null);
   const runPagePublish = useCallback(() => {
     const snap = pagePublishDataRef.current;
     if (!snap || !snap.byLocId || snap.byLocId.size === 0) return;
     pagePublishLastRef.current = Date.now();
     publishFromBalancesPage(snap, { userId: currentUser?.id || null, userName: currentUser?.full_name || 'Square Balances page' }).catch(() => {});
   }, [currentUser?.id, currentUser?.full_name]);
+  useEffect(() => { runPagePublishRef.current = runPagePublish; }, [runPagePublish]);
   useEffect(() => {
     if (!ownerCanEdit || !config || !perLocation || perLocation.length === 0) return;
     const byLocId = new Map(perLocation.map((p) => [p.location_id, {
@@ -3562,16 +3569,47 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       config, configRecordId,
       weeklyByLoc: weeklyCodAvgByLoc
     };
+    // SETTLE BEFORE PUBLISHING (owner report Dec 28 2026): the badge and the
+    // sidebar swung $151 -> -$53 -> $41 within a minute and every device
+    // followed each step. This effect publishes the page's per-location
+    // estimates into the shared pipeline, and the OLD code published
+    // IMMEDIATELY whenever 60s had passed since the last publish — so the
+    // moment the page opened it pushed whatever the numbers were mid-load
+    // (credits or payouts not in yet) to every device, then pushed the real
+    // numbers over it. A publish must represent a SETTLED compute, so this is
+    // now a debounce: every input change re-arms the timer, and only 2.5s of
+    // quiet publishes. A hard cap still lands the value if the inputs keep
+    // streaming, so a long load can never suppress the publish entirely.
+    const PAGE_PUBLISH_SETTLE_MS = 2500;
+    const PAGE_PUBLISH_MAX_WAIT_MS = 12000;
     const now = Date.now();
+    if (pagePublishArmedAtRef.current == null) pagePublishArmedAtRef.current = now;
     const since = now - pagePublishLastRef.current;
-    if (since >= 60_000) {runPagePublish();return;}
-    if (pagePublishTimerRef.current) return;
+    const throttleWait = since >= 60_000 ? 0 : (60_000 - since + 250);
+    const waitedSoFar = now - pagePublishArmedAtRef.current;
+    const waitMs = Math.min(
+      Math.max(PAGE_PUBLISH_SETTLE_MS, throttleWait),
+      Math.max(0, PAGE_PUBLISH_MAX_WAIT_MS - waitedSoFar)
+    );
+    if (pagePublishTimerRef.current) clearTimeout(pagePublishTimerRef.current);
     pagePublishTimerRef.current = setTimeout(() => {
       pagePublishTimerRef.current = null;
-      if (Date.now() - pagePublishLastRef.current >= 60_000) runPagePublish();
-    }, 60_000 - since + 250);
+      pagePublishArmedAtRef.current = null;
+      runPagePublish();
+    }, waitMs);
   }, [ownerCanEdit, config, perLocation, deliveryCredits, payouts, codOutstandingByLoc, localOutstanding, weeklyCodAvgByLoc, configRecordId, runPagePublish, codCollectedTodayByLoc, catalogUncollectedByLoc]);
-  useEffect(() => () => {if (pagePublishTimerRef.current) clearTimeout(pagePublishTimerRef.current);}, []);
+  // OWNER REPORT (Dec 28 2026): "as soon as I close the square balances page and
+  // went back to the dashboard it's now reading 151 again." A pending publish was
+  // CANCELLED on unmount, so the settled numbers this page had just computed were
+  // thrown away and the badge reverted to whatever earlier state had been
+  // published ($150.79 while the page read $41.13). The last state the owner saw
+  // here is the state the rest of the app must keep, so flush it on the way out.
+  useEffect(() => () => {
+    if (!pagePublishTimerRef.current) return;
+    clearTimeout(pagePublishTimerRef.current);
+    pagePublishTimerRef.current = null;
+    try { runPagePublishRef.current?.(); } catch { /* leaving the page must never throw */ }
+  }, []);
 
   // SINGLE folder total — the 2% flows from every card's sales into ONE folder
   const folderTotal = useMemo(() => {

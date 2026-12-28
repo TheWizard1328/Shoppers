@@ -60,7 +60,8 @@
     "check:offline-logo-and-reload": "node scripts/check-offline-logo-and-reload.mjs",
     "check:offline-api-noise": "node scripts/check-offline-api-noise.mjs",
     "check:update-push-path": "node scripts/check-update-push-path.mjs",
-    "check:manual-order-preserved": "node scripts/check-manual-order-preserved.mjs"
+    "check:manual-order-preserved": "node scripts/check-manual-order-preserved.mjs",
+    "check:no-negative-card-balance": "node scripts/check-no-negative-card-balance.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.72",

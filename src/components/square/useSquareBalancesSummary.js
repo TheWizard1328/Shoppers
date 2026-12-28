@@ -2869,6 +2869,28 @@ export async function healDeliveryMirror() {
 }
 
 const storeApply = (data) => {
+  // IMPOSSIBLE-SUMMARY GATE (owner report Dec 28 2026): the badge and the
+  // sidebar swung from $151 to -$53 and back to $41 within a minute, and every
+  // device followed the -$53 the moment the balances page recomputed. A Square
+  // Card has no overdraft, so a NEGATIVE card estimate can never be real (it is
+  // an app math error by definition, owner rule Dec 4 2026) — which means a
+  // summary carrying one is a PARTIAL or broken compute (for example the pending
+  // deductions landed but the collected credits had not yet). Publishing it is
+  // what made every device paint a number that cannot exist. Reject the whole
+  // summary instead: keep the last good state, and name the offender so the
+  // underlying compute can be chased from the log.
+  try {
+    const bad = [];
+    for (const [locId, row] of (data?.byLocId || new Map())) {
+      const est = Number(row?.cardEstimate);
+      if (Number.isFinite(est) && est < -0.005) bad.push(`${locId}=${est.toFixed(2)}`);
+    }
+    if (bad.length) {
+      console.warn(`[SquareSummary] rejected an impossible summary (negative card estimate cannot exist, no overdraft): ${bad.join(', ')} — keeping the last good balances`);
+      return false;
+    }
+  } catch (_) { /* a shape we cannot read is not grounds to block a valid apply */ }
+
   storeLastAppliedAt = Date.now();
   storeCurrent = {
     ready: true,
@@ -2886,6 +2908,7 @@ const storeApply = (data) => {
     publishedAt: Number(data.publishedAt || 0),
   };
   storeSubs.forEach((fn) => { try { fn(); } catch {} });
+  return true;
 };
 
 // RETRY (Oct 2 2026): loadSummary()/loadConfig() can throw outright (not
