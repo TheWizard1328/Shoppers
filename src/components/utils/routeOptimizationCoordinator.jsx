@@ -739,8 +739,15 @@ async function _performRouteOptimizationInner({
           const _batchStatusById = new Map(optimizeData.writeBatch.map((w) => [String(w.id), String(w.data?.status || '').toLowerCase()]));
           const _recordStatusById = new Map((resolvedDeliveries || []).filter((d) => d?.id).map((d) => [String(d.id), String(d.status || '').toLowerCase()]));
           const _statusOfBatch = (w) => _recordStatusById.get(String(w.id)) || _batchStatusById.get(String(w.id)) || '';
-          const _sequencedActive = _sequenced.filter((w) => _statusOfBatch(w) !== 'pending');
-          const _sequencedPending = _sequenced.filter((w) => _statusOfBatch(w) === 'pending');
+          // OWNER REPORT (Dec 28 2026): a manual drag-reorder must keep the admin's list
+          // exactly as set. A manual run (skipOrderingPasses) does not split pending stops
+          // off into a tail block: the whole sequenced list stays in the panel's order.
+          const _sequencedActive = skipOrderingPasses === true
+            ? _sequenced
+            : _sequenced.filter((w) => _statusOfBatch(w) !== 'pending');
+          const _sequencedPending = skipOrderingPasses === true
+            ? []
+            : _sequenced.filter((w) => _statusOfBatch(w) === 'pending');
           _offBatchHead.sort((a, b) => {
             const ap = a?.isNextDelivery === true ? 0 : 1;
             const bp = b?.isNextDelivery === true ? 0 : 1;
@@ -1326,7 +1333,7 @@ async function _performRouteOptimizationInner({
         // route is renumbered 1..N in the order the cards show, so the optimizer
         // leaves no holes and no duplicated numbers behind. Pass the list we just
         // built so the pass never depends on an IDB read coming back populated.
-        return recalculateAndUpdateStopOrders(driverId, deliveryDate, false, false, freshDeliveries);
+        return recalculateAndUpdateStopOrders(driverId, deliveryDate, false, false, freshDeliveries, skipOrderingPasses === true);
       }).catch((e) => {
         console.warn(`[RouteOptimization] ${source} — post-optimization repair failed:`, e?.message || e);
         return null;

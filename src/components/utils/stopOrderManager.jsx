@@ -124,7 +124,7 @@ const redrawLegsAfterRenumber = async ({ driverId, deliveryDate, deliveries }) =
   }
 };
 
-export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, skipPolylineRegeneration = false, skipPolylineIfNoOrderChange = false, providedDeliveries = null) => {
+export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, skipPolylineRegeneration = false, skipPolylineIfNoOrderChange = false, providedDeliveries = null, preserveOrder = false) => {
   // ── STEP 1: Read all route deliveries (caller's live list first, then IDB) ───
   // OWNER REPORT (Dec 9 2026): the route kept holes (17, 20) and a duplicated
   // number (Cycling Route End and the stop after it both read 18). This pass is
@@ -259,7 +259,12 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
   // save, optimize and a bulk status change — leaves the pickup in front of its own
   // pending deliveries, so the pickup takes #1 and the active stops resequence.
   let repairedIncomplete = sortedIncomplete;
+  // OWNER REPORT (Dec 28 2026): a manual drag-reorder in Quick Route Adjustments came
+  // back in the old order. preserveOrder makes this pass pure gap-compaction by the
+  // stop_order the admin just set: no pickup-before-pending re-assertion (2b) and no
+  // active-first/store-rank regrouping (2c).
   try {
+    if (preserveOrder) throw new Error('preserveOrder');
     const { enforcePickupBeforePendingDeliveries } = await import('../../../base44/functions/rxServerRouteOptimizer/routeRules.js');
     repairedIncomplete = enforcePickupBeforePendingDeliveries(sortedIncomplete, {
       idOf: (s) => s?.id,
@@ -303,8 +308,8 @@ export const recalculateAndUpdateStopOrders = async (driverId, deliveryDate, ski
       return getExistingOrder(a) - getExistingOrder(b);
     });
   const _pendingIncomplete = repairedIncomplete.filter((d) => !_isActiveStop(d));
-  let _orderedIncomplete = [..._activeIncomplete, ..._pendingIncomplete];
-  if (_pendingIncomplete.length) {
+  let _orderedIncomplete = preserveOrder ? [...sortedIncomplete] : [..._activeIncomplete, ..._pendingIncomplete];
+  if (!preserveOrder && _pendingIncomplete.length) {
     try {
       const [_patientRows, _storeRows] = await Promise.all([
         offlineDB.getAll(offlineDB.STORES.PATIENTS).catch(() => []),

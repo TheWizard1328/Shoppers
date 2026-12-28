@@ -1323,7 +1323,14 @@ export default function StatsPanel({
                 <div className="flex items-center gap-1">
                   <LocationTrackingToggle user={currentUser} onUserUpdate={async () => {await refreshUser();}} />
                   {isDriver && <>
-                    <Button variant="outline" size="sm" onClick={() => setShowQuickAdjustments(true)} className="h-8 gap-1.5 px-2 flex-shrink-0 text-body bg-surface" style={{ borderColor: 'var(--border-slate-300)' }}>
+                    <Button variant="outline" size="sm" onClick={() => {
+                      // OWNER REPORT (Dec 28 2026): the stats card stayed expanded behind the Adjust
+                      // dialog. This button lives INSIDE the card and calls the setter directly, so the
+                      // dialog's onOpenChange (which never fires for a programmatic open) could not
+                      // collapse it. Collapse it right here.
+                      setIsExpanded(false);
+                      setShowQuickAdjustments(true);
+                    }} className="h-8 gap-1.5 px-2 flex-shrink-0 text-body bg-surface" style={{ borderColor: 'var(--border-slate-300)' }}>
                       <span className="text-xs">Adjust</span>
                     </Button>
                     <Button variant="outline" size="sm" onClick={() => setShowMapStyleOptions((prev) => !prev)} className="h-8 w-8 p-0 flex-shrink-0" title="Map style" style={{ background: showMapStyleOptions ? 'var(--bg-slate-100)' : 'var(--bg-white)', borderColor: 'var(--border-slate-300)' }} className="text-body">

@@ -2078,7 +2078,11 @@ let _inheritedWindowCount = 0;
   // own pickup. It is applied as a minimal repair that moves ONLY a stop that
   // breaks it (just behind its pickup), and leaves every other position exactly as
   // the sequencer and the ETA ladder produced it. In-hand stops are never touched.
-  if (routeStops.length > 1) {
+  // OWNER REPORT (Dec 28 2026): a manual drag-reorder still came back in the old
+  // order. skipOrderingPasses only gated the shared pipeline at the end; THIS repair
+  // and the pickup-before-pending enforcer below both re-sequence routeStops
+  // unconditionally, so they rewrote the admin's list before the polylines were drawn.
+  if (routeStops.length > 1 && !skipOrderingPasses) {
     const _statusOfRs = (st) => String(st?.delivery?.status || '').toLowerCase();
     const _pickupKeyOfRs = (st) => String(st?.delivery?.stop_id || st?.delivery?.puid || '');
     const _repaired = routeStops.slice();
@@ -2526,7 +2530,8 @@ let _inheritedWindowCount = 0;
     // silently did nothing. Pending stops therefore chained from "now" and showed an
     // ETA before their Callingwood pickup. Reorder HERE, before the polylines and the
     // ETA ladder, so geometry, ETAs and stop_order all agree.
-    {
+    // A manual order (skipOrderingPasses) is the admin's explicit sequence: never re-sequence it.
+    if (!skipOrderingPasses) {
       const _beforeIds = routeStops.map((s) => String(s.delivery?.id));
       // OWNER RULE (Nov 26 2026): a stop TRANSFERRED onto TODAY is in hand by
       // definition (the transfer marks it in_transit). A stale copy that still

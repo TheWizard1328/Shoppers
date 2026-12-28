@@ -7,6 +7,7 @@ const engine = fs.readFileSync('src/components/utils/clientRouteEngine.js', 'utf
 const coord = fs.readFileSync('src/components/utils/routeOptimizationCoordinator.jsx', 'utf8');
 const dialogs = fs.readFileSync('src/components/dashboard/DashboardDialogs.jsx', 'utf8');
 const stats = fs.readFileSync('src/components/dashboard/StatsPanel.jsx', 'utf8');
+const som = fs.readFileSync('src/components/utils/stopOrderManager.jsx', 'utf8');
 let pass = 0; const fails = [];
 const ok = (n, c) => { c ? pass++ : fails.push(n); };
 
@@ -24,6 +25,16 @@ ok('opening the panel collapses the stats card',
   /dispatchEvent\(new CustomEvent\('collapseStatsCard'\)\)/.test(dialogs));
 ok('StatsPanel actually listens for that event',
   /addEventListener\('collapseStatsCard'/.test(stats));
+
+// ── second pass (Dec 28 2026): the first fix gated ONE of five re-sequencers ──
+ok('the repair block honours skipOrderingPasses', /if \(routeStops\.length > 1 && !skipOrderingPasses\) \{/.test(engine));
+ok('the pickup-before-pending enforcer honours it', /if \(!skipOrderingPasses\) \{\s*const _beforeIds = routeStops\.map/.test(engine));
+ok('stopOrderManager takes a preserveOrder argument', /providedDeliveries = null, preserveOrder = false\)/.test(som));
+ok('preserveOrder skips the pickup-before-pending re-assert', /if \(preserveOrder\) throw new Error\('preserveOrder'\)/.test(som));
+ok('preserveOrder skips the active-first regroup', /preserveOrder \? \[\.\.\.sortedIncomplete\]/.test(som));
+ok('the coordinator passes preserveOrder to the renumber', /freshDeliveries, skipOrderingPasses === true\)/.test(coord));
+ok('a manual run does not split pending into a tail', /_sequencedPending = skipOrderingPasses === true\s*\?\s*\[\]/.test(coord));
+ok('the Adjust button collapses the stats card itself', /setIsExpanded\(false\);\s*setShowQuickAdjustments\(true\);/.test(stats));
 
 console.log('');
 if (fails.length) { console.log(`check:manual-order-preserved — ${pass} passed, ${fails.length} failed`); fails.forEach((f) => console.log(`  FAIL ${f}`)); process.exit(1); }
