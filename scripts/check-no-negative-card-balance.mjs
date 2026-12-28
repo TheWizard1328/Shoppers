@@ -7,6 +7,8 @@ import fs from 'fs';
 const hook = fs.readFileSync('src/components/square/useSquareBalancesSummary.js', 'utf8');
 const badge = fs.readFileSync('src/components/layout/SquareNavBadge.jsx', 'utf8');
 const view = fs.readFileSync('src/components/square/SquareBalancesView.jsx', 'utf8');
+const rule = fs.readFileSync('src/components/square/pendingSwipeDeduction.js', 'utf8');
+const backend = fs.readFileSync('base44/functions/squareBalancesCompute/entry.ts', 'utf8');
 
 let pass = 0, fail = 0;
 const ok = (name, cond) => { if (cond) { pass++; console.log(`  ok  ${name}`); } else { fail++; console.log(`  FAIL ${name}`); } };
@@ -27,6 +29,12 @@ ok('a hard cap still lands the publish during a long load', /PAGE_PUBLISH_MAX_WA
 
 ok('leaving the page flushes the pending publish instead of dropping it', /try \{ runPagePublishRef\.current\?\.\(\); \}/.test(view));
 ok('the flush reads the newest publisher through a ref', /useEffect\(\(\) => \{ runPagePublishRef\.current = runPagePublish; \}, \[runPagePublish\]\)/.test(view));
+
+// ── true-up cutoff on dismissed-swipe credits (Dec 28 2026) ────────────────
+ok('the credit rule accepts the true-up timestamp', /truedUpAt = null,\n\}\) \{/.test(rule));
+ok('a dismissal before the latest true-up is not credited', /if \(Number\.isFinite\(tuMs\) && at < tuMs\) return false;/.test(rule));
+ok('the client compute passes truedUpAt into the rule', /dismissedSwipeCreditCentsFor\(\{[\s\S]{0,400}?deductedCents: swipeDeductedCents,[\s\S]{0,300}?truedUpAt\s*\n\s*\}\);/.test(hook));
+ok('the backend applies the same cutoff', /if \(Number\.isFinite\(tuMs\) && at < \(tuMs as number\)\) return false;/.test(backend));
 
 console.log(`\ncheck:no-negative-card-balance — ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

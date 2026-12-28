@@ -197,6 +197,7 @@ export function dismissedSwipeCreditCentsFor({
   rows = [],
   deductedCents = null,
   since = SWIPE_DISMISS_CREDIT_SINCE,
+  truedUpAt = null,
 }) {
   const from = new Date(String(since)).getTime();
   if (!Number.isFinite(from)) return 0;
@@ -205,7 +206,18 @@ export function dismissedSwipeCreditCentsFor({
     .filter((r) => String(r?.location_id || '') === String(locId))
     .filter((r) => {
       const at = new Date(String(r?.cleared_at || '')).getTime();
-      return Number.isFinite(at) && at >= from;
+      if (!Number.isFinite(at) || at < from) return false;
+      // TRUE-UP CUTOFF (owner report Dec 28 2026 — the $150.79 vs $41.13 bug).
+      // A true-up types the REAL Square card balance, so it already reflects any
+      // money a dismissal returned BEFORE it. Crediting such a dismissal again
+      // adds the same money twice: Londonderry's $103.57 (dismissed 19:34Z) and
+      // Callingwood's $6.09 (dismissed 19:57:40Z) both predated the 19:58:05Z
+      // true-up and inflated the cards by exactly $109.66 — 150.79 - 109.66 =
+      // the $41.13 the owner says is correct. Only a dismissal AFTER the latest
+      // true-up returns money that is not already in the typed balance.
+      const tuMs = new Date(String(truedUpAt || '')).getTime();
+      if (Number.isFinite(tuMs) && at < tuMs) return false;
+      return true;
     })
     .filter((r) => {
       const cents = Math.round(Number(r?.amount_cents || 0));

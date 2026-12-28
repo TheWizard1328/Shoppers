@@ -2544,13 +2544,18 @@ function computeByLocId({ config, deliveryCredits, weeklyAvgByLoc, payoutsByLoc,
       truedUpAt,
       storeToLoc
     }).cents;
-    // OWNER RULE (Dec 25 2026): a dismissed swipe hands its amount back to the
-    // card ALWAYS, including when it predates the true-up and its deduction is
-    // baked into the typed balance. Status-based, so it survives later true-ups.
+    // OWNER RULE (Dec 25 2026, refined Dec 28 2026): a dismissed swipe hands its
+    // amount back to the card, but only for a dismissal that came AFTER the
+    // latest true-up. A true-up types the REAL Square balance, so a dismissal
+    // older than it is already inside the typed balance and crediting it again
+    // double-counts (that was the $150.79 vs the real $41.13).
     const dismissedSwipeCreditCents = dismissedSwipeCreditCentsFor({
       locId: loc.location_id,
       rows: dismissedSwipeRows || [],
-      deductedCents: swipeDeductedCents
+      deductedCents: swipeDeductedCents,
+      // A dismissal already folded into the typed true-up balance must not be
+      // credited again (owner report Dec 28 2026 — $150.79 vs the real $41.13).
+      truedUpAt
     });
     // Owner rule Oct 6 2026 + Oct 7 2026 fix: deducted CODs (active OR
     // completed post-True-Up) keep deducting; "Not Tapped" marks never deduct.

@@ -905,7 +905,14 @@ async function computeSummary(b44, userId) {
       .filter((r: any) => String(r?.location_id || '') === String(loc.location_id))
       .filter((r: any) => {
         const at = new Date(String(r?.cleared_at || '')).getTime();
-        return Number.isFinite(at) && Number.isFinite(_dismissFrom) && at >= _dismissFrom;
+        if (!Number.isFinite(at) || !Number.isFinite(_dismissFrom) || at < _dismissFrom) return false;
+        // TRUE-UP CUTOFF (owner report Dec 28 2026 — the $150.79 vs $41.13 bug):
+        // a true-up types the real Square balance, so a dismissal that happened
+        // BEFORE it is already inside the typed balance and crediting it again
+        // double-counts. Londonderry's $103.57 and Callingwood's $6.09 both
+        // predated the 19:58:05Z true-up and inflated the cards by $109.66.
+        if (Number.isFinite(tuMs) && at < (tuMs as number)) return false;
+        return true;
       })
       .filter((r: any) => {
         const c = Math.round(Number(r?.amount_cents || 0));
