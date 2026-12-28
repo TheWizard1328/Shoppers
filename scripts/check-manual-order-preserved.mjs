@@ -36,6 +36,10 @@ ok('the coordinator passes preserveOrder to the renumber', /freshDeliveries, ski
 ok('a manual run does not split pending into a tail', /_sequencedPending = skipOrderingPasses === true\s*\?\s*\[\]/.test(coord));
 ok('the Adjust button collapses the stats card itself', /setIsExpanded\(false\);\s*setShowQuickAdjustments\(true\);/.test(stats));
 
+ok('a manual order never takes the server/AI route', /!forceClientEngine\s*&&\s*skipOrderingPasses !== true/.test(coord));
+ok('the server answer is not re-sequenced by the client rules for a manual run (it never reaches that path)',
+  /skipOrderingPasses !== true/.test(coord));
+
 console.log('');
 if (fails.length) { console.log(`check:manual-order-preserved — ${pass} passed, ${fails.length} failed`); fails.forEach((f) => console.log(`  FAIL ${f}`)); process.exit(1); }
 console.log(`check:manual-order-preserved — ${pass} passed, 0 failed`);

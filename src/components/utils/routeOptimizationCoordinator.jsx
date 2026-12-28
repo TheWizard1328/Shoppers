@@ -510,7 +510,15 @@ async function _performRouteOptimizationInner({
       // THREE ENGINES (Dec 22 2026): 'ai' runs through the same server call for
       // now, carrying optimizationEngine: 'ai' so the backend can branch. Both
       // states are server-shaped, so both take this gate.
+      // OWNER REPORT (Dec 28 2026): a manual drag-reorder came back in the old order
+      // on EVERY engine setting. His log showed '[SeqParity] server order=' and 'shared
+      // rules changed the server order' for a Quick Adjust apply: with the engine on
+      // server the run went to the backend, which re-sequences, and the client then
+      // re-applied the shared rules to the answer. A manual order has nothing for a
+      // sequencer to decide, so it never takes the server/AI route: it goes to the
+      // client engine, where skipOrderingPasses keeps the list exactly as given.
       if ((_activeEngine === 'server' || _activeEngine === 'ai') && !forceClientEngine
+        && skipOrderingPasses !== true
         && !cyclingSegmentOnly && !drivingSegmentOnly && !skipPolyline
         && !(excludeStopIds || []).length && !orderedDeliveryIds) {
         try {
