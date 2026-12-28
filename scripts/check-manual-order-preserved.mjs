@@ -8,6 +8,7 @@ const coord = fs.readFileSync('src/components/utils/routeOptimizationCoordinator
 const dialogs = fs.readFileSync('src/components/dashboard/DashboardDialogs.jsx', 'utf8');
 const stats = fs.readFileSync('src/components/dashboard/StatsPanel.jsx', 'utf8');
 const som = fs.readFileSync('src/components/utils/stopOrderManager.jsx', 'utf8');
+const repLine = fs.readFileSync('src/components/utils/repolylineActiveRoute.js', 'utf8');
 let pass = 0; const fails = [];
 const ok = (n, c) => { c ? pass++ : fails.push(n); };
 
@@ -39,6 +40,15 @@ ok('the Adjust button collapses the stats card itself', /setIsExpanded\(false\);
 ok('a manual order never takes the server/AI route', /!forceClientEngine\s*&&\s*skipOrderingPasses !== true/.test(coord));
 ok('the server answer is not re-sequenced by the client rules for a manual run (it never reaches that path)',
   /skipOrderingPasses !== true/.test(coord));
+
+
+// ── polyline-only apply (owner directive Dec 28 2026) ──
+ok('polylineOnly is a coordinator parameter', /polylineOnly = false,/.test(coord));
+ok('the server/AI engine never runs for a polyline-only apply', /&& polylineOnly !== true\s*\n/.test(coord));
+ok('the client engine never runs for a polyline-only apply', /if \(!engineResult && polylineOnly !== true\)/.test(coord));
+ok('a polyline-only apply hands the write path an empty batch so the repolyline runs', /writeBatch: \[\],\s*\n\s*polylineOnly: true,/.test(coord));
+ok('the Quick Adjustments apply requests polylineOnly', /polylineOnly: true,/.test(dialogs));
+ok('the repolyline chains in stop_order', /sort\(\(a, b\) => \(Number\(a\.stop_order\)/.test(repLine));
 
 console.log('');
 if (fails.length) { console.log(`check:manual-order-preserved — ${pass} passed, ${fails.length} failed`); fails.forEach((f) => console.log(`  FAIL ${f}`)); process.exit(1); }

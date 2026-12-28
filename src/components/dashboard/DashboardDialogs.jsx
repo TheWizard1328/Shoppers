@@ -448,6 +448,9 @@ export default function DashboardDialogs({
                   // polyline generator". The panel already wrote the order; the engine must
                   // regenerate legs only and never re-sequence it.
                   skipOrderingPasses: true,
+                  // OWNER DIRECTIVE (Dec 28 2026): a manual apply uses ONLY the polyline
+                  // generator. No client, server or AI optimizer runs.
+                  polylineOnly: true,
                   forceRegenerate: true,
                   bypassDriverStatus: true,
                   // OWNER RULE (Oct 13 2026): use the optimistic post-drag

@@ -82,6 +82,10 @@ async function _performRouteOptimizationInner({
   bypassDriverStatus = true,
   preserveExistingOrder = false,
   skipOrderingPasses = false,
+  // OWNER DIRECTIVE (Dec 28 2026): "It shouldn't be hitting any of the optimizers just
+  // the polyline generator using the order I created." polylineOnly runs NO engine at
+  // all and drops straight to the full repolyline pass.
+  polylineOnly = false,
   // Force the CLIENT engine even when the server engine is armed (owner report
   // Nov 27 2026: the Start button only reordered the started stop, while the
   // manual FAB — which runs the client engine — re-sequenced the whole route).
@@ -519,6 +523,7 @@ async function _performRouteOptimizationInner({
       // client engine, where skipOrderingPasses keeps the list exactly as given.
       if ((_activeEngine === 'server' || _activeEngine === 'ai') && !forceClientEngine
         && skipOrderingPasses !== true
+        && polylineOnly !== true
         && !cyclingSegmentOnly && !drivingSegmentOnly && !skipPolyline
         && !(excludeStopIds || []).length && !orderedDeliveryIds) {
         try {
@@ -561,7 +566,7 @@ async function _performRouteOptimizationInner({
       }
 
       // ── Step 1b: client-side optimization engine (default path) ───────────
-      if (!engineResult) {
+      if (!engineResult && polylineOnly !== true) {
       engineResult = await optimizeRouteClientSide({
         // A driver on break / off duty holds an EMPTY next flag; the engine must
         // not promote a fallback stop for him.
@@ -630,6 +635,27 @@ async function _performRouteOptimizationInner({
       } else {
         const _polyCount = (engineResult.writeBatch || []).filter(w => w.data?.encoded_polyline != null).length;
         console.log(`[RouteOptimization] ${source} — engine SUCCESS: ${engineResult.optimizedCount} stops, routeChanged=${engineResult.routeChanged}, writeBatch=${engineResult.writeBatch?.length}, withPolylines=${_polyCount}, usedFallbackOrdering=${engineResult.usedFallbackOrdering}`);
+      }
+
+      if (polylineOnly === true) {
+        // The panel already wrote the admin's order to stop_order, so there is nothing for
+        // a sequencer to decide. An EMPTY writeBatch is deliberate: it makes the anchor
+        // block below a no-op and makes the leg gate count zero engine legs, which routes
+        // straight into the full repolyline pass that chains the whole active set in
+        // stop_order through the generator.
+        engineResult = {
+          success: true,
+          routeChanged: true,
+          optimizedCount: 0,
+          orderedDeliveryIds: (resolvedDeliveries || []).slice()
+            .sort((a, b) => (Number(a?.stop_order) || 99999) - (Number(b?.stop_order) || 99999))
+            .map((d) => String(d?.id)),
+          optimizedRoute: [],
+          polylinesDrawn: false,
+          writeBatch: [],
+          polylineOnly: true,
+        };
+        console.warn(`[RouteOptimization] ${source} — POLYLINE-ONLY: no client, server or AI engine ran; the generator draws the admin's order`);
       }
 
       optimizeData = engineResult;
