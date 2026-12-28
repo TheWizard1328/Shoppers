@@ -55,7 +55,8 @@
     "check:next-flag-invariant": "node scripts/check-next-flag-invariant.mjs",
     "check:offline-save-handlers": "node scripts/check-offline-save-handlers.mjs",
     "check:offline-shell": "node scripts/check-offline-shell.mjs",
-    "check:connectivity-recovery": "node scripts/check-connectivity-recovery.mjs"
+    "check:connectivity-recovery": "node scripts/check-connectivity-recovery.mjs",
+    "check:offline-first-reads": "node scripts/check-offline-first-reads.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.72",

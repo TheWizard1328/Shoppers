@@ -5,6 +5,7 @@ import { queueEntityRequest } from './requestQueue';
 import { createOfflineSyncPreRenderHelpers } from './offlineSyncPreRender';
 import { getSyncPaused } from './offlineSyncState';
 import { applyRealtimeMergeWithLockout } from './completionLockout';
+import { connectionMonitor } from './connectionMonitor';
 
 export const createOfflineSyncPriorityHelpers = ({
   AppUser,
@@ -224,6 +225,35 @@ export const createOfflineSyncPriorityHelpers = ({
     }
   };
 
+  // OWNER REPORT (Dec 28 2026): "when device is offline or weak signal it seems to
+  // still be trying to sync from online when it should be syncing from the IDB, or
+  // if the signal is so weak it is taking too long to get from online." Every WRITE
+  // path already consults connectionMonitor.canAttemptNetwork(); this boot READ path
+  // never did, so on a dead or degraded link each entity sync waited out its own
+  // timeout before the dashboard finally fell back to IndexedDB. Serve the cached
+  // copy at once when the link is known bad, and never let the first online step
+  // hold the boot for longer than IDB_FIRST_DEADLINE_MS.
+  const IDB_FIRST_DEADLINE_MS = 5000;
+
+  const readIdbSnapshot = async (selectedDateStr) => {
+    const [cities, stores, companies, appUsers, patients, deliveries] = await Promise.all([
+      offlineDB.getAll(offlineDB.STORES.CITIES).catch(() => []),
+      offlineDB.getAll(offlineDB.STORES.STORES).catch(() => []),
+      offlineDB.getAll(offlineDB.STORES.COMPANIES).catch(() => []),
+      offlineDB.getAll(offlineDB.STORES.APP_USERS).catch(() => []),
+      offlineDB.getAll(offlineDB.STORES.PATIENTS).catch(() => []),
+      offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDateStr).catch(() => []),
+    ]);
+    return {
+      cities: cities || [],
+      stores: stores || [],
+      companies: companies || [],
+      appUsers: appUsers || [],
+      patients: (patients || []).filter((x) => x && x.id && !String(x.id).startsWith('temp_')),
+      deliveries: (deliveries || []).filter((d) => d && (!d.delivery_date || d.delivery_date === selectedDateStr)),
+    };
+  };
+
   const loadPriorityData = async (selectedDateStr, filters = {}, syncState) => {
     if (syncState.getSyncInProgress()) return { skipped: true, reason: 'sync_in_progress' };
 
@@ -231,6 +261,19 @@ export const createOfflineSyncPriorityHelpers = ({
     notifySyncStatus({ status: 'loading_priority', date: selectedDateStr });
 
     try {
+      const _linkUsable = () => {
+        try { return connectionMonitor.canAttemptNetwork(); } catch (_) { return true; }
+      };
+
+      // Known-bad link (offline, or already degraded by a recent failure): do not
+      // spend a single timeout. The cached copy is authoritative until the link
+      // recovers, and the background sync catches up on its own.
+      if (!_linkUsable()) {
+        const snap = await readIdbSnapshot(selectedDateStr);
+        notifySyncStatus({ status: 'offline_idb', date: selectedDateStr });
+        return { ...snap, fromOffline: true };
+      }
+
       // OWNER REPORT (Dec 22 2026): the tablet's APK and PWA crash all day, the
       // WebView renderer killed 58 times. This boot probe read EVERY delivery and
       // every patient out of IndexedDB (decrypted, months of rows) only to print the
@@ -253,14 +296,30 @@ export const createOfflineSyncPriorityHelpers = ({
         if (!restoreResult.error) return restoreResult;
       }
 
-      await syncEntityWithTimestampCheck('AppUser', AppUser, {}, {});
-      invalidateEntityCache('AppUser');
+      const _firstOnlineStep = (async () => {
+        await syncEntityWithTimestampCheck('AppUser', AppUser, {}, {});
+        invalidateEntityCache('AppUser');
+      })().then(() => 'done').catch(() => 'done');
+      const _firstDeadline = new Promise((resolve) => setTimeout(() => resolve('deadline'), IDB_FIRST_DEADLINE_MS));
+      const _firstOutcome = await Promise.race([_firstOnlineStep, _firstDeadline]);
+      if (_firstOutcome === 'deadline') {
+        // Weak/hanging link. Stop waiting and paint from IndexedDB now; the request
+        // that is still in flight is left to finish on its own and will land in the
+        // background sync.
+        console.warn(`⚠️ [LoadPriorityData] first online step exceeded ${IDB_FIRST_DEADLINE_MS}ms — serving IndexedDB and leaving the sync to run in the background`);
+        try { connectionMonitor.recordError('timeout'); } catch (_) {}
+        const snap = await readIdbSnapshot(selectedDateStr);
+        notifySyncStatus({ status: 'offline_idb', date: selectedDateStr });
+        return { ...snap, fromOffline: true, slowLink: true };
+      }
       const appUsers = await offlineDB.getAll(offlineDB.STORES.APP_USERS);
 
       await new Promise((r) => setTimeout(r, BATCH_COOLDOWN));
 
-      await syncEntityWithTimestampCheck('City', City, {}, {});
-      invalidateEntityCache('City');
+      if (_linkUsable()) {
+        await syncEntityWithTimestampCheck('City', City, {}, {});
+        invalidateEntityCache('City');
+      }
       const cities = await offlineDB.getAll(offlineDB.STORES.CITIES);
 
       if (!cities || cities.length === 0) {
@@ -273,11 +332,13 @@ export const createOfflineSyncPriorityHelpers = ({
 
       await new Promise((r) => setTimeout(r, BATCH_COOLDOWN));
 
-      await syncEntityWithTimestampCheck('Store', Store, {}, {});
-      invalidateEntityCache('Store');
+      if (_linkUsable()) {
+        await syncEntityWithTimestampCheck('Store', Store, {}, {});
+        invalidateEntityCache('Store');
+      }
       let stores = await offlineDB.getAll(offlineDB.STORES.STORES);
       if (!stores || stores.length === 0) {
-        const storesFromAPI = await Store.list();
+        const storesFromAPI = _linkUsable() ? await Store.list().catch(() => null) : null;
         if (storesFromAPI?.length) {
           await offlineDB.replaceAllRecords(offlineDB.STORES.STORES, storesFromAPI);
           invalidateEntityCache('Store');
@@ -287,8 +348,10 @@ export const createOfflineSyncPriorityHelpers = ({
 
       await new Promise((r) => setTimeout(r, BATCH_COOLDOWN));
 
-      await syncEntityWithTimestampCheck('Company', Company, {}, {});
-      invalidateEntityCache('Company');
+      if (_linkUsable()) {
+        await syncEntityWithTimestampCheck('Company', Company, {}, {});
+        invalidateEntityCache('Company');
+      }
       let companies = await offlineDB.getAll(offlineDB.STORES.COMPANIES);
       if (!companies || companies.length === 0) {
         const companiesFromAPI = await Company.list();
@@ -309,7 +372,14 @@ export const createOfflineSyncPriorityHelpers = ({
         ...Object.fromEntries(Object.entries(filters || {}).filter(([key]) => key !== 'city_id'))
       };
 
-      let deliveries = await Delivery.filter(deliveryFilter);
+      let deliveries = _linkUsable()
+        ? await Delivery.filter(deliveryFilter).catch(() => null)
+        : null;
+      if (!Array.isArray(deliveries)) {
+        // No usable link (or the read failed): the cached rows ARE the truth here.
+        // The prune below stays safe because incomingIds2 is then the IDB set itself.
+        deliveries = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDateStr).catch(() => []);
+      }
       // Markers are only pruned when a fetch covering them positively confirms absence
       // (failed marker fetch → keep existing markers — see toDelete2 guard below).
       let _markersConfirmed2 = cityStoreIds.length === 0;
