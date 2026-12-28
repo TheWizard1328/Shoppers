@@ -948,6 +948,11 @@ export async function optimizeRouteClientSide({
   currentLocation = null,
   source = 'client_engine',
   preserveExistingOrder = false,
+  // OWNER REPORT (Dec 28 2026): a manual drag-reorder in Quick Route Adjustments
+  // came back in a different order. preserveExistingOrder only skips the HERE
+  // call; the shared ordering pipeline still ran and re-sequenced the admin's
+  // list. skipOrderingPasses makes a manual apply polyline-only.
+  skipOrderingPasses = false,
   forceRegenerate = false,    // OWNER REQUEST (Oct 15 2026): Quick Route Adjustments
                               // Regenerate — ALL remaining stops must get fresh polylines
                               // even when no stop changed order. Bypasses every
@@ -3105,7 +3110,10 @@ let _inheritedWindowCount = 0;
   // order becomes orderedStops in that chain.
   try {
     const _pipelineBefore = activeStops.map((st) => String(st.id)).join(',');
-    activeStops = sharedRunOrderingPasses(activeStops, {
+    if (skipOrderingPasses) {
+      console.log(`[clientRouteEngine] ${source} — shared ordering passes SKIPPED: manual order kept as given`);
+    }
+    activeStops = skipOrderingPasses ? activeStops : sharedRunOrderingPasses(activeStops, {
       nowMinutes: currentMinutes,
       // Computed here, not read from the polyline block's own routeIsToday: that
       // one is declared inside a nested block, and a free variable would build

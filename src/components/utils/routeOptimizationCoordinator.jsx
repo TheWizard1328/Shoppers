@@ -81,6 +81,7 @@ async function _performRouteOptimizationInner({
   source = 'coordinator',
   bypassDriverStatus = true,
   preserveExistingOrder = false,
+  skipOrderingPasses = false,
   // Force the CLIENT engine even when the server engine is armed (owner report
   // Nov 27 2026: the Start button only reordered the started stop, while the
   // manual FAB — which runs the client engine — re-sequenced the whole route).
@@ -521,6 +522,7 @@ async function _performRouteOptimizationInner({
             driverId,
             deliveryDate,
             preserveExistingOrder,
+            skipOrderingPasses,
             forceRegenerate,
             clearNextDeliveryLock,
             startingStopOrder,
@@ -574,6 +576,7 @@ async function _performRouteOptimizationInner({
         clearNextDeliveryLock,
         source,
         preserveExistingOrder,
+        skipOrderingPasses,
         forceRegenerate,
         cyclingSegmentOnly,
         cyclingOrigin,

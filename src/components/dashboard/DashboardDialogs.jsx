@@ -298,6 +298,9 @@ export default function DashboardDialogs({
           window.dispatchEvent(new CustomEvent('resumeBackgroundSync'));
         } else {
           window.dispatchEvent(new CustomEvent('pauseBackgroundSync'));
+          // OWNER REQUEST (Dec 28 2026): collapse the stats card when the Adjust
+          // panel opens, so the route list is not fighting the stats panel for space.
+          window.dispatchEvent(new CustomEvent('collapseStatsCard'));
           setShowQuickAdjustments(true);
         }
       }}>
@@ -439,6 +442,12 @@ export default function DashboardDialogs({
                   driverId: targetDriverId,
                   deliveryDate,
                   preserveExistingOrder: true,
+                  // OWNER REPORT (Dec 28 2026): "as soon as I hit re-optimize it suddenly
+                  // optimizes them in a different order than the ones I set — it's like it's
+                  // running the optimizer and then the polyline generator instead of just the
+                  // polyline generator". The panel already wrote the order; the engine must
+                  // regenerate legs only and never re-sequence it.
+                  skipOrderingPasses: true,
                   forceRegenerate: true,
                   bypassDriverStatus: true,
                   // OWNER RULE (Oct 13 2026): use the optimistic post-drag
