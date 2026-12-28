@@ -73,9 +73,31 @@ Deno.serve(async (req) => {
     let pushes = 0;
     const errors = [];
 
+    const _isPreviewHost = (h: any) => {
+      const host = String(h || '').toLowerCase();
+      if (!host) return false;
+      return host.startsWith('preview--') || host.startsWith('preview-sandbox--') ||
+        host.includes('base44.app') || host.startsWith('localhost') || host.startsWith('127.0.0.1');
+    };
+    let previewOnlySkipped = 0;
+
     for (const user of list) {
       const userId = user?.user_id || user?.id;
       if (!user?.id || !userId) continue;
+
+      // PREVIEW-ONLY USER (owner report Dec 28 2026): he tests on the preview path and
+      // kept getting the live "update available" announcement. Skip the whole notice
+      // when every one of a user's devices is on a preview host. A user with NO
+      // subscriptions is left alone (they may be a live user who never enabled push).
+      try {
+        const subs = await base44.asServiceRole.entities.PushSubscription.filter({ user_id: userId });
+        const rows = Array.isArray(subs) ? subs : (subs?.items || []);
+        if (rows.length > 0 && rows.every((s: any) => _isPreviewHost(s.app_host))) {
+          previewOnlySkipped += 1;
+          continue;
+        }
+      } catch (_) { /* if the check fails, fall through and notify as before */ }
+
       let messageId = null;
       try {
         const message = await base44.asServiceRole.entities.Message.create({
@@ -100,6 +122,9 @@ Deno.serve(async (req) => {
           body: 'There is an update available. App restart required.',
           url: '/',
           force: true,
+          // Only devices actually running the live app (owner report Dec 28 2026:
+          // his preview laptop kept receiving the live update announcement).
+          live_path_only: true,
           requireInteraction: true,
           actions: [{ action: 'update_now', title: 'Update Now' }],
           data: {
@@ -116,6 +141,7 @@ Deno.serve(async (req) => {
 
     return Response.json({
       success: true,
+      preview_only_skipped: previewOnlySkipped,
       action: 'announced',
       buildId: liveBuildId,
       previousBuildId: announcedBuildId,

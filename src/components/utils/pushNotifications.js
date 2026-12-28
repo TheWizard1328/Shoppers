@@ -97,6 +97,11 @@ async function persistSubscription(userId, subscription) {
       const patch = {};
       if (deviceIdentifier && !existing[0].device_identifier) patch.device_identifier = deviceIdentifier;
       if (userName && !existing[0].user_name) patch.user_name = userName;
+      // OWNER REPORT (Dec 28 2026): a live build announcement pushed to a device
+      // that was running the preview path. Record which host this subscription
+      // belongs to so a live-only announcement can skip preview devices.
+      const host = (() => { try { return window.location.hostname; } catch (_) { return ''; } })();
+      if (host && existing[0].app_host !== host) patch.app_host = host;
       if (Object.keys(patch).length) {
         await base44.entities.PushSubscription.update(existing[0].id, patch).catch(() => {});
       }
@@ -107,7 +112,8 @@ async function persistSubscription(userId, subscription) {
       user_id: userId, endpoint, p256dh_key: p256dh, auth_key: auth,
       user_name: userName,
       user_agent: navigator.userAgent,
-      device_identifier: deviceIdentifier
+      device_identifier: deviceIdentifier,
+      app_host: (() => { try { return window.location.hostname; } catch (_) { return ''; } })(),
     });
     return created;
   } catch (e) {

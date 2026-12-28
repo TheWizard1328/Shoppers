@@ -32,6 +32,10 @@
       "type": "string",
       "format": "date-time",
       "description": "Timestamp of the last successful push sent"
+    },
+    "app_host": {
+      "type": "string",
+      "description": "Hostname the subscription was created on (e.g. rxdeliver.wizardworxx.com for live, preview--rx-deliver-... for the preview path). Used so a live-only build announcement never pushes to a device that is running the preview path."
     }
   },
   "required": [

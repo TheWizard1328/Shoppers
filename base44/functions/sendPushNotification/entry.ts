@@ -209,7 +209,7 @@ Deno.serve(async (req) => {
     const user = await base44.auth.me();
     if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const { user_id, title, body, url, tag, requireInteraction, force, actions, data, channel, exclude_device } = await req.json();
+    const { user_id, title, body, url, tag, requireInteraction, force, actions, data, channel, exclude_device, live_path_only } = await req.json();
     if (!user_id || !title || !body) return Response.json({ error: 'user_id, title, and body are required' }, { status: 400 });
 
     const vapidPublicKey = Deno.env.get('VAPID_PUBLIC_KEY');
@@ -245,9 +245,32 @@ Deno.serve(async (req) => {
     // OPTIONAL DEVICE EXCLUSION (owner request Nov 14 2026): the device that
     // RAISED an emergency alert must not also receive its own fan-out push.
     const _allSubs = await base44.asServiceRole.entities.PushSubscription.filter({ user_id });
-    const subscriptions = exclude_device
+    let subscriptions = exclude_device
       ? (_allSubs || []).filter((s: any) => s.device_identifier !== exclude_device)
       : _allSubs;
+
+    // LIVE-PATH ONLY (owner report Dec 28 2026): a published-build announcement is
+    // only meaningful to a device running the live app. It was pushing to EVERY
+    // subscription, including the owner's laptop sitting on the preview path, so he
+    // kept getting "update available" for a build he was not running. A subscription
+    // records app_host when it registers; anything on a preview/base44 host is
+    // skipped. Subscriptions with no app_host (registered before this existed) are
+    // treated as live so a real driver is never missed.
+    if (live_path_only) {
+      const _isPreviewHost = (h: any) => {
+        const host = String(h || '').toLowerCase();
+        if (!host) return false;
+        return host.startsWith('preview--') || host.startsWith('preview-sandbox--') ||
+          host.includes('base44.app') || host.startsWith('localhost') || host.startsWith('127.0.0.1');
+      };
+      const _before = subscriptions?.length || 0;
+      subscriptions = (subscriptions || []).filter((s: any) => !_isPreviewHost(s.app_host));
+      const _skipped = _before - (subscriptions?.length || 0);
+      if (_skipped > 0) console.log('[sendPush] live_path_only skipped', _skipped, 'preview subscription(s)');
+      if (!subscriptions || subscriptions.length === 0) {
+        return Response.json({ sent: 0, skipped_preview: _skipped, message: 'No live-path push subscriptions for this user' });
+      }
+    }
     console.log('[sendPush] total subscriptions:', subscriptions?.length || 0);
     console.log('[sendPush] FCM subscriptions:', subscriptions?.filter(s => s.endpoint?.startsWith('fcm://')).length || 0);
     console.log('[sendPush] Web Push subscriptions:', subscriptions?.filter(s => !s.endpoint?.startsWith('fcm://')).length || 0);

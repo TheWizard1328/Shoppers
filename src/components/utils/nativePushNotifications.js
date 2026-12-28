@@ -611,6 +611,10 @@ async function persistNativeSubscription(userId, fcmToken) {
     const patch = { last_used_at: new Date().toISOString() };
     if (deviceIdentifier && !existing[0].device_identifier) patch.device_identifier = deviceIdentifier;
     if (userName && !existing[0].user_name) patch.user_name = userName;
+    // OWNER REPORT (Dec 28 2026): tag the host so a live-only announcement can
+    // skip a device that is running the preview path.
+    const host = (() => { try { return window.location.hostname; } catch (_) { return ''; } })();
+    if (host && existing[0].app_host !== host) patch.app_host = host;
     const updated = await base44.entities.PushSubscription.update(existing[0].id, patch);
     console.log('[NativePush] Updated existing FCM subscription');
     return updated || existing[0];
@@ -624,6 +628,7 @@ async function persistNativeSubscription(userId, fcmToken) {
     user_id: userId,
     endpoint,
     user_agent: navigator.userAgent,
+    app_host: (() => { try { return window.location.hostname; } catch (_) { return ''; } })(),
     last_used_at: new Date().toISOString(),
     p256dh_key: '',
     auth_key: '',
