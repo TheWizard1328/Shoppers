@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
+import RecoveringLogo from '@/components/common/RecoveringLogo';
 import { ArrowLeft, MoreVertical, QrCode } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -176,15 +177,17 @@ export default function MobileHeader({
                 openHeaderMenuOrMessaging();
               }
             }}>
-            {logo && !logo.includes('placehold') && !logoFailed ?
-            <img
+            {logo && !logo.includes('placehold') ?
+            <RecoveringLogo
               src={logo}
               alt="RxDeliver"
               className="rounded object-contain shrink-0"
               style={{ width: '54px', height: '54px', minWidth: '54px', minHeight: '54px', filter: 'var(--image-filter, none)' }}
-              onError={() => setLogoFailed(true)} /> :
-
-
+              fallback={
+                <div className="w-11 h-11 rounded bg-emerald-700 flex items-center justify-center flex-shrink-0">
+                  <span className="text-white font-bold text-sm">Rx</span>
+                </div>
+              } /> :
             <div className="w-11 h-11 rounded bg-emerald-700 flex items-center justify-center flex-shrink-0">
                 <span className="text-white font-bold text-sm">Rx</span>
               </div>

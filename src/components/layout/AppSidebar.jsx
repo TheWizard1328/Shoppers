@@ -1,4 +1,5 @@
 import React from 'react';
+import RecoveringLogo from '@/components/common/RecoveringLogo';
 import { useDevice } from '@/components/utils/DeviceContext';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -103,18 +104,6 @@ export default function AppSidebar({
   // in company contexts, and neither should ever replace this icon (owner rule,
   // Nov 6 2026). Bundled at 16 KB so it renders on weak store Wi-Fi.
   const APP_LOGO_URL = '/icons/app-logo-192.png';
-  const [logoFailed, setLogoFailed] = useState(false);
-  // A single failed decode used to park the green Rx box for the whole session.
-  // Retry twice with a cache-buster (weak store Wi-Fi, CDN blip) before falling back.
-  const [logoAttempt, setLogoAttempt] = useState(0);
-  useEffect(() => {setLogoFailed(false); setLogoAttempt(0);}, [APP_LOGO_URL]);
-  const logoSrc = logoAttempt > 0
-    ? `${APP_LOGO_URL}?logoRetry=${logoAttempt}`
-    : APP_LOGO_URL;
-  const handleLogoError = () => {
-    if (logoAttempt < 2) setLogoAttempt((n) => n + 1);
-    else setLogoFailed(true);
-  };
 
   // Native Android APK update check — lights up a "New" badge beside the User
   // Settings link when a newer build is available (same check as the Settings
@@ -349,25 +338,21 @@ export default function AppSidebar({
                                  for ALL roles (dispatchers get the static version; drivers/admins
                                  get the standard repeating balloon). */}
         <div className="relative flex-shrink-0" data-update-logo-btn>
-        {!logoFailed ?
-                <img
-                  key={logoSrc}
-                  src={logoSrc}
+        <RecoveringLogo
+                  src={APP_LOGO_URL}
                   alt="RxDeliver"
                   onClick={handleLogoClick}
                   title={isDispatcherOnly ? 'Ctrl + Click for Settings' : ''}
                   className={`rounded object-contain w-16 h-16 ${isDispatcherOnly ? 'cursor-pointer select-none' : ''}`}
                   style={{ filter: 'var(--image-filter, none)' }}
-                  onError={handleLogoError} /> :
-
-
-                <div
-                  onClick={handleLogoClick}
-                  title={isDispatcherOnly ? 'Ctrl + Click for Settings' : ''}
-                  className={`w-10 h-10 rounded bg-emerald-700 flex items-center justify-center flex-shrink-0 ${isDispatcherOnly ? 'cursor-pointer select-none' : ''}`}>
-            <span className="text-white font-bold text-sm">Rx</span>
-          </div>
-                }
+                  fallback={
+                    <div
+                      onClick={handleLogoClick}
+                      title={isDispatcherOnly ? 'Ctrl + Click for Settings' : ''}
+                      className={`w-10 h-10 rounded bg-emerald-700 flex items-center justify-center flex-shrink-0 ${isDispatcherOnly ? 'cursor-pointer select-none' : ''}`}>
+                      <span className="text-white font-bold text-sm">Rx</span>
+                    </div>
+                  } />
           {!isMobile && !isTabletPortrait && hasWebUpdate && !menuBtnVisible && <UpdateArrow type="web" size={12} />}
         </div>
 

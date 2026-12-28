@@ -110,7 +110,7 @@ export default defineConfig({
           const walk = (d, rel = '') => {
             for (const e of fs.readdirSync(d, { withFileTypes: true })) {
               const r = rel ? `${rel}/${e.name}` : e.name;
-              if (e.isDirectory()) { if (e.name === 'assets') walk(path.join(d, e.name), r); continue; }
+              if (e.isDirectory()) { if (e.name === 'assets' || e.name === 'icons') walk(path.join(d, e.name), r); continue; }
               if (e.name === 'precache-manifest.json') continue;
               if (/\.(js|css|woff2?|ttf|png|jpe?g|svg|webp|ico)$/i.test(e.name)) files.push('/' + r);
             }

@@ -824,7 +824,31 @@ export function useLayoutInit({
     if (isLoadingLayout && !waitingForDeviceRegistrationRef.current) {
       setShowInitRetryHint(false);
       initRetryHintTimerRef.current = setTimeout(() => setShowInitRetryHint(true), 15000);
-      initAutoRefreshTimerRef.current = setTimeout(() => window.location.reload(), 60000);
+      // OWNER REPORT Dec 28 2026: offline, "the shell loads but no offline data and
+      // it keeps reloading every few seconds". This timer reloaded the page after
+      // 60s of a stuck boot with NO offline check and NO cap, so a device with no
+      // signal restarted its boot from scratch forever and never got far enough to
+      // read the IndexedDB it already had. A reload cannot fix a dead link, and it
+      // throws away the boot progress. Now: never reload while offline (the retry
+      // hint stays up and the reconnect resumes the boot), and cap it at ONE
+      // automatic reload per tab session so a bad boot can never loop.
+      const _bootReloadKey = 'rx_boot_stall_autoreload_at';
+      const _armBootReload = () => {
+        try {
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            console.warn('⏸️ [Init] Boot stalled while offline — NOT reloading (a reload cannot restore the link); waiting for reconnect');
+            return;
+          }
+          const last = Number(sessionStorage.getItem(_bootReloadKey) || 0);
+          if (last && Date.now() - last < 30 * 60 * 1000) {
+            console.warn('⏸️ [Init] Boot stalled again after an automatic reload — leaving the retry hint up instead of looping');
+            return;
+          }
+          sessionStorage.setItem(_bootReloadKey, String(Date.now()));
+        } catch (_) { /* storage blocked: fall through to a single reload */ }
+        window.location.reload();
+      };
+      initAutoRefreshTimerRef.current = setTimeout(_armBootReload, 60000);
     } else {
       setShowInitRetryHint(false);
       if (initRetryHintTimerRef.current) clearTimeout(initRetryHintTimerRef.current);
