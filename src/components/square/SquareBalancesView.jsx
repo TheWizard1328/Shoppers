@@ -35,6 +35,18 @@ import useManualSwipes from "./useManualSwipes";
 import { syncCodCardSpendMarks, writeDeliveryCardSpendFlag, currentSpendMode } from './codCardSpendMarkSync';
 import LogSwipeDialog from "./LogSwipeDialog";
 
+// AUTO-DECIMAL MONEY ENTRY (owner request Dec 28 2026): "on the amount to
+// transfer field can we have the same Auto decimal fill in like we do for other
+// money areas in the app." Every other money field in the app takes digits and
+// places the decimal itself, so "1234" is $12.34 and nobody types a dot. Kept
+// as a formatted dollar string so the existing parseFloat() callers still read
+// the same number.
+const AUTO_DECIMAL_MAX_DIGITS = 9;
+const autoDecimalAmount = (raw) => {
+  const digits = String(raw ?? '').replace(/[^0-9]/g, '').slice(0, AUTO_DECIMAL_MAX_DIGITS);
+  return digits ? (Number(digits) / 100).toFixed(2) : '';
+};
+
 /**
  * SquareBalancesView — owner-only estimated balance tracker (Oct 2026). Per Square
  * location it derives the card estimate (start + finished deliveries' Debit/Credit
@@ -3694,6 +3706,19 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   { id: FOLDER_KEY, name: 'Folder' },
   ...(config?.locations || []).map((l) => ({ id: String(l.location_id), name: l.name || l.location_id }))],
   [config]);
+  // OWNER REQUEST (Dec 28 2026): "when this selection box pops up for the card
+  // transfers can you show me the balances of each item on each row." The picker
+  // is a native select, so the balance rides in the option label — Folder shows
+  // the single shared folder total, every card its own estimate.
+  const optionBalanceOf = useCallback((id) => {
+    if (String(id) === String(FOLDER_KEY)) return Number(folderTotal || 0);
+    const loc = (perLocation || []).find((l) => String(l.location_id) === String(id));
+    return Number(loc?.cardEstimate || 0);
+  }, [folderTotal, perLocation]);
+  const locationOptionLabel = useCallback(
+    (o) => `${o.name} \u00b7 ${fmtMoney(optionBalanceOf(o.id))}`,
+    [optionBalanceOf]
+  );
   const locNameOf = useCallback((id) => {
     if (String(id) === FOLDER_KEY) return 'Folder';
     return (config?.locations || []).find((l) => String(l.location_id) === String(id))?.name || String(id || '');
@@ -4479,17 +4504,17 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
               <label className="text-[10px] text-slate-500 dark:text-slate-400">From
                 <select value={transferDraft.from} onChange={(e) => setTransferDraft((d) => ({ ...d, from: e.target.value }))} className="mt-0.5 w-full h-8 px-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200">
                   <option value="">Select</option>
-                  {locationOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                  {locationOptions.map((o) => <option key={o.id} value={o.id}>{locationOptionLabel(o)}</option>)}
                 </select>
               </label>
               <label className="text-[10px] text-slate-500 dark:text-slate-400">To
                 <select value={transferDraft.to} onChange={(e) => setTransferDraft((d) => ({ ...d, to: e.target.value }))} className="mt-0.5 w-full h-8 px-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200">
                   <option value="">Select</option>
-                  {locationOptions.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+                  {locationOptions.map((o) => <option key={o.id} value={o.id}>{locationOptionLabel(o)}</option>)}
                 </select>
               </label>
               <label className="text-[10px] text-slate-500 dark:text-slate-400">Amount
-                <Input type="text" inputMode="decimal" value={transferDraft.amount} onFocus={(e) => e.target.select()} onChange={(e) => setTransferDraft((d) => ({ ...d, amount: e.target.value }))} placeholder="0.00" className="mt-0.5 h-8 px-2 text-xs" />
+                <Input type="text" inputMode="numeric" value={transferDraft.amount} onFocus={(e) => e.target.select()} onChange={(e) => { const _v = autoDecimalAmount(e.target.value); setTransferDraft((d) => ({ ...d, amount: _v })); }} placeholder="0.00" className="mt-0.5 h-8 px-2 text-xs" />
               </label>
               <Button type="button" size="sm" aria-label="Add card transfer" title="Add card transfer"
             className="h-8 w-8 p-0 shrink-0 border border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 dark:border-emerald-500 dark:bg-emerald-600 dark:text-white dark:hover:bg-emerald-500 disabled:opacity-50"
@@ -5659,14 +5684,13 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             <label className="block space-y-1">
               <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Amount</span>
               <Input
-              type="number"
-              step="0.01"
-              min="0"
-              max={folderTotal}
+              type="text"
+              inputMode="numeric"
               placeholder={`available ${fmtMoney(folderTotal)}`}
               value={folderTransferAmount}
               disabled={isSaving}
-              onChange={(e) => setFolderTransferAmount(e.target.value)} />
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => setFolderTransferAmount(autoDecimalAmount(e.target.value))} />
             
             </label>
             <label className="block space-y-1">
@@ -5730,15 +5754,14 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             <label className="block space-y-1">
               <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Amount</span>
               <Input
-              type="number"
-              step="0.01"
-              min="0"
+              type="text"
               autoFocus
-              inputMode="decimal"
+              inputMode="numeric"
               placeholder={`available ~${fmtMoney(perLocation.find((l) => l.location_id === transferFromLoc.location_id)?.cardEstimate || 0)}`}
               value={transferAmount}
               disabled={isSaving}
-              onChange={(e) => setTransferAmount(e.target.value)} />
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => setTransferAmount(autoDecimalAmount(e.target.value))} />
             
             </label>
             <label className="block space-y-1">
