@@ -72,6 +72,7 @@
     "check:engine-display-single-source": "node scripts/check-engine-display-single-source.mjs",
     "check:refund-retry-and-single-charge": "node scripts/check-refund-retry-and-single-charge.mjs",
     "check:refund-pill-follows-state": "node scripts/check-refund-pill-follows-state.mjs",
+    "check:refund-failed-reads-refunding": "node scripts/check-refund-failed-reads-refunding.mjs",
     "check:next-flag-exclusive": "node scripts/check-next-flag-exclusive.mjs",
     "check:transfer-picker-balances": "node scripts/check-transfer-picker-balances.mjs",
     "check:future-date-ignores-driver-location": "node scripts/check-future-date-ignores-driver-location.mjs"

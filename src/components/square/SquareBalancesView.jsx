@@ -4925,6 +4925,17 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                     pendingPickup: it.status === 'pending',
                     inTransit: it.status === 'in_transit',
                     failed: it.status === 'failed',
+                    // A FAILED COD WHOSE RETURN WAS COMPLETED READS 'Refunding'
+                    // (owner rule Dec 29 2026): "the moment the delivery return is
+                    // completed the item on the Square balances page should also
+                    // transition from failed to refunding." The orange badge was
+                    // only ever set on CATALOG rows, and a failed COD's catalogue
+                    // item is deleted when it fails, so its delivery-derived row
+                    // could never carry the flag and sat on 'Failed' with the
+                    // request already open. Same pending set the catalog rows use,
+                    // so both kinds of row agree; the row keeps failed: true, which
+                    // is what keeps the tender menu (Debit/Credit/Refunded) on it.
+                    refunding: !!it.delivery_id && refundPendingIdsRef.current.has(String(it.delivery_id)),
                     notTapped: notTapped(it.delivery_id),
                     driverTapped: driverTappedMark(it.delivery_id)
                   })), ...cashItems.map((it) => ({
