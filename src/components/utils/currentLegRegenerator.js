@@ -67,6 +67,10 @@ export const DEVIATION_REGEN_LOG_PURPOSE = 'Route Deviation (Google Directions) 
 // survivors. Dedupe stays: a point within 100 m of one already recorded adds
 // nothing to the geometry.
 const DEVIATION_DEDUPE_KM = 0.1;       // skip points within 100m of an existing one
+// A recorded deviation point must be genuinely OFF the leg. Anything this close to
+// the leg's own origin is where the driver is standing before he pulls away, not a
+// deviation (see buildUpdatedDeviationWaypoints).
+const DEVIATION_ORIGIN_MIN_KM = 0.15;
 
 const gpsPointLat = (gps) => Number(gps.latitude);
 const gpsPointLon = (gps) => Number(gps.longitude);
@@ -88,7 +92,7 @@ const nearestVertexIndex = (pts, lat, lng) => {
   return bestIdx;
 };
 
-function buildUpdatedDeviationWaypoints(existingWaypoints, gps, exitPoint = null) {
+function buildUpdatedDeviationWaypoints(existingWaypoints, gps, exitPoint = null, anchors = null) {
   const existing = (Array.isArray(existingWaypoints) ? existingWaypoints : [])
     .filter((p) => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)));
   // DEVIATION EXIT ANCHOR (owner Oct 22 2026): the regen fires once the driver
@@ -105,6 +109,25 @@ function buildUpdatedDeviationWaypoints(existingWaypoints, gps, exitPoint = null
   additions.push({ lat: gpsPointLat(gps), lng: gpsPointLon(gps), timestamp: new Date().toISOString() });
   const next = [...existing];
   for (const add of additions) {
+    // OWNER REPORT (Dec 29 2026): "when I created the cycling markers there seems
+    // to have been a deviation point created at the cycling route start marker
+    // before or after it was completed or created... And I see this also happening
+    // with the start button as well." A point at (or beside) the leg's OWN ORIGIN
+    // is not a deviation: the driver has not left yet, and the generator chains
+    // origin -> via -> GPS -> stop, so a via sitting on the origin bends the drawn
+    // leg back through it (Robert's 11:00 stop carried a via 3 m from its own leg
+    // start, 4 m from the cycling start marker, stamped 12 min before he completed
+    // that marker). The live-GPS via already had a >100 m gate at the call site;
+    // this builder was bypassing it. Same for the destination: a point on the stop
+    // adds no geometry.
+    if (anchors) {
+      const o = anchors.origin || null;
+      const d = anchors.stop || null;
+      if (o && Number.isFinite(Number(o.lat)) && Number.isFinite(Number(o.lon ?? o.lng))
+        && haversineKm(Number(add.lat), Number(add.lng), Number(o.lat), Number(o.lon ?? o.lng)) <= DEVIATION_ORIGIN_MIN_KM) continue;
+      if (d && Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lng))
+        && haversineKm(Number(add.lat), Number(add.lng), Number(d.lat), Number(d.lng)) <= DEVIATION_DEDUPE_KM) continue;
+    }
     const near = next.some((p) => haversineKm(Number(p.lat), Number(p.lng), Number(add.lat), Number(add.lng)) <= DEVIATION_DEDUPE_KM);
     if (!near) next.push(add);
   }
@@ -455,7 +478,7 @@ async function _regenCurrentLegPolylineInner({
     transport_mode: safeTransportMode,
     // Record this deviation point on the stop so later regens (manual re-opt,
     // admin regenerate) keep the leg snapped to the driven path (Sep 17 2026).
-    deviation_waypoints: buildUpdatedDeviationWaypoints(nextStop.deviation_waypoints, gps, deviationExitPoint),
+    deviation_waypoints: buildUpdatedDeviationWaypoints(nextStop.deviation_waypoints, gps, deviationExitPoint, { origin, stop: stopCoords }),
     delivery_time_eta: newEta,
     ...(Number.isFinite(finalDistanceKm) ? { estimated_distance_km: finalDistanceKm } : {}),
     ...(Number.isFinite(seg.estimatedDurationMinutes) ? { estimated_duration_minutes: seg.estimatedDurationMinutes } : {}),

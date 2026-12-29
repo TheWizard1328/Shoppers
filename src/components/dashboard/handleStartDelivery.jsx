@@ -247,7 +247,16 @@ export async function handleStartDelivery({
         const _loc = driverLocation || {};
         const _lat = Number(_loc.lat ?? _loc.latitude);
         const _lng = Number(_loc.lng ?? _loc.lon ?? _loc.longitude);
-        const originPoint = Number.isFinite(_lat) && Number.isFinite(_lng) ? { lat: _lat, lng: _lng } : null;
+        // OWNER REPORT (Dec 29 2026): "I see this also happening with the start
+        // button as well." The behind-the-driver guard needs a leg origin, and it
+        // was silently skipped when the live GPS was unavailable, so a point
+        // sitting on the origin rode onto the started stop and bent the new leg
+        // back through it. The previous next stop IS the leg origin, so use its
+        // coordinates whenever there is no live fix.
+        const _prevOrigin = getDeliveryCoords(prevNextLocal, new Map((patients || []).map((pt) => [pt.id, pt])), new Map((stores || []).map((st) => [st.id, st])));
+        const _oLat = Number.isFinite(_lat) && Number.isFinite(_lng) ? _lat : Number(_prevOrigin?.lat);
+        const _oLng = Number.isFinite(_lat) && Number.isFinite(_lng) ? _lng : Number(_prevOrigin?.lng ?? _prevOrigin?.lon);
+        const originPoint = Number.isFinite(_oLat) && Number.isFinite(_oLng) ? { lat: _oLat, lng: _oLng } : null;
         const viasByPrev = computeDeviationTransferOnStart({
           deliveries: mutatedDeliveries,
           fromId: prevNextLocal.id,
