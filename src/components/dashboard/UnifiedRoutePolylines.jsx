@@ -484,7 +484,28 @@ function UnifiedRoutePolylines({
     // first incomplete stop reappears only once the driver is back on_duty.
     const _incompleteForFirstCheck = [...stops.incomplete].sort((a, b) => (Number(a.stop_order) || 0) - (Number(b.stop_order) || 0));
 
-    if (!offDutyDriverIds.has(driverId)) {
+    // OWNER REPORT (Dec 29 2026): "what was happening on Wednesday's route was
+    // the moment I came on duty it was showing the initial polyline for the first
+    // stop when it shouldn't be doing so for future dates." The w792 hide only
+    // covered the PENDING chain; the blue CURRENT leg below was gated by duty
+    // status alone, so the stored home -> first stop leg was drawn on a future
+    // date the instant the driver went on duty TODAY. The off-duty gate is the
+    // reason it appeared exactly then. A route dated after today has no current
+    // leg until the date arrives: nothing on it is being driven yet.
+    const _routeDateKey = (() => {
+      const raw = selectedDate
+        || _incompleteForFirstCheck[0]?.delivery_date
+        || (stops.complete && stops.complete[0]?.delivery_date)
+        || '';
+      if (raw instanceof Date) {
+        try { return edmontonTodayKey(raw); } catch { return ''; }
+      }
+      const m = String(raw || '').match(/^\d{4}-\d{2}-\d{2}/);
+      return m ? m[0] : '';
+    })();
+    const _futureNoOpeningLeg = !!_routeDateKey && _routeDateKey > edmontonTodayKey();
+
+    if (!offDutyDriverIds.has(driverId) && !(_futureNoOpeningLeg && !hasFinished)) {
       const orderedIncomplete = _incompleteForFirstCheck;
 
       const currentStop =
@@ -644,8 +665,10 @@ function UnifiedRoutePolylines({
     // is hidden, exactly like the off-duty gate above already hides the blue
     // current leg; when the date arrives and the driver goes on duty, that leg
     // comes back as the current leg from home.
-    const _routeDateKey = String(selectedDate || orderedIncomplete[0]?.delivery_date || '').slice(0, 10);
-    const _hideOpeningLeg = !!_routeDateKey && _routeDateKey > edmontonTodayKey();
+    // _routeDateKey / _futureNoOpeningLeg are computed once above the current-leg
+    // section so the blue current leg and this pending chain can never disagree
+    // about whether this is a future date.
+    const _hideOpeningLeg = _futureNoOpeningLeg;
     const startFrom = stops.incomplete.length > 0
       ? (currentIdx >= 0 ? currentIdx + 1 : 1)
       : (_hideOpeningLeg ? 1 : 0); // not-started route: pending legs from stop 2; the home→first-stop leg is generated but hidden on a future date

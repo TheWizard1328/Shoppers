@@ -73,13 +73,23 @@ ok('nothing clears the first stop\'s stored leg',
 
 const renderer = read('src/components/dashboard/UnifiedRoutePolylines.jsx');
 ok('the map hides the opening leg on a future date',
-  /const _hideOpeningLeg = !!_routeDateKey && _routeDateKey > edmontonTodayKey\(\);/.test(renderer));
+  /const _futureNoOpeningLeg = !!_routeDateKey && _routeDateKey > edmontonTodayKey\(\);/.test(renderer));
 ok('hiding the opening leg starts the pending chain at stop 2',
   /: \(_hideOpeningLeg \? 1 : 0\);/.test(renderer));
-ok('the renderer reads the route date from the stops when no date is selected',
-  /String\(selectedDate \|\| orderedIncomplete\[0\]\?\.delivery_date \|\| ''\)\.slice\(0, 10\)/.test(renderer));
+ok('the route date is computed once, above the current leg, and normalizes a Date object',
+  /const _routeDateKey = \(\(\) => \{[\s\S]{0,500}edmontonTodayKey\(raw\)/.test(renderer));
+ok('the route date never comes from a raw String(Date) slice',
+  !/String\(selectedDate \|\| orderedIncomplete\[0\]\?\.delivery_date \|\| ''\)\.slice\(0, 10\)/.test(renderer));
+ok('the pending chain reuses the same future-date decision instead of recomputing it',
+  /const _hideOpeningLeg = _futureNoOpeningLeg;/.test(renderer));
 ok('the off-duty gate that hides the blue current leg is still in place',
-  /if \(!offDutyDriverIds\.has\(driverId\)\)/.test(renderer));
+  /if \(!offDutyDriverIds\.has\(driverId\)/.test(renderer));
+// OWNER REPORT (Dec 29 2026): "the moment I came on duty it was showing the
+// initial polyline for the first stop when it shouldn't be doing so for future
+// dates." The duty gate alone is what revealed it, so the current leg must ALSO
+// refuse to draw on a route dated after today when nothing is finished yet.
+ok('the blue current leg is gated by BOTH duty status and a future route date',
+  /if \(!offDutyDriverIds\.has\(driverId\) && !\(_futureNoOpeningLeg && !hasFinished\)\)/.test(renderer));
 
 console.log(`\ncheck:future-date-ignores-driver-location — ${failed === 0 ? 'all passed' : `${failed} failed`}`);
 process.exit(failed === 0 ? 0 : 1);
