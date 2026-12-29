@@ -2237,15 +2237,24 @@ let _inheritedWindowCount = 0;
     //   2. the driver's home when no stop has been finished yet.
     // No live GPS origin, no cycling-marker anchor, no parked-at-stop distance
     // test, no re-anchoring pass.
-    // SHARED RULE (routeRules.js pickPolylineOrigin): highest finished stop_order,
-    // then home, never the live GPS and never the first active stop. The server
-    // engine calls the SAME function, so the two can never disagree.
+    // SHARED RULE (routeRules.js pickPolylineOrigin): the stop finished LAST IN
+    // TIME, then home, never the live GPS and never the first active stop. The
+    // server engine calls the SAME function, so the two can never disagree.
     // OWNER BUG (Nov 20 2026): the cycling start marker at stop 25 was pinned to
     // the Callingwood pickup at stop 8 - a 32.6 km leg where the real one was 3 km
     // from stop 24. Cause: a finished stop whose patient/store lookup missed was
     // DROPPED from the candidates, so the pick fell back to the newest finished
     // stop that still resolved. Every finished stop now stays in the race and its
     // coordinates are repaired from its own stored polyline end.
+    // OWNER BUG (Dec 28 2026, the same symptom back again - "an issue we had a
+    // while ago that I thought was fixed"): the Londonderry cycling start marker
+    // was pinned to the Callingwood pickup, 28.52 km out of the store door, where
+    // he had finished the Beverly delivery 3.73 km away 13 minutes earlier. The
+    // Nov 20 fix cured the DROPPING, not the RANKING: the pick still sorted by
+    // highest stop_order, and mid-route renumbering had left that morning's store
+    // pickup above Beverly. It now ranks by actual_delivery_time (stop_order is a
+    // same-minute tie-break only), which is how the current-leg picker
+    // (polylineOriginRules) has always ranked, so the two pickers finally agree.
     const _originCoordsOf = (d) => {
       if (!d) return null;
       const patientMissing = !!d.patient_id && !patientMap?.get?.(d.patient_id);

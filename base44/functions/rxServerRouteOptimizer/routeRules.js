@@ -1082,7 +1082,7 @@ export const pickPolylineOrigin = ({ finishedWithCoords = [], home = null, resol
   const _ok = (p) => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng ?? p.lon));
   // Fill coordinate gaps BEFORE sorting: a finished stop with no resolved coords
   // is repaired from its own stored polyline end (or the caller's resolver) so it
-  // stays in the race for "highest finished stop_order". Dropping it is what sent
+  // stays in the race to be the origin. Dropping it is what sent
   // the origin 16 stops backwards on Nov 20 2026.
   const _filled = (finishedWithCoords || []).map((p) => {
     if (!p) return p;
@@ -1091,15 +1091,54 @@ export const pickPolylineOrigin = ({ finishedWithCoords = [], home = null, resol
     if (!_ok(fb)) return p;
     return { ...p, lat: Number(fb.lat), lng: Number(fb.lng ?? fb.lon), coordsFromPolyline: true };
   });
+  // ── THE ORIGIN IS THE STOP FINISHED LAST IN TIME (owner rule, Dec 28 2026) ──
+  // Owner: "that theory for the Callingwood pickup fits way better because this
+  // was an issue we had a while ago that I thought was fixed."
+  // It was only half fixed on Nov 20 2026: that fix stopped a finished stop from
+  // being DROPPED when its coordinates did not resolve, but it kept the RANKING,
+  // which is the actual bug. Ranking by stop_order assumes the finished prefix is
+  // a faithful completion order. It is not. A store pickup finished in the
+  // morning can sit ABOVE the stop the driver just finished once the route has
+  // been renumbered mid-route, and then a stop created mid-route (a cycling
+  // marker, a return, a retry, an in_transit pickup) has its inbound leg drawn
+  // from that old pickup. That is exactly the Callingwood pickup -> Londonderry
+  // cycling start marker leg: 28.52 km of road out of the store door, where the
+  // real hop was 3.73 km from the Beverly delivery finished 13 minutes before the
+  // marker existed. Completion time is the only honest chronology, and the
+  // current-leg picker (polylineOriginRules.resolvePolylineOrigin) has always
+  // sorted this way, so this also ends the drift between the two pickers.
+  // stop_order survives only as a TIE-BREAK for stops finished in the same
+  // minute, and as the fallback order for a finished stop with no timestamp.
+  const _finishedAtMs = (p) => {
+    const raw = p?.finishedAt
+      ?? p?.record?.actual_delivery_time
+      ?? p?.record?.updated_date
+      ?? p?.record?.created_date
+      ?? null;
+    if (!raw) return null;
+    const t = new Date(raw).getTime();
+    return Number.isFinite(t) ? t : null;
+  };
   const _sorted = _filled
     .filter(_ok)
-    .sort((a, b) => (Number(b.stop_order) || 0) - (Number(a.stop_order) || 0));
+    .sort((a, b) => {
+      const ta = _finishedAtMs(a);
+      const tb = _finishedAtMs(b);
+      if (ta != null && tb != null && ta !== tb) return tb - ta;
+      if (ta != null && tb == null) return -1;
+      if (ta == null && tb != null) return 1;
+      return (Number(b.stop_order) || 0) - (Number(a.stop_order) || 0);
+    });
   if (_sorted.length) {
     const w = _sorted[0];
+    const _timed = _finishedAtMs(w) != null;
     return {
       lat: Number(w.lat),
       lng: Number(w.lng ?? w.lon),
       source: `last_finished_stop#${Number(w.stop_order) || 0}`,
+      // Which rule actually decided it: 'finished_at' (completion time) or
+      // 'stop_order' (no timestamp on any candidate, or a same-minute tie).
+      pickedBy: _timed ? 'finished_at' : 'stop_order',
       record: w.record || null,
     };
   }
