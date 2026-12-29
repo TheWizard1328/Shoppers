@@ -581,11 +581,40 @@ function Dashboard() {
   // Selected company's stores (app owner only; null = every company).
   const { storeIds: companyStoreIds, companyIds: activeCompanyIds } = useCompanyStoreScope();
 
+  // ── STOP-DROP TRACE (owner report Dec 28 2026) ────────────────────────────
+  // "I load the dashboard, then change the date or driver and all the stops for
+  // the new date or driver appear instantly correctly but a split sec later they
+  // all disappear except for the cycling markers... and they do not appear again
+  // till the app is fully refreshed or I click the refresh spinner or another WS
+  // trans arrives." Only two things can empty the list: the STATE lost the rows,
+  // or one of the four gates below dropped them. This logs the count after every
+  // gate the first time a painted list collapses, so the next occurrence names
+  // the culprit instead of guessing. Silent otherwise (once per 3s at most).
+  const _dropTraceRef = useRef({ at: 0, last: 0 });
+  const _traceStopDrop = (stageCounts) => {
+    const now = Date.now();
+    const prev = _dropTraceRef.current.last;
+    const nowCount = stageCounts.final;
+    _dropTraceRef.current.last = nowCount;
+    if (now - _dropTraceRef.current.at < 3000) return;
+    const collapsed = prev > 0 && nowCount === 0;
+    const halved = prev >= 4 && nowCount > 0 && nowCount <= Math.floor(prev / 2);
+    if (!collapsed && !halved) return;
+    _dropTraceRef.current.at = now;
+    console.log(`🩸 [StopDrop] ${collapsed ? 'COLLAPSED' : 'HALVED'} ${prev} -> ${nowCount} | ` +
+      `state=${stageCounts.state} date=${stageCounts.date} driver=${stageCounts.driver} ` +
+      `gate=${stageCounts.gate} company=${stageCounts.company} | ` +
+      `date=${stageCounts.dateStr} driver=${stageCounts.driverId} ` +
+      `storeScope=${stageCounts.storeScope} companyScope=${stageCounts.companyScope}`);
+  };
+
   const filteredDeliveries = useMemo(() => {
     if (isSnapshotModeActive && snapshotData?.deliveries) { const dateStr = format(selectedDate, 'yyyy-MM-dd'); let result = snapshotData.deliveries.filter((d) => d && d.delivery_date === dateStr); if (selectedDriverId && selectedDriverId !== 'all') { result = result.filter((d) => d.driver_id === selectedDriverId); } return filterDeliveriesByCompanyScope(result, companyStoreIds, activeCompanyIds); }
     if (!deliveries || !Array.isArray(deliveries)) return [];
     const dateStr = format(selectedDate, 'yyyy-MM-dd');
+    const _stageState = Array.isArray(deliveries) ? deliveries.length : 0;
     let result = deliveries.filter((d) => { if (!d || d.delivery_date !== dateStr) return false; if (selectedDriverId && selectedDriverId !== 'all' && d.driver_id !== selectedDriverId) return false; return true; });
+    const _stageDate = result.length;
     // OWNER REPORT (Dec 3 2026): "the dispatchers are not able to see the route
     // for the driver they click on. The map pans and zooms to show the drivers
     // route but no markers are showing." The legend deliberately lists every
@@ -608,14 +637,31 @@ function Dashboard() {
       // CRITICAL: do NOT gate this on driversList.length — drivers may exist globally
       // (assigned to other stores) but have zero stops for THIS dispatcher's stores.
       // In that case _allowedDriverIds will be empty and we must return [] immediately.
-      if (_allowedDriverIds.size === 0) return [];
+      if (_allowedDriverIds.size === 0) {
+        _traceStopDrop({ final: 0, state: _stageState, date: _stageDate, driver: 0, gate: _stageDate, company: 0, dateStr, driverId: selectedDriverId, storeScope: 'dispatcher-empty', companyScope: 'n/a' });
+        return [];
+      }
       result = result.filter((d) => d && (d.is_cycling_marker || _allowedDriverIds.has(d.driver_id)));
     }
+    const _stageGate = result.length;
     // COMPANY GATE (owner report Dec 15 2026): "the dashboard map and stops cards
     // should only be showing markers and cards for the selected company." Applied
     // here, on the list every stop card and marker derives from, so a row that
     // arrived through a realtime echo or a Show-All merge cannot slip past it.
-    return filterDeliveriesByCompanyScope(result, companyStoreIds, activeCompanyIds);
+    const _scoped = filterDeliveriesByCompanyScope(result, companyStoreIds, activeCompanyIds);
+    _traceStopDrop({
+      final: _scoped.length,
+      state: _stageState,
+      date: _stageDate,
+      driver: _stageDate,
+      gate: _stageGate,
+      company: _scoped.length,
+      dateStr,
+      driverId: selectedDriverId || 'all',
+      storeScope: companyStoreIds ? companyStoreIds.size : 'none',
+      companyScope: activeCompanyIds ? activeCompanyIds.size : 'all',
+    });
+    return _scoped;
   }, [deliveries, selectedDate, selectedDriverId, isDispatcher, isStoreOwnerViewer, currentUser, isSnapshotModeActive, snapshotData, driversList, soStoreScopeIds, companyStoreIds, activeCompanyIds]);
 
   // ── Next-delivery flag self-heal (owner report Oct 30 2026) ────────────────
