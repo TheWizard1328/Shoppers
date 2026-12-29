@@ -5,6 +5,7 @@ import { CheckCircle, XCircle, Package, Clock, Home, MapPin, Camera, DollarSign,
 import { useWinterModeEnabled } from '@/components/utils/travelModeDisplay';
 import { format } from 'date-fns';
 import { computeBestDay } from '@/components/utils/driverDailyTotals';
+import { computeTrustedLegKm, isFinishedForDistance } from '@/components/utils/legDistanceChain';
 import confetti from 'canvas-confetti';
 
 const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -113,10 +114,20 @@ export default function EndOfDayStatsDialog({
     const failed = localStats?.failed ?? patientDeliveries.filter(d => d.status === 'failed').length;
     const returned = localStats?.returned ?? 0;
     const pending = patientDeliveries.filter(d => d.status === 'pending' || d.status === 'in_transit' || d.status === 'en_route').length;
-    // Sum travel_dist across ALL stops regardless of status/type — driving/cycling must add up to total
+    // DRIVEN KM — the SAME chain-validated calculation the stats card uses
+    // (utils/legDistanceChain.js). OWNER REPORT (Dec 28 2026): the stats card was
+    // corrected but this panel was still ~25 km high for the same shift, because
+    // it summed travel_dist across every stop, and travel_dist is stamped from
+    // the same leg polyline. A re-planned stop keeps a polyline drawn from the
+    // route origin instead of from where the driver actually was, so summing it
+    // counts ground he never covered (stop 23: 28.52 km on a 3.9 km hop).
+    // Only FINISHED stops count — the in-progress leg joins the total when its
+    // stop is completed (owner rule Oct 21 2026).
     const allStops = (deliveries || []).filter(d => d);
-    const drivingKm = allStops.filter(d => !d.transport_mode || d.transport_mode === 'driving').reduce((sum, d) => sum + (d.travel_dist || 0), 0);
-    const cyclingKm = allStops.filter(d => d.transport_mode === 'cycling').reduce((sum, d) => sum + (d.travel_dist || 0), 0);
+    const _finishedForKm = allStops.filter(isFinishedForDistance);
+    const _trustedKm = computeTrustedLegKm(_finishedForKm);
+    const drivingKm = _trustedKm.drivingKm;
+    const cyclingKm = _trustedKm.cyclingKm;
     // Total is always the sum of breakdown values so they're guaranteed to match
     const totalKm = drivingKm + cyclingKm;
     const totalPay = performanceStats?.totalPay ?? null;

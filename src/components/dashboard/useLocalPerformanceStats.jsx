@@ -8,47 +8,11 @@ import { parseAnyTimestamp } from '@/components/utils/albertaTime';
 import { totalOnDutyMinutes as sharedTotalOnDutyMinutes, hasOpenSegment, segmentsLookIncoherent, ceilTo5Minutes } from '@/components/utils/driverDutyTime';
 import { fetchDriverDailyActivityCached, invalidateDriverDailyActivityCache } from '@/components/utils/driverDailyActivityCache';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
+import { computeTrustedLegKm } from '@/components/utils/legDistanceChain';
 
-// Polyline-derived leg km cache — key id:polylineSignature so a re-render
-// (or a value the server healed) never re-decodes the same leg twice.
-const _polylineKmCache = new Map();
+// Leg distance is computed by utils/legDistanceChain.js so the stats card and
+// the End of Day panel share ONE chain-validated calculation.
 const _healedSig = new Set();
-
-// Road length of a stored leg polyline — the AUTHORITATIVE per-stop distance
-// under the v372 single-writer rule: travel_dist is supposed to be exactly
-// this value. Decoding + haversine per finished leg, memoized by signature.
-const _polylineLegKm = (delivery) => _polylineLegGeometry(delivery).km;
-
-// Leg km PLUS the leg's first and last point, because a leg polyline is only
-// this leg when it CHAINS from where the previous stop actually ended. A stop
-// that was re-planned keeps a polyline drawn from the route origin (store ->
-// stop) instead of from the driver's real position, and counting it adds ground
-// he never covered (owner report Dec 28 2026: 28.52 km counted on a 3.9 km hop,
-// card read 118.02 km against a 90.4 km odometer while the real breadcrumb
-// trail was 92.69 km).
-const _polylineLegGeometry = (delivery) => {
-  const poly = delivery?.encoded_polyline;
-  if (typeof poly !== "string" || poly.length <= 10) return { km: 0, first: null, last: null };
-  const sig = `${delivery.id}:${poly.length}:${delivery.stop_order || 0}`;
-  if (_polylineKmCache.has(sig)) return _polylineKmCache.get(sig);
-  let km = 0;
-  let first = null;
-  let last = null;
-  try {
-    const pts = decodeGooglePolyline(poly);
-    if (Array.isArray(pts) && pts.length > 1) {
-      first = [pts[0][0], pts[0][1]];
-      last = [pts[pts.length - 1][0], pts[pts.length - 1][1]];
-    }
-    for (let i = 1; i < pts.length; i++) {
-      km += haversineKm(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]);
-    }
-  } catch (_) { km = 0; first = null; last = null; }
-  const out = { km: Number(km.toFixed(3)), first, last };
-  if (_polylineKmCache.size > 500) _polylineKmCache.clear();
-  _polylineKmCache.set(sig, out);
-  return out;
-};
 
 // Last-seen driver_status per driver — duty toggles (on_duty/off_duty/on_break)
 // always accompany DriverDailyActivity segment changes, so a status flip is the
@@ -339,63 +303,24 @@ export function useLocalPerformanceStats({
 
         const _healQueue = [];
 
-        // CHAIN VALIDATION (owner report Dec 28 2026). Count the finished stops
-        // in the order they were completed and only accept a leg polyline whose
-        // first point chains from the previous leg's last point. A broken chain
-        // means the polyline belongs to a different plan (route origin -> stop),
-        // so fall back to the straight line between the two real endpoints: a
-        // small undercount instead of tens of phantom kilometres.
-        const _LEG_CHAIN_TOLERANCE_KM = 0.5;
-        const _legOrder = [...finishedDeliveries].sort((a, b) => {
-          const ta = new Date(a?.actual_delivery_time || 0).getTime();
-          const tb = new Date(b?.actual_delivery_time || 0).getTime();
-          if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
-          return Number(a?.stop_order || 0) - Number(b?.stop_order || 0);
+        // CHAIN-VALIDATED LEG KM (shared with the End of Day panel — see
+        // utils/legDistanceChain.js). A leg polyline only counts when it chains
+        // from where the previous stop actually ended; otherwise the straight
+        // line between the real endpoints is used.
+        const _trusted = computeTrustedLegKm(finishedDeliveries, {
+          fallbackKmFor: (delivery) => {
+            const patient = delivery?.patient_id ? patientMap.get(delivery.patient_id) : null;
+            return typeof patient?.distance_from_store === "number" ? patient.distance_from_store : 0;
+          },
         });
-        let _prevLegEnd = null;
-
-        _legOrder.forEach((delivery) => {
-          // OWNER RULE (Oct 21 2026): every finished stop's leg distance
-          // counts — stop one included. travel_dist is the polyline-stamped
-          // leg km (v372 single-writer rule). A 0/absent travel_dist is the
-          // OLD completion-zeroing bug's stamp (the pre-v372 code wrote
-          // travel_dist=0 to the first finished stop) — fall through to the
-          // leg estimate instead of counting the stop as 0 km.
-          const _estKm = typeof delivery?.estimated_distance_km === "number" ? delivery.estimated_distance_km : 0;
-          // OWNER RULE (Oct 21 2026, retro correction): the stored leg
-          // polyline is the source of truth for a finished stop's km —
-          // today's route was completed under the old writers (stop one
-          // zeroed, others stamped with straight-line last-stop->this-stop
-          // haversines), so travel_dist UNDERCOUNTS (~61 vs ~100 km).
-          // Polyline km wins; stale/zero/absent travel_dist values are
-          // healed to it via one silent bulk commit (fire-and-forget).
-          const _plGeom = _polylineLegGeometry(delivery);
-          let _plKm = _plGeom.km;
-          let _chainBroken = false;
-          if (_plKm > 0 && _prevLegEnd && _plGeom.first) {
-            const _gapKm = haversineKm(_prevLegEnd[0], _prevLegEnd[1], _plGeom.first[0], _plGeom.first[1]);
-            if (Number.isFinite(_gapKm) && _gapKm > _LEG_CHAIN_TOLERANCE_KM) {
-              _chainBroken = true;
-              const _straightKm = _plGeom.last
-                ? haversineKm(_prevLegEnd[0], _prevLegEnd[1], _plGeom.last[0], _plGeom.last[1])
-                : 0;
-              _plKm = Number.isFinite(_straightKm) && _straightKm > 0 ? Number(_straightKm.toFixed(3)) : 0;
-            }
-          }
-          if (_plGeom.last) _prevLegEnd = _plGeom.last;
-          const distToUse =
-            (_plKm > 0) ? _plKm
-            : (typeof delivery?.travel_dist === "number" && delivery.travel_dist > 0) ? delivery.travel_dist
-            : (_estKm > 0 ? _estKm
-            : (() => {
-                const patient = delivery?.patient_id ? patientMap.get(delivery.patient_id) : null;
-                return typeof patient?.distance_from_store === "number" ? patient.distance_from_store : 0;
-              })());
-          totalKm += distToUse;
+        totalKm += _trusted.totalKm;
+        _trusted.order.forEach((delivery) => {
+          const _row = _trusted.perStop.get(delivery.id);
+          if (!_row || _row.chainBroken || !(_row.plKm > 0)) return;
           const _sig = `${delivery.id}:${(delivery.encoded_polyline || "").length}:${delivery.stop_order || 0}`;
-          if (!_chainBroken && _plKm > 0 && Math.abs(Number(delivery.travel_dist || 0) - _plKm) > 0.05 && !_healedSig.has(_sig)) {
+          if (Math.abs(Number(delivery.travel_dist || 0) - _row.plKm) > 0.05 && !_healedSig.has(_sig)) {
             _healedSig.add(_sig);
-            _healQueue.push({ id: delivery.id, data: { travel_dist: _plKm } });
+            _healQueue.push({ id: delivery.id, data: { travel_dist: _row.plKm } });
           }
         });
 

@@ -1,13 +1,19 @@
-// Guard: the stats card's Total Distance must count only legs the driver
-// actually drove.
-// Owner report Dec 28 2026: card read 118.02 km against a 90.4 km odometer that
-// already included the drive from home. The real breadcrumb trail for the day
-// measured 92.69 km. The whole gap was stop_order 23, whose stored leg polyline
-// was a re-planned route drawn from the store (28.52 km) instead of from where
-// the driver actually was (3.73 km), a 15.60 km break in the chain.
+// Guard: every surface that reports "how far did the driver actually drive" must
+// use ONE chain-validated calculation.
+// Owner report Dec 28 2026: the stats card read 118.02 km against a 90.4 km
+// odometer that already included the drive from home. The real breadcrumb trail
+// for the day measured 92.69 km. The whole gap was stop_order 23, whose stored
+// leg polyline was a re-planned route drawn from the store (28.52 km) instead of
+// from where the driver actually was (3.73 km), a 15.60 km break in the chain.
+// Second owner report the same evening: the End of Day panel was still off by the
+// same ~25 km, because it summed travel_dist (stamped from the same untrusted
+// polyline). Both now share utils/legDistanceChain.js.
 import fs from 'fs';
 
-const stats = fs.readFileSync('src/components/dashboard/useLocalPerformanceStats.jsx', 'utf8');
+const read = (p) => fs.readFileSync(p, 'utf8');
+const shared = read('src/components/utils/legDistanceChain.js');
+const stats = read('src/components/dashboard/useLocalPerformanceStats.jsx');
+const eod = read('src/components/dashboard/EndOfDayStatsDialog.jsx');
 
 let failed = 0;
 const ok = (name, cond) => {
@@ -15,20 +21,42 @@ const ok = (name, cond) => {
   else { console.log(`  FAIL ${name}`); failed++; }
 };
 
-ok('the leg reader returns the leg geometry, not just a number',
-  /const _polylineLegGeometry = \(delivery\) => \{[\s\S]{0,900}?const out = \{ km: Number\(km\.toFixed\(3\)\), first, last \};/.test(stats));
-ok('the leg reader exposes first and last points', /first = \[pts\[0\]\[0\], pts\[0\]\[1\]\];/.test(stats));
+// ── the shared calculation ──────────────────────────────────────────────────
+ok('the shared reader returns the leg geometry, not just a number',
+  /export const polylineLegGeometry = \(delivery\) => \{[\s\S]{0,900}?const out = \{ km: Number\(km\.toFixed\(3\)\), first, last \};/.test(shared));
+ok('the shared reader exposes first and last points',
+  /first = \[pts\[0\]\[0\], pts\[0\]\[1\]\];/.test(shared));
 ok('finished stops are counted in the order they were completed',
-  /const _legOrder = \[\.\.\.finishedDeliveries\]\.sort\(/.test(stats));
+  /const order = \[\.\.\.\(finishedDeliveries \|\| \[\]\)\]\.filter\(Boolean\)\.sort\(_completionOrder\)/.test(shared));
 ok('a leg polyline must chain from the previous leg end',
-  /if \(_plKm > 0 && _prevLegEnd && _plGeom\.first\)/.test(stats));
+  /if \(plKm > 0 && prevLegEnd && geom\.first\)/.test(shared));
 ok('a broken chain falls back to the straight line between real endpoints',
-  /_chainBroken = true;[\s\S]{0,300}?_plKm = Number\.isFinite\(_straightKm\) && _straightKm > 0/.test(stats));
+  /chainBroken = true;[\s\S]{0,300}?plKm = Number\.isFinite\(straightKm\) && straightKm > 0/.test(shared));
 ok('the previous leg end advances with the trusted geometry',
-  /if \(_plGeom\.last\) _prevLegEnd = _plGeom\.last;/.test(stats));
+  /if \(geom\.last\) prevLegEnd = geom\.last;/.test(shared));
+ok('the chain tolerance is a small absolute distance',
+  /LEG_CHAIN_TOLERANCE_KM = 0\.5;/.test(shared));
+ok('the shared reader splits driving from cycling',
+  /if \(_modeOf\(delivery\) === 'cycling'\) cyclingKm \+= distToUse;/.test(shared));
+
+// ── both panels use it, neither sums raw travel_dist ────────────────────────
+ok('the stats card uses the shared calculation',
+  /import \{ computeTrustedLegKm \} from '@\/components\/utils\/legDistanceChain';/.test(stats)
+  && /const _trusted = computeTrustedLegKm\(finishedDeliveries,/.test(stats));
+ok('the stats card no longer keeps its own copy of the chain walk',
+  !/_LEG_CHAIN_TOLERANCE_KM/.test(stats) && !/const _polylineLegGeometry =/.test(stats));
 ok('travel_dist is never healed from an untrusted polyline',
-  /if \(!_chainBroken && _plKm > 0 && Math\.abs/.test(stats));
-ok('the chain tolerance is a small absolute distance', /_LEG_CHAIN_TOLERANCE_KM = 0\.5;/.test(stats));
+  /if \(!_row \|\| _row\.chainBroken \|\| !\(_row\.plKm > 0\)\) return;/.test(stats));
+
+ok('the End of Day panel uses the same shared calculation',
+  /import \{ computeTrustedLegKm, isFinishedForDistance \} from '@\/components\/utils\/legDistanceChain';/.test(eod)
+  && /const _trustedKm = computeTrustedLegKm\(_finishedForKm\);/.test(eod));
+ok('the End of Day panel counts only finished stops',
+  /const _finishedForKm = allStops\.filter\(isFinishedForDistance\);/.test(eod));
+ok('the End of Day panel no longer sums travel_dist',
+  !/reduce\(\(sum, d\) => sum \+ \(d\.travel_dist \|\| 0\), 0\)/.test(eod));
+ok('the End of Day total still equals its breakdown',
+  /const totalKm = drivingKm \+ cyclingKm;/.test(eod));
 
 console.log(`\ncheck:leg-km-chain — ${failed === 0 ? 'all passed' : `${failed} failed`}`);
 process.exit(failed === 0 ? 0 : 1);
