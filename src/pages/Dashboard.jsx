@@ -704,6 +704,22 @@ function Dashboard() {
   // the sort fingerprint is unchanged after release, the memo early-returns
   // and the clicking device keeps showing the pre-action order forever.
   const [_orderLockVersion, setOrderLockVersion] = useState(0);
+  // OWNER REPORT (Dec 29 2026): a date switch painted the new date's stops and then
+  // wiped them a second later, only recovering on a WS upsert or a manual refresh.
+  // Both date-scoped full replacements below are built from the `deliveries` COPY
+  // captured when their effect was registered; for a date the owner has just
+  // switched TO, that copy does not contain the stops yet, so the replacement's
+  // base was empty and a partial local read deleted them. Always merge against the
+  // live state (AppDataContext mirrors it on window.__appDeliveries every render).
+  const _liveDeliveriesForMerge = (captured) => {
+    try {
+      if (typeof window !== 'undefined' && Array.isArray(window.__appDeliveries) && window.__appDeliveries.length > 0) {
+        return window.__appDeliveries;
+      }
+    } catch (_) { /* fall through to the captured copy */ }
+    return captured;
+  };
+
   const deliveriesWithStopOrder = useMemo(() => {
     if (!filteredDeliveries || filteredDeliveries.length === 0) {
       _dwsoSortKeyRef.current = '';
@@ -2997,7 +3013,7 @@ function Dashboard() {
       }
 
       if (updateDeliveriesLocally) {
-        updateDeliveriesLocally(mergeDeliveriesForDate({ deliveries, selectedDateStr: dateStr, freshDeliveries }), true);
+        updateDeliveriesLocally(mergeDeliveriesForDate({ deliveries: _liveDeliveriesForMerge(deliveries), selectedDateStr: dateStr, freshDeliveries }), true);
       }
 
       // CRITICAL: Wait for markers to render BEFORE dispatching event or triggering map
@@ -3804,7 +3820,7 @@ function Dashboard() {
         if ((freshDeliveries || []).length >= Math.max(1, _memForDate)) {
           await offlineDB.updateCacheSnapshot('Delivery', freshDeliveries || [], { scopeKey: `date:${selectedDateStr}`, syncType: 'startup_full' });
         }
-        if (updateDeliveriesLocally) {updateDeliveriesLocally(mergeDeliveriesForDate({ deliveries, selectedDateStr, freshDeliveries }), true);}
+        if (updateDeliveriesLocally) {updateDeliveriesLocally(mergeDeliveriesForDate({ deliveries: _liveDeliveriesForMerge(deliveries), selectedDateStr, freshDeliveries }), true);}
         // OWNER REPORT (Dec 9 2026): "every time I load Robert Dec 8 there is only 2
         // stops loaded ... then Dec 9 and only 11 stops load ... It is like the IDB
         // only has a partial data set and never updates with the Refresh spinner or

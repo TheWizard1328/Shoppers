@@ -59,7 +59,31 @@ export function usePullToSyncDataReadyEffect({
             const _sd = eventDeliveryDate || freshDeliveries[0]?.delivery_date;
             const _si = new Set(freshDeliveries.map((d) => d?.id).filter(Boolean));
             if (_sd) {
-              updateDeliveriesLocally([...deliveries.filter((d) => d && (d.delivery_date !== _sd || !_si.has(d.id))), ...freshDeliveries], true);
+              // OWNER REPORT (Dec 29 2026): a date switch painted the route and then
+              // wiped it a second later. This replacement was built from the
+              // `deliveries` COPY captured when this listener was registered, so any
+              // stop that arrived after that copy — exactly the stops of the date the
+              // owner had just switched TO — was not in the base and was dropped, and
+              // only a later WS upsert or a refresh put it back. Two changes:
+              //   1. the base is the CURRENT state, never the captured copy;
+              //   2. rows of the payload's date are only DELETED when the sender marks
+              //      the payload as the complete server set for that date. A partial
+              //      payload can only ever look like "the server no longer has these".
+              const _base = (typeof window !== 'undefined' && Array.isArray(window.__appDeliveries) && window.__appDeliveries.length > 0)
+                ? window.__appDeliveries
+                : (deliveries || []);
+              const _completeSet = eventFullDateSet === true;
+              const _byId = new Map((_base || []).filter((d) => d?.id).map((d) => [d.id, d]));
+              if (_completeSet) {
+                for (const [id, d] of Array.from(_byId.entries())) {
+                  if (d?.delivery_date === _sd && !_si.has(id)) _byId.delete(id);
+                }
+              }
+              for (const d of freshDeliveries) {
+                if (!d?.id) continue;
+                _byId.set(d.id, { ...(_byId.get(d.id) || {}), ...d });
+              }
+              updateDeliveriesLocally(Array.from(_byId.values()), true);
             }
           }
         } else if (Array.isArray(freshDeliveries) && freshDeliveries.length === 0) {

@@ -92,6 +92,14 @@ export function mergeDeliveriesForDate({ deliveries, selectedDateStr, freshDeliv
   const memSlice = (deliveries || []).filter(
     (d) => d && d.id && (!selectedDateStr || d.delivery_date === selectedDateStr)
   );
+  // OWNER REPORT (Dec 29 2026): "I switched the dates for Robert from Monday then
+  // to Tuesday then to Wednesday as soon as it hit Wednesday all the stops appeared
+  // then disappeared." A read that answers NOTHING is not evidence the date is
+  // empty: on a first visit to a future date the local store has not been written
+  // yet, so an empty answer sailed through the size test (0 >= 0) and the caller
+  // applied it as a full replacement, wiping the route that had just painted.
+  // Keep the in-memory slice; a real empty day has no memory slice either.
+  if (fresh.length === 0) return memSlice;
   if (fresh.length >= memSlice.length) return fresh;
   const byId = new Map();
   for (const d of memSlice) byId.set(String(d.id), d);
