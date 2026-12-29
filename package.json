@@ -64,7 +64,8 @@
     "check:no-negative-card-balance": "node scripts/check-no-negative-card-balance.mjs",
     "check:leg-km-chain": "node scripts/check-leg-km-chain.mjs",
     "check:next-flag-exclusive": "node scripts/check-next-flag-exclusive.mjs",
-    "check:transfer-picker-balances": "node scripts/check-transfer-picker-balances.mjs"
+    "check:transfer-picker-balances": "node scripts/check-transfer-picker-balances.mjs",
+    "check:future-date-ignores-driver-location": "node scripts/check-future-date-ignores-driver-location.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.72",

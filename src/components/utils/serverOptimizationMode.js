@@ -743,11 +743,23 @@ export const buildServerOptimizeRequest = async ({
   // origin → GPS → new manual order.
   let viaPoint = null;
   {
+    // FUTURE DATES IGNORE THE DRIVER'S LOCATION (owner rule Dec 18 2026,
+    // re-reported Dec 28 2026: "I just moved a stop from today till tomorrow and
+    // it correctly created all of my default pickups for tomorrow and
+    // successfully moved the stop but what it forgot to do was ignore the
+    // driver's current location when generating the poly lines for a future
+    // date."). The nearest-first SEED above already honours that rule, but this
+    // via point did not: a stop moved to tomorrow keeps its in_flight status, the
+    // driver is still on duty TODAY, his fix is >0.1km from the origin, so his
+    // current position was spliced into TOMORROW's chain (origin -> where he is
+    // standing today -> tomorrow's stops). A future route is not driven from
+    // today's parking lot.
+    const _viaIsToday = String(deliveryDate || '').slice(0, 10) === edmontonTodayStr();
     const _onDuty = ['on_duty', 'online'].includes(String(driverAppUser?.driver_status || '').toLowerCase());
     const _gpsLat = Number(driverAppUser?.current_latitude);
     const _gpsLng = Number(driverAppUser?.current_longitude);
     const _hasInFlight = active.some(d => ['en_route', 'in_transit'].includes(String(d.status || '').toLowerCase()));
-    if (_onDuty && _hasInFlight && Number.isFinite(_gpsLat) && Number.isFinite(_gpsLng) && polylineOrigin
+    if (_viaIsToday && _onDuty && _hasInFlight && Number.isFinite(_gpsLat) && Number.isFinite(_gpsLng) && polylineOrigin
       && crowFliesKmLocal(polylineOrigin.lat, polylineOrigin.lng, _gpsLat, _gpsLng) > 0.1) {
       viaPoint = { lat: _gpsLat, lng: _gpsLng };
     }
