@@ -7,6 +7,7 @@ import BarcodeThumb from "@/components/deliveries/BarcodeThumb";
 import { generateDriverColor, getContrastColor } from "@/components/utils/colorGenerator";
 import { isAppOwner } from "@/components/utils/userRoles";
 import { refundBadgeScope } from "@/components/utils/refundBadgeVisibility";
+import { isCodRefundRequested } from "@/components/square/codRefundState";
 import { hasReturnRecorded } from "@/components/utils/refundReturnGate";
 import { isPinnedAppOwnerViewer } from "@/components/utils/portalWatchers";
 import { useAppData } from "@/components/utils/AppDataContext";
@@ -478,7 +479,9 @@ export default function DispatcherRefundBanner({ currentUser, inline = false, fl
   // REFUND REQUESTS (owner request Dec 18 2026): the same red pill carries both
   // kinds of pending refund — a failed COD that still needs one, and a refund a
   // driver has explicitly requested on a stop card.
-  const refundCount = sorted.filter((d) => d._refundRequested).length;
+  // Counted by the delivery's own refund-request state (not only the row kind) so
+  // the pill, the dialog title and every row's red badge agree (Dec 29 2026).
+  const refundCount = sorted.filter((d) => d._refundRequested || isCodRefundRequested(d)).length;
   const failedCount = sorted.length - refundCount;
   const pillParts = [];
   if (refundCount > 0) pillParts.push(`${refundCount} refund${refundCount === 1 ? '' : 's'} requested`);
@@ -582,7 +585,14 @@ export default function DispatcherRefundBanner({ currentUser, inline = false, fl
                           {d._refundRequested ? 'Requested on: ' : 'Attempted on: '}{attemptedAt(d)}
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                          {d._refundRequested ? (
+                          {/* OWNER REPORT (Dec 29 2026): Bibloh Abdul Rauf's failed COD had its
+                              refund requested (cod_refund_requested, 'Refund Requested.' in
+                              the notes) yet showed no pill, while Susan McKay's did. The pill
+                              was tied to the row's KIND (a driver-requested row), not to the
+                              delivery's own state. It now reads the shared isCodRefundRequested
+                              for every row; which button action runs is still decided by the
+                              row kind. */}
+                          {(d._refundRequested || isCodRefundRequested(d)) ? (
                             <span className="inline-flex items-center gap-1 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
                               <AlertTriangle className="h-2.5 w-2.5" />
                               Refund requested
