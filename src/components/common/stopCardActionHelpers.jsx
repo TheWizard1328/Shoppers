@@ -631,6 +631,18 @@ export function buildRetryDelivery(delivery, nextTrackingNumber, deliveryDate = 
   delete retryDelivery.cod_retried_at;
   delete retryDelivery.cod_retry_delivery_id;
   delete retryDelivery.cod_retried_amount;
+  // A REFUND REQUEST IS NEVER INHERITED (owner rule Dec 29 2026). The request
+  // belongs to the failed original; spreading ...delivery carried
+  // cod_refund_requested and the Refund payment row onto the redelivery, so the
+  // brand-new stop was born marked as needing a refund. Retry from the refund
+  // banner clears the request on the original and must not recreate it here.
+  delete retryDelivery.cod_refund_requested;
+  delete retryDelivery.cod_refund_requested_at;
+  delete retryDelivery.cod_refund_requested_by_name;
+  if (Array.isArray(retryDelivery.cod_payments)) {
+    const kept = retryDelivery.cod_payments.filter((pm) => !String(pm?.type || '').toLowerCase().startsWith('refund'));
+    if (kept.length) retryDelivery.cod_payments = kept; else delete retryDelivery.cod_payments;
+  }
   delete retryDelivery.cod_refunded_at;
   delete retryDelivery.cod_refunded_amount;
   delete retryDelivery.cod_refunded_tender;

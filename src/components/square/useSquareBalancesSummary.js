@@ -22,6 +22,7 @@ import { EDITOR_HOST_DEVICE_NAME } from '@/components/utils/deviceManager';
 import { BALANCE_BAND, BALANCE_LEVELS, getBalanceLevel, safeBalanceLevel } from './balanceLevels';
 import { sumManualTransfersByLoc } from '@/components/utils/cardTransfers';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
+import { isCodRefundRequested } from './codRefundState';
 
 /**
  * useSquareBalancesSummary — lightweight per-card balance estimates for the
@@ -1844,7 +1845,13 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
       // delivery_notes rides along (owner request Nov 3 2026): the row shows a
       // note-paper icon when the driver left one, so the balance page never
       // has to re-read deliveries just to know a note exists.
-      const item = { delivery_id: d.id, status, amount: outstanding / 100, reason: status === 'failed' ? 'failed_uncollected' : 'pending_or_in_transit', date: String(d.delivery_date || '').slice(0, 10), created_date: d.created_date || null, patient: patientNameOf(d.patient_id), store_id: d.store_id, driver_id: d.driver_id || null, driver_name: d.driver_name || null, delivery_notes: d.delivery_notes || null, ...storeBadgeOf(d.store_id) };
+      // REFUND-REQUEST MARKER (owner rule Dec 29 2026): "the system needs to be
+      // smart enough to be able to detect that a delivery with a cod matching a
+      // recent refund request that has not yet been marked as refunded does not
+      // need to be deducted off the square a second time." The money identity
+      // (store + patient + cents) plus this flag is all computePendingCodDeduction
+      // needs to collapse a re-added stop onto the charge that is already out.
+      const item = { delivery_id: d.id, status, amount: outstanding / 100, reason: status === 'failed' ? 'failed_uncollected' : 'pending_or_in_transit', date: String(d.delivery_date || '').slice(0, 10), created_date: d.created_date || null, patient: patientNameOf(d.patient_id), store_id: d.store_id, driver_id: d.driver_id || null, driver_name: d.driver_name || null, delivery_notes: d.delivery_notes || null, refund_open: isCodRefundRequested(d), ...storeBadgeOf(d.store_id) };
       if (status === 'failed' && failedKeepIds.has(String(d.id))) item.covers_retry_ids = coversByFailed.get(String(d.id)) || [];
       // FAILED + REFUNDED (auto or manual) → resolved: the refund put the
       // money back on the card, so the row leaves the Uncollected lists and
@@ -2024,6 +2031,7 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
     const _pair = retryPairById.get(String(d.id));
     deductByLoc.get(locId).push({
       delivery_id: _pair ? _pair.id : d.id, status: 'completed', amount: centsOf(required) / 100,
+      refund_open: isCodRefundRequested(d),
       // in_window drives the DISPLAY only (see computeByLocId): a past-window
       // completed charge still deducts but is not part of the current figure.
       in_window: isCounted(d) || inScopeByTouch(d),
@@ -2342,6 +2350,19 @@ export function matchPayoutChargedCods(outstandingItems, payoutCents) {
 // marksMap: { [deliveryId]: { notTapped: boolean, touchedAt: iso } }.
 export function computePendingCodDeduction(outstandingItems, marksMap, excludeIds, truedUpAt, countedKeys) {
   let deductCents = 0; let count = 0;
+  // ONE CHARGE PER MONEY IDENTITY WHEN A REFUND IS STILL OPEN (owner rule
+  // Dec 29 2026): "the system needs to be smart enough to be able to detect that
+  // a delivery with a cod matching a recent refund request that has not yet been
+  // marked as refunded does not need to be deducted off the square a second time."
+  // The store re-sends a failed COD the next day as a brand-new delivery, so the
+  // original charge (still out, refund requested, not processed) and the new stop
+  // both wanted to deduct. Decisions are collected first and collapsed at the end,
+  // so this can only ever turn TWO deductions into ONE: when a single money
+  // identity (store + patient + cents) would deduct more than once and one of
+  // those rows carries an open refund request, the group deducts once. A group
+  // with a single deducting row is untouched, and a group with no open refund
+  // request keeps every deduction it earned.
+  const _decisions = [];
   const tu = truedUpAt ? new Date(truedUpAt).getTime() : null;
   // Delivery-date cutoff the true-up compute used (mirrors isCounted in
   // computeCodOutstandingDetailed) — decides whether a delivery was IN the
@@ -2387,7 +2408,7 @@ export function computePendingCodDeduction(outstandingItems, marksMap, excludeId
       : null;
     const countedByMoney = !!(moneyKey && countedKeys && countedKeys.has(moneyKey));
     // Switched to Card Spend today: deduct it now, whatever the snapshot says.
-    if (switchedToCardToday) {deductCents += cents;count += 1;continue;}
+    if (switchedToCardToday) {_decisions.push({ moneyKey, cents, refundOpen: it?.refund_open === true });continue;}
     if (id && excludeIds && excludeIds.has(id) && !clickedNow) continue;
     if (countedByMoney && !clickedNow) continue;
     const createdT = it?.created_date ? new Date(it.created_date).getTime() : null;
@@ -2424,7 +2445,21 @@ export function computePendingCodDeduction(outstandingItems, marksMap, excludeId
     const spendMs = spendT != null && Number.isFinite(spendT) ? spendT : null;
     const markSupersededBySpend = spendMs != null && (markAt == null || !Number.isFinite(markAt) || spendMs >= markAt);
     if (mark?.notTapped === true && !markSupersededBySpend) continue; // explicitly not tapped — never deducts
-    deductCents += cents; count += 1;
+    _decisions.push({ moneyKey, cents, refundOpen: it?.refund_open === true });
+  }
+  // Collapse a money identity that would deduct twice while its refund is open.
+  const _seenMoney = new Map();
+  for (const dec of _decisions) {
+    if (dec.moneyKey) {
+      const prev = _seenMoney.get(dec.moneyKey);
+      if (prev) {
+        if (prev.refundOpen || dec.refundOpen) continue; // the same charge is already off the card
+        _seenMoney.set(dec.moneyKey, { refundOpen: false, n: prev.n + 1 });
+      } else {
+        _seenMoney.set(dec.moneyKey, { refundOpen: dec.refundOpen, n: 1 });
+      }
+    }
+    deductCents += dec.cents; count += 1;
   }
   return { deductCents, count };
 }

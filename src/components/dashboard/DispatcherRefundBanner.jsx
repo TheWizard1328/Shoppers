@@ -19,6 +19,9 @@ import {
   invalidateRefundBannerReads,
 } from "@/components/utils/refundBannerReads";
 import { refundCodDelivery } from "@/components/square/codTenderActions";
+import { buildRetryDelivery } from "@/components/common/stopCardActionHelpers";
+import { createDeliveryLocal, updateDeliveryLocal } from "@/components/utils/offlineMutations";
+import { syncDeliverySquareCod } from "@/components/utils/squareCodSync";
 import { getLinkedStoreLocationMap, filterRowsToSquareLinkedStores } from "@/components/square/squareStoreLink";
 import { toast } from "sonner";
 
@@ -376,6 +379,75 @@ export default function DispatcherRefundBanner({ currentUser, inline = false, fl
   // while a failed COD takes the manual refunded mark (markFailedCodRefunded, the
   // Failed badge click). Either way the row clears on the next load.
   const canMarkRefunded = isAppOwner(currentUser);
+  // OWNER REQUEST (Dec 29 2026): "on the refund needed panel that shows me and
+  // each store the refunds requested we have a refunded button ... we can also add
+  // a retry button which will remove the refund request and add that delivery back
+  // in again as a pending delivery for that store for the current date."
+  // Retry is the store's own action (they are the ones re-sending the order), so
+  // everyone who sees this panel can use it; the rows are already scoped to the
+  // viewer's stores above.
+  const [retryingId, setRetryingId] = useState(null);
+  const retryRefund = async (d) => {
+    const id = String(d?.id || '');
+    if (!id || retryingId) return;
+    setRetryingId(id);
+    try {
+      const now = new Date();
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const amount = Number(d?.cod_total_amount_required || 0) || Number(d?.cod_retried_amount || 0);
+      // The redelivery is the SAME builder the stop card's Retry uses (forced to
+      // today), so it carries the patient, store, COD and address exactly like any
+      // other retry. It is created PENDING, as the owner asked: the store routes it.
+      const draft = buildRetryDelivery(d, d.tracking_number, d.delivery_date, today);
+      draft.status = 'pending';
+      draft.delivery_date = today;
+      const created = await base44.entities.Delivery.create(draft);
+      const newId = String(created?.id || '');
+      if (!newId) throw new Error('The redelivery was not created');
+      createDeliveryLocal({ ...draft, ...created }).catch(() => null);
+      // The request belongs to the failed original: clear it, drop the Refund
+      // payment row, and link the redelivery so the balances math knows one
+      // charge covers both (cod_retry_delivery_id is the existing retry pair).
+      const kept = (Array.isArray(d.cod_payments) ? d.cod_payments : [])
+        .filter((pm) => !String(pm?.type || '').toLowerCase().startsWith('refund'));
+      const patch = {
+        cod_refund_requested: false,
+        cod_refund_requested_at: null,
+        cod_refund_requested_by_name: null,
+        ...(kept.length ? { cod_payments: kept } : {}),
+        cod_retried_at: now.toISOString(),
+        cod_retry_delivery_id: newId,
+        cod_retried_amount: amount,
+        delivery_notes: `${String(d.delivery_notes || '').trim()}\n[Retried] Refund request removed — re-sent as a pending delivery for ${today}.`.trim(),
+      };
+      updateDeliveryLocal(id, patch, { skipSmartRefresh: true }).catch(() => null);
+      await base44.entities.Delivery.update(id, patch).catch(() => null);
+      // Square: the original's item retires, the redelivery owns the COD from the
+      // moment it becomes active (a pending stop creates no charge, exactly like
+      // any other pending COD).
+      try {
+        syncDeliverySquareCod(id, { status: 'failed' });
+        syncDeliverySquareCod(newId, {
+          status: 'pending',
+          cod_total_amount_required: amount,
+          patient_name: d.patient_name || '',
+          delivery_date: today,
+          store_id: d.store_id,
+        });
+      } catch { /* the reconciler sweeps this again */ }
+      setRows((prev) => prev.filter((r) => String(r?.id || '') !== id));
+      invalidateRefundBannerReads();
+      try {
+        window.dispatchEvent(new CustomEvent('deliveriesUpdated'));
+        window.dispatchEvent(new CustomEvent('squareBalancesChanged'));
+      } catch { /* no window */ }
+      toast.success('Refund request removed — delivery added back as pending for today');
+    } catch (e) {
+      toast.error(e?.message || 'Could not retry that delivery');
+    } finally {
+      setRetryingId(null);
+    }
+  };
   const [markingId, setMarkingId] = useState(null);
   const markRefunded = async (d) => {
     const id = String(d?.id || '');
@@ -542,7 +614,21 @@ export default function DispatcherRefundBanner({ currentUser, inline = false, fl
                           its own flex-1 slot; self-stretch gives it the full height of
                           the three rows and the centring puts the button in the middle
                           of that space on both axes. App Owner only. */}
-                      <div className={`order-last col-span-2 flex min-w-0 items-center justify-center sm:order-none sm:col-span-1 sm:flex-1 sm:self-stretch sm:px-1 ${canMarkRefunded ? '' : 'hidden sm:flex'}`}>
+                      <div className="order-last col-span-2 flex min-w-0 flex-wrap items-center justify-center gap-2 sm:order-none sm:col-span-1 sm:flex-1 sm:self-stretch sm:px-1">
+                        {/* OWNER REQUEST (Dec 29 2026): a Retry button beside Refunded —
+                            "which will remove the refund request and add that delivery back
+                            in again as a pending delivery for that store for the current
+                            date." Everyone who can see this panel can use it: the store is
+                            the one re-sending the order. */}
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={(e) => {e.stopPropagation();retryRefund(d);}}
+                          disabled={retryingId === String(d.id)}
+                          title="Remove the refund request and add this delivery back as a pending delivery for today"
+                          className="h-9 w-full px-4 text-xs font-semibold bg-sky-600 text-white hover:bg-sky-700 disabled:opacity-60 sm:h-8 sm:w-auto">
+                          {retryingId === String(d.id) ? 'Retrying…' : 'Retry'}
+                        </Button>
                         {canMarkRefunded &&
                         <Button
                           type="button"
