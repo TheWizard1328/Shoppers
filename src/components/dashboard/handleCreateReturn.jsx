@@ -191,7 +191,27 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
     // CREATE PATH: atomic client-first create + flag sweep + contest
     // ──────────────────────────────────────────────────────────────
     const driverId = originalDelivery.driver_id;
+    // OWNER REPORT (Dec 29 2026): "creating a return from a previous day's failed
+    // delivery ... got the number one instead of seven." The `deliveries` prop can
+    // still hold the FAILED day's list, so the target date resolved to ZERO rows
+    // here. The optimizer was handed the new return alone, found no finished stop
+    // to base its numbering on (startOrder = max completed = 0) and numbered it 1
+    // with tracking 21. Resolve the target date from the server the same way
+    // _dayRows already does, so the return sequences against the real route.
     const routeDateDeliveries = deliveries.filter((d) => d && d.driver_id === driverId && d.delivery_date === routeDate);
+    if (!routeDateDeliveries.some((d) => d && ['completed', 'failed', 'cancelled'].includes(String(d.status || '').toLowerCase()))) {
+      try {
+        const _srvRoute = await base44.entities.Delivery.filter({ driver_id: driverId, delivery_date: routeDate }, '-created_date', 300);
+        const _seenRoute = new Set(routeDateDeliveries.map((d) => d?.id));
+        let _added = 0;
+        for (const r of (_srvRoute || [])) {
+          if (r && !_seenRoute.has(r.id)) { routeDateDeliveries.push(r); _seenRoute.add(r.id); _added += 1; }
+        }
+        if (_added > 0) console.warn(`[CREATE RETURN] target-date rows resolved from server: +${_added} (route now ${routeDateDeliveries.length})`);
+      } catch (_routeErr) {
+        console.warn('[CREATE RETURN] target-date row resolve failed (non-fatal):', _routeErr?.message || _routeErr);
+      }
+    }
     const nextTrackingNumber = getNextTrackingNumberInGroup(originalDelivery.tracking_number, deliveries, driverId, routeDate);
 
     const driverAppUser = appUsers?.find((u) => u?.user_id === driverId || u?.id === driverId);
@@ -292,6 +312,29 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       updated_date: new Date().toISOString(),
       _isLocal: true
     };
+    // OWNER RULE (Dec 29 2026): a return belongs in the first FREE slot after the
+    // last finished stop (the gap between 6 and 8 is slot 7), never at 1. Without a
+    // provisional number the row sorts to the END of the sequencer input, and a run
+    // that only sees the return numbers it 1. Set it before the optimizer runs.
+    try {
+      const _orderRows = (routeDateDeliveries || []).filter((d) => d && d.id);
+      const _usedOrders = new Set();
+      let _finishedFloor = 0;
+      let _maxOrder = 0;
+      for (const d of _orderRows) {
+        const n = Number(d.stop_order);
+        if (!Number.isFinite(n) || n <= 0) continue;
+        _usedOrders.add(n);
+        if (n > _maxOrder) _maxOrder = n;
+        if (['completed', 'failed', 'cancelled'].includes(String(d.status || '').toLowerCase()) && n > _finishedFloor) _finishedFloor = n;
+      }
+      let _slot = _finishedFloor + 1;
+      while (_usedOrders.has(_slot) && _slot <= _maxOrder) _slot += 1;
+      if (_slot > _maxOrder + 1) _slot = _maxOrder + 1;
+      localReturn.stop_order = _slot;
+      console.log(`[CREATE RETURN] provisional slot ${_slot} (finished floor ${_finishedFloor}, max ${_maxOrder})`);
+    } catch (_slotErr) { /* non-fatal: the sequencer still numbers it */ }
+
     await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, [localReturn]);
     notifyMutation({ type: 'create', entity: 'Delivery', id: tempId, data: localReturn });
 
