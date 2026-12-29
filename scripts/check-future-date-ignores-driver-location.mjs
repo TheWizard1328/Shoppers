@@ -55,5 +55,28 @@ const originBlock = originCall.slice(0, 600);
 ok('the server origin is picked from finished stops + home, never live GPS',
   !/gpsPosition/.test(originBlock));
 
+// ── 5. a future date has NO origin leg at all ───────────────────────────────
+// Owner rule (Dec 28 2026): "For future dates there is no last stop. The poly
+// lines only get drawn from the first stop through to the last stop." Home is
+// not where a future day starts, so no engine may fall back to it.
+ok('the server engine refuses the home origin on a future date',
+  /const _originIsFuture = String\(deliveryDate \|\| ''\)\.slice\(0, 10\) > edmontonTodayStr\(\);/.test(server)
+  && /home: _originIsFuture \? null : home,/.test(server));
+ok('the client engine refuses the home origin on a future date',
+  /home: \(deliveryDate && String\(deliveryDate\)\.slice\(0, 10\) > getEdmontonTodayDateString\(\)\) \? null : resolvedHomePosition,/.test(client));
+ok('the repolyline pass refuses the home origin on a future date',
+  /const _originIsFuture = !!_routeDate && _routeDate > edmontonTodayKey\(\);/.test(repoly)
+  && /homePosition: _originIsFuture \? null : homePosition,/.test(repoly));
+ok('a future date clears the stale inbound leg on the first stop',
+  /if \(_originIsFuture && firstStop\?\.delivery\?\.id && firstStop\.delivery\.encoded_polyline\)/.test(repoly)
+  && /encoded_polyline: null,\s*polyline_from_order: null,\s*estimated_distance_km: null,/.test(repoly));
+ok('the client engine still DRAWS the chain when the origin is null',
+  /const _futureNoOrigin = !polylineOrigin && !!deliveryDate/.test(client)
+  && /\(\(polylineOrigin \|\| _futureNoOrigin\) && !_cyclingRoutePresent\)/.test(client));
+ok('the generator treats a null origin as "first stop is the origin"',
+  /const stopsToPolyline = hasOrigin \? eligibleStops : eligibleStops\.slice\(1\);/.test(read('src/components/utils/routePolylineGenerator.js')));
+ok('a future date still chains stop 1 onward (rest of the chain is drawn)',
+  /await _drawRest\(chain\.slice\(1\), \{ lat: firstStop\.lat, lon: firstStop\.lng \}\);/.test(repoly));
+
 console.log(`\ncheck:future-date-ignores-driver-location — ${failed === 0 ? 'all passed' : `${failed} failed`}`);
 process.exit(failed === 0 ? 0 : 1);

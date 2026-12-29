@@ -106,6 +106,10 @@ export async function repolylineActiveRoute({
   // themselves when the caller does not pass one.
   const _routeDate = String(deliveryDate || merged.find((d) => d?.delivery_date)?.delivery_date || '').slice(0, 10);
   const _routeIsToday = !_routeDate || _routeDate === edmontonTodayKey();
+  // OWNER RULE (Dec 28 2026): "For future dates there is no last stop... We're
+  // only drawing poly lines from stop one through to the last stop." Home is not
+  // where a future day starts from, so it must not anchor the opening leg.
+  const _originIsFuture = !!_routeDate && _routeDate > edmontonTodayKey();
   let liveVia = null;
   if (_routeIsToday) {
     if (currentLocation && Number.isFinite(Number(currentLocation.lat))) {
@@ -161,7 +165,7 @@ export async function repolylineActiveRoute({
   const _originPick = resolvePolylineOrigin({
     finishedDeliveries: merged,
     resolveCoords: coordsOf,
-    homePosition,
+    homePosition: _originIsFuture ? null : homePosition,
     firstTargetCoords: { lat: firstStop.lat, lon: firstStop.lng },
     gpsPosition: liveVia,
     log: (msg) => console.debug(`[FullRepolyline] ${source} — origin: ${msg}`),
@@ -278,6 +282,19 @@ export async function repolylineActiveRoute({
         patches.set(delivery.id, _legPatch(delivery, seg, encoded));
       }
     };
+
+    // A future date has no last stop, so the first stop must not keep a stale
+    // inbound leg from an earlier run (that is the leg that appeared to leave
+    // from home, or from wherever the driver was parked when it was drawn).
+    if (_originIsFuture && firstStop?.delivery?.id && firstStop.delivery.encoded_polyline) {
+      patches.set(firstStop.delivery.id, {
+        encoded_polyline: null,
+        polyline_from_order: null,
+        estimated_distance_km: null,
+        estimated_duration_minutes: null,
+      });
+      console.log(`[FullRepolyline] ${source} — ${_routeDate} is a future date: cleared the inbound leg on the first stop (#${firstStop.delivery.stop_order ?? '?'}), the chain starts there`);
+    }
 
     if (!originPoint) {
       console.warn(`[FullRepolyline] ${source} — no usable origin (${_originPick.source}); keeping the stored current leg for ${String(firstStop.delivery?.id || '').slice(0, 8)}`);
