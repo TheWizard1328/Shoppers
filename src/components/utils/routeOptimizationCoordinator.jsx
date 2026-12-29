@@ -928,30 +928,38 @@ async function _performRouteOptimizationInner({
       // chain was bought a second time. Two Google calls for one edit; the same
       // edit at 11:45 tripped nothing and cost one.
       //
-      // The engine now draws every active leg once, in the final order (entry.ts
-      // 4f). This run trusts that chain: it stamps each leg with the number its
-      // stop now holds so no later pass reads fresh geometry as stale, and it only
-      // calls the repair when the engine returned no geometry at all (a provider
-      // failure or an order-unchanged skip), which is a failure fallback, not an
-      // ordering rule.
-      const _enginePolyLegs = (optimizeData?.writeBatch || []).filter((w) => w?.data?.encoded_polyline != null).length;
+      // What replaces all of that is not a smarter check: it is the FULL pass,
+      // every time (owner directive Dec 28 2026, below). Whatever the engine drew
+      // is overwritten by one complete chain, so a half-drawn route cannot survive
+      // a generation request no matter which engine answered or how far it got.
       const _newOrderById = new Map((optimizeData?.writeBatch || []).filter((w) => w?.id).map((w) => [w.id, w?.data?.stop_order]));
-      if (_enginePolyLegs > 0) {
-        let _stamped = 0;
-        for (const w of (optimizeData?.writeBatch || [])) {
-          const _ord = w?.id ? _newOrderById.get(w.id) : null;
-          if (_ord == null || !w?.data || w.data.encoded_polyline == null) continue;
-          if (Number(w.data.polyline_from_order) !== Number(_ord)) {
-            w.data.polyline_from_order = _ord;
-            _stamped += 1;
-          }
-        }
-        console.log(`[RouteOptimization] ${source} — full chain from the engine: ${_enginePolyLegs} leg(s) redrawn for the final order${_stamped ? `, ${_stamped} stamp(s) refreshed at no API cost` : ''} (no second Google call)`);
-      } else {
-        console.log(`[RouteOptimization] ${source} — engine produced no leg geometry (polylinesDrawn=${engineResult?.polylinesDrawn === true}), running the full repolyline repair pass`);
-        try {
-          const { repolylineActiveRoute } = await import('./repolylineActiveRoute');
-          const _reline = await repolylineActiveRoute({
+
+      // ── ALWAYS FULL REPOLYLINE (owner directive, Dec 28 2026) ───────────────
+      // "when polylines are generated they need to be generated completely from
+      // the first active stop through to the last active stop no skipping and no
+      // checking to see if there is already an encoded polyline no checking to see
+      // if that encoded polyline matches in any way to the one that was just
+      // generated and in one pass unless there's a cycling loop present then it's
+      // two passes for the polyline generator."
+      //
+      // The gate that used to sit here counted the legs the engine had already
+      // produced and, if there were ANY, skipped this pass completely. A PARTIAL
+      // chain therefore read as "covered": the cycling draw is two passes (driving
+      // then the bicycle loop) and a provider hiccup can answer some hops and not
+      // others, so later stops kept an old leg anchored at a stop that is no
+      // longer their predecessor, and nothing ever redrew them. Coverage is not
+      // something to measure: the whole active set is redrawn on EVERY generation
+      // request, whether a stop already carries geometry and whether or not the
+      // new geometry would come out identical.
+      //
+      // repolylineActiveRoute makes ONE chained request per transport mode
+      // (origin -> deviation vias -> live GPS -> every active stop in stop_order),
+      // so a normal route is one pass and a cycling route is two — the one-pass
+      // rule as stated. Its result overwrites whatever the engine wrote, so the
+      // map always draws the chain that was just sequenced.
+      try {
+        const { repolylineActiveRoute } = await import('./repolylineActiveRoute');
+        const _reline = await repolylineActiveRoute({
             deliveries: _flagNormalizedDeliveries,
             writeBatch: optimizeData?.writeBatch || [],
             patients: resolvedPatients || [],
@@ -967,22 +975,35 @@ async function _performRouteOptimizationInner({
             // finished stop or home, never where the driver is standing today.
             deliveryDate,
             source,
-          });
-          _relinePatches = _reline.patches;
-          if (_reline.patches.size > 0) {
-            for (const [id, patch] of _reline.patches) {
-              const entry = (optimizeData.writeBatch || []).find((w) => w?.id === id);
-              if (entry) entry.data = { ...(entry.data || {}), ...patch };
-              else (optimizeData.writeBatch = optimizeData.writeBatch || []).push({ id, data: { ...patch } });
-              const rec = (resolvedDeliveries || []).find((d) => d?.id === id);
-              if (rec) Object.assign(rec, patch);
-            }
-            console.log(`[RouteOptimization] ${source} — full repolyline: ${_reline.patches.size} of ${_reline.stops} active stop(s) redrawn`);
+        });
+        _relinePatches = _reline.patches;
+        if (_reline.patches.size > 0) {
+          for (const [id, patch] of _reline.patches) {
+            const entry = (optimizeData.writeBatch || []).find((w) => w?.id === id);
+            if (entry) entry.data = { ...(entry.data || {}), ...patch };
+            else (optimizeData.writeBatch = optimizeData.writeBatch || []).push({ id, data: { ...patch } });
+            const rec = (resolvedDeliveries || []).find((d) => d?.id === id);
+            if (rec) Object.assign(rec, patch);
           }
-        } catch (_relineErr) {
-          console.warn(`[RouteOptimization] ${source} — full repolyline skipped:`, _relineErr?.message || _relineErr);
+        }
+        console.log(`[RouteOptimization] ${source} — full repolyline: ${_reline.patches.size} leg(s) redrawn for ${_reline.stops} active stop(s) (always complete, no leg reuse)`);
+      } catch (_relineErr) {
+        console.warn(`[RouteOptimization] ${source} — full repolyline failed:`, _relineErr?.message || _relineErr);
+      }
+
+      // Stamp every leg with the stop_order its stop now holds, so no later pass
+      // reads fresh geometry as stale. Legs that could not be redrawn (a stop with
+      // no resolvable coordinates keeps its stored leg) are stamped here too.
+      let _stamped = 0;
+      for (const w of (optimizeData?.writeBatch || [])) {
+        const _ord = w?.id ? _newOrderById.get(w.id) : null;
+        if (_ord == null || !w?.data || w.data.encoded_polyline == null) continue;
+        if (Number(w.data.polyline_from_order) !== Number(_ord)) {
+          w.data.polyline_from_order = _ord;
+          _stamped += 1;
         }
       }
+      if (_stamped > 0) console.log(`[RouteOptimization] ${source} — ${_stamped} leg stamp(s) refreshed at no API cost`);
 
       // ── BLANK-LEG AUDIT (owner report Dec 22 2026, 11:18) ────────────────
       // "all my polylines got cleared to the fallback straight lines including

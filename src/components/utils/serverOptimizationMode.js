@@ -1133,6 +1133,18 @@ export const runServerSideOptimization = async (buildArgs) => {
     console.log('[AiOptimizer] AI engine armed — asking rxServerRouteOptimizer for AI sequencing');
   }
 
+  // ── ONE POLYLINE GENERATOR (owner directive, Dec 28 2026) ──────────────────
+  // "there are three separate route sequencers, one for the client side one for
+  // the server side and one for the AI optimizer but all of them call a single
+  // polyline generator."
+  // Both this call's engines (server and AI) are SEQUENCERS. The backend still
+  // computes its chain because its ETA ladder reads the per-stop travel minutes,
+  // but it must not write geometry: routeOptimizationCoordinator always runs the
+  // client's full active-set pass afterwards, and that pass is the single
+  // generator. One generator means the map, the mileage reader and the ETAs can
+  // never be looking at two different road shapes.
+  request.deferPolylineToClient = true;
+
   // HERE key (Oct 20 2026): tool-deployed functions don't get the app's
   // HERE_API_KEY env var, so the client passes its already-resolved
   // route-optimization key in the request; the server prefers its own env var.

@@ -1163,6 +1163,17 @@ Deno.serve(async (req) => {
       routeInProgress = false, forceRegenerate = false,
       viaPoint: _optViaPoint = null, polylineOrigin: _optPolyOrigin = null,
     } = options;
+    // ── ONE POLYLINE GENERATOR (owner directive, Dec 28 2026) ──────────────
+    // "there are three separate route sequencers, one for the client side one for
+    // the server side and one for the AI optimizer but all of them call a single
+    // polyline generator."
+    // This function is a SEQUENCER. Its chain below is still computed because the
+    // ETA ladder (stageEtaMap) reads its per-stop travel minutes, but when the
+    // caller says the client's generator owns the drawing, no geometry is written
+    // here: the leg the map draws always comes from routePolylineGenerator, so the
+    // server copy can never disagree with it.
+    const _deferGeometryToClient = (payload?.deferPolylineToClient === true)
+      || (payload?.options?.deferPolylineToClient === true);
     // ── POLYLINE ORIGIN ARRIVES AT THE TOP LEVEL (owner report Nov 19 2026) ───
     // "It did not generate a polyline from my last completed stop to the cycling
     // road — only the loop drew." The client builder sends polylineOrigin as a
@@ -2388,7 +2399,7 @@ Deno.serve(async (req) => {
         // at the same point is CLEARED instead of keeping a degenerate stub, so two
         // markers at one door no longer draw two lines. The CURRENT leg keeps its
         // geometry (client parity: the first stop of a chain is never cleared).
-        ...(!isPending && !isCoLocated && seg?.encoded_polyline ? { encoded_polyline: seg.encoded_polyline, polyline_from_order: newOrder } : {}),
+        ...(!_deferGeometryToClient && !isPending && !isCoLocated && seg?.encoded_polyline ? { encoded_polyline: seg.encoded_polyline, polyline_from_order: newOrder } : {}),
         ...(isPending ? { encoded_polyline: null, polyline_from_order: null, estimated_distance_km: null, estimated_duration_minutes: null } : {}),
         ...(isCoLocated && !isNextStop ? { encoded_polyline: null, polyline_from_order: null, estimated_distance_km: null, estimated_duration_minutes: null } : {}),
         // OWNER REPORT (Nov 24 2026, client parity): a leg STAMPED with a different
@@ -2397,7 +2408,7 @@ Deno.serve(async (req) => {
         // order 6, anchored at a pending stop). With no fresh usable segment the
         // stored geometry is cleared rather than drawn from the wrong origin. The
         // current leg is never cleared.
-        ...(!isNextStop && (stop as any).polyline_from_order != null
+        ...(!_deferGeometryToClient && !isNextStop && (stop as any).polyline_from_order != null
           && Number((stop as any).polyline_from_order) !== Number(newOrder)
           && !seg?.encoded_polyline
           ? { encoded_polyline: null, polyline_from_order: null, estimated_distance_km: null, estimated_duration_minutes: null } : {}),
@@ -2495,7 +2506,7 @@ Deno.serve(async (req) => {
       // fetched every leg's geometry AND its per-leg durations (which feed the
       // ETA ladder below), so the client must NOT run its own full repolyline on
       // top of it. The client reads this flag and skips that second pass.
-      polylines_drawn: sectionByStopId.size > 0,
+      polylines_drawn: !_deferGeometryToClient && sectionByStopId.size > 0,
       writeBatch,
       here_calls: hereCalls,
       google_calls: googleCalls,
