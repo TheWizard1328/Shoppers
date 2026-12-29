@@ -173,9 +173,9 @@ export default function RouteActionButtons({
   const [engineFlipping, setEngineFlipping] = useState(false);
   const [holdBalloon, setHoldBalloon] = useState(null); // { text, tone: 'hold'|'work'|'done' }
   const [holdBarOn, setHoldBarOn] = useState(false);
-  const showHoldBalloon = (text, tone, autoHideMs) => {
+  const showHoldBalloon = (text, tone, autoHideMs, engine = null) => {
     clearTimeout(holdBalloonTimerRef.current);
-    setHoldBalloon({ text, tone });
+    setHoldBalloon({ text, tone, engine });
     if (autoHideMs) {
       holdBalloonTimerRef.current = setTimeout(() => setHoldBalloon(null), autoHideMs);
     }
@@ -219,8 +219,11 @@ export default function RouteActionButtons({
       }
       setEngineFlipping(false);
       if (mode) {
+        // The bubble names the engine the cycle WROTE, and carries it so its colour
+        // is judged from the same value as its words (it used to take the colour
+        // from the hook, which could still be on the previous engine).
         const holdLabel = mode === 'ai' ? 'AI model ON' : mode === 'server' ? 'Server engine ON' : 'Client engine ON';
-        showHoldBalloon(holdLabel, 'done', 2600);
+        showHoldBalloon(holdLabel, 'done', 2600, mode);
         toast.success(
           mode === 'ai'
             ? 'AI optimizer ON (violet, A)'
@@ -781,9 +784,9 @@ export default function RouteActionButtons({
             <span
               className={`pointer-events-none absolute bottom-[calc(100%+10px)] right-0 z-[120] w-max max-w-[220px] rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-semibold shadow-xl ${
                 holdBalloon.tone === 'done'
-                  ? (optimizationEngineMode === 'ai'
+                  ? ((holdBalloon.engine || optimizationEngineMode) === 'ai'
                     ? 'border-violet-300 bg-violet-50 text-violet-800'
-                    : optimizationEngineMode === 'server'
+                    : (holdBalloon.engine || optimizationEngineMode) === 'server'
                       ? 'border-blue-300 bg-blue-50 text-blue-800'
                       : 'border-emerald-300 bg-emerald-50 text-emerald-800')
                   : holdBalloon.tone === 'work'

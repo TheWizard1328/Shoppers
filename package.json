@@ -69,6 +69,7 @@
     "check:route-never-wiped": "node scripts/check-route-never-wiped.mjs",
     "check:deviation-via-not-at-origin": "node scripts/check-deviation-via-not-at-origin.mjs",
     "check:return-order-slot": "node scripts/check-return-order-slot.mjs",
+    "check:engine-display-single-source": "node scripts/check-engine-display-single-source.mjs",
     "check:next-flag-exclusive": "node scripts/check-next-flag-exclusive.mjs",
     "check:transfer-picker-balances": "node scripts/check-transfer-picker-balances.mjs",
     "check:future-date-ignores-driver-location": "node scripts/check-future-date-ignores-driver-location.mjs"

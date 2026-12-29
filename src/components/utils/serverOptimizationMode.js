@@ -210,7 +210,12 @@ export const setActiveOptimizationEngine = async (mode, currentUser = null) => {
       localStorage.setItem('rxdeliver_route_optimization_settings', JSON.stringify(cached));
     } catch (_) {}
     invalidateOptimizationModeCache();
-    const resolved = await forceResolveOptimizationMode(user);
+    // The engine just WRITTEN is the answer. It used to be re-read through
+    // forceResolveOptimizationMode, which short-circuits to 'client' on a weak
+    // connection, so the bubble could name an engine that was never stored.
+    const resolved = next;
+    _cachedMode = { mode: next, at: Date.now(), checked: true };
+    _publishEngine(next, Date.now());
 
     // FITTING THE AI MODEL (owner request Dec 22 2026): switching to the AI
     // engine is the moment its model should be current, so the fit runs here,
@@ -245,13 +250,25 @@ export const setActiveOptimizationEngine = async (mode, currentUser = null) => {
  * weak-network short-circuit) so a slow connection cannot make the cycle skip a
  * state or start over.
  */
+let _cycleInFlight = null;
 export const cycleActiveOptimizationEngine = async (currentUser = null) => {
   const user = currentUser || (await resolveAuthUser());
   if (!user || !isAppOwner(user)) return null;
-  const current = await readEngineFresh(user);
-  const idx = OPTIMIZATION_ENGINES.indexOf(current);
-  const next = OPTIMIZATION_ENGINES[(idx + 1) % OPTIMIZATION_ENGINES.length];
-  return setActiveOptimizationEngine(next, user);
+  // Single flight: a second hold that lands while the first write is still going
+  // joins it and gets the SAME engine back, so two holds can never both read the
+  // old value and write the same "next" (which looked like the cycle stayed put).
+  if (_cycleInFlight) return _cycleInFlight;
+  _cycleInFlight = (async () => {
+    try {
+      const current = await readEngineFresh(user);
+      const idx = OPTIMIZATION_ENGINES.indexOf(current);
+      const next = OPTIMIZATION_ENGINES[(idx + 1) % OPTIMIZATION_ENGINES.length];
+      return await setActiveOptimizationEngine(next, user);
+    } finally {
+      _cycleInFlight = null;
+    }
+  })();
+  return _cycleInFlight;
 };
 
 /** Kept for older bundles that still call the two-state name. */
@@ -283,41 +300,79 @@ export const forceResolveOptimizationMode = async (currentUser = null) => {
   }
 };
 
-/** React hook for badge/button rendering — 30s re-resolve, cache-bust aware. */
+// ── ONE SOURCE OF TRUTH FOR THE ENGINE (owner report Dec 29 2026) ───────────
+// "there's times where I'll tap and hold on the Fab when it's in AI mode and it
+// switches to client side mode and it says the wrong mode when it switches to
+// each mode." His video shows the badge on S while the bubble read "AI model ON".
+// CAUSE: the bubble text came from cycleActiveOptimizationEngine's return value,
+// while the badge letter, the button colour and the bubble's own colour came from
+// a per-component hook that only caught up on a 30 s poll (nothing listened for
+// optimizationEngineChanged), and four components each ran their own copy. So the
+// pieces of one FAB could name different engines, and the next hold could start
+// from a state the badge was not showing.
+// FIX: one module-level store. Every reader (hook, badge, colour, bubble) reads it;
+// the cycle is the only writer and it publishes the engine it WROTE, so the
+// display can never disagree with the stored value. A poll or a websocket echo
+// can still correct it, but never backwards past a newer local write.
+const _engineListeners = new Set();
+let _engineStore = { mode: 'client', writtenAt: 0 };
+const _publishEngine = (mode, writtenAt = 0) => {
+  if (!OPTIMIZATION_ENGINES.includes(mode)) return;
+  // A poll/echo that started BEFORE the latest local write must not undo it.
+  if (writtenAt && writtenAt < _engineStore.writtenAt) return;
+  if (_engineStore.mode === mode && (!writtenAt || writtenAt === _engineStore.writtenAt)) return;
+  _engineStore = { mode, writtenAt: writtenAt || _engineStore.writtenAt };
+  _engineListeners.forEach((fn) => { try { fn(mode); } catch (_) { /* listener error is not ours */ } });
+};
+/** The engine the display shows right now (synchronous). */
+export const getDisplayedOptimizationEngine = () => _engineStore.mode;
+
+/** React hook for badge/button rendering: shared store plus a quiet refresh. */
 export const useOptimizationEngineMode = (currentUser) => {
-  const [mode, setMode] = useState('client');
+  const [mode, setMode] = useState(_engineStore.mode);
   useEffect(() => {
     let cancelled = false;
+    const listener = (m) => { if (!cancelled) setMode(m); };
+    _engineListeners.add(listener);
+    // Catch up to whatever the store already holds (another component may have
+    // resolved or written since this one rendered).
+    setMode(_engineStore.mode);
     const resolve = async () => {
+      const startedAt = Date.now();
       const active = await getActiveOptimizationEngine(currentUser);
-      if (!cancelled) setMode(active);
+      _publishEngine(active, startedAt);
     };
     resolve();
     const interval = setInterval(resolve, 30 * 1000);
     const onSettingsSaved = async () => {
-      // Authoritative read — the shared settings cache is the reason the
-      // badges needed an app restart to flip (Oct 16 owner report).
+      const startedAt = Date.now();
       const freshMode = await forceResolveOptimizationMode(currentUser);
-      if (!cancelled) setMode(freshMode);
+      _publishEngine(freshMode, startedAt);
     };
-    // WS cross-device path: realtimeSync broadcasts 'appSettingsUpdated' when
-    // the route_optimization AppSettings record changes (appSettingsCache
-    // optimistically applies the fresh row), so OTHER owner devices flip their
-    // badges + engine gate immediately too — no poll wait, no restart.
+    // WS cross-device path: another owner device flipped the stored engine.
     const onAppSettingsUpdated = async (event) => {
       const updated = event?.detail?.data || event?.detail;
       if (updated?.setting_key !== 'route_optimization') return;
       invalidateOptimizationModeCache();
-      const mode = await getActiveOptimizationEngine(currentUser);
-      if (!cancelled) setMode(mode);
+      const startedAt = Date.now();
+      const m = await getActiveOptimizationEngine(currentUser);
+      _publishEngine(m, startedAt);
+    };
+    // The cycle itself announces the engine it wrote.
+    const onEngineChanged = (event) => {
+      const m = event?.detail?.mode;
+      if (m) _publishEngine(m, Date.now());
     };
     window.addEventListener('routeOptimizationSettingsSaved', onSettingsSaved);
     window.addEventListener('appSettingsUpdated', onAppSettingsUpdated);
+    window.addEventListener('optimizationEngineChanged', onEngineChanged);
     return () => {
       cancelled = true;
+      _engineListeners.delete(listener);
       clearInterval(interval);
       window.removeEventListener('routeOptimizationSettingsSaved', onSettingsSaved);
       window.removeEventListener('appSettingsUpdated', onAppSettingsUpdated);
+      window.removeEventListener('optimizationEngineChanged', onEngineChanged);
     };
   }, [currentUser?.id]);
   return mode;
