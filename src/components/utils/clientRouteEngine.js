@@ -2265,10 +2265,10 @@ let _inheritedWindowCount = 0;
           record: d,
         };
       }),
-      // OWNER RULE (Dec 28 2026): a future route has no last stop, so home must
-      // not anchor the opening leg — the chain starts at the first stop and the
-      // driver's current location is ignored entirely.
-      home: (deliveryDate && String(deliveryDate).slice(0, 10) > getEdmontonTodayDateString()) ? null : resolvedHomePosition,
+      // OWNER RULE (Dec 28 2026, corrected): the home -> first stop leg is still
+      // GENERATED on a future date, it is only hidden on the map until the driver
+      // goes on duty. Home stays the origin; the live position never does.
+      home: resolvedHomePosition,
       resolveMissingCoords: (rec) => polylineEndPoint(rec),
     });
     const _lastFinishedByOrder = _sharedOriginPick?.record ? { d: _sharedOriginPick.record } : null;
@@ -2578,16 +2578,7 @@ let _inheritedWindowCount = 0;
     const _cyclingRoutePresent = !!polylineOrigin
       && routeStops.some((s) => s?.delivery?.is_cycling_marker)
       && routeStops.some((s) => String(s?.delivery?.transport_mode || '').toLowerCase() === 'cycling');
-    // OWNER RULE (Dec 28 2026): a future date has NO origin (no last stop, and
-    // home is not where that day starts), but it still needs its chain drawn
-    // from stop 1 through to the last stop. generateRoutePolylines treats a null
-    // origin as "the first stop IS the origin" (no inbound leg into it), so the
-    // pass must still RUN with originPoint: null instead of being skipped — the
-    // old `polylineOrigin &&` gate is why a future route would otherwise get no
-    // legs at all once the home fallback is removed.
-    const _futureNoOrigin = !polylineOrigin && !!deliveryDate
-      && String(deliveryDate).slice(0, 10) > getEdmontonTodayDateString();
-    segmentPolylineByDeliveryId = ((polylineOrigin || _futureNoOrigin) && !_cyclingRoutePresent) ? await _polylinePass({
+    segmentPolylineByDeliveryId = (polylineOrigin && !_cyclingRoutePresent) ? await _polylinePass({
       orderUnchanged: orderUnchangedForPolylines,
       forceRegenerate,
       stops: routeStops.map(s => ({ delivery: s.delivery, lat: s.lat, lng: s.lng })),

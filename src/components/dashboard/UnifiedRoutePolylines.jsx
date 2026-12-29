@@ -23,6 +23,7 @@ import RouteDirectionDecorator from "./RouteDirectionDecorator";
 import { pickDeviationVias } from "../utils/deviationViaPicker";
 import { getPolylineColorForDriver } from "../utils/polylineColors";
 import { getInterStoreLocationSync, isInterStoreDelivery } from "../utils/interStoreDisplayName";
+import { edmontonTodayKey } from "../utils/albertaTime";
 
 const FINISHED = ["completed", "failed", "cancelled"];
 // CURRENT LEG (owner request Nov 5 2026): #2563EB read as navy and sat too close
@@ -635,9 +636,19 @@ function UnifiedRoutePolylines({
     const currentIdx = orderedIncomplete.findIndex(
       (s) => s?.isNextDelivery === true && stops.incomplete.some((x) => x.id === s.id)
     );
+    // OWNER RULE (Dec 28 2026, corrected by the owner himself the same evening):
+    // "home to the first stop should be generated just not shown until the
+    // driver's on duty." So the opening leg is still GENERATED and stored on the
+    // first stop — the engines keep home as the origin and never use the live
+    // position — and only the MAP decides whether to draw it. On a future date it
+    // is hidden, exactly like the off-duty gate above already hides the blue
+    // current leg; when the date arrives and the driver goes on duty, that leg
+    // comes back as the current leg from home.
+    const _routeDateKey = String(selectedDate || orderedIncomplete[0]?.delivery_date || '').slice(0, 10);
+    const _hideOpeningLeg = !!_routeDateKey && _routeDateKey > edmontonTodayKey();
     const startFrom = stops.incomplete.length > 0
       ? (currentIdx >= 0 ? currentIdx + 1 : 1)
-      : 0; // not-started route: draw ALL pending legs (first = home→first-stop)
+      : (_hideOpeningLeg ? 1 : 0); // not-started route: pending legs from stop 2; the home→first-stop leg is generated but hidden on a future date
 
     for (let i = startFrom; i < orderedIncomplete.length; i++) {
       const stop = orderedIncomplete[i];

@@ -708,14 +708,11 @@ export const buildServerOptimizeRequest = async ({
     if (fromPoly) return fromPoly;
     return getDeliveryCoords(d, patientMap, storeMap);
   };
-  // OWNER RULE (Dec 28 2026): "For future dates there is no last stop... We're
-  // only drawing poly lines from stop one through to the last stop and it
-  // absolutely ignores the driver's current location on any future dates."
-  // A future date has no finished stop, so the origin used to fall back to home
-  // and draw a home -> stop 1 leg for a day the driver has not started. Home is
-  // not where that day begins, so a future date gets NO origin at all: the
-  // server then starts the chain at the first stop with no inbound geometry.
-  const _originIsFuture = String(deliveryDate || '').slice(0, 10) > edmontonTodayStr();
+  // OWNER RULE (Dec 28 2026, corrected the same evening): the opening leg IS
+  // still generated on a future date — "home to the first stop should be
+  // generated just not shown until the driver's on duty" — so home stays the
+  // origin here. What a future date must never do is bend that leg through the
+  // driver's live position (the via gate below handles that).
   const _sharedOrigin = pickPolylineOrigin({
     finishedWithCoords: completed.map((d) => {
       const c = _originCoordsOfSrv(d);
@@ -726,7 +723,7 @@ export const buildServerOptimizeRequest = async ({
         record: d,
       };
     }),
-    home: _originIsFuture ? null : home,
+    home,
     resolveMissingCoords: (rec) => polylineEndPoint(rec),
   });
   let polylineOrigin = _sharedOrigin ? { lat: _sharedOrigin.lat, lng: _sharedOrigin.lng } : null;
