@@ -59,6 +59,21 @@ const NEAR_MISS_MAX_M = 200;          // closest approach beyond this → straig
 // never the first crumb that happens to be near it. The ladder starts at the owner's
 // 100m and only widens when the trail never came that close (GPS drift, indoor, ramp).
 const ANCHOR_RADII_M = [100, 200, 400, 800];
+// OWNER REPORT (Dec 28 2026) — "it is slicing very badly. The slice points most
+// of the time are not even close to the actual coords for the stop being
+// finished or the previously finished stops."
+// A stop's scan window must never reach past the NEXT stop's own visit. The
+// absolute-closest anchor rule (Nov 24 2026) is right in principle, but with an
+// UNBOUNDED window it picks a LATER visit to the same place: on Robert's
+// 2026-12-28 route the Londonderry store pickup (stop 24) anchored on the 16:36
+// return to that store (19 m away) instead of its own 15:29 pickup (38 m away),
+// so leg 24 swallowed 494 trail points and stops 25-29's visits with it. The
+// cursor then sat past five stops, and each of those fell through to the
+// synthetic fallbacks as 1-2 point straight lines running BACKWARDS (stop 27
+// started at crumb 2959 and ended at 2570), which is what he saw on the map.
+// This slack keeps a stop's own late tap (a driver who marks it finished after
+// driving off) inside the window while cutting off the next stop's visit.
+const NEXT_STOP_TIME_SLACK_MS = 5 * 60 * 1000;
 const POLY_PRECISION = 1e7;           // breadcrumb trails are 1e7 (legacy 1e5 auto-detected)
 
 // ── Polyline encode/decode ───────────────────────────────────────────────────
@@ -307,6 +322,19 @@ function resolveDeliveryCoords(delivery, phoneToInterStore, patientMap, storeMap
 function firstIndexWithin(masterPoints, from, lat, lng, radiusM) {
   for (let i = Math.max(0, from); i < masterPoints.length; i++) {
     if (haversineMeters(lat, lng, masterPoints[i][0], masterPoints[i][1]) <= radiusM) return i;
+  }
+  return -1;
+}
+
+/**
+ * First trail index (scanning from `from`) whose crumb clock is at/after `ms`.
+ * Returns -1 when the trail carries no usable timestamps or none qualify.
+ */
+function firstIndexAtOrAfter(masterPoints, from, ms) {
+  if (ms == null || !Number.isFinite(Number(ms))) return -1;
+  for (let i = Math.max(0, from); i < masterPoints.length; i++) {
+    const t = masterPoints[i][2] || 0;
+    if (t > 0 && t >= ms) return i;
   }
   return -1;
 }
@@ -982,10 +1010,26 @@ async function handleSingle(base44, body) {
         }
       }
 
-      // Scan forward through the trail for the target stop
+      // Scan forward through the trail for the target stop.
+      // HARD TIME BOUND (owner report Dec 28 2026, same trap as the full walk):
+      // the scan must stop at the NEXT stop's own visit, or the absolute-closest
+      // anchor can land on a LATER visit to the same place — the Londonderry
+      // store pickup anchored on that store's 16:36 return instead of its own
+      // 15:29 pickup, which is what pushed the cursor past five stops.
       const cursorStart = cursor + 1;
-      const win = scanWindow(masterPoints, cursorStart, masterPoints.length, target.coords.lat, target.coords.lng, target.dtMs);
-      const anchorHit = scanClosestRadius(masterPoints, cursorStart, masterPoints.length, target.coords.lat, target.coords.lng);
+      let scanEnd = masterPoints.length;
+      {
+        const tIdx = stopsWithCoords.findIndex((s) => s === target);
+        const nextStop = tIdx >= 0 ? stopsWithCoords[tIdx + 1] : null;
+        const nextMs = nextStop ? (nextStop.arrMs ?? nextStop.dtMs ?? null) : null;
+        if (nextMs != null) {
+          const timeBound = firstIndexAtOrAfter(masterPoints, cursorStart, nextMs + NEXT_STOP_TIME_SLACK_MS);
+          if (timeBound !== -1 && timeBound > cursorStart) scanEnd = timeBound;
+        }
+      }
+      if (scanEnd <= cursorStart) scanEnd = Math.min(masterPoints.length, cursorStart + 1);
+      const win = scanWindow(masterPoints, cursorStart, scanEnd, target.coords.lat, target.coords.lng, target.dtMs);
+      const anchorHit = scanClosestRadius(masterPoints, cursorStart, scanEnd, target.coords.lat, target.coords.lng);
 
       let segPts;
       let matchDistance;
@@ -1204,7 +1248,22 @@ async function handleSingle(base44, body) {
             const own = firstIndexWithin(masterPoints, cursor, stopLat, stopLng, MATCH_RADIUS_M);
             if (own !== -1 && own < proxBound) windowEnd = proxBound;
           }
+          // HARD TIME BOUND (owner report Dec 28 2026). The proximity bound above
+          // gives up whenever the next stop's pin is far from this stop's (a
+          // cycling marker 330 m off the store, two visits to one address), and
+          // the window then ran to the END of the trail — which is how stop 24
+          // anchored on the 16:36 return instead of its 15:29 pickup. Cut the
+          // window at the next stop's own arrival (+ slack) so an absolute-closest
+          // anchor can only ever come from THIS stop's visit.
+          const nextMs = next.arrMs ?? next.dtMs ?? null;
+          if (nextMs != null) {
+            const timeBound = firstIndexAtOrAfter(masterPoints, cursor, nextMs + NEXT_STOP_TIME_SLACK_MS);
+            if (timeBound !== -1 && timeBound > cursor) windowEnd = Math.min(windowEnd, timeBound);
+          }
         }
+        // A window can never be empty or backwards: the cursor is the first crumb
+        // of this leg, so the scan must have at least one crumb to consider.
+        if (windowEnd <= cursor) windowEnd = Math.min(masterPoints.length, cursor + 1);
 
         const win = scanWindow(masterPoints, cursor, windowEnd, stopLat, stopLng, swc.dtMs, swc.arrMs);
         const anchorHit = scanClosestRadius(masterPoints, cursor, windowEnd, stopLat, stopLng);
