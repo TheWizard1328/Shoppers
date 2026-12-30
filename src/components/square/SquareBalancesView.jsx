@@ -111,6 +111,24 @@ const CATALOG_SWEEP_TTL_MS = 90 * 1000;
 const REFUND_STATE_TTL_MS = 20000;
 let _refundStateCache = { key: '', at: 0, byId: null };
 let _catalogSweep = { at: 0, rows: null };
+// ── ONE CYCLE AT A TIME (owner report Dec 29 2026) ─────────────────────────
+// "many COD cards keep appearing and disappearing and the Cash/Debit/Credit
+// badges keep flickering to pending when the refresh cycle is running, while I
+// am just staring at the page."
+// Every delivery write (including this page's own mirror heal and the app's
+// deliveriesUpdated event) scheduled a FULL five-compute cycle after an 8s
+// debounce. A burst of writes therefore stacked overlapping cycles, each one
+// re-reading the catalog, the ledger windows, the deliveries and the
+// transactions, until the device sat on the 210-reads/60s entity cap and every
+// read in flight started 429ing. The page now runs ONE cycle at a time and no
+// more than one every 30s; a burst collapses into a single pass.
+// Last good rows for the two direct ledger reads below. A failed read used to
+// publish an EMPTY set for the pass, which is what made cash-collected rows and
+// whole-payment cards vanish and come back (owner report Dec 29 2026).
+let _cashSwipedRows = null;
+let _combiningLedgerRows = null;
+const COD_RECOMPUTE_MIN_MS = 30000;
+let _codRecompute = { running: false, lastAt: 0 };
 const invalidateCatalogSweep = () => {_catalogSweep = { at: 0, rows: null };};
 
 // Fallback when a SquareCatalogItems row has no patient_id (older rows created
@@ -387,6 +405,10 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // has one. This caches id -> {name, driverId} filled from the server.
   const driverNameCacheRef = useRef(new Map());
   const cardPaidDeliveryIdsRef = useRef(new Set());
+  // Last known 'cash already collected' delivery ids. Kept across passes so a
+  // repaint (or a failed check) can never drop the emerald Cash badge back to
+  // Pending; a successful check replaces the set, so a real change still lands.
+  const cashCollectedIdsRef = useRef(new Set());
   const catalogUncollectedByLocRef = useRef({});
   // Patient names already accounted for by a whole-payment card (one Square sale
   // covering several COD items). Those items are INSIDE that card, so they must
@@ -1044,6 +1066,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       const _cacheWarm = _catalogSweep.rows && Date.now() - _catalogSweep.at < CATALOG_SWEEP_TTL_MS;
       let itemsRaw;
       let anyFetchFailed = false;
+      let sweepIncomplete = false;
       if (_cacheWarm) {
         itemsRaw = _catalogSweep.rows;
         console.log(`⚡ [SquareBalances] active catalog sweep reused (${itemsRaw.length} items, ${Math.round((Date.now() - _catalogSweep.at) / 1000)}s old)`);
@@ -1057,8 +1080,27 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           itemsPages.push(...list);
           if (list.length < 500) break;
         }
-        itemsRaw = itemsPages;
-        if (!anyFetchFailed) _catalogSweep = { at: Date.now(), rows: itemsPages };
+        // A PARTIAL SWEEP IS NOT A SHORTER LIST (owner report Dec 29 2026):
+        // "many COD cards keep appearing and disappearing". A page that 429s
+        // mid-sweep left itemsPages holding only the pages that succeeded, and
+        // the miss-streak below then treated every item on the missing pages as
+        // genuinely gone — dropped on its second miss, back on the next clean
+        // sweep, over and over. A sweep with any failed page is now treated as
+        // no sweep at all: reuse the last COMPLETE sweep when we have one, and
+        // when we do not, keep every previous row instead of dropping any.
+        if (anyFetchFailed) {
+          if (_catalogSweep.rows && _catalogSweep.rows.length) {
+            itemsRaw = _catalogSweep.rows;
+            console.warn('[SquareBalances] catalog sweep incomplete — reusing the last complete sweep');
+          } else {
+            itemsRaw = itemsPages;
+            sweepIncomplete = true;
+            console.warn('[SquareBalances] catalog sweep incomplete and nothing cached — rows kept, none dropped');
+          }
+        } else {
+          itemsRaw = itemsPages;
+          _catalogSweep = { at: Date.now(), rows: itemsPages };
+        }
       }
       // ── REFUND STATE IS SERVER-TRUTHED (owner report Dec 22 2026) ────────────
       // "Mathews COD for Susan McKay on Dec 18 which has been marked as Refund
@@ -1170,7 +1212,14 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           storeColor: sInfo?.color || sInfoByAbbrev?.color || null,
           amount: Number(it.amount || 0),
           date: date || null,
-          cashAwaitingSquare: false,
+          // A REPAINT NEVER UN-TAGS A ROW (owner report Dec 29 2026: "the
+          // Cash/Debit/Credit badges keep flickering to pending ... while I am
+          // just staring at the page"). Every compute painted fresh rows with
+          // this false and only stamped 'Cash' afterwards, once the slower
+          // delivery check came back — so each cycle dropped every badge to
+          // Pending for the length of that read, and a failed read left them
+          // there. The tag is applied from the last known sets at paint time.
+          cashAwaitingSquare: cashCollectedIdsRef.current.has(String(it.delivery_id || '')),
           refunding: refundPending
         });
       }
@@ -1263,6 +1312,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           if (!r.delivery_id) continue;
           seenThisPass.add(r.delivery_id);
           if (freshIds.has(r.delivery_id)) {streak.delete(r.delivery_id);continue;}
+          // An incomplete sweep proves nothing about a missing row: keep it and
+          // leave its streak alone until a complete sweep says otherwise.
+          if (sweepIncomplete) { if (!out[locId]) out[locId] = []; out[locId] = [...out[locId], r]; continue; }
           const misses = (streak.get(r.delivery_id) || 0) + 1;
           if (misses >= 2) {streak.delete(r.delivery_id);continue;} // confirmed gone
           streak.set(r.delivery_id, misses);
@@ -1305,6 +1357,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         const cashCollectedDeliveryIds = new Set();
         const cardPaidDeliveryIds = new Set();
         const resolvedIds = new Set();
+        let cashCheckFailed = false;
         const isCashCompleted = (d) => String(d?.status) === 'completed' && (d?.cod_payments || []).some((p) => isCashLikeType(p?.type));
         // ANY Debit/Credit payment on the delivery = collected on the card
         // (covers completed flips AND the pending-item-in-a-combined-swipe
@@ -1322,13 +1375,14 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             const ledgerRows = await base44.entities.SquareLedgerEntry.filter(
               { delivery_id: { $in: chunk }, sale_class: 'cod_collection' }, '-occurred_at', 500, 0
             ).catch(() => null);
+            if (ledgerRows === null) cashCheckFailed = true;
             for (const e of ledgerRows || []) {
               if (!e?.delivery_id || !String(e?.card_brand || '')) continue;
               if (!isCollectedLedgerStatus(e?.status)) continue;
               ledgerCardPaidIds.add(String(e.delivery_id));
             }
           }
-        } catch {/* ledger read failed — badges stay as they are this pass */}
+        } catch {cashCheckFailed = true;/* ledger read failed — badges stay as they are this pass */}
         // SECOND CARD EVIDENCE (owner report Dec 3 2026): a delivery whose
         // SquareTransaction row is COMPLETED with a real Square payment id has
         // been rung on the card, even when the ledger row for it is missing or
@@ -1341,16 +1395,18 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             const txRows = await base44.entities.SquareTransaction.filter(
               { delivery_id: { $in: chunk }, status: 'completed' }, '-created_date', 500, 0
             ).catch(() => null);
+            if (txRows === null) cashCheckFailed = true;
             for (const t of txRows || []) {
               if (!t?.delivery_id || !String(t?.square_transaction_id || '')) continue;
               txCardPaidIds.add(String(t.delivery_id));
             }
           }
-        } catch {/* transaction read failed — ledger + cod_payments still decide */}
+        } catch {cashCheckFailed = true;/* transaction read failed — ledger + cod_payments still decide */}
         const isCardPaid = (d) => txCardPaidIds.has(String(d?.id)) || ledgerCardPaidIds.has(String(d?.id)) || (Array.isArray(d?.cod_payments) ? d.cod_payments : []).some((p) => ['debit', 'credit'].includes(String(p?.type || '').toLowerCase()));
         for (let i = 0; i < deliveryIdsForCashCheck.length; i += 400) {
           const chunk = deliveryIdsForCashCheck.slice(i, i + 400);
-          const rows = await base44.entities.Delivery.filter({ id: { $in: chunk } }, undefined, 400).catch(() => []);
+          const rows = await base44.entities.Delivery.filter({ id: { $in: chunk } }, undefined, 400).catch(() => null);
+          if (rows === null) cashCheckFailed = true;
           for (const d of rows || []) {
             resolvedIds.add(String(d.id));
             if (isCashCompleted(d)) cashCollectedDeliveryIds.add(String(d.id));
@@ -1374,9 +1430,19 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             }
           } catch {/* IDB read failed — rows stay untagged until the next pass */}
         }
-        // Refresh the build-time filter (full recompute each pass — a badge
-        // flipped BACK to Cash re-shows the register row on the next pass).
-        cardPaidDeliveryIdsRef.current = cardPaidDeliveryIds;
+        // REMEMBER THE TAGS (owner report Dec 29 2026): the painted rows read
+        // these sets, so a pass that could not finish its reads must NOT publish
+        // a thinner set — that is what dropped the Cash/Debit/Credit badges back
+        // to Pending mid-cycle. Only a clean check replaces them (which is also
+        // the only way a tag is ever legitimately REMOVED, e.g. a cash COD that
+        // later turns out to have been swiped).
+        if (!cashCheckFailed) {
+          cashCollectedIdsRef.current = new Set(cashCollectedDeliveryIds);
+          cardPaidDeliveryIdsRef.current = cardPaidDeliveryIds;
+        } else {
+          for (const id of cashCollectedIdsRef.current) cashCollectedDeliveryIds.add(id);
+          for (const id of cardPaidDeliveryIdsRef.current) cardPaidDeliveryIds.add(id);
+        }
         // The card-paid filter that used to run here REMOVED active catalogue
         // items from the Uncollected lists (owner report Dec 5 2026: "there is
         // still one delivery for Shirley Solderer @ BD Dec 4 not showing up on the
@@ -1580,8 +1646,15 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           ).catch(() => null);
           if (rows === null) {
             if (attempt === 0) {await new Promise((r) => setTimeout(r, 2500));continue;}
-            console.warn('[SquareBalances] cash-swiped ledger read failed — Collected today keeps card rows only this pass');
-            break;
+            if (_cashSwipedRows) {
+              console.warn(`[SquareBalances] cash-swiped ledger read failed — keeping the last good ${_cashSwipedRows.length} row(s)`);
+              rows = _cashSwipedRows;
+            } else {
+              console.warn('[SquareBalances] cash-swiped ledger read failed — Collected today keeps card rows only this pass');
+              break;
+            }
+          } else if (!rows.length || rows.length < 500) {
+            _cashSwipedRows = rows;
           }
           for (const e of rows || []) {
             if (!e?.delivery_id) {
@@ -2102,7 +2175,13 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             if (attempt === 0) await new Promise((r) => setTimeout(r, 2500));
           }
           if (rows === null) {
-            console.warn('[SquareBalances] combining ledger read failed — skipped combining this pass');
+            if (_combiningLedgerRows && _combiningLedgerRows.length) {
+              console.warn(`[SquareBalances] combining ledger read failed — grouping from the last good ${_combiningLedgerRows.length} row(s)`);
+              ledgerRaw.length = 0;
+              ledgerRaw.push(..._combiningLedgerRows);
+            } else {
+              console.warn('[SquareBalances] combining ledger read failed — skipped combining this pass');
+            }
             ledgerReadFailed = true;
             break;
           }
@@ -2128,6 +2207,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           ledgerRaw.push(...orphanRows);
           if (orphanRows.length < 200) break;
         }
+        if (!ledgerReadFailed && ledgerRaw.length) _combiningLedgerRows = ledgerRaw.slice();
         if (ledgerReadFailed) {
           // A failed read no longer splits the page (owner report Dec 19 2026): the
           // grouping below falls back to the remembered payment keys, so cards that
@@ -3009,10 +3089,27 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   useEffect(() => {
     const unsubs = [];
     let cfgTimer = null,ledgerTimer = null,deliveryTimer = null,codTimer = null,catalogTimer = null,cardCollectedTimer = null;
-    // Fast path: COD add/remove on any delivery → recompute outstanding locally (8s debounce).
+    // Fast path: COD add/remove on any delivery → recompute outstanding locally
+    // (8s debounce), throttled to one cycle per 30s and never overlapping.
+    const runCodRecompute = async () => {
+      if (_codRecompute.running) return;
+      _codRecompute.running = true;
+      try {
+        await computeLocalOutstandingRef.current?.();
+        await computeCodCollectedTodayRef.current?.();
+        await computeCatalogUncollectedRef.current?.();
+        await loadDailyCodRef.current?.();
+        await refreshDeliveryCreditsRef.current?.();
+      } finally {
+        _codRecompute.running = false;
+        _codRecompute.lastAt = Date.now();
+      }
+    };
     const scheduleCodRecompute = () => {
       clearTimeout(codTimer);
-      codTimer = setTimeout(() => {computeLocalOutstandingRef.current?.();computeCodCollectedTodayRef.current?.();computeCatalogUncollectedRef.current?.();loadDailyCodRef.current?.();refreshDeliveryCreditsRef.current?.();}, 8000);
+      const sinceLast = Date.now() - (_codRecompute.lastAt || 0);
+      const wait = Math.max(8000, COD_RECOMPUTE_MIN_MS - sinceLast);
+      codTimer = setTimeout(() => {void runCodRecompute();}, wait);
     };
     try {
       unsubs.push(base44.entities.AppSettings.subscribe((event) => {
@@ -3054,6 +3151,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
             computeCodCollectedTodayRef.current?.();
             computeCatalogUncollectedRef.current?.();
           }, 5000);
+          // The stamp repeats while a backend sync pages through its work; the
+          // cycle above is cheap only if it is not stacked on top of itself.
+          scheduleCodRecompute();
           return;
         }
         if (event?.data?.setting_key !== SETTING_KEY) return;

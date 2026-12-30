@@ -446,6 +446,39 @@ async function freshLedgerWindows(cfg, userId) {
 // below now also requires `cached.fetched?.<key>` before trusting the cache
 // for THAT field, so an unfetched field always falls through to a real fetch
 // instead of silently returning stale/default data.
+// ── A FAILED READ IS NOT AN EMPTY RESULT (owner report Dec 29 2026) ─────────
+// "the Square balance for the Callingwood card keeps bouncing between $150.91
+// and $122.17 and many COD cards keep appearing and disappearing and the
+// Cash/Debit/Credit badges keep flickering to pending when the refresh cycle is
+// running, while I am just staring at the page."
+// Every ledger loader below read with `.catch(() => [])` and then wrote that
+// empty (or half-paged) array into the shared 10-minute windows cache with a
+// FRESH saved_at, so ONE 429 turned a whole window into zeros and every later
+// pass served those zeros as fresh truth. A completed card COD then dropped out
+// of the pending deduction (the card jumped by its own amount), its Collected
+// row disappeared and its tender badge fell back to Pending. A failed read is
+// now distinct from an empty one: it returns null, the loader keeps the last
+// good rows and the cache is never overwritten with a failed read.
+const ledgerRead = (query, sort, limit, skip) =>
+base44.entities.SquareLedgerEntry.filter(query, sort, limit, skip).
+then((rows) => Array.isArray(rows) ? rows : []).
+catch(() => null);
+
+// Survives invalidateLedgerWindows (a true-up or a ledger-sync stamp clears the
+// windows cache, and a 429 landing right after that must still not blank a
+// window that this device read successfully a minute ago).
+const ledgerLastGood = new Map();
+
+function lastGoodLedgerField(field, label) {
+  const prev = ledgerLastGood.get(field) || (ledgerCache.data?.fetched?.[field] ? ledgerCache.data[field] : null);
+  if (Array.isArray(prev) && prev.length) {
+    console.warn(`[SquareBalances] ${label} read failed — keeping the last good ${prev.length} row(s)`);
+    return prev;
+  }
+  console.warn(`[SquareBalances] ${label} read failed — nothing cached yet, empty this pass`);
+  return [];
+}
+
 function writeLedgerCache(patch, userId) {
   const w = ledgerCache.data || { saved_at: null, trued_up_at: null, sales: [], payouts: [], topups: [], cod_sales: [], window_sales: [], window_since: null, evidence_sales: [], evidence_declines: [], evidence_since: null, fetched: {} };
   const fetchedPatch = {};
@@ -454,6 +487,11 @@ function writeLedgerCache(patch, userId) {
     fetchedPatch[k] = true;
   }
   ledgerCache.data = { ...w, ...patch, fetched: { ...(w.fetched || {}), ...fetchedPatch }, saved_at: new Date().toISOString() };
+  // Remember every successful window for the failure fallbacks above.
+  for (const k of Object.keys(fetchedPatch)) {
+    const v = ledgerCache.data[k];
+    if (Array.isArray(v)) ledgerLastGood.set(k, v);
+  }
   if (ledgerSaveTimer) clearTimeout(ledgerSaveTimer);
   // Single debounced flush — all loaders write the SAME IDB record.
   ledgerSaveTimer = setTimeout(() => {
@@ -654,17 +692,22 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
     if (swipeCached && swipeCached.swipe_since === swipeSinceIso && swipeCached.fetched?.swipe_sales) {
       swipeRows = swipeCached.swipe_sales || [];
     } else {
+      let swipeFailed = false;
       for (let page = 0; page < 20; page++) {
-        const rows = await base44.entities.SquareLedgerEntry.filter(
+        const rows = await ledgerRead(
           { sale_class: 'cod_collection', occurred_at: { $gte: swipeSinceIso } },
           'created_date', 500, page * 500
-        ).catch(() => []);
-        const list = rows || [];
-        swipeRows.push(...list);
-        if (list.length < 500) break;
+        );
+        if (rows === null) { swipeFailed = true; break; }
+        swipeRows.push(...rows);
+        if (rows.length < 500) break;
       }
-      swipeRows = dedupeBySquareId(swipeRows);
-      writeLedgerCache({ trued_up_at: cfg?.trued_up_at || null, swipe_since: swipeSinceIso, swipe_sales: swipeRows }, userId);
+      if (swipeFailed) {
+        swipeRows = lastGoodLedgerField('swipe_sales', 'cash-swiped');
+      } else {
+        swipeRows = dedupeBySquareId(swipeRows);
+        writeLedgerCache({ trued_up_at: cfg?.trued_up_at || null, swipe_since: swipeSinceIso, swipe_sales: swipeRows }, userId);
+      }
     }
   } catch (_) { /* swiped-cash credit pass is best-effort on the fallback path */ }
   const swipeIdx = new Map();
@@ -932,16 +975,22 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
       if (cachedT && cachedT.transfers_since === tuIso && cachedT.fetched?.transfers) {
         transferRows = cachedT.transfers || [];
       } else {
+        let transferFailed = false;
         for (let page = 0; page < 20; page++) {
-          const list = await base44.entities.SquareLedgerEntry.filter(
+          const list = await ledgerRead(
             { entry_kind: 'store_topup', occurred_at: { $gte: tuIso } },
             'created_date', 500, page * 500
-          ).catch(() => []);
-          transferRows.push(...(list || []));
-          if ((list || []).length < 500) break;
+          );
+          if (list === null) { transferFailed = true; break; }
+          transferRows.push(...list);
+          if (list.length < 500) break;
         }
-        transferRows = dedupeBySquareId(transferRows);
-        writeLedgerCache({ trued_up_at: tuIso, transfers_since: tuIso, transfers: transferRows }, userId);
+        if (transferFailed) {
+          transferRows = lastGoodLedgerField('transfers', 'card transfers');
+        } else {
+          transferRows = dedupeBySquareId(transferRows);
+          writeLedgerCache({ trued_up_at: tuIso, transfers_since: tuIso, transfers: transferRows }, userId);
+        }
       }
       // A top-up the page already applied into card_start must NEVER be credited
       // here as a card arrival (owner suspicion Dec 5 2026, confirmed in the live
@@ -1008,16 +1057,18 @@ export async function loadFailedRefundEntries(cfgArg, userId = null) {
   }
   const out = [];
   let skip = 0;
+  let failed = false;
   for (let page = 0; page < 20; page++) {
-    const rows = await base44.entities.SquareLedgerEntry.filter(
+    const rows = await ledgerRead(
       { entry_kind: 'refund', occurred_at: { $gte: since } },
       'created_date', 500, skip
-    ).catch(() => []);
-    const list = rows || [];
-    out.push(...list);
-    if (list.length < 500) break;
+    );
+    if (rows === null) { failed = true; break; }
+    out.push(...rows);
+    if (rows.length < 500) break;
     skip += 500;
   }
+  if (failed) return lastGoodLedgerField('refund_rows', 'refunds');
   const deduped = dedupeBySquareId(out);
   writeLedgerCache({ trued_up_at: cfgArg?.trued_up_at || null, refund_since: since, refund_rows: deduped }, userId);
   return deduped;
@@ -1042,16 +1093,21 @@ export async function loadSquareCardCollectedRows(cfgArg, userId = null, sinceOv
   }
   const out = [];
   let skip = 0;
+  let failed = false;
   for (let page = 0; page < 20; page++) {
-    const rows = await base44.entities.SquareLedgerEntry.filter(
+    const rows = await ledgerRead(
       { entry_kind: 'collected', occurred_at: { $gte: since } },
       'created_date', 500, skip
-    ).catch(() => []);
-    const list = rows || [];
-    out.push(...list);
-    if (list.length < 500) break;
+    );
+    if (rows === null) { failed = true; break; }
+    out.push(...rows);
+    if (rows.length < 500) break;
     skip += 500;
   }
+  // THE CALLINGWOOD BOUNCE: this window feeds the pending deduction, so a 429
+  // here used to drop a completed card COD out of the card's total and then
+  // cache the loss for ten minutes.
+  if (failed) return lastGoodLedgerField('card_collected_rows', 'card collections');
   const deduped = dedupeBySquareId(out);
   writeLedgerCache({ trued_up_at: cfgArg?.trued_up_at || null, collected_since: since, card_collected_rows: deduped }, userId);
   return deduped;
@@ -1244,16 +1300,18 @@ export async function loadCardSales(cfg, userId = null) {
   if (cached && cached.fetched?.sales) return dedupeBySquareId(cached.sales);
   const out = [];
   let skip = 0;
+  let failed = false;
   for (let page = 0; page < 40; page++) {
-    const rows = await base44.entities.SquareLedgerEntry.filter(
+    const rows = await ledgerRead(
       { tender_type: 'CARD', status: 'COMPLETED', occurred_at: { $gte: cfg.trued_up_at } },
       'created_date', 500, skip
-    ).catch(() => []);
-    const list = rows || [];
-    out.push(...list);
-    if (list.length < 500) break;
+    );
+    if (rows === null) { failed = true; break; }
+    out.push(...rows);
+    if (rows.length < 500) break;
     skip += 500;
   }
+  if (failed) return lastGoodLedgerField('sales', 'card sales');
   const deduped = dedupeBySquareId(out).filter(isSaleKind);
   writeLedgerCache({ trued_up_at: cfg.trued_up_at, sales: deduped }, userId);
   return deduped;
@@ -1272,15 +1330,16 @@ async function loadCodSales(cfg, userId = null) {
   const out = [];
   let skip = 0;
   for (let page = 0; page < 20; page++) {
-    const rows = await base44.entities.SquareLedgerEntry.filter(
+    const rows = await ledgerRead(
       { sale_class: 'cod_collection', occurred_at: { $gte: since } },
       'created_date', 500, skip
-    ).catch(() => []);
-    const list = rows || [];
-    out.push(...list);
-    if (list.length < 500) break;
+    );
+    if (rows === null) { failed = true; break; }
+    out.push(...rows);
+    if (rows.length < 500) break;
     skip += 500;
   }
+  if (failed) return lastGoodLedgerField('cod_sales', 'COD collections');
   const deduped = dedupeBySquareId(out);
   writeLedgerCache({ trued_up_at: cfg?.trued_up_at || null, window_since: since, cod_sales: deduped }, userId);
   return deduped;
@@ -1293,16 +1352,18 @@ async function loadWindowSales(cfg, userId = null) {
   if (cached && cached.window_since === since && cached.fetched?.window_sales) return dedupeBySquareId(cached.window_sales);
   const out = [];
   let skip = 0;
+  let failed = false;
   for (let page = 0; page < 20; page++) {
-    const rows = await base44.entities.SquareLedgerEntry.filter(
+    const rows = await ledgerRead(
       { status: 'COMPLETED', occurred_at: { $gte: since } },
       'created_date', 500, skip
-    ).catch(() => []);
-    const list = rows || [];
-    out.push(...list);
-    if (list.length < 500) break;
+    );
+    if (rows === null) { failed = true; break; }
+    out.push(...rows);
+    if (rows.length < 500) break;
     skip += 500;
   }
+  if (failed) return lastGoodLedgerField('window_sales', 'window sales');
   const dedupedW = dedupeBySquareId(out).filter(isSaleKind);
   writeLedgerCache({ trued_up_at: cfg?.trued_up_at || null, window_since: since, window_sales: dedupedW }, userId);
   return dedupedW;
@@ -1331,29 +1392,36 @@ export async function loadCardSpendEvidence(cfg, userId = null) {
   // under a "Pending" header — authorized but not yet settled (e.g. Elaine
   // Ash's 49.98). Those must be eligible for the Card Spend badge too, not
   // just COMPLETED ones, so pull all three in-flight-or-settled statuses.
+  let evidenceFailed = false;
   for (const st of ['COMPLETED', 'APPROVED', 'PENDING']) {
     skip = 0;
     for (let page = 0; page < 20; page++) {
-      const rows = await base44.entities.SquareLedgerEntry.filter(
+      const rows = await ledgerRead(
         { tender_type: 'CARD', status: st, occurred_at: { $gte: since } },
         'created_date', 500, skip
-      ).catch(() => []);
-      const list = rows || [];
-      sales.push(...list);
-      if (list.length < 500) break;
+      );
+      if (rows === null) { evidenceFailed = true; break; }
+      sales.push(...rows);
+      if (rows.length < 500) break;
       skip += 500;
     }
+    if (evidenceFailed) break;
   }
   skip = 0;
   for (let page = 0; page < 20; page++) {
-    const rows = await base44.entities.SquareLedgerEntry.filter(
+    const rows = await ledgerRead(
       { entry_kind: 'decline', occurred_at: { $gte: since } },
       'created_date', 500, skip
-    ).catch(() => []);
-    const list = rows || [];
-    declines.push(...list);
-    if (list.length < 500) break;
+    );
+    if (rows === null) { evidenceFailed = true; break; }
+    declines.push(...rows);
+    if (rows.length < 500) break;
     skip += 500;
+  }
+  if (evidenceFailed) {
+    const cached = ledgerCache.data?.fetched?.evidence_sales ? ledgerCache.data : null;
+    console.warn('[SquareBalances] card-spend evidence read failed — keeping the last good rows');
+    return { sales: cached?.evidence_sales || [], declines: cached?.evidence_declines || [] };
   }
   const dedupedSales = dedupeBySquareId(sales).filter(isSaleKind);
   const dedupedDeclines = dedupeBySquareId(declines);
@@ -1390,15 +1458,18 @@ export async function loadCardPayouts(cfg, userId = null) {
   // the delivery credits already represent them.
   const rows = [];
   let skip = 0;
+  let payoutFailed = false;
   for (let page = 0; page < 20; page++) {
-    const list = await base44.entities.SquareLedgerEntry.filter(
+    const list = await ledgerRead(
       { occurred_at: { $gte: cfg.trued_up_at } },
       'created_date', 500, skip
-    ).catch(() => []);
-    rows.push(...(list || []));
-    if ((list || []).length < 500) break;
+    );
+    if (list === null) { payoutFailed = true; break; }
+    rows.push(...list);
+    if (list.length < 500) break;
     skip += 500;
   }
+  if (payoutFailed) return lastGoodLedgerField('payouts', 'bank sweeps');
   const seenId = new Set();
   const out = [];
   for (const r of rows || []) {
@@ -1429,19 +1500,22 @@ export async function loadCardTopups(cfg, userId = null) {
   if (cached && cached.fetched?.topups) return cached.topups || [];
   const rows = [];
   let skip = 0;
+  let topupFailed = false;
   for (let page = 0; page < 20; page++) {
-    const list = await base44.entities.SquareLedgerEntry.filter(
+    const list = await ledgerRead(
       { occurred_at: { $gte: cfg.trued_up_at } },
       'created_date', 500, skip
-    ).catch(() => []);
+    );
+    if (list === null) { topupFailed = true; break; }
     // 'card_topup' = manual folder/card-to-card transfers; 'store_topup' =
     // Square's auto-sweep of each card sale's net ONTO the card (owner spec
     // Oct 5) — both are ARRIVALS, display-only (the estimate credits
     // collections via delivery data, not these rows).
-    rows.push(...(list || []).filter((r) => ['card_topup', 'store_topup'].includes(String(r?.entry_kind || ''))));
-    if ((list || []).length < 500) break;
+    rows.push(...list.filter((r) => ['card_topup', 'store_topup'].includes(String(r?.entry_kind || ''))));
+    if (list.length < 500) break;
     skip += 500;
   }
+  if (topupFailed) return lastGoodLedgerField('topups', 'card top-ups');
   // Resolve each sweep's SOURCE PAYMENT (the CHARGE id is the last segment of
   // reason) to its collected ledger row, which carries delivery/patient links and
   // the sale class. One batched read per 25 ids; any failure just leaves the row
