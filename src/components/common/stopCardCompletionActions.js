@@ -1681,6 +1681,17 @@ export function useStopCardCompletionActions({
         });
         // ────────────────────────────────────────────────────────────────────
 
+        // A FAILURE DROPS THE SHARED REFUND READER (owner report Dec 30 2026: the
+        // retry/return badge did not appear until the app was restarted). The reader
+        // holds its answer for five minutes, so the refund banner and anything else
+        // reading it kept the pre-failure list. Dropping it here means the very next
+        // read sees the new failed delivery; the badge forces its own read as well.
+        if (String(status || '').toLowerCase() === 'failed') {
+          try {
+            const { invalidateRefundBannerReads } = await import('../utils/refundBannerReads');
+            invalidateRefundBannerReads?.();
+          } catch { /* the badge forces its own read anyway */ }
+        }
         const _failRouteIsFinished = _failTerminalResult?.routeIsFinished ?? false;
         fabControlEvents.notifyPhaseTwoCompleteRecenter();
         fabControlEvents.reactivateFAB(true, { suppressIfPhase1: true, reason: 'stop_status_change' });

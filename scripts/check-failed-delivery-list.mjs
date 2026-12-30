@@ -280,5 +280,17 @@ const confirmSrc2 = read('src/components/dashboard/FailedDeliveryConfirmDialog.j
 ok(/failedNotePreview/.test(confirmSrc2), 'the confirmation panel shows it');
 ok(/Failed delivery notes get:/.test(confirmSrc2), 'labelled as the failed delivery notes');
 
+// LIVE BADGE UPDATES (owner report Dec 30 2026): the retry/return badge on the
+// plus FAB must count a failure as it happens, not after a restart.
+const liveHook = fs.readFileSync('src/components/dashboard/useFailedDeliveryList.jsx','utf8');
+const failPath = fs.readFileSync('src/components/common/stopCardCompletionActions.js','utf8');
+ok('the count hook listens for deliveriesUpdated', /window\.addEventListener\("deliveriesUpdated", onDeliveries\)/.test(liveHook));
+ok('the count hook listens for realtime delivery changes', /window\.addEventListener\("realtimeUpdate_Delivery", onRealtime\)/.test(liveHook));
+ok('the count hook re-checks on focus and visibility', /window\.addEventListener\("focus", onVisible\)/.test(liveHook) && /document\.addEventListener\("visibilitychange", onVisible\)/.test(liveHook));
+ok('the count hook has a 60s backstop', /setInterval\(\(\) => bump\(false\), 60000\)/.test(liveHook));
+ok('an event-driven refresh forces a fresh read past the 5-minute cache', /getRefundInputs\(\{ force: forceNextRef\.current \}\)/.test(liveHook));
+ok('a burst of writes is debounced to one read', /setTimeout\(\(\) => \{ timer = null; bump\(force\); \}, 1200\)/.test(liveHook));
+ok('a failure drops the shared refund reader', /invalidateRefundBannerReads\?\.\(\)/.test(failPath) && /status \|\| ''\)\.toLowerCase\(\) === 'failed'/.test(failPath));
+
 console.log(`${n - bad}/${n} assertions pass`);
 process.exit(bad ? 1 : 0);
