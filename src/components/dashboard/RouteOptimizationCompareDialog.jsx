@@ -120,12 +120,15 @@ export default function RouteOptimizationCompareDialog({ open, onClose, rows = [
       if (ta !== tb) return ta - tb;
       return String(a.name || '').localeCompare(String(b.name || ''));
     }
-    const ka = _timeKey(a);
-    const kb = _timeKey(b);
-    if (ka !== kb) return ka - kb;
+    // The finished panel is the route AS APPLIED, so the written stop_order leads
+    // and the ETA only breaks a tie. Sorting by ETA first is what let a stale ETA
+    // from an old slot display a stop in the wrong place (owner report Dec 30 2026).
     const oa = _orderKey(a);
     const ob = _orderKey(b);
     if (oa !== ob) return oa - ob;
+    const ka = _timeKey(a);
+    const kb = _timeKey(b);
+    if (ka !== kb) return ka - kb;
     return String(a.name || '').localeCompare(String(b.name || ''));
   });
 
@@ -243,10 +246,20 @@ export default function RouteOptimizationCompareDialog({ open, onClose, rows = [
               // it is actually transitioned, so the "#" here is the SIMULATED position in
               // this optimized list (its ETA position), not the stored number.
               const pending = row.newStopOrder === null;
-              // OWNER RULE (Nov 25 2026): count up from the leading row's real
-              // stop_order (see _baseOrder above) so the panel shows the true new
-              // numbers (30, 31, 32 ...) instead of restarting at 1.
-              const simulatedOrder = isLoading ? null : _baseOrder + idx;
+              // OWNER REPORT (Dec 30 2026): "I am seeing a new order being generated on
+              // the before and after panel but the dashboard is not updating to that
+              // order ... Velma Geddes keeps showing #43 but the before & after panel
+              // places it at #42. Nothing changes after every attempt."
+              //
+              // The panel printed _baseOrder + idx: a POSITION in an ETA-sorted copy of
+              // the list, not the number that was written. When the shared rules moved a
+              // stop (Jean Bugnet 18:00 start lifted from #48 to #42) his ETA stayed
+              // 20:15 from his old slot, so the ETA sort put him last, the panel numbered
+              // him #48, and the dashboard correctly kept him at #42. The panel was
+              // promising a reorder the commit never wrote. The "#" column now prints the
+              // stop_order the engine actually wrote; only a row with no number yet (a
+              // pending stop, still "…") falls back to the running position.
+              const simulatedOrder = isLoading ? null : (row.newStopOrder ?? (_baseOrder + idx));
               const moved = !isLoading && row.oldStopOrder !== simulatedOrder;
               return (
                 <div
@@ -310,7 +323,7 @@ export default function RouteOptimizationCompareDialog({ open, onClose, rows = [
 
                   {/* New stop order */}
                   <div className="text-center font-mono font-bold" style={{ color: accent.emeraldText }}>
-                    {isLoading ? <span style={{ color: accent.dimText }}>…</span> : (_baseOrder + idx)}
+                    {isLoading ? <span style={{ color: accent.dimText }}>…</span> : (row.newStopOrder ?? (_baseOrder + idx))}
                   </div>
                 </div>
               );

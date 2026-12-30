@@ -1,0 +1,77 @@
+{
+ "6b1f194648fdfdf29b5f4d0a": {
+  "name": "My Store",
+  "latitude": 53.402494384634394,
+  "longitude": -113.57968430421907
+ },
+ "695b6333e8a9b6f5b0c467d7": {
+  "name": "Lakeland Ridge",
+  "latitude": 53.54222981434743,
+  "longitude": -113.2674922173122
+ },
+ "69354c3f7d5201849e84af97": {
+  "name": "Sherwood Pk Mall",
+  "latitude": 53.532611,
+  "longitude": -113.2939723
+ },
+ "68d7768515f143a0c400f67d": {
+  "name": "Rite-Choice",
+  "latitude": 53.4547991,
+  "longitude": -113.4084533
+ },
+ "68d7762644dae5c8b1d43625": {
+  "name": "Riverbend",
+  "latitude": 53.4948541,
+  "longitude": -113.5770453
+ },
+ "685cd33055969a07cb634fe9": {
+  "name": "Beverly",
+  "latitude": 53.5705384,
+  "longitude": -113.4007079
+ },
+ "685cd33055969a07cb634fe8": {
+  "name": "WestPark",
+  "latitude": 53.68208984934233,
+  "longitude": -113.24762368574739
+ },
+ "685cd33055969a07cb634fe7": {
+  "name": "SouthPoint",
+  "latitude": 53.6947782,
+  "longitude": -113.21636
+ },
+ "685cd33055969a07cb634fe6": {
+  "name": "Callingwood",
+  "latitude": 53.5016037,
+  "longitude": -113.6288272
+ },
+ "685cd33055969a07cb634fe5": {
+  "name": "Hamptons",
+  "latitude": 53.4954693,
+  "longitude": -113.6659074
+ },
+ "685cd33055969a07cb634fe4": {
+  "name": "Londonderry",
+  "latitude": 53.60159031270901,
+  "longitude": -113.44703879599456
+ },
+ "685cd33055969a07cb634fe3": {
+  "name": "Meadows",
+  "latitude": 53.45521634765615,
+  "longitude": -113.37851941784068
+ },
+ "685cd33055969a07cb634fe2": {
+  "name": "Bonnie Doon",
+  "latitude": 53.52043640138162,
+  "longitude": -113.45788878828782
+ },
+ "685cd33055969a07cb634fe1": {
+  "name": "Scona",
+  "latitude": 53.516657,
+  "longitude": -113.4966775
+ },
+ "685cd33055969a07cb634fe0": {
+  "name": "Kingsway",
+  "latitude": 53.56326001645112,
+  "longitude": -113.50691199233714
+ }
+}

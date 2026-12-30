@@ -1,0 +1,130 @@
+{
+ "6a6e34f806e30a3b04d0086b": {
+  "id": "6a6e34f806e30a3b04d0086b",
+  "full_name": "Velma Geddes",
+  "latitude": 53.6124154841,
+  "longitude": -113.5142773175,
+  "time_window_start": "",
+  "time_window_end": ""
+ },
+ "6aa1d8611eb7af6fe8cfb6a5": {
+  "id": "6aa1d8611eb7af6fe8cfb6a5",
+  "full_name": "Jean Bugnet",
+  "latitude": 53.53133075,
+  "longitude": -113.59422874,
+  "time_window_start": "18:00",
+  "time_window_end": ""
+ },
+ "6a764fec33a549b4d4a31059": {
+  "id": "6a764fec33a549b4d4a31059",
+  "full_name": "Kevin Birwert",
+  "latitude": 53.6120931,
+  "longitude": -113.4572746,
+  "time_window_start": "",
+  "time_window_end": ""
+ },
+ "68e1e249f45648303b222da4": {
+  "id": "68e1e249f45648303b222da4",
+  "full_name": "Georgia Alves",
+  "latitude": 53.5915524,
+  "longitude": -113.4351744,
+  "time_window_start": "",
+  "time_window_end": ""
+ },
+ "68e1e249f45648303b222dfd": {
+  "id": "68e1e249f45648303b222dfd",
+  "full_name": "Miriam Fagan",
+  "latitude": 53.595763383887416,
+  "longitude": -113.43801994053207,
+  "time_window_start": "",
+  "time_window_end": ""
+ },
+ "68e1e249f45648303b2229d7": {
+  "id": "68e1e249f45648303b2229d7",
+  "full_name": "Shirley Jahnke",
+  "latitude": 53.5447136,
+  "longitude": -113.476282,
+  "time_window_start": "18:00",
+  "time_window_end": ""
+ },
+ "6a64d39af2e3b31511d64538": {
+  "id": "6a64d39af2e3b31511d64538",
+  "full_name": "Birgit Gates",
+  "latitude": 53.5555741239,
+  "longitude": -113.5662766546,
+  "time_window_start": "18:00",
+  "time_window_end": ""
+ },
+ "68e1e249f45648303b222d21": {
+  "id": "68e1e249f45648303b222d21",
+  "full_name": "Rajan Talwar",
+  "latitude": 53.4622271,
+  "longitude": -113.5977453,
+  "time_window_start": "13:30",
+  "time_window_end": ""
+ },
+ "6b3521a4289d7045e5d4653e": {
+  "id": "6b3521a4289d7045e5d4653e",
+  "full_name": "CP Home 20",
+  "latitude": 53.4185691,
+  "longitude": -113.600349,
+  "time_window_start": "18:00",
+  "time_window_end": ""
+ },
+ "68e1e249f45648303b222c10": {
+  "id": "68e1e249f45648303b222c10",
+  "full_name": "Cp Home 05",
+  "latitude": 53.637567,
+  "longitude": -113.442159,
+  "time_window_start": "16:15",
+  "time_window_end": ""
+ },
+ "6a6a70c681b5206370b9de19": {
+  "id": "6a6a70c681b5206370b9de19",
+  "full_name": "Cp Home 04",
+  "latitude": 53.63335801258458,
+  "longitude": -113.43954706946495,
+  "time_window_start": "16:15",
+  "time_window_end": ""
+ },
+ "68e1e249f45648303b222c0d": {
+  "id": "68e1e249f45648303b222c0d",
+  "full_name": "CP Home 02",
+  "latitude": 53.6274541,
+  "longitude": -113.4381494,
+  "time_window_start": "16:15",
+  "time_window_end": ""
+ },
+ "68e1e249f45648303b222c19": {
+  "id": "68e1e249f45648303b222c19",
+  "full_name": "CP Home 01",
+  "latitude": 53.6120455,
+  "longitude": -113.4030919,
+  "time_window_start": "15:00",
+  "time_window_end": ""
+ },
+ "68e1e249f45648303b222d51": {
+  "id": "68e1e249f45648303b222d51",
+  "full_name": "Ali Abrishamian",
+  "latitude": 53.55557412392368,
+  "longitude": -113.56627665460111,
+  "time_window_start": "18:00",
+  "time_window_end": ""
+ },
+ "6b008f03eab4d5173c041134": {
+  "id": "6b008f03eab4d5173c041134",
+  "full_name": "Juanita Ferris",
+  "latitude": 53.5424221,
+  "longitude": -113.58142349,
+  "time_window_start": "18:00",
+  "time_window_end": ""
+ },
+ "6aeb3cb7a12d4734a3bc3589": {
+  "id": "6aeb3cb7a12d4734a3bc3589",
+  "full_name": "Juanita Ferris",
+  "latitude": 53.5424221,
+  "longitude": -113.58142349,
+  "time_window_start": "",
+  "time_window_end": ""
+ }
+}

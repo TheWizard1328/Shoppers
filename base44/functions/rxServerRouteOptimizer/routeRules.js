@@ -2288,7 +2288,7 @@ export function runSharedOrderingPasses(stops, options = {}) {
   step('late-pickup-rescue', (list) => rescueLatePickupsShared(list, { nowMinutes, routeIsToday, idOf, isPickupOf, puidOf, statusOf, startOf, endOf, coordsOf, dwellOf, hasActiveDelivery }));
 
   // 7. an earlier start can never sit behind a later one (server 4a2)
-  step('floor-chronology', (list) => enforceFloorChronology(list, { nowMinutes, routeIsToday, startOf }));
+  step('floor-chronology', (list) => enforceFloorChronology(list, { nowMinutes, routeIsToday, startOf, endOf }));
 
   // 8. the floor guard knows nothing about pickups, so re-assert them (4a3)
   step('pickups-reassert', (list) => {
@@ -2308,7 +2308,7 @@ export function runSharedOrderingPasses(stops, options = {}) {
 
   // 11. the driving tail cannot run later windows in front of earlier ones (4d)
   step('driving-tail-ladder', (list) => enforceDrivingTailLadder(list, {
-    nowMinutes, routeIsToday, pinnedId, startOf, isMarkerOf, notesOf,
+    nowMinutes, routeIsToday, pinnedId, startOf, endOf, isMarkerOf, notesOf,
   }));
 
   // 12. inside one window band, distance decides (server 4e)
@@ -2422,10 +2422,29 @@ export function rescueLatePickupsShared(stops, adapters = {}) {
 // An earlier start may never sit behind a later one. Only stops that still carry
 // a real floor trade places and slot 0 never moves, so a correct order is never
 // touched (server 4a2).
-export function enforceFloorChronology(stops, { nowMinutes = null, routeIsToday = false, startOf = (s) => s?.windowStart } = {}) {
+export function enforceFloorChronology(stops, {
+  nowMinutes = null, routeIsToday = false,
+  startOf = (s) => s?.windowStart, endOf = (s) => s?.windowEnd,
+} = {}) {
   const list = Array.isArray(stops) ? stops.slice() : [];
   if (list.length < 3) return list;
   const floorOf = (st) => {
+    // ── A START WITH NO END IS A HINT, NOT AN APPOINTMENT ────────────────────
+    // OWNER RULE (Dec 30 2026, restated): "these delivery start time windows for
+    // deliveries where the patients don't actually have a delivery start time set
+    // ... are just initial ordering not an absolute ordering". A start-only time
+    // says "do not arrive before", so it must never pull a stop ahead of nearer
+    // stops that carry a LATER start. Only a real window (start AND end) is an
+    // appointment and may reorder the route.
+    //
+    // WHY: Robert's 17:32 route. Jean Bugnet (bcK) carries an 18:00 start and no
+    // end, and sat #48 behind six 19:00 stops. This pass read the bare floor,
+    // saw 18:00 behind 19:00, and lifted him to #42 — the only change the run
+    // made — while his ETA stayed 20:15 from the old position. The before/after
+    // panel sorts by ETA, so it showed him at #48 and promised a reorder the
+    // commit never wrote, and every re-run repeated the same no-op.
+    const e = parseTimeToMinutes(endOf(st) || '');
+    if (!Number.isFinite(e) || e <= 0) return null;
     const m = parseTimeToMinutes(startOf(st) || '');
     if (!Number.isFinite(m) || m <= 0) return null;
     if (routeIsToday && Number.isFinite(Number(nowMinutes)) && m < Number(nowMinutes)) return null;
@@ -2466,11 +2485,17 @@ export function pinPinnedStop(stops, { pinnedId = null, idOf = (s) => s?.id } = 
 // loop keeps its block and the pinned stop keeps its slot (server 4d).
 export function enforceDrivingTailLadder(stops, {
   nowMinutes = null, routeIsToday = false, pinnedId = null,
-  startOf = (s) => s?.windowStart, isMarkerOf = (s) => s?.isCyclingMarker === true, notesOf = (s) => s?.deliveryNotes,
+  startOf = (s) => s?.windowStart, endOf = (s) => s?.windowEnd,
+  isMarkerOf = (s) => s?.isCyclingMarker === true, notesOf = (s) => s?.deliveryNotes,
 } = {}) {
   const list = Array.isArray(stops) ? stops.slice() : [];
   if (list.length < 3) return list;
+  // Same rule as enforceFloorChronology: only a real window (start AND end) is an
+  // appointment. A start-only time is a "do not arrive before" hint and never
+  // permutes the tail.
   const floorOf = (st) => {
+    const e = parseTimeToMinutes(endOf(st) || '');
+    if (!Number.isFinite(e) || e <= 0) return null;
     const m = parseTimeToMinutes(startOf(st) || '');
     if (!Number.isFinite(m) || m <= 0) return null;
     if (routeIsToday && Number.isFinite(Number(nowMinutes)) && m < Number(nowMinutes)) return null;
