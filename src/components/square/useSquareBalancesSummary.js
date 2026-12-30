@@ -2022,9 +2022,22 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
           continue;
         }
       }
-      // Older than the current window: it still deducts (money already off
-      // the card) but must not appear in the Uncollected lists or totals.
-      if (!isCounted(d)) { pushLegacy(locId, item); continue; }
+      // A FAILED COD WITH AN OPEN REFUND REQUEST KEEPS ITS UNCOLLECTED ROW AND
+      // ITS DEDUCTION (owner report Dec 30 2026: "my pending refund for Bibloh
+      // Abdul Rauf for $12.06 is not showing up on the balances pages, so I am
+      // unable to finalize the refund now"). Once the business day rolled past
+      // the counting window this failed COD fell into the legacy bucket, which
+      // by design never renders AND - because the legacy entry carries no
+      // location for the deduction pass - stopped deducting too: Londonderry
+      // read 109.92 against Square's 97.86, exactly the missing 12.06, and the
+      // Refunding row the owner has to click was gone. The refund has not
+      // landed, so the money is still off the card and the row must still be
+      // actionable: it stays in the lists and keeps deducting like any other
+      // uncollected COD. A failed COD with NO refund request is untouched.
+      if (!isCounted(d)) {
+        if (status === 'failed' && isCodRefundRequested(d)) { /* keep the row and the deduction */ }
+        else { pushLegacy(locId, item); continue; }
+      }
       const agg = aggFor(locId);
       agg.total += outstanding; agg.pendingCount += 1;
       agg.items.push(item);

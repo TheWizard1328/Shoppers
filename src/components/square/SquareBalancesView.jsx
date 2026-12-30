@@ -5031,7 +5031,29 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
                   // feeds by the names the ledger pass recorded for this location.
                   const _coveredNames = wholePayCoveredRef.current?.[loc.location_id];
                   const _notCovered = (r) => !(_coveredNames && _coveredNames.has(String(r?.patient || r?.patientName || '').trim().toLowerCase()));
-                  const outItems = _unionById(_localLoc?.items, _serverLoc?.items).filter(_notCovered);
+                  const _baseOutItems = _unionById(_localLoc?.items, _serverLoc?.items).filter(_notCovered);
+                  // A REFUND-OPEN LEGACY ITEM STILL NEEDS A ROW (owner report Dec 30
+                  // 2026: "my pending refund for Bibloh Abdul Rauf for $12.06 is not
+                  // showing up on the balances pages, so I am unable to finalize the
+                  // refund now"). A failed COD dated before the counting window is
+                  // filed as a LEGACY deduction: the card keeps deducting it, but it
+                  // never renders, so its Refunding row and the Refunded action were
+                  // unreachable and the refund could not be finalized. Any legacy
+                  // item whose refund request is still OPEN is added back as a row.
+                  // Its money is untouched: the legacy entry keeps deducting exactly
+                  // as before, this only makes the row visible and actionable.
+                  const _legacyRefundRows = [
+                    ...((_localLoc?.legacyDeductItems) || []),
+                    ...((_serverLoc?.legacyDeductItems) || [])].
+                  filter((it) => it && it.refund_open && it.delivery_id);
+                  const _seenLegacy = new Set(_baseOutItems.map((it) => String(it?.delivery_id || '')));
+                  const _legacyExtras = _legacyRefundRows.filter((it) => {
+                    const id = String(it.delivery_id);
+                    if (_seenLegacy.has(id)) return false;
+                    _seenLegacy.add(id);
+                    return true;
+                  }).map((it) => ({ ...it, status: it.status || 'failed' }));
+                  const outItems = [..._baseOutItems, ..._legacyExtras];
                   // OWNER ARCHITECTURE (Dec 5 2026): "The uncollected sections are
                   // derived from the actual items on the Square Catalog API.
                   // Collected items are from the Square Transactions API." A COD
