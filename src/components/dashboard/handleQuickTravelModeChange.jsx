@@ -96,7 +96,16 @@ export async function handleQuickTravelModeChange(delivery, newMode, currentUser
       driverId: delivery.driver_id,
       deliveryDate: delivery.delivery_date,
       deliveries: localDeliveries,
-      preserveExistingOrder: true,
+      // NO preserveExistingOrder (owner report Dec 30 2026): "I manually changed
+      // the travel mode on stop card #15 before it was 15. It stayed at its
+      // original location with the new travel mode. No route optimization or
+      // polyline got done I had to do that myself by hitting the manual route
+      // optimizer." preserveExistingOrder makes clientRouteEngine skip sequencing
+      // outright ("HERE sequencing SKIPPED: preserveExistingOrder"), so the toggle
+      // only ever re-stamped the mode and the route was never re-sequenced: the
+      // pass reported "renumbered the whole route 14..41 ... (0 changed)". A mode
+      // change changes which legs are cheapest, so it must run the same
+      // optimization the manual optimizer runs, then redraw the polylines.
       bypassDriverStatus: true,
       source: 'travel_mode_toggle',
     });

@@ -78,7 +78,10 @@
     "check:transfer-picker-balances": "node scripts/check-transfer-picker-balances.mjs",
     "check:future-date-ignores-driver-location": "node scripts/check-future-date-ignores-driver-location.mjs",
     "check:failed-read-keeps-state": "node scripts/check-failed-read-keeps-state.mjs",
-    "check:card-routing-by-square": "node scripts/check-card-routing-by-square.mjs"
+    "check:card-routing-by-square": "node scripts/check-card-routing-by-square.mjs",
+    "check:no-temp-marker-ghosts": "node scripts/check-no-temp-marker-ghosts.mjs",
+    "check:staged-scans-survive": "node scripts/check-staged-scans-survive.mjs",
+    "check:travel-mode-reopt": "node scripts/check-travel-mode-reopt.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.75",
