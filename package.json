@@ -86,7 +86,8 @@
     "check:inferred-windows-never-gate": "node scripts/check-inferred-windows-never-gate.mjs",
     "check:generic-start-stamps": "node scripts/check-generic-start-stamps.mjs",
     "check:refund-mark-always-lands": "node scripts/check-refund-mark-always-lands.mjs",
-    "check:owner-defaults-and-first-day-pickups": "node scripts/check-owner-defaults-and-first-day-pickups.mjs"
+    "check:owner-defaults-and-first-day-pickups": "node scripts/check-owner-defaults-and-first-day-pickups.mjs",
+    "check:balances-five-minute-page-sync": "node scripts/check-balances-five-minute-page-sync.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.75",

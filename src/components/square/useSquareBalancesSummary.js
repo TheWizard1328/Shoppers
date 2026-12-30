@@ -3535,6 +3535,45 @@ const pullAndApplySharedSnapshot = async (preferredId = null) => {
 // fresh), and published as the shared snapshot (every device's badge pulls it
 // via the existing WS subscribe). The Date.now() version is monotonic, so the
 // staleness/echo guards stay intact; a later fresh host compute still wins.
+// ── PUBLISH ONLY WHEN THE NUMBERS MOVED (owner spec Dec 30 2026) ─────────────
+// "if the offline database and the online databases match then we don't need to
+// do any kind of publishing [to] other devices." Every publish writes the shared
+// snapshot record, and a client write broadcasts to every device, so a page that
+// recomputed the SAME numbers must not send that broadcast. The signature covers
+// everything a viewer can see (card, loan, pending, level, COD rows, weekly
+// averages, credits, payouts and the rate sheet) and rounds money to the cent so
+// float noise cannot fake a change. Timestamps are excluded on purpose.
+const _stableSig = (v, depth = 0) => {
+  if (v == null) return 'null';
+  if (typeof v === 'number') return String(Math.round(v * 100) / 100);
+  if (typeof v !== 'object') return JSON.stringify(v);
+  if (depth > 6) return '...';
+  if (v instanceof Map) {
+    return 'map{' + Array.from(v.entries()).map(([k, val]) => `${k}:${_stableSig(val, depth + 1)}`).sort().join(',') + '}';
+  }
+  if (Array.isArray(v)) return '[' + v.map((x) => _stableSig(x, depth + 1)).join(',') + ']';
+  return '{' + Object.keys(v).sort().map((k) => `${k}:${_stableSig(v[k], depth + 1)}`).join(',') + '}';
+};
+
+export const summaryPayloadSignature = (payload = {}) => {
+  const { byLocId, deliveryCredits, payouts, codOutstandingDetailed, weeklyByLoc, config } = payload || {};
+  const locs = [];
+  if (byLocId && typeof byLocId.forEach === 'function') {
+    byLocId.forEach((v, k) => locs.push(`${k}=${_stableSig({
+      n: v?.name, c: v?.cardEstimate, l: v?.loanRemaining, a: v?.codAvg, s: v?.sweptOut,
+      p: v?.pendingDeducted, pc: v?.pendingDeductCount, sp: v?.storeCardSpend, lv: v?.level,
+    })}`));
+  }
+  locs.sort();
+  return [
+    locs.join(';'),
+    _stableSig({
+      deliveryCredits, payouts, codOutstandingDetailed, weeklyByLoc,
+      rates: { loan: config?.loan_rate, folder: config?.folder_rate, trued: config?.trued_up_at },
+    }),
+  ].join('#');
+};
+
 export const publishFromBalancesPage = async ({ byLocId, payoutsByLoc = null, deliveryCredits = null, sales = [], payouts = [], codOutstandingDetailed = null, config = null, configRecordId = null, weeklyByLoc = null }, { userId = null, userName = null } = {}) => {
   if (!byLocId || byLocId.size === 0) return false;
   const base = storeCurrent || EMPTY_SUMMARY_STATE;

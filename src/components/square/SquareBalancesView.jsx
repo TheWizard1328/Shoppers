@@ -23,7 +23,7 @@ import { fmtMoney } from './squareBalancesFormat';
 import { sumAdjustmentsByLoc, liveDeductKeysByLoc } from '@/components/utils/cardBalanceAdjustments';
 import { addManualTransfer, deleteManualTransfer, manualTransfersSince, sumManualTransfersByLoc, FOLDER_KEY } from '@/components/utils/cardTransfers';
 import { readTopUpStore, acknowledgeTopUpRequest, fulfilTopUpRequest } from '@/components/utils/squareTopUpRequests';
-import { buildStoreToLocMap, computeWeeklyCodTotalsByStore, weeklyAvgByLocFromStores, getBalanceLevel, safeBalanceLevel, BALANCE_LEVELS, computeCodOutstandingDetailed, loadCardPayouts, loadCardTopups, loadDeliveryCardCredits, computeNetCollected, DEFAULT_FOLDER_RATE, payoutsByLocation, computePendingCodDeduction, estimateCardFeeCents, folderCentsFor, markFailedCodRefunded, invalidateIdbReadCache, invalidateServerOverlay, sendFailedRefundAlerts, getAllDeliveriesIdb, publishFromBalancesPage, healDeliveryMirror } from "./useSquareBalancesSummary";
+import { summaryPayloadSignature, buildStoreToLocMap, computeWeeklyCodTotalsByStore, weeklyAvgByLocFromStores, getBalanceLevel, safeBalanceLevel, BALANCE_LEVELS, computeCodOutstandingDetailed, loadCardPayouts, loadCardTopups, loadDeliveryCardCredits, computeNetCollected, DEFAULT_FOLDER_RATE, payoutsByLocation, computePendingCodDeduction, estimateCardFeeCents, folderCentsFor, markFailedCodRefunded, invalidateIdbReadCache, invalidateServerOverlay, sendFailedRefundAlerts, getAllDeliveriesIdb, publishFromBalancesPage, healDeliveryMirror } from "./useSquareBalancesSummary";
 import { getSummarySnapshot, deserializeSummary, mergeRowsIntoSummarySnapshot } from "./squareBalancesOfflineManager";
 import { setRowsSnapshot, rowsSignature } from "./squareBalancesRowsSnapshot";
 import { fetchLatestSharedSnapshot, subscribeSharedSnapshot } from "./squareBalancesSharedSnapshot";
@@ -560,6 +560,15 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
   const loadSalesRef = useRef(null);
   const syncRef = useRef(null);
   const configRef = useRef(null);
+  // 5-minute per-device page sync (owner spec Dec 30 2026). The marker is this
+  // DEVICE's last fresh sync; inside five minutes the page opens from IDB and
+  // touches no server data of its own.
+  const LS_BAL_PAGE_SYNC = 'rxdeliver_square_balances_page_sync_at';
+  // The signature of the last payload THIS device published, so an identical
+  // recompute never broadcasts.
+  const LS_BAL_PUBLISH_SIG = 'rxdeliver_square_balances_publish_sig';
+  const BAL_PAGE_SYNC_MIN_MS = 5 * 60_000;
+  const pageSyncFreshRef = useRef(false);
   const computeLocalOutstandingRef = useRef(null);
   const ownerCanEditRef = useRef(false);
   const loadDailyCodRef = useRef(null);
@@ -2853,11 +2862,28 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
       //    everything once done.
       // Driver row-scoping stays at render (driverScopeId filters), so the
       // shared payload is safe on driver devices too.
+      // ── 5-MINUTE PER-DEVICE PAGE SYNC (owner spec Dec 30 2026) ─────────────
+      // "when any device opens the square balance page [it] pulls the data from
+      // the offline database[s] and if the idb has not been updated [in] longer
+      // than 5 minutes then we pull a fresh sync, publish, the websockets
+      // everybody gets an update as long as there's changes made, but if the
+      // offline database and the online databases match then we don't need to
+      // do any kind of publishing [to] other devices."
+      // Inside five minutes the page is IDB-ONLY: no shared-snapshot read, no
+      // Square pull, no cache invalidation, no publish. Past five minutes it
+      // syncs once and stamps the marker; the publish itself is skipped unless
+      // the payload actually changed (see runPagePublish).
       let painted = false;
-      try {
-        const rec = await fetchLatestSharedSnapshot().catch(() => null);
-        if (rec?.payload) painted = applySnapshotData(deserializeSummary(rec.payload));
-      } catch {/* fall through to IDB */}
+      const _pageSyncAt = Number(localStorage.getItem(LS_BAL_PAGE_SYNC) || 0);
+      pageSyncFreshRef.current = _pageSyncAt > 0 && (Date.now() - _pageSyncAt) < BAL_PAGE_SYNC_MIN_MS;
+      if (pageSyncFreshRef.current) {
+        console.log(`[SquareBalances] page sync skipped — IDB synced ${Math.round((Date.now() - _pageSyncAt) / 1000)}s ago (< 5 min)`);
+      } else {
+        try {
+          const rec = await fetchLatestSharedSnapshot().catch(() => null);
+          if (rec?.payload) painted = applySnapshotData(deserializeSummary(rec.payload));
+        } catch {/* fall through to IDB */}
+      }
       // OFFLINE-FIRST (Oct 2 2026): paint the last IDB snapshot instantly so
       // the page opens with real numbers even before the network round-trips
       // (config + sales + payouts + CODs outstanding all live in the snapshot
@@ -2875,6 +2901,13 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
           }
         } catch (e) {/* snapshot is best-effort — server load below is authoritative */}
       }
+      // A marker with nothing to open from is worthless (storage cleared, first
+      // run after a purge): sync now instead of holding an empty page for five
+      // minutes.
+      if (!painted && pageSyncFreshRef.current) {
+        pageSyncFreshRef.current = false;
+        console.log('[SquareBalances] no IDB snapshot on this device — syncing now despite the 5-minute marker');
+      }
       // PAGE LOAD INITIATES THE SERVER-SIDE SYNC (owner spec Oct 9 2026):
       // the paint above is already showing — this forces the
       // squareBalancesCompute backend function to run once on page open (the
@@ -2891,7 +2924,7 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
       // and a second 'squareBalancesRefreshed' re-runs the backend compute on
       // fresh ledger rows (swiped-cash credits + discrepancies). The heavy
       // catalog reconcile stays on the Sync button.
-      if (ownerCanEditRef.current && !pageBootCancelled) {
+      if (ownerCanEditRef.current && !pageBootCancelled && !pageSyncFreshRef.current) {
         void (async () => {
           let bootDoneSync = null;
           try {
@@ -2904,8 +2937,10 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
             const _lastSyncMs = Math.max(
               Number(localStorage.getItem(LS_BAL_COD_SYNC) || 0),
               Number(localStorage.getItem(LS_CODPAGE_SYNC) || 0));
-            if (_nowMs - _lastSyncMs < 90_000) {
-              console.log('[SquareBalances] page-load COD sync skipped — synced within the last 90s');
+            // The 5-minute page marker above is the real gate; this only stops a
+            // second path re-running the sync inside the same minute.
+            if (_nowMs - _lastSyncMs < 60_000) {
+              console.log('[SquareBalances] page-load COD sync skipped — synced within the last 60s');
               return;
             }
             const tu = configRef.current?.trued_up_at || new Date(Date.now() - 3 * 86400000).toISOString();
@@ -2946,6 +2981,9 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
             computeCodCollectedTodayRef.current?.();
             computeLocalOutstandingRef.current?.();
             computeCatalogUncollectedRef.current?.();
+            // the page is now synced on THIS device: the next five minutes open
+            // from IndexedDB alone.
+            localStorage.setItem(LS_BAL_PAGE_SYNC, String(Date.now()));
           } catch (e) {
             console.warn('[SquareBalances] page-load COD sync failed (compute keeps cached ledger):', e?.message || e);
           } finally {
@@ -3118,6 +3156,9 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
       // the SAME device that clicked Refresh.
       invalidateLedgerWindows();
       lastLocalComputeAtRef.current = Date.now();
+      // A manual Refresh is a full sync on THIS device: stamp the 5-minute
+      // marker so reopening the page inside five minutes is IDB-only.
+      localStorage.setItem(LS_BAL_PAGE_SYNC, String(Date.now()));
       window.dispatchEvent(new CustomEvent('squareBalancesRefreshed'));
       toast.success(codSyncNote ? `${codSyncNote}, delivery data refreshed` : 'Delivery data refreshed');
     } catch (err) {
@@ -3722,7 +3763,24 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
     const snap = pagePublishDataRef.current;
     if (!snap || !snap.byLocId || snap.byLocId.size === 0) return;
     pagePublishLastRef.current = Date.now();
-    if (!shadowMode) publishFromBalancesPage(snap, { userId: currentUser?.id || null, userName: currentUser?.full_name || 'Square Balances page' }).catch(() => {});
+    // PUBLISH ONLY WHEN THE NUMBERS MOVED (owner spec Dec 30 2026): "if the
+    // offline database and the online databases match then we don't need to do
+    // any kind of publishing [to] other devices." The shared snapshot write is a
+    // client write and broadcasts to every device, so an identical payload is
+    // not sent at all.
+    let sig = '';
+    try { sig = summaryPayloadSignature(snap); } catch { sig = ''; }
+    let publishedSig = '';
+    try { publishedSig = localStorage.getItem(LS_BAL_PUBLISH_SIG) || ''; } catch {}
+    if (sig && sig === publishedSig) {
+      console.log('[SquareBalances] publish skipped — this device already published these exact numbers');
+      return;
+    }
+    if (!shadowMode) {
+      publishFromBalancesPage(snap, { userId: currentUser?.id || null, userName: currentUser?.full_name || 'Square Balances page' })
+        .then(() => { if (sig) { try { localStorage.setItem(LS_BAL_PUBLISH_SIG, sig); } catch {} } })
+        .catch(() => {});
+    }
   }, [currentUser?.id, currentUser?.full_name]);
   useEffect(() => { runPagePublishRef.current = runPagePublish; }, [runPagePublish]);
   useEffect(() => {
