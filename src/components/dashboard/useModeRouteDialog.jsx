@@ -428,6 +428,41 @@ export default function useModeRouteDialog({
         toast.error('Some cycling stops did not save as cycling. Re-select them before optimizing.');
       }
 
+      // ── 6c. PERSIST THE DEVIATION HANDOFF TO THE BACKEND ────────────────────
+      // OWNER REPORT (Dec 29 2026): "the Callingwood pickup marker ... seems to
+      // have 1 too many deviation points ... The cycling stop dialogue needs to
+      // stop doing this."
+      // The handoff above only ever reached the in-memory list and IndexedDB:
+      // routeOptimizationCoordinator never writes deviation_waypoints, so the
+      // backend kept the previous next stop's points and dropped the ones moved
+      // onto the start marker. Any server refresh (or another device) therefore
+      // resurrected the old points on the stop the driver had already left, which
+      // is what made the pickup carry a point for its previous stop AND a point
+      // for the pin. Write both sides of the swap, same rule as the cycling-mode
+      // writes: awaited, one retry, warned — never silently lost, never blocking
+      // the optimization.
+      if (!fromAcceptAllRef.current) {
+        const _viaWrites = [
+          { id: startMarker.id, deviation_waypoints: _handoffWaypoints },
+          ...otherNextStops.map((d) => ({ id: d.id, deviation_waypoints: [] }))
+        ].filter((w) => w.id);
+        await Promise.all(_viaWrites.map(async (w) => {
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              await base44.entities.Delivery.update(w.id, { deviation_waypoints: w.deviation_waypoints });
+              return;
+            } catch (err) {
+              if (attempt === 1) {
+                console.warn(`[useModeRouteDialog] deviation handoff write failed for ${w.id}:`, err?.message || err);
+                return;
+              }
+              await new Promise((r) => setTimeout(r, 250));
+            }
+          }
+        }));
+        console.log(`[useModeRouteDialog] deviation handoff persisted: ${_handoffWaypoints.length} point(s) onto the start marker, ${otherNextStops.length} previous next stop(s) emptied`);
+      }
+
       // Build the full merged delivery list for the optimizer (replaces stale records)
       const updatedById = new Map(localUpserts.map((d) => [d.id, d]));
       const mergedDeliveries = freshDeliveries.map((d) => updatedById.get(d.id) || d);
