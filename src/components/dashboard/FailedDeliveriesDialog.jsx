@@ -77,12 +77,20 @@ export default function FailedDeliveriesDialog({
     );
   };
 
-  const storeBadge = (store) => {
+  // OWNER SPEC (Dec 29 2026): "Combine the Store badge and Tr# into a single
+  // store colored badge. IE: LD64 & CW25". The store badge IS the tracking
+  // number now — one pill in the store's own colour reading abbreviation + TR
+  // digits (LD64, CW25), so a card carries one identifier instead of a store
+  // pill plus loose TR# text. A delivery with no store keeps the plain TR# text.
+  const storeTrBadge = (store, trackingNumber) => {
     const colour = getStoreColor(store);
+    const abbr = String(store?.abbreviation || '').trim();
+    const tr = String(trackingNumber || '').trim();
+    const label = abbr ? `${abbr}${tr}` : (tr ? `TR#${tr}` : String(store?.name || 'Store'));
     return (
-      <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold"
+      <span className="inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums"
         style={{ background: colour, color: getContrastColor(colour) }}>
-        {store?.abbreviation || store?.name || 'Store'}
+        {label}
       </span>
     );
   };
@@ -281,35 +289,45 @@ export default function FailedDeliveriesDialog({
             const store = storeById.get(String(item.store_id || ''));
             const working = busyId === item.id;
             return (
-              <div key={item.id} className="rounded-lg border border-surface bg-card p-3">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-sm font-semibold text-body">{item.patient_label || item.patient_name || 'Patient'}</span>
-                  {item.tracking_number && <span className="text-[11px] text-label">TR#{item.tracking_number}</span>}
-                  {driverBadge(item.driver_id, item.driver_name)}
-                  {store ? storeBadge(store)
-                    : item.delivery?.store_name ? storeBadge({ name: item.delivery.store_name }) : null}
-                </div>
-                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-label">
-                  <span>Failed {dayLabel(item.delivery_date)}</span>
-                  {item.cod_amount > 0 &&
-                    <span className="font-semibold text-red-600 dark:text-red-400">COD ${item.cod_amount.toFixed(2)}</span>}
+              <div key={item.id} className="rounded-lg border border-surface bg-card px-2.5 py-2">
+                {/* OWNER SPEC (Dec 29 2026): "we have a lot of extra space on the
+                    left of each card, can we inline the Retry and return buttons
+                    on the right side. This button row will include 2 text rows
+                    for the items on the left. Patient Name TR# / Failed Date and
+                    driver badge." So one row: two text lines on the left, the two
+                    actions inline on the right, and no dead column between them. */}
+                <div className="flex items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
+                      <span className="min-w-0 truncate text-sm font-semibold text-body">
+                        {item.patient_label || item.patient_name || 'Patient'}
+                      </span>
+                      {storeTrBadge(store || (item.delivery?.store_name ? { name: item.delivery.store_name } : null), item.tracking_number)}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-label">
+                      <span className="whitespace-nowrap">Failed {dayLabel(item.delivery_date)}</span>
+                      {driverBadge(item.driver_id, item.driver_name)}
+                      {item.cod_amount > 0 &&
+                        <span className="whitespace-nowrap font-semibold text-red-600 dark:text-red-400">COD ${item.cod_amount.toFixed(2)}</span>}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button type="button" size="sm" disabled={working}
+                      onClick={() => planRetry(item)}
+                      className="h-8 bg-sky-600 px-2.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-60">
+                      <RotateCcw className="mr-1 h-3.5 w-3.5" />
+                      {working && busyKind === 'retry' ? 'Retrying…' : 'Retry'}
+                    </Button>
+                    <Button type="button" size="sm" disabled={working}
+                      onClick={() => planReturn(item)}
+                      className="h-8 bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60">
+                      <Undo2 className="mr-1 h-3.5 w-3.5" />
+                      {working && busyKind === 'return' ? 'Returning…' : 'Return'}
+                    </Button>
+                  </div>
                 </div>
                 {item.notes &&
-                  <p className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-snug text-label">{item.notes}</p>}
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <Button type="button" size="sm" disabled={working}
-                    onClick={() => planRetry(item)}
-                    className="h-8 bg-sky-600 px-3 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-60">
-                    <RotateCcw className="mr-1 h-3.5 w-3.5" />
-                    {working && busyKind === 'retry' ? 'Retrying…' : 'Retry'}
-                  </Button>
-                  <Button type="button" size="sm" disabled={working}
-                    onClick={() => planReturn(item)}
-                    className="h-8 bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60">
-                    <Undo2 className="mr-1 h-3.5 w-3.5" />
-                    {working && busyKind === 'return' ? 'Returning…' : 'Return'}
-                  </Button>
-                </div>
+                  <p className="mt-1.5 whitespace-pre-wrap break-words text-[11px] leading-snug text-label">{item.notes}</p>}
               </div>
             );
           })}

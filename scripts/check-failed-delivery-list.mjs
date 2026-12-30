@@ -177,5 +177,26 @@ ok(/redeliveryNoteText\(item\.delivery, finalKey\)/.test(dlg), 'the retry previe
 ok(/buildMergedReturnNotes\(existingReturn\.delivery_notes/.test(dlg), 'the merge preview uses the shared merge builder');
 ok(/findExistingReturnDelivery\(/.test(dlg), 'the panel checks for an existing return stop before offering it');
 
+// ── CARD LAYOUT (owner spec Dec 29 2026) ────────────────────────────────────
+// "we have a lot of extra space on the left of each card, can we inline the
+// Retry and return buttons on the right side. This button row will include 2
+// text rows for the items on the left. Patient Name TR# / Failed Date and
+// driver badge. Combine the Store badge and Tr# into a single store colored
+// badge. IE: LD64 & CW25"
+ok(/storeTrBadge/.test(dlgSrc), 'the card has a combined store+TR badge');
+ok(!/const storeBadge = /.test(dlgSrc), 'the separate store badge is gone');
+ok(/const label = abbr \? `\$\{abbr\}\$\{tr\}`/.test(dlg), 'the badge reads abbreviation + TR digits (LD64)');
+ok(/tr \? `TR#\$\{tr\}`/.test(dlg), 'a delivery with no store falls back to plain TR#');
+ok(/style=\{\{ background: colour, color: getContrastColor\(colour\) \}\}/.test(dlg), 'the combined badge keeps the store colour');
+// buttons live in the SAME flex row as the two text lines, pinned right
+const row = dlgSrc.slice(dlg.indexOf('OWNER SPEC (Dec 29 2026): "we have a lot of extra space'), dlg.indexOf('{item.notes &&'));
+ok(/className="flex items-start gap-2"/.test(row), 'one row holds the text block and the actions');
+ok(/min-w-0 flex-1/.test(row), 'the text block takes the leftover width');
+ok(/flex shrink-0 items-center gap-1\.5/.test(row), 'the actions are pinned right and never shrink');
+ok(!/mt-2 flex flex-wrap items-center gap-2/.test(dlgSrc), 'the old full-width button row is gone');
+ok(/className="h-8 bg-sky-600 px-2\.5/.test(row) && /className="h-8 bg-emerald-600 px-2\.5/.test(row), 'Retry stays blue and Return green, compact');
+ok((row.match(/text-sm font-semibold text-body/g) || []).length === 1, 'line 1 is the patient name');
+ok(/Failed \{dayLabel\(item\.delivery_date\)\}/.test(row) && /driverBadge\(item\.driver_id, item\.driver_name\)/.test(row), 'line 2 is the failed date plus the driver badge');
+
 console.log(`${n - bad}/${n} assertions pass`);
 process.exit(bad ? 1 : 0);
