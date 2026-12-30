@@ -1055,8 +1055,15 @@ export default function StatsPanel({
                     // inside the top corner of the FAB." It used to hang off the
                     // corner (-left-1 -top-1); it now sits inside the button's own
                     // top-left corner, hugging the rounded edge.
-                    className="absolute left-0 top-0 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-red-600 px-0.5 text-[9px] font-bold leading-none text-white ring-1 ring-white dark:ring-slate-900">
-                    F
+                    // OWNER REQUEST (Dec 29 2026, later): "now change the Red F
+                    // badge to a red Number badge for the number of failed
+                    // deliveries that need retries or returns on the + FAB." So
+                    // the badge carries the count itself instead of a letter; the
+                    // same count the panel and the title already use, tabular so
+                    // 1 and 11 sit centred, and 99+ past two digits so a long list
+                    // can never push the pill off the corner.
+                    className="absolute left-0 top-0 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-bold leading-none tabular-nums text-white ring-1 ring-white dark:ring-slate-900">
+                    {failedList.count > 99 ? '99+' : failedList.count}
                   </span>
                   }
                 {isDemoModeActive && !hasRateLimitError &&

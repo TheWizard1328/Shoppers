@@ -198,5 +198,14 @@ ok(/className="h-8 bg-sky-600 px-2\.5/.test(row) && /className="h-8 bg-emerald-6
 ok((row.match(/text-sm font-semibold text-body/g) || []).length === 1, 'line 1 is the patient name');
 ok(/Failed \{dayLabel\(item\.delivery_date\)\}/.test(row) && /driverBadge\(item\.driver_id, item\.driver_name\)/.test(row), 'line 2 is the failed date plus the driver badge');
 
+// ── THE FAB BADGE CARRIES THE COUNT (owner request Dec 29 2026) ─────────────
+// "now change the Red F badge to a red Number badge for the number of failed
+// deliveries that need retries or returns on the + FAB"
+const stats = read('src/components/dashboard/StatsPanel.jsx');
+ok(/\{failedList\.count > 99 \? '99\+' : failedList\.count\}/.test(stats), 'the badge renders the count, capped at 99+');
+ok(!/ring-1 ring-white dark:ring-slate-900">\s*\n\s*F\s*\n/.test(stats), 'the letter F is gone');
+ok(/failedList\.count > 0 &&[\s\S]{0,1400}failedList\.count/.test(stats), 'the badge is still driven by the same count the panel uses');
+ok(/tabular-nums/.test(stats), 'the digits are tabular so 1 and 11 centre the same');
+
 console.log(`${n - bad}/${n} assertions pass`);
 process.exit(bad ? 1 : 0);
