@@ -452,7 +452,7 @@ export default function DeliveryForm({
     if (delivery || formData.driver_id || driverManuallyChangedRef.current) return;
     const storesToUse = freshStores || stores;
     if (!currentUser || !storesToUse || !drivers || allDrivers.length === 0) return;
-    const { driverId: driverIdToSet, driverName: driverNameToSet } = resolveDefaultDriverForNewDelivery({
+    const { driverId: driverIdToSet, driverName: driverNameToSet, allDriversDefault } = resolveDefaultDriverForNewDelivery({
       currentUser,
       stores: storesToUse,
       drivers,
@@ -475,7 +475,11 @@ export default function DeliveryForm({
       // picked yet resolves nothing by design, which is not a missing default.
       autoAssignedDriverRef.current = '';
       const storeKnown = !!formData.store_id || (currentUser.store_ids || []).length > 0;
-      if (storeKnown) setDriverUnresolved(true);
+      // ALL DRIVERS IS NOT A MISSING DEFAULT (owner rule Dec 30 2026): the App
+      // Owner's form opens on All Drivers on purpose, so it must not raise the
+      // pick-a-driver prompt the way an unresolved store schedule does.
+      if (allDriversDefault) setDriverUnresolved(false);
+      else if (storeKnown) setDriverUnresolved(true);
     }
   }, [delivery, currentUser, freshStores, stores, drivers, allDrivers, formData.delivery_date, formData.driver_id, scheduledDriverMap]);
 
@@ -1640,6 +1644,7 @@ export default function DeliveryForm({
         allDeliveries,
         appUsers,
         stores,
+        patients,
         currentUser,
         getDriverNameForStorage,
         applyDeliveryChangesLocally,

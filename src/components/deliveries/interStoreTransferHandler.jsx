@@ -21,6 +21,7 @@ export async function createInterStoreTransfer({
   allDeliveries,
   appUsers,
   stores,
+  patients = [],
   currentUser,
   getDriverNameForStorage,
   applyDeliveryChangesLocally,
@@ -35,6 +36,43 @@ export async function createInterStoreTransfer({
   }
 
   const driver = allDrivers.find((d) => d.id === formData.driver_id);
+
+  // ── A FIRST STOP ON A DAY WITH NO ROUTE BRINGS THE DAY'S DEFAULT PICKUPS ──
+  // OWNER REPORT (Dec 30 2026): "when I picked up this interstore from Rexall
+  // Kaye clinic and selected tomorrow to confirm an interstore drop off for
+  // tomorrow it created the interstore drop off for tomorrow but did not
+  // generate my default pickup stops for tomorrow since there was no route for
+  // tomorrow yet." A Retry and a Return already call ensureDefaultPickupsForDay
+  // when they land on a day with no stops (owner rules Dec 16 / Dec 18 2026);
+  // an InterStore transfer was the one first stop that never did.
+  // It runs BEFORE the record is built, not after: with no Callingwood pickup on
+  // the day, this transfer fell back to its own puid (s9l) and a max+1 tracking
+  // number (39) instead of the store's pickup series, so it also had no skeleton
+  // to attach to. Only fires when that driver+date has no pickup row at all, so a
+  // normal day is untouched and nothing is duplicated.
+  let dayRows = Array.isArray(allDeliveries) ? allDeliveries : [];
+  if (formData.driver_id && formData.delivery_date) {
+    try {
+      const { ensureDefaultPickupsForDay } = await import('@/components/utils/transferStopPlacement');
+      const defaults = await ensureDefaultPickupsForDay({
+        targetDate: formData.delivery_date,
+        driverId: formData.driver_id,
+        driverName: getDriverNameForStorage?.(driver) || driver?.user_name || formData.driver_name || '',
+        stores,
+        allDeliveries: dayRows,
+        // OWNER RULE (Dec 18 2026): pickup locations with no patients yet are
+        // skipped when the default pickups are generated.
+        patients: patients || [],
+      });
+      if (defaults?.created?.length) {
+        dayRows = [...dayRows, ...defaults.created.filter(Boolean)];
+        console.log(`[InterStoreTransfer] ${formData.delivery_date} had no route yet — created ${defaults.created.length} default pickup(s) first`);
+        applyDeliveryChangesLocally?.({ upserts: defaults.created.filter(Boolean), deleteIds: [] });
+      }
+    } catch (e) {
+      console.warn('[InterStoreTransfer] default pickup creation failed (non-critical):', e?.message || e);
+    }
+  }
 
   // ── Fetch InterStoreLocation records to get phone numbers ────────────
   const stripPhone = (phone) => (phone || '').replace(/\D/g, '');
@@ -137,7 +175,7 @@ export async function createInterStoreTransfer({
   // ISD: look for a *finished* (completed/en_route) Store Pickup for the To Store (or
   //      From Store if To not in DB) on the driver's route. Only reuse if found;
   //      otherwise generate a new stop_id-based puid below (after stop_id is set).
-  const routeDeliveriesAll = (allDeliveries || []).filter(
+  const routeDeliveriesAll = (dayRows || []).filter(
     (d) => d && d.delivery_date === formData.delivery_date && d.driver_id === formData.driver_id
   );
 

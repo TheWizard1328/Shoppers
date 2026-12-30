@@ -1,3 +1,5 @@
+import { isAppOwner } from '@/components/utils/userRoles';
+
 /**
  * interStoreDriverResolver.jsx
  * Auto-selects the driver for an InterStore (ISP/ISD) transfer by checking the
@@ -36,6 +38,11 @@ export function resolveInterStoreDriver({
   getDriverNameForStorage,
   userHasRole,
 }) {
+  // OWNER RULE (Dec 30 2026): the App Owner's InterStore form opens on All
+  // Drivers too. A transfer's From/To store schedule is exactly what put Sharuk
+  // on his form, so it must not answer for the owner.
+  if (isAppOwner(currentUser)) return { driverId: '', driverName: '', allDriversDefault: true };
+
   const findStoreByName = (name) => {
     if (!name || !stores?.length) return null;
     const lower = name.toLowerCase().trim();

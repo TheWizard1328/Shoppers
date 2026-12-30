@@ -1,5 +1,6 @@
 import { getVisiblePickupSlotsForDate } from '../utils/ampmUtils';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
+import { isAppOwner } from '@/components/utils/userRoles';
 
 export const resolveDefaultDriverForNewDelivery = ({
   currentUser,
@@ -31,6 +32,39 @@ export const resolveDefaultDriverForNewDelivery = ({
         driverName: getDriverNameForStorage(currentUserDriver)
       };
     }
+  }
+
+  // ── THE APP OWNER NEVER INHERITS A STORE'S SCHEDULED DRIVER ───────────────
+  // OWNER REPORT (Dec 30 2026): "What is it that I keep getting Sharuk's name
+  // selected for the driver when I open the Add to Route form. I am an
+  // administrator and the app owner, I should be getting all drivers selected,
+  // otherwise it should be my name selected by default." and "this is why I have
+  // tomorrow's date selected". Tomorrow's schedule names Sharuk for the store, so
+  // every Add Route opened on him. The owner sees every driver, so the form now
+  // opens on All Drivers (an empty driver_id renders the 'All Drivers' entry).
+  // The one thing that still wins is a specific driver the dashboard is already
+  // watching TODAY, and when a single driver has to be named it is the owner's own.
+  if (isAppOwner(currentUser)) {
+    const todayKeyOwner = edmontonTodayKey();
+    const ownerDateKey = deliveryDate || todayKeyOwner;
+    const wantedOwnerDriverId = initialDriverId && initialDriverId !== 'all' ? initialDriverId : null;
+    if (ownerDateKey === todayKeyOwner && wantedOwnerDriverId) {
+      const watchingDriver = (allDrivers || []).find((d) =>
+        d && (d.id === wantedOwnerDriverId || d.user_id === wantedOwnerDriverId)
+      );
+      if (watchingDriver) {
+        return { driverId: watchingDriver.id, driverName: getDriverNameForStorage(watchingDriver) };
+      }
+    }
+    const ownerSelf = (allDrivers || []).find((d) =>
+      d && (String(d.id) === String(currentUser.id) || String(d.user_id) === String(currentUser.id))
+    );
+    return {
+      driverId: '',
+      driverName: '',
+      allDriversDefault: true,
+      ownerSelfDriverId: ownerSelf?.id || null,
+    };
   }
 
   // OWNER REQUEST (Dec 2 2026): a dispatcher working the dashboard with one

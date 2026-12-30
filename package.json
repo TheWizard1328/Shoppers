@@ -85,7 +85,8 @@
     "check:soft-bands-and-silent-retry": "node scripts/check-soft-bands-and-silent-retry.mjs",
     "check:inferred-windows-never-gate": "node scripts/check-inferred-windows-never-gate.mjs",
     "check:generic-start-stamps": "node scripts/check-generic-start-stamps.mjs",
-    "check:refund-mark-always-lands": "node scripts/check-refund-mark-always-lands.mjs"
+    "check:refund-mark-always-lands": "node scripts/check-refund-mark-always-lands.mjs",
+    "check:owner-defaults-and-first-day-pickups": "node scripts/check-owner-defaults-and-first-day-pickups.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.75",
