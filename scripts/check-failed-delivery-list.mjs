@@ -221,5 +221,43 @@ ok(!/z-\[10001\]/.test(confirm), 'the old in-dialog z-index layer is gone');
 // both actions share this one panel, so retry and return are both covered
 ok(/const isReturn = action === 'return'/.test(confirm), 'one panel serves both Retry and Return');
 
+// ── ONE CREATE PER RETRY (owner report Dec 29 2026) ─────────────────────────
+// "i also got double additions for both the retries I just did"
+const panelSrc = read('src/components/dashboard/FailedDeliveriesDialog.jsx');
+const bannerSrc = read('src/components/dashboard/DispatcherRefundBanner.jsx');
+const codeOnly = (src) => src.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
+ok(!/base44\.entities\.Delivery\.create\(/.test(codeOnly(panelSrc)), 'the panel never creates a delivery twice (no direct entity create)');
+ok(/const created = await createDeliveryLocal\(draft\)/.test(panelSrc), 'the retry is created once, through the offline-first creator');
+ok(/created\?\.id \|\| created\?\.data\?\.id/.test(panelSrc), 'the link id comes from that one create');
+ok(/liveOriginal\?\.retry_delivery_id/.test(panelSrc), 'a failure that already has a retry is never retried again');
+ok(/const executingRef = useRef\(false\)/.test(panelSrc), 'a synchronous lock guards the confirm');
+ok((panelSrc.match(/executingRef\.current = false/g) || []).length === 2, 'both actions release the lock in finally');
+ok(!/base44\.entities\.Delivery\.create\(/.test(codeOnly(bannerSrc)), 'the refund banner Retry has the same single-create fix');
+
+// ── CLOSE ON THE LAST CARD, THEN OPTIMIZE + POLYLINE (owner request) ────────
+// "when the last item is retired or returned in the dialogue it closes and when
+// the dialogue closes after a single retry or return was confirmed we need to
+// optimize and polyline the route(s)"
+ok(/const wasLastCard = \(item\) =>/.test(panelSrc), 'the panel knows when the confirmed card was the last one');
+ok((panelSrc.match(/if \(wasLastCard\(item\)\) closePanel\(\);/g) || []).length === 2, 'retry and return both close the panel on the last card');
+ok(/const closePanel = \(\) => \{\s*flushRouteWork\(\);\s*onClose\?\.\(\);/.test(panelSrc), 'every close path flushes the queued route work');
+ok(/onOpenChange=\{\(v\) => \{ if \(!v\) closePanel\(\); \}\}/.test(panelSrc), 'closing the panel by hand flushes it too');
+ok(/queueRouteWork\(driverId, finalKey, item\.driver_name\)/.test(panelSrc), 'a confirmed retry records the route it landed on');
+ok(/source: 'failed_delivery_retry'/.test(panelSrc), 'the pass runs through the shared coordinator, which also repolylines');
+ok(/currentLocation: isToday \? await readDriverLocation\(job\.driverId\) : null/.test(panelSrc), 'a future route never takes the live fix');
+ok(/includePendingPolylines: !isToday/.test(panelSrc), 'a retry onto another day polylines its pending stops too');
+ok(/performRouteOptimization\(\{/.test(panelSrc), 'the route is optimized');
+// a Return must not be queued a second time: handleCreateReturn already optimized it
+ok(/Nothing queued: handleCreateReturn already optimized/.test(panelSrc), 'a Return is not optimized twice');
+
+// ── THE RETRY IS FILED UNDER THE REAL PATIENT (owner report Dec 29 2026) ────
+// "Juanita Ferris was not created as her actual patient delivery instead it
+// recreated the Royal Alec Hospital(CW) stop."
+ok(/if \(realPatient\?\.id\) draft\.patient_id = realPatient\.id;/.test(panelSrc), 'the retry takes the resolved patient record id');
+ok(/draft\.patient_id = realPatient\.id;\s*\n\s*if \(realPatient\?\.full_name\)/.test(panelSrc), 'the id is set beside the name, not instead of it');
+ok(!/The stop keeps its own location \(a patient stop's coordinates come from/.test(panelSrc), 'the superseded name-only rule is gone from the retry');
+const resolverSrc = read('src/components/utils/secondaryLocationPatient.jsx');
+ok(/draft\.patient_id|SUPERSEDED \(owner direction Dec 29 2026\)/.test(resolverSrc), 'the resolver documents the corrected rule');
+
 console.log(`${n - bad}/${n} assertions pass`);
 process.exit(bad ? 1 : 0);

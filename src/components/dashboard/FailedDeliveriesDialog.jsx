@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { base44 } from "@/api/base44Client";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,8 @@ import { buildRetryDelivery } from "@/components/common/stopCardActionHelpers";
 import { createDeliveryLocal, updateDeliveryLocal } from "@/components/utils/offlineMutations";
 import { syncDeliverySquareCod } from "@/components/utils/squareCodSync";
 import { handleCreateReturn } from "@/components/dashboard/handleCreateReturn";
+import { performRouteOptimization } from "@/components/utils/routeOptimizationCoordinator";
+import { readDriverLocation } from "@/components/utils/nextFlagReset";
 import { resolveActionDateKey, addDaysKey } from "@/components/utils/failedDeliveryList";
 import { edmontonTodayKey } from "@/components/utils/albertaTime";
 import { invalidateRefundBannerReads } from "@/components/utils/refundBannerReads";
@@ -113,6 +115,80 @@ export default function FailedDeliveriesDialog({
     onChanged?.();
   };
 
+  // ── ROUTE WORK AFTER A CONFIRMED ACTION (owner request Dec 29 2026) ────────
+  // OWNER: "when the dialogue closes after a single retry or return was
+  // confirmed we need to optimize and polyline the route(s)." A retry from this
+  // panel used to only create the row: the stop landed on the driver's route
+  // with no sequencing and no geometry. Each confirmed retry now records the
+  // driver+date it landed on, and when the panel closes one optimization pass
+  // runs per recorded route. The pass is the coordinator's, so it sequences and
+  // then repolylines through the single generator, exactly like the stop card's
+  // Retry. A Return needs nothing queued: handleCreateReturn already runs the
+  // optimizer in contest mode for its route (and a merged return changes no stop,
+  // so it deliberately re-optimizes nothing).
+  const pendingRouteWorkRef = useRef(new Map());
+  // Synchronous re-entry lock: React state updates are async, so two taps in the
+  // same tick both passed the old busyId check and created two rows.
+  const executingRef = useRef(false);
+
+  const queueRouteWork = (driverId, dateKey, driverName) => {
+    if (!driverId || !dateKey) return;
+    pendingRouteWorkRef.current.set(`${driverId}|${dateKey}`, {
+      driverId: String(driverId), dateKey: String(dateKey).slice(0, 10), driverName: driverName || ''
+    });
+  };
+
+  const flushRouteWork = () => {
+    const jobs = [...pendingRouteWorkRef.current.values()];
+    pendingRouteWorkRef.current.clear();
+    if (!jobs.length) return;
+    (async () => {
+      for (const job of jobs) {
+        try {
+          const rows = await routeDeliveriesFor(job.driverId, job.dateKey);
+          if (!rows.length) continue;
+          const isToday = job.dateKey === todayKey;
+          const result = await performRouteOptimization({
+            driverId: job.driverId,
+            deliveryDate: job.dateKey,
+            deliveries: rows,
+            patients: patients || null,
+            stores: stores || null,
+            appUsers: appUsers || null,
+            source: 'failed_delivery_retry',
+            bypassDriverStatus: true,
+            preserveExistingOrder: false,
+            // OWNER RULE (Dec 18 2026): a future date ignores the driver's live
+            // location, so the fix is only handed in for today's route.
+            currentLocation: isToday ? await readDriverLocation(job.driverId) : null,
+            clearNextDeliveryLock: true,
+            awaitServerWrite: true,
+            forceRegenerate: false,
+            sequenceActiveOnly: true,
+            // A retry that landed on another day is a FUTURE route: its pending
+            // stops need planned polylines too.
+            includePendingPolylines: !isToday
+          });
+          if (!result?.success) {
+            console.warn('[FailedDeliveries] route work did not complete:', result?.error || result?.reason || 'unknown');
+            continue;
+          }
+          toast.success(`Route re-optimized for ${job.driverName || 'the driver'} · ${dayLabel(job.dateKey)}`);
+        } catch (e) {
+          console.warn('[FailedDeliveries] route work failed:', e?.message || e);
+        }
+      }
+    })();
+  };
+
+  // OWNER: "when the last item is retired or returned in the dialogue it closes."
+  const closePanel = () => {
+    flushRouteWork();
+    onClose?.();
+  };
+
+  const wasLastCard = (item) => !(items || []).some((i) => String(i?.id) !== String(item?.id));
+
   // ── PLAN, THEN CONFIRM (owner request Dec 29 2026) ─────────────────────────
   // Nothing is created on the first tap any more. A tap works out exactly what
   // would happen — the date it lands on, the store Return stop, whether it merges
@@ -158,18 +234,42 @@ export default function FailedDeliveriesDialog({
   };
 
   const executeRetry = async () => {
-    if (!plan || busyId) return;
+    if (!plan || executingRef.current) return;
     const { item, driverId, targetKey: finalKey, realPatient } = plan;
+    executingRef.current = true;
     setBusyId(item.id); setBusyKind('retry');
     try {
+      // OWNER REPORT (Dec 29 2026): "i also got double additions for both the
+      // retries I just did." ROOT CAUSE: the panel called
+      // base44.entities.Delivery.create(draft) and THEN createDeliveryLocal with
+      // the created row. createDeliveryLocal is itself an offline-first creator:
+      // it writes IDB, queues a create mutation and then POSTs the row to the
+      // server on its own, so every retry from this panel landed TWICE. It is now
+      // created exactly once, through createDeliveryLocal, the same call the stop
+      // card's Retry uses; that returns the real server record when online (real
+      // id for the link fields) and the local row plus a queued mutation when not.
       const draft = buildRetryDelivery(item.delivery, item.tracking_number || item.delivery?.tracking_number, item.delivery?.delivery_date, finalKey);
-      // The stop keeps its own location (a patient stop's coordinates come from
-      // its patient record) and carries the real patient's name for labels.
+      // OWNER REPORT (Dec 29 2026): "Juanita Ferris was not created as her
+      // actual patient delivery instead it recreated the Royal Alec Hospital(CW)
+      // stop." w808 carried only the NAME, and patient_name is not even a
+      // Delivery field, so the redelivery stayed filed against the hospital
+      // placeholder patient and the map drew the hospital stop again. patient_id
+      // is the one patient field the entity has, so a secondary-location drop
+      // resolves back to the real patient's own record and the RETRY is filed
+      // under that record. (The confirm panel already showed her record's
+      // address; this is what makes the created stop match it.)
+      if (realPatient?.id) draft.patient_id = realPatient.id;
       if (realPatient?.full_name) draft.patient_name = realPatient.full_name;
-      const created = await base44.entities.Delivery.create(draft);
-      const newId = String(created?.id || '');
+      // Idempotency: if this failure already has a retry, never make a second.
+      const liveOriginal = await base44.entities.Delivery.get(item.id).catch(() => null);
+      if (liveOriginal?.retry_delivery_id) {
+        setPlan(null);
+        finish('That delivery already has a retry');
+        return;
+      }
+      const created = await createDeliveryLocal(draft);
+      const newId = String(created?.id || created?.data?.id || '');
       if (!newId) throw new Error('The redelivery was not created');
-      createDeliveryLocal({ ...draft, ...created }).catch(() => null);
 
       const amount = Number(item.delivery?.cod_total_amount_required || 0) || 0;
       const nowIso = new Date().toISOString();
@@ -190,10 +290,13 @@ export default function FailedDeliveriesDialog({
         }).catch(() => null);
       }
       setPlan(null);
+      queueRouteWork(driverId, finalKey, item.driver_name);
       finish(`Re-added to ${item.driver_name || 'the driver'}'s route for ${dayLabel(finalKey)}`);
+      if (wasLastCard(item)) closePanel();
     } catch (e) {
       toast.error(e?.message || 'Could not retry this delivery');
     } finally {
+      executingRef.current = false;
       setBusyId(null); setBusyKind(null);
     }
   };
@@ -236,8 +339,9 @@ export default function FailedDeliveriesDialog({
   };
 
   const executeReturn = async () => {
-    if (!plan || busyId) return;
+    if (!plan || executingRef.current) return;
     const { item, driverId, targetKey, store, returnPatient, realPatient, routeDeliveries } = plan;
+    executingRef.current = true;
     setBusyId(item.id); setBusyKind('return');
     try {
       await handleCreateReturn(
@@ -256,10 +360,14 @@ export default function FailedDeliveriesDialog({
         }
       );
       setPlan(null);
+      // Nothing queued: handleCreateReturn already optimized and repolylined
+      // this route (a merged return changes no stop, so it rightly does not).
       finish(`Return created for ${item.driver_name || 'the driver'} on ${dayLabel(targetKey)}`);
+      if (wasLastCard(item)) closePanel();
     } catch (e) {
       toast.error(e?.message || 'Could not create the return');
     } finally {
+      executingRef.current = false;
       setBusyId(null); setBusyKind(null);
     }
   };
@@ -267,7 +375,7 @@ export default function FailedDeliveriesDialog({
 
 
   return (
-    <Dialog open={open} onOpenChange={(v) => { if (!v) onClose?.(); }}>
+    <Dialog open={open} onOpenChange={(v) => { if (!v) closePanel(); }}>
       <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto p-0">
         <DialogHeader className="sticky top-0 z-10 border-b border-surface bg-card px-4 py-3">
           <DialogTitle className="flex items-center gap-2 text-sm font-semibold text-body">

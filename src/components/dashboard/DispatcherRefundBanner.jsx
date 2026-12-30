@@ -402,10 +402,14 @@ export default function DispatcherRefundBanner({ currentUser, inline = false, fl
       const draft = buildRetryDelivery(d, d.tracking_number, d.delivery_date, today);
       draft.status = 'pending';
       draft.delivery_date = today;
-      const created = await base44.entities.Delivery.create(draft);
-      const newId = String(created?.id || '');
+      // OWNER REPORT (Dec 29 2026, failed-delivery panel): creating with
+      // base44.entities.Delivery.create and then handing the row to
+      // createDeliveryLocal adds the delivery TWICE, because createDeliveryLocal
+      // is itself an offline-first creator that POSTs the row on its own. One
+      // call only, exactly like the stop card's Retry.
+      const created = await createDeliveryLocal(draft);
+      const newId = String(created?.id || created?.data?.id || '');
       if (!newId) throw new Error('The redelivery was not created');
-      createDeliveryLocal({ ...draft, ...created }).catch(() => null);
       // The request belongs to the failed original: clear it, drop the Refund
       // payment row, and link the redelivery so the balances math knows one
       // charge covers both (cod_retry_delivery_id is the existing retry pair).

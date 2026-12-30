@@ -14,10 +14,13 @@
  * Ferris" records across three stores and three addresses. A name that matches
  * more than one record at the store is refused rather than guessed.
  *
- * The stop's LOCATION always stays the failed stop's own (the hospital): a
- * patient stop's coordinates come from its patient record, so filing the retry
- * under the patient's home record would send the driver to her house instead of
- * the hospital ward the meds are waiting in.
+ * SUPERSEDED (owner direction Dec 29 2026): "Juanita Ferris was not created as
+ * her actual patient delivery instead it recreated the Royal Alec Hospital(CW)
+ * stop." w808 kept the failed stop's own location and carried only the name, so
+ * the redelivery stayed the hospital placeholder. The resolved record is now
+ * used as the retry's patient_id: a patient stop's coordinates come from its
+ * patient record, so the redelivery is filed, labelled and drawn as the real
+ * patient's delivery at her own address.
  */
 import { base44 } from '@/api/base44Client';
 import { extractForName } from './failedDeliveryList';
