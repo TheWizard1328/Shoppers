@@ -623,21 +623,6 @@ async function _performRouteOptimizationInner({
       });
       }
 
-      if (!engineResult?.success) {
-        console.error(`[RouteOptimization] ${source} — engine FAILED:`, engineResult?.error || 'unknown');
-        // Engine failed — return failure so the caller can show an error.
-        // Previously this was "non-fatal" which caused silent optimization failures:
-        // no stop_order updates, no polylines, no ETAs — and the caller had no idea.
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('optimizationRunning', { detail: { driverId, deliveryDate, active: false } }));
-          window.dispatchEvent(new CustomEvent('routeOptimizationComplete', { detail: { source, driverId, deliveryDate, optimizedCount: null, error: engineResult?.error || 'engine_failed' } }));
-        }
-        return { success: false, error: engineResult?.error || 'Engine failed to optimize route', freshDeliveries: resolvedDeliveries || [] };
-      } else {
-        const _polyCount = (engineResult.writeBatch || []).filter(w => w.data?.encoded_polyline != null).length;
-        console.log(`[RouteOptimization] ${source} — engine SUCCESS: ${engineResult.optimizedCount} stops, routeChanged=${engineResult.routeChanged}, writeBatch=${engineResult.writeBatch?.length}, withPolylines=${_polyCount}, usedFallbackOrdering=${engineResult.usedFallbackOrdering}`);
-      }
-
       if (polylineOnly === true) {
         // The panel already wrote the admin's order to stop_order, so there is nothing for
         // a sequencer to decide. An EMPTY writeBatch is deliberate: it makes the anchor
@@ -658,6 +643,22 @@ async function _performRouteOptimizationInner({
         };
         console.warn(`[RouteOptimization] ${source} — POLYLINE-ONLY: no client, server or AI engine ran; the generator draws the admin's order`);
       }
+
+      if (!engineResult?.success) {
+        console.error(`[RouteOptimization] ${source} — engine FAILED:`, engineResult?.error || 'unknown');
+        // Engine failed — return failure so the caller can show an error.
+        // Previously this was "non-fatal" which caused silent optimization failures:
+        // no stop_order updates, no polylines, no ETAs — and the caller had no idea.
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('optimizationRunning', { detail: { driverId, deliveryDate, active: false } }));
+          window.dispatchEvent(new CustomEvent('routeOptimizationComplete', { detail: { source, driverId, deliveryDate, optimizedCount: null, error: engineResult?.error || 'engine_failed' } }));
+        }
+        return { success: false, error: engineResult?.error || 'Engine failed to optimize route', freshDeliveries: resolvedDeliveries || [] };
+      } else {
+        const _polyCount = (engineResult.writeBatch || []).filter(w => w.data?.encoded_polyline != null).length;
+        console.log(`[RouteOptimization] ${source} — engine SUCCESS: ${engineResult.optimizedCount} stops, routeChanged=${engineResult.routeChanged}, writeBatch=${engineResult.writeBatch?.length}, withPolylines=${_polyCount}, usedFallbackOrdering=${engineResult.usedFallbackOrdering}`);
+      }
+
 
       optimizeData = engineResult;
 

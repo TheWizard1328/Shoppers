@@ -50,6 +50,19 @@ ok('a polyline-only apply hands the write path an empty batch so the repolyline 
 ok('the Quick Adjustments apply requests polylineOnly', /polylineOnly: true,/.test(dialogs));
 ok('the repolyline chains in stop_order', /sort\(\(a, b\) => \(Number\(a\.stop_order\)/.test(repLine));
 
+// A POLYLINE-ONLY APPLY MUST NOT DIE ON THE ENGINE GATE (owner report Dec 30 2026:
+// "i just did a manual route reorder and the order is correct but the polyline did
+// not get redrawn to the new order"). His device logged
+// "[RouteOptimization] admin_reset_polylines — engine FAILED: unknown": polylineOnly
+// skips the client engine by design, so engineResult was undefined and the success
+// gate fired before the synthetic result was built, returning early with no redraw.
+const iPoly = coord.indexOf('if (polylineOnly === true) {');
+const iGate = coord.indexOf('if (!engineResult?.success) {');
+ok('the polyline-only result is built before the engine success gate', iPoly > 0 && iGate > 0 && iPoly < iGate);
+ok('the polyline-only result declares success', /if \(polylineOnly === true\) \{[\s\S]{0,900}?success: true,/.test(coord));
+ok('the redraw receives the resolved deliveries', /deliveries: _flagNormalizedDeliveries,/.test(coord));
+ok('no engine leg-count gate survives before the redraw', !/_enginePolyLegs\s*>\s*0/.test(coord));
+
 console.log('');
 if (fails.length) { console.log(`check:manual-order-preserved — ${pass} passed, ${fails.length} failed`); fails.forEach((f) => console.log(`  FAIL ${f}`)); process.exit(1); }
 console.log(`check:manual-order-preserved — ${pass} passed, 0 failed`);
