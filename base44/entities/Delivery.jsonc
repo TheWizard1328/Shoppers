@@ -164,6 +164,10 @@
       "type": "number",
       "description": "The COD amount that was refunded (kept for display after the amount to collect is cleared)"
     },
+    "cod_refunded_tender": {
+      "type": "string",
+      "description": "How the refunded COD's money was originally collected (credit / debit / cash). Written by refundCodDelivery and markFailedCodRefunded so the balance math knows whether the refund belongs back on the store card; an empty value is read as 'money was on the card'."
+    },
     "cod_refund_requested": {
       "type": "boolean",
       "description": "True when a driver picked the Refund collection type on this delivery's stop card. The COD needs a refund, so the assigned dispatcher sees the red pending refund badge at the top of the dashboard until it is marked Refunded on Square Balances (or the collection type is changed away from Refund)"

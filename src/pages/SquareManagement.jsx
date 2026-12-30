@@ -269,8 +269,9 @@ const finalDataHasCompleteTxMirror = (res, rows) =>
     if (!deliveryId) return;
     const failed = String(row?.rawDelivery?.status || '').toLowerCase() === 'failed';
     if (type === 'Refunded' && failed) {
-      await markFailedCodRefunded(deliveryId, currentUser?.id || null);
-      toast.success('Marked refunded — amount returned to the card balance');
+      const markRes = await markFailedCodRefunded(deliveryId, currentUser?.id || null);
+      if (markRes?.ok === true) toast.success(markRes.message || 'Marked refunded — amount returned to the card balance');
+      else toast.error(markRes?.message || 'Could not mark the COD as refunded');
     } else if (type === 'Refunded') {
       const res = await refundCodDelivery({ deliveryId });
       if (res.ok) toast.success(res.message); else toast.error(res.message);

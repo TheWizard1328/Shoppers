@@ -1262,11 +1262,18 @@ Funds are now available on the ${locName(x.loc_id)} card.`;
 // appeared before).
 export async function loadFailedRefundMarksMap() {
   const rows = await getAppSettingRows(FAILED_REFUND_MARKS_KEY).catch(() => []);
-  const rec = (rows || []).filter(Boolean).sort((a, b) => String(b?.updated_date || '').localeCompare(String(a?.updated_date || '')))[0];
-  const val = rec?.setting_value;
+  // MERGE EVERY ROW (Dec 30 2026): two rows carry this key (a duplicate has sat
+  // there since Oct 15), and reading only the newest meant a device that updated
+  // the older one wrote marks nobody could see.
   const out = {};
-  for (const [k, v] of Object.entries(val && typeof val === 'object' ? val : {})) {
-    if (v && typeof v === 'object' && (v.at || v.refundedAt)) out[k] = { at: v.at || v.refundedAt, by: v.by || null };
+  for (const rec of (rows || []).filter(Boolean)) {
+    const val = rec?.setting_value;
+    for (const [k, v] of Object.entries(val && typeof val === 'object' ? val : {})) {
+      if (!v || typeof v !== 'object' || !(v.at || v.refundedAt)) continue;
+      const at = v.at || v.refundedAt;
+      const prev = out[k];
+      if (!prev || String(at) > String(prev.at)) out[k] = { at, by: v.by || null };
+    }
   }
   return out;
 }
@@ -1274,34 +1281,61 @@ export async function loadFailedRefundMarksMap() {
 // Mark a FAILED COD as refunded (owner clicks the red Failed badge). Idempotent
 // upsert into the AppSettings record — safe to call repeatedly.
 export async function markFailedCodRefunded(deliveryId, byId = null) {
-  if (!deliveryId) return null;
+  if (!deliveryId) return { ok: false, message: 'No delivery to mark' };
   const key = String(deliveryId);
+  // ── OWNER REPORT (Dec 30 2026): "I've tried to mark this delivery as
+  // officially refunded five times but it won't go." ───────────────────────
+  // The mark used to be written to AppSettings FIRST and then `return existing`
+  // on any later call, so the first click that failed to stamp the delivery made
+  // the button dead forever: the map said refunded, the delivery said nothing,
+  // and the page kept painting the row as Refunding from cod_refund_requested
+  // (Bibloh Abdul Rauf, $12.06, 5 attempts, delivery never written since Dec 28).
+  // The delivery stamp is now the gate and the map is bookkeeping only, so a
+  // retry always repairs a half-finished mark.
+  const at = new Date().toISOString();
   const existing = await loadFailedRefundMarksMap().catch(() => ({}));
-  if (existing[key]) return existing;
-  const next = { ...existing, [key]: { at: new Date().toISOString(), by: byId || null } };
-  // OWNER REPORT (Nov 24 2026): the manual mark used to live only in AppSettings, so the
-  // delivery itself never said Refunded — nothing could render a Refunded state. Stamp the
-  // delivery too (amount + tender kept for display; a failed COD was refunded back to the
-  // card, so the tender is credit).
+  // READ THE DELIVERY, NEVER TRUST A COLD READ: a hot entity read budget makes
+  // filter() resolve empty (the log showed "read budget hot — 148 reads in 60s"),
+  // which silently skipped the stamp. Fall back to the local mirror.
+  let d = null;
   try {
-    const rows = await base44.entities.Delivery.filter({ id: key }, undefined, 1, 0).catch(() => []);
-    const d = (rows || [])[0];
-    if (d && !d.cod_refunded_at) {
-      const amt = Number(d.cod_total_amount_required || 0);
-      await base44.entities.Delivery.update(key, {
-        cod_refunded_at: next[key].at,
-        cod_refunded_amount: amt,
-        cod_refunded_tender: 'credit'
-      }).catch(() => {});
-      await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, [{ ...d, cod_refunded_at: next[key].at, cod_refunded_amount: amt, cod_refunded_tender: 'credit' }]).catch(() => {});
-      invalidateIdbReadCache('deliveries');
+    const rows = await base44.entities.Delivery.filter({ id: key }, undefined, 1, 0);
+    d = (rows || [])[0] || null;
+  } catch (e) { d = null; }
+  if (!d) {
+    try {
+      const local = await getAllDeliveriesIdb();
+      d = (local || []).find((x) => String(x?.id || '') === key) || null;
+    } catch (e) { d = null; }
+  }
+  if (!d) return { ok: false, message: 'Could not read that delivery — try again' };
+  const alreadyStamped = !!String(d.cod_refunded_at || '');
+  if (!alreadyStamped) {
+    const amt = Number(d.cod_total_amount_required || 0);
+    const payload = {
+      cod_refunded_at: at,
+      cod_refunded_amount: amt,
+      cod_refunded_tender: 'credit',
+    };
+    try {
+      // NEVER SWALLOWED (owner report above): a failed write must surface, or the
+      // row stays Refunding while the toast claims success.
+      await base44.entities.Delivery.update(key, payload);
+    } catch (e) {
+      return { ok: false, message: `Could not mark the COD refunded: ${e?.message || 'save failed'}` };
     }
-  } catch { /* the AppSettings mark alone still releases and credits the row */ }
-  const rows = await getAppSettingRows(FAILED_REFUND_MARKS_KEY).catch(() => []);
-  const rec = (rows || []).filter(Boolean).sort((a, b) => String(b?.updated_date || '').localeCompare(String(a?.updated_date || '')))[0];
-  if (rec?.id) await base44.entities.AppSettings.update(rec.id, { setting_value: next });
-  else await base44.entities.AppSettings.create({ setting_key: FAILED_REFUND_MARKS_KEY, setting_value: next, description: 'Manual Refunded marks — {at, by} per failed delivery; clicking the Failed badge releases the COD back onto the card balance' });
-  return next;
+    await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, [{ ...d, ...payload }]).catch(() => {});
+    invalidateIdbReadCache('deliveries');
+  }
+  // BOOKKEEPING ONLY — never a reason to skip the stamp above.
+  const next = { ...existing, [key]: existing[key] || { at: alreadyStamped ? String(d.cod_refunded_at) : at, by: byId || null } };
+  try {
+    const rows = await getAppSettingRows(FAILED_REFUND_MARKS_KEY).catch(() => []);
+    const rec = (rows || []).filter(Boolean).sort((a, b) => String(b?.updated_date || '').localeCompare(String(a?.updated_date || '')))[0];
+    if (rec?.id) await base44.entities.AppSettings.update(rec.id, { setting_value: next });
+    else await base44.entities.AppSettings.create({ setting_key: FAILED_REFUND_MARKS_KEY, setting_value: next, description: 'Manual Refunded marks — {at, by} per failed delivery; clicking the Failed badge releases the COD back onto the card balance' });
+  } catch (e) { /* the delivery stamp above is what releases the row */ }
+  return { ok: true, message: 'Marked refunded — amount returned to the card balance' };
 }
 
 function windowSinceFor(cfg) {

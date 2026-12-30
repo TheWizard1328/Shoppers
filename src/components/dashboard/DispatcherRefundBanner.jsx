@@ -465,7 +465,8 @@ export default function DispatcherRefundBanner({ currentUser, inline = false, fl
         const res = await refundCodDelivery({ deliveryId: id });
         if (!res?.ok) throw new Error(res?.message || 'Could not mark that COD refunded');
       } else {
-        await markFailedCodRefunded(id, currentUser?.id || null);
+        const markRes = await markFailedCodRefunded(id, currentUser?.id || null);
+        if (!markRes || markRes.ok !== true) throw new Error(markRes?.message || 'Could not mark that COD refunded');
       }
       setRows((prev) => prev.filter((r) => String(r?.id || '') !== id));
       // The write just changed the answer, so every mounted copy drops its shared

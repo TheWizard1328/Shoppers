@@ -84,7 +84,8 @@
     "check:travel-mode-reopt": "node scripts/check-travel-mode-reopt.mjs",
     "check:soft-bands-and-silent-retry": "node scripts/check-soft-bands-and-silent-retry.mjs",
     "check:inferred-windows-never-gate": "node scripts/check-inferred-windows-never-gate.mjs",
-    "check:generic-start-stamps": "node scripts/check-generic-start-stamps.mjs"
+    "check:generic-start-stamps": "node scripts/check-generic-start-stamps.mjs",
+    "check:refund-mark-always-lands": "node scripts/check-refund-mark-always-lands.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.75",

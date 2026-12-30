@@ -965,14 +965,23 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
   // failed delivery from the Uncollected lists and releases its amount back
   // onto the card estimate. Idempotent server-side; local recompute follows.
   const markFailedRefunded = useCallback(async (deliveryId) => {
-    if (!currentUser || !deliveryId) return;
+    if (!currentUser || !deliveryId) return false;
     try {
-      await markFailedCodRefunded(deliveryId, currentUser?.id || null);
-      toast.success('Marked refunded — amount returned to the card balance');
+      // HONOUR THE RESULT (owner report Dec 30 2026: five clicks, no change):
+      // the mark used to toast success even when the delivery write failed.
+      const res = await markFailedCodRefunded(deliveryId, currentUser?.id || null);
+      if (!res || res.ok !== true) {
+        toast.error(res?.message || 'Could not mark the COD as refunded');
+        return false;
+      }
+      toast.success(res.message || 'Marked refunded — amount returned to the card balance');
       computeLocalOutstandingRef.current?.();
-      computeCodCollectedTodayRef.current?.();} catch (e) {
+      computeCodCollectedTodayRef.current?.();
+      return true;
+    } catch (e) {
       console.error('markFailedRefunded failed:', e);
       toast.error('Could not mark the COD as refunded');
+      return false;
     }
   }, [currentUser]);
 
