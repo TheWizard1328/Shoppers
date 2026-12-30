@@ -172,10 +172,14 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
         // OWNER RULE (Nov 30 2026): the stamp names the day the RETURN was
         // placed (Today / Tomorrow's date), matching the confirm dialog.
         const _retNote = appendDatedNote(originalDelivery?.delivery_notes, dmrReturn ? '[DMR Return]' : '[Returned]', returnedStampSuffix(originalDelivery?.delivery_date, routeDate));
-        if (_retNote !== String(originalDelivery?.delivery_notes || '').trim()) {
-          updateDeliveryLocal(originalDelivery.id, { delivery_notes: _retNote }, { skipSmartRefresh: true }).catch(() => null);
-          base44.entities.Delivery.update(originalDelivery.id, { delivery_notes: _retNote }).catch(() => null);
-        }
+        // EVERY RETURN LINKS ITS ORIGINAL (owner rule Dec 29 2026): returned_at
+        // is written for all deliveries, not only COD ones (cod_returned_at
+        // stays the COD audit stamp), so the failed-deliveries list reads a
+        // return from data instead of hunting the note text.
+        const _retPatch = { returned_at: new Date().toISOString() };
+        if (_retNote !== String(originalDelivery?.delivery_notes || '').trim()) _retPatch.delivery_notes = _retNote;
+        updateDeliveryLocal(originalDelivery.id, _retPatch, { skipSmartRefresh: true }).catch(() => null);
+        base44.entities.Delivery.update(originalDelivery.id, _retPatch).catch(() => null);
       }
 
       invalidate('Delivery');

@@ -365,6 +365,19 @@ export function useStopCardStartActions({
             updateDeliveryLocal(delivery.id, _retryStamp, { skipSmartRefresh: true }).catch(() => null);
             base44.entities.Delivery.update(delivery.id, _retryStamp).catch(() => null);
           }
+          // EVERY RETRY LINKS ITS ORIGINAL (owner rule Dec 29 2026). The COD
+          // stamp above is gated on a COD, so a non-COD failure kept no durable
+          // trace of its retry (only the "[Retried] Today" note), and the
+          // failed-deliveries list could not tell a retried failure from an
+          // abandoned one. retried_at / retry_delivery_id are written for all.
+          {
+            const _linkStamp = {
+              retried_at: new Date().toISOString(),
+              ...(retryDeliveryId ? { retry_delivery_id: retryDeliveryId } : {})
+            };
+            updateDeliveryLocal(delivery.id, _linkStamp, { skipSmartRefresh: true }).catch(() => null);
+            base44.entities.Delivery.update(delivery.id, _linkStamp).catch(() => null);
+          }
           await ensureDriverOnline();
           // Run the route optimizer + polyline generator on the RETRY delivery's date (retryDate),
           // NOT the original delivery's date or the driver's selected date. buildRetryDelivery

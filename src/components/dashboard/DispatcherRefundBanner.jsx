@@ -418,6 +418,8 @@ export default function DispatcherRefundBanner({ currentUser, inline = false, fl
         ...(kept.length ? { cod_payments: kept } : {}),
         cod_retried_at: now.toISOString(),
         cod_retry_delivery_id: newId,
+        retried_at: now.toISOString(),
+        retry_delivery_id: newId,
         cod_retried_amount: amount,
         delivery_notes: `${String(d.delivery_notes || '').trim()}\n[Retried] Refund request removed — re-sent as a pending delivery for ${today}.`.trim(),
       };

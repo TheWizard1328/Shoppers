@@ -7,6 +7,8 @@ import { Calendar } from "@/components/ui/calendar";
 import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Calendar as CalendarIcon, Clock, Truck, Plus, ChevronUp, ChevronDown, Settings, Binoculars, Map as MapIcon, Store, ArrowUp, ArrowDown } from "lucide-react";
+import FailedDeliveriesDialog from "@/components/dashboard/FailedDeliveriesDialog";
+import { useFailedDeliveryList } from "@/components/dashboard/useFailedDeliveryList";
 import { Link } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 
@@ -290,6 +292,28 @@ export default function StatsPanel({
     }
     setEditingDelivery(null);
     setShowDeliveryForm(true);
+  };
+
+  // ── FAILED-DELIVERIES PANEL (owner feature, Dec 29 2026) ────────────────────
+  // The last 7 days of failures with no matching retry or return. The green plus
+  // keeps its tap (add delivery); holding it opens the panel. Drivers see only
+  // their own list, the App Owner sees every driver - the hook decides.
+  const failedList = useFailedDeliveryList(currentUser);
+  const [failedPanelOpen, setFailedPanelOpen] = useState(false);
+  const failedHoldRef = useRef({ timer: null, fired: false });
+  const FAILED_HOLD_MS = 650;
+  const startFailedHold = () => {
+    if (!failedList.count) return;
+    failedHoldRef.current.fired = false;
+    clearTimeout(failedHoldRef.current.timer);
+    failedHoldRef.current.timer = setTimeout(() => {
+      failedHoldRef.current.fired = true;
+      setFailedPanelOpen(true);
+    }, FAILED_HOLD_MS);
+  };
+  const cancelFailedHold = () => {
+    clearTimeout(failedHoldRef.current.timer);
+    failedHoldRef.current.timer = null;
   };
 
   const [travelModeDialogOpen, setTravelModeDialogOpen] = useState(false);
@@ -1013,12 +1037,24 @@ export default function StatsPanel({
               </Popover>
 
               <Button
-                  onClick={openAddDeliveryGuarded}
+                  onClick={() => { if (failedHoldRef.current.fired) { failedHoldRef.current.fired = false; return; } openAddDeliveryGuarded(); }}
+                  onPointerDown={startFailedHold}
+                  onPointerUp={cancelFailedHold}
+                  onPointerLeave={cancelFailedHold}
+                  onPointerCancel={cancelFailedHold}
+                  onContextMenu={(e) => { if (failedList.count) e.preventDefault(); }}
                   size="sm"
                   className={`relative h-8 w-8 p-0 transition-colors ${pastDateAddGuard.blocked || currentUser?.status === 'inactive' && isDriver && !isAdmin ? 'bg-slate-300 cursor-not-allowed' : hasRateLimitError ? 'bg-red-500 hover:bg-red-600' : isDemoModeActive ? 'bg-blue-500 hover:bg-blue-600' : 'bg-emerald-500 hover:bg-emerald-600'}`}
                   disabled={pastDateAddGuard.blocked || (isDateFinished && !isAdmin) || currentUser?.status === 'inactive' && isDriver && !isAdmin}
                   title={pastDateAddGuard.blocked ? pastDateAddGuard.message : currentUser?.status === 'inactive' && isDriver && !isAdmin ? 'Inactive drivers cannot add deliveries' : isDateFinished && !isAdmin ? 'This past route is finished' : hasRateLimitError ? 'Rate limit detected - please wait' : isDemoModeActive ? 'Add demo delivery' : 'Add delivery'}>
                 <Plus className="w-4 h-4" />
+                {failedList.count > 0 &&
+                  <span
+                    title={`${failedList.count} failed deliver${failedList.count === 1 ? 'y' : 'ies'} with no retry or return — hold for the list`}
+                    className="absolute -left-1 -top-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-red-600 px-0.5 text-[9px] font-bold leading-none text-white ring-1 ring-white dark:ring-slate-900">
+                    F
+                  </span>
+                  }
                 {isDemoModeActive && !hasRateLimitError &&
                   <span className="absolute -right-0.5 -top-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-white dark:bg-slate-900 text-[8px] font-bold leading-none text-blue-600">
                     D
@@ -1561,6 +1597,23 @@ export default function StatsPanel({
             isAdmin={isAdmin}
             isDispatcher={isDispatcher} />
         </div>
+
+        {/* FailedDeliveriesDialog (owner feature Dec 29 2026): held open from the
+            green plus. Also outside AnimatePresence so collapsing the stats card
+            never closes it mid-action. */}
+        {failedList.scope.allowed &&
+        <FailedDeliveriesDialog
+          open={failedPanelOpen}
+          onClose={() => setFailedPanelOpen(false)}
+          items={failedList.items}
+          currentUser={currentUser}
+          selectedDateKey={String(selectedDateStr || '').slice(0, 10) || String(selectedDate || '').slice(0, 10)}
+          stores={stores || []}
+          appUsers={appUsers || []}
+          patients={patients || []}
+          setIsEntityUpdating={setIsEntityUpdating}
+          updateDeliveriesLocally={updateDeliveriesLocally}
+          onChanged={() => failedList.refresh()} />}
 
         {/* TravelModeDialog rendered OUTSIDE AnimatePresence so it survives StatsCard collapse */}
         {isDriver && !isAllDriversMode && travelModeDialogOpen &&

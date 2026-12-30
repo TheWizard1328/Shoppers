@@ -69,6 +69,9 @@ const FALLBACK_ALLOWED_FIELDS = new Set([
   'cod_card_spend_expected',
   'cod_returned_at',
   'cod_retried_at',
+  'retried_at',
+  'retry_delivery_id',
+  'returned_at',
   'cod_retried_amount',
   'cod_retry_delivery_id',
   // Refund request (owner request Dec 18 2026): a driver picking the Refund

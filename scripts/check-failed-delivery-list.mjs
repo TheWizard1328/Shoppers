@@ -1,0 +1,120 @@
+// Guard: the failed-deliveries list (owner feature, Dec 29 2026).
+// Spec: last 7 days of failures with no matching retry and no matching return,
+// one card per failure chain carrying the most recent date, a red F on the stats
+// card's green plus when the list is non-empty, and a hold that opens the panel
+// with Retry and Return per card. Access is drivers (own) and the App Owner (all).
+import fs from 'node:fs';
+import {
+  buildFailedDeliveryList, hasMatchingRetry, hasMatchingReturn,
+  addDaysKey, isRouteFinished, resolveActionDateKey, FAILED_LIST_WINDOW_DAYS
+} from '../src/components/utils/failedDeliveryList.js';
+
+let n = 0, bad = 0;
+const ok = (c, m) => { n++; if (!c) { bad++; console.error('FAIL', m); } };
+const read = (p) => fs.readFileSync(p, 'utf8');
+const TODAY = '2026-12-29';
+
+// ── 1. durable link fields exist ────────────────────────────────────────────
+const schema = read('base44/entities/Delivery.jsonc');
+for (const f of ['retried_at', 'retry_delivery_id', 'returned_at']) {
+  ok(new RegExp(`"${f}": \\{`).test(schema), `schema declares ${f}`);
+}
+ok(/retried_at/.test(read('src/components/utils/deliveryPayloadSanitizer.jsx')), 'sanitizer whitelists retried_at');
+ok(/returned_at/.test(read('src/components/utils/deliveryPayloadSanitizer.jsx')), 'sanitizer whitelists returned_at');
+const rt = read('src/components/utils/realtimeSync.jsx');
+ok(/retried_at/.test(rt) && /retry_delivery_id/.test(rt) && /returned_at/.test(rt), 'realtimeSync preserves the three link fields');
+
+// ── 2. every retry and return stamps them ───────────────────────────────────
+const start = read('src/components/common/stopCardStartActions.js');
+const linkAt = start.indexOf('retried_at: new Date().toISOString()');
+const codGate = start.indexOf('if ((delivery.cod_total_amount_required || 0) > 0) {');
+ok(linkAt > -1, 'stop card retry stamps retried_at');
+ok(linkAt > codGate, 'the retried_at stamp sits OUTSIDE the COD-only branch');
+ok(/retry_delivery_id: retryDeliveryId/.test(start.slice(linkAt)), 'stop card retry stamps retry_delivery_id');
+ok(/retried_at: now.toISOString\(\)/.test(read('src/components/dashboard/DispatcherRefundBanner.jsx')), 'refund-panel retry stamps retried_at');
+const ret = read('src/components/dashboard/handleCreateReturn.jsx');
+ok(/const _retPatch = \{ returned_at: new Date\(\).toISOString\(\) \}/.test(ret), 'handleCreateReturn stamps returned_at');
+ok(/_retPatch/.test(ret) && /updateDeliveryLocal\(originalDelivery\.id, _retPatch/.test(ret), 'the return stamp is actually written');
+ok(/returned_at: new Date\(\)\.toISOString\(\)/.test(read('src/components/common/stopCardReturnActions.js')), 'stop card return stamps returned_at');
+
+// ── 3. matching reads data first, notes only as legacy fallback ─────────────
+ok(hasMatchingRetry({ retried_at: 'x' }), 'retried_at means retried');
+ok(hasMatchingRetry({ retry_delivery_id: 'abc' }), 'retry_delivery_id means retried');
+ok(hasMatchingRetry({ cod_retried_at: 'x' }), 'legacy cod_retried_at means retried');
+ok(hasMatchingRetry({ delivery_notes: 'x [Retried] Today' }), 'legacy [Retried] note means retried');
+ok(!hasMatchingRetry({ delivery_notes: '[FAILED] Patient Unavailable' }), 'a plain failure is not retried');
+ok(hasMatchingReturn({ returned_at: 'x' }), 'returned_at means returned');
+ok(hasMatchingReturn({ cod_returned_at: 'x' }), 'legacy cod_returned_at means returned');
+ok(hasMatchingReturn({ delivery_notes: '[FAILED] Refused\n[Returned] [Today]' }), 'legacy [Returned] note means returned');
+ok(hasMatchingReturn({ delivery_notes: '[DMR Return] Today' }), 'legacy [DMR Return] note means returned');
+
+// ── 4. the list itself ──────────────────────────────────────────────────────
+const f = (id, day, extra = {}) => ({ id, status: 'failed', delivery_date: day, driver_id: 'drv1', driver_name: 'Robert', patient_name: 'Pat', ...extra });
+const list = buildFailedDeliveryList({
+  todayKey: TODAY,
+  deliveries: [
+    f('open-today', '2026-12-29'),
+    f('open-old', '2026-12-23'),
+    f('too-old', '2026-12-20'),
+    f('returned', '2026-12-28', { returned_at: 'x' }),
+    f('returned-legacy', '2026-12-28', { delivery_notes: '[Returned] [Today]' }),
+    f('retried', '2026-12-27', { retry_delivery_id: 'r1' }),
+    f('retried-legacy', '2026-12-27', { cod_retried_at: 'x' }),
+    f('interstore', '2026-12-28', { _interstore_source_id: 's1' }),
+    f('completed', '2026-12-28', { status: 'completed' }),
+    f('other-driver', '2026-12-28', { driver_id: 'drv2' })
+  ]
+});
+const ids = list.map((r) => r.id);
+ok(ids.includes('open-today') && ids.includes('open-old'), 'unresolved failures in the window are listed');
+ok(!ids.includes('too-old'), 'a failure older than the window is not listed');
+ok(!ids.includes('returned') && !ids.includes('returned-legacy'), 'a returned failure leaves the list (both stamps)');
+ok(!ids.includes('retried') && !ids.includes('retried-legacy'), 'a retried failure leaves the list (both stamps)');
+ok(!ids.includes('interstore'), 'a store-to-store leg is not a patient failure');
+ok(!ids.includes('completed'), 'only failures are listed');
+ok(ids.includes('other-driver'), 'the owner sees every driver');
+ok(list[0].delivery_date >= list[list.length - 1].delivery_date, 'newest failure first');
+const scoped = buildFailedDeliveryList({ todayKey: TODAY, deliveries: [f('a', '2026-12-28'), f('b', '2026-12-28', { driver_id: 'drv2' })], driverId: 'drv1' });
+ok(scoped.length === 1 && scoped[0].id === 'a', 'a driver sees only their own failures');
+ok(FAILED_LIST_WINDOW_DAYS === 7, 'the window is 7 days');
+
+// one card per chain: the original drops when its retry exists, and the failed
+// retry becomes the single card carrying the newer date
+const chain = buildFailedDeliveryList({
+  todayKey: TODAY,
+  deliveries: [
+    f('orig', '2026-12-24', { retried_at: 'x', retry_delivery_id: 'retry1' }),
+    f('retry1', '2026-12-27')
+  ]
+});
+ok(chain.length === 1 && chain[0].id === 'retry1' && chain[0].delivery_date === '2026-12-27', 'one card per chain, carrying the most recent failure date');
+
+// ── 5. the date rule ────────────────────────────────────────────────────────
+ok(addDaysKey('2026-12-31', 1) === '2027-01-01', 'addDaysKey crosses the year');
+ok(addDaysKey('2026-12-29', -7) === '2026-12-22', 'addDaysKey walks back the window');
+ok(isRouteFinished([{ id: 1, status: 'completed' }, { id: 2, status: 'failed' }]), 'all terminal = finished');
+ok(!isRouteFinished([{ id: 1, status: 'completed' }, { id: 2, status: 'in_transit' }]), 'an active stop = not finished');
+ok(!isRouteFinished([]), 'an empty route is not a finished route');
+ok(resolveActionDateKey({ selectedDateKey: '2026-12-29', driverRouteDeliveries: [{ id: 1, status: 'in_transit' }], todayKey: TODAY }) === '2026-12-29', 'an open route takes the selected date');
+ok(resolveActionDateKey({ selectedDateKey: '2026-12-29', driverRouteDeliveries: [{ id: 1, status: 'completed' }], todayKey: TODAY }) === '2026-12-30', 'a finished route steps to the next date');
+
+// ── 6. access, badge, hold, panel ───────────────────────────────────────────
+const hook = read('src/components/dashboard/useFailedDeliveryList.jsx');
+ok(/isDriver = roles\.includes\('driver'\) && !owner/.test(hook), 'a driver is scoped to their own list');
+ok(/seesAll: owner/.test(hook), 'the App Owner sees every driver');
+ok(/allowed: owner \|\| isDriver/.test(hook), 'store accounts and dispatchers get nothing');
+const panel = read('src/components/dashboard/StatsPanel.jsx');
+ok(/useFailedDeliveryList\(currentUser\)/.test(panel), 'StatsPanel reads the list');
+ok(/-left-1 -top-1[^`]*bg-red-600/.test(panel), 'the red F sits in the top-left corner of the plus');
+ok(/onPointerDown=\{startFailedHold\}/.test(panel), 'holding the plus starts the panel');
+ok(/failedHoldRef\.current\.fired\) \{ failedHoldRef\.current\.fired = false; return; \} openAddDeliveryGuarded\(\)/.test(panel), 'a hold never also opens the add-delivery form');
+ok(/<FailedDeliveriesDialog/.test(panel), 'the panel is mounted');
+const dlg = read('src/components/dashboard/FailedDeliveriesDialog.jsx');
+ok(/buildRetryDelivery\(item\.delivery/.test(dlg), 'Retry reuses the stop card retry builder');
+ok(/handleCreateReturn\(/.test(dlg), 'Return reuses the real return flow');
+ok(/resolveActionDateKey\(/.test(dlg), 'both actions follow the selected-date rule');
+ok(/retried_at: nowIso/.test(dlg) && /retry_delivery_id: newId/.test(dlg), 'the panel retry links the original');
+ok(/Patient\.get\(item\.patient_id\)/.test(dlg), 'the return fetches the patient when the cache lacks it');
+
+console.log(`${n - bad}/${n} assertions pass`);
+process.exit(bad ? 1 : 0);

@@ -149,7 +149,7 @@ export function useStopCardReturnActions({
             // does NOT release the amount — the failed COD KEEPS showing on
             // Square Balances and keeps its deduction until an actual Square
             // refund is detected or manually marked on the red Failed badge.
-            const _returnedStamp = { cod_returned_at: new Date().toISOString() };
+            const _returnedStamp = { cod_returned_at: new Date().toISOString(), returned_at: new Date().toISOString() };
             backgroundTasks.push(updateDeliveryLocal(delivery.id, _returnedStamp, { skipSmartRefresh: true }).catch(() => null));
             backgroundTasks.push(base44.entities.Delivery.update(delivery.id, _returnedStamp).catch(() => null));
           }
