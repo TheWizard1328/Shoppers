@@ -1812,6 +1812,9 @@ export function bandNearestFirst(stops, adapters = {}) {
     isMarkerOf = (s) => s?.isCyclingMarker === true,
     deliveryIdOf = null,
     pickupKeyOf = (s) => s?.stopId,
+    // True when the start time was stamped by the app for initial ordering
+    // (Delivery.time_window_inferred). Read from both record shapes.
+    inferredOf = (s) => s?.windowInferred === true || s?.time_window_inferred === true,
   } = adapters || {};
 
   const list = Array.isArray(stops) ? stops.slice() : [];
@@ -1857,6 +1860,11 @@ export function bandNearestFirst(stops, adapters = {}) {
     const pending = String(statusOf(s) || '').toLowerCase() === 'pending';
     const m = pending ? null : toMin(startOf(s));
     if (m === null) return null;
+    // AN APP-STAMPED START IS NOT A BAND AT ALL (owner rule Dec 30 2026): those
+    // stops are initial ordering, so they form ONE group that nearest-first
+    // orders by distance. Half-hour bands still cut them into runs of one or two,
+    // which a run of fewer than three is never reseeded out of.
+    if (inferredOf(s)) return 'soft';
     const soft = toMin(endOf(s)) === null;
     const key = soft ? Math.floor(m / SOFT_BAND_MINUTES) * SOFT_BAND_MINUTES : m;
     return String(key);

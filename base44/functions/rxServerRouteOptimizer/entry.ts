@@ -518,8 +518,12 @@ async function callHereSequence({ origin, stops, home, destination, mode = 'car'
       // with genuine windows floated on a distance tie-break. A pickup with a
       // real window END is a scheduled collection and gates like a delivery.
       const _pickupHasRealWindow = stop.isPickup === true && parseTimeToMinutes(stop.windowEnd) > 0;
+      // AN APP-STAMPED START NEVER GATES (owner rule Dec 30 2026, client parity):
+      // time_window_inferred means the app seeded the start for initial ordering,
+      // so the stop is placed by geography instead of being pinned to a clock.
+      const _windowIsInferred = stop.windowInferred === true;
       // A LONE pickup is never gated, real window or not (client parity).
-      if (stop.isPickup !== true || (_pickupHasRealWindow && _pickupOrdersPickups)) {
+      if (!_windowIsInferred && (stop.isPickup !== true || (_pickupHasRealWindow && _pickupOrdersPickups))) {
         let openMin = parseTimeToMinutes(stop.windowStartRaw ?? stop.windowStart);
         let closeMin = parseTimeToMinutes(stop.windowEnd);
         // EXPIRED WINDOWS ARE NOT CONSTRAINTS (client parity). On TODAY's route
@@ -1286,7 +1290,21 @@ Deno.serve(async (req) => {
     }
 
     // ── 1. HERE sequencing (ONE call for the whole pool; TWO in mixed mode) ─
-    const includeTimeWindows = routeStops.some((s) => s.windowStart && parseTimeToMinutes(s.windowStart) > 0);
+    // ── ONLY A REAL WINDOW TURNS WINDOW MODE ON (owner rule Dec 30 2026) ────
+    // "These delivery start time windows for deliveries where the patients don't
+    // actually have a delivery start time set on them are just initial ordering
+    // not an absolute ordering. The route optimizer is then supposed to take those
+    // stops and optimize them into its best fastest or shortest route possible but
+    // for some reason it is doubling my distance."
+    // time_window_inferred marks a start the APP stamped (accept clock plus a
+    // distance offset). One such stamp used to switch window mode on for the whole
+    // request, so HERE had to serve a 13:30 stamp across town and drive him back
+    // for the 13:35 stops next door. A real appointment (start AND end, not
+    // inferred) still gates; stamps alone leave HERE free to optimize distance.
+    const includeTimeWindows = routeStops.some((s) => s.windowStart
+      && parseTimeToMinutes(s.windowStart) > 0
+      && parseTimeToMinutes(s.windowEnd) > 0
+      && s.windowInferred !== true);
     let orderedStops = routeStops;
     let usedFallbackOrdering = false;
     let googleCalls = 0;

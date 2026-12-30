@@ -676,9 +676,17 @@ async function callHereSequence({ sequenceStart, stopsToSequence, resolvedHomePo
       // auto "5 min after accept" stamps (start only, no end) still never gate.
       const _pickupHasRealWindow = isPickupStop &&
         parseTimeToMinutes(stop.windowEnd) > 0;
+      // ── AN APP-STAMPED START NEVER GATES (owner rule Dec 30 2026) ──────────
+      // "These delivery start time windows for deliveries where the patients don't
+      // actually have a delivery start time set on them are just initial ordering
+      // not an absolute ordering ... it is doubling my distance." time_window_inferred
+      // marks a start the app seeded; the stop goes out with NO gate and HERE
+      // places it by distance. A real appointment (start and end) still gates.
+      const _windowIsInferred = stop?.delivery?.time_window_inferred === true
+        || stop?.time_window_inferred === true;
       // A LONE pickup is never gated, real window or not: its window has nothing
       // to order, so gating it only pins it against geography.
-      if (!isPickupStop || (_pickupHasRealWindow && _pickupOrdersPickups)) {
+      if (!_windowIsInferred && (!isPickupStop || (_pickupHasRealWindow && _pickupOrdersPickups))) {
         const nowMin = Number.isFinite(currentMinutes) ? currentMinutes : parseTimeToMinutes(currentLocalTime || '');
         let openMin = parseTimeToMinutes(stop.windowStart);
         // PAST START IS NOT A FLOOR AT ALL (owner directive Dec 14 2026): "if the
@@ -1730,7 +1738,15 @@ let _inheritedWindowCount = 0;
       sequenceStart, stopsToSequence: seqStops,
       resolvedHomePosition: destination || (withHome ? resolvedHomePosition : null),
       hereApiKey, hereTransportMode: hereMode,
-      deliveryDate, currentLocalTime, currentMinutes, includeTimeWindows: true,
+      deliveryDate, currentLocalTime, currentMinutes,
+      // Window mode only when a REAL appointment is on the route (owner rule
+      // Dec 30 2026): an inferred stamp must never switch the whole request into
+      // window mode, or HERE has to serve the stamp and doubles the distance.
+      includeTimeWindows: (seqStops || []).some((s) => {
+        const _end = parseTimeToMinutes(s?.windowEnd ?? s?.delivery?.delivery_time_end);
+        const _inferred = s?.delivery?.time_window_inferred === true || s?.time_window_inferred === true;
+        return Number.isFinite(_end) && _end > 0 && !_inferred;
+      }),
       windowSway: _acceptedSway,
       driverId, userName: _driverUserName
     });

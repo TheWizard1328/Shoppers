@@ -82,7 +82,8 @@
     "check:no-temp-marker-ghosts": "node scripts/check-no-temp-marker-ghosts.mjs",
     "check:staged-scans-survive": "node scripts/check-staged-scans-survive.mjs",
     "check:travel-mode-reopt": "node scripts/check-travel-mode-reopt.mjs",
-    "check:soft-bands-and-silent-retry": "node scripts/check-soft-bands-and-silent-retry.mjs"
+    "check:soft-bands-and-silent-retry": "node scripts/check-soft-bands-and-silent-retry.mjs",
+    "check:inferred-windows-never-gate": "node scripts/check-inferred-windows-never-gate.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.75",

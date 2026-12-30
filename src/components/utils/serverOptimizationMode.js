@@ -1031,6 +1031,9 @@ export const buildServerOptimizeRequest = async ({
       windowStartExpired,
       windowEnd,
       deliveryTimeStart: d.delivery_time_start || null,
+      // OWNER RULE (Dec 30 2026): an app-stamped start (time_window_inferred) is
+      // INITIAL ORDERING, not an appointment, so the sequencer must not gate on it.
+      windowInferred: d.time_window_inferred === true,
       currentStopOrder: Number(d.stop_order) || null,
       estimatedDurationMinutes: Number(d.estimated_duration_minutes) || null,
       patientId: d.patient_id || null,
