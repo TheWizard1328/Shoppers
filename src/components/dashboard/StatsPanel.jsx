@@ -1051,7 +1051,11 @@ export default function StatsPanel({
                 {failedList.count > 0 &&
                   <span
                     title={`${failedList.count} failed deliver${failedList.count === 1 ? 'y' : 'ies'} with no retry or return — hold for the list`}
-                    className="absolute -left-1 -top-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-red-600 px-0.5 text-[9px] font-bold leading-none text-white ring-1 ring-white dark:ring-slate-900">
+                    // OWNER REQUEST (Dec 29 2026): "can we pull the F badge fully
+                    // inside the top corner of the FAB." It used to hang off the
+                    // corner (-left-1 -top-1); it now sits inside the button's own
+                    // top-left corner, hugging the rounded edge.
+                    className="absolute left-0 top-0 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-red-600 px-0.5 text-[9px] font-bold leading-none text-white ring-1 ring-white dark:ring-slate-900">
                     F
                   </span>
                   }

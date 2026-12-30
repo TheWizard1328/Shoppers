@@ -106,7 +106,7 @@ ok(/seesAll: owner/.test(hook), 'the App Owner sees every driver');
 ok(/allowed: owner \|\| isDriver/.test(hook), 'store accounts and dispatchers get nothing');
 const panel = read('src/components/dashboard/StatsPanel.jsx');
 ok(/useFailedDeliveryList\(currentUser\)/.test(panel), 'StatsPanel reads the list');
-ok(/-left-1 -top-1[^`]*bg-red-600/.test(panel), 'the red F sits in the top-left corner of the plus');
+ok(/absolute left-0 top-0[^`]*bg-red-600/.test(panel), 'the red F sits fully inside the top-left corner of the plus');
 ok(/onPointerDown=\{startFailedHold\}/.test(panel), 'holding the plus starts the panel');
 ok(/failedHoldRef\.current\.fired\) \{ failedHoldRef\.current\.fired = false; return; \} openAddDeliveryGuarded\(\)/.test(panel), 'a hold never also opens the add-delivery form');
 ok(/<FailedDeliveriesDialog/.test(panel), 'the panel is mounted');
