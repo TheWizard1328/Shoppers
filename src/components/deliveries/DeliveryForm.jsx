@@ -2492,16 +2492,47 @@ export default function DeliveryForm({
       // pending pool, and unsaved rows are not in that pool, so every pool refresh
       // wiped them. Unsaved rows (no server id) are now carried across every reload.
       const mergeUnsavedBase = (prev) => {
+        // SCANNED BARCODES SURVIVE A POOL REFRESH (owner report Dec 30 2026):
+        // "barcodes scanned into deliveries for Collingwood ... keep having them
+        // here and disappear in the stage panel." A pool refresh rebuilds every row
+        // from the pending set, and a row that arrives WITHOUT barcode_values (the
+        // store device's write is still queued, or the server copy predates it)
+        // replaced the row that had them, so the count badge vanished and came back.
+        // A barcode list is only ever added to by scanning, so an incoming row that
+        // carries none keeps what the panel already shows for the same row.
+        const _keepScans = (incoming) => {
+          const _key = (r) => (r?.id ? `id:${r.id}` : (r?.patient_id ? `pid:${r.patient_id}` : null));
+          const byKey = new Map();
+          for (const r of (prev || [])) {
+            const k = _key(r);
+            if (k) byKey.set(k, r);
+          }
+          const has = (v) => Array.isArray(v) && v.length > 0;
+          const out = (incoming || []).map((it) => {
+            const k = _key(it);
+            const local = k ? byKey.get(k) : null;
+            if (!local) return it;
+            const keepRx = !has(it.barcode_values) && has(local.barcode_values);
+            const keepRcpt = !has(it.receipt_barcode_values) && has(local.receipt_barcode_values);
+            if (!keepRx && !keepRcpt) return it;
+            return {
+              ...it,
+              ...(keepRx ? { barcode_values: local.barcode_values } : {}),
+              ...(keepRcpt ? { receipt_barcode_values: local.receipt_barcode_values } : {}),
+            };
+          });
+          return out;
+        };
         // Only rows that still belong to THIS form's date/driver are carried over,
         // so switching date or driver never drags a stale unsaved row along.
         const unsaved = (prev || []).filter((it) => it && !it.id
           && (!it.delivery_date || it.delivery_date === formDate)
           && (!formDriverId || !it.driver_id || it.driver_id === formDriverId));
-        if (!unsaved.length) return stagedItems2;
+        if (!unsaved.length) return _keepScans(stagedItems2);
         const poolIds = new Set(stagedItems2.map((it) => String(it.id || '')).filter(Boolean));
         const kept = unsaved.filter((it) => !(it.id && poolIds.has(String(it.id))));
         const keptPatientIds = new Set(kept.map((it) => String(it.patient_id || '')).filter(Boolean));
-        return [...kept, ...stagedItems2.filter((it) => !keptPatientIds.has(String(it.patient_id || '')))];
+        return _keepScans([...kept, ...stagedItems2.filter((it) => !keptPatientIds.has(String(it.patient_id || '')))]);
       };
       const mergeUnsaved = mergeUnsavedBase;
       // Apply the just-written rows, then drop any pool row whose authoritative
@@ -2523,7 +2554,14 @@ export default function DeliveryForm({
       ];
       const _normOverrideVal = (v) => (Array.isArray(v) ? JSON.stringify(v) : (v === null || v === undefined ? '' : String(v)));
       const _overrideCaughtUp = (it, ov) => OVERRIDE_FIELDS.every((f) => {
-        if (!(f in it)) return true; // pool mapping does not expose this field — cannot confirm, do not block on it
+        if (!(f in it)) {
+          // The pool mapping does not expose this field, so it cannot confirm the
+          // edit. Releasing the override on that silence is how saved scans were
+          // lost: the row fell back to a pool copy with no barcode_values. A field
+          // the override actually filled must be confirmed by the pool row first.
+          const v = ov[f];
+          return v === null || v === undefined || v === '' || (Array.isArray(v) && v.length === 0);
+        }
         return _normOverrideVal(it[f]) === _normOverrideVal(ov[f]);
       });
       const resolvedItems = stagedItems.map((it) => {
