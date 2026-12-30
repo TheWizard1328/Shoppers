@@ -1986,15 +1986,32 @@ export function useStopCardCompletionActions({
           deliveryDate: projectedDelivery?.delivery_date,
           acceptAnchor: nowPlus5Str,
         });
-        const singleAcceptStart = (_markerInfoSingle.isCyclingMarker || _loopAnchorSingle)
+        const _singleRes = (_markerInfoSingle.isCyclingMarker || _loopAnchorSingle)
           ? resolveAcceptedStopStart({
               delivery: projectedDelivery,
               patientWindowStart: null,
               isCyclingMarker: _markerInfoSingle.isCyclingMarker,
               loopAnchor: _loopAnchorSingle,
               acceptAnchor: nowPlus5Str,
-            }).start
+            })
+          : null;
+        const singleAcceptStart = _singleRes
+          ? _singleRes.start
           : (projectedDelivery.delivery_time_start || nowPlus5Str);
+        // ── WHO SET THIS START (owner rule Dec 30 2026) ───────────────────────
+        // "So stops are getting stamped at accept time only because it helps to
+        // order them after the pickup ... I also get stamped with the cycling
+        // route and marker plus 5 minutes ... in order to force them outside the
+        // loop. That's all these timestamps are used for when accepting stops,
+        // they're not an absolute because eventually these delivery start times
+        // are going to become past times. They're just generic start times."
+        // Accept Single stamped a start and never recorded that the APP chose it,
+        // so the stop read as a patient promise and gated the sequencer. Only a
+        // genuine promise (the delivery's own future start, or the patient's
+        // window) is NOT inferred.
+        const singleStartInferred = _singleRes
+          ? (_singleRes.source !== 'own_promise' && _singleRes.source !== 'patient_promise')
+          : !projectedDelivery.delivery_time_start;
 
         const updatedDelivery = {
           ...projectedDelivery,
@@ -2002,6 +2019,7 @@ export function useStopCardCompletionActions({
           tracking_number: newDeliveryTR,
           // STEP 3b: accept-time start (now + 5), or the cycling loop anchor
           delivery_time_start: singleAcceptStart,
+          time_window_inferred: singleStartInferred,
           delivery_time_eta: singleAcceptStart,
           // STEP 4: Status → in_transit
           status: 'in_transit',

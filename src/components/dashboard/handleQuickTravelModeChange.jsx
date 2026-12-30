@@ -69,7 +69,10 @@ export async function handleQuickTravelModeChange(delivery, newMode, currentUser
   const updated = await updateDeliveryLocal(delivery.id, {
     transport_mode: newMode,
     finished_leg_transport_mode: newMode,
-    ...(modeSwitchStart ? { delivery_time_start: modeSwitchStart } : {}),
+    // A mode-switch stamp is the app's own clock value (cycling = now, driving =
+    // the active cycling end + 5), never a patient promise, so it is inferred and
+    // cannot gate the sequencer (owner rule Dec 30 2026).
+    ...(modeSwitchStart ? { delivery_time_start: modeSwitchStart, time_window_inferred: true } : {}),
   });
 
   try {

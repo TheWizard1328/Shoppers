@@ -1621,7 +1621,12 @@ export default function DeliveryFormView({
                             driverId: delivery.driver_id,
                             deliveryDate: delivery.delivery_date,
                           });
-                          if (stamped) updates.delivery_time_start = stamped;
+                          if (stamped) {
+                            updates.delivery_time_start = stamped;
+                            // A mode-switch stamp is a generic clock value, never a
+                            // promise (owner rule Dec 30 2026), so it must not gate.
+                            updates.time_window_inferred = true;
+                          }
                         }
                         return { ...prev, ...updates };
                       })}
@@ -2004,7 +2009,12 @@ export default function DeliveryFormView({
                                   driverId: delivery.driver_id,
                                   deliveryDate: delivery.delivery_date,
                                 });
-                                if (stamped) updates.delivery_time_start = stamped;
+                                if (stamped) {
+                            updates.delivery_time_start = stamped;
+                            // A mode-switch stamp is a generic clock value, never a
+                            // promise (owner rule Dec 30 2026), so it must not gate.
+                            updates.time_window_inferred = true;
+                          }
                               }
                               return { ...prev, ...updates };
                             });
