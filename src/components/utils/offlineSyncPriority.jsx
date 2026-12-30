@@ -188,6 +188,36 @@ export const createOfflineSyncPriorityHelpers = ({
       patients = patients.filter((p) => p && p.id && !p.id.startsWith('temp_'));
       await offlineDB.updateSyncMetadata('Patient', new Date().toISOString(), new Date().toISOString());
 
+      // RECENTLY UPDATED PATIENTS (owner report Dec 30 2026): "I created a patient
+      // for Callingwood at home on my PC as well as added a note to another
+      // patient's Patient note but then when I open the app here on my phone which
+      // was not running at all when the changes were made those changes never
+      // synced until I actually opened the patient database page for the full sync
+      // of all the patients. Even after three or four different reloads of the app
+      // the patient notes and new patient still never came down to my phone."
+      // The pass above only pulls the patients TODAY'S DELIVERIES reference, so a
+      // patient with no delivery today (a brand new one) and any note edited on a
+      // patient who is not on today's route were invisible to a device that was
+      // closed when the edit happened — realtime only covers a device that is
+      // already running. One cheap list by updated_date closes that hole on every
+      // boot. It is an upsert only: no pruning here, because deletions belong to
+      // the delivery pass and the Patient Database page's full sync.
+      try {
+        if (smartRefreshMgr) await smartRefreshMgr.waitForRateLimit();
+        const _recentPatients = await Patient.list('-updated_date', 200).catch(() => null);
+        if (Array.isArray(_recentPatients)) {
+          const _cleanRecent = _recentPatients.filter((p) => p && p.id && !String(p.id).startsWith('temp_'));
+          if (_cleanRecent.length > 0) {
+            await offlineDB.bulkSave(offlineDB.STORES.PATIENTS, _cleanRecent);
+            invalidateEntityCache('Patient');
+            if (smartRefreshMgr) smartRefreshMgr.recordSuccess();
+            console.log(`[PrioritySync] recently updated patients merged: ${_cleanRecent.length}`);
+          }
+        }
+      } catch (e) {
+        console.warn('[PrioritySync] recent patient read failed:', e?.message || e);
+      }
+
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('offlineSyncProgress', {
           detail: { entity: 'Patient', count: patients.length }
@@ -439,6 +469,38 @@ export const createOfflineSyncPriorityHelpers = ({
             const patientMap = new Map([...patients, ...cityPatients].filter(Boolean).map((patient) => [patient.id, patient]));
             patients = Array.from(patientMap.values());
           }
+        }
+
+        // RECENTLY UPDATED PATIENTS, EVERY BOOT (owner report Dec 30 2026): "I
+        // created a patient for Callingwood at home on my PC as well as added a
+        // note to another patient's Patient note but then when I open the app here
+        // on my phone which was not running at all when the changes were made those
+        // changes never synced until I actually opened the patient database page
+        // for the full sync of all the patients. Even after three or four different
+        // reloads of the app the patient notes and new patient still never came down
+        // to my phone."
+        // THE HOLE: this boot pass only ever pulled (a) the patients TODAY'S
+        // DELIVERIES reference and (b) the city's patients — and (b) only ran when
+        // filters.city_id was supplied, which a normal boot does not do. A brand new
+        // patient with no delivery today, and a note edited on a patient who is not
+        // on today's route, therefore never reached a device that was closed when
+        // the edit happened. Realtime only covers a device that is already running,
+        // so the Patient Database page's full sync was the only way in. One list by
+        // updated_date closes it on every boot for every role.
+        try {
+          const _recentPatients = await Patient.list('-updated_date', 200).catch(() => null);
+          if (Array.isArray(_recentPatients)) {
+            const _cleanRecent = _recentPatients.filter((p) => p && p.id && !String(p.id).startsWith('temp_'));
+            if (_cleanRecent.length > 0) {
+              await offlineDB.bulkSave(offlineDB.STORES.PATIENTS, _cleanRecent);
+              invalidateEntityCache('Patient');
+              const _map = new Map([...patients, ..._cleanRecent].filter(Boolean).map((patient) => [patient.id, patient]));
+              patients = Array.from(_map.values());
+              console.log(`[PrioritySync] recently updated patients merged on boot: ${_cleanRecent.length}`);
+            }
+          }
+        } catch (e) {
+          console.warn('[PrioritySync] recent patient read failed:', e?.message || e);
         }
 
         await offlineDB.updateSyncStatus('Patient', { recordCount: patients.length, status: 'synced', lastSync: new Date().toISOString() });
