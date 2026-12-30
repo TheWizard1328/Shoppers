@@ -35,7 +35,7 @@ function dayLabel(key) {
 
 export default function FailedDeliveryConfirmDialog({ plan, isWorking, onCancel, onConfirm }) {
   if (!plan) return null;
-  const { action, item, driver, store, patient, targetKey, selectedKey, stepped, existingReturn, notesPreview } = plan;
+  const { action, item, driver, store, patient, targetKey, selectedKey, stepped, existingReturn, notesPreview, failedNotePreview } = plan;
   const isReturn = action === 'return';
   const title = isReturn ? 'Confirm Return' : 'Confirm Retry';
 
@@ -89,6 +89,16 @@ export default function FailedDeliveryConfirmDialog({ plan, isWorking, onCancel,
             <div className="text-xs font-semibold text-body">{isReturn ? 'Return stop notes get:' : 'Redelivery notes get:'}</div>
             <div className="mt-1 whitespace-pre-line break-words rounded border border-slate-200 bg-white px-2 py-1 text-xs text-body dark:border-slate-700 dark:bg-slate-900">
               {notesPreview}
+            </div>
+          </div>}
+
+        {/* OWNER REQUEST (Dec 29 2026): the confirmations were missing the note
+            the ORIGINAL failed delivery gains, "[Retried] [date]". */}
+        {failedNotePreview &&
+          <div className="mt-3">
+            <div className="text-xs font-semibold text-body">Failed delivery notes get:</div>
+            <div className="mt-1 whitespace-pre-line break-words rounded border border-slate-200 bg-white px-2 py-1 text-xs text-body dark:border-slate-700 dark:bg-slate-900">
+              {failedNotePreview}
             </div>
           </div>}
 

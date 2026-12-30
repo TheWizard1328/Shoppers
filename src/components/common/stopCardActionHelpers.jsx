@@ -422,9 +422,6 @@ export function failedDayStampPhrase(failedDateKey) {
   return `From ${stampNoteDate(`${key}T12:00:00`)}`;
 }
 
-// OWNER RULE (Nov 30 2026): the stamp names the day the action lands on —
-// "Tomorrow", or the CURRENT date when the failed stop is more than a day past.
-// A same-day failure keeps the familiar "[Today]" / "Later Today" wording.
 function _localKey(offsetDays = 0) {
   const d = new Date();
   d.setDate(d.getDate() + offsetDays);
@@ -433,55 +430,36 @@ function _localKey(offsetDays = 0) {
 function _shortDate(key) {
   return stampNoteDate(`${String(key).slice(0, 10)}T12:00:00`);
 }
-function _addDays(key, n) {
-  const [y, m, d] = String(key).slice(0, 10).split('-').map(Number);
-  const dt = new Date(y, (m || 1) - 1, d || 1);
-  dt.setDate(dt.getDate() + n);
-  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-}
-// OWNER 4-PATH RULE (Nov 30 2026):
-//   Path 1 failed today + Today          -> "Later Today" / "[Today]"
-//   Path 2 failed today + Tomorrow       -> "Tomorrow"
-//   Path 3 failed yesterday + Confirm    -> "Tomorrow"
-//   Path 4 failed 2+ days ago + Confirm  -> the CURRENT date
-// i.e. the stamp names the day AFTER the failed stop (Tomorrow), today when the
-// retry stays on the failed day, and the current date when it is older.
-function _daySuffix(failedDateKey, targetDateKey, { sameDayToday = '[Today]', laterToday = '[Today]' } = {}) {
-  const failed = String(failedDateKey || '').slice(0, 10);
+
+// OWNER RULE (Dec 29 2026): "we will always use the actual date unless the retry
+// or returns are confirmed for the same day then we will still use the
+// '[Retried] Today' format we already use." So the stamp names the day the
+// action LANDS on, and it is spelled "Today" only when that day is today —
+// every other day prints its real date ("Dec 30, 26"). This supersedes the
+// Nov 30 four-path wording that wrote "Tomorrow", "Later Today" and other
+// relative phrases.
+function _stampDayWord(targetDateKey) {
   const target = String(targetDateKey || '').slice(0, 10) || _localKey(0);
-  const today = _localKey(0);
-  // OWNER RULE (Nov 30 2026): the stamp names the TARGET day. A failure 2+ days
-  // past prints the CURRENT date; a yesterday failure confirmed for TODAY reads
-  // "Later Today" (it was wrongly reading "Tomorrow" because the old order
-  // checked failed+1 before today).
-  if (failed && failed < _addDays(target, -1)) return _shortDate(_localKey(0));
-  if (target === today) return failed === today ? sameDayToday : laterToday;
-  if (target === _localKey(1)) return 'Tomorrow';
-  return _shortDate(target);
+  return target === _localKey(0) ? 'Today' : _shortDate(target);
 }
 
 // The exact token written to the failed stop's notes for a Return.
-export function returnedStampText(failedDateKey, targetDateKey = null) {
-  const suffix = _daySuffix(failedDateKey, targetDateKey);
-  return suffix.startsWith('[') ? `[Returned] ${suffix}` : `[Returned] ${suffix}`;
-}
-
-// Suffix only — appendDatedNote already writes the "[Returned]" token.
-// OWNER RULE (Dec 2 2026): the Return stamp names the RETURN day in full whenever
-// the failed delivery belongs to another day — "[Returned] [Dec 02, 26]". The
-// stamp is written on a card from a different date, so "[Today]" is meaningless
-// there. "[Today]" now survives only on a same-day return.
-// (The Retry stamp keeps its own 4-path wording via _daySuffix.)
+// Kept as a bracketed suffix ("[Returned] [Dec 30, 26]") because
+// appendDatedNote joins the token and this suffix, and the return stamp has
+// always carried the date in brackets.
 export function returnedStampSuffix(failedDateKey, targetDateKey = null) {
   const target = String(targetDateKey || '').slice(0, 10) || _localKey(0);
-  const failed = String(failedDateKey || '').slice(0, 10);
-  if (failed && failed !== target) return `[${_shortDate(target)}]`;
-  return '[Today]';
+  return target === _localKey(0) ? '[Today]' : `[${_shortDate(target)}]`;
+}
+
+// What the failed stop's notes end up reading — the preview and the write are
+// the same function so they cannot drift.
+export function returnedStampText(failedDateKey, targetDateKey = null) {
+  return `[Returned] ${returnedStampSuffix(failedDateKey, targetDateKey)}`;
 }
 
 export function retriedStampText(failedDateKey, targetDateKey = null) {
-  const suffix = _daySuffix(failedDateKey, targetDateKey, { sameDayToday: 'Later Today', laterToday: 'Later Today' });
-  return `[Retried] ${suffix}`;
+  return `[Retried] ${_stampDayWord(targetDateKey)}`;
 }
 
 // Appends one dated token to an existing notes string, never twice.

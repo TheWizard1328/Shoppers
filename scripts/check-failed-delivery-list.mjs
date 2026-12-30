@@ -259,5 +259,26 @@ ok(!/The stop keeps its own location \(a patient stop's coordinates come from/.t
 const resolverSrc = read('src/components/utils/secondaryLocationPatient.jsx');
 ok(/draft\.patient_id|SUPERSEDED \(owner direction Dec 29 2026\)/.test(resolverSrc), 'the resolver documents the corrected rule');
 
+// ── THE FAILED STOP'S OWN NOTE (owner request Dec 29 2026) ──────────────────
+// "the only thing missing on the Retry and Return confirmations are the added
+// notes to the original failed deliveries, '[Retried] [date]' ... we will always
+// use the actual date unless the retry or returns are confirmed for the same day
+// then we will still use the '[Retried] Today' format we already use."
+const helpersSrc = read('src/components/common/stopCardActionHelpers.jsx');
+ok(/function _stampDayWord\(targetDateKey\)/.test(helpersSrc), 'one day-word rule serves both stamps');
+ok(/return target === _localKey\(0\) \? 'Today' : _shortDate\(target\);/.test(helpersSrc), 'Today only when the action lands today, the real date otherwise');
+ok(/export function retriedStampText\(failedDateKey, targetDateKey = null\) \{\s*return `\[Retried\] \$\{_stampDayWord\(targetDateKey\)\}`;/.test(helpersSrc), 'the Retry stamp reads [Retried] + that day word');
+ok(/export function returnedStampSuffix\(failedDateKey, targetDateKey = null\) \{[^}]*return target === _localKey\(0\) \? '\[Today\]' : `\[\$\{_shortDate\(target\)\}\]`;/.test(helpersSrc), 'the Return stamp keys off today, not off the failed date');
+ok(!/'Tomorrow'|Later Today/.test(codeOnly(helpersSrc)), 'no relative "Tomorrow"/"Later Today" wording survives');
+ok(/export function returnedStampText\(failedDateKey, targetDateKey = null\) \{\s*return `\[Returned\] \$\{returnedStampSuffix\(failedDateKey, targetDateKey\)\}`;/.test(helpersSrc), 'the Return preview and the Return write are one function');
+
+ok(/failedNotePreview: retriedStampText\(item\.delivery\?\.delivery_date, finalKey\)/.test(panelSrc), 'the Retry plan carries the failed stop note');
+ok(/failedNotePreview: returnedStampText\(item\.delivery\?\.delivery_date, targetKey\)/.test(panelSrc), 'the Return plan carries the failed stop note');
+ok(/const retriedLine = retriedStampText\(item\.delivery\?\.delivery_date, finalKey\)/.test(panelSrc), 'the Retry writes that note on the failed original');
+ok(/\.\.\.\(patchedNotes !== liveNotes \? \{ delivery_notes: patchedNotes \} : \{\}\)/.test(panelSrc), 'the note rides in the same patch as the retry stamp');
+const confirmSrc2 = read('src/components/dashboard/FailedDeliveryConfirmDialog.jsx');
+ok(/failedNotePreview/.test(confirmSrc2), 'the confirmation panel shows it');
+ok(/Failed delivery notes get:/.test(confirmSrc2), 'labelled as the failed delivery notes');
+
 console.log(`${n - bad}/${n} assertions pass`);
 process.exit(bad ? 1 : 0);

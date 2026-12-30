@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { AlertTriangle, RotateCcw, Undo2 } from "lucide-react";
 import { toast } from "sonner";
-import { buildRetryDelivery } from "@/components/common/stopCardActionHelpers";
+import { buildRetryDelivery, retriedStampText, returnedStampText } from "@/components/common/stopCardActionHelpers";
 import { createDeliveryLocal, updateDeliveryLocal } from "@/components/utils/offlineMutations";
 import { syncDeliverySquareCod } from "@/components/utils/squareCodSync";
 import { handleCreateReturn } from "@/components/dashboard/handleCreateReturn";
@@ -224,7 +224,13 @@ export default function FailedDeliveriesDialog({
         driver: userByKey.get(String(driverId || '')),
         store: storeById.get(String(item.store_id || item.delivery?.store_id || '')) || null,
         patient: realPatient || patientFor(item),
-        notesPreview: redeliveryNoteText(item.delivery, finalKey)
+        notesPreview: redeliveryNoteText(item.delivery, finalKey),
+        // OWNER REQUEST (Dec 29 2026): "the only thing missing on the Retry and
+        // Return confirmations are the added notes to the original failed
+        // deliveries, '[Retried] [date]'." The failed stop's own note is now
+        // previewed beside the redelivery's notes, built by the same helper the
+        // write uses.
+        failedNotePreview: retriedStampText(item.delivery?.delivery_date, finalKey)
       });
     } catch (e) {
       toast.error(e?.message || 'Could not prepare this retry');
@@ -273,9 +279,20 @@ export default function FailedDeliveriesDialog({
 
       const amount = Number(item.delivery?.cod_total_amount_required || 0) || 0;
       const nowIso = new Date().toISOString();
+      // OWNER REQUEST (Dec 29 2026): the failed delivery keeps the dated note it
+      // has always carried from the stop card's Retry — "[Retried] Today" when
+      // the retry lands today, otherwise the real date ("[Retried] Dec 30, 26").
+      // This panel only stamped the link fields, so a retry made here left the
+      // failed stop with no note of it. Written in the same patch as the stamp.
+      const liveNotes = String(liveOriginal?.delivery_notes ?? item.delivery?.delivery_notes ?? '').trim();
+      const retriedLine = retriedStampText(item.delivery?.delivery_date, finalKey);
+      const patchedNotes = liveNotes.includes('[Retried]')
+        ? liveNotes
+        : (liveNotes ? `${liveNotes}\n${retriedLine}` : retriedLine);
       const patch = {
         retried_at: nowIso,
         retry_delivery_id: newId,
+        ...(patchedNotes !== liveNotes ? { delivery_notes: patchedNotes } : {}),
         ...(amount > 0 ? { cod_retried_at: nowIso, cod_retry_delivery_id: newId, cod_retried_amount: amount } : {})
       };
       updateDeliveryLocal(item.id, patch, { skipSmartRefresh: true }).catch(() => null);
@@ -329,7 +346,8 @@ export default function FailedDeliveriesDialog({
         patient: realPatient || patientFor(item),
         notesPreview: existingReturn
           ? buildMergedReturnNotes(existingReturn.delivery_notes, failedName)
-          : `For: ${failedName}${returnDateTag(item.delivery?.delivery_date)}\n(RTN)`
+          : `For: ${failedName}${returnDateTag(item.delivery?.delivery_date)}\n(RTN)`,
+        failedNotePreview: returnedStampText(item.delivery?.delivery_date, targetKey)
       });
     } catch (e) {
       toast.error(e?.message || 'Could not prepare this return');
