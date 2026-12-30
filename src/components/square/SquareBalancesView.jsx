@@ -341,7 +341,27 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // card, built from the local delivery mirror, so a logged swipe can be retired
   // by an exact COD that arrives days later (the collected-today window cannot).
   const [codSwipeMatchByLoc, setCodSwipeMatchByLoc] = useState({});
-  const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined); // owner-only: ACTIVE SquareCatalogItems = uncollected, all dates
+  // ONE CARD PER REFUND (owner report Dec 29 2026: "it is still on both store cards
+// after a full refresh"). Susan McKay's $35 refund is processed on the Bonnie Doon
+// card, but her catalogue item still sits on the Callingwood location it was rung
+// on, and the published row snapshot carried BOTH copies, so every device hydrated
+// the Callingwood twin straight back and re-published it. A refunding row is kept
+// only on the card that processes the refund: the delivery's store card when this
+// device knows it, else the card stamped on the row itself.
+function dropOffCardRefundRows(byLoc, cardOfDelivery) {
+  const out = {};
+  for (const [locId, rows] of Object.entries(byLoc || {})) {
+    out[locId] = (Array.isArray(rows) ? rows : []).filter((r) => {
+      if (!r || !r.refunding) return true;
+      let card = null;
+      try { card = (r.delivery_id && cardOfDelivery ? cardOfDelivery(String(r.delivery_id)) : null) || r.refundCardLoc || null; } catch { card = r.refundCardLoc || null; }
+      return !card || String(card) === String(locId);
+    });
+  }
+  return out;
+}
+
+const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined); // owner-only: ACTIVE SquareCatalogItems = uncollected, all dates
   // ROW SNAPSHOT (owner request Nov 18 2026): the four row sections used to be
   // rebuilt from live reads on every load, so cards painted instantly and the
   // rows trickled in. The computed rows are now held in the same snapshot the
@@ -410,6 +430,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
   // Pending; a successful check replaces the set, so a real change still lands.
   const cashCollectedIdsRef = useRef(new Set());
   const catalogUncollectedByLocRef = useRef({});
+  // delivery_id -> card that receives that delivery's refund (filled by the
+  // catalogue sweep, read by the snapshot hydration so a stale twin cannot repaint).
+  const refundCardByDeliveryRef = useRef(new Map());
   // Patient names already accounted for by a whole-payment card (one Square sale
   // covering several COD items). Those items are INSIDE that card, so they must
   // not also appear as their own Collected or Uncollected rows (owner report
@@ -1192,6 +1215,9 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
       // follows the store's current card. buildStoreToLocMap is IDB-first, so
       // this costs no API read.
       const storeToLocNow = await buildStoreToLocMap().catch(() => new Map());
+      // delivery -> the card that will receive that delivery's refund, so a row
+      // hydrated from another device's snapshot can be dropped off the charge card.
+      const refundCardByDelivery = new Map();
       const byLoc = new Map();
       for (const it of itemsRaw || []) {
         if (!it?.location_id) continue;
@@ -1219,6 +1245,7 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           ? (storeToLocNow.get(String(it.store_id || '')) || it.location_id)
           : it.location_id;
         if (!byLoc.has(rowLocId)) byLoc.set(rowLocId, []);
+        if (refundPending && it.delivery_id) refundCardByDelivery.set(String(it.delivery_id), rowLocId);
         byLoc.get(rowLocId).push({
           key: `cat-${it.id || it.square_catalog_object_id}`,
           objectId: it.square_catalog_object_id || null,
@@ -1238,7 +1265,11 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
           // Pending for the length of that read, and a failed read left them
           // there. The tag is applied from the last known sets at paint time.
           cashAwaitingSquare: cashCollectedIdsRef.current.has(String(it.delivery_id || '')),
-          refunding: refundPending
+          refunding: refundPending,
+          // The card that will receive the refund. The render pass drops this row
+          // from every other card, so a stale copy can never sit on the card the
+          // charge was rung on (owner report Dec 29 2026).
+          refundCardLoc: refundPending ? rowLocId : null
         });
       }
       // DRIVER-NAME BACKFILL (owner question Dec 3 2026): fill any row whose
@@ -1357,7 +1388,16 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         return; // keep previous state; a later successful recompute replaces it
       }
       if (!isLatest()) return; // a newer call already started — don't stomp its result
+      // ONE CARD PER REFUND (owner report Dec 29 2026: "it is still on both store
+      // cards after a full refresh"). A refund row belongs to the card processing
+      // the refund and nowhere else. A copy carried forward from the previous
+      // paint, or hydrated from another device's published snapshot, used to keep
+      // the Callingwood twin of Susan McKay's $35 alive beside the Bonnie Doon
+      // one, so the row was listed twice under two cards. Anything whose refund
+      // card is a different location is dropped here.
+      Object.assign(out, dropOffCardRefundRows(out, refundCardByDelivery.get));
       catalogUncollectedByLocRef.current = out;
+      refundCardByDeliveryRef.current = refundCardByDelivery;
       setCatalogUncollectedByLoc(out);
       persistRowsToSnapshot(codCollectedTodayRef.current || {}, out);
 
@@ -2658,8 +2698,10 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         setCodCollectedTodayByLoc(freshRows);
       }
       if (data.catalogUncollected) {
-        catalogUncollectedByLocRef.current = data.catalogUncollected;
-        setCatalogUncollectedByLoc(data.catalogUncollected);
+        const _refundClean = dropOffCardRefundRows(data.catalogUncollected, refundCardByDeliveryRef.current.get.bind(refundCardByDeliveryRef.current));
+        catalogUncollectedByLocRef.current = _refundClean;
+        setCatalogUncollectedByLoc(_refundClean);
+        data = { ...data, catalogUncollected: _refundClean };
       }
       // SEED THE GROUPING FROM THE PAINTED ROWS (owner report Dec 19 2026): the
       // snapshot's combined cards already know which delivery rode which payment,
@@ -5081,6 +5123,11 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
                   // no delivery link always show.
                   const srcDeliveryIds = new Set(deliveryRows.map((it) => String(it.delivery_id)).filter((it) => it !== 'null' && it !== 'undefined'));
                   const catRows = (catalogUncollectedByLoc?.[loc.location_id] || []).
+                  // A refund row paints on the card that processes the refund only
+                  // (owner report Dec 29 2026: it stayed on both cards after a full
+                  // refresh). Checked again here so a row that arrived through the
+                  // snapshot or a carry-forward cannot render on the charge card.
+                  filter((it) => !(it.refunding && it.refundCardLoc && String(it.refundCardLoc) !== String(loc.location_id))).
                   filter((it) => !it.delivery_id || !srcDeliveryIds.has(String(it.delivery_id)) && !retryCoverHides(it.delivery_id)).
                   map((it) => ({
                     key: it.key || `cat-${it.delivery_id || it.patientName}`,

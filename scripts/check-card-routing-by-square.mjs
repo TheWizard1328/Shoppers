@@ -53,5 +53,16 @@ ok('the row is pushed onto the refund card', /byLoc\.get\(rowLocId\)\.push\(\{/.
 ok('the store map it uses is the IDB-first one', /const storeToLocNow = await buildStoreToLocMap\(\)\.catch\(\(\) => new Map\(\)\);/.test(v));
 ok('the refund CREDIT lands on the store card via locOfDelivery', /const agg = aggFor\(locId\);/.test(h) && /let locId = locOfDelivery\(d\);/.test(h));
 
+// ── one card per refund ─────────────────────────────────────────────────────
+ok('a shared helper drops a refund row off the wrong card', /function dropOffCardRefundRows\(byLoc, cardOfDelivery\)/.test(v));
+ok('the helper keeps rows that are not refunding', /if \(!r \|\| !r\.refunding\) return true;/.test(v));
+ok('the helper compares the delivery card with the card being painted', /return !card \|\| String\(card\) === String\(locId\);/.test(v));
+ok('the catalogue sweep records delivery -> refund card', /if \(refundPending && it\.delivery_id\) refundCardByDelivery\.set\(String\(it\.delivery_id\), rowLocId\);/.test(v));
+ok('the sweep output is cleaned before it is stored', /Object\.assign\(out, dropOffCardRefundRows\(out, refundCardByDelivery\.get\)\);/.test(v));
+ok('the map is published for the snapshot path', /refundCardByDeliveryRef\.current = refundCardByDelivery;/.test(v));
+ok('snapshot hydration drops the stale twin before painting', /const _refundClean = dropOffCardRefundRows\(data\.catalogUncollected, refundCardByDeliveryRef\.current\.get\.bind\(refundCardByDeliveryRef\.current\)\);/.test(v));
+ok('hydration republishes the cleaned rows, not the twin', /data = \{ \.\.\.data, catalogUncollected: _refundClean \};/.test(v));
+ok('the render drops a refund row whose card is another card', /filter\(\(it\) => !\(it\.refunding && it\.refundCardLoc && String\(it\.refundCardLoc\) !== String\(loc\.location_id\)\)\)/.test(v));
+
 console.log(`\n${pass}/${pass + fail} assertions pass`);
 process.exit(fail ? 1 : 0);
