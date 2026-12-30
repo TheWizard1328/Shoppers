@@ -2813,15 +2813,37 @@ export default function DeliveryFormView({
                     const realRecords = createdMarkers.filter(Boolean);
 
                     // Replace temp records in IDB with real records
-                    if (realRecords.length > 0) {
+                    const _deleteTempRecords = async () => {
                       const db = await _odb.openDatabase();
                       await Promise.all(tempRecords.map((t) => new Promise((res) => {
                         const tx = db.transaction([_odb.STORES.DELIVERIES], 'readwrite');
                         tx.objectStore(_odb.STORES.DELIVERIES).delete(t.id);
                         tx.oncomplete = res;tx.onerror = res;
                       })));
+                    };
+                    if (realRecords.length > 0) {
+                      await _deleteTempRecords();
                       await _odb.bulkSave(_odb.STORES.DELIVERIES, realRecords);
                       applyDeliveryChangesLocally?.({ upserts: realRecords, deleteIds: tempRecords.map((t) => t.id) });
+                    }
+                    // A MARKER THAT NEVER REACHED THE SERVER MUST NOT LINGER (owner report
+                    // Dec 30 2026: "I just created the cycling route loop from Collingwood
+                    // and it's somehow created two cycling routes start markers"). Both
+                    // creates are allowed to fail quietly, and the temp rows were only
+                    // cleaned up when at least ONE real record came back. On a failed pair
+                    // the temp start stayed in IDB as a real-looking stop: it rendered as a
+                    // second Cycling Route Start, it entered the ordering (his log shows
+                    // '[SeqParity] server order=temp_delivery_..._start' with 31 stops), and
+                    // every write for it 404'd ('[ApiIssue] PUT entity:Delivery 404 ...
+                    // temp_delivery_..._start' / '1/31 stop(s) NEVER committed after retry').
+                    // Now any shortfall drops the temps and says so, so a ghost can never
+                    // outlive the attempt.
+                    if (realRecords.length !== payloadsToCreate.length) {
+                      if (realRecords.length === 0) {
+                        await _deleteTempRecords();
+                        applyDeliveryChangesLocally?.({ upserts: [], deleteIds: tempRecords.map((t) => t.id) });
+                      }
+                      toast.error('The cycling marker could not be saved. Please add it again.');
                     }
 
                     // ── Step 3b: Clear isNextDelivery on other stops in backend (fire-and-forget) ──

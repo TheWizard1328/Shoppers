@@ -471,6 +471,28 @@ export const createOfflineSyncPriorityHelpers = ({
           }
         }
 
+        // PURGE STALE temp_ GHOST ROWS (owner report Dec 30 2026: two Cycling Route
+        // Start markers). A stop created optimistically as `temp_delivery_*` is
+        // replaced by its real record within a second; if that create failed, the
+        // temp stayed forever as a real-looking stop that rendered a duplicate
+        // marker and 404'd on every write. Anything still carrying a temp id a few
+        // minutes after it was made is a ghost, never a live record, so it is
+        // dropped here on boot. Recent temps (a create in flight right now) are
+        // left alone.
+        try {
+          const _dayRows = await offlineDB.getByDate(offlineDB.STORES.DELIVERIES, selectedDateStr).catch(() => []);
+          const _cutoff = Date.now() - 3 * 60 * 1000;
+          const _ghosts = (_dayRows || []).filter((d) => {
+            if (!d || !String(d.id || '').startsWith('temp_')) return false;
+            const t = Date.parse(d.created_date || d.updated_date || 0) || 0;
+            return t > 0 && t < _cutoff;
+          });
+          if (_ghosts.length > 0) {
+            for (const g of _ghosts) await offlineDB.deleteRecord(offlineDB.STORES.DELIVERIES, g.id).catch(() => {});
+            console.warn(`[PrioritySync] purged ${_ghosts.length} stale temp_ delivery ghost(s)`);
+          }
+        } catch { /* a purge must never block the boot */ }
+
         // RECENTLY UPDATED PATIENTS, EVERY BOOT (owner report Dec 30 2026): "I
         // created a patient for Callingwood at home on my PC as well as added a
         // note to another patient's Patient note but then when I open the app here

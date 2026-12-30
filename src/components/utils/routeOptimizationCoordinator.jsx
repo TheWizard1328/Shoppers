@@ -272,6 +272,14 @@ async function _performRouteOptimizationInner({
   // fetching from the backend. This is the old behavior and may still race, but it's
   // better than failing. New call sites should always pass local data.
   let resolvedDeliveries = deliveries;
+  // A temp_ row is a local optimistic placeholder, never a server record. One that
+  // outlived its create (owner report Dec 30 2026, duplicate Cycling Route Start)
+  // used to enter the ordering and be committed, 404 on every attempt and block the
+  // whole pass: '[RouteOptimization] manual_fab - 1/31 stop(s) NEVER committed after
+  // retry; server still shows the old state for: temp_delivery_..._start'. It is
+  // filtered out of everything this pass resolves.
+  const _dropTempRows = (list) => (Array.isArray(list) ? list.filter((d) => d && !String(d.id || '').startsWith('temp_')) : list);
+  resolvedDeliveries = _dropTempRows(resolvedDeliveries);
 
   // Owner report Oct 30 2026 (Sharuk, deleted stop still painted): the delete
   // handler soft-marks a delivery before its async work, but a stale array,
