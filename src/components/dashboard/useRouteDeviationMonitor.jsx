@@ -35,11 +35,10 @@ import { haversineKm } from '@/components/utils/geoUtils';
 import { resolvePolylineOrigin } from '@/components/utils/polylineOriginRules';
 import { parseTimeToMinutes } from '@/components/utils/fuzzyMatching';
 import { locationTracker } from '@/components/utils/locationTracker';
-import { pickCurrentLegStop } from '@/components/utils/currentLegStop';
 
 const CHECK_THROTTLE_MS = 6_000;          // min time between deviation CHECKS
 const GPS_FRESHNESS_MS = 2 * 60 * 1000;    // ignore stale GPS (tracker cached ≤15s, this is generous)
-
+const IN_FLIGHT_STATUSES = ['en_route', 'in_transit'];
 
 // Module-level (survive component remounts): per-driver cooldown + in-flight lock
 const lastRegenAtByDriver = new Map();
@@ -402,7 +401,9 @@ export async function checkCurrentLegDeviationOnDuty({
   if (_optInFlightFor(driverId)) return { checked: false, reason: 'optimization_in_flight' };
   const todayDeliveries = (deliveries || [])
     .filter((d) => d && d.driver_id === driverId && d.delivery_date === todayStr);
-  const nextStop = pickCurrentLegStop(todayDeliveries);
+  const nextStop = todayDeliveries
+    .filter((d) => IN_FLIGHT_STATUSES.includes(String(d.status || '').toLowerCase()))
+    .sort((a, b) => (a.stop_order || 0) - (b.stop_order || 0))[0];
   if (!nextStop) return { checked: false, reason: 'no_next_stop' };
   // Cycling markers have their own specialized regen paths — never deviation-regen them.
   if (nextStop.delivery_notes === 'Cycling Route Start') return { checked: false, reason: 'cycling_marker' };
@@ -549,7 +550,9 @@ export function useRouteDeviationMonitor({
       // en_route/in_transit).
       const todayDeliveries = (s.deliveries || [])
         .filter((d) => d && d.driver_id === driverId && d.delivery_date === todayStr);
-      const nextStop = pickCurrentLegStop(todayDeliveries);
+      const nextStop = todayDeliveries
+        .filter((d) => IN_FLIGHT_STATUSES.includes(String(d.status || '').toLowerCase()))
+        .sort((a, b) => (a.stop_order || 0) - (b.stop_order || 0))[0];
       if (!nextStop) { _diag('gate:no_next_stop'); return; }
 
       // ── CYCLING MARKERS (owner correction Nov 19 2026) ─────────────────────
