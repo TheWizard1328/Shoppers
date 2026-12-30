@@ -1,4 +1,5 @@
 import React from "react";
+import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { RotateCcw, Undo2 } from "lucide-react";
 import { formatPhoneNumber } from "@/components/utils/phoneFormatter";
@@ -38,9 +39,24 @@ export default function FailedDeliveryConfirmDialog({ plan, isWorking, onCancel,
   const isReturn = action === 'return';
   const title = isReturn ? 'Confirm Return' : 'Confirm Retry';
 
-  return (
-    <div className="fixed inset-0 z-[10001] flex items-center justify-center" style={{ background: 'rgba(0,0,0,0.45)' }}
-      onClick={(e) => { if (e.target === e.currentTarget) onCancel?.(); }}>
+  // OWNER REPORT (Dec 29 2026): "I just tried a retry from the new panel and the
+  // confirmation dialogue is opening within this dialogue. It needs to open
+  // outside and on top of this dialogue both the retry and return dialogues."
+  // This panel is mounted INSIDE the failed-deliveries Radix Dialog, whose
+  // content is an animated (transformed) box, so a plain position:fixed child is
+  // laid out against that box and clipped to it — it read as a dialog inside a
+  // dialog. It now renders through a portal on document.body, exactly like
+  // StopCardRetryDialog, with a z-index above every dialog layer and its own
+  // pointer-events so Radix's modal lock on the body cannot swallow the clicks.
+  // The press handlers stop React's portal bubbling from reaching the card list
+  // behind and toggling anything there.
+  return createPortal(
+    <div className="fixed inset-0 flex items-center justify-center"
+      style={{ background: 'rgba(0,0,0,0.45)', zIndex: 999999, pointerEvents: 'auto' }}
+      onClick={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) onCancel?.(); }}
+      onMouseDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      onTouchStart={(e) => e.stopPropagation()}>
       <div className="mx-4 w-full max-w-md rounded-lg bg-surface p-5 shadow-xl max-h-[90vh] overflow-y-auto">
         <h3 className="mb-3 flex items-center gap-2 text-base font-semibold text-body">
           {isReturn ? <Undo2 className="h-5 w-5 text-emerald-600" /> : <RotateCcw className="h-5 w-5 text-sky-600" />}
@@ -85,6 +101,7 @@ export default function FailedDeliveryConfirmDialog({ plan, isWorking, onCancel,
           </Button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

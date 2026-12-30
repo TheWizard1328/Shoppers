@@ -207,5 +207,19 @@ ok(!/ring-1 ring-white dark:ring-slate-900">\s*\n\s*F\s*\n/.test(stats), 'the le
 ok(/failedList\.count > 0 &&[\s\S]{0,1400}failedList\.count/.test(stats), 'the badge is still driven by the same count the panel uses');
 ok(/tabular-nums/.test(stats), 'the digits are tabular so 1 and 11 centre the same');
 
+// ── THE CONFIRM PANEL OPENS OUTSIDE AND ON TOP (owner report Dec 29 2026) ────
+// "the confirmation dialogue is opening within this dialogue. It needs to open
+// outside and on top of this dialogue both the retry and return dialogues."
+const confirm = read('src/components/dashboard/FailedDeliveryConfirmDialog.jsx');
+ok(/import \{ createPortal \} from "react-dom"/.test(confirm), 'the confirm panel imports createPortal');
+ok(/return createPortal\(/.test(confirm), 'it renders through a portal, not inline in the parent dialog');
+ok(/document\.body\s*\)\s*;/.test(confirm), 'the portal target is document.body');
+ok(/zIndex: 999999/.test(confirm), 'it sits above every dialog layer');
+ok(/pointerEvents: 'auto'/.test(confirm), 'Radix modal pointer lock cannot swallow its clicks');
+ok(/onPointerDown=\{\(e\) => e\.stopPropagation\(\)\}/.test(confirm), 'presses do not bubble into the card list behind');
+ok(!/z-\[10001\]/.test(confirm), 'the old in-dialog z-index layer is gone');
+// both actions share this one panel, so retry and return are both covered
+ok(/const isReturn = action === 'return'/.test(confirm), 'one panel serves both Retry and Return');
+
 console.log(`${n - bad}/${n} assertions pass`);
 process.exit(bad ? 1 : 0);
