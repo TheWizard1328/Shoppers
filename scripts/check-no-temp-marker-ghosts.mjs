@@ -18,6 +18,10 @@ ok('the purge only takes rows older than 3 minutes', /Date\.now\(\) - 3 \* 60 \*
 ok('the purge cannot block the boot', /a purge must never block the boot/.test(prio));
 ok('the coordinator drops temp rows before resolving', /resolvedDeliveries = _dropTempRows\(resolvedDeliveries\);/.test(coord));
 ok('temp ids are the marker', /startsWith\('temp_'\)/.test(coord));
+const dialog = fs.readFileSync('src/components/dashboard/useModeRouteDialog.jsx', 'utf8');
+ok('the loop boundary drops temp rows before resolving', /freshDeliveries = \(freshDeliveries \|\| \[\]\)\.filter\(\(d\) => d && !String\(d\.id \|\| ''\)\.startsWith\('temp_'\)\);/.test(dialog));
+ok('the loop boundary takes exactly one newest active pair', /_newestFirst\(_activeStarts\)\[0\]/.test(dialog) && /_newestFirst\(_activeEnds\)\[0\]/.test(dialog));
+ok('extra active markers are named in the log', /one pair is the loop, the extras stay out of it/.test(dialog));
 
 console.log(`${pass}/${pass + fails.length} assertions pass`);
 if (fails.length) { console.log('FAILED:'); fails.forEach((f) => console.log(' -', f)); }

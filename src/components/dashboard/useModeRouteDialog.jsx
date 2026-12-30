@@ -198,11 +198,30 @@ export default function useModeRouteDialog({
       // ── 1. Resolve Start and End markers ──────────────────────────────────
       // Prefer non-completed markers — when multiple cycling routes exist on the same day
       // (one completed, one active) we must use the active pair, not the finished one.
+      //
+      // A temp_ ROW IS NEVER A MARKER (owner report Dec 30 2026: "that duplicate
+      // caused an issue with the route optimization by placing one of the stops with
+      // a cycling designation outside the cycling loop"). The local placeholder is
+      // written a moment before the real record and carries the same delivery_notes,
+      // so resolving the loop boundary from it built the loop around an id that was
+      // about to disappear: the real markers were left out of the boundary and a
+      // cycling stop fell outside the loop. Whatever list this ran on, temps are
+      // dropped first, so the boundary is always a real record.
+      freshDeliveries = (freshDeliveries || []).filter((d) => d && !String(d.id || '').startsWith('temp_'));
       const _DONE = new Set(['completed', 'failed', 'cancelled']);
       const isStartM = (d) => d?.is_cycling_marker && (d.delivery_notes === 'Cycling Route Start' || (d.delivery_notes || '').toLowerCase().includes('start'));
       const isEndM   = (d) => d?.is_cycling_marker && (d.delivery_notes === 'Cycling Route End'   || (d.delivery_notes || '').toLowerCase().includes('end'));
-      const startMarker = (freshDeliveries.find((d) => isStartM(d) && !_DONE.has(d.status)) || freshDeliveries.find(isStartM)) ?? null;
-      const endMarker   = (freshDeliveries.find((d) => isEndM(d)   && !_DONE.has(d.status)) || freshDeliveries.find(isEndM))   ?? null;
+      // Exactly one boundary each: the newest ACTIVE marker is the one just created.
+      // If more than one active pair exists the extras are named in the log rather
+      // than silently becoming a second loop boundary.
+      const _newestFirst = (list) => [...list].sort((a, b) => (Date.parse(b.created_date || 0) || 0) - (Date.parse(a.created_date || 0) || 0));
+      const _activeStarts = freshDeliveries.filter((d) => isStartM(d) && !_DONE.has(d.status));
+      const _activeEnds   = freshDeliveries.filter((d) => isEndM(d)   && !_DONE.has(d.status));
+      if (_activeStarts.length > 1 || _activeEnds.length > 1) {
+        console.warn(`[CyclingMode] ${_activeStarts.length} active start / ${_activeEnds.length} active end marker(s) — one pair is the loop, the extras stay out of it:`, [..._activeStarts, ..._activeEnds].map((d) => d.id));
+      }
+      const startMarker = _newestFirst(_activeStarts)[0] || freshDeliveries.find(isStartM) || null;
+      const endMarker   = _newestFirst(_activeEnds)[0]   || freshDeliveries.find(isEndM)   || null;
 
       if (!startMarker || !endMarker) {
         toast.error('Cycling markers not found — please try again.');
