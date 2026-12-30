@@ -81,7 +81,7 @@
     "check:card-routing-by-square": "node scripts/check-card-routing-by-square.mjs"
   },
   "dependencies": {
-    "@base44/sdk": "^0.8.74",
+    "@base44/sdk": "^0.8.75",
     "@base44/vite-plugin": "^1.0.57",
     "@capacitor-community/bluetooth-le": "^8.3.0",
     "@capacitor/android": "^8.5.0",
