@@ -15,6 +15,9 @@ import { getStoreColor, getContrastColor } from "@/components/utils/colorGenerat
 import { getPolylineColorForDriver } from "@/components/utils/polylineColors";
 import { resolveSecondaryLocationPatient } from "@/components/utils/secondaryLocationPatient";
 import { resolveStoreReturnPatient } from "@/components/utils/returnPatientResolver";
+import { findExistingReturnDelivery, buildMergedReturnNotes, returnDateTag, resolveFailedPatientName } from "@/components/utils/returnDeliveryBuilder";
+import { redeliveryNoteText } from "@/components/common/stopCardActionHelpers";
+import FailedDeliveryConfirmDialog from "./FailedDeliveryConfirmDialog";
 
 // ── FAILED DELIVERIES PANEL (owner feature, Dec 29 2026) ────────────────────
 // OWNER SPEC: long-pressing the stats card's green plus opens one card per
@@ -102,7 +105,20 @@ export default function FailedDeliveriesDialog({
     onChanged?.();
   };
 
-  const retry = async (item) => {
+  // ── PLAN, THEN CONFIRM (owner request Dec 29 2026) ─────────────────────────
+  // Nothing is created on the first tap any more. A tap works out exactly what
+  // would happen — the date it lands on, the store Return stop, whether it merges
+  // into an existing return, the real patient behind a hospital drop and the
+  // notes that will be written — and shows the same confirm panel the stop card
+  // uses. Confirm runs it, Cancel touches nothing.
+  const [plan, setPlan] = useState(null);
+
+  const patientFor = (item) => {
+    const pid = String(item?.patient_id || item?.delivery?.patient_id || '');
+    return (patients || []).find((p) => String(p?.id) === pid) || null;
+  };
+
+  const planRetry = async (item) => {
     if (busyId) return;
     setBusyId(item.id); setBusyKind('retry');
     try {
@@ -117,14 +133,30 @@ export default function FailedDeliveriesDialog({
         const nextDay = await routeDeliveriesFor(driverId, targetKey);
         finalKey = resolveActionDateKey({ selectedDateKey: targetKey, driverRouteDeliveries: nextDay, todayKey });
       }
-      // OWNER DIRECTION (Dec 29 2026): a hospital drop is filed against a
-      // placeholder patient and names the real one on its "For <name>" line.
-      // The retry keeps that stop's own location (a patient stop's coordinates
-      // come from its patient record, so filing it under her home record would
-      // route the driver to her house instead of the ward) and carries her name
-      // so every label, export and notification reads the person, not the ward.
       const realPatient = await resolveSecondaryLocationPatient({ delivery: item.delivery, patients: patients || [] });
+      setPlan({
+        action: 'retry', item, driverId, targetKey: finalKey, selectedKey: startKey,
+        stepped: finalKey !== startKey, realPatient,
+        driver: userByKey.get(String(driverId || '')),
+        store: storeById.get(String(item.store_id || item.delivery?.store_id || '')) || null,
+        patient: realPatient || patientFor(item),
+        notesPreview: redeliveryNoteText(item.delivery, finalKey)
+      });
+    } catch (e) {
+      toast.error(e?.message || 'Could not prepare this retry');
+    } finally {
+      setBusyId(null); setBusyKind(null);
+    }
+  };
+
+  const executeRetry = async () => {
+    if (!plan || busyId) return;
+    const { item, driverId, targetKey: finalKey, realPatient } = plan;
+    setBusyId(item.id); setBusyKind('retry');
+    try {
       const draft = buildRetryDelivery(item.delivery, item.tracking_number || item.delivery?.tracking_number, item.delivery?.delivery_date, finalKey);
+      // The stop keeps its own location (a patient stop's coordinates come from
+      // its patient record) and carries the real patient's name for labels.
       if (realPatient?.full_name) draft.patient_name = realPatient.full_name;
       const created = await base44.entities.Delivery.create(draft);
       const newId = String(created?.id || '');
@@ -144,11 +176,12 @@ export default function FailedDeliveriesDialog({
         syncDeliverySquareCod(newId, {
           status: 'in_transit',
           cod_total_amount_required: amount,
-          patient_name: item.patient_name || item.delivery?.patient_name || '',
+          patient_name: item.patient_label || item.patient_name || item.delivery?.patient_name || '',
           delivery_date: finalKey,
           store_id: item.store_id || item.delivery?.store_id
         }).catch(() => null);
       }
+      setPlan(null);
       finish(`Re-added to ${item.driver_name || 'the driver'}'s route for ${dayLabel(finalKey)}`);
     } catch (e) {
       toast.error(e?.message || 'Could not retry this delivery');
@@ -157,7 +190,7 @@ export default function FailedDeliveriesDialog({
     }
   };
 
-  const doReturn = async (item) => {
+  const planReturn = async (item) => {
     if (busyId) return;
     setBusyId(item.id); setBusyKind('return');
     try {
@@ -166,17 +199,39 @@ export default function FailedDeliveriesDialog({
       const sameDay = await routeDeliveriesFor(driverId, startKey);
       const targetKey = resolveActionDateKey({ selectedDateKey: startKey, driverRouteDeliveries: sameDay, todayKey });
       const store = storeById.get(String(item.store_id || item.delivery?.store_id || '')) || null;
-      // OWNER DIRECTION (Dec 29 2026): every return is filed against the store's
-      // own "<Store> Return" patient, exactly like the stop card does, so it
-      // merges into an existing return stop instead of opening a second one. A
-      // secondary-location drop (hospital ward) names its real patient in the
-      // return note, which is resolved from that delivery's own "For" line.
+      // Every return is filed against the store's own "<Store> Return" patient,
+      // exactly like the stop card, so it merges instead of opening a second stop.
       const returnPatient = await resolveStoreReturnPatient({
         store, storeId: item.store_id || item.delivery?.store_id, patients: patients || []
       });
       if (!returnPatient) throw new Error('Could not open the store Return stop');
       const realPatient = await resolveSecondaryLocationPatient({ delivery: item.delivery, patients: patients || [] });
       const routeDeliveries = await routeDeliveriesFor(driverId, targetKey);
+      const existingReturn = findExistingReturnDelivery({
+        allDeliveries: routeDeliveries, originalDelivery: item.delivery, returnPatient, routeDate: targetKey
+      }) || null;
+      const failedName = realPatient?.full_name || item.patient_label || resolveFailedPatientName({ originalDelivery: item.delivery, patients: patients || [] });
+      setPlan({
+        action: 'return', item, driverId, targetKey, selectedKey: startKey, stepped: targetKey !== startKey,
+        store, returnPatient, realPatient, routeDeliveries, existingReturn,
+        driver: userByKey.get(String(driverId || '')),
+        patient: realPatient || patientFor(item),
+        notesPreview: existingReturn
+          ? buildMergedReturnNotes(existingReturn.delivery_notes, failedName)
+          : `For: ${failedName}${returnDateTag(item.delivery?.delivery_date)}\n(RTN)`
+      });
+    } catch (e) {
+      toast.error(e?.message || 'Could not prepare this return');
+    } finally {
+      setBusyId(null); setBusyKind(null);
+    }
+  };
+
+  const executeReturn = async () => {
+    if (!plan || busyId) return;
+    const { item, driverId, targetKey, store, returnPatient, realPatient, routeDeliveries } = plan;
+    setBusyId(item.id); setBusyKind('return');
+    try {
       await handleCreateReturn(
         { originalDelivery: item.delivery, returnPatient, store, targetDate: targetKey, dmrReturn: false,
           failedPatientNameOverride: realPatient?.full_name || '' },
@@ -192,13 +247,16 @@ export default function FailedDeliveriesDialog({
           preferredTravelMode: 'driving'
         }
       );
-      finish(`Return added for ${item.driver_name || 'the driver'} on ${dayLabel(targetKey)}`);
+      setPlan(null);
+      finish(`Return created for ${item.driver_name || 'the driver'} on ${dayLabel(targetKey)}`);
     } catch (e) {
       toast.error(e?.message || 'Could not create the return');
     } finally {
       setBusyId(null); setBusyKind(null);
     }
   };
+
+
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) onClose?.(); }}>
@@ -240,13 +298,13 @@ export default function FailedDeliveriesDialog({
                   <p className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-snug text-label">{item.notes}</p>}
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <Button type="button" size="sm" disabled={working}
-                    onClick={() => retry(item)}
+                    onClick={() => planRetry(item)}
                     className="h-8 bg-sky-600 px-3 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-60">
                     <RotateCcw className="mr-1 h-3.5 w-3.5" />
                     {working && busyKind === 'retry' ? 'Retrying…' : 'Retry'}
                   </Button>
                   <Button type="button" size="sm" disabled={working}
-                    onClick={() => doReturn(item)}
+                    onClick={() => planReturn(item)}
                     className="h-8 bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60">
                     <Undo2 className="mr-1 h-3.5 w-3.5" />
                     {working && busyKind === 'return' ? 'Returning…' : 'Return'}
@@ -256,6 +314,12 @@ export default function FailedDeliveriesDialog({
             );
           })}
         </div>
+        <FailedDeliveryConfirmDialog
+          plan={plan}
+          isWorking={!!busyId}
+          onCancel={() => setPlan(null)}
+          onConfirm={() => (plan?.action === 'return' ? executeReturn() : executeRetry())}
+        />
       </DialogContent>
     </Dialog>
   );

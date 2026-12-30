@@ -156,5 +156,26 @@ ok(/item\.patient_label \|\| item\.patient_name/.test(dlgSrc), 'the card renders
 // ── 9. the owner sees every driver ─────────────────────────────────────────
 ok(/roles\.includes\('admin'\)/.test(hookSrc), 'an app admin counts as the owner for this list');
 
+// ── 10. confirm panels (owner request Dec 29 2026) ──────────────────────────
+// "yes I want the same retry and return confirm panels for these too."
+const confirmSrc = read('src/components/dashboard/FailedDeliveryConfirmDialog.jsx');
+ok(/Confirm Retry/.test(confirmSrc) && /Confirm Return/.test(confirmSrc), 'the panel offers both confirmations');
+ok(/bg-blue-600/.test(confirmSrc) && /bg-green-600/.test(confirmSrc), 'button colours match the stop card panels');
+ok(/Goes on:/.test(confirmSrc), 'the panel states the date the action lands on');
+ok(/is finished, so it lands on the next date/.test(confirmSrc), 'a stepped date explains itself');
+ok(/Existing Return Stop/.test(confirmSrc), 'a merge into an existing return stop is called out');
+ok(/notesPreview/.test(confirmSrc), 'the exact notes are previewed before anything is written');
+ok(!/Delivery\.create|Delivery\.update/.test(confirmSrc), 'the panel itself writes nothing');
+// nothing is created on the first tap: the buttons only plan
+ok(/onClick=\{\(\) => planRetry\(item\)\}/.test(dlg), 'Retry opens the panel instead of acting');
+ok(/onClick=\{\(\) => planReturn\(item\)\}/.test(dlg), 'Return opens the panel instead of acting');
+const planIdx = dlg.indexOf('const planRetry');
+const execIdx = dlg.indexOf('const executeRetry');
+ok(planIdx > -1 && execIdx > planIdx, 'plan and execute are separate steps');
+ok(/onConfirm=\{\(\) => \(plan\?\.action === 'return' \? executeReturn\(\) : executeRetry\(\)\)\}/.test(dlg), 'Confirm is the only path to execution');
+ok(/redeliveryNoteText\(item\.delivery, finalKey\)/.test(dlg), 'the retry preview uses the stop card note builder');
+ok(/buildMergedReturnNotes\(existingReturn\.delivery_notes/.test(dlg), 'the merge preview uses the shared merge builder');
+ok(/findExistingReturnDelivery\(/.test(dlg), 'the panel checks for an existing return stop before offering it');
+
 console.log(`${n - bad}/${n} assertions pass`);
 process.exit(bad ? 1 : 0);
