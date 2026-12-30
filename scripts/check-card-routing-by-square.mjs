@@ -44,5 +44,14 @@ ok('the backend resolves a delivery through it', /const locOfDelivery = \(d: any
 ok('the backend credits by it', /let locId = locOfDelivery\(d\);/.test(b));
 ok('the backend charges by it', (b.match(/const locId = locOfDelivery\(d\);/g) || []).length >= 3);
 
+// ── a refund row follows the card the refund is processed on ────────────────
+const view = fs.readFileSync('src/components/square/SquareBalancesView.jsx', 'utf8');
+const v = code(view);
+ok('the refund row card comes from the store, not the catalogue item', /const rowLocId = refundPending\s*\n?\s*\? \(storeToLocNow\.get\(String\(it\.store_id \|\| ''\)\) \|\| it\.location_id\)\s*\n?\s*: it\.location_id;/.test(v));
+ok('a non-refund row keeps the card that was charged', /: it\.location_id;/.test(v));
+ok('the row is pushed onto the refund card', /byLoc\.get\(rowLocId\)\.push\(\{/.test(v));
+ok('the store map it uses is the IDB-first one', /const storeToLocNow = await buildStoreToLocMap\(\)\.catch\(\(\) => new Map\(\)\);/.test(v));
+ok('the refund CREDIT lands on the store card via locOfDelivery', /const agg = aggFor\(locId\);/.test(h) && /let locId = locOfDelivery\(d\);/.test(h));
+
 console.log(`\n${pass}/${pass + fail} assertions pass`);
 process.exit(fail ? 1 : 0);

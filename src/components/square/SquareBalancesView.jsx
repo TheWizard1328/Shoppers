@@ -1179,6 +1179,19 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         if (s?.abbreviation) storeByAbbrev.set(String(s.abbreviation).toUpperCase(), s);
       });
       const todayStrForParsing = edmontonBusinessDayKey(new Date());
+      // A REFUND ROW BELONGS TO THE CARD THE REFUND IS PROCESSED ON (owner report
+      // Dec 29 2026): "the Susan McKay Refund was actually processed today on the
+      // Bonnie Doon Card. So it needs to be moved over and still in the Refunding
+      // state without affecting either of the 2 cards balances till I finally
+      // confirm the refund has landed. The $35 has already correctly come off the
+      // Callingwood card and the refund once processed will return to the Bonnie
+      // Doon Card." Scona's store moved to the Bonnie Doon card today, so the
+      // refund will land there, while her catalogue item still sits on the
+      // Callingwood location it was rung on. The CHARGE stays on the card that
+      // took it (nothing about a card's balance moves), and only the refund row
+      // follows the store's current card. buildStoreToLocMap is IDB-first, so
+      // this costs no API read.
+      const storeToLocNow = await buildStoreToLocMap().catch(() => new Map());
       const byLoc = new Map();
       for (const it of itemsRaw || []) {
         if (!it?.location_id) continue;
@@ -1201,7 +1214,12 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
         // in the Uncollected list (owner rule Dec 19 2026) — the register item is
         // still live because the request never touches Square.
         const refundPending = !!it.delivery_id && refundPendingIds.has(String(it.delivery_id));
-        byLoc.get(it.location_id).push({
+        // The refund lands on the store's card as of now; the charge keeps its own.
+        const rowLocId = refundPending
+          ? (storeToLocNow.get(String(it.store_id || '')) || it.location_id)
+          : it.location_id;
+        if (!byLoc.has(rowLocId)) byLoc.set(rowLocId, []);
+        byLoc.get(rowLocId).push({
           key: `cat-${it.id || it.square_catalog_object_id}`,
           objectId: it.square_catalog_object_id || null,
           delivery_id: it.delivery_id || null,
