@@ -6,7 +6,8 @@
 import fs from 'node:fs';
 import {
   buildFailedDeliveryList, hasMatchingRetry, hasMatchingReturn,
-  addDaysKey, isRouteFinished, resolveActionDateKey, FAILED_LIST_WINDOW_DAYS
+  addDaysKey, isRouteFinished, resolveActionDateKey, FAILED_LIST_WINDOW_DAYS,
+  extractForName, displayNameFor
 } from '../src/components/utils/failedDeliveryList.js';
 
 let n = 0, bad = 0;
@@ -115,6 +116,28 @@ ok(/handleCreateReturn\(/.test(dlg), 'Return reuses the real return flow');
 ok(/resolveActionDateKey\(/.test(dlg), 'both actions follow the selected-date rule');
 ok(/retried_at: nowIso/.test(dlg) && /retry_delivery_id: newId/.test(dlg), 'the panel retry links the original');
 ok(/Patient\.get\(item\.patient_id\)/.test(dlg), 'the return fetches the patient when the cache lacks it');
+
+// ── 7. patient names (owner report Dec 29 2026: the first row said "Patient") ─
+ok(extractForName('For Juanita Ferris\n[FAILED] Patient Unavailable') === 'Juanita Ferris', 'a "For <name>" note line is the patient name');
+ok(extractForName('For: Marjorie Pylypow [Dec 23, 26]\n(RTN)') === 'Marjorie Pylypow', 'a return stop\'s "For:" line names the patient');
+ok(extractForName('FOR PICKUP OF 4 PACKS BACK TO PHARMACY AND WE WILL RE-DELIVER') === '', 'a shouted pickup instruction is not a name');
+ok(extractForName('') === '', 'no notes means no note name');
+ok(displayNameFor({ notes: 'For Juanita Ferris' }, 'Royal Alec Hospital(CW)') === 'Juanita Ferris', 'the note name wins over a hospital pseudo patient');
+ok(displayNameFor({ notes: '', patient_name: '' }, 'Ali Abrishamian') === 'Ali Abrishamian', 'a nameless row reads the patient record');
+ok(displayNameFor({ notes: '', patient_name: 'Robert Smith' }, 'Ali Abrishamian') === 'Robert Smith', 'a row that already has a name keeps it');
+const hookSrc = read('src/components/dashboard/useFailedDeliveryList.jsx');
+ok(/getPatientNameForRefund/.test(hookSrc), 'the list resolves missing patient names through the cached lookup');
+ok(/patient_label/.test(hookSrc), 'every card carries a patient label');
+
+// ── 8. colours (owner report Dec 29 2026) ───────────────────────────────────
+const dlgSrc = read('src/components/dashboard/FailedDeliveriesDialog.jsx');
+ok(/getStoreColor\(store\)/.test(dlgSrc), 'the store badge uses the store colour');
+ok(/getPolylineColorForDriver\(/.test(dlgSrc), 'the driver badge uses the map legend colour');
+ok(!/Store className/.test(dlgSrc), 'the store badge no longer carries an icon');
+ok(/item\.patient_label \|\| item\.patient_name/.test(dlgSrc), 'the card renders the resolved patient label');
+
+// ── 9. the owner sees every driver ─────────────────────────────────────────
+ok(/roles\.includes\('admin'\)/.test(hookSrc), 'an app admin counts as the owner for this list');
 
 console.log(`${n - bad}/${n} assertions pass`);
 process.exit(bad ? 1 : 0);

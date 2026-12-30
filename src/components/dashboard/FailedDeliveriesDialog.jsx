@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { base44 } from "@/api/base44Client";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { AlertTriangle, X, RotateCcw, Undo2, User, Store } from "lucide-react";
+import { AlertTriangle, RotateCcw, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { buildRetryDelivery } from "@/components/common/stopCardActionHelpers";
 import { createDeliveryLocal, updateDeliveryLocal } from "@/components/utils/offlineMutations";
@@ -11,7 +11,8 @@ import { handleCreateReturn } from "@/components/dashboard/handleCreateReturn";
 import { resolveActionDateKey, addDaysKey } from "@/components/utils/failedDeliveryList";
 import { edmontonTodayKey } from "@/components/utils/albertaTime";
 import { invalidateRefundBannerReads } from "@/components/utils/refundBannerReads";
-import { generateDriverColor, getContrastColor } from "@/components/utils/colorGenerator";
+import { getStoreColor, getContrastColor } from "@/components/utils/colorGenerator";
+import { getPolylineColorForDriver } from "@/components/utils/polylineColors";
 
 // ── FAILED DELIVERIES PANEL (owner feature, Dec 29 2026) ────────────────────
 // OWNER SPEC: long-pressing the stats card's green plus opens one card per
@@ -45,14 +46,38 @@ export default function FailedDeliveriesDialog({
   const todayKey = useMemo(() => edmontonTodayKey(), []);
 
   const storeById = useMemo(() => new Map((stores || []).map((s) => [String(s?.id), s])), [stores]);
-  const userById = useMemo(() => new Map((appUsers || []).map((u) => [String(u?.id), u])), [appUsers]);
+  // AppUser ids and auth ids are two different things in this app, so index both.
+  const userByKey = useMemo(() => {
+    const map = new Map();
+    for (const u of appUsers || []) {
+      if (!u) continue;
+      if (u.id) map.set(String(u.id), u);
+      if (u.user_id) map.set(String(u.user_id), u);
+    }
+    return map;
+  }, [appUsers]);
 
+  // OWNER REPORT (Dec 29 2026): "the proper coloring for the driver names and
+  // the coloring for the store badges". Driver colour comes from the same helper
+  // the map legend and polylines use (sort_order first, id hash after), and the
+  // store badge uses the store's own colour, so a card matches the map.
   const driverBadge = (driverId, name) => {
-    const colour = generateDriverColor(String(driverId || name || ''));
+    const user = userByKey.get(String(driverId || ''));
+    const colour = getPolylineColorForDriver(user?.id || driverId || name || '', user?.sort_order);
     return (
-      <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+      <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold"
         style={{ background: colour, color: getContrastColor(colour) }}>
-        <User className="h-3 w-3" />{name || userById.get(String(driverId))?.full_name || 'Driver'}
+        {name || user?.full_name || 'Driver'}
+      </span>
+    );
+  };
+
+  const storeBadge = (store) => {
+    const colour = getStoreColor(store);
+    return (
+      <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold"
+        style={{ background: colour, color: getContrastColor(colour) }}>
+        {store?.abbreviation || store?.name || 'Store'}
       </span>
     );
   };
@@ -181,13 +206,11 @@ export default function FailedDeliveriesDialog({
             return (
               <div key={item.id} className="rounded-lg border border-surface bg-card p-3">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-sm font-semibold text-body">{item.patient_name || 'Patient'}</span>
+                  <span className="text-sm font-semibold text-body">{item.patient_label || item.patient_name || 'Patient'}</span>
                   {item.tracking_number && <span className="text-[11px] text-label">TR#{item.tracking_number}</span>}
                   {driverBadge(item.driver_id, item.driver_name)}
-                  {store &&
-                    <span className="inline-flex items-center gap-1 rounded-full border border-surface px-2 py-0.5 text-[11px] text-label">
-                      <Store className="h-3 w-3" />{store.abbreviation || store.name}
-                    </span>}
+                  {store ? storeBadge(store)
+                    : item.delivery?.store_name ? storeBadge({ name: item.delivery.store_name }) : null}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-label">
                   <span>Failed {dayLabel(item.delivery_date)}</span>

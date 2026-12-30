@@ -115,3 +115,29 @@ export function buildFailedDeliveryList({ deliveries, todayKey, windowDays = FAI
     : (a.delivery_date < b.delivery_date ? 1 : -1)));
   return out;
 }
+
+/**
+ * The name the driver actually knows this stop by. A delivery filed against a
+ * hospital or store pseudo-patient (e.g. "Royal Alec Hospital(CW)") carries the
+ * real patient on a "For <name>" note line, and that is what the card must show.
+ * OWNER REPORT (Dec 29 2026): "we are missing the patient name on the first row".
+ */
+export function extractForName(notes) {
+  const text = String(notes || '');
+  const m = text.match(/^\s*For:\s*(.+?)\s*(?:\[|$)/m) || text.match(/^\s*For\s+([A-Z][^\n\[]+?)\s*(?:\[|$)/m);
+  if (!m) return '';
+  const name = String(m[1]).trim();
+  // A pickup instruction ("FOR PICKUP OF 4 PACKS BACK TO PHARMACY ...") is
+  // shouting, not a name: reject anything with no lower-case letter in it.
+  if (!/[a-z]/.test(name)) return '';
+  return name;
+}
+
+/** Best available patient name: the "For" note line, then the record name. */
+export function displayNameFor(item, resolvedPatientName = '') {
+  const forName = extractForName(item?.notes);
+  if (forName) return forName;
+  const own = String(item?.patient_name || '').trim();
+  if (own) return own;
+  return String(resolvedPatientName || '').trim();
+}
