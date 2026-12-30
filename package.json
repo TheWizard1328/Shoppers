@@ -77,7 +77,8 @@
     "check:next-flag-exclusive": "node scripts/check-next-flag-exclusive.mjs",
     "check:transfer-picker-balances": "node scripts/check-transfer-picker-balances.mjs",
     "check:future-date-ignores-driver-location": "node scripts/check-future-date-ignores-driver-location.mjs",
-    "check:failed-read-keeps-state": "node scripts/check-failed-read-keeps-state.mjs"
+    "check:failed-read-keeps-state": "node scripts/check-failed-read-keeps-state.mjs",
+    "check:card-routing-by-square": "node scripts/check-card-routing-by-square.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.74",

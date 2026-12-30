@@ -144,6 +144,30 @@ async function computeSummary(b44, userId) {
     if (s?.id && loc) storeToLoc.set(String(s.id), loc);
     if (s?.id) { storeNames.set(String(s.id), s?.name || String(s.id)); storeInfoById.set(String(s.id), { abbreviation: s?.abbreviation || null, color: s?.color || null }); }
   });
+  // ── THE CARD SQUARE RANG IT ON (owner report Dec 29 2026) ────────────────
+  // "The balances on the Square Balance page are off ... Card: +$36.73, Fees:
+  // +$0.73, Loan: -$6.06." A COD's card was decided only by the store's
+  // configured Square location, but Square books the money against whichever
+  // card the driver rang it on: every Scona COD rings on the Callingwood card
+  // while Scona's store record points at the Bonnie Doon location. So the
+  // $36.73 Ksenia Arontz Credit of 12/28 was credited to Bonnie Doon at BD's
+  // 16.5% loan rate (loan 6.06, folder 0.73) instead of Callingwood's real
+  // 17.25% cut (634/73), its 36.73 COD charge was deducted off Bonnie Doon, and
+  // Callingwood then re-credited the same settled money as an unlinked arrival
+  // — leaving Callingwood $36.73 high, Bonnie Doon's loan $6.06 low and its
+  // folder $0.73 high. Square's own collected row decides the card; the store's
+  // configured card stays the fallback (and the only answer before Square sees
+  // the COD). Mirrors the client summary exactly.
+  const cardLocByDelivery = new Map<string, string>();
+  try {
+    const locRows = await pagedFilter(b44, 'SquareLedgerEntry', { entry_kind: 'collected', occurred_at: { $gte: tuMs != null ? new Date(tuMs).toISOString() : cutoffDate } }, '-occurred_at', 20).catch(() => []);
+    for (const r of locRows || []) {
+      const did = r?.delivery_id ? String(r.delivery_id) : '';
+      const lid = r?.location_id ? String(r.location_id) : '';
+      if (did && lid && !cardLocByDelivery.has(did)) cardLocByDelivery.set(did, lid);
+    }
+  } catch { /* fall back to the store's configured card */ }
+  const locOfDelivery = (d: any) => (d?.id && cardLocByDelivery.get(String(d.id))) || storeToLoc.get(String(d?.store_id || '')) || null;
   const storeBadgeOf = (sid) => {
     const si = sid ? storeInfoById.get(String(sid)) : null;
     return si ? { storeAbbrev: si.abbreviation, storeColor: si.color } : { storeAbbrev: null, storeColor: null };
@@ -267,7 +291,7 @@ async function computeSummary(b44, userId) {
     // OWNER REPORT (Nov 29 2026): mirror of the client summary — a COD
     // collected on a card for a store with no Square location (Beverly,
     // Sherwood Park) must credit the card the charge actually rang on.
-    let locId = storeToLoc.get(String(d?.store_id || '')) || null;
+    let locId = locOfDelivery(d);
     if (!locId) {
       const _swipeRows = swipeIdx.get(String(d?.id)) || [];
       const _swipeRow = _swipeRows.find((r) => r?.location_id) || null;
@@ -573,7 +597,7 @@ async function computeSummary(b44, userId) {
       // OWNER SPEC (Nov 17 2026): failed CODs only surface inside the hard
       // 7-day lookback; nothing older than a week is listed.
       if (status === 'failed' && String(d?.delivery_date || '').slice(0, 10) < failedWeekFloor) continue;
-      const locId = storeToLoc.get(String(d?.store_id || ''));
+      const locId = locOfDelivery(d);
       if (!locId) continue;
       const payments = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
       const nonCash = codCollectedNonCashCents(payments);
@@ -625,7 +649,7 @@ async function computeSummary(b44, userId) {
     const hasCash = payments.some((p) => ['cash', 'e-transfer', 'etransfer', 'e_transfer', 'e transfer'].includes(String(p?.type || '').trim().toLowerCase()));
     const hasCard = payments.some((p) => ['debit', 'credit'].includes(String(p?.type || '').toLowerCase()));
     if (!hasCash || hasCard) continue;
-    const locId = storeToLoc.get(String(d?.store_id || ''));
+    const locId = locOfDelivery(d);
     if (!locId) continue;
     if (!cashByLoc.has(locId)) cashByLoc.set(locId, []);
     cashByLoc.get(locId).push({
@@ -651,7 +675,7 @@ async function computeSummary(b44, userId) {
     const _spendT = d?.cod_card_spend_at ? new Date(d.cod_card_spend_at).getTime() : null;
     const spentAfterTrueUp = _spendT != null && Number.isFinite(_spendT) && (tuMs == null || _spendT >= tuMs);
     if (required <= 0 || !(isCountedDate(d) || touchedAfterTrueUp || spentAfterTrueUp)) continue;
-    const locId = storeToLoc.get(String(d?.store_id || ''));
+    const locId = locOfDelivery(d);
     if (!locId) continue;
     const pays = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
     const cardCollected = pays.some((p) => ['debit', 'credit'].includes(String(p?.type || '').toLowerCase()));

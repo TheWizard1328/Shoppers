@@ -566,6 +566,39 @@ export function computeNetCollected(grossAmount, { cardType = null, loanRate = 0
  * collections (broken link chains, pending entries, unlinked manual rings).
  * Returns Map(location_id → { gross, fees, loan, folder, credits, count, lastAt }).
  */
+// ── THE CARD SQUARE RANG IT ON (owner report Dec 29 2026) ────────────────────
+// "Somehow the balances on the Square Balance page are off too ... The error is
+// coming from the Bonnie Doon Card mostly but also Callingwood is out by these
+// values. Card: +$36.73, Fees: +$0.73, Loan: -$6.06."
+// A COD's card was decided ONLY by the store's configured Square location, but
+// Square books the money against whichever CARD THE DRIVER RANG IT ON. Scona's
+// CODs ring on the Callingwood card (every one of them: Ksenia Arontz 12/24 and
+// 12/28, Gerald Chiselett, Anastasia Lasaga, Jennifer Dubr, Wendy Paustian),
+// while Scona's store record points at the Bonnie Doon location — so the
+// $36.73 Ksenia Arontz Credit of 12/28 was credited to Bonnie Doon at BD's
+// 16.5% loan rate (fee 0.92 / loan 6.06 / folder 0.73 / settled 29.02) instead
+// of Callingwood's real 17.25% cut (92 / 634 / 73 / 2874), and its 36.73 COD
+// charge was deducted from Bonnie Doon too. Callingwood then ALSO picked up the
+// same money through the unlinked-arrival pass, because that pass only knew what
+// was already credited on ITS OWN card.
+// Result: Callingwood's card read $36.73 high (the missing charge), Bonnie
+// Doon's loan $6.06 low and its folder $0.73 high — exactly the three deltas.
+// Square's ledger is the authority for which card took the money, so a collected
+// COD is now routed by its own collected row; the store's configured card is
+// only the fallback (and the only answer for a COD Square has not seen yet).
+export async function loadDeliveryCardLocationMap(cfg, userId = null) {
+  try {
+    const rows = await loadSquareCardCollectedRows(cfg, userId);
+    const m = new Map();
+    for (const r of rows || []) {
+      if (!r?.delivery_id || !r?.location_id) continue;
+      const k = String(r.delivery_id);
+      if (!m.has(k)) m.set(k, String(r.location_id));
+    }
+    return m;
+  } catch { return new Map(); }
+}
+
 export async function loadDeliveryCardCredits(cfgArg, userId = null) {
   void userId; // deliveries are fetched from the shared IDB mirror / API — no user scoping on reads
   const cfg = cfgArg;
@@ -617,6 +650,9 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
     const loc = st?.square_location_config_id ? cfgLoc.get(st.square_location_config_id) : null;
     if (st?.id && loc) storeToLoc.set(String(st.id), loc);
   });
+  // The card Square actually took the money on wins over the store's card.
+  const cardLocByDelivery = await loadDeliveryCardLocationMap(cfg, userId);
+  const locOfDelivery = (d) => (d?.id && cardLocByDelivery.get(String(d.id))) || storeToLoc.get(String(d?.store_id || '')) || null;
   const byLoc = new Map();
   // Every (card, gross/settled) pair the delivery pass credits, so the
   // unlinked-arrival pass below never counts the same money twice.
@@ -662,9 +698,15 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
   // the sweep is the same money and must be skipped. Deterministic, so a cent
   // of estimate drift can never double a card again.
   const creditedPaymentsByLoc = new Map();
+  // GLOBAL, not per card (owner report Dec 29 2026): the same $36.73 collection
+  // was credited to Bonnie Doon as a delivery credit AND to Callingwood as an
+  // unlinked arrival, because the "already credited" guard only looked at its
+  // own card. One payment can only ever be credited once.
+  const creditedPaymentsGlobal = new Set();
   const markCreditedPayment = (locId, squareId) => {
     const key = String(squareId || '').split(':')[0];
     if (!key) return;
+    creditedPaymentsGlobal.add(key);
     if (!creditedPaymentsByLoc.has(locId)) creditedPaymentsByLoc.set(locId, new Set());
     creditedPaymentsByLoc.get(locId).add(key);
   };
@@ -748,7 +790,7 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
     // true-up) but never reached a card balance, leaving that card short by
     // exactly the collection. Fall back to the card the charge actually rang
     // on (the delivery's ledger row location) instead of dropping it.
-    let locId = storeToLoc.get(String(d?.store_id || '')) || null;
+    let locId = locOfDelivery(d);
     if (!locId) {
       const _swipeRows = swipeIdx.get(String(d?.id)) || [];
       const _swipeRow = _swipeRows.find((r) => r?.location_id) || null;
@@ -930,7 +972,7 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
     for (const d of (deliveriesWithStatus(allDeliveries, 'failed') || [])) {
       const required = Number(d?.cod_total_amount_required || 0);
       if (required <= 0 || d?.cod_confirmed_collected || !d?.id) continue;
-      const locId = storeToLoc.get(String(d?.store_id || ''));
+      const locId = locOfDelivery(d);
       if (!locId) continue;
       const _twinKey = `${d?.patient_id || ''}|${Math.round(Number(d?.cod_refunded_amount || required) * 100)}|${d?.store_id || ''}`;
       const _twin = refundTwinEarliest.get(_twinKey);
@@ -1010,7 +1052,7 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
         if (_topupIds.some((k) => appliedTopupIds.has(k))) continue;
         // the sweep of a payment already credited on this card is the same money
         const _srcPay = String(r?.reason || '').split('|').pop().trim();
-        if (/^[A-Za-z0-9]{20,40}$/.test(_srcPay) && creditedPaymentsByLoc.get(locId)?.has(_srcPay)) continue;
+        if (/^[A-Za-z0-9]{20,40}$/.test(_srcPay) && (creditedPaymentsGlobal.has(_srcPay) || creditedPaymentsByLoc.get(locId)?.has(_srcPay))) continue;
         const settledC = Math.round(Number(r?.settled_cents ?? r?.amount_cents ?? 0));
         if (!(settledC > 0)) continue;
         const feeC = Math.round(Number(r?.fee_cents || 0));
@@ -1655,6 +1697,12 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
     if (s?.id && loc) storeToLoc.set(String(s.id), loc);
     if (s?.id) storeInfoById.set(String(s.id), { abbreviation: s?.abbreviation || null, color: s?.color || null });
   });
+  // A COD's CHARGE belongs to the same card its money settled on (owner report
+  // Dec 29 2026): the Scona $36.73 was deducted off Bonnie Doon while Square
+  // charged Callingwood, so Callingwood's card read $36.73 high and Bonnie
+  // Doon's loan read $6.06 low. Square's own collected row decides the card.
+  const cardLocByDelivery = await loadDeliveryCardLocationMap(cfgArg, userId);
+  const locOfDelivery = (d) => (d?.id && cardLocByDelivery.get(String(d.id))) || storeToLoc.get(String(d?.store_id || '')) || null;
   const storeBadgeOf = (sid) => {
     const si = sid ? storeInfoById.get(String(sid)) : null;
     return si ? { storeAbbrev: si.abbreviation, storeColor: si.color } : { storeAbbrev: null, storeColor: null };
@@ -1887,7 +1935,7 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
     for (const d of rows || []) {
       const required = Number(d?.cod_total_amount_required || 0);
       if (required <= 0 || !inBalanceScope(d) || d?.cod_confirmed_collected) continue;
-      const locId = storeToLoc.get(String(d?.store_id || ''));
+      const locId = locOfDelivery(d);
       if (!locId) continue;
       const payments = Array.isArray(d?.cod_payments) ? d.cod_payments : [];
       const nonCash = codCollectedNonCashCents(payments);
@@ -2048,7 +2096,7 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
     // swiped till I mark it as Refunded." A REQUEST therefore stays in the
     // totals; only an actually refunded COD (cod_refunded_at) leaves the list.
     if (String(d?.cod_refunded_at || '')) continue;
-    const locId = storeToLoc.get(String(d?.store_id || ''));
+    const locId = locOfDelivery(d);
     if (!locId) continue;
     // The card already took this money: it belongs in Collected, never in the
     // Uncollected cash rows, whatever the local tender still says.
@@ -2078,7 +2126,7 @@ export async function computeCodOutstandingDetailed(cfgArg, userId = null) {
     // BALANCE SCOPE, not display scope: a completed cash COD from before the
     // current window still holds its charge off the card until converted.
     if (required <= 0 || !inBalanceScope(d)) continue;
-    const locId = storeToLoc.get(String(d?.store_id || ''));
+    const locId = locOfDelivery(d);
     if (!locId) continue;
     // CASH/CHEQUE completions KEEP their deduction (owner report Oct 9
     // 2026, the $29.26 Hamptons/callingwood case, SUPERSEDES the Oct 8 rule):
