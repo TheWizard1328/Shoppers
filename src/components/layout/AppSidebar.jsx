@@ -867,6 +867,22 @@ export default function AppSidebar({
 
               })()}
 
+      {/* Owner-only SHADOW Square Balances (owner request Dec 30 2026): a second
+          link directly under the real one while the live-Square version is tuned.
+          It is a read-only copy of the same layout and nothing in it feeds the
+          live page, so the working Balances page cannot be affected from here. */}
+      {isAppOwner(currentUser) && (() => {
+        const shadowActive = currentPageName === 'SquareBalancesShadow';
+        const shadowCls = `relative group px-4 rounded-xl flex items-center gap-2 transition-all duration-200 py-0.5 ${shadowActive ? 'shadow-sm' : 'hover:opacity-80'}`;
+        const shadowStyle = shadowActive ? { background: 'var(--bg-slate-100)', color: 'var(--text-slate-900)' } : { color: 'var(--text-slate-600)' };
+        return (
+          <Link to={createPageUrl('SquareBalancesShadow')} data-square-balances-shadow-link onClick={() => setSidebarOpen(false)} className={shadowCls} style={shadowStyle} title="Shadow Square balances (read-only)">
+            <CreditCard className="w-5 h-5 shrink-0" />
+            <span className="font-semibold">Shadow Balances</span>
+            <span className="ml-auto text-[9px] font-bold uppercase tracking-wider rounded bg-amber-500 text-white px-1.5 py-0.5">Shadow</span>
+          </Link>);
+      })()}
+
 
       {/* Owner-only: low-balance alert balloon (mobile: pops above the side
                                      panel button; desktop: pops out from the Square Balances link while

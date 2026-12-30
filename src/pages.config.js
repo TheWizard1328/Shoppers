@@ -30,6 +30,7 @@ const SquareLocationConfigs = lazy(() => import('./pages/SquareLocationConfigs')
 const SquareManagement = lazy(() => import('./pages/SquareManagement'));
 const Messages = lazy(() => import('./pages/Messages'));
 const SquareBalances = lazy(() => import('./pages/SquareBalances'));
+const SquareBalancesShadow = lazy(() => import('./pages/SquareBalancesShadow'));
 const SquareSyncAudit = lazy(() => import('./pages/SquareSyncAudit'));
 const StoreInvoices = lazy(() => import('./pages/StoreInvoices'));
 const Stores = lazy(() => import('./pages/Stores'));
@@ -56,6 +57,7 @@ export const PAGES = {
     "SquareLocationConfigs": SquareLocationConfigs,
     "SquareManagement": SquareManagement,
     "SquareBalances": SquareBalances,
+    "SquareBalancesShadow": SquareBalancesShadow,
     "SquareSyncAudit": SquareSyncAudit,
     "StoreInvoices": StoreInvoices,
     "Stores": Stores,

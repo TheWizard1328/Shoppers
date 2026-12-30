@@ -252,7 +252,7 @@ const isCollectedLedgerStatus = (status) => {
   return s === 'COMPLETED' || s === 'APPROVED';
 };
 
-export default function SquareBalancesView({ currentUser, visibleLocationIds = null }) {
+export default function SquareBalancesView({ currentUser, visibleLocationIds = null, shadowMode = false }) {
   const [config, setConfig] = useState(null);
   const [configRecordId, setConfigRecordId] = useState(null);
   // OWNER REQUEST (Dec 5 2026): "We also need a way for me to remove the pending
@@ -384,7 +384,7 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
       const sig = rowsSignature(snap);
       if (sig === rowsPersistSigRef.current) return; // unchanged — no write
       rowsPersistSigRef.current = sig;
-      mergeRowsIntoSummarySnapshot(currentUser?.id || null, snap).catch?.(() => {});
+      if (!shadowMode) mergeRowsIntoSummarySnapshot(currentUser?.id || null, snap).catch?.(() => {});
     } catch {/* snapshot is best-effort */}
   }, [currentUser?.id]);
   // RACE GUARD (Oct 6 2026, owner report: "Past Uncollected shows up then
@@ -1399,7 +1399,7 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
       catalogUncollectedByLocRef.current = out;
       refundCardByDeliveryRef.current = refundCardByDelivery;
       setCatalogUncollectedByLoc(out);
-      persistRowsToSnapshot(codCollectedTodayRef.current || {}, out);
+      if (!shadowMode) persistRowsToSnapshot(codCollectedTodayRef.current || {}, out);
 
       // CASH-ALREADY-COLLECTED tag (Oct 6 2026, owner report: Emilen Brochu
       // looked like a plain duplicate between Collected Today and
@@ -2616,7 +2616,7 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
       for (const [locId, rows] of byLoc) out[locId] = rows;
       codCollectedTodayRef.current = out;
       setCodCollectedTodayByLoc(out);
-      persistRowsToSnapshot(out, catalogUncollectedByLocRef.current || {});
+      if (!shadowMode) persistRowsToSnapshot(out, catalogUncollectedByLocRef.current || {});
     } catch (e) {
       console.error('cod collected-today compute failed:', e);
     }
@@ -2719,7 +2719,7 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
           catalogUncollected: data.catalogUncollected || {}
         });
       }
-      mergeRowsIntoSummarySnapshot(currentUser?.id || null, {
+      if (!shadowMode) mergeRowsIntoSummarySnapshot(currentUser?.id || null, {
         codCollectedToday: dropStaleCollectedRows(data.codCollectedToday || {}),
         catalogUncollected: data.catalogUncollected || {}
       }).catch?.(() => {});
@@ -3713,7 +3713,7 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
     const snap = pagePublishDataRef.current;
     if (!snap || !snap.byLocId || snap.byLocId.size === 0) return;
     pagePublishLastRef.current = Date.now();
-    publishFromBalancesPage(snap, { userId: currentUser?.id || null, userName: currentUser?.full_name || 'Square Balances page' }).catch(() => {});
+    if (!shadowMode) publishFromBalancesPage(snap, { userId: currentUser?.id || null, userName: currentUser?.full_name || 'Square Balances page' }).catch(() => {});
   }, [currentUser?.id, currentUser?.full_name]);
   useEffect(() => { runPagePublishRef.current = runPagePublish; }, [runPagePublish]);
   useEffect(() => {
