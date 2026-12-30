@@ -13,6 +13,8 @@ import { edmontonTodayKey } from "@/components/utils/albertaTime";
 import { invalidateRefundBannerReads } from "@/components/utils/refundBannerReads";
 import { getStoreColor, getContrastColor } from "@/components/utils/colorGenerator";
 import { getPolylineColorForDriver } from "@/components/utils/polylineColors";
+import { resolveSecondaryLocationPatient } from "@/components/utils/secondaryLocationPatient";
+import { resolveStoreReturnPatient } from "@/components/utils/returnPatientResolver";
 
 // ── FAILED DELIVERIES PANEL (owner feature, Dec 29 2026) ────────────────────
 // OWNER SPEC: long-pressing the stats card's green plus opens one card per
@@ -115,7 +117,15 @@ export default function FailedDeliveriesDialog({
         const nextDay = await routeDeliveriesFor(driverId, targetKey);
         finalKey = resolveActionDateKey({ selectedDateKey: targetKey, driverRouteDeliveries: nextDay, todayKey });
       }
+      // OWNER DIRECTION (Dec 29 2026): a hospital drop is filed against a
+      // placeholder patient and names the real one on its "For <name>" line.
+      // The retry keeps that stop's own location (a patient stop's coordinates
+      // come from its patient record, so filing it under her home record would
+      // route the driver to her house instead of the ward) and carries her name
+      // so every label, export and notification reads the person, not the ward.
+      const realPatient = await resolveSecondaryLocationPatient({ delivery: item.delivery, patients: patients || [] });
       const draft = buildRetryDelivery(item.delivery, item.tracking_number || item.delivery?.tracking_number, item.delivery?.delivery_date, finalKey);
+      if (realPatient?.full_name) draft.patient_name = realPatient.full_name;
       const created = await base44.entities.Delivery.create(draft);
       const newId = String(created?.id || '');
       if (!newId) throw new Error('The redelivery was not created');
@@ -156,11 +166,20 @@ export default function FailedDeliveriesDialog({
       const sameDay = await routeDeliveriesFor(driverId, startKey);
       const targetKey = resolveActionDateKey({ selectedDateKey: startKey, driverRouteDeliveries: sameDay, todayKey });
       const store = storeById.get(String(item.store_id || item.delivery?.store_id || '')) || null;
-      const returnPatient = (patients || []).find((p) => String(p?.id) === String(item.patient_id))
-        || await base44.entities.Patient.get(item.patient_id).catch(() => null);
+      // OWNER DIRECTION (Dec 29 2026): every return is filed against the store's
+      // own "<Store> Return" patient, exactly like the stop card does, so it
+      // merges into an existing return stop instead of opening a second one. A
+      // secondary-location drop (hospital ward) names its real patient in the
+      // return note, which is resolved from that delivery's own "For" line.
+      const returnPatient = await resolveStoreReturnPatient({
+        store, storeId: item.store_id || item.delivery?.store_id, patients: patients || []
+      });
+      if (!returnPatient) throw new Error('Could not open the store Return stop');
+      const realPatient = await resolveSecondaryLocationPatient({ delivery: item.delivery, patients: patients || [] });
       const routeDeliveries = await routeDeliveriesFor(driverId, targetKey);
       await handleCreateReturn(
-        { originalDelivery: item.delivery, returnPatient, store, targetDate: targetKey, dmrReturn: false },
+        { originalDelivery: item.delivery, returnPatient, store, targetDate: targetKey, dmrReturn: false,
+          failedPatientNameOverride: realPatient?.full_name || '' },
         {
           currentUser,
           deliveries: routeDeliveries,

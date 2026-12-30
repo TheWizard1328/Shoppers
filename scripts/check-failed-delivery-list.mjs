@@ -115,7 +115,24 @@ ok(/buildRetryDelivery\(item\.delivery/.test(dlg), 'Retry reuses the stop card r
 ok(/handleCreateReturn\(/.test(dlg), 'Return reuses the real return flow');
 ok(/resolveActionDateKey\(/.test(dlg), 'both actions follow the selected-date rule');
 ok(/retried_at: nowIso/.test(dlg) && /retry_delivery_id: newId/.test(dlg), 'the panel retry links the original');
-ok(/Patient\.get\(item\.patient_id\)/.test(dlg), 'the return fetches the patient when the cache lacks it');
+// OWNER DIRECTION (Dec 29 2026): a return is filed against the store's own
+// "<Store> Return" patient, never against the failed delivery's patient.
+ok(/resolveStoreReturnPatient\(/.test(dlg), 'the panel return opens the store Return stop');
+ok(!/Patient\.get\(item\.patient_id\)/.test(dlg), 'the panel return no longer files against the failed patient');
+ok(/failedPatientNameOverride/.test(dlg), 'the panel return names the real patient on a secondary-location drop');
+ok(/draft\.patient_name = realPatient\.full_name/.test(dlg), 'the panel retry carries the real patient name');
+
+// ── 6b. secondary-location resolution ──────────────────────────────────────
+const secSrc = read('src/components/utils/secondaryLocationPatient.jsx');
+ok(/export function secondaryLocationName/.test(secSrc), 'the resolver reads the real name off the For line');
+ok(/matches\.length === 1/.test(secSrc), 'a name shared by several records at the store is refused, not guessed');
+ok(/String\(p\.store_id \|\| ''\) === storeId/.test(secSrc), 'the match is limited to the delivery own store');
+const hcr = read('src/components/dashboard/handleCreateReturn.jsx');
+ok(/findSecondaryLocationPatientSync/.test(hcr), 'the shared return flow names the real patient too');
+const rb = read('src/components/utils/returnDeliveryBuilder.jsx');
+ok(/failedPatientNameOverride/.test(rb), 'the return note honours the resolved name');
+const spa = read('src/components/common/stopCardReturnActions.js');
+ok(/resolveStoreReturnPatient/.test(spa), 'the stop card and the panel share one return-patient resolver');
 
 // ── 7. patient names (owner report Dec 29 2026: the first row said "Patient") ─
 ok(extractForName('For Juanita Ferris\n[FAILED] Patient Unavailable') === 'Juanita Ferris', 'a "For <name>" note line is the patient name');

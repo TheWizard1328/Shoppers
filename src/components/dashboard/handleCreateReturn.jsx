@@ -22,6 +22,7 @@ import { generateUniqueSID } from '@/components/dashboard/DashboardHelpers';
 import { sanitizeDeliveryPayload } from '@/components/utils/deliveryPayloadSanitizer';
 import { base44 } from '@/api/base44Client';
 import { returnTrace, returnTraceRoute } from '@/components/utils/retryTrace';
+import { findSecondaryLocationPatientSync } from '@/components/utils/secondaryLocationPatient';
 
 const getEdmDate = () => getEdmontonDate();
 
@@ -64,7 +65,7 @@ const ECHO_SUPPRESSION_MS = 90 * 1000;
  *      server writes for the re-sequenced stops, then ordered WS broadcasts
  *      (stop_order ascending).
  */
-export async function handleCreateReturn({ originalDelivery, returnPatient, store, targetDate = null, dmrReturn = false }, {
+export async function handleCreateReturn({ originalDelivery, returnPatient, store, targetDate = null, dmrReturn = false, failedPatientNameOverride = '' }, {
   currentUser, deliveries, patients, appUsers, stores, setIsEntityUpdating, forceRefreshDriverDeliveries, updateDeliveriesLocally, preferredTravelMode
 }) {
   // Re-entrancy guard: if this driver+date already has a return flow running,
@@ -136,7 +137,15 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
       }
     }
 
-    const failedPatientName = resolveFailedPatientName({ originalDelivery, patients });
+    // OWNER DIRECTION (Dec 29 2026): a secondary-location drop (hospital ward,
+    // alternate site) is filed against a placeholder patient, so the return
+    // names the real patient from the delivery's own "For <name>" note line.
+    // Resolved from the loaded list here; the caller may pass a name it already
+    // resolved from the server.
+    const _secondaryName = String(failedPatientNameOverride || '').trim()
+      || findSecondaryLocationPatientSync({ delivery: originalDelivery, patients })?.full_name
+      || '';
+    const failedPatientName = _secondaryName || resolveFailedPatientName({ originalDelivery, patients });
 
     // ──────────────────────────────────────────────────────────────
     // MERGE PATH: an incomplete return stop for this store already exists
@@ -251,6 +260,7 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
     const _parentPickupForWindow = _assignedPickup;
     const returnDeliveryData = buildReturnDeliveryData({
       originalDelivery, returnPatient, store, routeDate, routeDateDeliveries,
+      failedPatientNameOverride: _secondaryName,
       finalStoreId, finalAmpm, currentUser, generateUniqueSID, nextTrackingNumber, patients,
       dmrReturn,
       preferredTravelMode: resolvedTravelMode,

@@ -50,13 +50,18 @@ export function pickupFloorStart(pickupWindowStart, padMinutes = 5) {
   return `${String(Math.floor(total / 60) % 24).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }
 
-export function buildReturnDeliveryData({ originalDelivery, originalPatient, returnPatient, store, routeDate, routeDateDeliveries, finalStoreId, finalAmpm, currentUser, generateUniqueSID, nextTrackingNumber, patients, preferredTravelMode, pickupWindowStart = null, puid: resolvedPuid = null, nowHHMM = null, dmrReturn = false }) {
+export function buildReturnDeliveryData({ originalDelivery, originalPatient, returnPatient, store, routeDate, routeDateDeliveries, finalStoreId, finalAmpm, currentUser, generateUniqueSID, nextTrackingNumber, patients, preferredTravelMode, pickupWindowStart = null, puid: resolvedPuid = null, nowHHMM = null, dmrReturn = false, failedPatientNameOverride = '' }) {
   // OWNER FIX (Nov 30 2026): the CALLER resolves the pickup that exists on the
   // ROUTE DATE. This used to ignore it and take the failed delivery's puid, so a
   // return placed on another day pointed at a pickup from the failed day (the
   // Return twin of the retry's PsY bug).
   const puid = resolvedPuid || originalDelivery?.puid || originalDelivery?.stop_id || null;
-  const failedPatientName = resolveFailedPatientName({ originalDelivery, originalPatient, patients });
+  // OWNER DIRECTION (Dec 29 2026): a hospital drop is filed against a
+  // placeholder patient, and the real person rides on the "For <name>" line.
+  // The caller resolves that patient's own record and passes the name, so the
+  // return names the person whose meds came back, not the ward.
+  const failedPatientName = String(failedPatientNameOverride || '').trim()
+    || resolveFailedPatientName({ originalDelivery, originalPatient, patients });
   // OWNER RULE (Dec 2 2026): the return stop names the patient AND the failed
   // delivery's date on one line — "For: Dianne Bourgeois [Dec 01, 26]" — so the
   // driver can see which day's order this run belongs to. The old raw

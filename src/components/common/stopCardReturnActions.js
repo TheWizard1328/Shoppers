@@ -12,6 +12,7 @@ import { findExistingReturnDelivery, getEdmontonDate } from '@/components/utils/
 import { notifyDriverReturn } from "../utils/deliveryMessaging";
 import { dispatchStopCardActionCollapse } from '../utils/stopCardCollapseManager';
 import { toast } from 'sonner';
+import { resolveStoreReturnPatient } from '../utils/returnPatientResolver';
 
 export function useStopCardReturnActions({
   allDeliveries,
@@ -41,35 +42,9 @@ export function useStopCardReturnActions({
   // silently. The store's "<Store> Return" patient record was looked up in the
   // loaded patient window only, so when it was missing the button did nothing.
   // Now: local list -> server read -> create the record if it truly is absent.
-  const resolveReturnPatientRecord = useCallback(async (resolvedStore) => {
-    const returnPatientName = `${String(resolvedStore?.name || '').replace(/-/g, ' ')} Return`;
-    const storeId = delivery?.store_id;
-    const local = (patients || []).find((p) => p && p.full_name === returnPatientName && p.store_id === storeId);
-    if (local) return local;
-    try {
-      const rows = await base44.entities.Patient.filter({ full_name: returnPatientName, store_id: storeId }, '-created_date', 5);
-      const server = (rows || []).find((p) => p && p.store_id === storeId);
-      if (server) return server;
-    } catch (err) {
-      console.warn('[Return] return-patient server read failed:', err?.message || err);
-    }
-    try {
-      const created = await base44.entities.Patient.create({
-        full_name: returnPatientName,
-        store_id: storeId,
-        address: resolvedStore?.address || 'N/A',
-        ...(resolvedStore?.phone ? { phone: resolvedStore.phone } : {}),
-        ...(resolvedStore?.city_id ? { city_id: resolvedStore.city_id } : {})
-      });
-      if (created?.id) {
-        toast.success(`Created the ${returnPatientName} stop record`);
-        return created;
-      }
-    } catch (err) {
-      console.error('[Return] return-patient create failed:', err?.message || err);
-    }
-    return null;
-  }, [delivery?.store_id, patients]);
+  const resolveReturnPatientRecord = useCallback(async (resolvedStore) => (
+    resolveStoreReturnPatient({ store: resolvedStore, storeId: delivery?.store_id, patients })
+  ), [delivery?.store_id, patients]);
 
   const handleReturnClick = useCallback(async (e) => {
     e?.preventDefault?.();
