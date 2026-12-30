@@ -1,6 +1,8 @@
 import React from "react";
 import SquareBalancesView from "@/components/square/SquareBalancesView";
+import DispatcherRefundBanner from "@/components/dashboard/DispatcherRefundBanner";
 import { useUser } from "@/components/utils/UserContext";
+import { useDevice } from "@/components/utils/DeviceContext";
 import { isAppOwner, userHasRole } from "@/components/utils/userRoles";
 
 /**
@@ -24,6 +26,7 @@ import { isAppOwner, userHasRole } from "@/components/utils/userRoles";
  */
 export default function SquareBalancesShadow() {
   const { currentUser } = useUser();
+  const { screenWidth, isMobile } = useDevice();
   const allowed = isAppOwner(currentUser) || userHasRole(currentUser, "admin");
 
   if (!allowed) {
@@ -38,17 +41,35 @@ export default function SquareBalancesShadow() {
       </div>);
   }
 
+  // SAME WRAPPER AS THE LIVE PAGE (owner report Dec 30 2026: "several elements are
+  // being stretched full page width"). The live Square Balances page seats the view
+  // in a centred, max-w-7xl, padded, scrolling column under a title row. The first
+  // shadow build skipped that column and handed the view the whole window, so the
+  // transfers bar, the three summary tiles and the uncollected-by-driver block ran
+  // edge to edge. This copies the live page's container, title row and refund badge
+  // class for class, so the two pages lay out identically and promotion is a swap.
   return (
     <div className="h-full flex flex-col">
-      <div className="mx-auto w-full px-4 pt-3 max-w-7xl">
-        <div className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-800 px-3 py-2">
+      <div className="flex-1 overflow-y-auto mx-auto w-full px-4 py-4 max-w-7xl">
+        <div className="mb-3 flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-800 px-3 py-2">
           <span className="text-[10px] font-bold uppercase tracking-wider rounded bg-amber-500 text-white px-1.5 py-0.5">Shadow</span>
           <span className="text-xs text-amber-900 dark:text-amber-200">
             Shadow copy of the Square Balances layout. Nothing here publishes to the live page.
           </span>
         </div>
-      </div>
-      <div className="flex-1 min-h-0">
+        <div className="flex items-center justify-between mb-6">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">Square Balances</h1>
+          </div>
+          <div className="ml-auto shrink-0 flex justify-end self-start [&>*]:!mx-0 [&>*]:!my-0">
+            <DispatcherRefundBanner
+              inline
+              compact={isMobile || Number(screenWidth) < 700}
+              currentUser={currentUser}
+              isDispatcher={userHasRole(currentUser, "dispatcher")}
+              isAdmin={userHasRole(currentUser, "admin")} />
+          </div>
+        </div>
         <SquareBalancesView currentUser={currentUser} visibleLocationIds={null} shadowMode />
       </div>
     </div>);

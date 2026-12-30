@@ -25,6 +25,9 @@ ok('no unguarded persistRowsToSnapshot call remains', (view.match(/(?<!shadowMod
 ok('no unguarded publishFromBalancesPage call remains', (view.match(/(?<!shadowMode\) )publishFromBalancesPage\(/g) || []).length === 0);
 
 ok('the shadow page renders the SAME view', /<SquareBalancesView currentUser=\{currentUser\} visibleLocationIds=\{null\} shadowMode \/>/.test(page));
+const live = read('src/pages/SquareBalances.jsx');
+ok('the shadow page uses the live page\'s centred max-w-7xl column', /flex-1 overflow-y-auto mx-auto w-full px-4 py-4 max-w-7xl/.test(page) && /flex-1 overflow-y-auto mx-auto w-full px-4 py-4 max-w-7xl/.test(live));
+ok('the shadow page carries the same title row and refund badge', /<DispatcherRefundBanner/.test(page) && /text-2xl font-bold/.test(page));
 ok('the shadow page is App Owner / admin only', /isAppOwner\(currentUser\) \|\| userHasRole\(currentUser, "admin"\)/.test(page));
 ok('the shadow page is registered', /const SquareBalancesShadow = lazy\(\(\) => import\('\.\/pages\/SquareBalancesShadow'\)\);/.test(cfg) && /"SquareBalancesShadow": SquareBalancesShadow,/.test(cfg));
 ok('the sidebar link exists', /createPageUrl\('SquareBalancesShadow'\)/.test(side));
