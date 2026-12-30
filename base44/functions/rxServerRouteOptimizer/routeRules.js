@@ -1855,7 +1855,6 @@ export function bandNearestFirst(stops, adapters = {}) {
   // it. Soft stops now share a half-hour band, which lets band-nearest-first
   // order them by distance; a stop carrying a real window END keeps its exact
   // band, so an appointment still protects itself.
-  const SOFT_BAND_MINUTES = 30;
   const bandOf = (s) => {
     const pending = String(statusOf(s) || '').toLowerCase() === 'pending';
     const m = pending ? null : toMin(startOf(s));
@@ -1865,8 +1864,17 @@ export function bandNearestFirst(stops, adapters = {}) {
     // orders by distance. Half-hour bands still cut them into runs of one or two,
     // which a run of fewer than three is never reseeded out of.
     if (inferredOf(s)) return 'soft';
+    // ── A START WITH NO END NEVER GROUPS (owner rule Dec 30 2026) ────────────
+    // "not grouping but just ordering stuff by time windows and then sequencing
+    // the route using the delivery start times as of not to deliver before this
+    // time not a must deliver by this time."
+    // Half-hour bands were still groups: the pass re-ordered inside a band and
+    // then jumped wherever the next band began, which is the zigzag across the
+    // city and back. A start-only window cannot be a deadline by definition, so
+    // every such stop is one group and nearest-first orders them by distance.
+    // Only a real window END (a genuine appointment) still cuts its own band.
     const soft = toMin(endOf(s)) === null;
-    const key = soft ? Math.floor(m / SOFT_BAND_MINUTES) * SOFT_BAND_MINUTES : m;
+    const key = soft ? 'soft' : m;
     return String(key);
   };
   const carriesBand = (s) => bandOf(s) === null;

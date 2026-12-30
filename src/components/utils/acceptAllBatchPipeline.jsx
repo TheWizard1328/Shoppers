@@ -152,7 +152,22 @@ export async function runAcceptAllBatchPipeline({
       ...delivery,
       status: 'in_transit',
       delivery_time_start: resolvedStart,
-      time_window_inferred: false,
+      // ── WHO SET THIS START (owner rule Dec 30 2026) ────────────────────────
+      // "it's like it's sequencing but then reordering based on time windows.
+      // When it should be ordering everything by time windows not grouping but
+      // just ordering stuff by time windows and then sequencing the route using
+      // the delivery start times as of not to deliver before this time not a
+      // must deliver by this time."
+      // This line used to write FALSE unconditionally, even when the start was
+      // the accept anchor the app computed (accept_plus_5, cycling anchors, the
+      // loop-exit anchor). That made every accepted stop look like a real patient
+      // window, so w834's inferred-window rule never applied to the very stops
+      // that were zig-zagging the route: they still gated the sequencer as if a
+      // start were a deadline. resolveAcceptedStopStart already reports where the
+      // start came from, so the flag now mirrors it: only a genuine promise (the
+      // delivery's own future start, or the patient's) is NOT inferred.
+      time_window_inferred: startResolution.source !== 'own_promise'
+        && startResolution.source !== 'patient_promise',
       delivery_time_end: resolvedEnd,
       delivery_time_eta: eta,
       puid: delivery.puid || puid || stopId || delivery.puid || ''
