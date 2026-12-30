@@ -1840,10 +1840,26 @@ export function bandNearestFirst(stops, adapters = {}) {
   // pending 12:16 stop sitting in the middle of it, and treating that as a band
   // boundary left the six deliveries in two half-runs that could never be
   // ordered against each other.
+  // ── SOFT START TIMES BAND BY HALF HOUR (owner report Dec 30 2026) ─────────
+  // "it's trying to utilize delivery start times as absolutes. Meaning it's
+  // trying to optimize two stops that have a delivery start time for 13:30 that
+  // are further away from me than at least eight other stops that have delivery
+  // start times of 13:35."
+  // A start time with NO end time is a "do not arrive before" hint, not an
+  // appointment. Exact-minute banding cut the two 13:30 stops into a band of
+  // their own, and a run of fewer than three is never reseeded, so a five-minute
+  // stamp difference outranked real drive distance against the 13:35 run next to
+  // it. Soft stops now share a half-hour band, which lets band-nearest-first
+  // order them by distance; a stop carrying a real window END keeps its exact
+  // band, so an appointment still protects itself.
+  const SOFT_BAND_MINUTES = 30;
   const bandOf = (s) => {
     const pending = String(statusOf(s) || '').toLowerCase() === 'pending';
     const m = pending ? null : toMin(startOf(s));
-    return m === null ? null : String(m);
+    if (m === null) return null;
+    const soft = toMin(endOf(s)) === null;
+    const key = soft ? Math.floor(m / SOFT_BAND_MINUTES) * SOFT_BAND_MINUTES : m;
+    return String(key);
   };
   const carriesBand = (s) => bandOf(s) === null;
   // A stop may join a re-seeded run only if it is live, unpinned, not a marker,

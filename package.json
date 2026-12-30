@@ -81,7 +81,8 @@
     "check:card-routing-by-square": "node scripts/check-card-routing-by-square.mjs",
     "check:no-temp-marker-ghosts": "node scripts/check-no-temp-marker-ghosts.mjs",
     "check:staged-scans-survive": "node scripts/check-staged-scans-survive.mjs",
-    "check:travel-mode-reopt": "node scripts/check-travel-mode-reopt.mjs"
+    "check:travel-mode-reopt": "node scripts/check-travel-mode-reopt.mjs",
+    "check:soft-bands-and-silent-retry": "node scripts/check-soft-bands-and-silent-retry.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.75",

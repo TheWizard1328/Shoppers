@@ -1306,16 +1306,41 @@ async function _performRouteOptimizationInner({
               const _batchById = new Map((optimizeData.writeBatch || []).map((w) => [w.id, w]));
               let _remaining = Array.isArray(_payload?.failedIds) ? _payload.failedIds.slice() : [];
               if (_remaining.length > 0) {
-                const _still = [];
-                for (const id of _remaining) {
-                  const w = _batchById.get(id);
-                  if (!w) continue;
+                // ── RETRY SILENTLY, NOT ONE RECORD AT A TIME ─────────────────
+                // OWNER REPORT (Dec 30 2026): "when it optimized it was the server
+                // engine ... it sent out websockets for each stop individually
+                // instead of updating everything on the server and then publishing
+                // an update out so that each device would then just pull that
+                // driver's route." He watched the store screen repaint every stop
+                // in turn, fallback straight lines turning into road polylines,
+                // until it gave up halfway. This retry loop was the source: each
+                // rejected id was re-written with a USER-scoped Delivery.update,
+                // and each of those broadcasts its own WS event. The retry now
+                // goes back through the same silent service-role bulk (one call,
+                // zero broadcasts) and only a record that still fails there falls
+                // back to a single user-scoped write.
+                const _retryBatch = _remaining.map((id) => _batchById.get(id)).filter(Boolean);
+                let _still = _remaining.filter((id) => !_batchById.get(id));
+                if (_retryBatch.length > 0) {
                   try {
-                    await base44.entities.Delivery.update(id, w.data);
-                  } catch (_) {
-                    _still.push(id);
+                    const _retryRes = await base44.functions.invoke('bulkUpdateDeliveries', { updates: _retryBatch, silent: true });
+                    const _rp = _retryRes?.data || _retryRes || {};
+                    const _stillIds = Array.isArray(_rp?.failedIds) ? _rp.failedIds.slice() : [];
+                    _still = _still.concat(_stillIds);
+                    if (_stillIds.length > 0) {
+                      console.warn(`[RouteOptimization] ${source} — silent retry still rejected ${_stillIds.length} stop(s), last resort per-record write`);
+                    }
+                  } catch (_retryErr) {
+                    console.warn(`[RouteOptimization] ${source} — silent retry failed, last resort per-record write for ${_retryBatch.length} stop(s):`, _retryErr?.message);
+                    for (const w of _retryBatch) {
+                      try {
+                        await base44.entities.Delivery.update(w.id, w.data);
+                      } catch (_) {
+                        _still.push(w.id);
+                      }
+                      await new Promise((r) => setTimeout(r, 150));
+                    }
                   }
-                  await new Promise((r) => setTimeout(r, 150));
                 }
                 if (_still.length > 0) {
                   console.error(`[RouteOptimization] ${source} — ${_still.length}/${optimizeData.writeBatch.length} stop(s) NEVER committed after retry; server still shows the old state for: ${_still.join(', ')}`);
