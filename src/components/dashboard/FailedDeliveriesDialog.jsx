@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { base44 } from "@/api/base44Client";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ import { getPolylineColorForDriver } from "@/components/utils/polylineColors";
 import { resolveSecondaryLocationPatient } from "@/components/utils/secondaryLocationPatient";
 import { resolveStoreReturnPatient } from "@/components/utils/returnPatientResolver";
 import CallButtonWithText from "@/components/common/CallButtonWithText";
+import { offlineDB } from "@/components/utils/offlineDatabase";
 import { findExistingReturnDelivery, buildMergedReturnNotes, returnDateTag, resolveFailedPatientName } from "@/components/utils/returnDeliveryBuilder";
 import { redeliveryNoteText } from "@/components/common/stopCardActionHelpers";
 import FailedDeliveryConfirmDialog from "./FailedDeliveryConfirmDialog";
@@ -58,6 +59,32 @@ export default function FailedDeliveriesDialog({
   // own button, so it needs the same patient record — the number AND sms_primary,
   // which is what decides whether the "T" (hold to text) shows at all.
   const patientById = useMemo(() => new Map((patients || []).filter(Boolean).map((p) => [String(p.id), p])), [patients]);
+  // OWNER REPORT (Dec 31 2026): the call button was missing on Teresa Mclean's
+  // card, because the panel's patients prop only holds the patients the dashboard
+  // has loaded and a failure can be a week old. Any patient id it does not carry
+  // is filled from the offline patient cache instead — the same store the rest of
+  // the app reads, so this costs no server read and works with no signal.
+  const [cachedPatients, setCachedPatients] = useState({});
+  useEffect(() => {
+    if (!open) return;
+    const missing = [...new Set((items || [])
+      .map((it) => String(it?.patient_id || ''))
+      .filter((id) => id && !patientById.has(id) && !cachedPatients[id]))];
+    if (!missing.length) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const rows = await offlineDB.getByIds(offlineDB.STORES.PATIENTS, missing);
+        if (cancelled || !Array.isArray(rows) || !rows.length) return;
+        setCachedPatients((prev) => {
+          const next = { ...prev };
+          rows.forEach((row) => { if (row?.id) next[String(row.id)] = row; });
+          return next;
+        });
+      } catch { /* the button simply stays hidden for that card */ }
+    })();
+    return () => { cancelled = true; };
+  }, [open, items, patientById, cachedPatients]);
   // AppUser ids and auth ids are two different things in this app, so index both.
   const userByKey = useMemo(() => {
     const map = new Map();
@@ -419,7 +446,7 @@ export default function FailedDeliveriesDialog({
           {items.map((item) => {
             const store = storeById.get(String(item.store_id || ''));
             const working = busyId === item.id;
-            const callPatient = patientById.get(String(item.patient_id || '')) || null;
+            const callPatient = patientById.get(String(item.patient_id || '')) || cachedPatients[String(item.patient_id || '')] || null;
             // Same rule the stop card follows: no number, no button.
             const callPhone = callPatient?.phone || item.delivery?.patient_phone || '';
             return (
@@ -446,9 +473,25 @@ export default function FailedDeliveriesDialog({
                   <span className="min-w-0 flex-1 truncate text-sm font-semibold text-body">
                     {item.patient_label || item.patient_name || 'Patient'}
                   </span>
-                  <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
-                    {driverBadge(item.driver_id, item.driver_name)}
-                    {storeTrBadge(store || (item.delivery?.store_name ? { name: item.delivery.store_name } : null), item.tracking_number)}
+                  {/* OWNER REQUEST (Dec 31 2026): "I was hoping the button to be
+                      tight up against the badges with no Gap row between them."
+                      The call button now lives in the badge row itself and the
+                      wrapper carries NO gap, so its right edge touches the first
+                      badge with nothing between them; the badges keep their own
+                      6px spacing. Retry and Return keep the bottom row. */}
+                  <div className="ml-auto flex shrink-0 items-center justify-end">
+                    {callPhone &&
+                      <CallButtonWithText
+                        size="compact"
+                        phone={callPhone}
+                        patient={callPatient}
+                        patientName={item.patient_label || item.patient_name || ''}
+                        ariaLabel="Call customer"
+                      />}
+                    <div className="ml-1.5 flex items-center gap-1.5">
+                      {driverBadge(item.driver_id, item.driver_name)}
+                      {storeTrBadge(store || (item.delivery?.store_name ? { name: item.delivery.store_name } : null), item.tracking_number)}
+                    </div>
                   </div>
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-label">
@@ -459,14 +502,6 @@ export default function FailedDeliveriesDialog({
                 {item.notes &&
                   <p className="mt-1.5 whitespace-pre-wrap break-words text-[11px] leading-snug text-label">{item.notes}</p>}
                 <div className="mt-2 flex items-center justify-end gap-1.5">
-                  {callPhone &&
-                    <CallButtonWithText
-                      size="compact"
-                      phone={callPhone}
-                      patient={callPatient}
-                      patientName={item.patient_label || item.patient_name || ''}
-                      ariaLabel="Call customer"
-                    />}
                   <Button type="button" size="sm" disabled={working}
                     onClick={() => planRetry(item)}
                     className="h-8 bg-sky-600 px-2.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-60">

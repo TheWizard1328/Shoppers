@@ -14,18 +14,24 @@ const ok = (c, m) => { if (!c) { console.error('  FAIL ' + m); fail++; } else co
 
 ok(/import CallButtonWithText from "@\/components\/common\/CallButtonWithText"/.test(card),
   'the card uses the stop card call button component');
-ok(/<CallButtonWithText[\s\S]{0,240}size="compact"/.test(card),
-  'the call button is rendered in the card action row');
+const badgeRowAt = card.indexOf('ml-auto flex shrink-0 items-center justify-end');
+const actionsAt0 = card.indexOf('mt-2 flex items-center justify-end gap-1.5');
+ok(badgeRowAt > 0 && card.indexOf('<CallButtonWithText') > badgeRowAt && card.indexOf('<CallButtonWithText') < actionsAt0,
+  'the call button sits in the badge row, not the bottom action row');
+ok(/ml-auto flex shrink-0 items-center justify-end">/.test(card) && /<div className="ml-1\.5 flex items-center gap-1\.5">/.test(card),
+  'the button and badges share one no-gap wrapper, so nothing separates them');
 ok(/<CallButtonWithText[\s\S]{0,300}patient=\{callPatient\}/.test(card),
   'it gets the real patient record (that is what carries sms_primary for the T)');
 ok(/const callPatient = patientById\.get\(String\(item\.patient_id \|\| ''\)\)/.test(card),
   'the patient is looked up from the patients prop by patient_id');
+ok(/offlineDB\.getByIds\(offlineDB\.STORES\.PATIENTS, missing\)/.test(card),
+  'a patient the panel was not handed is filled from the offline cache (no server read)');
 ok(/\{callPhone &&[\s\S]{0,120}<CallButtonWithText/.test(card),
   'no phone, no button (same rule as the stop card)');
 
 // top row: name left, driver + TR badges hard right, same row
 const topRow = card.slice(card.indexOf('flex items-start justify-between gap-2'));
-const topChunk = topRow.slice(0, 900);
+const topChunk = topRow.slice(0, 1600);
 ok(/justify-between/.test(topChunk) && /ml-auto flex shrink-0 items-center justify-end/.test(topChunk),
   'the top row pushes the badges to the right edge');
 ok(topChunk.indexOf('driverBadge(') > 0 && topChunk.indexOf('storeTrBadge(') > topChunk.indexOf('driverBadge('),
@@ -42,8 +48,8 @@ ok(card.indexOf('planRetry(item)') > actionsAt && card.indexOf('planReturn(item)
   'Retry and Return live in that bottom row');
 ok(card.indexOf('{item.notes &&') < actionsAt,
   'the buttons sit below the notes, at the bottom of the card');
-ok(/justify-end gap-1.5">\s*\{callPhone &&[\s\S]{0,700}Retry/.test(card.replace(/\r/g, '')),
-  'the call button leads the Retry button in that row');
+ok(/mt-2 flex items-center justify-end gap-1\.5">\s*<Button[\s\S]{0,900}planReturn/.test(card.replace(/\r/g, '')),
+  'Retry and Return keep the bottom row to themselves');
 
 // the button itself keeps tap-to-call, hold-to-text and the T
 ok(/const HOLD_MS = 1500/.test(call), 'hold-to-text still fires at 1.5s');
