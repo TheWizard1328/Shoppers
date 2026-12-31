@@ -2874,7 +2874,21 @@ function computeByLocId({ config, deliveryCredits, weeklyAvgByLoc, payoutsByLoc,
     // is added back so the estimate stops reading short by that amount.
     const adjCents = adjustmentCentsByLoc.get(String(loc.location_id)) || 0;
     const transferCents = transferCentsByLoc.get(String(loc.location_id)) || 0;
-    const cardEstimate = (Math.round(Number(loc.card_start || 0) * 100) + Math.round(credits * 100) - Math.round(withdrawn * 100) - pendingDeductCents - swipeCents + dismissedSwipeCreditCents + adjCents + transferCents) / 100;
+    // A DISMISSED SWIPE IS NOT MONEY COMING BACK (owner report Dec 30 2026:
+    // "the side bar and mobile nav bar totals for the Square Balances are showing
+    // $304 instead of the correct $296.33. This is now $7.67 off from the actual
+    // amount." — Callingwood $11.38 in the badge against $3.71 on the page, and
+    // Bonnie Doon $60.44 against $56.89, the two exactly 767c and 355c apart.)
+    // The dismissal credit only ever made sense while the row was STILL pending:
+    // the deduction and the hand-back were two halves of one phantom. A dismissed
+    // row leaves the pending set, so swipeCents stops holding its money off the
+    // card — the release IS the money returning. Adding the credit on top paid it
+    // back a second time, and the badge, the published snapshot and the driver
+    // badges read high by exactly that amount while the page (which never carried
+    // either term) matched Square. Keep -swipeCents (owner rule Dec 19 2026: a
+    // LIVE pending swipe holds money off the card) and keep the figure on the row
+    // for display, but never let it move the estimate.
+    const cardEstimate = (Math.round(Number(loc.card_start || 0) * 100) + Math.round(credits * 100) - Math.round(withdrawn * 100) - pendingDeductCents - swipeCents + adjCents + transferCents) / 100;
     const codAvg = Math.round(Number(weeklyAvgByLoc?.[loc.location_id] || 0) * 100) / 100;
     byLocId.set(loc.location_id, {
       name: loc.name || loc.location_id,

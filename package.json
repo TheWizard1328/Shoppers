@@ -92,7 +92,8 @@
     "check:return-delete-reopens-failures": "node scripts/check-return-delete-reopens-failures.mjs",
     "check:route-viewer-header-totals": "node scripts/check-route-viewer-header-totals.mjs",
     "check:leg-km-zero-is-same-location": "node scripts/check-leg-km-zero-is-same-location.mjs",
-    "check:refund-credit-survives-mirror-gap": "node scripts/check-refund-credit-survives-mirror-gap.mjs"
+    "check:refund-credit-survives-mirror-gap": "node scripts/check-refund-credit-survives-mirror-gap.mjs",
+    "check:card-badge-matches-page-total": "node scripts/check-card-badge-matches-page-total.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.75",
