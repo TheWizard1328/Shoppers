@@ -451,12 +451,6 @@ export default function FailedDeliveriesDialog({
             const callPhone = callPatient?.phone || item.delivery?.patient_phone || '';
             return (
               <div key={item.id} className="rounded-lg border border-surface bg-card px-2.5 py-2">
-                {/* OWNER SPEC (Dec 29 2026): "we have a lot of extra space on the
-                    left of each card, can we inline the Retry and return buttons
-                    on the right side. This button row will include 2 text rows
-                    for the items on the left. Patient Name TR# / Failed Date and
-                    driver badge." So one row: two text lines on the left, the two
-                    actions inline on the right, and no dead column between them. */}
                 {/* OWNER REQUEST (Dec 31 2026): "align the retry and return
                     buttons to the right but at the bottom of each card and then
                     at the top right corner of each card we will place the
@@ -469,39 +463,39 @@ export default function FailedDeliveriesDialog({
                     badges hard right, then the failed date (and COD), then the
                     actions hard right at the bottom with the stop card's own
                     call button leading them. */}
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
                   <span className="min-w-0 flex-1 truncate text-sm font-semibold text-body">
                     {item.patient_label || item.patient_name || 'Patient'}
                   </span>
-                  {/* OWNER REQUEST (Dec 31 2026): "I was hoping the button to be
-                      tight up against the badges with no Gap row between them."
-                      The call button now lives in the badge row itself and the
-                      wrapper carries NO gap, so its right edge touches the first
-                      badge with nothing between them; the badges keep their own
-                      6px spacing. Retry and Return keep the bottom row. */}
+                  {/* OWNER REQUEST (Dec 31 2026): "there's not supposed to be any
+                      gap between the badges and everything is clean and tight."
+                      The two badges sit flush against each other with no gap at
+                      all, hard right on the name row. */}
                   <div className="ml-auto flex shrink-0 items-center justify-end">
-                    {callPhone &&
-                      <CallButtonWithText
-                        size="compact"
-                        phone={callPhone}
-                        patient={callPatient}
-                        patientName={item.patient_label || item.patient_name || ''}
-                        ariaLabel="Call customer"
-                      />}
-                    <div className="ml-1.5 flex items-center gap-1.5">
-                      {driverBadge(item.driver_id, item.driver_name)}
-                      {storeTrBadge(store || (item.delivery?.store_name ? { name: item.delivery.store_name } : null), item.tracking_number)}
-                    </div>
+                    {driverBadge(item.driver_id, item.driver_name)}
+                    {storeTrBadge(store || (item.delivery?.store_name ? { name: item.delivery.store_name } : null), item.tracking_number)}
                   </div>
                 </div>
-                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-label">
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-label">
                   <span className="whitespace-nowrap">Failed {dayLabel(item.delivery_date)}</span>
                   {item.cod_amount > 0 &&
                     <span className="whitespace-nowrap font-semibold text-red-600 dark:text-red-400">COD ${item.cod_amount.toFixed(2)}</span>}
                 </div>
                 {item.notes &&
-                  <p className="mt-1.5 whitespace-pre-wrap break-words text-[11px] leading-snug text-label">{item.notes}</p>}
-                <div className="mt-2 flex items-center justify-end gap-1.5">
+                  <p className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-snug text-label">{item.notes}</p>}
+                {/* OWNER REQUEST (Dec 31 2026): "The call button is supposed to be
+                    next to the retry button the bottom row". It is back in the
+                    bottom row, immediately left of Retry, with the row's own 4px
+                    spacing so nothing floats or gaps. */}
+                <div className="mt-1.5 flex items-center justify-end gap-1">
+                  {callPhone &&
+                    <CallButtonWithText
+                      size="compact"
+                      phone={callPhone}
+                      patient={callPatient}
+                      patientName={item.patient_label || item.patient_name || ''}
+                      ariaLabel="Call customer"
+                    />}
                   <Button type="button" size="sm" disabled={working}
                     onClick={() => planRetry(item)}
                     className="h-8 bg-sky-600 px-2.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-60">
