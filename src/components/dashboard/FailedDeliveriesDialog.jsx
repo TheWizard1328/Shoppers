@@ -476,39 +476,44 @@ export default function FailedDeliveriesDialog({
                     {storeTrBadge(store || (item.delivery?.store_name ? { name: item.delivery.store_name } : null), item.tracking_number)}
                   </div>
                 </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-label">
-                  <span className="whitespace-nowrap">Failed {dayLabel(item.delivery_date)}</span>
-                  {item.cod_amount > 0 &&
-                    <span className="whitespace-nowrap font-semibold text-red-600 dark:text-red-400">COD ${item.cod_amount.toFixed(2)}</span>}
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-label">
+                    <span className="whitespace-nowrap">Failed {dayLabel(item.delivery_date)}</span>
+                    {item.cod_amount > 0 &&
+                      <span className="whitespace-nowrap font-semibold text-red-600 dark:text-red-400">COD ${item.cod_amount.toFixed(2)}</span>}
+                  </div>
+                  {/* OWNER REQUEST (Dec 31 2026): "Still two very huge dead space
+                      gaps. Tighten the buttons up against the badges so everything
+                      is all across the one main section." The action row now sits on
+                      the failed-date line, hard under the badges, with the date
+                      filling the left of that row — so the empty band between the
+                      badges and the buttons is gone and no row is left half empty.
+                      Notes keep the full width underneath. */}
+                  <div className="ml-auto flex shrink-0 items-center justify-end gap-1">
+                    {callPhone &&
+                      <CallButtonWithText
+                        size="compact"
+                        phone={callPhone}
+                        patient={callPatient}
+                        patientName={item.patient_label || item.patient_name || ''}
+                        ariaLabel="Call customer"
+                      />}
+                    <Button type="button" size="sm" disabled={working}
+                      onClick={() => planRetry(item)}
+                      className="h-8 bg-sky-600 px-2.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-60">
+                      <RotateCcw className="mr-1 h-3.5 w-3.5" />
+                      {working && busyKind === 'retry' ? 'Retrying…' : 'Retry'}
+                    </Button>
+                    <Button type="button" size="sm" disabled={working}
+                      onClick={() => planReturn(item)}
+                      className="h-8 bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60">
+                      <Undo2 className="mr-1 h-3.5 w-3.5" />
+                      {working && busyKind === 'return' ? 'Returning…' : 'Return'}
+                    </Button>
+                  </div>
                 </div>
                 {item.notes &&
                   <p className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-snug text-label">{item.notes}</p>}
-                {/* OWNER REQUEST (Dec 31 2026): "The call button is supposed to be
-                    next to the retry button the bottom row". It is back in the
-                    bottom row, immediately left of Retry, with the row's own 4px
-                    spacing so nothing floats or gaps. */}
-                <div className="mt-1.5 flex items-center justify-end gap-1">
-                  {callPhone &&
-                    <CallButtonWithText
-                      size="compact"
-                      phone={callPhone}
-                      patient={callPatient}
-                      patientName={item.patient_label || item.patient_name || ''}
-                      ariaLabel="Call customer"
-                    />}
-                  <Button type="button" size="sm" disabled={working}
-                    onClick={() => planRetry(item)}
-                    className="h-8 bg-sky-600 px-2.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-60">
-                    <RotateCcw className="mr-1 h-3.5 w-3.5" />
-                    {working && busyKind === 'retry' ? 'Retrying…' : 'Retry'}
-                  </Button>
-                  <Button type="button" size="sm" disabled={working}
-                    onClick={() => planReturn(item)}
-                    className="h-8 bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60">
-                    <Undo2 className="mr-1 h-3.5 w-3.5" />
-                    {working && busyKind === 'return' ? 'Returning…' : 'Return'}
-                  </Button>
-                </div>
               </div>
             );
           })}

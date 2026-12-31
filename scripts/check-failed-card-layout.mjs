@@ -15,10 +15,12 @@ const ok = (c, m) => { if (!c) { console.error('  FAIL ' + m); fail++; } else co
 ok(/import CallButtonWithText from "@\/components\/common\/CallButtonWithText"/.test(card),
   'the card uses the stop card call button component');
 const badgeRowAt = card.indexOf('ml-auto flex shrink-0 items-center justify-end');
-const actionsAt0 = card.indexOf('mt-1.5 flex items-center justify-end gap-1');
-ok(badgeRowAt > 0 && actionsAt0 > badgeRowAt, 'the badges own the top row and the actions own the bottom row');
+const dateActionsAt = card.indexOf('mt-1 flex items-center justify-between gap-2');
+const actionsAt0 = card.indexOf('ml-auto flex shrink-0 items-center justify-end gap-1');
+ok(badgeRowAt > 0 && dateActionsAt > badgeRowAt && actionsAt0 > dateActionsAt,
+  'the badges own the top row and the actions sit on the very next row, tight under them');
 ok(card.indexOf('<CallButtonWithText') > actionsAt0,
-  'the call button is back in the bottom action row, not up with the badges');
+  'the call button rides that same tight row with Retry and Return');
 ok(/justify-end gap-1">\s*\{callPhone &&\s*<CallButtonWithText/.test(card.replace(/\r/g, '')),
   'it sits immediately beside Retry');
 // badges flush: the wrapper carries no gap class and no inner badge group
@@ -43,20 +45,22 @@ ok(/justify-between/.test(topChunk) && /ml-auto flex shrink-0 items-center justi
   'the top row pushes the badges to the right edge');
 ok(topChunk.indexOf('driverBadge(') > 0 && topChunk.indexOf('storeTrBadge(') > topChunk.indexOf('driverBadge('),
   'driver badge and tracking badge sit together on that row');
-const dateRowStart = card.indexOf('mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-label');
-const dateRow = card.slice(dateRowStart, card.indexOf('{item.notes &&'));
+const dateRowStart = card.indexOf('min-w-0 flex flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-label');
+const dateRow = card.slice(dateRowStart, card.indexOf('OWNER REQUEST (Dec 31 2026): "Still two very huge'));
 ok(dateRowStart > 0 && !/driverBadge\(/.test(dateRow) && !/storeTrBadge\(/.test(dateRow),
   'the failed-date line carries the date and COD only, no badges');
 
-// action row is last and right aligned
-const actionsAt = card.indexOf('mt-1.5 flex items-center justify-end gap-1');
-ok(actionsAt > 0, 'the action row is a bottom row, right aligned');
+// the action group shares the failed-date row, so no band of dead space is left
+const actionsAt = card.indexOf('ml-auto flex shrink-0 items-center justify-end gap-1');
+ok(actionsAt > 0, 'the action group is right aligned on the date row');
 ok(card.indexOf('planRetry(item)') > actionsAt && card.indexOf('planReturn(item)') > actionsAt,
-  'Retry and Return live in that bottom row');
-ok(card.indexOf('{item.notes &&') < actionsAt,
-  'the buttons sit below the notes, at the bottom of the card');
-ok(/mt-1\.5 flex items-center justify-end gap-1">\s*\{callPhone &&[\s\S]{0,900}planReturn/.test(card.replace(/\r/g, '')),
-  'the bottom row holds the call button with Retry and Return');
+  'Retry and Return live in that group');
+ok(card.indexOf('{item.notes &&') > actionsAt,
+  'notes now come after the actions, full width at the bottom');
+ok(/mt-1 flex items-center justify-between gap-2[\s\S]{0,1400}ml-auto flex shrink-0 items-center justify-end gap-1">\s*\{callPhone &&[\s\S]{0,900}planReturn/.test(card.replace(/\r/g, '')),
+  'one tight row holds the failed date, the call button, Retry and Return');
+ok(!/mt-1\.5 flex items-center justify-end gap-1/.test(card),
+  'the old standalone bottom action band is gone');
 
 // the button itself keeps tap-to-call, hold-to-text and the T
 ok(/const HOLD_MS = 1500/.test(call), 'hold-to-text still fires at 1.5s');
