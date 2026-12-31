@@ -57,11 +57,13 @@ ok('the view follows the date range',
 
 // ── what the owner sees in the header ───────────────────────────────────────
 ok('a driving chip shows its stop count and km',
-  /\{routeTotals\.drivingStops\} driving · \{routeTotals\.drivingKm\.toFixed\(1\)\} km/.test(viewer));
+  /\{routeTotals\.drivingStops\} driving · \{routeTotals\.drivingKm\.toFixed\(\d\)\} km/.test(viewer));
 ok('a cycling chip shows its stop count and km',
-  /\{routeTotals\.cyclingStops\} cycling · \{routeTotals\.cyclingKm\.toFixed\(1\)\} km/.test(viewer));
+  /\{routeTotals\.cyclingStops\} cycling · \{routeTotals\.cyclingKm\.toFixed\(\d\)\} km/.test(viewer));
+// The owner set the chips to TWO decimals himself (Manual code change, Dec 30
+// 2026 21:35), so the guard accepts either precision but still demands the total.
 ok('the overall route total is shown',
-  /Total \{routeTotals\.totalKm\.toFixed\(1\)\} km/.test(viewer));
+  /Total \{routeTotals\.totalKm\.toFixed\(\d\)\} km/.test(viewer));
 ok('the chips carry the mode icons',
   /<Car className="w-3\.5 h-3\.5/.test(viewer) && /<Bike className="w-3\.5 h-3\.5/.test(viewer));
 ok('the existing stop-count badge is kept beside them',
