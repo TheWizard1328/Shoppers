@@ -12,7 +12,12 @@
 // was placed resolves every in-window name to exactly one failed original.
 // ─────────────────────────────────────────────────────────────────────────────
 const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
-const RETURN_TAG_LINE = /^\s*\[(?:Returned|DMR Return)\]\s*(?:\[[^\]]*\])?\s*$/i;
+// The app has written the return marker several ways over time: "[Returned]
+// [Today]", "[Returned] [Dec 29, 26]" and the older "[Returned] From Yesterday".
+// The line must OPEN with the bracket tag, so driver prose that merely says
+// "returned to pharmacy" is never touched, and the date wording after it does not
+// matter. [Retried] and [Redelivery] are RETRY markers and are never removed.
+const RETURN_TAG_LINE = /^\s*\[(?:Returned|DMR Return)\](?:\s|\[|$)/i;
 const RETURN_MARKER = /\[(?:Returned|DMR Return)\]/i;
 const RETURN_IDENTITY = /\(RTN\)/i;
 const DMR_IDENTITY = /DMR\s+Dropoff\s+for/i;
@@ -97,5 +102,19 @@ export function selectFailedOriginals(candidates, { patientName, placedDay, excl
     const named = targets.filter((r) => String(r.delivery_notes || '').toLowerCase().includes(String(patientName).toLowerCase()));
     if (named.length === 1) targets = named;
   }
-  return targets;
+  if (targets.length) return targets;
+
+  // LEGACY MARKERS (owner note Dec 30 2026): older rows read "[Returned] From
+  // Yesterday", whose day cannot be parsed, so they never match the placed day.
+  // At this store and failure date there is exactly one such row and nothing else
+  // the return could be carrying, so it re-opens; when there are several, the
+  // name has to resolve it.
+  const undated = pool.filter((r) => !returnPlacedDayKey(r));
+  if (!undated.length) return [];
+  if (undated.length === 1 && pool.length === 1) return undated;
+  if (patientName) {
+    const namedUndated = undated.filter((r) => String(r.delivery_notes || '').toLowerCase().includes(String(patientName).toLowerCase()));
+    if (namedUndated.length === 1) return namedUndated;
+  }
+  return [];
 }

@@ -43,6 +43,15 @@ const ok = (n, c) => { c ? pass++ : fails.push(n); };
   ok('a DMR tag is removed', stripReturnTag('[FAILED] Refused\n[DMR Return] [Today]') === '[FAILED] Refused');
   ok('a note that merely MENTIONS returning is untouched',
     stripReturnTag('Patient said to return the cooler tomorrow') === 'Patient said to return the cooler tomorrow');
+  // Owner's own description (Dec 30 2026): the failed row reads "[FAILED] <reason>"
+  // then "redelivery or return and a date". The reason line and the RETRY markers
+  // must survive; only the return marker comes off.
+  ok('the older "[Returned] From Yesterday" wording is removed too',
+    stripReturnTag('[FAILED] Patient Unavailable\n[Returned] From Yesterday') === '[FAILED] Patient Unavailable');
+  ok('the failed reason line always survives',
+    stripReturnTag('[FAILED] Refused by Patient\n[Returned] [Today]') === '[FAILED] Refused by Patient');
+  ok('[Retried] and [Redelivery] are retry markers and are never stripped',
+    stripReturnTag('[FAILED] X\n[Retried] Dec 30, 26\n[Redelivery] From Today') === '[FAILED] X\n[Retried] Dec 30, 26\n[Redelivery] From Today');
   ok('no notes at all is safe', stripReturnTag('') === '' && stripReturnTag(null) === '');
 }
 
@@ -103,6 +112,14 @@ const S = '685cd33055969a07cb634fe6';
   ];
   ok('the deleted return never re-opens itself',
     selectFailedOriginals([...rows, { ...rows[0], id: 'RET' }], { patientName: 'X', placedDay: '2026-12-20', excludeId: 'RET' }).every((r) => r.id !== 'RET'));
+  // A legacy "[Returned] From Yesterday" row has no parseable placed day: it must
+  // still come back when it is the only thing at that store and failure date.
+  const legacy = [{ id: 'l1', status: 'failed', delivery_date: '2026-12-26', delivery_notes: '[FAILED] X\n[Returned] From Yesterday' }];
+  ok('a legacy return marker still re-opens', selectFailedOriginals(legacy, { patientName: 'Anyone', placedDay: '2026-12-30' }).length === 1);
+  const legacyTwo = [...legacy, { id: 'l2', status: 'failed', delivery_date: '2026-12-26', delivery_notes: '[FAILED] Y\n[Returned] From Yesterday' }];
+  ok('two legacy rows are never guessed', selectFailedOriginals(legacyTwo, { patientName: 'Nobody', placedDay: '2026-12-30' }).length === 0);
+  ok('the name resolves one of two legacy rows',
+    selectFailedOriginals(legacyTwo.map((r) => ({ ...r, delivery_notes: r.delivery_notes + (r.id === 'l2' ? '\nFor: Lisa Kunce' : '') })), { patientName: 'Lisa Kunce', placedDay: '2026-12-30' }).length === 1);
   ok('a completed or cancelled row is never touched',
     selectFailedOriginals([{ id: 'c1', status: 'completed', returned_at: '2026-12-20T19:00:00Z' }], { patientName: 'X', placedDay: '2026-12-20' }).length === 0);
 }
