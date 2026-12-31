@@ -41,7 +41,9 @@ export default function CallButtonWithText({
   onBeforeCall,
   ariaLabel = 'Call customer',
   title,
-  // 'card' = the 56px stop-card button, 'compact' = the 40px immersive-mode FAB.
+  // 'card' = the 56px stop-card button, 'compact' = the 40px immersive-mode FAB,
+  // 'row' = the 32px size used inside the failed-delivery card so the call button
+  // is exactly as tall as the Retry and Return buttons beside it (no row air).
   size = 'card',
   className = '',
   style,
@@ -111,7 +113,8 @@ export default function CallButtonWithText({
     openTel();
   }, [onBeforeCall, openTel]);
 
-  const isCompact = size === 'compact';
+  const isCompact = size === 'compact' || size === 'row';
+  const isRow = size === 'row';
 
   return (
     <button
@@ -125,13 +128,13 @@ export default function CallButtonWithText({
       onContextMenu={(e) => { if (showTextBadge) e.preventDefault(); }}
       aria-label={ariaLabel}
       title={title || ariaLabel}
-      className={`relative inline-flex items-center justify-center rounded-full bg-[#34A853] text-white transition-colors hover:bg-[#2D9249] ${isCompact ? 'h-10 w-10' : 'h-14 w-14'} ${className}`}
+      className={`relative inline-flex items-center justify-center rounded-full bg-[#34A853] text-white transition-colors hover:bg-[#2D9249] ${isRow ? 'h-8 w-8' : isCompact ? 'h-10 w-10' : 'h-14 w-14'} ${className}`}
       style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none', userSelect: 'none', touchAction: 'manipulation', ...style }}
     >
-      <Phone className={isCompact ? 'w-5 h-5' : 'w-6 h-6'} />
+      <Phone className={isRow ? 'w-4 h-4' : isCompact ? 'w-5 h-5' : 'w-6 h-6'} />
       {showTextBadge && (
         <span
-          className={`absolute font-bold text-[10px] leading-none pointer-events-none text-white/90 ${isCompact ? 'top-1.5 left-1.5' : 'top-2 left-2'}`}
+          className={`absolute font-bold text-[10px] leading-none pointer-events-none text-white/90 ${isRow ? 'top-1 left-1' : isCompact ? 'top-1.5 left-1.5' : 'top-2 left-2'}`}
           title="Hold 1.5s to text this patient"
         >
           T

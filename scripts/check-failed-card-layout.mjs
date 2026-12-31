@@ -15,12 +15,12 @@ const ok = (c, m) => { if (!c) { console.error('  FAIL ' + m); fail++; } else co
 ok(/import CallButtonWithText from "@\/components\/common\/CallButtonWithText"/.test(card),
   'the card uses the stop card call button component');
 const badgeRowAt = card.indexOf('ml-auto flex shrink-0 items-center justify-end');
-const dateActionsAt = card.indexOf('mt-1 flex items-center justify-between gap-2');
-const actionsAt0 = card.indexOf('ml-auto flex shrink-0 items-center justify-end gap-1');
-ok(badgeRowAt > 0 && dateActionsAt > badgeRowAt && actionsAt0 > dateActionsAt,
-  'the badges own the top row and the actions sit on the very next row, tight under them');
+const blockAt = card.indexOf('mt-0.5 flex items-end justify-between gap-1.5');
+const actionsAt0 = card.indexOf('flex shrink-0 items-center justify-end gap-1');
+ok(badgeRowAt > 0 && blockAt > badgeRowAt && actionsAt0 > blockAt,
+  'the badges own the top row and the text-plus-actions block sits right under them');
 ok(card.indexOf('<CallButtonWithText') > actionsAt0,
-  'the call button rides that same tight row with Retry and Return');
+  'the call button rides that block with Retry and Return');
 ok(/justify-end gap-1">\s*\{callPhone &&\s*<CallButtonWithText/.test(card.replace(/\r/g, '')),
   'it sits immediately beside Retry');
 // badges flush: the wrapper carries no gap class and no inner badge group
@@ -45,22 +45,26 @@ ok(/justify-between/.test(topChunk) && /ml-auto flex shrink-0 items-center justi
   'the top row pushes the badges to the right edge');
 ok(topChunk.indexOf('driverBadge(') > 0 && topChunk.indexOf('storeTrBadge(') > topChunk.indexOf('driverBadge('),
   'driver badge and tracking badge sit together on that row');
-const dateRowStart = card.indexOf('min-w-0 flex flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-label');
-const dateRow = card.slice(dateRowStart, card.indexOf('OWNER REQUEST (Dec 31 2026): "Still two very huge'));
+const dateRowStart = card.indexOf('min-w-0 flex-1 text-[11px] leading-snug text-label');
+const dateRow = card.slice(dateRowStart, actionsAt0);
 ok(dateRowStart > 0 && !/driverBadge\(/.test(dateRow) && !/storeTrBadge\(/.test(dateRow),
-  'the failed-date line carries the date and COD only, no badges');
+  'the text column carries the date and COD only, no badges');
+ok(/\{item\.notes &&\s*<p className="whitespace-pre-wrap break-words">\{item\.notes\}<\/p>\}/.test(card.replace(/\r/g, '')),
+  'the notes live in that same column, so no row is left half empty');
 
 // the action group shares the failed-date row, so no band of dead space is left
-const actionsAt = card.indexOf('ml-auto flex shrink-0 items-center justify-end gap-1');
-ok(actionsAt > 0, 'the action group is right aligned on the date row');
+const actionsAt = card.indexOf('flex shrink-0 items-center justify-end gap-1');
+ok(actionsAt > 0, 'the action group is right aligned in that block');
 ok(card.indexOf('planRetry(item)') > actionsAt && card.indexOf('planReturn(item)') > actionsAt,
   'Retry and Return live in that group');
-ok(card.indexOf('{item.notes &&') > actionsAt,
-  'notes now come after the actions, full width at the bottom');
-ok(/mt-1 flex items-center justify-between gap-2[\s\S]{0,1400}ml-auto flex shrink-0 items-center justify-end gap-1">\s*\{callPhone &&[\s\S]{0,900}planReturn/.test(card.replace(/\r/g, '')),
-  'one tight row holds the failed date, the call button, Retry and Return');
-ok(!/mt-1\.5 flex items-center justify-end gap-1/.test(card),
-  'the old standalone bottom action band is gone');
+ok(/mt-0\.5 flex items-end justify-between gap-1\.5">[\s\S]{0,2200}flex shrink-0 items-center justify-end gap-1">\s*\{callPhone &&[\s\S]{0,900}planReturn/.test(card.replace(/\r/g, '')),
+  'one row holds the failed date and notes on the left with call, Retry and Return hard right');
+ok(!/mt-1\.5 flex items-center justify-end gap-1/.test(card) && !/mt-1 flex items-center justify-between/.test(card),
+  'no standalone action band and no separate date row are left');
+ok(/size="row"/.test(card) && /const isRow = size === 'row'/.test(call),
+  'the call button is the 32px row size, exactly as tall as Retry and Return');
+ok(/isRow \? 'h-8 w-8'/.test(call), 'the row size is 32px');
+ok(/bg-card px-2\.5 py-1\.5/.test(card), 'the card padding is tightened');
 
 // the button itself keeps tap-to-call, hold-to-text and the T
 ok(/const HOLD_MS = 1500/.test(call), 'hold-to-text still fires at 1.5s');

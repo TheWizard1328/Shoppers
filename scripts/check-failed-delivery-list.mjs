@@ -199,12 +199,12 @@ const row = dlgSrc.slice(dlg.indexOf('OWNER REQUEST (Dec 31 2026)'), dlg.indexOf
 ok(/flex items-center justify-between gap-2/.test(row), 'the name row holds the badges at the right edge');
 ok(/min-w-0 flex-1 truncate text-sm font-semibold text-body/.test(row), 'the patient name takes the leftover width');
 ok(/ml-auto flex shrink-0 items-center justify-end/.test(row), 'the badges are pinned right and never shrink');
-ok(/ml-auto flex shrink-0 items-center justify-end gap-1/.test(row), 'the actions are pinned right, on the failed-date row');
+ok(/flex shrink-0 items-center justify-end gap-1/.test(row), 'the actions are pinned right in the tight block');
 ok(/className="h-8 bg-sky-600 px-2\.5/.test(row) && /className="h-8 bg-emerald-600 px-2\.5/.test(row), 'Retry stays blue and Return green, compact');
 ok(/Failed \{dayLabel\(item\.delivery_date\)\}/.test(row), 'the failed date has its own line');
 ok(/driverBadge\(item\.driver_id, item\.driver_name\)/.test(row) && /storeTrBadge\(/.test(row), 'the driver and tracking badges are both on the card');
-ok(/ml-auto flex shrink-0 items-center justify-end gap-1">\s*\{callPhone &&\s*<CallButtonWithText/.test(row.replace(/\r/g, '')),
-  'the stop card call button sits next to Retry on that tight row');
+ok(/flex shrink-0 items-center justify-end gap-1">\s*\{callPhone &&\s*<CallButtonWithText/.test(row.replace(/\r/g, '')),
+  'the stop card call button sits next to Retry in that tight block');
 
 // ── THE FAB BADGE CARRIES THE COUNT (owner request Dec 29 2026) ─────────────
 // "now change the Red F badge to a red Number badge for the number of failed

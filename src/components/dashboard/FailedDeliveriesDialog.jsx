@@ -450,7 +450,7 @@ export default function FailedDeliveriesDialog({
             // Same rule the stop card follows: no number, no button.
             const callPhone = callPatient?.phone || item.delivery?.patient_phone || '';
             return (
-              <div key={item.id} className="rounded-lg border border-surface bg-card px-2.5 py-2">
+              <div key={item.id} className="rounded-lg border border-surface bg-card px-2.5 py-1.5">
                 {/* OWNER REQUEST (Dec 31 2026): "align the retry and return
                     buttons to the right but at the bottom of each card and then
                     at the top right corner of each card we will place the
@@ -476,23 +476,27 @@ export default function FailedDeliveriesDialog({
                     {storeTrBadge(store || (item.delivery?.store_name ? { name: item.delivery.store_name } : null), item.tracking_number)}
                   </div>
                 </div>
-                <div className="mt-1 flex items-center justify-between gap-2">
-                  <div className="min-w-0 flex flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-label">
-                    <span className="whitespace-nowrap">Failed {dayLabel(item.delivery_date)}</span>
-                    {item.cod_amount > 0 &&
-                      <span className="whitespace-nowrap font-semibold text-red-600 dark:text-red-400">COD ${item.cod_amount.toFixed(2)}</span>}
+                {/* OWNER REQUEST (Dec 31 2026): "Now remove the dead space and
+                    tighten up these rows." The date, the notes and the actions now
+                    share ONE row: the text column takes the leftover width and the
+                    call, Retry and Return buttons sit hard right at the bottom of
+                    it, so there is no half-empty band under the badges and no air
+                    beside the buttons. The call button uses the 32px 'row' size so
+                    it is exactly as tall as Retry and Return. */}
+                <div className="mt-0.5 flex items-end justify-between gap-1.5">
+                  <div className="min-w-0 flex-1 text-[11px] leading-snug text-label">
+                    <div className="flex flex-wrap items-center gap-x-2">
+                      <span className="whitespace-nowrap">Failed {dayLabel(item.delivery_date)}</span>
+                      {item.cod_amount > 0 &&
+                        <span className="whitespace-nowrap font-semibold text-red-600 dark:text-red-400">COD ${item.cod_amount.toFixed(2)}</span>}
+                    </div>
+                    {item.notes &&
+                      <p className="whitespace-pre-wrap break-words">{item.notes}</p>}
                   </div>
-                  {/* OWNER REQUEST (Dec 31 2026): "Still two very huge dead space
-                      gaps. Tighten the buttons up against the badges so everything
-                      is all across the one main section." The action row now sits on
-                      the failed-date line, hard under the badges, with the date
-                      filling the left of that row — so the empty band between the
-                      badges and the buttons is gone and no row is left half empty.
-                      Notes keep the full width underneath. */}
-                  <div className="ml-auto flex shrink-0 items-center justify-end gap-1">
+                  <div className="flex shrink-0 items-center justify-end gap-1">
                     {callPhone &&
                       <CallButtonWithText
-                        size="compact"
+                        size="row"
                         phone={callPhone}
                         patient={callPatient}
                         patientName={item.patient_label || item.patient_name || ''}
@@ -512,8 +516,6 @@ export default function FailedDeliveriesDialog({
                     </Button>
                   </div>
                 </div>
-                {item.notes &&
-                  <p className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-snug text-label">{item.notes}</p>}
               </div>
             );
           })}
