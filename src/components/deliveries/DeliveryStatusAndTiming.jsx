@@ -260,7 +260,7 @@ export default function DeliveryStatusAndTiming({
             <Label className="text-sm font-semibold text-body">Start Time</Label>
             <TimeField
               value={formData.delivery_time_start}
-              onChange={(e) => setFormData((prev) => ({ ...prev, delivery_time_start: e.target.value }))}
+              onChange={(e) => setFormData((prev) => ({ ...prev, delivery_time_start: e.target.value, ...(isPickupMode ? { _pickupTimesTouched: true } : {}) }))}
               onClear={() => setFormData((prev) => ({ ...prev, delivery_time_start: '' }))}
               isSaving={isSaving} />
           </div>
@@ -268,7 +268,7 @@ export default function DeliveryStatusAndTiming({
             <Label className="text-sm font-semibold text-body">End Time</Label>
             <TimeField
               value={formData.delivery_time_end}
-              onChange={(e) => setFormData((prev) => ({ ...prev, delivery_time_end: e.target.value }))}
+              onChange={(e) => setFormData((prev) => ({ ...prev, delivery_time_end: e.target.value, ...(isPickupMode ? { _pickupTimesTouched: true } : {}) }))}
               onClear={() => setFormData((prev) => ({ ...prev, delivery_time_end: '' }))}
               isSaving={isSaving} />
           </div>
@@ -353,7 +353,7 @@ export default function DeliveryStatusAndTiming({
               </Label>
               <TimeField
               value={formData.delivery_time_start}
-              onChange={(e) => setFormData((prev) => ({ ...prev, delivery_time_start: e.target.value }))}
+              onChange={(e) => setFormData((prev) => ({ ...prev, delivery_time_start: e.target.value, ...(isPickupMode ? { _pickupTimesTouched: true } : {}) }))}
               onClear={() => setFormData((prev) => ({ ...prev, delivery_time_start: '' }))}
               isSaving={isSaving} />
             
@@ -365,7 +365,7 @@ export default function DeliveryStatusAndTiming({
               </Label>
               <TimeField
               value={formData.delivery_time_end}
-              onChange={(e) => setFormData((prev) => ({ ...prev, delivery_time_end: e.target.value }))}
+              onChange={(e) => setFormData((prev) => ({ ...prev, delivery_time_end: e.target.value, ...(isPickupMode ? { _pickupTimesTouched: true } : {}) }))}
               onClear={() => setFormData((prev) => ({ ...prev, delivery_time_end: '' }))}
               isSaving={isSaving} />
             

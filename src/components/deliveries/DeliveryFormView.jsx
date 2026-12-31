@@ -2398,28 +2398,24 @@ export default function DeliveryFormView({
                         </div> :
 
                       <>
-                      {isPickupMode &&
-                      <div className="flex gap-3">
-                        <div className="flex-1 space-y-1">
-                          <Label className="text-sm font-semibold text-body">Delivery Start Time</Label>
-                          <Input
-                            type="time"
-                            value={formData.delivery_time_start || ''}
-                            onChange={(e) => setFormData((prev) => ({ ...prev, delivery_time_start: e.target.value, _pickupTimesTouched: true }))}
-                            onClick={(e) => { try { e.currentTarget.showPicker?.(); } catch {} }}
-                            disabled={isSaving}
-                            className="h-9" />
-                        </div>
-                        <div className="flex-1 space-y-1">
-                          <Label className="text-sm font-semibold text-body">Delivery End Time</Label>
-                          <Input
-                            type="time"
-                            value={formData.delivery_time_end || ''}
-                            onChange={(e) => setFormData((prev) => ({ ...prev, delivery_time_end: e.target.value, _pickupTimesTouched: true }))}
-                            onClick={(e) => { try { e.currentTarget.showPicker?.(); } catch {} }}
-                            disabled={isSaving}
-                            className="h-9" />
-                        </div>
+                      {/* OWNER REQUEST (Dec 31 2026): "Why are there 2 start and end time
+                          windows for pickups. We should remove the top ones and move the
+                          entire bottom section to above the notes section." The pickup's
+                          store, status and window now sit directly above the notes, and the
+                          duplicate Delivery Start/End pair that used to sit here is gone. */}
+                      {/* EDIT only: the Add Pickup tab keeps its own store picker. */}
+                      {isPickupMode && delivery &&
+                      <div className="px-1 py-1 rounded-lg space-y-1 border border-surface" style={{ background: 'var(--bg-slate-50)' }}>
+                        <DeliveryStatusAndTiming
+                          formData={formData} setFormData={setFormData}
+                          delivery={delivery} isPickupMode={isPickupMode} isSaving={isSaving}
+                          showStoreBadge={isPickupMode}
+                          isCompletionStatus={isCompletionStatus}
+                          completionTime={completionTime} setCompletionTime={setCompletionTime}
+                          availableStores={availableStores} allDeliveries={allDeliveries}
+                          patientDistanceKm={effectivePatientDistanceKm}
+                          currentUser={currentUser} setSelectedPickupOption={setSelectedPickupOption}
+                          isCyclingMarker={!!delivery?.is_cycling_marker} />
                       </div>
                       }
                       <div className="space-y-1">
@@ -2577,7 +2573,9 @@ export default function DeliveryFormView({
                         </div>
                       </> :
                     null :
-                    !(isPickupMode && !delivery) ?
+                    /* Pickup mode renders its store/status/window above the notes
+                       now, so this column would be the same block twice. */
+                    !isPickupMode ?
                     <div className="px-1 py-1 rounded-lg space-y-1 border border-surface" style={{ background: 'var(--bg-slate-50)' }}>
                       <DeliveryStatusAndTiming
                         formData={formData} setFormData={setFormData}
