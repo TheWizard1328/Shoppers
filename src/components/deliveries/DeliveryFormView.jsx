@@ -2367,6 +2367,27 @@ export default function DeliveryFormView({
                             })}
                             </div>
                           </div>
+                          {/* OWNER REQUEST (Dec 31 2026): "On the edit cycling marker
+                              panels I need to see time windows as well as the status
+                              which include in transit and completed in the options
+                              status." The Add Cycling Marker form already renders
+                              DeliveryStatusAndTiming with isCyclingMarker — Cycling
+                              Status (In Transit / Completed) plus Start Time and End
+                              Time, and Arrival / Completed At once it is completed —
+                              but the EDIT panel never showed it. It does now, right
+                              under the Cycling Point buttons, and the save path
+                              already carries status and completionTime. */}
+                          <div className="space-y-1">
+                            <DeliveryStatusAndTiming
+                              formData={formData} setFormData={setFormData}
+                              delivery={delivery} isPickupMode={false} isSaving={isSaving}
+                              isCompletionStatus={isCompletionStatus}
+                              completionTime={completionTime} setCompletionTime={setCompletionTime}
+                              availableStores={availableStores} allDeliveries={allDeliveries}
+                              patientDistanceKm={effectivePatientDistanceKm}
+                              currentUser={currentUser} setSelectedPickupOption={setSelectedPickupOption}
+                              isCyclingMarker={true} />
+                          </div>
                           {/* Polyline & Deviation Points — same dialog the map badge opens on
                               the Edit Delivery / Pickup / InterStore forms. */}
                           <Dialog open={showCyclingDeviationMap && isAppOwner(currentUser)} onOpenChange={(o) => setShowCyclingDeviationMap(!!o)}>

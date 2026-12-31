@@ -34,6 +34,7 @@
     "check:shared-passes": "node scripts/check-shared-passes.mjs",
     "check:card-spend-instant": "node scripts/check-card-spend-instant.mjs",
     "check:cycling-loop": "node scripts/check-cycling-loop.mjs",
+    "check:cycling-marker-edit-status": "node scripts/check-cycling-marker-edit-status.mjs",
     "check:accept-stamp": "node scripts/check-accept-stamp.mjs",
     "check:band-nearest-first": "node scripts/check-band-nearest-first.mjs",
     "check:refund-return-gate": "node scripts/check-refund-return-gate.mjs",
