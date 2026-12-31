@@ -1,5 +1,6 @@
 import { format, subDays } from 'date-fns';
 import { offlineDB } from './offlineDatabase';
+import { fetchDeliveriesPaged } from './datedDeliveryFetch';
 import { entities } from './dataManagerEntities';
 import { waitForRateLimit, triggerGlobalRateLimitPause } from './dataManagerRateLimit';
 
@@ -32,8 +33,14 @@ export const getDeliveriesForDateRange = async (startDate, endDate, filters = {}
 
   try {
     await waitForRateLimit();
-    const deliveries = await entities.Delivery.filter(rangeFilters, '-updated_date');
-    if (Array.isArray(deliveries) && deliveries.length > 0) {
+    // PAGED: a month range is far bigger than one page, so the tail used to be
+    // dropped and a past date could sit in IDB missing rows nothing refetched.
+    const paged = await fetchDeliveriesPaged(
+      (f, limit, skip) => entities.Delivery.filter(f, '-updated_date', limit, skip),
+      rangeFilters
+    );
+    const deliveries = paged.rows || [];
+    if (deliveries.length > 0) {
       await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, deliveries);
     }
     return deliveries;
@@ -71,10 +78,21 @@ export const loadDeliveriesForDate = async (dateStr, filters = {}, forceRefresh 
 
   try {
     await waitForRateLimit();
-    const deliveries = await entities.Delivery.filter(dateFilters, '-updated_date');
-    if (Array.isArray(deliveries) && deliveries.length > 0) {
+    // PAGED (owner report Dec 30 2026): one filter call returns one page, and a
+    // busy past date overflows it. The tail used to be silently dropped, which is
+    // why "only a few markers and cards appear and nothing I do will bring any of
+    // the missing data back". Page to the last page and save every page.
+    const paged = await fetchDeliveriesPaged(
+      (f, limit, skip) => entities.Delivery.filter(f, '-updated_date', limit, skip),
+      dateFilters
+    );
+    const deliveries = paged.rows || [];
+    if (deliveries.length > 0) {
       await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, deliveries);
       await offlineDB.updateSyncMetadata('Delivery', new Date().toISOString());
+    }
+    if (!paged.complete) {
+      console.warn(`⚠️ [DeliveryLoader] ${dateStr} read incomplete (${deliveries.length} row(s)${paged.failed ? ', read failed' : ', page cap hit'}) — keeping the offline copy as-is`);
     }
     return deliveries;
   } catch (error) {
@@ -318,11 +336,11 @@ export const ensureMetricsDeliverySpan = async (spanStart, spanEnd, options = {}
   let serverRows = [];
   try {
     await waitForRateLimit();
-    const rows = await entities.Delivery.filter(
-      { delivery_date: { $gte: spanStart, $lte: spanEnd } },
-      '-updated_date'
+    const _pagedSpan = await fetchDeliveriesPaged(
+      (f, limit, skip) => entities.Delivery.filter(f, '-updated_date', limit, skip),
+      { delivery_date: { $gte: spanStart, $lte: spanEnd } }
     );
-    if (Array.isArray(rows)) serverRows = rows;
+    serverRows = _pagedSpan.rows || [];
     if (serverRows.length > 0) {
       await offlineDB.bulkSave(offlineDB.STORES.DELIVERIES, serverRows);
     }

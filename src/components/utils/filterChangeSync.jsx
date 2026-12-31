@@ -12,6 +12,7 @@ import { offlineSyncDeps } from '@/components/services/offlineSyncDeps';
 import { offlineSyncConfig } from '@/components/services/offlineSyncConfig';
 import { createOfflineSyncPatientService } from '@/components/services/offlineSyncPatientService';
 import { queueEntityRequest } from '@/components/utils/requestQueue';
+import { fetchDeliveriesPaged } from '@/components/utils/datedDeliveryFetch';
 import { ensureCompanyStoreScope, getEffectiveCompanyIds, filterDeliveriesByCompanyScope } from '@/components/utils/companyScope';
 
 const { offlineDB, Patient, Delivery, Store, City, AppUser, fetchAppUsersDedup, invalidateEntityCache } = offlineSyncDeps;
@@ -162,17 +163,24 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
       const raw = _stampMap[key];
       if (raw && typeof raw === 'object') {
         const count = Number(raw.count);
-        return { at: Number(raw.at) || 0, count: Number.isFinite(count) ? count : null };
+        return { at: Number(raw.at) || 0, count: Number.isFinite(count) ? count : null, complete: raw.complete === true };
       }
-      return { at: Number(raw) || 0, count: null };
+      return { at: Number(raw) || 0, count: null, complete: false };
     };
     const _stamp = _readStamp(_stampKey);
-    const _idbSliceFresh = _stamp.count != null && _stamp.count > 0
+    // ONLY A STAMP WRITTEN FROM A COMPLETE SERVER READ MAY BE TRUSTED (owner
+    // report Dec 30 2026). A stamp recorded from a short or partial pass made a
+    // thin offline date look authoritative, so the server was skipped on every
+    // visit and the missing stops never came back — his device log showed a
+    // CalendarFlags heal writing 588 rows across 18 dates that the per-date
+    // syncs had left out. `complete: true` is written only by this build; any
+    // older stamp is untrusted once so that date gets one full server pass.
+    const _idbSliceFresh = _stamp.count != null && _stamp.count > 0 && _stamp.complete === true
       && Date.now() - _stamp.at < FILTER_SYNC_STAMP_TTL
       && Array.isArray(_idbForDate) && _idbForDate.length >= _stamp.count;
     const _recordStamp = (count) => {
       try {
-        _stampMap[_stampKey] = { at: Date.now(), count: Number.isFinite(Number(count)) ? Number(count) : 0 };
+        _stampMap[_stampKey] = { at: Date.now(), count: Number.isFinite(Number(count)) ? Number(count) : 0, complete: true };
         localStorage.setItem('rxdeliver_filtersync_stamps', JSON.stringify(_stampMap));
       } catch (_) { /* non-critical */ }
     };
@@ -184,7 +192,13 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
     // confirmed their absence. A failed marker fetch (429 / network) must never
     // be read as "markers gone from server" — that purged live markers from IDB
     // and stripped them from the UI until the next app refresh.
-    let _markersConfirmed = cityStoreIds.length === 0; // unscoped date fetch includes markers
+    let _markersConfirmed = false; // only a COMPLETE marker read proves absence
+    // PAGED + COMPLETENESS (owner report Dec 30 2026). One filter call is one
+    // page: a busy date overflowed it, the short list was then treated as the
+    // whole date and its missing ids were purged out of IndexedDB, so those
+    // stops never came back. A failed read looked like an empty date and purged
+    // everything. Nothing may be deleted unless this read is COMPLETE.
+    let _deliveriesConfirmed = false;
     let _sliceFromIdb = false;
     if (_idbSliceFresh) {
       _sliceFromIdb = true;
@@ -197,25 +211,46 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
         : _idbForDate;
       console.log(`⚡ [FilterSync] Step 3b skipped — offline DB holds ${_idbForDate.length}/${_stamp.count} rows for ${_stampKey} (synced ${Math.round((Date.now() - _stamp.at) / 1000)}s ago)`);
     } else if (cityStoreIds.length > 0) {
-      // Fetch city-scoped deliveries AND cycling markers (no store_id) in parallel
-      const [cityDeliveries, cyclingMarkers] = await Promise.all([
-        queueEntityRequest(() => Delivery.filter({ delivery_date: selectedDateStr, store_id: { $in: cityStoreIds } }, '-updated_date', 1000), 'Delivery.filterChangeSync.city').catch(() => []),
-        queueEntityRequest(() => Delivery.filter({ delivery_date: selectedDateStr, is_cycling_marker: true }, '-updated_date', 500), 'Delivery.filterChangeSync.cycling').catch(() => null),
+      // Fetch city-scoped deliveries AND cycling markers (no store_id) in parallel,
+      // both paged to the last page so a busy date is never truncated.
+      const [cityRes, markerRes] = await Promise.all([
+        fetchDeliveriesPaged(
+          (f, limit, skip) => queueEntityRequest(() => Delivery.filter(f, '-updated_date', limit, skip), 'Delivery.filterChangeSync.city'),
+          { delivery_date: selectedDateStr, store_id: { $in: cityStoreIds } }
+        ),
+        fetchDeliveriesPaged(
+          (f, limit, skip) => queueEntityRequest(() => Delivery.filter(f, '-updated_date', limit, skip), 'Delivery.filterChangeSync.cycling'),
+          { delivery_date: selectedDateStr, is_cycling_marker: true },
+          { pageSize: 500 }
+        ),
       ]);
-      if (Array.isArray(cyclingMarkers)) {
-        _markersConfirmed = true;
+      _deliveriesConfirmed = cityRes.complete;
+      _markersConfirmed = markerRes.complete;
+      if (markerRes.complete) {
         const merged = new Map();
-        [...(cityDeliveries || []), ...cyclingMarkers].forEach(d => { if (d?.id) merged.set(d.id, d); });
+        [...(cityRes.rows || []), ...(markerRes.rows || [])].forEach(d => { if (d?.id) merged.set(d.id, d); });
         freshDeliveries = Array.from(merged.values());
       } else {
-        console.warn('⚠️ [FilterSync] cycling marker fetch failed — keeping existing markers (purge skipped for markers)');
-        freshDeliveries = cityDeliveries || [];
+        console.warn('⚠️ [FilterSync] cycling marker fetch incomplete — keeping existing markers (purge skipped for markers)');
+        freshDeliveries = cityRes.rows || [];
       }
+      if (cityRes.failed) console.warn(`⚠️ [FilterSync] delivery fetch FAILED for ${selectedDateStr} — nothing will be purged`);
+      else if (cityRes.capped) console.warn(`⚠️ [FilterSync] delivery fetch hit the page cap for ${selectedDateStr} — nothing will be purged`);
     } else {
-      freshDeliveries = await queueEntityRequest(() => Delivery.filter({ delivery_date: selectedDateStr }, '-updated_date', 1000), 'Delivery.filterChangeSync.all').catch(() => []);
+      const allRes = await fetchDeliveriesPaged(
+        (f, limit, skip) => queueEntityRequest(() => Delivery.filter(f, '-updated_date', limit, skip), 'Delivery.filterChangeSync.all'),
+        { delivery_date: selectedDateStr }
+      );
+      freshDeliveries = allRes.rows || [];
+      // An unscoped date read includes markers, so a complete one confirms them too.
+      _deliveriesConfirmed = allRes.complete;
+      _markersConfirmed = allRes.complete;
     }
 
-    if (!_sliceFromIdb) _recordStamp((freshDeliveries || []).length);
+    // The stamp records HOW MANY rows the server holds for this date, and it may
+    // only be written from a complete read — a short read stamped as the truth
+    // made the offline-slice gate trust a thin date for ever.
+    if (!_sliceFromIdb && _deliveriesConfirmed) _recordStamp((freshDeliveries || []).length);
 
     // ── STEP 3c: Sync ONLY patients referenced by this date's deliveries ──────
     // Fast path — only what's needed for the current view
@@ -255,7 +290,8 @@ export const syncOnFilterChange = async (selectedDateStr, selectedCityId, applyS
         if (!d?.id) return false;
         if (freshIds.has(d.id)) return false; // still present on server — keep
         if (selectedCityId && cityStoreIds.length > 0 && !cityStoreIds.includes(d?.store_id) && !d?.is_cycling_marker) return false; // different city — keep
-        if (d?.is_cycling_marker && !_markersConfirmed) return false; // marker fetch failed — absence NOT confirmed, keep
+        if (d?.is_cycling_marker && !_markersConfirmed) return false; // marker fetch incomplete — absence NOT confirmed, keep
+        if (!_deliveriesConfirmed) return false; // short or failed read — absence NOT confirmed, keep
         return true; // city-scoped AND gone from server — safe to purge
       })
       .map(d => d?.id).filter(Boolean);

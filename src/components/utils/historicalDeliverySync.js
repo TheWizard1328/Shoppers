@@ -1,6 +1,7 @@
 import { offlineDB } from './offlineDatabase';
 import { base44 } from '@/api/base44Client';
 import { queueEntityRequest } from './requestQueue';
+import { fetchDeliveriesPaged } from './datedDeliveryFetch';
 
 /**
  * Historical Delivery Sync — City-Scoped
@@ -100,12 +101,20 @@ export const saveHistoricalCursor = async (cursor, cityIdsHash) => {
 export const syncHistoricalDateCityScoped = async (dateStr, currentUser, stores) => {
   const cityStoreIds = getUserCityStoreIds(currentUser, stores);
 
-  const onlineDeliveries = await queueEntityRequest(
-    () => base44.entities.Delivery.filter(
-      { delivery_date: dateStr }, '-updated_date', 5000
+  // PAGED + COMPLETENESS (owner report Dec 30 2026): "the historical sync is
+  // supposed to be making sure that the IDB is properly synced and up to date."
+  // A single capped read could come back short, and the prune below then deleted
+  // the rows the server still holds — a real source of the permanently missing
+  // stops. Page to the last page and never prune from a read that is not complete.
+  const paged = await fetchDeliveriesPaged(
+    (f, limit, skip) => queueEntityRequest(
+      () => base44.entities.Delivery.filter(f, '-updated_date', limit, skip),
+      `HistoricalDelivery.filter(${dateStr})`
     ),
-    `HistoricalDelivery.filter(${dateStr})`
+    { delivery_date: dateStr }
   );
+  const onlineDeliveries = paged.rows || [];
+  const readComplete = paged.complete;
 
   const cityOnlineDeliveries = filterToCityScope(onlineDeliveries, cityStoreIds);
   const onlineCount = cityOnlineDeliveries.length;
@@ -114,8 +123,18 @@ export const syncHistoricalDateCityScoped = async (dateStr, currentUser, stores)
   const cityOfflineRecords = filterToCityScope(offlineRecords, cityStoreIds);
   const offlineCount = cityOfflineRecords.length;
 
-  if (onlineCount === offlineCount && offlineCount > 0) {
+  // SET COMPARISON, NOT JUST COUNTS (same defect the other historical pass fixed
+  // on Dec 19 2026): one stale row in place of one missing real row keeps the
+  // counts equal, so a count-only skip leaves that date broken for ever.
+  const _onlineIds = new Set(cityOnlineDeliveries.map(d => d?.id).filter(Boolean));
+  const _offlineIds = new Set(cityOfflineRecords.map(d => d?.id).filter(Boolean));
+  const _setsMatch = _onlineIds.size === _offlineIds.size && [..._onlineIds].every(id => _offlineIds.has(id));
+  if (_setsMatch && offlineCount > 0) {
     return { synced: false, onlineCount, offlineCount, pruned: 0 };
+  }
+  if (!readComplete) {
+    // Never heal or prune from a short/failed read: it would delete real rows.
+    return { synced: false, onlineCount, offlineCount, pruned: 0, incomplete: true };
   }
 
   if (cityOnlineDeliveries.length > 0) {
