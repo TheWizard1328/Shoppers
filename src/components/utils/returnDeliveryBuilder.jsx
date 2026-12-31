@@ -201,13 +201,19 @@ export function findExistingReturnDelivery({ allDeliveries = [], originalDeliver
  * "And: <name>" on the line directly below the "For:" line (keeping "(RTN)" last).
  * Multiple merges stack additional "And:" lines below the first one.
  */
-export function buildMergedReturnNotes(existingNotes, failedPatientName) {
+export function buildMergedReturnNotes(existingNotes, failedPatientName, failedDateKey = null) {
   const notes = String(existingNotes || '').split('\n');
   const name = String(failedPatientName || 'Unknown').trim();
-  const andLine = `And: ${name}`;
+  // OWNER REQUEST (Dec 30 2026): every name a return carries must also carry ITS
+  // OWN failed-delivery date, because deleting the return re-opens the failures
+  // by store + failure date + the day the return was placed. The "For:" line has
+  // always had the date; a merged "And:" line did not, so a merged patient could
+  // not be dated. "And: Lisa Kunce [Dec 08, 26]" now matches the For: line.
+  const andLine = `And: ${name}${returnDateTag(failedDateKey)}`;
 
-  // Already merged for this patient? Don't duplicate the line.
-  if (notes.some((l) => l.trim() === andLine)) return notes.join('\n');
+  // Already merged for this patient? Don't duplicate the line (an older, dateless
+  // "And: <name>" still counts as already merged).
+  if (notes.some((l) => /^\s*And:/i.test(l) && String(l).toLowerCase().includes(name.toLowerCase()))) return notes.join('\n');
 
   // A DMR return's first line reads 'DMR Dropoff for <name>' (owner request Dec 23 2026).
   const forIdx = notes.findIndex((l) => /^\s*(?:For:|DMR\s+Dropoff\s+for\b)/i.test(l));

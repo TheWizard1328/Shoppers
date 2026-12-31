@@ -3537,6 +3537,14 @@ function Dashboard() {
     // deliveriesRef.current that still contains the deleted delivery, generates
     // polylines for it, and re-inserts it into the UI via freshDeliveries.
     await deleteDeliveryLocal(deliveryId);
+    // OWNER REQUEST (Dec 30 2026): a deleted RETURN stop hands its failed
+    // deliveries back to the failed-deliveries list (buttons live again, badge
+    // recounts). Runs on the record we just deleted, which is the only copy of
+    // the patient names + failure dates + store.
+    {
+      const { reopenFailedOriginalsForReturn } = await import('../components/utils/returnReopenOnDelete');
+      await reopenFailedOriginalsForReturn(targetDelivery).catch(() => null);
+    }
     if (selectedCardId === deliveryId) setSelectedCardId(null);
     if (_isActive) {
       triggerPostDeleteOperations(_did, _dd, _wasNext, deliveryId, targetDelivery);

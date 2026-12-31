@@ -580,6 +580,16 @@ export default function DashboardBulkEditControls({
       // 2. Delete from offline DB + backend for each record
       await Promise.all(allToDelete.map((delivery) => deleteDeliveryLocal(delivery.id)));
 
+      // OWNER REQUEST (Dec 30 2026): any RETURN stop in a bulk delete hands its
+      // failed deliveries back to the failed-deliveries list (Retry/Return live
+      // again, red count recounts).
+      {
+        const { reopenFailedOriginalsForReturn } = await import("@/components/utils/returnReopenOnDelete");
+        for (const delivery of allToDelete) {
+          await reopenFailedOriginalsForReturn(delivery).catch(() => null);
+        }
+      }
+
       // 3. Broadcast batch_delete so other devices' realtime sync removes them too
       window.dispatchEvent(new CustomEvent("deliveriesUpdated", {
         detail: {

@@ -154,7 +154,7 @@ export async function handleCreateReturn({ originalDelivery, returnPatient, stor
     // ──────────────────────────────────────────────────────────────
     const existingReturn = findExistingReturnDelivery({ allDeliveries: deliveries, originalDelivery, returnPatient, routeDate });
     if (existingReturn) {
-      const mergedNotes = buildMergedReturnNotes(existingReturn.delivery_notes, failedPatientName);
+      const mergedNotes = buildMergedReturnNotes(existingReturn.delivery_notes, failedPatientName, originalDelivery?.delivery_date);
       // Owner spec Nov 4 2026: when a return already exists on the route, keep
       // the LARGER of its current km override and this failed delivery's value
       // (delivery override, else the failed patient's distance from store), so

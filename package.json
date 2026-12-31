@@ -88,7 +88,8 @@
     "check:refund-mark-always-lands": "node scripts/check-refund-mark-always-lands.mjs",
     "check:owner-defaults-and-first-day-pickups": "node scripts/check-owner-defaults-and-first-day-pickups.mjs",
     "check:balances-five-minute-page-sync": "node scripts/check-balances-five-minute-page-sync.mjs",
-    "check:floor-hints-never-reorder": "node scripts/check-floor-hints-never-reorder.mjs"
+    "check:floor-hints-never-reorder": "node scripts/check-floor-hints-never-reorder.mjs",
+    "check:return-delete-reopens-failures": "node scripts/check-return-delete-reopens-failures.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.75",

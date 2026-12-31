@@ -14,6 +14,16 @@ export async function deleteDeliveryWithPolylineRefresh({ deliveryId, deliveries
   setAllDeliveries((prev) => prev.filter((delivery) => delivery.id !== deliveryId));
   await deleteDeliveryLocal(deliveryId);
 
+  // OWNER REQUEST (Dec 30 2026): deleting a return stop re-opens the failed
+  // deliveries it was carrying, so their Retry/Return buttons come back and the
+  // red count on the stats card recounts. The deleted record is the only place
+  // the patient names, their failure dates and the store live, so this must run
+  // from here, after the delete, with the record in hand.
+  if (deletedDelivery) {
+    const { reopenFailedOriginalsForReturn } = await import("../utils/returnReopenOnDelete");
+    await reopenFailedOriginalsForReturn(deletedDelivery).catch(() => null);
+  }
+
   const shouldSkipPolylineRefresh = ['pending', 'Staged'].includes(String(deletedDelivery?.status || ''));
 
   if (!shouldSkipPolylineRefresh && deletedDelivery?.driver_id && deletedDelivery?.delivery_date) {

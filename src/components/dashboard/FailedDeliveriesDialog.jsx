@@ -345,7 +345,7 @@ export default function FailedDeliveriesDialog({
         driver: userByKey.get(String(driverId || '')),
         patient: realPatient || patientFor(item),
         notesPreview: existingReturn
-          ? buildMergedReturnNotes(existingReturn.delivery_notes, failedName)
+          ? buildMergedReturnNotes(existingReturn.delivery_notes, failedName, item.delivery?.delivery_date)
           : `For: ${failedName}${returnDateTag(item.delivery?.delivery_date)}\n(RTN)`,
         failedNotePreview: returnedStampText(item.delivery?.delivery_date, targetKey)
       });
