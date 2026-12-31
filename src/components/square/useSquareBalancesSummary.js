@@ -479,6 +479,60 @@ function lastGoodLedgerField(field, label) {
   return [];
 }
 
+/**
+ * REFUNDED CODs MUST NOT DEPEND ON THE GENERAL DELIVERY SET
+ * (owner report Dec 30 2026: "The callingwood card is showing the correct balance
+ * of $3.71 for a split sec as the page loads but then looses $3.05 for the
+ * processed refund a few days ago." + "it's not charging it 2x, it is removing it
+ * a fraction of a sec after the page loads.")
+ *
+ * A refunded COD credits its amount back to the card from the DELIVERY ROW
+ * (cod_refunded_at + cod_refunded_amount), and that row is only in the credit
+ * pass if the local delivery set happens to hold it. Two gaps make it vanish:
+ *   1. the IDB mirror holds the days the dashboard actually loads (today and a
+ *      day back), so a refund stamped six days ago is not in it;
+ *   2. the server overlay is a DELTA since a stamp (rows updated since the last
+ *      overlay write), so once the stamp moves past the refund date that row is
+ *      never fetched again.
+ * The +amount then silently stops crediting and the card drops by exactly the
+ * refunded amount a fraction of a second after the page paints — the cached
+ * summary still had it, the fresh compute does not. Ali Abrishamian's $3.05
+ * (Callingwood, refunded 2026-12-26) is the case that surfaced it.
+ *
+ * So refunded deliveries are read on their OWN bounded window — stamped at or
+ * after the last true-up, which is exactly the set that is allowed to credit —
+ * and cached in the shared ledger windows like every other money read. A failed
+ * read keeps the last good set instead of crediting nothing.
+ */
+async function loadRefundedDeliveriesSince(cfg, userId) {
+  const tuIso = cfg?.trued_up_at || null;
+  if (!tuIso) return [];
+  try {
+    const cached = await freshLedgerWindows(cfg, userId);
+    if (cached && cached.refunded_deliveries_since === tuIso && cached.fetched?.refunded_deliveries) {
+      return cached.refunded_deliveries || [];
+    }
+  } catch { /* fall through to a real read */ }
+  const out = [];
+  let failed = false;
+  for (let page = 0; page < 6; page++) {
+    try {
+      const list = await base44.entities.Delivery.filter(
+        { cod_refunded_at: { $gte: tuIso } }, '-cod_refunded_at', 500, page * 500
+      );
+      const rows = list || [];
+      out.push(...rows);
+      if (rows.length < 500) break;
+    } catch {
+      failed = true;
+      break;
+    }
+  }
+  if (failed) return lastGoodLedgerField('refunded_deliveries', 'refunded deliveries');
+  writeLedgerCache({ trued_up_at: tuIso, refunded_deliveries_since: tuIso, refunded_deliveries: out }, userId);
+  return out;
+}
+
 function writeLedgerCache(patch, userId) {
   const w = ledgerCache.data || { saved_at: null, trued_up_at: null, sales: [], payouts: [], topups: [], cod_sales: [], window_sales: [], window_since: null, evidence_sales: [], evidence_declines: [], evidence_since: null, fetched: {} };
   const fetchedPatch = {};
@@ -929,7 +983,20 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
     const doneAt = String(d.actual_delivery_time || '');
     if (doneAt && String(agg.lastAt || '') < doneAt) agg.lastAt = doneAt;
   };
-  for (const d of (allDeliveries || [])) collectFrom(d);
+  // EVERY delivery this pass can see, plus the refunded rows fetched on their
+  // own window (see loadRefundedDeliveriesSince) so a refund stamped days ago
+  // still credits the card even when the local mirror no longer holds the row.
+  const creditRows = [...(allDeliveries || [])];
+  const creditRowIds = new Set(creditRows.map((d) => String(d?.id || '')).filter(Boolean));
+  try {
+    for (const d of await loadRefundedDeliveriesSince(cfg, userId)) {
+      const id = String(d?.id || '');
+      if (!id || creditRowIds.has(id)) continue;
+      creditRowIds.add(id);
+      creditRows.push(d);
+    }
+  } catch { /* the refunded tail is additive — never block the pass */ }
+  for (const d of creditRows) collectFrom(d);
   // IDB prunes deliveries older than 60 days — sweep the API tail once when
   // the true-up window extends beyond that horizon (same pattern as
   // computeCodOutstandingDetailed).
@@ -961,7 +1028,7 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
     // was credited twice and two Refunded cards showed). Same patient + same
     // amount + same store counts ONCE, on the EARLIEST created row.
     const refundTwinEarliest = new Map();
-    for (const d of (deliveriesWithStatus(allDeliveries, 'failed') || [])) {
+    for (const d of (deliveriesWithStatus(creditRows, 'failed') || [])) {
       const req0 = Number(d?.cod_total_amount_required || 0);
       if (req0 <= 0 || !d?.id) continue;
       const k0 = `${d?.patient_id || ''}|${Math.round(Number(d?.cod_refunded_amount || req0) * 100)}|${d?.store_id || ''}`;
@@ -969,7 +1036,7 @@ export async function loadDeliveryCardCredits(cfgArg, userId = null) {
       const prev = refundTwinEarliest.get(k0);
       if (!prev || t0 < prev.t) refundTwinEarliest.set(k0, { t: t0, id: String(d.id) });
     }
-    for (const d of (deliveriesWithStatus(allDeliveries, 'failed') || [])) {
+    for (const d of (deliveriesWithStatus(creditRows, 'failed') || [])) {
       const required = Number(d?.cod_total_amount_required || 0);
       if (required <= 0 || d?.cod_confirmed_collected || !d?.id) continue;
       const locId = locOfDelivery(d);
