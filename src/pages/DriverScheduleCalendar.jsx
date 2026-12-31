@@ -13,6 +13,7 @@ import { toast } from 'sonner';
 import { userHasRole } from '@/components/utils/userRoles';
 import { generateDriverColor, getContrastColor } from '@/components/utils/colorGenerator';
 import { loadStatHolidays, getStatHoliday } from '@/components/utils/statHolidayResolver';
+import { useCompanyStoreScope, filterRowsByCompany, getEffectiveCompanyIds, filterDeliveriesByCompanyScope } from '@/components/utils/companyScope';
 
 // ── color cache (avoid re-hashing driver names on every render) ────────────
 const _driverColorCache = new Map();
@@ -388,7 +389,23 @@ export default function DriverScheduleCalendar() {
 
   const [viewMode, setViewMode] = useState('week');
   const [monthDate, setMonthDate] = useState(startOfWeek(new Date(), { weekStartsOn: 1 }));
-  const [stores, setStores] = useState([]);
+  // OWNER REQUEST (Dec 31 2026): "the schedule override page, it too needs to
+  // follow the selected company on the side bar." The raw store list is kept and
+  // the visible stores are derived from the shared company pick, so switching
+  // company re-scopes the grid without a reload and never falls back to all.
+  const [allStores, setAllStores] = useState([]);
+  const { storeIds: companyStoreIds, companyIds: activeCompanyIds } = useCompanyStoreScope();
+  // A company IS picked but its store set is still resolving (or is empty): stay
+  // narrow rather than falling back to every company's stores.
+  const scopeActive = !!(activeCompanyIds && activeCompanyIds.size > 0);
+  const companyStoreSet = scopeActive ? (companyStoreIds || null) : null;
+  const stores = useMemo(() => {
+    const byCompany = filterRowsByCompany(allStores, activeCompanyIds);
+    const list = companyStoreSet
+      ? byCompany.filter((st) => companyStoreSet.has(String(st?.id)))
+      : byCompany;
+    return list;
+  }, [allStores, companyStoreSet, activeCompanyIds]);
   const [appUsers, setAppUsers] = useState([]);
   const [overrides, setOverrides] = useState([]);
   const [statHolidays, setStatHolidays] = useState([]);
@@ -405,11 +422,15 @@ export default function DriverScheduleCalendar() {
   const todayRef = useRef(null);
 
   // Index overrides by date|storeId|slotKey for O(1) lookup
+  // An override belongs to a store, so it follows that store's company.
+  const scopedOverrides = useMemo(() => (companyStoreSet
+    ? overrides.filter((o) => companyStoreSet.has(String(o?.store_id)))
+    : overrides), [overrides, companyStoreSet]);
   const overrideMap = useMemo(() => {
     const m = new Map();
-    overrides.forEach((o) => m.set(`${o.date}|${o.store_id}|${o.slot_key}`, o));
+    scopedOverrides.forEach((o) => m.set(`${o.date}|${o.store_id}|${o.slot_key}`, o));
     return m;
-  }, [overrides]);
+  }, [scopedOverrides]);
 
   // Index appUsers by both user_id and id for O(1) lookup
   const appUserMap = useMemo(() => {
@@ -439,7 +460,7 @@ export default function DriverScheduleCalendar() {
         loadStatHolidays()]
         );
         setCurrentUser(user);
-        setStores(storeList.filter((s) => s.status !== 'inactive'));
+        setAllStores((storeList || []).filter((s) => s.status !== 'inactive'));
         setAppUsers(userList);
         setStatHolidays(holidays || []);
         // Auto-select driver filter for non-admin drivers
@@ -468,11 +489,13 @@ export default function DriverScheduleCalendar() {
       const all = await base44.entities.DriverScheduleOverride.filter({
         date: { $gte: rangeStart, $lte: rangeEnd }
       });
-      setOverrides(all);
+      setOverrides(companyStoreSet
+        ? (all || []).filter((o) => companyStoreSet.has(String(o?.store_id)))
+        : (all || []));
     } catch {
       setOverrides([]);
     }
-  }, [viewMode]);
+  }, [viewMode, companyStoreSet]);
 
   const loadDeliveriesForMonth = useCallback(async (month) => {
     setLoadingDeliveries(true);
@@ -486,8 +509,9 @@ export default function DriverScheduleCalendar() {
       const deliveries = await base44.entities.Delivery.filter({
         delivery_date: { $gte: start, $lte: end }
       }, null, null, null, 'id,driver_id,driver_name,store_id,store_name,delivery_date,status,patient_id,patient_name,after_hours_pickup,ampm_deliveries,actual_delivery_time,arrival_time,is_cycling_marker,_interstore_source_id,_interstore_dest_id,isNextDelivery');
+      const scoped = filterDeliveriesByCompanyScope(deliveries || [], companyStoreSet, getEffectiveCompanyIds());
       const byDay = {};
-      deliveries.forEach((d) => {
+      scoped.forEach((d) => {
         if (!byDay[d.delivery_date]) byDay[d.delivery_date] = [];
         byDay[d.delivery_date].push(d);
       });
@@ -497,7 +521,7 @@ export default function DriverScheduleCalendar() {
     } finally {
       setLoadingDeliveries(false);
     }
-  }, [viewMode]);
+  }, [viewMode, companyStoreSet]);
 
   useEffect(() => {
     if (loading) return;
@@ -509,6 +533,8 @@ export default function DriverScheduleCalendar() {
     const unsubscribe = base44.entities.Delivery.subscribe((event) => {
       const d = event.data;
       if (!d?.delivery_date) return;
+      // A live row from another company's store must not leak into this grid.
+      if (companyStoreSet && d?.store_id && !companyStoreSet.has(String(d.store_id))) return;
       setDeliveriesByDay((prev) => {
         const dateKey = d.delivery_date;
         if (event.type === 'delete') {
@@ -524,7 +550,7 @@ export default function DriverScheduleCalendar() {
       });
     });
     return unsubscribe;
-  }, []);
+  }, [companyStoreSet]);
 
   useEffect(() => {
     const unsubscribe = base44.entities.DriverScheduleOverride.subscribe((event) => {
@@ -533,6 +559,7 @@ export default function DriverScheduleCalendar() {
       } else {
         const o = event.data;
         if (!o) return;
+        if (companyStoreSet && o?.store_id && !companyStoreSet.has(String(o.store_id))) return;
         setOverrides((prev) => {
           const idx = prev.findIndex((x) => x.id === o.id);
           if (idx >= 0) return prev.map((x) => x.id === o.id ? { ...x, ...o } : x);
@@ -541,7 +568,7 @@ export default function DriverScheduleCalendar() {
       }
     });
     return unsubscribe;
-  }, []);
+  }, [companyStoreSet]);
 
   useEffect(() => {
     if (loading) return;

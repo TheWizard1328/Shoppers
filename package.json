@@ -95,7 +95,8 @@
     "check:refund-credit-survives-mirror-gap": "node scripts/check-refund-credit-survives-mirror-gap.mjs",
     "check:card-badge-matches-page-total": "node scripts/check-card-badge-matches-page-total.mjs",
     "check:past-date-sync-complete": "node scripts/check-past-date-sync-complete.mjs",
-    "check:pickup-form-one-window": "node scripts/check-pickup-form-one-window.mjs"
+    "check:pickup-form-one-window": "node scripts/check-pickup-form-one-window.mjs",
+    "check:schedule-override-company-scope": "node scripts/check-schedule-override-company-scope.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.76",
