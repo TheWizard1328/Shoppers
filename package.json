@@ -89,7 +89,8 @@
     "check:owner-defaults-and-first-day-pickups": "node scripts/check-owner-defaults-and-first-day-pickups.mjs",
     "check:balances-five-minute-page-sync": "node scripts/check-balances-five-minute-page-sync.mjs",
     "check:floor-hints-never-reorder": "node scripts/check-floor-hints-never-reorder.mjs",
-    "check:return-delete-reopens-failures": "node scripts/check-return-delete-reopens-failures.mjs"
+    "check:return-delete-reopens-failures": "node scripts/check-return-delete-reopens-failures.mjs",
+    "check:route-viewer-header-totals": "node scripts/check-route-viewer-header-totals.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.75",

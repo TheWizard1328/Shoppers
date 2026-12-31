@@ -6,7 +6,8 @@ import { haversineKm as geoHaversineKm } from '@/components/utils/geoUtils';
 import { base44 } from '@/api/base44Client';
 import { MapContainer, Polyline, Marker, Popup, CircleMarker, useMap, useMapEvents } from 'react-leaflet';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Loader2, MapPin, Trash2, RefreshCw, Filter, ChevronDown, Layers, Save, Pencil, Undo2, Download, Magnet, Check, X, Brush, Scissors, Zap } from 'lucide-react';
+import { Loader2, MapPin, Trash2, RefreshCw, Filter, ChevronDown, Layers, Save, Pencil, Undo2, Download, Magnet, Check, X, Brush, Scissors, Zap, Car, Bike } from 'lucide-react';
+import { computeTrustedLegKm } from '@/components/utils/legDistanceChain';
 import SnapAnalysisDialog from './SnapAnalysisDialog';
 import ImportConfirmInline from './ImportConfirmInline';
 import ResegmentStopsDialog from './ResegmentStopsDialog';
@@ -798,6 +799,56 @@ export default function PolylineViewer({ users = [] }) {
   const activeItems = viewMode === 'polylines' ? filteredPolylines
     : viewMode === 'breadcrumbs' ? filteredBreadcrumbsAll
     : sortItems([...filteredPolylines, ...filteredBreadcrumbs]);
+
+  // ── Header totals: driving / cycling stops and km for the whole view ───────
+  // OWNER REQUEST (Dec 30 2026): "at the top of the Route viewer, on the header
+  // lets also show the total Driving and Cycling stops instead of just total
+  // stops, along with a total KM for each and an overall total for the entire
+  // route."
+  //
+  // The km comes from computeTrustedLegKm (legDistanceChain) — the ONE distance
+  // calculation the stats card and End of Day panel already use, which reads each
+  // stop's stored leg polyline and only accepts it when it chains from where the
+  // previous stop actually ended. Never breadcrumbs (owner rule Dec 28 2026).
+  //
+  // It is run PER DRIVER-DAY, because that function chains one leg onto the
+  // previous stop: handing it two drivers' rows would chain the second driver's
+  // first leg onto the first driver's last stop. With a single driver selected
+  // this is one group; on "all drivers" it is one per route.
+  //
+  // Stops are counted WITHOUT the cycling start/end markers: they are route rows
+  // carrying a real leg (their km stays in the totals) but they are not stops.
+  const viewDeliveries = useMemo(() => deliveries.filter((d) => d
+    && (driverFilter === 'all' || d.driver_id === driverFilter)
+    && (!d.delivery_date || matchesDateRange(d.delivery_date))),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [deliveries, driverFilter, dateFrom, dateTo]);
+
+  const routeTotals = useMemo(() => {
+    const groups = new Map();
+    viewDeliveries.forEach((d) => {
+      const key = `${d.driver_id || 'x'}|${String(d.delivery_date || '').slice(0, 10)}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(d);
+    });
+    let drivingKm = 0;
+    let cyclingKm = 0;
+    let totalKm = 0;
+    let drivingStops = 0;
+    let cyclingStops = 0;
+    groups.forEach((rows) => {
+      const km = computeTrustedLegKm(rows);
+      drivingKm += km.drivingKm;
+      cyclingKm += km.cyclingKm;
+      totalKm += km.totalKm;
+    });
+    viewDeliveries.forEach((d) => {
+      if (d.is_cycling_marker === true) return;
+      if (String(d.transport_mode || 'driving').toLowerCase() === 'cycling') cyclingStops += 1;
+      else drivingStops += 1;
+    });
+    return { drivingKm, cyclingKm, totalKm, drivingStops, cyclingStops };
+  }, [viewDeliveries]);
 
   // ── Combined view: group delivery + breadcrumb into single "stop" cards ────
   // Each group has { key, delivery, breadcrumb, stop_order, driver_id, delivery_date }
@@ -2535,6 +2586,23 @@ const DATE_INPUT_CLS = 'bg-white text-slate-900 border-slate-300 dark:bg-slate-8
             <span>Route Viewer</span>
             <Badge variant="outline">{viewMode === 'combined' ? `${combinedStopGroups.length} stops` : activeItems.length + ' records'}</Badge>
             {viewMode === 'combined' && <Badge className="bg-amber-100 !text-amber-800 border-0 dark:bg-amber-900/40 dark:!text-amber-200">Combined Mode</Badge>}
+            {/* OWNER REQUEST (Dec 30 2026): driving and cycling stops with their
+                own km and the overall route total, beside the stop count. */}
+            {routeTotals.drivingStops + routeTotals.cyclingStops > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap text-[11px] md:text-xs font-medium">
+                <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-2 py-0.5 text-slate-700 dark:text-slate-200">
+                  <Car className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                  {routeTotals.drivingStops} driving · {routeTotals.drivingKm.toFixed(1)} km
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-2 py-0.5 text-slate-700 dark:text-slate-200">
+                  <Bike className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  {routeTotals.cyclingStops} cycling · {routeTotals.cyclingKm.toFixed(1)} km
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2 py-0.5 font-semibold text-slate-900 dark:text-slate-100">
+                  Total {routeTotals.totalKm.toFixed(1)} km
+                </span>
+              </div>
+            )}
           </div>
           <div className="flex gap-2 flex-wrap">
             <Button variant="outline" size="sm" onClick={loadData} disabled={isLoading} className="gap-2">
