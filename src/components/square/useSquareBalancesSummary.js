@@ -1669,13 +1669,23 @@ export async function loadCardTopups(cfg, userId = null) {
     const last = parts[parts.length - 1] || '';
     return /^[A-Za-z0-9]{20,}$/.test(last) && !/^STORE_CARD/.test(last) ? last : null;
   };
+  // ONE READ PER CHUNK, NOT ONE PER ID (owner report Dec 31 2026: "What is a
+  // real issue still is the rate limits for the Square balance page"). This
+  // resolved each sweep's source payment with its OWN filter call — 25 parallel
+  // entity_list requests per chunk, so a page load with 150 sweeps spent 150 of
+  // the 210 reads/min budget on labelling top-ups alone and the rest of the page
+  // 429'd. One $in query per 100 ids answers the same question with a fraction
+  // of the calls.
   const srcIds = [...new Set(deduped.map(srcIdOf).filter(Boolean))];
   const srcById = new Map();
-  for (let i = 0; i < srcIds.length; i += 25) {
-    const chunk = srcIds.slice(i, i + 25);
-    const found = await Promise.all(chunk.map((sid) =>
-      base44.entities.SquareLedgerEntry.filter({ square_id: sid }).catch(() => [])));
-    found.forEach((list, idx) => { if (list && list[0]) srcById.set(chunk[idx], list[0]); });
+  for (let i = 0; i < srcIds.length; i += 100) {
+    const chunk = srcIds.slice(i, i + 100);
+    const found = await base44.entities.SquareLedgerEntry
+      .filter({ square_id: { $in: chunk } })
+      .catch(() => null);
+    if (Array.isArray(found)) {
+      found.forEach((row) => { if (row?.square_id) srcById.set(String(row.square_id), row); });
+    }
   }
   const out = [];
   for (const r of deduped) {

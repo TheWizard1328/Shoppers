@@ -128,6 +128,18 @@ let _catalogSweep = { at: 0, rows: null };
 let _cashSwipedRows = null;
 let _combiningLedgerRows = null;
 const COD_RECOMPUTE_MIN_MS = 30000;
+// HEAVY CYCLE GAP (owner report Dec 31 2026: "What is a real issue still is the
+// rate limits for the Square balance page"). Every event path below (ledger
+// stamp, ledger broadcast, catalog broadcast) ran its own 5s debounce and then
+// fired a full reload: ledger windows, card collections, refunds, transfers,
+// bank sweeps, top-ups, cash swipes, three collected-today delivery reads,
+// refunded deliveries, catalog. The device log showed that cycle repeating every
+// 5-7 seconds (126 [SquareBalances] lines in ten minutes) which is what pushed
+// the account past the platform's 210 entity reads per minute. One shared cycle,
+// single-flight, never closer than this gap, and a manual Refresh still runs
+// immediately.
+const SQUARE_HEAVY_CYCLE_MIN_GAP_MS = 45000;
+const SQUARE_HEAVY_CYCLE_DEBOUNCE_MS = 6000;
 let _codRecompute = { running: false, lastAt: 0 };
 const invalidateCatalogSweep = () => {_catalogSweep = { at: 0, rows: null };};
 
@@ -3198,7 +3210,33 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
 
   useEffect(() => {
     const unsubs = [];
-    let cfgTimer = null,ledgerTimer = null,deliveryTimer = null,codTimer = null,catalogTimer = null,cardCollectedTimer = null;
+    let cfgTimer = null,deliveryTimer = null,codTimer = null,cardCollectedTimer = null;
+    // ── ONE heavy cycle for every event path (see SQUARE_HEAVY_CYCLE_MIN_GAP_MS) ──
+    let heavyTimer = null;
+    const _heavy = { running: false, lastAt: 0, pending: false };
+    const runHeavyCycle = async () => {
+      if (_heavy.running) { _heavy.pending = true; return; }
+      _heavy.running = true;
+      try {
+        // Drop the windows cache ONCE per cycle, not on every broadcast: doing it
+        // per event guaranteed a full refetch even when the cycle was coalesced.
+        invalidateLedgerWindows();
+        await loadSalesRef.current?.(configRef.current);
+        await computeLocalOutstandingRef.current?.();
+        await computeCodCollectedTodayRef.current?.();
+        await computeCatalogUncollectedRef.current?.();
+      } catch (_) { /* each loader already keeps its last good rows */ } finally {
+        _heavy.running = false;
+        _heavy.lastAt = Date.now();
+        if (_heavy.pending) { _heavy.pending = false; scheduleHeavyCycle(); }
+      }
+    };
+    const scheduleHeavyCycle = () => {
+      clearTimeout(heavyTimer);
+      const sinceLast = Date.now() - (_heavy.lastAt || 0);
+      const wait = Math.max(SQUARE_HEAVY_CYCLE_DEBOUNCE_MS, SQUARE_HEAVY_CYCLE_MIN_GAP_MS - sinceLast);
+      heavyTimer = setTimeout(() => { void runHeavyCycle(); }, wait);
+    };
     // Fast path: COD add/remove on any delivery → recompute outstanding locally
     // (8s debounce), throttled to one cycle per 30s and never overlapping.
     const runCodRecompute = async () => {
@@ -3253,16 +3291,10 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
         // service-role — no SquareLedgerEntry WS echo ever reaches this
         // page — so drop the ledger cache and reload sales from this stamp.
         if (event?.data?.setting_key === 'square_ledger_sync') {
-          invalidateLedgerWindows();
-          clearTimeout(ledgerTimer);
-          ledgerTimer = setTimeout(() => {
-            loadSalesRef.current?.(configRef.current);
-            computeLocalOutstandingRef.current?.();
-            computeCodCollectedTodayRef.current?.();
-            computeCatalogUncollectedRef.current?.();
-          }, 5000);
-          // The stamp repeats while a backend sync pages through its work; the
-          // cycle above is cheap only if it is not stacked on top of itself.
+          // The stamp repeats while a backend sync pages through its work — the
+          // shared cycle coalesces all of it into one run per gap instead of a
+          // full reload every 5 seconds.
+          scheduleHeavyCycle();
           scheduleCodRecompute();
           return;
         }
@@ -3276,16 +3308,13 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
     } catch (e) {console.error('AppSettings subscribe failed:', e);}
     try {
       unsubs.push(base44.entities.SquareLedgerEntry.subscribe(() => {
-        invalidateLedgerWindows(); // windows cache is stale — force refetch inside loadSales
-        clearTimeout(ledgerTimer);
-        ledgerTimer = setTimeout(() => loadSalesRef.current?.(configRef.current), 5000);
+        scheduleHeavyCycle(); // invalidates the windows cache once, inside the cycle
       }));
     } catch (e) {console.error('Ledger subscribe failed:', e);}
     try {
       unsubs.push(base44.entities.SquareCatalogItems.subscribe(() => {
         invalidateCatalogSweep();
-        clearTimeout(catalogTimer);
-        catalogTimer = setTimeout(() => {computeCatalogUncollectedRef.current?.();}, 5000);
+        scheduleHeavyCycle();
       }));
     } catch (e) {console.error('Catalog subscribe failed:', e);}
     try {
@@ -3344,7 +3373,7 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
     };
     window.addEventListener('rxdeliver:cod-card-spend-changed', onCardSpendChanged);
     return () => {
-      clearTimeout(cfgTimer);clearTimeout(ledgerTimer);clearTimeout(deliveryTimer);clearTimeout(codTimer);clearTimeout(catalogTimer);clearTimeout(cardCollectedTimer);
+      clearTimeout(cfgTimer);clearTimeout(deliveryTimer);clearTimeout(codTimer);clearTimeout(cardCollectedTimer);clearTimeout(heavyTimer);
       unsubs.forEach((u) => {try {u?.();} catch {}});
       window.removeEventListener('deliveriesUpdated', onDeliveriesUpdated);
       window.removeEventListener('routeReordered', onRouteReordered);
