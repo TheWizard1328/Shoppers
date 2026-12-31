@@ -2597,14 +2597,14 @@ const DATE_INPUT_CLS = 'bg-white text-slate-900 border-slate-300 dark:bg-slate-8
               <div className="flex items-center gap-1.5 flex-wrap text-[11px] md:text-xs font-medium">
                 <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-2 py-0.5 text-slate-700 dark:text-slate-200">
                   <Car className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-                  {routeTotals.drivingStops} driving · {routeTotals.drivingKm.toFixed(1)} km
+                  {routeTotals.drivingStops} driving · {routeTotals.drivingKm.toFixed(2)} km
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 px-2 py-0.5 text-slate-700 dark:text-slate-200">
                   <Bike className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  {routeTotals.cyclingStops} cycling · {routeTotals.cyclingKm.toFixed(1)} km
+                  {routeTotals.cyclingStops} cycling · {routeTotals.cyclingKm.toFixed(2)} km
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2 py-0.5 font-semibold text-slate-900 dark:text-slate-100">
-                  Total {routeTotals.totalKm.toFixed(1)} km
+                  Total {routeTotals.totalKm.toFixed(2)} km
                 </span>
               </div>
             )}
