@@ -261,7 +261,7 @@ export const APK_SUCCESS_BASELINE = 316;
 // w668 (Dec 24 2026, before the APK 451 reset): a cold start on a weak network renders from the cached session instead of waiting on two round trips, and the flashlight works on the iPhone shell without the primary-device flag.
 // w670 (Dec 24 2026): a Square card badge sits beside COD Required on the Add to Route and Edit Delivery forms, green for Card Spend and red for Not Swiped. The APK 451 publish reset the counter to 0 in the same window; generate-version's monotonic guard kept the published digit counting up from 669 so no device is served a number it already has.
 // w796 (Dec 28 2026): a stop's breadcrumb slice can no longer be cut from a LATER visit to the same address (the Londonderry pickup anchored on that store's 16:36 return instead of its own 15:29 pickup, swallowing five stops). Backend-only change, so the counter had to be bumped by hand - the auto-bump only fires when a WEB source changes.
-export const WEB_VERSION = 856;
+export const WEB_VERSION = 857;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

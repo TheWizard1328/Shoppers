@@ -188,15 +188,22 @@ ok(!/const storeBadge = /.test(dlgSrc), 'the separate store badge is gone');
 ok(/const label = abbr \? `\$\{abbr\}\$\{tr\}`/.test(dlg), 'the badge reads abbreviation + TR digits (LD64)');
 ok(/tr \? `TR#\$\{tr\}`/.test(dlg), 'a delivery with no store falls back to plain TR#');
 ok(/style=\{\{ background: colour, color: getContrastColor\(colour\) \}\}/.test(dlg), 'the combined badge keeps the store colour');
-// buttons live in the SAME flex row as the two text lines, pinned right
-const row = dlgSrc.slice(dlg.indexOf('OWNER SPEC (Dec 29 2026): "we have a lot of extra space'), dlg.indexOf('{item.notes &&'));
-ok(/className="flex items-start gap-2"/.test(row), 'one row holds the text block and the actions');
-ok(/min-w-0 flex-1/.test(row), 'the text block takes the leftover width');
-ok(/flex shrink-0 items-center gap-1\.5/.test(row), 'the actions are pinned right and never shrink');
-ok(!/mt-2 flex flex-wrap items-center gap-2/.test(dlgSrc), 'the old full-width button row is gone');
+// OWNER REQUEST (Dec 31 2026) REPLACED the inline row: "align the retry and
+// return buttons to the right but at the bottom of each card and then at the top
+// right corner of each card we will place the driver's name and tracking number
+// badges on the same row but at the top right corner fully right aligned and
+// then beside the retry button we will add a phone call Button". So the card is
+// stacked: name row with both badges hard right, the failed-date line, notes,
+// then the actions hard right at the bottom led by the call button.
+const row = dlgSrc.slice(dlg.indexOf('OWNER REQUEST (Dec 31 2026)'), dlg.indexOf('<FailedDeliveryConfirmDialog'));
+ok(/flex items-start justify-between gap-2/.test(row), 'the name row holds the badges at the right edge');
+ok(/min-w-0 flex-1 truncate text-sm font-semibold text-body/.test(row), 'the patient name takes the leftover width');
+ok(/ml-auto flex shrink-0 items-center justify-end gap-1\.5/.test(row), 'the badges are pinned right and never shrink');
+ok(/mt-2 flex items-center justify-end gap-1\.5/.test(row), 'the actions are a bottom row, pinned right');
 ok(/className="h-8 bg-sky-600 px-2\.5/.test(row) && /className="h-8 bg-emerald-600 px-2\.5/.test(row), 'Retry stays blue and Return green, compact');
-ok((row.match(/text-sm font-semibold text-body/g) || []).length === 1, 'line 1 is the patient name');
-ok(/Failed \{dayLabel\(item\.delivery_date\)\}/.test(row) && /driverBadge\(item\.driver_id, item\.driver_name\)/.test(row), 'line 2 is the failed date plus the driver badge');
+ok(/Failed \{dayLabel\(item\.delivery_date\)\}/.test(row), 'the failed date has its own line');
+ok(/driverBadge\(item\.driver_id, item\.driver_name\)/.test(row) && /storeTrBadge\(/.test(row), 'the driver and tracking badges are both on the card');
+ok(/<CallButtonWithText[\s\S]{0,200}size="compact"/.test(row), 'the stop card call button sits beside Retry');
 
 // ── THE FAB BADGE CARRIES THE COUNT (owner request Dec 29 2026) ─────────────
 // "now change the Red F badge to a red Number badge for the number of failed

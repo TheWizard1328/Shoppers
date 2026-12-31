@@ -17,6 +17,7 @@ import { getStoreColor, getContrastColor } from "@/components/utils/colorGenerat
 import { getPolylineColorForDriver } from "@/components/utils/polylineColors";
 import { resolveSecondaryLocationPatient } from "@/components/utils/secondaryLocationPatient";
 import { resolveStoreReturnPatient } from "@/components/utils/returnPatientResolver";
+import CallButtonWithText from "@/components/common/CallButtonWithText";
 import { findExistingReturnDelivery, buildMergedReturnNotes, returnDateTag, resolveFailedPatientName } from "@/components/utils/returnDeliveryBuilder";
 import { redeliveryNoteText } from "@/components/common/stopCardActionHelpers";
 import FailedDeliveryConfirmDialog from "./FailedDeliveryConfirmDialog";
@@ -53,6 +54,10 @@ export default function FailedDeliveriesDialog({
   const todayKey = useMemo(() => edmontonTodayKey(), []);
 
   const storeById = useMemo(() => new Map((stores || []).map((s) => [String(s?.id), s])), [stores]);
+  // OWNER REQUEST (Dec 31 2026): the call button beside Retry is the stop card's
+  // own button, so it needs the same patient record — the number AND sms_primary,
+  // which is what decides whether the "T" (hold to text) shows at all.
+  const patientById = useMemo(() => new Map((patients || []).filter(Boolean).map((p) => [String(p.id), p])), [patients]);
   // AppUser ids and auth ids are two different things in this app, so index both.
   const userByKey = useMemo(() => {
     const map = new Map();
@@ -414,6 +419,9 @@ export default function FailedDeliveriesDialog({
           {items.map((item) => {
             const store = storeById.get(String(item.store_id || ''));
             const working = busyId === item.id;
+            const callPatient = patientById.get(String(item.patient_id || '')) || null;
+            // Same rule the stop card follows: no number, no button.
+            const callPhone = callPatient?.phone || item.delivery?.patient_phone || '';
             return (
               <div key={item.id} className="rounded-lg border border-surface bg-card px-2.5 py-2">
                 {/* OWNER SPEC (Dec 29 2026): "we have a lot of extra space on the
@@ -422,38 +430,56 @@ export default function FailedDeliveriesDialog({
                     for the items on the left. Patient Name TR# / Failed Date and
                     driver badge." So one row: two text lines on the left, the two
                     actions inline on the right, and no dead column between them. */}
-                <div className="flex items-start gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
-                      <span className="min-w-0 truncate text-sm font-semibold text-body">
-                        {item.patient_label || item.patient_name || 'Patient'}
-                      </span>
-                      {storeTrBadge(store || (item.delivery?.store_name ? { name: item.delivery.store_name } : null), item.tracking_number)}
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-label">
-                      <span className="whitespace-nowrap">Failed {dayLabel(item.delivery_date)}</span>
-                      {driverBadge(item.driver_id, item.driver_name)}
-                      {item.cod_amount > 0 &&
-                        <span className="whitespace-nowrap font-semibold text-red-600 dark:text-red-400">COD ${item.cod_amount.toFixed(2)}</span>}
-                    </div>
+                {/* OWNER REQUEST (Dec 31 2026): "align the retry and return
+                    buttons to the right but at the bottom of each card and then
+                    at the top right corner of each card we will place the
+                    driver's name and tracking number badges on the same row but
+                    at the top right corner fully right aligned and then beside
+                    the retry button we will add a phone call Button exact same
+                    button we use on the stop cards with the same ability for tap
+                    and hold to text with the T visible as well for texting".
+                    So the card is now three stacked rows: name left with the two
+                    badges hard right, then the failed date (and COD), then the
+                    actions hard right at the bottom with the stop card's own
+                    call button leading them. */}
+                <div className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 flex-1 truncate text-sm font-semibold text-body">
+                    {item.patient_label || item.patient_name || 'Patient'}
+                  </span>
+                  <div className="ml-auto flex shrink-0 items-center justify-end gap-1.5">
+                    {driverBadge(item.driver_id, item.driver_name)}
+                    {storeTrBadge(store || (item.delivery?.store_name ? { name: item.delivery.store_name } : null), item.tracking_number)}
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <Button type="button" size="sm" disabled={working}
-                      onClick={() => planRetry(item)}
-                      className="h-8 bg-sky-600 px-2.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-60">
-                      <RotateCcw className="mr-1 h-3.5 w-3.5" />
-                      {working && busyKind === 'retry' ? 'Retrying…' : 'Retry'}
-                    </Button>
-                    <Button type="button" size="sm" disabled={working}
-                      onClick={() => planReturn(item)}
-                      className="h-8 bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60">
-                      <Undo2 className="mr-1 h-3.5 w-3.5" />
-                      {working && busyKind === 'return' ? 'Returning…' : 'Return'}
-                    </Button>
-                  </div>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-label">
+                  <span className="whitespace-nowrap">Failed {dayLabel(item.delivery_date)}</span>
+                  {item.cod_amount > 0 &&
+                    <span className="whitespace-nowrap font-semibold text-red-600 dark:text-red-400">COD ${item.cod_amount.toFixed(2)}</span>}
                 </div>
                 {item.notes &&
                   <p className="mt-1.5 whitespace-pre-wrap break-words text-[11px] leading-snug text-label">{item.notes}</p>}
+                <div className="mt-2 flex items-center justify-end gap-1.5">
+                  {callPhone &&
+                    <CallButtonWithText
+                      size="compact"
+                      phone={callPhone}
+                      patient={callPatient}
+                      patientName={item.patient_label || item.patient_name || ''}
+                      ariaLabel="Call customer"
+                    />}
+                  <Button type="button" size="sm" disabled={working}
+                    onClick={() => planRetry(item)}
+                    className="h-8 bg-sky-600 px-2.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-60">
+                    <RotateCcw className="mr-1 h-3.5 w-3.5" />
+                    {working && busyKind === 'retry' ? 'Retrying…' : 'Retry'}
+                  </Button>
+                  <Button type="button" size="sm" disabled={working}
+                    onClick={() => planReturn(item)}
+                    className="h-8 bg-emerald-600 px-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60">
+                    <Undo2 className="mr-1 h-3.5 w-3.5" />
+                    {working && busyKind === 'return' ? 'Returning…' : 'Return'}
+                  </Button>
+                </div>
               </div>
             );
           })}

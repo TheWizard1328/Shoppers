@@ -97,7 +97,8 @@
     "check:past-date-sync-complete": "node scripts/check-past-date-sync-complete.mjs",
     "check:pickup-form-one-window": "node scripts/check-pickup-form-one-window.mjs",
     "check:schedule-override-company-scope": "node scripts/check-schedule-override-company-scope.mjs",
-    "check:square-balances-read-budget": "node scripts/check-square-balances-read-budget.mjs"
+    "check:square-balances-read-budget": "node scripts/check-square-balances-read-budget.mjs",
+    "check:failed-card-layout": "node scripts/check-failed-card-layout.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.76",
