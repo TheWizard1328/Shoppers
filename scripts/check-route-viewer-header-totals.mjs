@@ -21,8 +21,14 @@ let pass = 0; const fails = [];
 const ok = (n, c) => { c ? pass++ : fails.push(n); };
 
 // ── the km comes from the ONE chain-validated calculation ───────────────────
-ok('the header imports the shared distance calculation',
-  /import \{ computeTrustedLegKm \} from '@\/components\/utils\/legDistanceChain';/.test(viewer));
+ok('the header imports the shared distance calculation and the shared stop set',
+  /import \{ computeTrustedLegKm, countsForDrivenKm \} from '@\/components\/utils\/legDistanceChain';/.test(viewer));
+ok('the header counts the same stops as the stats card and the End of Day panel',
+  /const driven = viewDeliveries\.filter\(countsForDrivenKm\);/.test(viewer)
+  && /groups\.forEach\(\(rows\) => \{/.test(viewer)
+  && /driven\.forEach\(\(d\) => \{/.test(viewer));
+ok('the header passes the calculation no options, like the other two',
+  /const km = computeTrustedLegKm\(rows\);/.test(viewer));
 ok('the totals are computed by computeTrustedLegKm, not summed by hand',
   /const km = computeTrustedLegKm\(rows\)/.test(totals));
 ok('that function still splits driving from cycling by transport_mode',

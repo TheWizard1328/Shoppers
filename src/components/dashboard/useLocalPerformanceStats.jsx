@@ -8,7 +8,7 @@ import { parseAnyTimestamp } from '@/components/utils/albertaTime';
 import { totalOnDutyMinutes as sharedTotalOnDutyMinutes, hasOpenSegment, segmentsLookIncoherent, ceilTo5Minutes } from '@/components/utils/driverDutyTime';
 import { fetchDriverDailyActivityCached, invalidateDriverDailyActivityCache } from '@/components/utils/driverDailyActivityCache';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
-import { computeTrustedLegKm } from '@/components/utils/legDistanceChain';
+import { computeTrustedLegKm, countsForDrivenKm } from '@/components/utils/legDistanceChain';
 
 // Leg distance is computed by utils/legDistanceChain.js so the stats card and
 // the End of Day panel share ONE chain-validated calculation.
@@ -296,10 +296,10 @@ export function useLocalPerformanceStats({
           }
         });
 
-        const finishedDeliveries = driverDeliveries.filter((delivery) => {
-          if (!delivery?.actual_delivery_time) return false;
-          return isCompletedStop(delivery) || isFailedStop(delivery) || isReturnStop(delivery);
-        });
+        // ONE PREDICATE for the driven-km stop set, shared with the End of Day
+        // panel and the Route Viewer header (owner decision Dec 30 2026), so the
+        // three surfaces can never count different stops.
+        const finishedDeliveries = driverDeliveries.filter(countsForDrivenKm);
 
         const _healQueue = [];
 
@@ -307,12 +307,15 @@ export function useLocalPerformanceStats({
         // utils/legDistanceChain.js). A leg polyline only counts when it chains
         // from where the previous stop actually ended; otherwise the straight
         // line between the real endpoints is used.
-        const _trusted = computeTrustedLegKm(finishedDeliveries, {
-          fallbackKmFor: (delivery) => {
-            const patient = delivery?.patient_id ? patientMap.get(delivery.patient_id) : null;
-            return typeof patient?.distance_from_store === "number" ? patient.distance_from_store : 0;
-          },
-        });
+        // NO OPTIONS (owner decision Dec 30 2026). This call used to pass
+        // a per-patient store distance as a last-resort fallback, so a stop with no leg
+        // geometry counted its straight-line STORE -> patient distance while
+        // the End of Day panel and the Route Viewer header counted 0. That one
+        // redelivery (stop 45, 13.07 km from the store, 30 m from the stop
+        // before it) is the whole 207.04 vs 194 gap the owner reported. The
+        // shared calculation now decides every leg, and a 0 only happens when
+        // the previous stop ended within SAME_LOCATION_KM.
+        const _trusted = computeTrustedLegKm(finishedDeliveries);
         totalKm += _trusted.totalKm;
         _trusted.order.forEach((delivery) => {
           const _row = _trusted.perStop.get(delivery.id);

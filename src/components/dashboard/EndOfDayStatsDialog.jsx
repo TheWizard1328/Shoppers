@@ -5,7 +5,7 @@ import { CheckCircle, XCircle, Package, Clock, Home, MapPin, Camera, DollarSign,
 import { useWinterModeEnabled } from '@/components/utils/travelModeDisplay';
 import { format } from 'date-fns';
 import { computeBestDay } from '@/components/utils/driverDailyTotals';
-import { computeTrustedLegKm, isFinishedForDistance } from '@/components/utils/legDistanceChain';
+import { computeTrustedLegKm, isFinishedForDistance, countsForDrivenKm } from '@/components/utils/legDistanceChain';
 import confetti from 'canvas-confetti';
 
 const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -124,7 +124,9 @@ export default function EndOfDayStatsDialog({
     // Only FINISHED stops count — the in-progress leg joins the total when its
     // stop is completed (owner rule Oct 21 2026).
     const allStops = (deliveries || []).filter(d => d);
-    const _finishedForKm = allStops.filter(isFinishedForDistance);
+    // ONE PREDICATE for the driven-km stop set, shared with the stats card and
+    // the Route Viewer header (owner decision Dec 30 2026).
+    const _finishedForKm = allStops.filter(countsForDrivenKm);
     const _trustedKm = computeTrustedLegKm(_finishedForKm);
     const drivingKm = _trustedKm.drivingKm;
     const cyclingKm = _trustedKm.cyclingKm;
@@ -249,6 +251,13 @@ export default function EndOfDayStatsDialog({
       deliveriesWithPOD,
       successfulDeliveries: successfulDeliveries.length,
       totalDistance: Number(totalKm).toFixed(2),
+      // A leg with no usable polyline is measured straight between the real
+      // endpoints instead of reading 0, and listed here so a broken polyline is
+      // never mistaken for a co-located stop (owner rule Dec 30 2026).
+      geometryIssueCount: (_trustedKm.geometryIssues || []).length,
+      geometryIssueStops: (_trustedKm.geometryIssues || [])
+        .map((g) => g.stopOrder)
+        .filter((v) => v != null),
       estimatedDistance: estimatedTotalKm != null ? Number(estimatedTotalKm).toFixed(2) : null,
       remainingDistance: remainingEstKm != null ? Number(remainingEstKm).toFixed(2) : null,
       drivingDistance: Number(drivingKm).toFixed(2),
@@ -529,6 +538,14 @@ export default function EndOfDayStatsDialog({
                     {winterModeOn ? <Footprints className="w-3 h-3 text-green-600 shrink-0" /> : <Bike className="w-3 h-3 text-green-600 shrink-0" />}
                     <span className="text-xs font-medium text-green-700">{stats.cyclingDistance} km</span>
                   </div>
+                </div>
+              )}
+              {stats.geometryIssueCount > 0 && (
+                <div
+                  className="mt-1.5 pt-1.5 border-t border-surface text-[10px] font-medium text-amber-700 dark:text-amber-400"
+                  title={`No usable leg polyline: measured straight between the real endpoints${stats.geometryIssueStops.length ? ` (stop ${stats.geometryIssueStops.join(', ')})` : ''}`}
+                >
+                  {stats.geometryIssueCount} leg{stats.geometryIssueCount === 1 ? '' : 's'} measured straight
                 </div>
               )}
             </div>

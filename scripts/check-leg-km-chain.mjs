@@ -31,28 +31,34 @@ ok('finished stops are counted in the order they were completed',
 ok('a leg polyline must chain from the previous leg end',
   /if \(plKm > 0 && prevLegEnd && geom\.first\)/.test(shared));
 ok('a broken chain falls back to the straight line between real endpoints',
-  /chainBroken = true;[\s\S]{0,300}?plKm = Number\.isFinite\(straightKm\) && straightKm > 0/.test(shared));
-ok('the previous leg end advances with the trusted geometry',
-  /if \(geom\.last\) prevLegEnd = geom\.last;/.test(shared));
+  /straightKm = geom\.last[\s\S]{0,120}?haversineKm\(prevLegEnd\[0\], prevLegEnd\[1\], geom\.last\[0\], geom\.last\[1\]\)/.test(shared)
+  && /const \{ km: distToUse, reason \} = resolveLegKm\(\{/.test(shared)
+  && /straightKm,/.test(shared));
+ok('the previous leg end advances with the trusted geometry, or with the stop\'s own position when the leg has none',
+  /const stopPos = _sanePos\(geom\.last\) \|\| _sanePos\(geom\.first\);/.test(shared)
+  && /if \(stopPos\) prevLegEnd = stopPos;/.test(shared));
 ok('the chain tolerance is a small absolute distance',
   /LEG_CHAIN_TOLERANCE_KM = 0\.5;/.test(shared));
 ok('the shared reader splits driving from cycling',
   /if \(_modeOf\(delivery\) === 'cycling'\) cyclingKm \+= distToUse;/.test(shared));
 
 // ── both panels use it, neither sums raw travel_dist ────────────────────────
-ok('the stats card uses the shared calculation',
-  /import \{ computeTrustedLegKm \} from '@\/components\/utils\/legDistanceChain';/.test(stats)
-  && /const _trusted = computeTrustedLegKm\(finishedDeliveries,/.test(stats));
+ok('the stats card uses the shared calculation with NO injected fallback',
+  /import \{ computeTrustedLegKm, countsForDrivenKm \} from '@\/components\/utils\/legDistanceChain';/.test(stats)
+  && /const _trusted = computeTrustedLegKm\(finishedDeliveries\);/.test(stats)
+  // the word may appear in the explanation of why it is gone; a CALL may not
+  && !/fallbackKmFor\s*:/.test(stats) && !/fallbackKmFor\s*:/.test(shared));
 ok('the stats card no longer keeps its own copy of the chain walk',
   !/_LEG_CHAIN_TOLERANCE_KM/.test(stats) && !/const _polylineLegGeometry =/.test(stats));
 ok('travel_dist is never healed from an untrusted polyline',
   /if \(!_row \|\| _row\.chainBroken \|\| !\(_row\.plKm > 0\)\) return;/.test(stats));
 
 ok('the End of Day panel uses the same shared calculation',
-  /import \{ computeTrustedLegKm, isFinishedForDistance \} from '@\/components\/utils\/legDistanceChain';/.test(eod)
+  /import \{ computeTrustedLegKm, isFinishedForDistance, countsForDrivenKm \} from '@\/components\/utils\/legDistanceChain';/.test(eod)
   && /const _trustedKm = computeTrustedLegKm\(_finishedForKm\);/.test(eod));
-ok('the End of Day panel counts only finished stops',
-  /const _finishedForKm = allStops\.filter\(isFinishedForDistance\);/.test(eod));
+ok('the End of Day panel counts the same stops as the stats card',
+  /const _finishedForKm = allStops\.filter\(countsForDrivenKm\);/.test(eod)
+  && /const finishedDeliveries = driverDeliveries\.filter\(countsForDrivenKm\);/.test(stats));
 ok('the End of Day panel no longer sums travel_dist',
   !/reduce\(\(sum, d\) => sum \+ \(d\.travel_dist \|\| 0\), 0\)/.test(eod));
 ok('the End of Day total still equals its breakdown',

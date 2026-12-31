@@ -7,7 +7,7 @@ import { base44 } from '@/api/base44Client';
 import { MapContainer, Polyline, Marker, Popup, CircleMarker, useMap, useMapEvents } from 'react-leaflet';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Loader2, MapPin, Trash2, RefreshCw, Filter, ChevronDown, Layers, Save, Pencil, Undo2, Download, Magnet, Check, X, Brush, Scissors, Zap, Car, Bike } from 'lucide-react';
-import { computeTrustedLegKm } from '@/components/utils/legDistanceChain';
+import { computeTrustedLegKm, countsForDrivenKm } from '@/components/utils/legDistanceChain';
 import SnapAnalysisDialog from './SnapAnalysisDialog';
 import ImportConfirmInline from './ImportConfirmInline';
 import ResegmentStopsDialog from './ResegmentStopsDialog';
@@ -825,8 +825,13 @@ export default function PolylineViewer({ users = [] }) {
   [deliveries, driverFilter, dateFrom, dateTo]);
 
   const routeTotals = useMemo(() => {
+    // SAME STOP SET AND SAME MATH as the stats card and the End of Day panel
+    // (owner decision Dec 30 2026: "all 3 one rule"). Only visited stops count,
+    // so the header cannot drift from the two panels; the "N stops" badge above
+    // still describes the whole route on screen, driven or not.
+    const driven = viewDeliveries.filter(countsForDrivenKm);
     const groups = new Map();
-    viewDeliveries.forEach((d) => {
+    driven.forEach((d) => {
       const key = `${d.driver_id || 'x'}|${String(d.delivery_date || '').slice(0, 10)}`;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(d);
@@ -842,7 +847,7 @@ export default function PolylineViewer({ users = [] }) {
       cyclingKm += km.cyclingKm;
       totalKm += km.totalKm;
     });
-    viewDeliveries.forEach((d) => {
+    driven.forEach((d) => {
       if (d.is_cycling_marker === true) return;
       if (String(d.transport_mode || 'driving').toLowerCase() === 'cycling') cyclingStops += 1;
       else drivingStops += 1;
