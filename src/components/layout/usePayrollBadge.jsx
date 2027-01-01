@@ -19,9 +19,71 @@ import { getPayableAmount } from '@/components/payroll/payrollAmounts';
 // RATE LIMIT toast on Payroll (Nov 14 2026).
 const FORCED_FETCH_MIN_INTERVAL_MS = 120000;
 
+// OWNER REPORT (Jan 1 2027): the badge dropped to 2087.07 the moment the payroll
+// page opened. With the page fetching January while it displayed the Dec cycle,
+// the page could not find the real record and wrote a fresh, partial one, and a
+// fresh timestamp beat the real row. Rank a COMPLETE record (one that carries the
+// payable amount, or the full money set) above an incomplete one, then by time.
+const _payrollRowRank = (row) => {
+  if (!row) return -1;
+  const hasPayable = row.payable_amount !== undefined && row.payable_amount !== null;
+  const hasFullSet = row.bonus_pay !== undefined && row.app_fee_amount !== undefined;
+  return (hasPayable ? 2 : 0) + (hasFullSet ? 1 : 0);
+};
+const _newestPayrollRow = (rows) => (rows || [])
+  .filter(Boolean)
+  .sort((a, b) => {
+    const rank = _payrollRowRank(b) - _payrollRowRank(a);
+    if (rank !== 0) return rank;
+    return new Date(b.updated_date || b.created_date || 0) - new Date(a.updated_date || a.created_date || 0);
+  })[0] || null;
+
 export function usePayrollBadge(currentUser, appUsers, dataLoaded) {
   const [currentPayrollGrossPay, setCurrentPayrollGrossPay] = useState(null);
   const lastNetworkFetchRef = useRef(0);
+
+  // OWNER REQUEST (Jan 1 2027): "the sidebar driver payroll badge needs the same WS
+  // updates as the Confirm Your Payroll card does. because it currently waits till
+  // the refresh manager updates it." A Payroll websocket event now repaints the
+  // badge straight from the broadcast record, so the sidebar follows the payroll
+  // page (and any other device) instead of waiting for a refresh cycle. Only a
+  // COMPLETE record paints: realtimeSync forwards partial payroll payloads
+  // (total_deliveries + gross_pay) and those must never overwrite the amount.
+  useEffect(() => {
+    if (!currentUser || !dataLoaded) return;
+
+    const isCompletePayrollRecord = (r) => !!r && r.bonus_pay !== undefined && r.app_fee_amount !== undefined &&
+      ((r.payable_amount !== undefined && r.payable_amount !== null) || (r.gross_pay !== undefined && r.gross_pay !== null));
+
+    const targetDriverId = () => {
+      const viewerIsDriver = userHasRole(currentUser, 'driver') && !userHasRole(currentUser, 'admin');
+      if (viewerIsDriver) return currentUser.id;
+      const picked = globalFilters.getSelectedDriverId();
+      return picked && picked !== 'all' ? picked : null;
+    };
+
+    const onPayrollEvent = (event) => {
+      const rec = event?.detail?.data || event?.detail?.record;
+      if (!isCompletePayrollRecord(rec)) return;
+      const selectedDate = globalFilters.getSelectedDate() || edmontonTodayKey();
+      if (!(rec.pay_period_start <= selectedDate && rec.pay_period_end >= selectedDate)) return;
+      const target = targetDriverId();
+      // A company-primary admin's badge is the whole company: leave that path to
+      // its own forced refresh rather than paint one driver's row.
+      if (!target || rec.driver_id !== target) return;
+      const amount = getPayableAmount(rec);
+      if (amount === null || amount === undefined || Number.isNaN(Number(amount))) return;
+      setCurrentPayrollGrossPay(Number(amount));
+      offlineDB.save(offlineDB.STORES.PAYROLL, rec).catch(() => {});
+    };
+
+    window.addEventListener('payrollUpdated', onPayrollEvent);
+    window.addEventListener('payrollRecordsUpdated', onPayrollEvent);
+    return () => {
+      window.removeEventListener('payrollUpdated', onPayrollEvent);
+      window.removeEventListener('payrollRecordsUpdated', onPayrollEvent);
+    };
+  }, [currentUser, dataLoaded]);
 
   useEffect(() => {
     if (!currentUser || !dataLoaded) return;
@@ -96,9 +158,8 @@ export function usePayrollBadge(currentUser, appUsers, dataLoaded) {
           // painted the ghost until a forced read replaced it, then the next
           // non-forced read painted the ghost again. Pick the newest row instead.
           const matches = (await offlineDB.getByIndex(offlineDB.STORES.PAYROLL, 'driver_id', String(did)).catch(() => [])) || [];
-          const match = (matches || [])
-            .filter((p) => p && p.pay_period_start <= selectedDate && p.pay_period_end >= selectedDate)
-            .sort((a, b) => new Date(b.updated_date || b.created_date || 0) - new Date(a.updated_date || a.created_date || 0))[0] || null;
+          const match = _newestPayrollRow((matches || [])
+            .filter((p) => p && p.pay_period_start <= selectedDate && p.pay_period_end >= selectedDate));
           if (match) {
             // OWNER SPEC (Oct 26 2026): a matched pay period with $0 (or negative)
             // must STILL show — the old `|| null` zero-eater hid the badge for $0.
@@ -119,8 +180,7 @@ export function usePayrollBadge(currentUser, appUsers, dataLoaded) {
         const inPeriodRows = (ps || []).filter(p =>
           p.pay_period_start <= selectedDate && p.pay_period_end >= selectedDate
         );
-        const c = inPeriodRows
-          .sort((a, b) => new Date(b.updated_date || b.created_date || 0) - new Date(a.updated_date || a.created_date || 0))[0] || null;
+        const c = _newestPayrollRow(inPeriodRows);
         setCurrentPayrollGrossPay(c ? getPayableAmount(c) : null);
         // A forced read is the authority: drop any local row for this period the
         // server no longer has, so the next IDB-first paint cannot show a ghost.

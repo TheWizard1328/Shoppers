@@ -1494,7 +1494,16 @@ export default function DriverPayroll() {
         // every user got a 500 (Anna, Riyaz, owner 23:2x). Paged mode fetches
         // ONLY the current pay cycle's months; payroll records, drivers, stores
         // and patients refs still arrive year-wide in every paged response.
-        const pageMonths = refreshMonthsList.length ? refreshMonthsList : [new Date().getMonth() + 1];
+        // OWNER REPORT (Jan 1 2027): "the payroll page is supposed to do a payroll
+        // sync upon load and the payroll page is failing to load to the most recent
+        // un finalized cycle for the previous year since it is a new year." The
+        // page fetched TODAY'S month (January 2027) even while it displayed the
+        // Dec 16-31 cycle, so the cycle being confirmed never arrived from the
+        // server. Fetch the months of the SELECTED period instead.
+        const _selectedMonths = getSelectedPeriodMonths(currentPeriod);
+        const pageMonths = refreshMonthsList.length
+          ? refreshMonthsList
+          : (_selectedMonths.length ? _selectedMonths : [new Date().getMonth() + 1]);
         console.log(`📥 [DriverPayroll] Fetching paged payroll - Year: ${selectedYear} months: [${pageMonths.join(',')}]`);
         const response = await base44.functions.invoke('getAdminMetricsAndPayrollData', {
           payrollYear: selectedYear,
