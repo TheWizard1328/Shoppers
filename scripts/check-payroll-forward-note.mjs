@@ -1,0 +1,44 @@
+#!/usr/bin/env node
+// OWNER REQUEST (Jan 1 2027): "the forward button also adds a note to the current
+// payroll period notes for the driver, 'Forwarded to next pay: $[Unpaid Amount]'.
+// And use this line to make sure that the Forward button no longer shows for the
+// selected pay period with that note. Also if the following pay period has
+// finished and there is still an amount unpaid from the previous pay period then
+// the Unpaid section for a driver should start showing even if the paid amount =0."
+import fs from 'node:fs';
+const read = (p) => fs.readFileSync(p, 'utf8');
+const note = read('src/components/payroll/forwardPayrollNote.js');
+const card = read('src/components/payroll/PayrollSummaryCard.jsx');
+const mobile = read('src/components/payroll/PayrollMobileCard.jsx');
+let fail = 0;
+const ok = (c, l) => { console.log(`  ${c ? 'ok  ' : 'FAIL'} ${l}`); if (!c) fail++; };
+
+// ── the note itself ──────────────────────────────────────────────────────────
+ok(/export const FORWARDED_TO_NEXT_PAY_LABEL = 'Forwarded to next pay';/.test(note), 'the label is exactly "Forwarded to next pay"');
+ok(/export const applyForwardedToNextPayToNotes = \(notes, amount\) =>\s*\n\s*setNoteLine\(notes, FORWARDED_TO_NEXT_PAY_LABEL, amount\);/.test(note), 'it is written as "Forwarded to next pay: $X" through the shared line writer');
+ok(/export const hasForwardedToNextLine = \(notes\) =>/.test(note), 'the line can be read back off a record');
+ok(/LEGACY_CARRIED_LABEL = 'Unpaid from last pay'/.test(note), 'the older wording on live records is recognised');
+ok(/export const hasAnyCarryLine = \(notes\) => \{\s*\n\s*if \(hasRolloverLine\(notes\)\) return true;/.test(note), 'any carry wording counts for the duplicate guard');
+ok(/FORWARDED_TO_NEXT_PAY_LABEL\]/.test(note), 'clearing the rollover also clears this line');
+
+// ── the button ───────────────────────────────────────────────────────────────
+ok(/await markForwardedOnThisCycle\(driverId, amount, currentRecord\);/.test(card), 'Forward writes the note on the selected cycle');
+ok(/const markForwardedOnThisCycle = async \(driverId, amount, currentRecord\) =>/.test(card), 'one helper owns that write');
+ok(/applyForwardedToNextPayToNotes\(rec\.driver_notes, rounded\)\.notes/.test(card), 'it uses the shared wording');
+ok(/if \(thisCycle && hasForwardedToNextLine\(thisCycle\.driver_notes\)\) return true;/.test(card), 'the selected cycle\'s own note hides the Forward button');
+ok(/if \(existingNext && hasAnyCarryLine\(existingNext\.driver_notes\)\)/.test(card), 'a tap cannot carry the same variance twice, whatever wording the next cycle holds');
+ok(/await updatePayrollLocal\(rec\.id, \{ driver_notes: nextNotes \}\)/.test(card), 'the note write is offline-first like every payroll write');
+ok(/const nextRecords = \(payrollRecords \|\| \[\]\)\.map\(\(r\) => \(r && r\.id === rec\.id \? patched : r\)\);/.test(card), 'local state changes so the pill hides at once');
+
+// ── the unpaid section on a closed, unpaid cycle ─────────────────────────────
+ok(/const cycleHasEnded = !!periodEndStr && periodEndStr < payrollTodayKey;/.test(card), 'the selected cycle has ended');
+ok(/const nextCycleHasEnded = !!nextCycleEnd && nextCycleEnd < payrollTodayKey;/.test(card), 'the FOLLOWING cycle has ended too');
+ok(/const showZeroPaidArrears = cycleHasEnded && nextCycleHasEnded;/.test(card), 'that pair is the zero-paid arrears gate');
+ok(/const zeroPaidArrears = paidFieldValue === 0 && cardNet > 0\.005 && showZeroPaidArrears;/.test(card), 'the desktop Underpaid row prints at zero paid');
+ok(/const canForwardNow = paidNow < owedNow - 0\.005 &&\s*\n\s*\(paidNow > 0 \|\| \(paidNow === 0 && owedNow > 0\.005 && showZeroPaidArrears\)\);/.test(card), 'the desktop Forward pill prints at zero paid');
+ok(/showZeroPaidArrears=\{showZeroPaidArrears\}/.test(card), 'the mobile card is told the same thing');
+ok(/showZeroPaidArrears = false,/.test(mobile), 'the mobile card takes the flag');
+ok(/const zeroPaidArrears = !paidNow && showZeroPaidArrears && periodNet > 0\.005;/.test(mobile), 'the mobile Underpaid line prints at zero paid');
+
+console.log(`\ncheck:payroll-forward-note — ${fail ? `${fail} failed` : 'all passed'}`);
+process.exit(fail ? 1 : 0);

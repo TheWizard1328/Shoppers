@@ -28,6 +28,16 @@ export const ROLLED_OVER_LABEL = 'Rolled over from last pay';
 export const UNDER_PAID_FROM_LAST_LABEL = 'Under paid from last pay';
 /** Money the driver was already given, coming back off the next cycle. */
 export const OVER_PAID_FROM_LAST_LABEL = 'Over paid from last pay';
+/** OWNER REQUEST (Jan 1 2027): "the forward button also adds a note to the
+ *  current payroll period notes for the driver, 'Forwarded to next pay:
+ *  $[Unpaid Amount]'. And use this line to make sure that the Forward button no
+ *  longer shows for the selected pay period with that note." This is the only
+ *  line written on the cycle the money LEAVES. */
+export const FORWARDED_TO_NEXT_PAY_LABEL = 'Forwarded to next pay';
+/** Wording found on live records written before the labels above settled
+ *  (Sharuk 2026-12-16 and Robert 2026-12-16 both carry it). Never written; it
+ *  only has to be RECOGNISED so a carry-over is never applied twice. */
+export const LEGACY_CARRIED_LABEL = 'Unpaid from last pay';
 
 const escapeRx = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const lineRxFor = (label) => new RegExp(`^${escapeRx(label)}:?\\s*\\$?-?[\\d,]+(\\.\\d+)?\\s*$`, 'i');
@@ -76,6 +86,35 @@ export const applyRolloverToNotes = (notes, signedAmount) =>
  * was already carried over - it survives a reload, another device and a new
  * session, unlike the in-memory guard on the page.
  */
+/**
+ * OWNER REQUEST (Jan 1 2027): does THIS cycle already say the money was sent on?
+ * Only a Forward tap writes this line, so it hides the Forward button for the
+ * selected pay period, survives a reload and another device, and comes back if
+ * the line is removed from the notes.
+ */
+export const hasForwardedToNextLine = (notes) =>
+  String(notes || '')
+    .split('\n')
+    .some((line) => lineRxFor(FORWARDED_TO_NEXT_PAY_LABEL).test(line.trim()));
+
+/** The current cycle's "Forwarded to next pay: $X" line. */
+export const applyForwardedToNextPayToNotes = (notes, amount) =>
+  setNoteLine(notes, FORWARDED_TO_NEXT_PAY_LABEL, amount);
+
+/**
+ * Does this record carry a carry-over of ANY wording, including the older
+ * 'Unpaid from last pay' line that live records still hold? Used only by the
+ * Forward tap's duplicate guard, so money is never carried onto a cycle twice.
+ * Deliberately NOT used to hide the Forward button: the owner wants the button
+ * on a closed cycle whose money is still unpaid, whatever the next cycle says.
+ */
+export const hasAnyCarryLine = (notes) => {
+  if (hasRolloverLine(notes)) return true;
+  return String(notes || '')
+    .split('\n')
+    .some((line) => lineRxFor(LEGACY_CARRIED_LABEL).test(line.trim()));
+};
+
 export const hasRolloverLine = (notes) => {
   const labels = [FORWARDED_VARIANCE_LABEL, ROLLED_OVER_LABEL, UNDER_PAID_FROM_LAST_LABEL, OVER_PAID_FROM_LAST_LABEL];
   return String(notes || '')
@@ -110,7 +149,7 @@ export const rolloverSignedAmount = (notes) => {
 
 /** Remove every rollover line, leaving the record's other notes untouched. */
 export const clearRolloverLines = (notes) => {
-  const labels = [FORWARDED_VARIANCE_LABEL, ROLLED_OVER_LABEL, UNDER_PAID_FROM_LAST_LABEL, OVER_PAID_FROM_LAST_LABEL];
+  const labels = [FORWARDED_VARIANCE_LABEL, ROLLED_OVER_LABEL, UNDER_PAID_FROM_LAST_LABEL, OVER_PAID_FROM_LAST_LABEL, FORWARDED_TO_NEXT_PAY_LABEL];
   return String(notes || '')
     .split('\n')
     .filter((line) => !labels.some((label) => lineRxFor(label).test(line.trim())))

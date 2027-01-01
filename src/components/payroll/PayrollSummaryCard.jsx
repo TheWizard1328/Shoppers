@@ -38,7 +38,7 @@ import { readFeeSnapshot, writeFeeSnapshot, feeSnapshotKey } from './payrollFeeS
 import { globalFilters } from '@/components/utils/globalFilters';
 import { normalizePayrollWrite, getPayableAmount, getBasePay, getStillOwed } from './payrollAmounts';
 import { applyStillOwedToNotes } from './stillOwedNote';
-import { applyRolloverToNotes, nextPayPeriodFor, hasRolloverLine, rolloverSignedAmount, clearRolloverLines } from './forwardPayrollNote';
+import { applyRolloverToNotes, nextPayPeriodFor, hasRolloverLine, rolloverSignedAmount, clearRolloverLines, hasForwardedToNextLine, applyForwardedToNextPayToNotes, hasAnyCarryLine } from './forwardPayrollNote';
 import { toDateOnlyStr } from '@/components/utils/dateOnly';
 import { bumpOnlineStamp } from '@/components/payroll/payrollSyncStamp';
 import { isAfterHoursPickupStop, isAfterHoursDeliveryStop } from './payrollDeliveryUnits';
@@ -345,6 +345,27 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   const periodStartStr = currentPeriod?.start ? edmontonTodayKey(currentPeriod.start) : null;
   const periodEndStr = currentPeriod?.end ? edmontonTodayKey(currentPeriod.end) : null;
 
+  // ── UNPAID ON A CLOSED CYCLE, EVEN AT ZERO PAID (owner request Jan 1 2027) ──
+  // "if the following pay period has finished and there is still an amount unpaid
+  // from the previous pay period then the Unpaid section for a driver should start
+  // showing even if the paid amount = 0. IE: Sharuk has 0 paid for the Dec 1 to 15
+  // and the Dec 16 to 31 cycle is closed so his Unpaid: $2130.15 and the Forward
+  // button should now be visible for the Dec 1 to 15 cycle."
+  //
+  // The Underpaid row used to require money actually entered in Paid, so a driver
+  // nobody paid showed nothing at all. It now also appears on a cycle that has
+  // ENDED whose FOLLOWING cycle has also ended — at that point the money is a
+  // cycle behind, not "not paid yet" — so the arrears and its Forward button
+  // surface. A cycle still being paid (or the only one closed) is untouched.
+  const payrollTodayKey = edmontonTodayKey();
+  const cycleHasEnded = !!periodEndStr && periodEndStr < payrollTodayKey;
+  // The cycle type comes from the page's selected cycle, and falls back to the
+  // current period's own length so an unresolved state never reads as monthly.
+  const cycleTypeForGate = payPeriod || payrollData?.payrollRecords?.[0]?.pay_period_type || 'semimonthly';
+  const nextCycleEnd = nextPayPeriodFor({ pay_period_end: periodEndStr, pay_period_type: cycleTypeForGate })?.end || null;
+  const nextCycleHasEnded = !!nextCycleEnd && nextCycleEnd < payrollTodayKey;
+  const showZeroPaidArrears = cycleHasEnded && nextCycleHasEnded;
+
   // ── The pay cycle AFTER this one (owner request Dec 20 2026) ───────────────
   // Every cycle type runs contiguously, so the next cycle starts the day after
   // this one ends. Its records are loaded separately because payrollRecords stops
@@ -384,6 +405,12 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
 
   // True when THIS cycle's variance is already carried onto the next one.
   const isVarianceForwardedFor = (driverId) => {
+    // OWNER REQUEST (Jan 1 2027): "use this line to make sure that the Forward
+    // button no longer shows for the selected pay period with that note." The
+    // selected cycle's own 'Forwarded to next pay: $X' line now hides the pill,
+    // so the marker sits on the cycle the money left instead of only on the next.
+    const thisCycle = getDriverPayrollRecord(driverId);
+    if (thisCycle && hasForwardedToNextLine(thisCycle.driver_notes)) return true;
     const rec = nextCycleRecordFor(driverId);
     if (rec && hasRolloverLine(rec.driver_notes)) return true;
     // Bridge for the moment between a tap and the reload landing.
@@ -934,6 +961,47 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   // carries the amount onto the NEXT cycle's record as a SIGNED bonus with its
   // note. The sign matters: money the driver was short goes on as a bonus, money
   // they were already given comes back off the next pay, so nothing is paid twice.
+  /**
+   * Put "Forwarded to next pay: $X" on the SELECTED cycle's own notes (owner
+   * request Jan 1 2027). Offline-first like every other payroll write: the local
+   * row and state change first so the pill hides at once, then the server write
+   * goes through the durable queue and cannot be lost to a rate limit.
+   */
+  const markForwardedOnThisCycle = async (driverId, amount, currentRecord) => {
+    const rounded = Math.round(Math.abs(Number(amount) || 0) * 100) / 100;
+    if (!(rounded > 0)) return;
+    const rec = currentRecord || getDriverPayrollRecord(driverId);
+    if (!rec?.id) return;                        // no saved record — nothing to annotate
+    const nextNotes = applyForwardedToNextPayToNotes(rec.driver_notes, rounded).notes;
+    if (nextNotes === String(rec.driver_notes || '')) return;   // already there
+    // Local first, so the pill disappears without waiting on the network.
+    const patched = { ...rec, driver_notes: nextNotes, updated_date: new Date().toISOString() };
+    const nextRecords = (payrollRecords || []).map((r) => (r && r.id === rec.id ? patched : r));
+    setPayrollRecords(nextRecords);
+    if (onPayrollRecordsChange) onPayrollRecordsChange(nextRecords);
+    try {
+      const { offlineDB } = await import('../utils/offlineDatabase');
+      await offlineDB.save(offlineDB.STORES.PAYROLL, patched).catch(() => {});
+    } catch (e) {/* ignore */}
+    try {
+      const { updatePayrollLocal } = await import('../utils/offlineMutations');
+      await updatePayrollLocal(rec.id, { driver_notes: nextNotes });
+    } catch (e) {
+      try {
+        await base44.entities.Payroll.update(rec.id, { driver_notes: nextNotes });
+      } catch (e2) {
+        try {
+          const { offlineDB } = await import('../utils/offlineDatabase');
+          await offlineDB.addPendingMutation({ operation: 'update', entity: 'Payroll', recordId: rec.id, payload: { driver_notes: nextNotes } });
+        } catch (e3) {/* ignore */}
+      }
+    }
+    try {
+      const { broadcastMutation } = await import('../utils/realtimeSync');
+      await broadcastMutation('Payroll', 'update', rec.id, patched);
+    } catch (e) {/* ignore */}
+  };
+
   const forwardPayrollVariance = async (driverId, variance, _netAmount) => {
     const amount = Math.round(Math.abs(Number(variance) || 0) * 100) / 100;
     if (!(amount > 0)) return { success: false };
@@ -964,8 +1032,12 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
       return { success: false, alreadyForwarded: true };
     }
 
-    // 1) NOTHING is written on this cycle any more (owner Dec 20 2026): Paid keeps
-    //    whatever the admin entered and the notes are left exactly as they are.
+    // 1) OWNER REQUEST (Jan 1 2027): "the forward button also adds a note to the
+    //    current payroll period notes for the driver, 'Forwarded to next pay:
+    //    $[Unpaid Amount]'." Paid is still never touched (owner Dec 20 2026); the
+    //    only thing written here is that one line, which is also what hides the
+    //    Forward button for this period from now on.
+    await markForwardedOnThisCycle(driverId, amount, currentRecord);
 
     // 2) Carry the amount onto the next cycle (its record is created if the
     //    cycle has not been opened yet).
@@ -985,13 +1057,18 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
       // next cycle's own "from last pay" line is the marker - only Forward writes
       // it - so a second carry-over of the same variance is refused outright
       // instead of silently paying the money twice.
-      if (existingNext && hasRolloverLine(existingNext.driver_notes)) {
+      // OWNER REQUEST (Jan 1 2027): the next cycle may already carry this money
+      // under an older wording ('Unpaid from last pay', which live Dec 16-31 rows
+      // still hold). hasAnyCarryLine sees every wording, so a tap can never pay
+      // the same variance twice — it records the line on this cycle and stops.
+      if (existingNext && hasAnyCarryLine(existingNext.driver_notes)) {
         forwardedKeysRef.current.add(forwardKey);
         setForwardedVarianceKeys((prev) => {
           const next = new Set(prev);
           next.add(forwardKey);
           return next;
         });
+        await markForwardedOnThisCycle(driverId, amount, currentRecord);
         toast.error('Already forwarded', {
           description: `This cycle's variance is already on the ${nextPeriod.start} to ${nextPeriod.end} cycle.`
         });
@@ -2875,6 +2952,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                       }
                     }}
                     onForwardVariance={forwardPayrollVariance}
+                    showZeroPaidArrears={showZeroPaidArrears}
                     isVarianceForwarded={isVarianceForwardedFor(data.driver.id)} />);
 
 
@@ -3101,7 +3179,11 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                   // box must not pop a red Underpaid line on every card.
                                   const paidFieldRaw = String(edit.paidAmount ?? '').trim();
                                   const paidFieldValue = parsePaidAmount(edit.paidAmount, 0);
-                                  if (!paidFieldRaw || !Number.isFinite(paidFieldValue) || paidFieldValue === 0) return null;
+                                  if (!Number.isFinite(paidFieldValue)) return null;
+                                  // Zero paid only prints once the cycle is a whole cycle
+                                  // behind (owner request Jan 1 2027) — see showZeroPaidArrears.
+                                  const zeroPaidArrears = paidFieldValue === 0 && cardNet > 0.005 && showZeroPaidArrears;
+                                  if (!zeroPaidArrears && (!paidFieldRaw || paidFieldValue === 0)) return null;
                                   // Same net Forward will use, to the cent (Dec 20 2026).
                                   const variance = roundCurrency(paidFieldValue - cardNet);
                                   if (!Number.isFinite(variance) || Math.abs(variance) < 0.005) return null;
@@ -3141,7 +3223,10 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                               const owedNow = cardNet;
                               if (!driverHasConfirmed) return null;
                               if (paidMatchesNet(paidNow, owedNow)) return null;
-                              const canForwardNow = paidNow > 0 && paidNow < owedNow - 0.005;
+                              // OWNER REQUEST (Jan 1 2027): the pill must also show on a
+                              // cycle that is a cycle behind with nothing paid yet.
+                              const canForwardNow = paidNow < owedNow - 0.005 &&
+                                (paidNow > 0 || (paidNow === 0 && owedNow > 0.005 && showZeroPaidArrears));
                               if (!canForwardNow) return null;
                               // OWNER REQUEST (Dec 20 2026): "once the under/over paid amount
                               // has been forwarded to the next cycle, the Forward button

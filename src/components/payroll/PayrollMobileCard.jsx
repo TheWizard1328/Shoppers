@@ -75,6 +75,10 @@ export default function PayrollMobileCard({
   onPaidAmountSave,
   onForwardVariance,
   isVarianceForwarded = false,
+  // OWNER REQUEST (Jan 1 2027): a cycle that is a whole cycle behind still owes
+  // money with nothing entered in Paid, so the Underpaid line and its Forward
+  // pill must print there too.
+  showZeroPaidArrears = false,
   appUsers = []
 }) {
   const [expandedSection, setExpandedSection] = useState(null);
@@ -506,7 +510,8 @@ export default function PayrollMobileCard({
               never rolls over onto a row of its own. */}
           {(() => {
             const paidNow = Number.parseFloat(paidDraft || '0') || 0;
-            if (!paidNow) return null;
+            const zeroPaidArrears = !paidNow && showZeroPaidArrears && periodNet > 0.005;
+            if (!paidNow && !zeroPaidArrears) return null;
             const variance = Math.round((paidNow - periodNet) * 100) / 100;
             if (!Number.isFinite(variance) || Math.abs(variance) < 0.005) return null;
             const over = variance > 0;
