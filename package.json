@@ -113,7 +113,7 @@
     "check:admin-metrics-follows-sidebar-company": "node scripts/check-admin-metrics-follows-sidebar-company.mjs"
   },
   "dependencies": {
-    "@base44/sdk": "^0.8.77",
+    "@base44/sdk": "^0.8.78",
     "@base44/vite-plugin": "^1.0.57",
     "@capacitor-community/bluetooth-le": "^8.3.0",
     "@capacitor/android": "^8.5.0",
