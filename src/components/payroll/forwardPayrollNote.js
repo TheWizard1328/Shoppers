@@ -39,6 +39,15 @@ export const FORWARDED_TO_NEXT_PAY_LABEL = 'Forwarded to next pay';
  *  only has to be RECOGNISED so a carry-over is never applied twice. */
 export const LEGACY_CARRIED_LABEL = 'Unpaid from last pay';
 
+import { STILL_OWED_MATCH_RX, OVER_PAID_MATCH_RX } from './stillOwedNote';
+
+/** Either owed line ("Still Owed: $X" / "Over Paid: $X") — the slot the forward
+ *  line takes over when the money is moved on (owner request Jan 1 2027). */
+const isOwedOrOverLine = (line) => {
+  const t = String(line || '').trim();
+  return STILL_OWED_MATCH_RX.test(t) || OVER_PAID_MATCH_RX.test(t);
+};
+
 const escapeRx = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const lineRxFor = (label) => new RegExp(`^${escapeRx(label)}:?\\s*\\$?-?[\\d,]+(\\.\\d+)?\\s*$`, 'i');
 
@@ -97,9 +106,30 @@ export const hasForwardedToNextLine = (notes) =>
     .split('\n')
     .some((line) => lineRxFor(FORWARDED_TO_NEXT_PAY_LABEL).test(line.trim()));
 
-/** The current cycle's "Forwarded to next pay: $X" line. */
-export const applyForwardedToNextPayToNotes = (notes, amount) =>
-  setNoteLine(notes, FORWARDED_TO_NEXT_PAY_LABEL, amount);
+/**
+ * The current cycle's "Forwarded to next pay: $X" line.
+ *
+ * OWNER REQUEST (Jan 1 2027): "now when the forward button is clicked I need the
+ * Still owed line in the driver notes replaced with the Forwarded to next pay
+ * line." Once the money is moved on, the owed line no longer describes this
+ * cycle, so the forward line TAKES ITS SLOT instead of being added beside it:
+ * "Still Owed: $2130.15" becomes "Forwarded to next pay: $2130.15", and a record
+ * holding both (Robert's live Dec 1-15 does) collapses to the forward line.
+ * Any other notes are left exactly where they are, and writing the same amount
+ * twice changes nothing.
+ */
+export const applyForwardedToNextPayToNotes = (notes, amount) => {
+  const line = `${FORWARDED_TO_NEXT_PAY_LABEL}: $${Math.abs(Number(amount) || 0).toFixed(2)}`;
+  const current = String(notes || '');
+  const lines = current.length ? current.split('\n') : [];
+  const isForward = (l) => lineRxFor(FORWARDED_TO_NEXT_PAY_LABEL).test(String(l || '').trim());
+  const slot = lines.findIndex((l) => isForward(l) || isOwedOrOverLine(l));
+  const kept = lines.filter((l) => !isForward(l) && !isOwedOrOverLine(l));
+  const at = slot >= 0 ? Math.min(slot, kept.length) : 0;
+  kept.splice(at, 0, line);
+  const next = kept.join('\n');
+  return { notes: next, changed: next !== current };
+};
 
 /**
  * Does this record carry a carry-over of ANY wording, including the older

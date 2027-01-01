@@ -15,7 +15,13 @@ const ok = (c, l) => { console.log(`  ${c ? 'ok  ' : 'FAIL'} ${l}`); if (!c) fai
 
 // ── the note itself ──────────────────────────────────────────────────────────
 ok(/export const FORWARDED_TO_NEXT_PAY_LABEL = 'Forwarded to next pay';/.test(note), 'the label is exactly "Forwarded to next pay"');
-ok(/export const applyForwardedToNextPayToNotes = \(notes, amount\) =>\s*\n\s*setNoteLine\(notes, FORWARDED_TO_NEXT_PAY_LABEL, amount\);/.test(note), 'it is written as "Forwarded to next pay: $X" through the shared line writer');
+// OWNER REQUEST (Jan 1 2027): "now when the forward button is clicked I need the
+// Still owed line in the driver notes replaced with the Forwarded to next pay line."
+ok(/import \{ STILL_OWED_MATCH_RX, OVER_PAID_MATCH_RX \} from '\.\/stillOwedNote';/.test(note), 'the owed wordings come from the one Still Owed definition');
+ok(/const isOwedOrOverLine = \(line\) =>/.test(note), 'either owed line is recognised');
+ok(/const slot = lines\.findIndex\(\(l\) => isForward\(l\) \|\| isOwedOrOverLine\(l\)\);/.test(note), 'the forward line takes the owed line\'s slot');
+ok(/const kept = lines\.filter\(\(l\) => !isForward\(l\) && !isOwedOrOverLine\(l\)\);/.test(note), 'the owed line is removed, not left beside it');
+ok(/return \{ notes: next, changed: next !== current \};/.test(note), 'writing the same amount twice changes nothing');
 ok(/export const hasForwardedToNextLine = \(notes\) =>/.test(note), 'the line can be read back off a record');
 ok(/LEGACY_CARRIED_LABEL = 'Unpaid from last pay'/.test(note), 'the older wording on live records is recognised');
 ok(/export const hasAnyCarryLine = \(notes\) => \{\s*\n\s*if \(hasRolloverLine\(notes\)\) return true;/.test(note), 'any carry wording counts for the duplicate guard');
