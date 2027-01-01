@@ -35,6 +35,22 @@ import { isPayrollAdminFinalized, previousYearRollover } from '@/components/payr
 // held only in memory, so any reload, remount or rate-limit retry re-ran the
 // January default and pulled the page back to December. The pick is remembered for
 // the session and wins over every default.
+// OWNER SPEC (Jan 1 2027): "The Payroll page is supposed to pull from the IDB data
+// first always, then check to see if the data has been synced recently." One stamp
+// per year+city records the last SUCCESSFUL server sync, so a period change that
+// crosses into another year renders from IDB and skips the network entirely while
+// that stamp is still fresh.
+const PAYROLL_SYNC_FRESH_MS = 5 * 60 * 1000;
+const payrollSyncStampKey = (year, cityId) => `rxdeliver_payroll_sync_at:${year}:${cityId}`;
+
+const readPayrollSyncStamp = (year, cityId) => {
+  try { return Number(localStorage.getItem(payrollSyncStampKey(year, cityId))) || 0; } catch (_) { return 0; }
+};
+
+const writePayrollSyncStamp = (year, cityId) => {
+  try { localStorage.setItem(payrollSyncStampKey(year, cityId), String(Date.now())); } catch (_) { /* private mode */ }
+};
+
 const PERIOD_PICK_KEY = 'rx_payroll_manual_period_pick';
 
 const readPeriodPick = () => {
@@ -1683,6 +1699,7 @@ export default function DriverPayroll() {
     setPayrollData((prev) => keepLastGoodPayrollPayload(prev, next));
     setPayrollRecords((prev) => keepLastGoodPayrollRecords(prev, next.payrollRecords));
     saveOfflinePayroll(selectedYear, selectedCityId, next);
+    writePayrollSyncStamp(selectedYear, selectedCityId);
     // Keep the history host's markers in step with what just landed.
     try { persistPayrollCyclesToIdb(selectedYear, next.payrollRecords).catch(() => {}); } catch (_) {}
     return next;
@@ -1923,6 +1940,10 @@ export default function DriverPayroll() {
     // key now would prevent the retry. The effect refires when it completes.
     if (fetchPayrollInFlightRef.current) return;
     onDemandFetchedRef.current.add(demandKey);
+    // The stamp already covers this year+city: the months are simply empty (a
+    // cycle with no stops), not missing, so do not spend a read on them.
+    const _demandStamp = readPayrollSyncStamp(selectedYear, selectedCityId);
+    if (_demandStamp > 0 && (Date.now() - _demandStamp) < PAYROLL_SYNC_FRESH_MS) return;
     console.log(`📥 [DriverPayroll] On-demand period sync: missing month(s) [${missing.join(',')}] for ${demandKey}`);
     fetchPayroll(false, true, { refreshMonths: missing }).catch((e) => {
       console.warn('⚠️ [DriverPayroll] On-demand period sync failed:', e?.message || e);
@@ -1951,22 +1972,35 @@ export default function DriverPayroll() {
     setTimeout(() => { isManualChangeRef.current = false; }, 400);
   }, [allPeriods, payPeriod]);
 
-  // Navigation handlers - must be useCallback
+  // OWNER REPORT (Jan 1 2027): "on every Pay period change it is running the pay
+  // roll sync and the sync keeps bouncing the page back to Dec 16-31 2026." The
+  // chevrons only set the 200ms manual flag, so stepping to a cycle with no
+  // records yet let the auto-select-previous rule drag the page back. A chevron
+  // step is a hand pick exactly like the picker: it is remembered and it wins.
+  const markManualPeriod = useCallback((idx) => {
+    manualPeriodPickRef.current = true;
+    triedPreviousPeriodRef.current = true;
+    isManualChangeRef.current = true;
+    const picked = allPeriods[idx];
+    if (picked?.start) writePeriodPick({ cycle: payPeriod, start: toLocalYMD(picked.start) });
+    setTimeout(() => { isManualChangeRef.current = false; }, 400);
+  }, [allPeriods, payPeriod]);
+
   const goToPrevPeriod = useCallback(() => {
     if (selectedPeriodIndex > 0) {
-      isManualChangeRef.current = true; // Mark manual navigation to prevent auto-reset
-      setSelectedPeriodIndex((idx) => Math.max(0, idx - 1));
-      setTimeout(() => {isManualChangeRef.current = false;}, 200);
+      const next = Math.max(0, selectedPeriodIndex - 1);
+      markManualPeriod(next);
+      setSelectedPeriodIndex(next);
     }
-  }, [selectedPeriodIndex]);
+  }, [selectedPeriodIndex, markManualPeriod]);
 
   const goToNextPeriod = useCallback(() => {
     if (selectedPeriodIndex < allPeriods.length - 1) {
-      isManualChangeRef.current = true; // Mark manual navigation to prevent auto-reset
-      setSelectedPeriodIndex((idx) => Math.min(allPeriods.length - 1, idx + 1));
-      setTimeout(() => {isManualChangeRef.current = false;}, 200);
+      const next = Math.min(allPeriods.length - 1, selectedPeriodIndex + 1);
+      markManualPeriod(next);
+      setSelectedPeriodIndex(next);
     }
-  }, [selectedPeriodIndex, allPeriods.length]);
+  }, [selectedPeriodIndex, allPeriods.length, markManualPeriod]);
 
   // Require a valid city selection before loading payroll data
   useEffect(() => {
@@ -1996,6 +2030,11 @@ export default function DriverPayroll() {
       const gotOffline = await loadOfflinePayroll(selectedYear, selectedCityId).catch(() => false);
       if (cancelled) return;
       const offlineBase = (gotOffline && typeof gotOffline === 'object') ? gotOffline : null;
+      // IDB is on screen now. Only reach for the network when this year+city has
+      // not been synced inside the freshness window — a period change that crosses
+      // a year must not cost a payroll read (and must not 429).
+      const _stamp = readPayrollSyncStamp(selectedYear, selectedCityId);
+      if (offlineBase && _stamp > 0 && (Date.now() - _stamp) < PAYROLL_SYNC_FRESH_MS) return;
       // Owner Oct 15: sync right after load covers ONLY the current pay cycle
       // (1-2 months). Historical cycles are owned by the payroll history host
       // (Editor → PWA fallback, payrollHistorySync.js) — client devices never
@@ -2017,6 +2056,10 @@ export default function DriverPayroll() {
     const runQuietSync = () => {
       if (typeof document !== 'undefined' && document.hidden) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      // Never re-read what the stamp already calls fresh (refocus right after a
+      // sync used to cost a second gather and push the read budget over).
+      const stamp = readPayrollSyncStamp(selectedYear, selectedCityId);
+      if (stamp > 0 && (Date.now() - stamp) < PAYROLL_SYNC_FRESH_MS) return;
       fetchPayroll(true, false, { refreshMonths: getCurrentPayrollCycleMonths(selectedYear, payPeriod) }).catch(() => {});
     };
     const SYNC_EVERY_MS = 5 * 60 * 1000;

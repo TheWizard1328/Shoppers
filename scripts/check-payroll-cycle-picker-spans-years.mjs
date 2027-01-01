@@ -16,7 +16,8 @@ ok(/filter\(\(p\) => p\.start <= now\)/.test(page), 'a cycle that has not starte
 ok(/\}, \[years, payPeriod\]\);/.test(page), 'the list rebuilds on the cycle type, not on a year pick');
 ok(/currentPeriod\?\.start\?\.getFullYear\?\.\(\)/.test(page) && /setSelectedYear\(y\)/.test(page), 'the year follows the chosen cycle so crossing a year refetches');
 ok(/findIndex\(\(p\) => p\.start\.getTime\(\) === _chosenPeriod\.start\.getTime\(\)\)/.test(page), 'the init maps its chosen cycle into the combined list by date');
-ok(/idx - 1/.test(page) && /idx \+ 1/.test(page), 'the chevrons still step the combined list');
+ok(/const next = Math\.max\(0, selectedPeriodIndex - 1\);/.test(page) && /const next = Math\.min\(allPeriods\.length - 1, selectedPeriodIndex \+ 1\);/.test(page),
+  'the chevrons still step the combined list');
 ok(/list\.reverse\(\)/.test(grid), 'the picker lists the newest cycle first');
 ok(/All \{payPeriod\} cycles/.test(grid), 'the picker header no longer names one year');
 ok(/format\(period\.end, 'MMM d, yyyy'\)/.test(grid), 'each row shows its year so mixed years read clearly');
