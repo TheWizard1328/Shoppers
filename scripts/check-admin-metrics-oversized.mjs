@@ -1,6 +1,8 @@
 // Admin Metrics: the OVER SIZED metric (owner request Jan 1 2027).
 // "add a new metric with the Deliveries, Extra KM & App Fees for Over Sized items.
 //  Place the new button between Extra Km and App Fees."
+// Owner correction the same day: "no the Oversized view is only supposed to show the
+// total count of over sized deliveries only. No Extra Km or App Fees."
 import fs from 'node:fs';
 
 let fail = 0;
@@ -18,29 +20,29 @@ ok(atExtraKm > 0 && atOversized > atExtraKm && atFees > atOversized, 'the Oversi
 ok(atDeliveries < atExtraKm, 'Deliveries still leads the row');
 ok(/variant=\{metricsViewMode === 'oversized' \? 'default' : 'outline'\}/.test(grid), 'it highlights when picked');
 ok(/const isOversizedMode = viewMode === 'oversized';/.test(grid), 'the grid knows the mode');
+ok(/title="Count of over sized deliveries"/.test(grid), 'the tooltip says it is a count');
 
-// ── three numbers per store and month ───────────────────────────────────────
-ok(/const tripleOf = \(storeData\) => \(\{[\s\S]{0,220}oversizedDeliveries/.test(grid), 'the triple is read from the store row');
-ok(/oversized_extra_km/.test(grid) && /oversized_fees/.test(grid), 'extra KM and app fees come from the same row');
-ok(/const formatOversizedCell = \(triple\) =>/.test(grid), 'one renderer prints all three');
-ok(/isOversizedMode\s*\?\s*formatOversizedCell\(oversizedTriple\)/.test(grid), 'the store cell uses it');
-ok(/formatOversizedCell\(getOversizedMonthTotal\(month\)\)/.test(grid), 'the month total uses it');
-ok(/formatOversizedCell\(storeOversizedTotal\)/.test(grid), 'the store yearly total uses it');
-ok(/formatOversizedCell\(oversizedGrandTotal\)/.test(grid), 'the grand total uses it');
-ok(/\{!isOversizedMode && <tr className="bg-slate-50 dark:bg-slate-800">/.test(grid), 'the AVG row is skipped (nothing single to average)');
-ok(/const isTopStoreForMonth = !isOversizedMode && /.test(grid), 'highlights opt out of the triple view');
-ok(/const hasSomething = isOversizedMode \? oversizedShown : /.test(grid), 'a cell only drills in when it shows something');
+// ── one number per store and month: the count, nothing else ─────────────────
+ok(/const oversizedCountFor = \(storeData\) => storeData\?\.oversizedDeliveries \|\| 0;/.test(grid), 'the cell reads the oversized count');
+ok(/metricsViewMode === 'oversized'\) \{\s*\n\s*value = oversizedCountFor\(storeData\);/.test(grid), 'per-cell value is the count');
+ok(/metricsViewMode === 'oversized'\) \{\s*\n\s*value = oversizedCountFor\(store\);/.test(grid), 'the month total is the count');
+ok(/metricsViewMode === 'oversized'\) \{\s*\n\s*value = oversizedCountFor\(storeData\);[\s\S]{0,400}?totals\[storeData\.abbreviation\] \+= value;/.test(grid), 'the yearly total sums the count');
+ok(!/oversized_extra_km|oversized_fees/.test(grid), 'no extra KM or app fees anywhere in the grid');
+ok(!/formatOversizedCell|EMPTY_OVERSIZED|tripleOf/.test(grid), 'the three-number renderer is gone');
+ok(!/isOversizedMode && !isDimmed/.test(grid), 'the count view keeps the normal highlights');
+ok(!/\{!isOversizedMode && <tr/.test(grid), 'the AVG row is back for the count view');
+ok(/isOversizedMode && hasOversizedForStoreMonth\(store\.abbreviation, month\)/.test(grid), 'a store month with oversized stops reads bold');
 
 // ── the backend counts them ────────────────────────────────────────────────
 ok(/const isOversizedDelivery = \(d\) => d\?\.oversized === true;/.test(back), 'oversized is the delivery flag');
-ok(/const isOversizedCountable = \(d\) => isOversizedDelivery\(d\) && \(isCountableCompletedDelivery\(d\) \|\| isCountableFailedDelivery\(d\)\);/.test(back), 'same gate as the extra KM maths');
-ok(/monthlyStoreEntry\.oversizedDeliveries = \(monthlyStoreEntry\.oversizedDeliveries \|\| 0\) \+ 1;/.test(back), 'monthly store deliveries counted');
-ok(/monthlyStoreEntry\.oversized_extra_km = \(monthlyStoreEntry\.oversized_extra_km \|\| 0\) \+ calculateExtraKm\(delivery\);/.test(back), 'monthly store extra KM summed');
-ok(/monthlyStoreEntry\.oversized_fees = \(monthlyStoreEntry\.oversized_fees \|\| 0\) \+ appFeeRate;/.test(back), 'monthly store fees summed');
-ok(/dailyStoreEntry\.oversizedDeliveries/.test(back) && /annualStoreEntry\.oversizedDeliveries/.test(back), 'daily and annual rows carry them too');
-ok(/'oversizedDeliveries', 'oversized_extra_km', 'oversized_fees'\]\.forEach\(\(field\) =>/.test(back), 'the chunk merge sums them, or stored months would drop them');
+ok(/const isOversizedCountable = \(d\) => isOversizedDelivery\(d\) && \(isCountableCompletedDelivery\(d\) \|\| isCountableFailedDelivery\(d\)\);/.test(back), 'same finished-delivery gate as the extra KM maths');
+ok(/monthlyStoreEntry\.oversizedDeliveries = \(monthlyStoreEntry\.oversizedDeliveries \|\| 0\) \+ 1;/.test(back), 'monthly store count');
+ok(/dailyStoreEntry\.oversizedDeliveries = \(dailyStoreEntry\.oversizedDeliveries \|\| 0\) \+ 1;/.test(back), 'daily store count');
+ok(/annualStoreEntry\.oversizedDeliveries = \(annualStoreEntry\.oversizedDeliveries \|\| 0\) \+ 1;/.test(back), 'annual store count');
+ok(!/oversized_extra_km|oversized_fees/.test(back), 'the backend writes no extra KM or fee counters');
+ok(/'oversizedDeliveries'\]\.forEach\(\(field\) =>/.test(back), 'the chunk merge sums the count, or stored months would drop it');
 
-// ── stored months must rebuild, or the new fields never arrive ──────────────
+// ── stored months must rebuild, or the counter never arrives ────────────────
 ok(/const SUMMARY_VERSION = '10';/.test(back), 'the engine version gate is bumped so stored chunks rebuild');
 ok(/const CACHE_VERSION = '11';/.test(back), 'and the cache version with it');
 

@@ -8,10 +8,10 @@ const CACHE_VERSION = '11';
 // row's version is what forces a rebuild, and the chunks are keyed by city/year/
 // month rather than by CACHE_VERSION, so without this a fresh-looking summary
 // would keep serving pre-split chunks that have no interstore counters.
-// Bumped to 10 for the OVER SIZED counters (owner request Jan 1 2027): the engine
+// Bumped to 10 for the OVER SIZED counter (owner request Jan 1 2027): the engine
 // version gate rebuilds any month still on an older version, so without this every
-// stored chunk would keep serving store rows with no oversizedDeliveries /
-// oversized_extra_km / oversized_fees and the new metric would read zero forever.
+// stored chunk would keep serving store rows with no oversizedDeliveries and the
+// new metric would read zero forever.
 const SUMMARY_VERSION = '10';
 // How stale the stored current-month summary may be before any load rebuilds it.
 // Opening Admin Metrics or Payroll is the trigger; this floor only stops several
@@ -348,9 +348,9 @@ const mergeMetrics = (baseMetrics, incomingMetrics) => {
       // the counters vanished. Any new counter MUST be added to this list.
       ['completed', 'failed', 'afterHours', 'afterHoursPickups', 'afterHoursDeliveries', 'returned', 'cancelled', 'fees', 'billable', 'nonBillable', 'extra_km', 'interstorePickups', 'interstoreDropoffs', 'total', 'totalCompleted', 'totalFailed',
       // OWNER REQUEST (Jan 1 2027): the Admin Metrics OVER SIZED view counts these
-      // three per store and month, so they must be summed by the same merge that
+      // per store and month, so the counter must be summed by the same merge that
       // composes the annual storeData and every stored month chunk.
-      'oversizedDeliveries', 'oversized_extra_km', 'oversized_fees'].forEach((field) => {
+      'oversizedDeliveries'].forEach((field) => {
         if (existing[field] != null || item[field] != null) {
           mergedItem[field] = (existing[field] || 0) + (item[field] || 0);
         }
@@ -1819,9 +1819,10 @@ function processAdminMetrics(deliveries, stores, appUsers, patients, year, appFe
   const isCountableFailedDelivery = (d) => isStandardOrInterStoreDelivery(d) && isFailedStatus(d);
   const isCountableAfterHoursPickup = (d) => isAfterHoursPickupDelivery(d) && (isCompletedStatus(d) || isCancelledStatus(d));
   // OWNER REQUEST (Jan 1 2027): "add a new metric with the Deliveries, Extra KM &
-  // App Fees for Over Sized items." One flag on the delivery drives all three, and
-  // the delivery/extra-km gate matches the extra KM maths above so the three numbers
-  // always describe the same set of oversized stops.
+  // App Fees for Over Sized items", corrected the same day to "only supposed to show
+  // the total count of over sized deliveries only. No Extra Km or App Fees." One
+  // flag on the delivery drives the count, on the same finished-delivery gate the
+  // extra KM maths uses so it describes the same stops.
   const isOversizedDelivery = (d) => d?.oversized === true;
   const isOversizedCountable = (d) => isOversizedDelivery(d) && (isCountableCompletedDelivery(d) || isCountableFailedDelivery(d));
 
@@ -1979,13 +1980,7 @@ function processAdminMetrics(deliveries, stores, appUsers, patients, year, appFe
         if (isCountableAfterHoursPickup(delivery)) annualStoreEntry.afterHours++;
         if (isInterStorePickupDelivery(delivery)) annualStoreEntry.interstorePickups++;
         if (isInterStoreDropOffDelivery(delivery)) annualStoreEntry.interstoreDropoffs++;
-        if (isOversizedCountable(delivery)) {
-          annualStoreEntry.oversizedDeliveries = (annualStoreEntry.oversizedDeliveries || 0) + 1;
-          annualStoreEntry.oversized_extra_km = (annualStoreEntry.oversized_extra_km || 0) + calculateExtraKm(delivery);
-        }
-        if (isOversizedDelivery(delivery) && appFeeRate > 0 && wasPayingOnDeliveryDate && isAppFeePayableDelivery(delivery)) {
-          annualStoreEntry.oversized_fees = (annualStoreEntry.oversized_fees || 0) + appFeeRate;
-        }
+        if (isOversizedCountable(delivery)) annualStoreEntry.oversizedDeliveries = (annualStoreEntry.oversizedDeliveries || 0) + 1;
       }
 
       if (!metrics.storeDataByMonth[monthIndex + 1]) metrics.storeDataByMonth[monthIndex + 1] = [];
@@ -2005,13 +2000,7 @@ function processAdminMetrics(deliveries, stores, appUsers, patients, year, appFe
         else monthlyStoreEntry.afterHoursPickups++;
       }
       if ((delivery.patient_id || isInterStoreDelivery(delivery)) && (isCountableCompletedDelivery(delivery) || isCountableFailedDelivery(delivery))) monthlyStoreEntry.extra_km += calculateExtraKm(delivery);
-      if (isOversizedCountable(delivery)) {
-        monthlyStoreEntry.oversizedDeliveries = (monthlyStoreEntry.oversizedDeliveries || 0) + 1;
-        monthlyStoreEntry.oversized_extra_km = (monthlyStoreEntry.oversized_extra_km || 0) + calculateExtraKm(delivery);
-      }
-      if (isOversizedDelivery(delivery) && appFeeRate > 0 && wasPayingOnDeliveryDate && isAppFeePayableDelivery(delivery)) {
-        monthlyStoreEntry.oversized_fees = (monthlyStoreEntry.oversized_fees || 0) + appFeeRate;
-      }
+      if (isOversizedCountable(delivery)) monthlyStoreEntry.oversizedDeliveries = (monthlyStoreEntry.oversizedDeliveries || 0) + 1;
 
       if (!metrics.dailyStoreData[monthIndex + 1]) metrics.dailyStoreData[monthIndex + 1] = {};
       if (!metrics.dailyStoreData[monthIndex + 1][delivery.store_id]) metrics.dailyStoreData[monthIndex + 1][delivery.store_id] = [];
@@ -2031,13 +2020,7 @@ function processAdminMetrics(deliveries, stores, appUsers, patients, year, appFe
         else dailyStoreEntry.afterHoursPickups++;
       }
       if ((delivery.patient_id || isInterStoreDelivery(delivery)) && (isCountableCompletedDelivery(delivery) || isCountableFailedDelivery(delivery))) dailyStoreEntry.extra_km += calculateExtraKm(delivery);
-      if (isOversizedCountable(delivery)) {
-        dailyStoreEntry.oversizedDeliveries = (dailyStoreEntry.oversizedDeliveries || 0) + 1;
-        dailyStoreEntry.oversized_extra_km = (dailyStoreEntry.oversized_extra_km || 0) + calculateExtraKm(delivery);
-      }
-      if (isOversizedDelivery(delivery) && appFeeRate > 0 && wasPayingOnDeliveryDate && isAppFeePayableDelivery(delivery)) {
-        dailyStoreEntry.oversized_fees = (dailyStoreEntry.oversized_fees || 0) + appFeeRate;
-      }
+      if (isOversizedCountable(delivery)) dailyStoreEntry.oversizedDeliveries = (dailyStoreEntry.oversizedDeliveries || 0) + 1;
       // Add per-delivery fee to daily store entry — respects app_fee_history effective_date
       if (appFeeRate > 0 && wasPayingOnDeliveryDate && isAppFeePayableDelivery(delivery)) dailyStoreEntry.fees += appFeeRate;
 
