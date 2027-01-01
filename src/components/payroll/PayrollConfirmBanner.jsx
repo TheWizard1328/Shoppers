@@ -101,14 +101,40 @@ function PayrollConfirmBanner({ currentUser, fluid = false }) {
     aliveRef.current = true;
     load();
     const onVis = () => { if (document.visibilityState === 'visible') load(); };
-    const onPayroll = () => load();
+    // OWNER REPORT (Jan 1 2027): "the green Confirm your payroll card is not
+    // getting updates via the WS on other devices when the payroll page is
+    // updated." The strip only re-read the server on the event, so a device that
+    // received the broadcast waited for a network round trip (and a partial or
+    // rate-limited read left the old amount). Paint from the broadcast payload
+    // first, then reconcile with the server in the background.
+    const onPayroll = (event) => {
+      const rec = event?.detail?.payrollRecord
+        || (Array.isArray(event?.detail?.payrollRecords) ? event.detail.payrollRecords[0] : null)
+        || (event?.detail?.data && typeof event.detail.data === 'object' ? event.detail.data : null);
+      if (rec && rec.id) {
+        setTarget((prev) => {
+          if (!prev || prev.id !== rec.id) return prev;
+          const merged = { ...prev, ...rec };
+          const net = round2(merged.gross_pay);      // SWAPPED: gross_pay IS the true net
+          const paid = merged.paid_amount === null || merged.paid_amount === undefined || merged.paid_amount === ''
+            ? 0
+            : round2(merged.paid_amount);
+          if (['driver_finalized', 'admin_finalized', 'paid'].includes(String(merged.status || 'draft'))) return null;
+          if (net > 0 && paid >= net - 0.005) return null;
+          return { ...merged, _net: net, _paid: paid };
+        });
+      }
+      load();
+    };
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('payrollUpdated', onPayroll);
+    window.addEventListener('payrollRecordsUpdated', onPayroll);
     const timer = setInterval(load, 10 * 60 * 1000);
     return () => {
       aliveRef.current = false;
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('payrollUpdated', onPayroll);
+      window.removeEventListener('payrollRecordsUpdated', onPayroll);
       clearInterval(timer);
     };
   }, [load]);

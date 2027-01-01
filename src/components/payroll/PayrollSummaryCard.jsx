@@ -1702,10 +1702,18 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
     // Only the CURRENT month's drafts are kept in sync. Browsing a past cycle
     // must never rewrite its saved fees (owner report Nov 26 2026: Jan-Sept
     // app fees were being zeroed).
+    // OWNER REPORT (Jan 1 2027): "the dashboard is still showing 2 incorrect
+    // payroll values for robert. Both are wrong and should be 2999.57." On Jan 1
+    // the Dec 16-31 cycle IS the one being confirmed, but its month (2026-12) no
+    // longer equals the current month (2027-01), so this guard returned before
+    // writing the live month-end fee: the record stayed at 2936.12 while the card
+    // and the page Net read 2999.57. Allow the LATEST period in the data (the
+    // cycle being closed) and still refuse anything older, which is what the
+    // Nov 26 guard was for.
     {
-      const now = new Date();
-      const curMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-      if (String(periodEndStr).slice(0, 7) !== curMonthKey) return;
+      const latestEnd = (allPayrollRecords || payrollRecords || [])
+        .reduce((max, r) => (r?.pay_period_end && String(r.pay_period_end) > max ? String(r.pay_period_end) : max), '');
+      if (latestEnd && String(periodEndStr) < latestEnd) return;
     }
     let cancelled = false;
     (async () => {

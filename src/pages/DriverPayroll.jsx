@@ -26,6 +26,18 @@ import MobileBottomActions from '@/components/payroll/MobileBottomActions';
 import { isPayrollAdminFinalized, previousYearRollover } from '@/components/payroll/previousYearRollover';
 
 // Local date helper (device timezone, no UTC offset)
+// ── Keep-last-good payload guards (owner report Jan 1 2027) ──────────────────
+// A thin or failed payroll read must never replace a populated payload: that is
+// the show-clear-show flicker the owner sees 3-5 times when opening the page.
+const payrollPayloadHasContent = (d) =>
+  !!(d && ((d.deliveries?.length || 0) > 0 || (d.drivers?.length || 0) > 0 || (d.payrollRecords?.length || 0) > 0));
+
+const keepLastGoodPayrollPayload = (prev, next) =>
+  (payrollPayloadHasContent(next) || !payrollPayloadHasContent(prev) ? next : prev);
+
+const keepLastGoodPayrollRecords = (prev, next) =>
+  ((Array.isArray(next) && next.length > 0) || !(Array.isArray(prev) && prev.length > 0) ? (next || []) : prev);
+
 const toLocalYMD = (d) => {
   const dt = d instanceof Date ? d : new Date(d);
   const y = dt.getFullYear();
@@ -499,6 +511,13 @@ export default function DriverPayroll() {
     return calculateAllPeriods(selectedYear, payPeriod);
   }, [selectedYear, payPeriod]);
 
+  // OWNER REPORT (Jan 1 2027): "when I switch to the payroll page i get flickering
+  // of the data for all drivers payrolls about 3 to 5 times with data showing then
+  // clearing then showing again." Several overlapping loads (server sync, offline
+  // slice, year hydrate, company scope) each replaced the payload, and an empty or
+  // rate-limited one blanked the page between the good ones. Same rule as the
+  // Square balances page: a failed or thin read never blanks what is already on
+  // screen — it keeps the last good payload.
   const currentPeriod = useMemo(() => {
     if (selectedPeriodIndex === null || allPeriods.length === 0) return null;
     return allPeriods[selectedPeriodIndex] || allPeriods[0];
@@ -1525,8 +1544,8 @@ export default function DriverPayroll() {
           payrollRecords: data?.payrollRecords?.length || 0
         });
 
-        setPayrollData(data);
-        setPayrollRecords(data?.payrollRecords || []);
+        setPayrollData((prev) => keepLastGoodPayrollPayload(prev, data));
+        setPayrollRecords((prev) => keepLastGoodPayrollRecords(prev, data?.payrollRecords));
         setLoadedFromOffline(false);
         // Oct 15 owner spec: server sync first (current cycle up to date online),
         // then sync online→offline for the SELECTED YEAR only, one payroll cycle
@@ -1606,8 +1625,8 @@ export default function DriverPayroll() {
     fullYearPayrollDataRef.current = next;
     lastFetchTimestampRef.current = Date.now();
     lastFetchSignatureRef.current = '';
-    setPayrollData(next);
-    setPayrollRecords(next.payrollRecords || []);
+    setPayrollData((prev) => keepLastGoodPayrollPayload(prev, next));
+    setPayrollRecords((prev) => keepLastGoodPayrollRecords(prev, next.payrollRecords));
     saveOfflinePayroll(selectedYear, selectedCityId, next);
     // Keep the history host's markers in step with what just landed.
     try { persistPayrollCyclesToIdb(selectedYear, next.payrollRecords).catch(() => {}); } catch (_) {}

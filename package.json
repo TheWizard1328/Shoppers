@@ -102,7 +102,8 @@
     "check:failed-card-layout": "node scripts/check-failed-card-layout.mjs",
     "check:duty-chip-matches-activity": "node scripts/check-duty-chip-matches-activity.mjs",
     "check:payroll-badge-no-ghost": "node scripts/check-payroll-badge-no-ghost.mjs",
-    "check:january-payroll-rollover": "node scripts/check-january-payroll-rollover.mjs"
+    "check:january-payroll-rollover": "node scripts/check-january-payroll-rollover.mjs",
+    "check:payroll-three-sources-agree": "node scripts/check-payroll-three-sources-agree.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.77",
