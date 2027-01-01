@@ -101,7 +101,8 @@
     "check:square-balances-read-budget": "node scripts/check-square-balances-read-budget.mjs",
     "check:failed-card-layout": "node scripts/check-failed-card-layout.mjs",
     "check:duty-chip-matches-activity": "node scripts/check-duty-chip-matches-activity.mjs",
-    "check:payroll-badge-no-ghost": "node scripts/check-payroll-badge-no-ghost.mjs"
+    "check:payroll-badge-no-ghost": "node scripts/check-payroll-badge-no-ghost.mjs",
+    "check:january-payroll-rollover": "node scripts/check-january-payroll-rollover.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.77",

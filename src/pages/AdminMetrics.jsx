@@ -89,12 +89,20 @@ const EMPTY_METRICS_DATA = {
   envelopeMetrics: { byStoreAndMonth: {}, yearTotals: { envelopeDeliveriesCount: 0, totalEnvelopeValue: 0, adjustedDeliveries: 0, actualDeliveries: 0 } }
 };
 
+import { previousYearRollover } from '@/components/payroll/previousYearRollover';
+
 export default function AdminMetrics() {
   const [currentUser, setCurrentUser] = useState(null);
   const [hasAccess, setHasAccess] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isFetching, setIsFetching] = useState(false); // For year changes (doesn't hide content)
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear().toString());
+  // JANUARY ROLLOVER (owner request Jan 1 2027): "the Payroll page, and Admin
+  // Metrics default to the previous year if the last payroll for the previous
+  // year is not yet finalized and the current month is Jan." The year is not
+  // trusted until that check has run, so the first metrics fetch cannot waste a
+  // read on an empty January.
+  const [yearResolved, setYearResolved] = useState(false);
   const [selectedMonth, setSelectedMonth] = useState(null); // null = all year, 1-12 = specific month
   const [selectedStoreMonth, setSelectedStoreMonth] = useState(null); // { month, storeId, storeAbbr } for day-by-day breakdown
   const [metricsViewMode, setMetricsViewMode] = useState('deliveries'); // 'deliveries' | 'fees' | 'extra_km'
@@ -403,12 +411,29 @@ export default function AdminMetrics() {
     return inFlightMetricsRequestRef.current;
   }, [hasAccess, loadOfflineMetrics, metricsData, runBackgroundSummaryRefresh]);
 
+  // Resolve the default year once (January + an unfinalized last payroll of the
+  // previous year ⇒ open on that year instead of the empty new one).
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      let target = new Date().getFullYear();
+      try {
+        const rollover = await previousYearRollover();
+        if (rollover.applies) target = rollover.year;
+      } catch (_) { /* keep the current year on any read failure */ }
+      if (cancelled) return;
+      setSelectedYear(String(target));
+      setYearResolved(true);
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
   // Initial load - wait for city to be set
   useEffect(() => {
-    if (hasAccess && initialCitySet && selectedCityId) {
+    if (hasAccess && initialCitySet && selectedCityId && yearResolved) {
       fetchMetrics(selectedYear, selectedCityId, true);
     }
-  }, [hasAccess, initialCitySet, selectedCityId, selectedYear, fetchMetrics]);
+  }, [hasAccess, initialCitySet, selectedCityId, selectedYear, yearResolved, fetchMetrics]);
 
   // Refresh metrics only on explicit manual refreshes or when a route shift completes.
   useEffect(() => {

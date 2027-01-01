@@ -23,6 +23,7 @@ import { toDateOnlyStr } from '@/components/utils/dateOnly';
 import { countDeliveryUnits } from '@/components/payroll/payrollDeliveryUnits';
 import { getDeviceIdentifier } from '@/components/utils/userSettingsManager';
 import MobileBottomActions from '@/components/payroll/MobileBottomActions';
+import { isPayrollAdminFinalized, previousYearRollover } from '@/components/payroll/previousYearRollover';
 
 // Local date helper (device timezone, no UTC offset)
 const toLocalYMD = (d) => {
@@ -268,10 +269,6 @@ const findCurrentPeriodIndex = (periods, today) => {
   return 0;
 };
 
-const isPayrollAdminFinalized = (record) => {
-  if (!record) return false;
-  return !!record.admin_finalized_at && !!record.admin_finalized_by;
-};
 
 const determinePreferredPayrollPeriodIndex = ({ periods, payrollRecords = [], selectedCityId = '', selectedDriverId = 'all', payPeriodType = '', today = new Date() }) => {
   if (!Array.isArray(periods) || periods.length === 0) return 0;
@@ -2109,10 +2106,40 @@ export default function DriverPayroll() {
       }
 
       // Step 2: Compute periods for determined pay cycle and find the right period index
-      const year = new Date().getFullYear();
-      const periods = calculateAllPeriods(year, determinedPayCycle);
+      let year = new Date().getFullYear();
+      let periods = calculateAllPeriods(year, determinedPayCycle);
       let determinedPeriodIndex = 0;
       const today = new Date();
+
+      // JANUARY ROLLOVER (owner request Jan 1 2027): "the Payroll page, and Admin
+      // Metrics default to the previous year if the last payroll for the previous
+      // year is not yet finalized and the current month is Jan." January's first
+      // period is empty, so opening on it hides a December cycle that still needs
+      // finishing. Only the year's OWN last period counts (a weekly cycle's last
+      // period can spill into January, so it is matched on the period bounds).
+      let openedOnPreviousYear = false;
+      if (today.getMonth() === 0) {
+        try {
+          const rollover = await previousYearRollover(today);
+          if (rollover.applies) {
+            const prevPeriods = calculateAllPeriods(rollover.year, determinedPayCycle);
+            const lastPrev = prevPeriods[prevPeriods.length - 1];
+            const lastStart = lastPrev ? toLocalYMD(lastPrev.start) : null;
+            const lastEnd = lastPrev ? toLocalYMD(lastPrev.end) : null;
+            const scoped = (rollover.rows || []).filter((r) =>
+              r && (!lastStart || (r.pay_period_start === lastStart && r.pay_period_end === lastEnd))
+            );
+            if (scoped.length > 0 && scoped.some((r) => !isPayrollAdminFinalized(r))) {
+              year = rollover.year;
+              periods = prevPeriods;
+              determinedPeriodIndex = Math.max(0, prevPeriods.length - 1);
+              openedOnPreviousYear = true;
+            }
+          }
+        } catch (e) {
+          console.warn('⚠️ [DriverPayroll] January rollover check failed:', e);
+        }
+      }
 
       // Determine the closest relevant index for today within this year's periods
       const todayStr = toLocalYMD(today);
@@ -2140,7 +2167,9 @@ export default function DriverPayroll() {
       }
 
       // Step 3: Read offline Payroll records and prefer previous period only when the whole cycle is still not admin finalized
+      // (skipped when the January rollover already opened last year's last period)
       try {
+        if (openedOnPreviousYear) throw new Error('rollover decided the period');
         // Oct 15 fix: the store is 'payroll' (offlineDB.STORES.PAYROLL) — the old
         // 'payroll_records' name threw "object store was not found" on EVERY device.
         // OWNER SPEC (Nov 30 2026): read only the CURRENT pay period (plus the
@@ -2162,8 +2191,7 @@ export default function DriverPayroll() {
           today
         });
       } catch (e) {
-        determinedPeriodIndex = idxClose;
-        console.warn('⚠️ [DriverPayroll] Could not read offline payroll records:', e);
+        if (!openedOnPreviousYear) determinedPeriodIndex = idxClose;
       }
 
       // Set all state at once to avoid double-renders
