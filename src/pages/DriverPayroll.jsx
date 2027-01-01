@@ -23,6 +23,16 @@ import { toDateOnlyStr } from '@/components/utils/dateOnly';
 import { countDeliveryUnits } from '@/components/payroll/payrollDeliveryUnits';
 import { getDeviceIdentifier } from '@/components/utils/userSettingsManager';
 import MobileBottomActions from '@/components/payroll/MobileBottomActions';
+import {
+  PAYROLL_SYNC_FRESH_MS,
+  readLocalStamp,
+  writeLocalStamp,
+  localStampIsFresh,
+  readOnlineStamp,
+  bumpOnlineStamp,
+  adoptOnlineStamp,
+  clearLocalStamp,
+} from '@/components/payroll/payrollSyncStamp';
 import { isPayrollAdminFinalized, previousYearRollover } from '@/components/payroll/previousYearRollover';
 
 // Local date helper (device timezone, no UTC offset)
@@ -35,21 +45,9 @@ import { isPayrollAdminFinalized, previousYearRollover } from '@/components/payr
 // held only in memory, so any reload, remount or rate-limit retry re-ran the
 // January default and pulled the page back to December. The pick is remembered for
 // the session and wins over every default.
-// OWNER SPEC (Jan 1 2027): "The Payroll page is supposed to pull from the IDB data
-// first always, then check to see if the data has been synced recently." One stamp
-// per year+city records the last SUCCESSFUL server sync, so a period change that
-// crosses into another year renders from IDB and skips the network entirely while
-// that stamp is still fresh.
-const PAYROLL_SYNC_FRESH_MS = 5 * 60 * 1000;
-const payrollSyncStampKey = (year, cityId) => `rxdeliver_payroll_sync_at:${year}:${cityId}`;
-
-const readPayrollSyncStamp = (year, cityId) => {
-  try { return Number(localStorage.getItem(payrollSyncStampKey(year, cityId))) || 0; } catch (_) { return 0; }
-};
-
-const writePayrollSyncStamp = (year, cityId) => {
-  try { localStorage.setItem(payrollSyncStampKey(year, cityId), String(Date.now())); } catch (_) { /* private mode */ }
-};
+// OWNER SPEC (Jan 1 2027): the payroll sync stamp is now an opaque TOKEN shared
+// through AppSettings (see payrollSyncStamp.jsx) instead of a device clock, so two
+// devices can compare state and skip the gather entirely when they match.
 
 const PERIOD_PICK_KEY = 'rx_payroll_manual_period_pick';
 
@@ -1321,7 +1319,7 @@ export default function DriverPayroll() {
   // instantly and resync quietly behind it.
   const getPayrollPageCacheKey = useCallback((year, cityId) => `payroll-page-v1-${year}-${cityId}`, []);
 
-  const saveOfflinePayroll = useCallback(async (year, cityId, data) => {
+  const saveOfflinePayroll = useCallback(async (year, cityId, data, syncToken = null) => {
     if (!year || !cityId || !data) return;
     try {
       await offlineDB.save(offlineDB.STORES.PAYROLL_PAGE_CACHE, {
@@ -1329,6 +1327,10 @@ export default function DriverPayroll() {
         year: parseInt(year, 10),
         city_id: cityId,
         payrollData: data,
+        // OWNER DESIGN (Jan 1 2027): the IDB copy carries the same stamp as the
+        // payload it holds, written in the same record, so a device can never claim
+        // "current" while holding rows from an older stamp.
+        sync_token: syncToken || null,
         saved_date: new Date().toISOString()
       });
     } catch (e) {
@@ -1346,6 +1348,10 @@ export default function DriverPayroll() {
       // Only apply when it matches the requested selection and there is no
       // newer live data for this exact selection already rendered.
       if (data.__cacheKey !== cacheKey) return false;
+      // The stamp this payload was written with is the only stamp this device may
+      // claim: adopt it, or clear the local stamp so a gather has to run.
+      if (cached?.sync_token) writeLocalStamp(year, cityId, cached.sync_token);
+      else clearLocalStamp(year, cityId);
       setPayrollData((prev) => (!prev || prev?.__cacheKey !== cacheKey) ? data : prev);
       setPayrollRecords(data?.payrollRecords || []);
       setLoadedFromOffline(true);
@@ -1698,8 +1704,10 @@ export default function DriverPayroll() {
     lastFetchSignatureRef.current = '';
     setPayrollData((prev) => keepLastGoodPayrollPayload(prev, next));
     setPayrollRecords((prev) => keepLastGoodPayrollRecords(prev, next.payrollRecords));
-    saveOfflinePayroll(selectedYear, selectedCityId, next);
-    writePayrollSyncStamp(selectedYear, selectedCityId);
+    // Adopt the shared token (or mint the first one) BEFORE the payload lands, so
+    // the IDB record and the stamp describe the same state.
+    const _syncToken = await adoptOnlineStamp(selectedYear, selectedCityId, 'gather').catch(() => null);
+    saveOfflinePayroll(selectedYear, selectedCityId, next, _syncToken);
     // Keep the history host's markers in step with what just landed.
     try { persistPayrollCyclesToIdb(selectedYear, next.payrollRecords).catch(() => {}); } catch (_) {}
     return next;
@@ -1880,6 +1888,9 @@ export default function DriverPayroll() {
     setIsRefreshing(true);
     console.log('🔄 [DriverPayroll] Manual refresh triggered');
     try {
+      // OWNER DESIGN (Jan 1 2027): a manual sync publishes a NEW shared token, so
+      // every other device sees a changed stamp and pulls this update once.
+      bumpOnlineStamp(selectedYear, selectedCityId, 'manual-sync').catch(() => {});
       // Owner directive Oct 30 2026: Refresh re-checks the SELECTED pay cycle's
       // own months (finalized or not), plus the current cycle, and asks the
       // server for live entity data instead of the cached summary.
@@ -1942,8 +1953,7 @@ export default function DriverPayroll() {
     onDemandFetchedRef.current.add(demandKey);
     // The stamp already covers this year+city: the months are simply empty (a
     // cycle with no stops), not missing, so do not spend a read on them.
-    const _demandStamp = readPayrollSyncStamp(selectedYear, selectedCityId);
-    if (_demandStamp > 0 && (Date.now() - _demandStamp) < PAYROLL_SYNC_FRESH_MS) return;
+    if (localStampIsFresh(selectedYear, selectedCityId)) return;
     console.log(`📥 [DriverPayroll] On-demand period sync: missing month(s) [${missing.join(',')}] for ${demandKey}`);
     fetchPayroll(false, true, { refreshMonths: missing }).catch((e) => {
       console.warn('⚠️ [DriverPayroll] On-demand period sync failed:', e?.message || e);
@@ -2030,11 +2040,21 @@ export default function DriverPayroll() {
       const gotOffline = await loadOfflinePayroll(selectedYear, selectedCityId).catch(() => false);
       if (cancelled) return;
       const offlineBase = (gotOffline && typeof gotOffline === 'object') ? gotOffline : null;
-      // IDB is on screen now. Only reach for the network when this year+city has
-      // not been synced inside the freshness window — a period change that crosses
-      // a year must not cost a payroll read (and must not 429).
-      const _stamp = readPayrollSyncStamp(selectedYear, selectedCityId);
-      if (offlineBase && _stamp > 0 && (Date.now() - _stamp) < PAYROLL_SYNC_FRESH_MS) return;
+      // IDB is on screen now. Two cheap gates before any gather:
+      //   1. the local stamp is inside the 5-minute window → no read at all;
+      //   2. past it, ONE tiny stamp read: if the shared token still equals this
+      //      device's token the IDB copy IS current, so no gather (owner spec:
+      //      "if the stamps match then no sync is done").
+      if (offlineBase && localStampIsFresh(selectedYear, selectedCityId)) return;
+      if (offlineBase) {
+        const _local = readLocalStamp(selectedYear, selectedCityId);
+        const _online = await readOnlineStamp(selectedYear, selectedCityId).catch(() => null);
+        if (cancelled) return;
+        if (_local?.token && _online && _local.token === _online) {
+          writeLocalStamp(selectedYear, selectedCityId, _online); // restart the window
+          return;
+        }
+      }
       // Owner Oct 15: sync right after load covers ONLY the current pay cycle
       // (1-2 months). Historical cycles are owned by the payroll history host
       // (Editor → PWA fallback, payrollHistorySync.js) — client devices never
@@ -2058,8 +2078,7 @@ export default function DriverPayroll() {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       // Never re-read what the stamp already calls fresh (refocus right after a
       // sync used to cost a second gather and push the read budget over).
-      const stamp = readPayrollSyncStamp(selectedYear, selectedCityId);
-      if (stamp > 0 && (Date.now() - stamp) < PAYROLL_SYNC_FRESH_MS) return;
+      if (localStampIsFresh(selectedYear, selectedCityId)) return;
       fetchPayroll(true, false, { refreshMonths: getCurrentPayrollCycleMonths(selectedYear, payPeriod) }).catch(() => {});
     };
     const SYNC_EVERY_MS = 5 * 60 * 1000;
@@ -2636,6 +2655,39 @@ export default function DriverPayroll() {
       window.removeEventListener('payrollRecordsUpdated', handlePayrollUpdated);
     };
   }, [currentPeriod]);
+
+  // OWNER DESIGN (Jan 1 2027): "any device that recieves a WS update for the
+  // payroll should also recieve that same stamp." The shared token decides it: if
+  // it still matches this device's token the event needs no gather at all, and if
+  // it moved this device pulls the new state once and adopts the new stamp.
+  const stampPullRef = useRef({ token: '', at: 0 });
+  useEffect(() => {
+    if (!hasInitialized || !isPayrollPageActive || !selectedCityId) return undefined;
+    let cancelled = false;
+    const checkStamp = async () => {
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (fetchPayrollInFlightRef.current) return;
+      const online = await readOnlineStamp(selectedYear, selectedCityId).catch(() => null);
+      if (cancelled || !online) return;
+      const local = readLocalStamp(selectedYear, selectedCityId);
+      if (local?.token && local.token === online) return;
+      if (stampPullRef.current.token === online && Date.now() - stampPullRef.current.at < 60000) return;
+      stampPullRef.current = { token: online, at: Date.now() };
+      console.log('🔁 [DriverPayroll] payroll stamp moved — pulling once');
+      fetchPayroll(true, false, { refreshMonths: getCurrentPayrollCycleMonths(selectedYear, payPeriod) }).catch(() => {});
+    };
+    const onEvent = () => { setTimeout(checkStamp, 1200); };
+    window.addEventListener('payrollUpdated', onEvent);
+    window.addEventListener('payrollRecordsUpdated', onEvent);
+    window.addEventListener('payrollSyncStampChanged', onEvent);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('payrollUpdated', onEvent);
+      window.removeEventListener('payrollRecordsUpdated', onEvent);
+      window.removeEventListener('payrollSyncStampChanged', onEvent);
+    };
+  }, [hasInitialized, isPayrollPageActive, selectedCityId, selectedYear, payPeriod, fetchPayroll]);
 
   // Share now produces the full payroll PDF (complete data document) instead
   // of a screen snapshot — snapshots could not reliably capture the whole

@@ -40,6 +40,7 @@ import { normalizePayrollWrite, getPayableAmount, getBasePay, getStillOwed } fro
 import { applyStillOwedToNotes } from './stillOwedNote';
 import { applyRolloverToNotes, nextPayPeriodFor, hasRolloverLine, rolloverSignedAmount, clearRolloverLines } from './forwardPayrollNote';
 import { toDateOnlyStr } from '@/components/utils/dateOnly';
+import { bumpOnlineStamp } from '@/components/payroll/payrollSyncStamp';
 import { isAfterHoursPickupStop, isAfterHoursDeliveryStop } from './payrollDeliveryUnits';
 import { getActiveDeductionsForPeriod, formatDeductionDateRange, normalizeDate, recurringDeductionKey, applyRecurringOverrides } from '../utils/deductionHelpers';
 import { edmontonTodayKey } from '@/components/utils/albertaTime';
@@ -1796,6 +1797,12 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
       if (onPayrollRecordsChange) onPayrollRecordsChange(merged);
       // Wake the sidebar badge: its IDB-first read must re-read the new amount
       window.dispatchEvent(new CustomEvent('payrollRecordsUpdated'));
+      // OWNER DESIGN (Jan 1 2027): whichever device writes payroll publishes a new
+      // shared stamp, so another device viewing payroll pulls this update.
+      if (selectedCityId) {
+        bumpOnlineStamp(currentPeriod?.start?.getFullYear?.() || new Date().getFullYear(), selectedCityId, 'payroll-write')
+          .catch(() => {});
+      }
     })();
     return () => {cancelled = true;};
   }, [payrollData, payrollRecords, monthlyAppFeeBaseTotal, isPeriodEndOfMonth, allPayrollRecords, currentUser, periodStartStr, periodEndStr]);
