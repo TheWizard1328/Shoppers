@@ -64,9 +64,13 @@ ok(/const zeroPaidArrears = !paidNow && showZeroPaidArrears && periodNet > 0\.00
 // and the Paid field locked from being edited."
 ok(/const forwardedForCard = isVarianceForwardedFor\(driverKey\);/.test(card), 'the card knows it was forwarded (same predicate as the pill)');
 ok(/\{\(canEditPaid \|\| forwardedForCard\) &&\s*\n\s*<tr className="text-label" data-period-paid-row="true">/.test(card), 'the Paid row stays visible so the amount can still be read');
-ok(/disabled=\{forwardedForCard\}/.test(card), 'the desktop Paid box is locked');
+ok(/const paidAtNet = Number\(cardNet\) > 0\.005 && paidMatchesNet\(paidValue, cardNet\);/.test(card), 'the desktop box knows when Paid has reached Net');
+ok(/const paidLocked = \(forwardedForCard \|\| paidAtNet\) && !paidIsFocused;/.test(card), 'forwarded or paid in full locks it, never mid-keystroke');
+ok(/disabled=\{paidLocked\}/.test(card), 'the desktop Paid box is locked');
 ok(/\{canEditPaid && !forwardedForCard \?/.test(card), 'the desktop + and green check are hidden');
-ok(/disabled=\{isVarianceForwarded\}/.test(mobile), 'the mobile Paid box is locked');
+ok(/const paidAtNet = periodNet > 0\.005 && paidMatchesNet\(Number\.parseFloat\(paidDraft \|\| '0'\) \|\| 0, periodNet\);/.test(mobile), 'the phone box knows when Paid has reached Net');
+ok(/const paidFieldLocked = \(isVarianceForwarded \|\| paidAtNet\) && !paidFocused;/.test(mobile), 'forwarded or paid in full locks it, never mid-keystroke');
+ok(/disabled=\{paidFieldLocked\}/.test(mobile), 'the mobile Paid box is locked');
 ok(/driverHasConfirmed && !isVarianceForwarded && !paidMatchesNet/.test(mobile), 'the mobile + is hidden');
 ok(/driverHasConfirmed && !isVarianceForwarded && paidIsShort/.test(mobile), 'the mobile green check is hidden');
 

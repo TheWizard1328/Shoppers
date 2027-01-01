@@ -3141,13 +3141,22 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                       const paidRaw = getPaidDraftValue(driverKey, parsePaidAmount(edit.paidAmount, paidBase));
                                       const paidValue = parsePaidAmount(paidRaw, paidBase);
                                       const paidIsFocused = paidFocusedKey === driverKey;
+                                      // OWNER (Jan 1 2027): "we also need to make sure that once
+                                      // the paid amount is equal to the net the paid field gets
+                                      // locked too." Paid in full settles the box the same way a
+                                      // forward does. The lock stands down while the box is
+                                      // focused so the keystroke that completes the amount is
+                                      // never swallowed before its blur save runs.
+                                      const paidAtNet = Number(cardNet) > 0.005 && paidMatchesNet(paidValue, cardNet);
+                                      const paidLocked = (forwardedForCard || paidAtNet) && !paidIsFocused;
                                       return (
                                         <div className="w-full">
                                           <Input
                                             type="text"
                                             inputMode="numeric"
-                                            disabled={forwardedForCard}
-                                            title={forwardedForCard ? 'This cycle was forwarded to the next pay cycle, so Paid is locked' : undefined}
+                                            disabled={paidLocked}
+                                            title={forwardedForCard ? 'This cycle was forwarded to the next pay cycle, so Paid is locked'
+                                              : paidAtNet ? 'Paid matches Net, so Paid is locked' : undefined}
                                             value={paidIsFocused ? paidRaw : formatPayrollAmount(paidValue)}
                                             onFocus={(e) => {
                                               paidRefreshPauseRef.current[driverKey] = true;

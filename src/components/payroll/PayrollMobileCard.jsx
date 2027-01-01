@@ -202,6 +202,12 @@ export default function PayrollMobileCard({
     deductions: payrollRecord?.deductions || data?.deductionsArray || [],
     appFeeAmount: periodAppFee
   });
+  // OWNER (Jan 1 2027): "we also need to make sure that once the paid amount is
+  // equal to the net the paid field gets locked too." Paid in full settles the box
+  // like a forward does; the lock stands down while the box is focused so the
+  // keystroke that completes the amount still reaches its blur save.
+  const paidAtNet = periodNet > 0.005 && paidMatchesNet(Number.parseFloat(paidDraft || '0') || 0, periodNet);
+  const paidFieldLocked = (isVarianceForwarded || paidAtNet) && !paidFocused;
 
   // PROJECTION (owner request Dec 17 2026). Display only: it never touches the
   // Paid box, Finalize, the PDF or the saved Payroll record. Scalars only in the
@@ -464,8 +470,9 @@ export default function PayrollMobileCard({
                     inputMode="decimal"
                     // OWNER (Jan 1 2027): a forwarded cycle locks Paid; the + and the
                     // green check are hidden beside it.
-                    disabled={isVarianceForwarded}
-                    title={isVarianceForwarded ? 'This cycle was forwarded to the next pay cycle, so Paid is locked' : undefined}
+                    disabled={paidFieldLocked}
+                    title={isVarianceForwarded ? 'This cycle was forwarded to the next pay cycle, so Paid is locked'
+                      : paidAtNet ? 'Paid matches Net, so Paid is locked' : undefined}
                     value={paidFocused ? paidDraft : formatPayrollAmount(Number.parseFloat(paidDraft || '0') || 0)}
                     onFocus={(e) => { setPaidFocused(true); e.target.select(); }}
                     onChange={(e) => setPaidDraft(e.target.value.replace(/[^0-9.]/g, ''))}
