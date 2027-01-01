@@ -5,7 +5,6 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import CompanyFilterSelect from '@/components/common/CompanyFilterSelect';
 import { useCompanyStoreScope } from '@/components/utils/companyScope';
 import { BarChart3, DollarSign, Store, Package, RefreshCw, TrendingUp, Users, Truck, Share2, Download } from 'lucide-react';
 import { toast } from 'sonner';
@@ -1358,7 +1357,11 @@ export default function AdminMetrics() {
       }
       </div>
       <div id="admin-metrics-controls" className="flex items-center gap-1.5 md:gap-2 flex-nowrap overflow-x-auto overflow-y-hidden pb-1">
-        <CompanyFilterSelect currentUser={currentUser} />
+        {/* OWNER (Jan 1 2027): "the Admin Metrics does not need the Company filter
+            and should use the company selection from the side bar selection." The
+            page already scopes every number through useCompanyStoreScope, which
+            follows the sidebar pick and its companyChanged event, so the extra
+            control only duplicated the same choice. */}
         <Select value={selectedCityId || ''} onValueChange={handleCityChange}>
           <SelectTrigger ref={citySelectTriggerRef} className="w-[5.5rem] sm:w-[7rem] md:w-[140px]">
             <SelectValue placeholder="Select City" />

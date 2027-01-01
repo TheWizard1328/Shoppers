@@ -109,7 +109,8 @@
     "check:payroll-empty-cycle-columns": "node scripts/check-payroll-empty-cycle-columns.mjs",
     "check:payroll-picked-cycle-sticks": "node scripts/check-payroll-picked-cycle-sticks.mjs",
     "check:payroll-idb-first-sync-stamp": "node scripts/check-payroll-idb-first-sync-stamp.mjs",
-    "check:payroll-shared-sync-stamp": "node scripts/check-payroll-shared-sync-stamp.mjs"
+    "check:payroll-shared-sync-stamp": "node scripts/check-payroll-shared-sync-stamp.mjs",
+    "check:admin-metrics-follows-sidebar-company": "node scripts/check-admin-metrics-follows-sidebar-company.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.77",
