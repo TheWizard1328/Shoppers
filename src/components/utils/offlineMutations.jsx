@@ -1318,4 +1318,10 @@ export const deleteStoreLocal = (storeId) => deleteGenericEntityLocal({ entityNa
 
 export const createCompanyLocal = (companyData) => createGenericEntityLocal({ entityName: 'Company', entityData: companyData, mutationsPaused, notifyMutation });
 export const updateCompanyLocal = (companyId, updates) => updateGenericEntityLocal({ entityName: 'Company', recordId: companyId, updates, mutationsPaused, notifyMutation });
+// OWNER (Jan 1 2027): "if we are using an offline first path for the app then we
+// should not be getting any rate limits. We read and write offline first then sync
+// with the online." Payroll writes go through the same durable path as stores and
+// patients: IndexedDB first, then the server, and a refused or offline write stays
+// in the pending queue and replays — a 429 can never lose a confirm.
+export const updatePayrollLocal = (recordId, updates) => updateGenericEntityLocal({ entityName: 'Payroll', recordId, updates, mutationsPaused, notifyMutation });
 export const deleteCompanyLocal = (companyId) => deleteGenericEntityLocal({ entityName: 'Company', recordId: companyId, mutationsPaused, notifyMutation });

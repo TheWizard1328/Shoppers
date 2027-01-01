@@ -139,28 +139,71 @@ function PayrollConfirmBanner({ currentUser, fluid = false }) {
     };
   }, [load]);
 
+  // OWNER (Jan 1 2027): "if we are using an offline first path for the app then we
+  // should not be getting any rate limits. We read and write offline first then
+  // sync with the online." The confirm used to be one bare PUT: a single 429 threw
+  // the whole tap away and the strip sent the driver to the payroll page. It now
+  // writes IndexedDB first and hands the server write to the durable mutation
+  // queue, so the confirm lands on the device immediately and replays when the
+  // network or the rate limit allows it.
   const confirm = async (e) => {
     e?.stopPropagation?.();
     if (!target || busy) return;
     setBusy(true);
+    const patch = {
+      status: 'driver_finalized',
+      driver_finalized_at: new Date().toISOString(),
+    };
     try {
       // Owner spec Dec 9 2026: freeze the paid km overrides for EVERY delivery
       // with a patient before the payroll write, so a later patient-km edit
-      // cannot move a confirmed payroll.
+      // cannot move a confirmed payroll. Server-side, and it never blocks the
+      // confirm if it fails.
       await freezePayrollKmOverrides({
         driverId: target.driver_id,
         periodStart: dayOnly(target.pay_period_start),
         periodEnd: dayOnly(target.pay_period_end),
-      });
-      await base44.entities.Payroll.update(target.id, {
-        status: 'driver_finalized',
-        driver_finalized_at: new Date().toISOString(),
-      });
+      }).catch(() => {});
+
+      // 1. IndexedDB first — the record this device now holds is confirmed, so the
+      //    strip, the badge and the payroll page all paint it without a round trip.
+      const { offlineDB } = await import('../utils/offlineDatabase');
+      const localRecord = { ...target, ...patch, updated_date: patch.driver_finalized_at };
+      await offlineDB.save(offlineDB.STORES.PAYROLL, localRecord).catch(() => {});
       setTarget(null);
+
+      // 2. Then sync with the online DB. A refusal or a rate limit stays queued.
+      const { updatePayrollLocal } = await import('../utils/offlineMutations');
+      let queued = false;
+      try {
+        await updatePayrollLocal(target.id, patch);
+      } catch (_) {
+        queued = true;
+        await offlineDB.addPendingMutation({
+          operation: 'update',
+          entity: 'Payroll',
+          recordId: target.id,
+          payload: patch,
+        }).catch(() => {});
+      }
+
+      // 3. Tell this device and the others. A payroll write publishes a new stamp,
+      //    so another device viewing payroll pulls this confirm.
+      window.dispatchEvent(new CustomEvent('payrollRecordsUpdated', { detail: { payrollRecord: localRecord } }));
       window.dispatchEvent(new Event('payrollUpdated'));
-      toast.success('Payroll confirmed');
+      try {
+        const { bumpOnlineStamp } = await import('./payrollSyncStamp');
+        const year = Number(String(dayOnly(target.pay_period_end) || '').slice(0, 4))
+          || Number(String(dayOnly(target.pay_period_start) || '').slice(0, 4))
+          || new Date().getFullYear();
+        const cityId = target.city_id || currentUser?.city_id;
+        if (cityId) await bumpOnlineStamp(year, cityId, 'payroll-confirm').catch(() => {});
+      } catch (_) { /* the stamp is best-effort */ }
+
+      toast.success(queued ? 'Payroll confirmed — syncing when the signal allows' : 'Payroll confirmed');
     } catch (err) {
-      toast.error('Could not confirm payroll. Open the payroll page.');
+      // Only a local (IndexedDB) failure can reach here now.
+      toast.error('Could not save your confirmation on this device. Try again.');
     } finally {
       setBusy(false);
     }

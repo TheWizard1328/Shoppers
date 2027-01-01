@@ -28,9 +28,19 @@ const MAX_MUTATION_RETRIES = 3;
 // never recorded the break and the time had to be fixed by hand. Duty status is
 // payroll data, so it keeps retrying far longer than ordinary mutations.
 const DRIVER_STATUS_MAX_RETRIES = 10;
+// OWNER (Jan 1 2027): "if we are using an offline first path for the app then we
+// should not be getting any rate limits. We read and write offline first then sync
+// with the online." A driver's payroll confirmation is payroll data exactly like a
+// duty-status change, and losing it means the driver is chased for a payroll he
+// already confirmed — so a queued Payroll write is never abandoned after 3 tries.
+const PAYROLL_MAX_RETRIES = 10;
 const _recordMutationFailure = async (mutation, isRateLimit = false) => {
   const attempt = (mutation?.retryCount || 0) + 1;
-  const maxAttempts = mutation?.driverStatusTransition ? DRIVER_STATUS_MAX_RETRIES : MAX_MUTATION_RETRIES;
+  const maxAttempts = mutation?.driverStatusTransition
+    ? DRIVER_STATUS_MAX_RETRIES
+    : mutation?.entity === 'Payroll'
+      ? PAYROLL_MAX_RETRIES
+      : MAX_MUTATION_RETRIES;
   if (attempt >= maxAttempts) {
     console.warn(`⚠️ [OfflineSync] abandoning mutation ${mutation?.entity}:${mutation?.recordId} after ${attempt} attempts — user actions will re-apply any still-needed change`);
     await offlineDB.removePendingMutation(mutation.mutationId).catch(() => {});

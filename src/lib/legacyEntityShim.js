@@ -52,6 +52,7 @@ export const Company = entityProxy('Company');
 export const Delivery = entityProxy('Delivery');
 export const InterStoreLocation = entityProxy('InterStoreLocation');
 export const Patient = entityProxy('Patient');
+export const Payroll = entityProxy('Payroll');
 export const RxTempLogs = entityProxy('RxTempLogs');
 export const Store = entityProxy('Store');
 export const UserSettings = entityProxy('UserSettings');

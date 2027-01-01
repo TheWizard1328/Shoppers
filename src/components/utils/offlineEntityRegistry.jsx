@@ -5,6 +5,7 @@ import { City } from '@/entities/City';
 import { Store } from '@/entities/Store';
 import { Company } from '@/entities/Company';
 import { InterStoreLocation } from '@/entities/InterStoreLocation';
+import { Payroll } from '@/entities/Payroll';
 
 export const OFFLINE_ENTITY_STORE_KEYS = {
   Patient: 'PATIENTS',
@@ -14,6 +15,7 @@ export const OFFLINE_ENTITY_STORE_KEYS = {
   Store: 'STORES',
   Company: 'COMPANIES',
   InterStoreLocation: 'INTER_STORE_LOCATIONS',
+  Payroll: 'PAYROLL',
   DemoPatient: 'PATIENTS',
   DemoRoute: 'DELIVERIES',
   DemoAppUser: 'APP_USERS',
@@ -29,10 +31,11 @@ export const OFFLINE_SYNC_ENTITY_CLIENTS = {
   City,
   Store,
   Company,
-  InterStoreLocation
+  InterStoreLocation,
+  Payroll
 };
 
-export const OFFLINE_MUTATION_ENTITY_NAMES = ['Patient', 'Delivery', 'AppUser', 'City', 'Store', 'Company'];
+export const OFFLINE_MUTATION_ENTITY_NAMES = ['Patient', 'Delivery', 'AppUser', 'City', 'Store', 'Company', 'Payroll'];
 
 export const getOfflineStoreName = (offlineDB, entityName) => {
   const storeKey = OFFLINE_ENTITY_STORE_KEYS[entityName];
