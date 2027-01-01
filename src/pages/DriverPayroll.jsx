@@ -29,6 +29,25 @@ import { isPayrollAdminFinalized, previousYearRollover } from '@/components/payr
 // ── Keep-last-good payload guards (owner report Jan 1 2027) ──────────────────
 // A thin or failed payroll read must never replace a populated payload: that is
 // the show-clear-show flicker the owner sees 3-5 times when opening the page.
+// OWNER REPORT (Jan 1 2027): "if I get this message when selecting the current Pay
+// period, Jan 1 to 15 2027, the payroll stays on that period, but more often then
+// not it keeps bouncing back to Dec 16-31 2026 still." A hand-picked cycle was
+// held only in memory, so any reload, remount or rate-limit retry re-ran the
+// January default and pulled the page back to December. The pick is remembered for
+// the session and wins over every default.
+const PERIOD_PICK_KEY = 'rx_payroll_manual_period_pick';
+
+const readPeriodPick = () => {
+  try { return JSON.parse(sessionStorage.getItem(PERIOD_PICK_KEY) || 'null'); } catch (_) { return null; }
+};
+
+const writePeriodPick = (pick) => {
+  try {
+    if (pick) sessionStorage.setItem(PERIOD_PICK_KEY, JSON.stringify(pick));
+    else sessionStorage.removeItem(PERIOD_PICK_KEY);
+  } catch (_) { /* private mode — the in-memory ref still holds it */ }
+};
+
 const payrollPayloadHasContent = (d) =>
   !!(d && ((d.deliveries?.length || 0) > 0 || (d.drivers?.length || 0) > 0 || (d.payrollRecords?.length || 0) > 0));
 
@@ -1039,6 +1058,7 @@ export default function DriverPayroll() {
     isManualChangeRef.current = true;
     manualCycleOverrideRef.current = true;
     manualPeriodPickRef.current = false;
+    writePeriodPick(null);
 
     const shouldClassify = newPayPeriod === 'weekly' || newPayPeriod === 'biweekly';
     const effectiveYear = shouldClassify ? getClassificationYearForDate(new Date(), newPayPeriod) : selectedYear;
@@ -1923,9 +1943,13 @@ export default function DriverPayroll() {
     manualPeriodPickRef.current = true;
     triedPreviousPeriodRef.current = true;
     isManualChangeRef.current = true;
+    const picked = allPeriods[idx];
+    if (picked?.start) {
+      writePeriodPick({ cycle: payPeriod, start: toLocalYMD(picked.start) });
+    }
     setSelectedPeriodIndex(idx);
     setTimeout(() => { isManualChangeRef.current = false; }, 400);
-  }, []);
+  }, [allPeriods, payPeriod]);
 
   // Navigation handlers - must be useCallback
   const goToPrevPeriod = useCallback(() => {
@@ -2270,9 +2294,19 @@ export default function DriverPayroll() {
       const _chosenPeriod = periods[determinedPeriodIndex] || periods[periods.length - 1];
       const _combinedPeriods = calculateAllPeriods(years[0], determinedPayCycle)
         .concat(...years.slice(1).map((y) => calculateAllPeriods(y, determinedPayCycle)));
-      const _combinedIdx = _chosenPeriod
+      let _combinedIdx = _chosenPeriod
         ? _combinedPeriods.findIndex((p) => p.start.getTime() === _chosenPeriod.start.getTime())
         : -1;
+      // A cycle the owner picked by hand outranks the January default, the
+      // unfinalized-cycle preference and the current-cycle guess.
+      const _savedPick = readPeriodPick();
+      if (_savedPick?.cycle === determinedPayCycle && _savedPick?.start) {
+        const _savedIdx = _combinedPeriods.findIndex((p) => toLocalYMD(p.start) === _savedPick.start);
+        if (_savedIdx >= 0) {
+          _combinedIdx = _savedIdx;
+          manualPeriodPickRef.current = true;
+        }
+      }
       setPayPeriod(determinedPayCycle);
       setSelectedPeriodIndex(_combinedIdx >= 0 ? _combinedIdx : 0);
       setSelectedYear(year);
@@ -2368,7 +2402,7 @@ export default function DriverPayroll() {
       reconcileTargetRef.current = targetKey;
       manualCycleOverrideRef.current = false; // a new driver starts clean
     }
-    if (!targetDriverId || manualCycleOverrideRef.current) return;
+    if (!targetDriverId || manualCycleOverrideRef.current || manualPeriodPickRef.current) return;
     const targetAppUser = payrollData.appUsers.find(
       (au) => au?.user_id === targetDriverId || au?.id === targetDriverId
     );
@@ -2401,8 +2435,10 @@ export default function DriverPayroll() {
   useEffect(() => {
     if (!hasInitialized || !payrollData || allPeriods.length === 0) return;
 
-    // Skip auto-selection during manual navigation
-    if (isManualChangeRef.current) return;
+    // Skip auto-selection during manual navigation, and for good once the owner
+    // picked a cycle by hand (owner report Jan 1 2027: the page kept bouncing
+    // back to Dec 16-31 after picking Jan 1-15).
+    if (isManualChangeRef.current || manualPeriodPickRef.current) return;
 
     // Use full-year records if available to evaluate previous period; fallback to current state
     const allRecords = payrollData?.payrollRecords || payrollRecords || [];

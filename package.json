@@ -106,7 +106,8 @@
     "check:payroll-three-sources-agree": "node scripts/check-payroll-three-sources-agree.mjs",
     "check:payroll-badge-live-and-cycle-sync": "node scripts/check-payroll-badge-live-and-cycle-sync.mjs",
     "check:payroll-cycle-picker-spans-years": "node scripts/check-payroll-cycle-picker-spans-years.mjs",
-    "check:payroll-empty-cycle-columns": "node scripts/check-payroll-empty-cycle-columns.mjs"
+    "check:payroll-empty-cycle-columns": "node scripts/check-payroll-empty-cycle-columns.mjs",
+    "check:payroll-picked-cycle-sticks": "node scripts/check-payroll-picked-cycle-sticks.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.77",
