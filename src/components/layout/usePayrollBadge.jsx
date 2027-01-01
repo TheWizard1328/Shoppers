@@ -88,7 +88,17 @@ export function usePayrollBadge(currentUser, appUsers, dataLoaded) {
           // OWNER SPEC (Nov 30 2026): the badge only needs THIS driver's pay
           // period, so read it by index instead of getAll(payroll). The full
           // store scan was one of the two 6s IDB timeouts on dashboard boot.
-          const match = await offlineDB.getPayrollForDriverPeriod(did, selectedDate);
+          // OWNER REPORT (Jan 1 2027): "the side bar badge drops again to 2087.07"
+          // for Robert while the card and the record both read 2936.12. The
+          // server keeps ONE row per driver+period (the page deletes duplicates),
+          // but a deleted duplicate stays in this device's IDB for ever, and
+          // getPayrollForDriverPeriod returned the FIRST index hit — so the badge
+          // painted the ghost until a forced read replaced it, then the next
+          // non-forced read painted the ghost again. Pick the newest row instead.
+          const matches = (await offlineDB.getByIndex(offlineDB.STORES.PAYROLL, 'driver_id', String(did)).catch(() => [])) || [];
+          const match = (matches || [])
+            .filter((p) => p && p.pay_period_start <= selectedDate && p.pay_period_end >= selectedDate)
+            .sort((a, b) => new Date(b.updated_date || b.created_date || 0) - new Date(a.updated_date || a.created_date || 0))[0] || null;
           if (match) {
             // OWNER SPEC (Oct 26 2026): a matched pay period with $0 (or negative)
             // must STILL show — the old `|| null` zero-eater hid the badge for $0.
@@ -106,10 +116,26 @@ export function usePayrollBadge(currentUser, appUsers, dataLoaded) {
         if (ps && ps.length > 0) {
           await offlineDB.bulkSave(offlineDB.STORES.PAYROLL, ps);
         }
-        const c = (ps || []).find(p =>
+        const inPeriodRows = (ps || []).filter(p =>
           p.pay_period_start <= selectedDate && p.pay_period_end >= selectedDate
         );
+        const c = inPeriodRows
+          .sort((a, b) => new Date(b.updated_date || b.created_date || 0) - new Date(a.updated_date || a.created_date || 0))[0] || null;
         setCurrentPayrollGrossPay(c ? getPayableAmount(c) : null);
+        // A forced read is the authority: drop any local row for this period the
+        // server no longer has, so the next IDB-first paint cannot show a ghost.
+        if (c) {
+          try {
+            const serverIds = new Set((ps || []).map((p) => String(p.id)));
+            const local = (await offlineDB.getByIndex(offlineDB.STORES.PAYROLL, 'driver_id', String(did)).catch(() => [])) || [];
+            for (const row of local) {
+              if (!row || serverIds.has(String(row.id))) continue;
+              if (row.pay_period_start <= selectedDate && row.pay_period_end >= selectedDate) {
+                await offlineDB.deleteRecord(offlineDB.STORES.PAYROLL, row.id).catch(() => {});
+              }
+            }
+          } catch (_) { /* IDB cleanup is best-effort */ }
+        }
       } catch {
         setCurrentPayrollGrossPay(null);
       }

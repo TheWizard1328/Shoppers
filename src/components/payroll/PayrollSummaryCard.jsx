@@ -1754,12 +1754,24 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
         // finalized/paid records are never touched.
         const storedCents = Math.round((Number(rec.app_fee_amount) || 0) * 100);
         if (Math.abs(storedCents - Math.round(amount * 100)) < 1) continue;
-        try {
-          const updated = await base44.entities.Payroll.update(rec.id, {
-            app_fee_percentage: pct, app_fee_amount: amount
-          });
-          updatedRecords.push(updated || { ...rec, app_fee_percentage: pct, app_fee_amount: amount });
-        } catch (e) {/* skip on failure — retried on next page load */}
+        // OWNER REPORT (Jan 1 2027): Robert's card Net read 2999.57 while the
+        // record still held 2936.12 — the live month-end split (543.15) had not
+        // reached the record because a rate-limited Payroll read (429 at
+        // 06:45:17Z) left this write un-run until the next page load. Retry the
+        // write twice on a short delay so the record converges to the number the
+        // card shows instead of waiting for a reload.
+        let wrote = false;
+        for (let attempt = 0; attempt < 3 && !wrote && !cancelled; attempt++) {
+          try {
+            const updated = await base44.entities.Payroll.update(rec.id, {
+              app_fee_percentage: pct, app_fee_amount: amount
+            });
+            updatedRecords.push(updated || { ...rec, app_fee_percentage: pct, app_fee_amount: amount });
+            wrote = true;
+          } catch (e) {
+            if (attempt < 2) await new Promise((r) => setTimeout(r, 4000 * (attempt + 1)));
+          }
+        }
       }
       if (cancelled || !updatedRecords.length) return;
       try {
