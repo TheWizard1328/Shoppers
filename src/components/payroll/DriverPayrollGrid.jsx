@@ -72,7 +72,7 @@ export default function DriverPayrollGrid({
       type="button"
       onClick={() => setPeriodMenuOpen((v) => !v)}
       aria-expanded={periodMenuOpen}
-      title="Show all payroll cycles for this year"
+      title="All payroll cycles, newest first"
       className={`text-center rounded-lg px-2 py-1 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors ${periodMenuOpen ? 'bg-slate-100 dark:bg-slate-800' : ''}`}
       style={{ minWidth: minWidth }}>
         <div className="flex items-center justify-center gap-1">
@@ -85,7 +85,7 @@ export default function DriverPayrollGrid({
     <div
       className="absolute left-1/2 -translate-x-1/2 mt-1 z-[60000] w-[240px] max-h-[320px] overflow-y-auto rounded-lg border shadow-xl bg-surface border-surface">
           <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-soft border-b border-surface sticky top-0 bg-surface">
-            {selectedYear} {payPeriod} cycles
+            All {payPeriod} cycles
           </div>
           {periodOptions.length === 0 &&
       <div className="px-3 py-2 text-xs text-soft">No cycles</div>
@@ -101,7 +101,7 @@ export default function DriverPayrollGrid({
         className={`w-full text-left px-3 py-1.5 text-xs flex items-center justify-between gap-2 hover:bg-slate-100 dark:hover:bg-slate-800 ${idx === selectedPeriodIndex ? 'bg-emerald-50 dark:bg-emerald-900/30 font-semibold text-emerald-700 dark:text-emerald-300' : 'text-body'}`}>
               <span>{period.label}</span>
               <span className="text-[10px] text-soft whitespace-nowrap">
-                {format(period.start, 'MMM d')} - {format(period.end, 'MMM d')}
+                {format(period.start, 'MMM d')} - {format(period.end, 'MMM d, yyyy')}
               </span>
             </button>
       )}

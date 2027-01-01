@@ -104,7 +104,8 @@
     "check:payroll-badge-no-ghost": "node scripts/check-payroll-badge-no-ghost.mjs",
     "check:january-payroll-rollover": "node scripts/check-january-payroll-rollover.mjs",
     "check:payroll-three-sources-agree": "node scripts/check-payroll-three-sources-agree.mjs",
-    "check:payroll-badge-live-and-cycle-sync": "node scripts/check-payroll-badge-live-and-cycle-sync.mjs"
+    "check:payroll-badge-live-and-cycle-sync": "node scripts/check-payroll-badge-live-and-cycle-sync.mjs",
+    "check:payroll-cycle-picker-spans-years": "node scripts/check-payroll-cycle-picker-spans-years.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.77",

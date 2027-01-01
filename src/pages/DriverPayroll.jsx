@@ -501,15 +501,26 @@ export default function DriverPayroll() {
   }, [currentUser?.id]);
   const isPayrollPageActive = typeof window !== 'undefined' && window.location.pathname.toLowerCase().includes('driverpayroll');
 
+  // OWNER SPEC (Jan 1 2027): "we no longer need the year picker. Lets instead have
+  // the pay cycle picker ... always show all available pay periods for the selected
+  // cycle with the most recent period at the top even if it is a different year."
+  // The window is four calendar years, kept OLDEST -> NEWEST so every index in this
+  // page (chevrons, the previous-period preference, the rollover) keeps its meaning;
+  // only the picker renders it reversed.
   const years = useMemo(() => {
     const currentYear = new Date().getFullYear();
-    return [currentYear, currentYear - 1, currentYear - 2];
+    return [currentYear - 3, currentYear - 2, currentYear - 1, currentYear];
   }, []);
 
   const allPeriods = useMemo(() => {
     if (!payPeriod) return [];
-    return calculateAllPeriods(selectedYear, payPeriod);
-  }, [selectedYear, payPeriod]);
+    // Every cycle of the selected type across the whole window, oldest first.
+    // A cycle that has not started yet is not "available" yet, so the reversed
+    // picker opens on the cycle that is running now (and the one just closed sits
+    // directly under it), never on a future one.
+    const now = new Date();
+    return years.flatMap((y) => calculateAllPeriods(y, payPeriod)).filter((p) => p.start <= now);
+  }, [years, payPeriod]);
 
   // OWNER REPORT (Jan 1 2027): "when I switch to the payroll page i get flickering
   // of the data for all drivers payrolls about 3 to 5 times with data showing then
@@ -1885,6 +1896,14 @@ export default function DriverPayroll() {
       currentPeriod?.start?.getTime?.() ?? null, currentPeriod?.end?.getTime?.() ?? null,
       payrollData?.deliveries, fetchPayroll]);
 
+  // OWNER SPEC (Jan 1 2027): with no year picker, the year is a consequence of the
+  // chosen cycle. Picking a Dec 2026 cycle while the page sat on 2027 must re-fetch
+  // 2026, so selectedYear follows the selected period.
+  useEffect(() => {
+    const y = currentPeriod?.start?.getFullYear?.();
+    if (y && y !== selectedYear) setSelectedYear(y);
+  }, [currentPeriod, selectedYear]);
+
   // Navigation handlers - must be useCallback
   const goToPrevPeriod = useCallback(() => {
     if (selectedPeriodIndex > 0) {
@@ -2222,9 +2241,17 @@ export default function DriverPayroll() {
         if (!openedOnPreviousYear) determinedPeriodIndex = idxClose;
       }
 
-      // Set all state at once to avoid double-renders
+      // Set all state at once to avoid double-renders. The index is computed inside
+      // one year's list; the picker now spans every year, so match the chosen period
+      // by its start date instead of trusting the within-year index.
+      const _chosenPeriod = periods[determinedPeriodIndex] || periods[periods.length - 1];
+      const _combinedPeriods = calculateAllPeriods(years[0], determinedPayCycle)
+        .concat(...years.slice(1).map((y) => calculateAllPeriods(y, determinedPayCycle)));
+      const _combinedIdx = _chosenPeriod
+        ? _combinedPeriods.findIndex((p) => p.start.getTime() === _chosenPeriod.start.getTime())
+        : -1;
       setPayPeriod(determinedPayCycle);
-      setSelectedPeriodIndex(determinedPeriodIndex);
+      setSelectedPeriodIndex(_combinedIdx >= 0 ? _combinedIdx : 0);
       setSelectedYear(year);
       setHasInitialized(true);
 
@@ -2646,24 +2673,6 @@ export default function DriverPayroll() {
                 </SelectContent>
               </Select>
               </div>
-
-              {/* Year Filter */}
-              <Select value={String(selectedYear)} onValueChange={(v) => {
-              React.startTransition(() => {
-                setSelectedYear(Number(v));
-              });
-            }}>
-                <SelectTrigger className="w-[105px] md:w-[130px] text-body bg-surface" style={{ borderColor: 'var(--border-slate-300)' }}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="bg-surface border-surface">
-                  {years.map((year) =>
-                <SelectItem key={year} value={String(year)} className="text-body">
-                      {year}
-                    </SelectItem>
-                )}
-                </SelectContent>
-              </Select>
 
               {/* Driver Filter - filtered by pay cycle type */}
               <Select value={selectedDriverId} onValueChange={(v) => {
