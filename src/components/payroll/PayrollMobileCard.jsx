@@ -462,6 +462,10 @@ export default function PayrollMobileCard({
                   <input
                     type="text"
                     inputMode="decimal"
+                    // OWNER (Jan 1 2027): a forwarded cycle locks Paid; the + and the
+                    // green check are hidden beside it.
+                    disabled={isVarianceForwarded}
+                    title={isVarianceForwarded ? 'This cycle was forwarded to the next pay cycle, so Paid is locked' : undefined}
                     value={paidFocused ? paidDraft : formatPayrollAmount(Number.parseFloat(paidDraft || '0') || 0)}
                     onFocus={(e) => { setPaidFocused(true); e.target.select(); }}
                     onChange={(e) => setPaidDraft(e.target.value.replace(/[^0-9.]/g, ''))}
@@ -498,7 +502,7 @@ export default function PayrollMobileCard({
             <div style={{ borderLeft: '1px solid var(--border-slate-300)' }}></div>
             <div className="flex items-center justify-center">
               <div className="flex items-center gap-[2px]">
-                {(isAdmin || currentUser?.id === data.driver.id) && driverHasConfirmed && !paidMatchesNet(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
+                {(isAdmin || currentUser?.id === data.driver.id) && driverHasConfirmed && !isVarianceForwarded && !paidMatchesNet(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
                   <button
                     type="button"
                     disabled={paidCoversNet(Number.parseFloat(paidDraft || '0') || 0, periodNet)}
@@ -512,7 +516,7 @@ export default function PayrollMobileCard({
                     +
                   </button> :
                   null}
-                {(isAdmin || currentUser?.id === data.driver.id) && driverHasConfirmed && paidIsShort(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
+                {(isAdmin || currentUser?.id === data.driver.id) && driverHasConfirmed && !isVarianceForwarded && paidIsShort(Number.parseFloat(paidDraft || '0') || 0, periodNet) ?
                   <button
                     type="button"
                     data-pay-exact-owed="true"

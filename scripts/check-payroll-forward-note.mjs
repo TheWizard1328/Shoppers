@@ -59,5 +59,16 @@ ok(/lastAppliedPaidRef/.test(mobile), 'a refresh cannot wipe an amount being typ
 ok(/showZeroPaidArrears = false,/.test(mobile), 'the mobile card takes the flag');
 ok(/const zeroPaidArrears = !paidNow && showZeroPaidArrears && periodNet > 0\.005;/.test(mobile), 'the mobile Underpaid line prints at zero paid');
 
+// ── a forwarded cycle is settled: Paid locked, + and check gone ──────────────
+// OWNER (Jan 1 2027): "when forwarded the + and Check buttons should be hidden too
+// and the Paid field locked from being edited."
+ok(/const forwardedForCard = isVarianceForwardedFor\(driverKey\);/.test(card), 'the card knows it was forwarded (same predicate as the pill)');
+ok(/\{\(canEditPaid \|\| forwardedForCard\) &&\s*\n\s*<tr className="text-label" data-period-paid-row="true">/.test(card), 'the Paid row stays visible so the amount can still be read');
+ok(/disabled=\{forwardedForCard\}/.test(card), 'the desktop Paid box is locked');
+ok(/\{canEditPaid && !forwardedForCard \?/.test(card), 'the desktop + and green check are hidden');
+ok(/disabled=\{isVarianceForwarded\}/.test(mobile), 'the mobile Paid box is locked');
+ok(/driverHasConfirmed && !isVarianceForwarded && !paidMatchesNet/.test(mobile), 'the mobile + is hidden');
+ok(/driverHasConfirmed && !isVarianceForwarded && paidIsShort/.test(mobile), 'the mobile green check is hidden');
+
 console.log(`\ncheck:payroll-forward-note — ${fail ? `${fail} failed` : 'all passed'}`);
 process.exit(fail ? 1 : 0);

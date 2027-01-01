@@ -2974,6 +2974,12 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
               // yet the paid field should not be visible" — the admin's view waits
               // for the driver's confirmation too.
               const canEditPaid = canFinalize && driverHasConfirmed && (isAdmin || selectedDriverId === currentUser?.id);
+              // OWNER (Jan 1 2027): "when forwarded the + and Check buttons should be
+              // hidden too and the Paid field locked from being edited." Once the
+              // variance has moved on, this cycle is settled: the Paid row stays visible
+              // so the amount can be read, but the box is disabled and the two payroll
+              // buttons are gone. Same predicate as the Forward pill.
+              const forwardedForCard = isVarianceForwardedFor(driverKey);
               // OWNER (Jan 1 2027): the Forward pill rides on the Underpaid row, and that
               // row now prints on a cycle that is a whole cycle behind even at zero paid.
               // The pill must follow it there without waiting for a confirmed status.
@@ -3117,7 +3123,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                               <td className="text-right">$</td>
                               <td className="text-right" style={{ width: '88px' }}>{formatPayrollAmount(getPeriodNetAmount({ grandTotal: data.grandTotal || 0, taxAmount: data.taxAmount || 0, deductions: edit.deductions || [], bonusPay: edit.bonusPay || 0, appFeeAmount: isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0 }))}</td>
                             </tr>
-                            {canEditPaid &&
+                            {(canEditPaid || forwardedForCard) &&
                                 <tr className="text-label" data-period-paid-row="true">
                               <td className="text-left pr-2 whitespace-nowrap">Paid:</td>
                               <td className="text-right">$</td>
@@ -3140,6 +3146,8 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                                           <Input
                                             type="text"
                                             inputMode="numeric"
+                                            disabled={forwardedForCard}
+                                            title={forwardedForCard ? 'This cycle was forwarded to the next pay cycle, so Paid is locked' : undefined}
                                             value={paidIsFocused ? paidRaw : formatPayrollAmount(paidValue)}
                                             onFocus={(e) => {
                                               paidRefreshPauseRef.current[driverKey] = true;
@@ -3262,10 +3270,12 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
 
                             })() :
                             null}>
-                        {canEditPaid ?
+                        {canEditPaid && !forwardedForCard ?
                             (() => {
                               // OWNER REQUEST (Dec 9 2026): a green check sits next to the
-                              // + on every card, desktop and mobile. It is offered only
+                              // + on every card, desktop and mobile.
+                              // OWNER REQUEST (Jan 1 2027): both are hidden once the cycle
+                              // has been forwarded, with the Paid box locked. It is offered only
                               // while the driver is short, and one click makes Paid equal
                               // exactly what is owed. Both buttons disappear once Paid
                               // matches the Net to the cent.
