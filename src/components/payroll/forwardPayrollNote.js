@@ -9,7 +9,7 @@
 // paid field to the Net amount, which it should not do. Then it inserts
 // 'Unpaid/Over paid from last pay: $[Unpaid Amount]' on the current pay notes. It
 // should not do this on the current cycles notes. But on the next cycles notes it
-// should show, 'Under paid from last pay: $[Amount]' or 'Over paid from last pay:
+// should show, 'Unpaid from last pay: $[Amount]' or 'Over paid from last pay:
 // $[Amount]'."
 //
 // So a Forward tap now does exactly ONE thing: it carries the variance onto the
@@ -74,7 +74,7 @@ export const applyForwardedVarianceToNotes = (notes, amount) =>
 
 /**
  * Note for the pay cycle the money lands on. Underpaid money reads
- * "Under paid from last pay: $X"; money the driver was already given reads
+ * "Unpaid from last pay: $X"; money the driver was already given reads
  * "Over paid from last pay: $X".
  */
 export const applyRolloverToNotes = (notes, signedAmount) =>
