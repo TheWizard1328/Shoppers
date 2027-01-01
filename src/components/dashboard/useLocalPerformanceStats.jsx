@@ -589,7 +589,14 @@ export function useLocalPerformanceStats({
             const _clockMs = isOnDutyNowFinal
               ? (nowMs - _pausedMs) // break time never counts
               : (_frozenAt || nowMs); // frozen at the break / off-duty instant
-            const _liveLeg = isOnDutyNowFinal || !!_frozenAt;
+            // OWNER REPORT (Jan 1 2027): the same record read 15h15 on one
+            // device and a capped 24h on another while the Activity page showed
+            // 8h30 for a CLOSED 09:00-17:30 leg. The card was running a stale
+            // OPEN leg up to the frozen instant. A past date's open leg can never
+            // be live (the Activity page already applies exactly this rule in
+            // DriverActivityTab), so viewing yesterday never inflates the shift.
+            const _isTodayDate = segDate === edmontonTodayKey();
+            const _liveLeg = _isTodayDate && (isOnDutyNowFinal || !!_frozenAt);
             const segMinutes = sharedTotalOnDutyMinutes(dailyRec, _clockMs, { liveOpenSegment: _liveLeg });
 
             // OWNER REPORT (Dec 1 2026): once the shift is frozen (off duty at
@@ -606,7 +613,7 @@ export function useLocalPerformanceStats({
               record: dailyRec,
               isLive: isOnDutyNowFinal,
               pausedMs: _pausedMs,
-              frozenAt: _frozenAt || null,
+              frozenAt: _isTodayDate ? (_frozenAt || null) : null,
               roundUp5: !isOnDutyNowFinal,
               lastText: formatMinutes(cappedMinutes),
             };

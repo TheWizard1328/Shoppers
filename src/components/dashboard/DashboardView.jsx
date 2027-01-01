@@ -26,7 +26,8 @@ import { useHeyDoc } from "@/components/voice/useHeyDoc";
 import HeyDocOverlay from "@/components/voice/HeyDocOverlay";
 import LiveTempBadge from "@/components/dashboard/LiveTempBadge";
 import { TEMP_MONITORING_DISABLED } from '@/components/utils/tempFeatureFlag';
-import { ceilTo5Minutes } from '@/components/utils/driverDutyTime';
+import { ceilTo5Minutes, totalOnDutyMinutes } from '@/components/utils/driverDutyTime';
+import { invalidateDriverDailyActivityCache } from '@/components/utils/driverDailyActivityCache';
 import DashboardDialogs from "@/components/dashboard/DashboardDialogs";
 
 function DashboardView({
@@ -198,6 +199,11 @@ function DashboardView({
   // ALSO: re-trigger FAB map positioning if initial FAB fired with 0 deliveries but now we have data
   const initialDataReadyRef = useRef(null);
   const [finalizedDutyTime, setFinalizedDutyTime] = useState(null);
+  // OWNER REPORT (Jan 1 2027): "as I edit the Driver activity it does not seem to
+  // be updating to the dashboard." A DriverDailyActivity row that changes (the
+  // Activity page save, the duty toggle, a WS broadcast from another device) must
+  // re-run the freeze below, so it carries a version and drops the cached copy.
+  const [driverActivityVersion, setDriverActivityVersion] = useState(0);
   const [immersiveLiveDriverLocation, setImmersiveLiveDriverLocation] = useState(null);
   const [showStopCardCheckboxes, setShowStopCardCheckboxes] = useState(false);
   const [selectedDeliveryIds, setSelectedDeliveryIds] = useState({});
@@ -258,7 +264,35 @@ function DashboardView({
     }
   }, [deliveries, patients, stores, selectedDate, deliveriesWithStopOrder, renderSequence.fabPhaseReady]);
 
+  // Re-run the frozen duty chip whenever a DriverDailyActivity row changes. The
+  // editor writes IDB first and then dispatches this event, so dropping the
+  // memory copy is enough — the next read is the record that was just saved.
+  useEffect(() => {
+    const handler = (event) => {
+      const rec = event?.detail?.record;
+      try {
+        invalidateDriverDailyActivityCache(rec?.driver_id || currentUser?.id, rec?.activity_date);
+      } catch (_) { /* cache is best-effort */ }
+      setDriverActivityVersion((v) => v + 1);
+    };
+    window.addEventListener('driverActivityUpdated', handler);
+    return () => window.removeEventListener('driverActivityUpdated', handler);
+  }, [currentUser?.id]);
+
   // Freeze and display finalized Time on Duty after off-duty or when day is finished
+  // OWNER REPORT (Jan 1 2027): "For Dec 31 2026 Sharuk has 8hr 30min on the
+  // Driver Activity page but the PWA shows 24hrs and the editor shows 15hrs
+  // 15min", and editing the activity never reached the dashboard.
+  // This chip had its OWN duty math: it read the record through the NON-forced
+  // (IDB-first, 5-minute TTL) cache, ran any OPEN segment against Date.now() and
+  // capped the total at 1440. So one stale local copy holding an unclosed 09:00
+  // leg printed 15h15 (09:00 -> the instant the card froze) or a capped 24h,
+  // while the record the Activity page edits holds a CLOSED 09:00-17:30 leg
+  // (8h30). It also never re-ran when that record was saved.
+  // Now it uses the SAME shared math as the Activity page (owner directive
+  // Oct 27 2026: one definition, no drift) and, because this chip only paints a
+  // FINISHED day, an unclosed leg is never live (owner rule Oct 28 2026: a
+  // finished/off-duty shift never keeps counting), so it contributes nothing.
   useEffect(() => {
     if (!currentUser || !isDriver) return;
     const selectedDateStr = format(selectedDate, 'yyyy-MM-dd');
@@ -280,32 +314,10 @@ function DashboardView({
         const segments = dailyRec?.activity_segments;
         let total = baseMinutes; // fallback: span of first→last stop
         if (Array.isArray(segments) && segments.length > 0) {
-          // Deduplicate overlapping segments (multiple devices may have
-          // opened concurrent segments). Merge overlapping time ranges.
-          const ranges = segments
-            .filter(s => s?.start_time)
-            .map(s => ({
-              start: new Date(s.start_time).getTime(),
-              end: s.end_time ? new Date(s.end_time).getTime() : Date.now()
-            }))
-            .sort((a, b) => a.start - b.start);
-
-          const merged = [];
-          for (const r of ranges) {
-            const last = merged[merged.length - 1];
-            if (last && r.start <= last.end) {
-              last.end = Math.max(last.end, r.end);
-            } else {
-              merged.push({ start: r.start, end: r.end });
-            }
-          }
-
-          total = merged.reduce((sum, r) => {
-            return sum + Math.max(0, Math.round((r.end - r.start) / 60000));
-          }, 0);
-          // Cap at 24 hours
-          total = Math.min(total, 1440);
+          total = totalOnDutyMinutes(dailyRec, Date.now(), { liveOpenSegment: false });
         }
+        // Sanity cap only — with the open-leg rule above a real shift never hits it.
+        total = Math.min(total, 1440);
         // OWNER REPORT (Dec 1 2026): this frozen value OVERRIDES the live clock
         // on the card, and it was showing the exact off-duty minute (8h32) while
         // the stored DriverDailyActivity record - which rounds a closing boundary
@@ -323,7 +335,7 @@ function DashboardView({
         setFinalizedDutyTime(`${hh}:${mm}`);
       }
     })();
-  }, [isDateFinished, currentUser?.driver_status, deliveriesWithStopOrder, selectedDate, currentUser?.id, isDriver]);
+  }, [isDateFinished, currentUser?.driver_status, deliveriesWithStopOrder, selectedDate, currentUser?.id, isDriver, driverActivityVersion]);
 
   useEffect(() => {
     const handleImmersiveLiveLocation = (event) => {

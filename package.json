@@ -99,7 +99,8 @@
     "check:pickup-form-one-window": "node scripts/check-pickup-form-one-window.mjs",
     "check:schedule-override-company-scope": "node scripts/check-schedule-override-company-scope.mjs",
     "check:square-balances-read-budget": "node scripts/check-square-balances-read-budget.mjs",
-    "check:failed-card-layout": "node scripts/check-failed-card-layout.mjs"
+    "check:failed-card-layout": "node scripts/check-failed-card-layout.mjs",
+    "check:duty-chip-matches-activity": "node scripts/check-duty-chip-matches-activity.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.77",
