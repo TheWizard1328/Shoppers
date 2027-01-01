@@ -954,7 +954,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   // field to the Net amount, which it should not do. Then it inserts 'Unpaid/Over
   // paid from last pay: $[Unpaid Amount]' on the current pay notes. It should not
   // do this on the current cycles notes. But on the next cycles notes it should
-  // show, 'Under paid from last pay: $[Amount]' or 'Over paid from last pay:
+  // show, 'Unpaid from last pay: $[Amount]' or 'Over paid from last pay:
   // $[Amount]'."
   //
   // So a tap now writes NOTHING on this cycle (no Paid change, no note) and only
