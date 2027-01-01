@@ -25,7 +25,7 @@ export const FORWARDED_VARIANCE_LABEL = 'Unpaid/Over paid from last pay';
 /** The wording the next cycle used to get for underpaid money. Legacy only. */
 export const ROLLED_OVER_LABEL = 'Rolled over from last pay';
 /** Underpaid money landing on the next cycle. */
-export const UNDER_PAID_FROM_LAST_LABEL = 'Under paid from last pay';
+export const UNDER_PAID_FROM_LAST_LABEL = 'Unpaid from last pay';
 /** Money the driver was already given, coming back off the next cycle. */
 export const OVER_PAID_FROM_LAST_LABEL = 'Over paid from last pay';
 /** OWNER REQUEST (Jan 1 2027): "the forward button also adds a note to the
