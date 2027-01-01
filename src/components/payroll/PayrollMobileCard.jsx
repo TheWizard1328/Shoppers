@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ChevronDown, Check, ArrowRight } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { useUser } from '../utils/UserContext';
@@ -79,7 +79,11 @@ export default function PayrollMobileCard({
   // money with nothing entered in Paid, so the Underpaid line and its Forward
   // pill must print there too.
   showZeroPaidArrears = false,
-  appUsers = []
+  appUsers = [],
+  // The page's own record for this driver and period. Previously passed but never
+  // read, which is why this card had to ask the server for something the page
+  // already had.
+  payrollRecord: pagePayrollRecord = null
 }) {
   const [expandedSection, setExpandedSection] = useState(null);
   const { currentUser } = useUser();
@@ -91,6 +95,9 @@ export default function PayrollMobileCard({
   const [isSavingAdmin, setIsSavingAdmin] = useState(false);
   const [isSavingDriver, setIsSavingDriver] = useState(false);
   const [paidDraft, setPaidDraft] = useState('0.00');
+  // The last paid amount this card painted from a record, so a page refresh that
+  // carries the same value never overwrites an amount being typed in Paid.
+  const lastAppliedPaidRef = useRef(null);
   // PAID FIELD UX (owner Nov 29 2026): comma-grouped when unfocused, raw while
   // editing, and a small + that opens AddToPaidDialog for a top-up payment.
   const [paidFocused, setPaidFocused] = useState(false);
@@ -105,31 +112,54 @@ export default function PayrollMobileCard({
     return `${y}-${m}-${da}`;
   };
 
+  // OWNER (Jan 1 2027): "the Forward button [was] supposed to be visible too for a
+  // $0 paid driver". This card used to learn its own record from ONE network filter
+  // on mount, so a refused or rate-limited read left payrollRecordId null — and the
+  // Forward pill, the only control gated on that id, silently vanished while the
+  // Underpaid line still printed. The page already holds this driver's record for
+  // the selected period (and refreshes it over the websocket), so that record is
+  // used first with no request at all; the server is only asked when the page has
+  // nothing for this driver and period.
   React.useEffect(() => {
     if (!currentPeriod || !data?.driver?.id) return;
     const startStr = toLocalYMD(currentPeriod.start);
     const endStr = toLocalYMD(currentPeriod.end);
+    const applyRecord = (rec) => {
+      const paidStr = (Number(rec?.paid_amount) || 0).toFixed(2);
+      if (rec) {
+        setPayrollRecordId(rec.id);
+        setPayrollRecord(rec);
+        setAdminNotes(rec.admin_notes || '');
+        setDriverNotes(rec.driver_notes || '');
+      } else {
+        setPayrollRecordId(null);
+        setPayrollRecord(null);
+        setAdminNotes('');
+        setDriverNotes('');
+      }
+      // Only a changed paid amount touches the field, so a refresh cannot wipe
+      // what the admin is typing.
+      if (lastAppliedPaidRef.current !== paidStr) {
+        lastAppliedPaidRef.current = paidStr;
+        setPaidDraft(paidStr);
+      }
+    };
+    const dayOnly = (v) => String(v || '').slice(0, 10);
+    // 1. Offline first: the record the page already loaded, no request.
+    if (pagePayrollRecord && dayOnly(pagePayrollRecord.pay_period_start) === startStr &&
+        dayOnly(pagePayrollRecord.pay_period_end) === endStr) {
+      applyRecord(pagePayrollRecord);
+      return;
+    }
+    // 2. Only a driver the page has no record for falls back to the server.
     (async () => {
       try {
         const list = await base44.entities.Payroll.filter({ driver_id: data.driver.id, pay_period_start: startStr, pay_period_end: endStr }, '-updated_date', 1);
-        const rec = Array.isArray(list) ? list[0] : list;
-        if (rec) {
-          setPayrollRecordId(rec.id);
-          setPayrollRecord(rec);
-          setAdminNotes(rec.admin_notes || '');
-          setDriverNotes(rec.driver_notes || '');
-          setPaidDraft((Number(rec.paid_amount) || 0).toFixed(2));
-        } else {
-          setPayrollRecordId(null);
-          setPayrollRecord(null);
-          setAdminNotes('');
-          setDriverNotes('');
-          setPaidDraft('0.00');
-        }
+        applyRecord(Array.isArray(list) ? list[0] : list);
       } catch (_) {/* no-op */}
     })();
   // wsRevision: another device edited notes or paid, so re-read this driver's record
-  }, [currentPeriod?.start, currentPeriod?.end, data?.driver?.id, wsRevision]);
+  }, [currentPeriod?.start, currentPeriod?.end, data?.driver?.id, wsRevision, pagePayrollRecord?.id, pagePayrollRecord?.updated_date]);
 
   const canEditDriverNotes = isAdmin || currentUser?.id === data.driver.id;
   const canEditAdminNotes = !!isAdmin;
@@ -524,9 +554,13 @@ export default function PayrollMobileCard({
             // variance is carried onto the next cycle, and comes back when that
             // cycle's forwarded note and bonus are cleared.
             const alreadyForwarded = !!isVarianceForwarded;
+            // OWNER (Jan 1 2027): "the Forward button [was] supposed to be visible too
+            // for a $0 paid driver". On a cycle that is a whole cycle behind the pay is
+            // settled by the calendar, so the pill no longer waits for the confirmed
+            // status (which a stale local row can still report as draft).
             const canForward = !alreadyForwarded && !!onForwardVariance && !!payrollRecordId &&
               (isAdmin || currentUser?.id === data.driver.id) &&
-              driverHasConfirmed && variance < -0.005;
+              (driverHasConfirmed || zeroPaidArrears) && variance < -0.005;
             return (
               <div
                 data-paid-variance="true"

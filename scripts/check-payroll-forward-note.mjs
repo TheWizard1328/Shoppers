@@ -37,6 +37,19 @@ ok(/const showZeroPaidArrears = cycleHasEnded && nextCycleHasEnded;/.test(card),
 ok(/const zeroPaidArrears = paidFieldValue === 0 && cardNet > 0\.005 && showZeroPaidArrears;/.test(card), 'the desktop Underpaid row prints at zero paid');
 ok(/const canForwardNow = paidNow < owedNow - 0\.005 &&\s*\n\s*\(paidNow > 0 \|\| \(paidNow === 0 && owedNow > 0\.005 && showZeroPaidArrears\)\);/.test(card), 'the desktop Forward pill prints at zero paid');
 ok(/showZeroPaidArrears=\{showZeroPaidArrears\}/.test(card), 'the mobile card is told the same thing');
+// OWNER (Jan 1 2027, follow-up): "along with that last fix was supposed to be the
+// Forward button to be visible too for a $0 paid driver too." The confirmed-status
+// gate was still hiding the pill on a closed cycle nobody had confirmed.
+ok(/const forwardOnClosedCycle = showZeroPaidArrears && \(isAdmin \|\| selectedDriverId === currentUser\?\.id\);/.test(card), 'a closed cycle offers the Forward overlay without the status gate');
+ok(/secondChildren=\{canEditPaid \|\| forwardOnClosedCycle \?/.test(card), 'the desktop overlay opens for that case too');
+ok(/if \(!driverHasConfirmed && !showZeroPaidArrears\) return null;/.test(card), 'the desktop pill prints on a closed cycle without the confirmed status');
+ok(/\(driverHasConfirmed \|\| zeroPaidArrears\) && variance < -0\.005/.test(mobile), 'the mobile pill prints on a closed cycle without the confirmed status');
+// The pill also needs a record id, and the card used to get one from a single
+// network filter — a refused read left the id null and hid the pill.
+ok(/payrollRecord: pagePayrollRecord = null/.test(mobile), 'the mobile card reads the record the page already passes');
+ok(/applyRecord\(pagePayrollRecord\);\s*\n\s*return;/.test(mobile), 'that record is applied with no request');
+ok(/if \(pagePayrollRecord && dayOnly\(pagePayrollRecord\.pay_period_start\)/.test(mobile), 'the server is only asked when the page has no record');
+ok(/lastAppliedPaidRef/.test(mobile), 'a refresh cannot wipe an amount being typed in Paid');
 ok(/showZeroPaidArrears = false,/.test(mobile), 'the mobile card takes the flag');
 ok(/const zeroPaidArrears = !paidNow && showZeroPaidArrears && periodNet > 0\.005;/.test(mobile), 'the mobile Underpaid line prints at zero paid');
 

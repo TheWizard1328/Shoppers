@@ -2974,6 +2974,10 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
               // yet the paid field should not be visible" — the admin's view waits
               // for the driver's confirmation too.
               const canEditPaid = canFinalize && driverHasConfirmed && (isAdmin || selectedDriverId === currentUser?.id);
+              // OWNER (Jan 1 2027): the Forward pill rides on the Underpaid row, and that
+              // row now prints on a cycle that is a whole cycle behind even at zero paid.
+              // The pill must follow it there without waiting for a confirmed status.
+              const forwardOnClosedCycle = showZeroPaidArrears && (isAdmin || selectedDriverId === currentUser?.id);
               const paidFallbackForCard = (data.grandTotal || 0) + (data.taxAmount || 0) - sumDeductionAmounts(edit.deductions || []) + (edit.bonusPay || 0) + (isPeriodEndOfMonth ? edit.appFeeAmount || calculateAppFeeAmount(driverKey, edit.appFeePercent || 0) : 0);
 
               // ── ONE NET PER CARD (owner report Dec 20 2026) ─────────────────────
@@ -3209,7 +3213,7 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                             targetSelector='[data-period-net-row="true"]'
                             anchorSelector='[data-period-paid-row="true"]'
                             secondAnchorSelector='[data-paid-variance="true"]'
-                            secondChildren={canEditPaid ?
+                            secondChildren={canEditPaid || forwardOnClosedCycle ?
                             (() => {
                               // Same gating as before the split: a confirmed pay, a value
                               // actually entered in Paid, and that value SHORT of the Net
@@ -3221,7 +3225,14 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
                               const paidNow = rowPaidNow > 0 ? rowPaidNow :
                                 parsePaidAmount(getPaidDraftValue(driverKey, paidFallbackForCard), paidFallbackForCard);
                               const owedNow = cardNet;
-                              if (!driverHasConfirmed) return null;
+                              // OWNER (Jan 1 2027): "the Forward button [was] supposed to be
+                              // visible too for a $0 paid driver". The confirmed-status gate is
+                              // what still hid it: a $0 paid cycle nobody has confirmed (or a
+                              // stale local row that still says draft) never offers the pill,
+                              // even though the calendar has already settled the pay. On a cycle
+                              // that is a whole cycle behind the pay IS settled, so the pill is
+                              // offered without that status. Every other card keeps the rule.
+                              if (!driverHasConfirmed && !showZeroPaidArrears) return null;
                               if (paidMatchesNet(paidNow, owedNow)) return null;
                               // OWNER REQUEST (Jan 1 2027): the pill must also show on a
                               // cycle that is a cycle behind with nothing paid yet.
