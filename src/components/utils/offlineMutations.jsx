@@ -701,7 +701,16 @@ export const updateDeliveryLocal = async (deliveryId, updates, options = {}) => 
     } catch (_) { /* stamping is best-effort; the flag write still goes out */ }
   }
   console.warn('[OfflineMutations][updateDeliveryLocal] incoming', { deliveryId, updates, options });
-  
+
+  // OWNER (Jan 1 2027): a finished stop changes payroll, so the completing device
+  // publishes a new payroll sync token and every payroll page showing that city
+  // pulls once. Fire and forget — the completion path never waits on the stamp.
+  if (updates && ['completed', 'failed', 'cancelled', 'returned'].includes(updates.status)) {
+    import('@/components/payroll/payrollSyncStamp')
+      .then(({ bumpPayrollStampForStop }) => bumpPayrollStampForStop(null, updates.actual_delivery_time || null))
+      .catch(() => { /* the stamp is best-effort; the quiet sync still covers it */ });
+  }
+
   // NOTE: updateDeliveryLocal intentionally bypasses the mutationsPaused check.
   // Driver actions (completing stops, status updates) are time-sensitive and must
   // always proceed even during route optimization. Route optimization only pauses

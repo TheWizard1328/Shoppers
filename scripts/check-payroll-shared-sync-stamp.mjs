@@ -43,5 +43,18 @@ ok(/const _syncToken = await adoptOnlineStamp\(selectedYear, selectedCityId, 'ga
 ok(/bumpOnlineStamp\(currentPeriod\?\.start\?\.getFullYear\?\.\(\)/.test(card), 'a payroll write publishes a new token');
 ok(/import \{ bumpOnlineStamp \} from '@\/components\/payroll\/payrollSyncStamp';/.test(card), 'the card imports it');
 
+// a finished stop publishes the stamp (owner: "Yes that is a good idea to do")
+const mut = read('src/components/utils/offlineMutations.jsx');
+ok(/export const bumpPayrollStampForStop = \(cityId = null, at = null\)/.test(mod), 'a finished stop can publish the stamp');
+ok(/const readCachedCityId = \(\) => \{/.test(mod), 'the city comes from the cached AppUser, no extra read');
+ok(/STOP_BUMP_THROTTLE_MS = 60 \* 1000/.test(mod), 'the bump is throttled to one a minute');
+ok(/_stopBumpTimer\.has\(scope\)\) return;/.test(mod), 'a burst keeps one trailing bump');
+ok(/if \(now\.getMonth\(\) === 0\) years\.add\(now\.getFullYear\(\) - 1\);/.test(mod),
+  'January publishes last year as well, for a stop finished after midnight');
+ok(/\['completed', 'failed', 'cancelled', 'returned'\]\.includes\(updates\.status\)/.test(mut),
+  'the delivery gateway publishes on a terminal status');
+ok(/import\('@\/components\/payroll\/payrollSyncStamp'\)/.test(mut), 'it is loaded lazily so the hot path stays light');
+ok(!/await bumpPayrollStampForStop/.test(mut), 'the completion never waits on the stamp');
+
 console.log(`\ncheck:payroll-shared-sync-stamp — ${fail ? `${fail} failed` : 'all passed'}`);
 process.exit(fail ? 1 : 0);

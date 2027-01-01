@@ -136,3 +136,61 @@ export const deviceMatchesOnlineStamp = async (year, cityId) => {
   const online = await readOnlineStamp(year, cityId);
   return !!online && online === local.token;
 };
+
+// ── a finished stop publishes the stamp too ────────────────────────────────
+// OWNER (Jan 1 2027): "Yes that is a good idea to do." Payroll numbers move when
+// a stop finishes, so the completing device publishes a new token and every
+// payroll page showing that city pulls once. No store lookup: a driver's own
+// AppUser carries the city they deliver in, which is the scope the payroll page
+// uses. The write is throttled with a trailing edge so an Accept All burst of
+// nine completions costs one stamp, and the last completion always lands.
+const STOP_BUMP_THROTTLE_MS = 60 * 1000;
+const _stopBumpAt = new Map();
+const _stopBumpTimer = new Map();
+
+const readCachedCityId = () => {
+  try {
+    for (const store of [window.sessionStorage, window.localStorage]) {
+      const raw = store?.getItem('effectiveUserCache');
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      const user = parsed?.appUser || parsed?.user;
+      const city = user?.city_id || (Array.isArray(user?.city_ids) ? user.city_ids[0] : null);
+      if (city) return String(city);
+    }
+  } catch (_) { /* no cached user yet */ }
+  return null;
+};
+
+const scheduleStopBump = (year, cityId) => {
+  const scope = stampScope(year, cityId);
+  const since = Date.now() - Number(_stopBumpAt.get(scope) || 0);
+  if (since >= STOP_BUMP_THROTTLE_MS) {
+    _stopBumpAt.set(scope, Date.now());
+    bumpOnlineStamp(year, cityId, 'stop-finished').catch(() => {});
+    return;
+  }
+  if (_stopBumpTimer.has(scope)) return; // one trailing bump per scope is enough
+  const wait = Math.max(1000, STOP_BUMP_THROTTLE_MS - since);
+  const timer = setTimeout(() => {
+    _stopBumpTimer.delete(scope);
+    _stopBumpAt.set(scope, Date.now());
+    bumpOnlineStamp(year, cityId, 'stop-finished').catch(() => {});
+  }, wait);
+  _stopBumpTimer.set(scope, timer);
+};
+
+/** Call from the one gateway every delivery write passes through, on a terminal status. */
+export const bumpPayrollStampForStop = (cityId = null, at = null) => {
+  const city = cityId || readCachedCityId();
+  if (!city) return;
+  const now = new Date();
+  const years = new Set();
+  const stampDate = at ? new Date(at) : now;
+  if (!Number.isNaN(stampDate.getTime())) years.add(stampDate.getFullYear());
+  years.add(now.getFullYear());
+  // In January a stop can finish after midnight for last year's payroll, so both
+  // years are published (one extra write only in January).
+  if (now.getMonth() === 0) years.add(now.getFullYear() - 1);
+  years.forEach((year) => scheduleStopBump(year, city));
+};
