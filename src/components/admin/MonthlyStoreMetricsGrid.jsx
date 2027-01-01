@@ -67,6 +67,12 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
   // Default metricsViewMode if not provided
   const viewMode = metricsViewMode || 'deliveries';
   const isExtraKmMode = viewMode === 'extra_km';
+  // OWNER REQUEST (Jan 1 2027): "add a new metric with the Deliveries, Extra KM &
+  // App Fees for Over Sized items. Place the new button between Extra Km and App
+  // Fees." The oversized view carries all three numbers per store and month, so
+  // every value helper below returns a { deliveries, extraKm, fees } triple in this
+  // mode instead of the single number the other three views use.
+  const isOversizedMode = viewMode === 'oversized';
 
   const stores = useMemo(() => {
     // While a filter is on the column list comes from the untouched payload, which
@@ -106,6 +112,65 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
     const fallback = (monthlyStoreExtraKm[month] || []).find((s) => s.abbreviation === storeAbbr || s.storeAbbr === storeAbbr);
     const extraKm = storeData?.extra_km ?? fallback?.extra_km ?? fallback?.extraKm ?? fallback?.total_extra_km ?? 0;
     return extraKm > 0;
+  };
+
+  const EMPTY_OVERSIZED = { deliveries: 0, extraKm: 0, fees: 0 };
+  const addOversized = (a, b) => ({
+    deliveries: (a?.deliveries || 0) + (b?.deliveries || 0),
+    extraKm: (a?.extraKm || 0) + (b?.extraKm || 0),
+    fees: (a?.fees || 0) + (b?.fees || 0)
+  });
+  const tripleOf = (storeData) => ({
+    deliveries: storeData?.oversizedDeliveries || 0,
+    extraKm: storeData?.oversized_extra_km || 0,
+    fees: storeData?.oversized_fees || 0
+  });
+  const hasOversized = (triple) => Boolean(triple && (triple.deliveries > 0 || triple.extraKm > 0 || triple.fees > 0));
+  const getOversizedFromSource = (source, storeAbbr, month) => {
+    const monthData = source?.monthlyStoreData?.[month] || [];
+    const storeData = monthData.find((s) => s.abbreviation === storeAbbr);
+    if (!storeData) return null;
+    return tripleOf(storeData);
+  };
+  const getOversizedValue = (storeAbbr, month) => getOversizedFromSource(scopedSource, storeAbbr, month);
+  const getOversizedMonthTotal = (month) => (monthlyStoreData[month] || []).reduce((acc, store) => addOversized(acc, tripleOf(store)), EMPTY_OVERSIZED);
+
+  // Yearly oversized totals per store, and the faded copies for unticked columns.
+  const oversizedTotals = useMemo(() => {
+    const out = {};
+    stores.forEach((store) => {
+      let acc = EMPTY_OVERSIZED;
+      for (let month = 1; month <= 12; month++) acc = addOversized(acc, getOversizedFromSource(scopedSource, store.abbreviation, month));
+      out[store.abbreviation] = acc;
+    });
+    return out;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stores, monthlyStoreData, viewMode]);
+
+  const oversizedFullTotals = useMemo(() => {
+    const out = {};
+    stores.forEach((store) => {
+      let acc = EMPTY_OVERSIZED;
+      for (let month = 1; month <= 12; month++) acc = addOversized(acc, getOversizedFromSource(fullSource, store.abbreviation, month));
+      out[store.abbreviation] = acc;
+    });
+    return out;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stores, fullMonthlyStoreData, viewMode]);
+
+  const oversizedGrandTotal = Object.values(oversizedTotals).reduce((acc, triple) => addOversized(acc, triple), EMPTY_OVERSIZED);
+
+  // Three compact lines: deliveries, extra km, app fees.
+  const formatOversizedCell = (triple) => {
+    if (!hasOversized(triple)) return '';
+    const km = triple.extraKm % 1 === 0 ? triple.extraKm.toLocaleString() : triple.extraKm.toFixed(2);
+    return (
+      <span className="flex flex-col items-center leading-[1.15]">
+        <span>{triple.deliveries.toLocaleString()}</span>
+        <span className="text-[9px] font-normal opacity-90">{km} km</span>
+        <span className="text-[9px] font-normal opacity-90">${triple.fees.toFixed(2)}</span>
+      </span>);
+
   };
 
   const getCompletedMonthsCount = () => {
@@ -358,6 +423,16 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
               <Button
                 type="button"
                 size="sm"
+                variant={metricsViewMode === 'oversized' ? 'default' : 'outline'}
+                onClick={() => onViewModeChange?.('oversized')}
+                className="text-xs h-7 px-2"
+                title="Deliveries, extra KM and app fees for over sized items">
+
+                Oversized
+              </Button>
+              <Button
+                type="button"
+                size="sm"
                 variant={metricsViewMode === 'fees' ? 'default' : 'outline'}
                 onClick={() => onViewModeChange?.('fees')}
                 className="text-xs h-7 px-2">
@@ -425,12 +500,20 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
                       const value = isDimmed ? getFullValue(store.abbreviation, month) : scopedValue;
                       const isStoreMonthSelected = selectedStoreMonth?.month === month && selectedStoreMonth?.storeId === storeId;
 
+                      // OVER SIZED reads its own triple; the single-number value above
+                      // is only used by the other three views.
+                      const oversizedTriple = isOversizedMode
+                        ? getOversizedFromSource(isDimmed ? fullSource : scopedSource, store.abbreviation, month)
+                        : null;
+                      const oversizedShown = isOversizedMode && hasOversized(oversizedTriple);
+
                       // Leave blank if value is 0, null, or undefined
-                      const shouldShowBlank = value === null || value === undefined || value === 0;
+                      const shouldShowBlank = isOversizedMode ? !oversizedShown : value === null || value === undefined || value === 0;
                       const storeAverage = averagesByStore[store.abbreviation] || 0;
-                      // Highlights only belong to the stores actually being compared.
-                      const isTopStoreForMonth = !isDimmed && !shouldShowBlank && scopedValue === maxValue;
-                      const isAboveAverageForMonth = !isDimmed && !shouldShowBlank && storeAverage > 0 && scopedValue > storeAverage && !isTopStoreForMonth;
+                      // Highlights only belong to the stores actually being compared, and
+                      // they rank a single number, so the triple view opts out.
+                      const isTopStoreForMonth = !isOversizedMode && !isDimmed && !shouldShowBlank && scopedValue === maxValue;
+                      const isAboveAverageForMonth = !isOversizedMode && !isDimmed && !shouldShowBlank && storeAverage > 0 && scopedValue > storeAverage && !isTopStoreForMonth;
 
                       return (
                         <td
@@ -443,7 +526,8 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
                             opacity: isDimmed ? 0.4 : 1
                           }}
                           onClick={() => {
-                            if (value !== null && value !== undefined && value > 0) {
+                            const hasSomething = isOversizedMode ? oversizedShown : value !== null && value !== undefined && value > 0;
+                            if (hasSomething) {
                               // Get the actual storeId from the store object, not from getStoreId
                               const actualStoreId = store.storeId || storeId;
                               if (actualStoreId) {
@@ -452,12 +536,16 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
                             }
                           }}>
 
-                          {shouldShowBlank ? '' : formatValue(value, storeId, month, null, isDimmed ? fullEnvelopeMetrics : null)}
+                          {isOversizedMode
+                            ? formatOversizedCell(oversizedTriple)
+                            : shouldShowBlank ? '' : formatValue(value, storeId, month, null, isDimmed ? fullEnvelopeMetrics : null)}
                         </td>);
 
                     })}
                     <td className="text-center px-1 py-0.5 font-semibold text-slate-900 dark:text-slate-100 border-l-2 border-purple-300 tabular-nums">
-                      {monthTotal === 0 ? '' : formatValue(monthTotal)}
+                      {isOversizedMode
+                        ? formatOversizedCell(getOversizedMonthTotal(month))
+                        : monthTotal === 0 ? '' : formatValue(monthTotal)}
                     </td>
                   </tr>);
 
@@ -468,21 +556,25 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
                 {stores.map((store) => {
                   const isDimmed = isDimmedStore(store);
                   const storeTotal = isDimmed ? fullTotals[store.abbreviation] || 0 : totals[store.abbreviation] || 0;
+                  const storeOversizedTotal = isDimmed
+                    ? oversizedFullTotals[store.abbreviation] || EMPTY_OVERSIZED
+                    : oversizedTotals[store.abbreviation] || EMPTY_OVERSIZED;
                   return (
                     <td
                       key={store.abbreviation}
                       className={`text-center px-1 py-0.5 tabular-nums ${!isDimmed && Object.keys(monthlyStoreData).some((month) => isFeePayingStoreMonth(store.abbreviation, Number(month)) || isExtraKmMode && hasExtraKmForStoreMonth(store.abbreviation, Number(month))) ? 'font-extrabold' : ''}`}
                       style={{ color: getStoreColor(store), opacity: isDimmed ? 0.4 : 1 }}>
 
-                      {formatValue(storeTotal)}
+                      {isOversizedMode ? formatOversizedCell(storeOversizedTotal) : formatValue(storeTotal)}
                     </td>);
                 })}
                 <td className="text-center px-1 py-0.5 font-bold text-slate-900 dark:text-slate-100 border-l-2 border-purple-300 tabular-nums">
-                  {formatValue(grandTotal)}
+                  {isOversizedMode ? formatOversizedCell(oversizedGrandTotal) : formatValue(grandTotal)}
                 </td>
               </tr>
-              {/* Average Row - uses completed months only, matching the totals shown above */}
-              <tr className="bg-slate-50 dark:bg-slate-800">
+              {/* Average Row - uses completed months only, matching the totals shown above.
+                  OVER SIZED has no single number to average, so the row is skipped. */}
+              {!isOversizedMode && <tr className="bg-slate-50 dark:bg-slate-800">
                 <td className="px-1.5 py-0.5 text-slate-600 dark:text-slate-400 sticky left-0 bg-slate-50 dark:bg-slate-800 z-10">AVG</td>
                 {stores.map((store) => {
                   const isDimmed = isDimmedStore(store);
@@ -507,7 +599,7 @@ function MonthlyStoreMetricsGrid({ metricsData, selectedYear, onMonthClick, onSt
                     return totalAvg > 0 ? formatValue(Math.round(totalAvg)) : '';
                   })()}
                 </td>
-              </tr>
+              </tr>}
               {/* Percentage Row (only for fees view) */}
               {viewMode === 'fees' && grandTotal > 0 &&
               <tr className="bg-slate-50 dark:bg-slate-800 border-t">
