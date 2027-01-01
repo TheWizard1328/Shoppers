@@ -455,6 +455,12 @@ export default function DriverPayroll() {
   const manualCycleOverrideRef = useRef(false);
   const hasLoadedInitialDataRef = useRef(false);
   const triedPreviousPeriodRef = useRef(false);
+  // OWNER REPORT (Jan 1 2027): "if I try to select the current pay cycle, Jan 1 to
+  // 15 2027, it keeps bouncing back to Dec 16-31 2026." The auto-select-previous
+  // rule fired on every render and only the chevrons set the 200ms manual flag, so
+  // a pick from the cycle dropdown was overridden. A manual pick now wins for the
+  // rest of this cycle type, and only changing the cycle type clears it.
+  const manualPeriodPickRef = useRef(false);
   const summaryRef = useRef(null);
   // ── PAYROLL LIVE SYNC (owner spec Dec 14 2026) ──────────────────────────
   // "I need there to be a current pay cycle sync just moments after the page
@@ -540,9 +546,17 @@ export default function DriverPayroll() {
   }, [payrollData?.cities]);
 
   const filteredStores = useMemo(() => {
-    if (!payrollData?.stores || !selectedCityId) return [];
-    const filtered = payrollData.stores.filter((s) => s.status !== 'inactive' && s.city_id === selectedCityId);
-    return sortStores(filtered);
+    // OWNER REPORT (Jan 1 2027): "on a payroll where there is no finished deliveries
+    // there is usually no store columns being shown. We need to make sure that the
+    // active store columns are still shown." The payload only carried the stores
+    // that had stops in the cycle, so an empty (or thin) cycle lost its columns.
+    // Always fall back to every active store we know about, then to the raw list.
+    const allStores = Array.isArray(payrollData?.stores) ? payrollData.stores : [];
+    if (!allStores.length) return [];
+    const activeStores = allStores.filter((s) => s && s.status !== 'inactive');
+    const scoped = selectedCityId ? activeStores.filter((s) => s.city_id === selectedCityId) : activeStores;
+    const list = scoped.length ? scoped : (activeStores.length ? activeStores : allStores);
+    return sortStores(list);
   }, [payrollData?.stores, selectedCityId]);
 
   // Owner report Oct 30 2026 (Anna Oct 8 + 14: payroll read 6.54 km while the
@@ -1024,6 +1038,7 @@ export default function DriverPayroll() {
   const handlePayPeriodChange = useCallback((newPayPeriod) => {
     isManualChangeRef.current = true;
     manualCycleOverrideRef.current = true;
+    manualPeriodPickRef.current = false;
 
     const shouldClassify = newPayPeriod === 'weekly' || newPayPeriod === 'biweekly';
     const effectiveYear = shouldClassify ? getClassificationYearForDate(new Date(), newPayPeriod) : selectedYear;
@@ -1904,6 +1919,14 @@ export default function DriverPayroll() {
     if (y && y !== selectedYear) setSelectedYear(y);
   }, [currentPeriod, selectedYear]);
 
+  const handleSelectPeriod = useCallback((idx) => {
+    manualPeriodPickRef.current = true;
+    triedPreviousPeriodRef.current = true;
+    isManualChangeRef.current = true;
+    setSelectedPeriodIndex(idx);
+    setTimeout(() => { isManualChangeRef.current = false; }, 400);
+  }, []);
+
   // Navigation handlers - must be useCallback
   const goToPrevPeriod = useCallback(() => {
     if (selectedPeriodIndex > 0) {
@@ -2428,6 +2451,7 @@ export default function DriverPayroll() {
   // CRITICAL: Only run after live data has loaded — not during initial offline-only phase.
   useEffect(() => {
     if (!hasInitialized || !payrollData) return;
+    if (manualPeriodPickRef.current) return;
     if (isManualChangeRef.current) return;
     if (selectedPeriodIndex === 0) return; // Can't go back further
     if (triedPreviousPeriodRef.current) return; // Already tried going back
@@ -2788,7 +2812,7 @@ export default function DriverPayroll() {
             selectedPeriodIndex={selectedPeriodIndex}
             onPrevPeriod={goToPrevPeriod}
             onNextPeriod={goToNextPeriod}
-            onSelectPeriod={setSelectedPeriodIndex}
+            onSelectPeriod={handleSelectPeriod}
             driverStats={payrollData?.driverStats || {}}
             storeStats={payrollData?.storeStats || {}}
             onRefreshPayrollData={handlePayrollDataRefresh} />

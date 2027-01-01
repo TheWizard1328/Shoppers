@@ -3,7 +3,7 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.23';
 
 const isNotFoundError = (error) => error?.status === 404 || error?.response?.status === 404 || String(error?.message || '').toLowerCase().includes('not found');
 
-const CACHE_VERSION = '9';
+const CACHE_VERSION = '10';
 // Bumped with CACHE_VERSION for the inter-store split (Dec 10 2026): the summary
 // row's version is what forces a rebuild, and the chunks are keyed by city/year/
 // month rather than by CACHE_VERSION, so without this a fresh-looking summary
@@ -1245,10 +1245,19 @@ Deno.serve(async (req) => {
         deliveries.map((delivery) => delivery.patient_id).filter(Boolean).filter(isValidObjectId)
       ));
 
+      // OWNER REPORT (Jan 1 2027): "on a payroll where there is no finished
+      // deliveries there is usually no store columns being shown. We need to make
+      // sure that the active store columns are still shown." The payload carried
+      // only the stores that had stops in the cycle, so an empty or thin cycle
+      // reached the grid with no store columns. Ship the whole store list for the
+      // scope instead (every active store, plus any inactive one that has stops).
+      const allStoresForPayload = cityStores.length
+        ? cityStores
+        : await base44.asServiceRole.entities.Store.list('', 5000).catch(() => []);
       const [storesRaw, appUsersRaw, inactiveAppUsersRaw, patientsRaw] = await Promise.all([
-        relevantStoreIds.length
-          ? (cityStores.length ? cityStores.filter((store) => relevantStoreIds.includes(store.id)) : fetchByIdChunks(base44.asServiceRole.entities.Store, relevantStoreIds, 150, 5000))
-          : (cityStores.length ? cityStores : []),
+        allStoresForPayload.length
+          ? allStoresForPayload.filter((store) => store.status !== 'inactive' || relevantStoreIds.includes(store.id))
+          : (relevantStoreIds.length ? fetchByIdChunks(base44.asServiceRole.entities.Store, relevantStoreIds, 150, 5000) : []),
         // Fetch ALL AppUsers with NO city_ids filter.
         // The city_ids field may be stale/missing on inactive drivers, excluding them
         // from payroll even when they have deliveries in the selected city.

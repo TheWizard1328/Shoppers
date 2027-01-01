@@ -105,7 +105,8 @@
     "check:january-payroll-rollover": "node scripts/check-january-payroll-rollover.mjs",
     "check:payroll-three-sources-agree": "node scripts/check-payroll-three-sources-agree.mjs",
     "check:payroll-badge-live-and-cycle-sync": "node scripts/check-payroll-badge-live-and-cycle-sync.mjs",
-    "check:payroll-cycle-picker-spans-years": "node scripts/check-payroll-cycle-picker-spans-years.mjs"
+    "check:payroll-cycle-picker-spans-years": "node scripts/check-payroll-cycle-picker-spans-years.mjs",
+    "check:payroll-empty-cycle-columns": "node scripts/check-payroll-empty-cycle-columns.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.77",
