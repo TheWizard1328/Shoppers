@@ -3733,9 +3733,20 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
   // its low-balance level all read Square's figure. The live page never sees this
   // and nothing is written to the shared config, so a shadow true-up cannot move
   // a real balance.
-  const shadowLive = useSquareLiveSnapshot(!!shadowMode);
+  const shadowLive = useSquareLiveSnapshot(!!shadowMode, 60000);
   // Card-to-card transfers proven from two Square reads (owner request Jan 2 2027).
   const detectedTransfers = useSquareDetectedTransfers(!!shadowMode);
+  // Age of the last Square read, recomputed each render (and re-rendered on a
+  // timer below) so the shadow page's stamp is never a frozen number.
+  const squareReadAge = (() => {
+    const ms = new Date(shadowLive?.capturedAt || 0).getTime();
+    if (!Number.isFinite(ms) || !ms) return '—';
+    const min = Math.max(0, Math.round((Date.now() - ms) / 60000));
+    if (min < 1) return 'just now';
+    if (min < 60) return `${min} min`;
+    const h = Math.floor(min / 60);
+    return h < 24 ? `${h} h ${min % 60} min` : `${Math.floor(h / 24)} d`;
+  })();
   const perLocation = useMemo(() => {
     if (!perLocationSwiped) return perLocationSwiped;
     if (!shadowLive) return perLocationSwiped;
@@ -4890,8 +4901,16 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
           {ownerCanEdit &&
           <p className="text-sm text-slate-500 dark:text-slate-400 leading-tight">Card, loan and folder estimates — true-up from real Square numbers</p>
           }
+          {/* OWNER (Jan 2 2027): "make sure the time stamp on the shadow page
+              updates correctly." On the shadow page the cards are pinned to
+              Square's own read, so the honest stamp is WHEN SQUARE WAS READ, and
+              it moves with every new read. The config true-up time is a different
+              event (it only moves when a true-up is saved), which is why this line
+              looked frozen here. */}
           <div className="text-sm text-slate-500 dark:text-slate-400 leading-tight">
-            Estimates since true-up {new Date(config.trued_up_at).toLocaleString()} ({trueUpDays}d ago)
+            {shadowMode && shadowLive?.capturedAt
+              ? <>Trued to Square {new Date(shadowLive.capturedAt).toLocaleString()} ({squareReadAge}d ago)</>
+              : <>Estimates since true-up {new Date(config.trued_up_at).toLocaleString()} ({trueUpDays}d ago)</>}
           </div>
         </div>
         {/* OWNER SPEC (Dec 4 2026): Top Up and True-Up are the same width on desktop

@@ -17,7 +17,7 @@ import { base44 } from '@/api/base44Client';
  */
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
-export default function useSquareLiveSnapshot(enabled) {
+export default function useSquareLiveSnapshot(enabled, refreshMs = 0) {
   const [snapshot, setSnapshot] = useState(null);
 
   useEffect(() => {
@@ -31,8 +31,17 @@ export default function useSquareLiveSnapshot(enabled) {
         /* keep the last good read */
       }
     })();
-    return () => { cancelled = true; };
-  }, [enabled]);
+    // A page left open must not keep showing the read it opened with (owner,
+    // Jan 2 2027: the shadow stamp has to update). One cheap list read per
+    // interval, and nothing at all when the caller asks for no polling.
+    const timer = refreshMs > 0 ? setInterval(async () => {
+      try {
+        const rows = await base44.entities.SquareLiveSnapshot.list('-captured_at', 1);
+        if (!cancelled && Array.isArray(rows) && rows[0]) setSnapshot(rows[0]);
+      } catch { /* keep the last good read */ }
+    }, refreshMs) : null;
+    return () => { cancelled = true; if (timer) clearInterval(timer); };
+  }, [enabled, refreshMs]);
 
   if (!enabled || !snapshot) return null;
 

@@ -274,7 +274,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w918 (Jan 2 2027): the redundant "cards trued to Square" dialogue is gone (the estimates line below already carries the time), and a card-to-card transfer proven by two Square reads now shows in the Card Transfers list and on both cards it touched.
 // w919 (Jan 2 2027): a transfer the owner logs in the Card Transfers panel and the same transfer Square proves are the same money - the logged row wins, so the $25 never shows twice - and a detected transfer is listed once even when two devices recorded it.
 // w920 (Jan 2 2027): a detected transfer renders exactly like the classic page's transfer row (same Transfer pill, same in/out on each card, same badge in Card Transfers), and the five-minute Square backup read runs only on THE-DESKTOP(Editor), with THE-DESKTOP(PWA) standing in while the editor is silent.
-export const WEB_VERSION = 920;
+// w921 (Jan 2 2027): the shadow page's stamp is the last Square read (and re-checks it every minute while open), and the version rolls past 999 as 2.114.000 with no native iOS or APK update.
+export const WEB_VERSION = 921;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
@@ -295,9 +296,32 @@ export const apkUpdatesFromSuccessCount = (successCount) => {
 /** Format the display version, e.g. formatAppVersion(0) → "v1.0.335" (old domain)
  *  or "v2.0.17" on the new domain / preview. */
 export const formatAppVersion = (apkUpdates = 0) => {
-  const apk = Math.max(0, Number(apkUpdates) || 0);
-  return `v${APP_VERSION_MAJOR}.${apk}.${formatWebDigit(WEB_VERSION)}`;
+  const { apk, web } = rollVersionDigits(Math.max(0, Number(apkUpdates) || 0), WEB_VERSION);
+  return `v${APP_VERSION_MAJOR}.${apk}.${formatWebDigit(web)}`;
 };
+
+/**
+ * ROLLING PAST 999 (owner spec, Jan 2 2027): "since the web version number is
+ * getting so close to 999 let's make this update roll to 2.114.000 without a
+ * native iOS or APK update."
+ *
+ * The web counter keeps counting as before; when it passes 999 the MIDDLE digit
+ * advances and the web tail starts again at 000. 999 -> 2.[APK].999, 1000 ->
+ * 2.[APK+1].000, 1001 -> 2.[APK+1].001. Nothing is baked into a native build by
+ * this: it is pure display arithmetic over the two counters the app already
+ * carries, so an iOS or APK release is never required for the roll. A real APK
+ * build still resets the web counter to 0 and bakes its own middle digit, and
+ * the two schemes agree.
+ */
+export const WEB_DIGIT_MAX = 999;
+
+/** Roll (apkDigit, webDigit) so the web tail never exceeds three digits. */
+export function rollVersionDigits(apkDigit = 0, webDigit = 0) {
+  const apk = Math.max(0, Math.floor(Number(apkDigit) || 0));
+  const web = Math.max(0, Math.floor(Number(webDigit) || 0));
+  const rolls = Math.floor(web / (WEB_DIGIT_MAX + 1));
+  return { apk: apk + rolls, web: web % (WEB_DIGIT_MAX + 1) };
+}
 
 /**
  * WEB digit is ALWAYS three digits (owner spec Nov 6 2026: "keep the web version
@@ -311,6 +335,6 @@ export function formatWebDigit(web = 0) {
 
 /** v2.[APK].[WEB] with the 3-digit web tail, for any digit pair. */
 export function formatVersionDigits(apkDigit = 0, webDigit = 0) {
-  const apk = Math.max(0, Math.floor(Number(apkDigit) || 0));
-  return `v${APP_VERSION_MAJOR}.${apk}.${formatWebDigit(webDigit)}`;
+  const { apk, web } = rollVersionDigits(apkDigit, webDigit);
+  return `v${APP_VERSION_MAJOR}.${apk}.${formatWebDigit(web)}`;
 }
