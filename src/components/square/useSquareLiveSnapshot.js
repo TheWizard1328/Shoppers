@@ -36,9 +36,27 @@ export default function useSquareLiveSnapshot(enabled) {
 
   if (!enabled || !snapshot) return null;
 
-  const byName = new Map();
-  for (const c of snapshot.cards || []) byName.set(norm(c?.location_name), Number(c?.balance) || 0);
-  for (const l of snapshot.loans || []) byName.set(`${norm(l?.location_name)}|loan`, Number(l?.balance) || 0);
+  // Square prints a store's FULL name ("Bonnie Doon Shoppers") while the card
+  // config holds the short one ("Bonnie Doon"), so an exact match alone would
+  // silently true nothing up. Exact wins; otherwise the longest name that
+  // contains the other is the store.
+  const findBalance = (list, name) => {
+    const n = norm(name);
+    if (!n) return null;
+    let best = null;
+    let bestLen = 0;
+    for (const x of list || []) {
+      const m = norm(x?.location_name);
+      if (!m) continue;
+      const balance = Number(x?.balance) || 0;
+      if (m === n) return balance;
+      if (m.includes(n) || n.includes(m)) {
+        const len = Math.min(m.length, n.length);
+        if (len > bestLen) { best = balance; bestLen = len; }
+      }
+    }
+    return best;
+  };
 
   return {
     capturedAt: snapshot.captured_at || null,
@@ -47,7 +65,7 @@ export default function useSquareLiveSnapshot(enabled) {
     cardTotal: Number(snapshot.card_total) || 0,
     loanTotal: Number(snapshot.loan_total) || 0,
     foldersTotal: Number(snapshot.folders_total) || 0,
-    cardFor: (name) => (byName.has(norm(name)) ? byName.get(norm(name)) : null),
-    loanFor: (name) => (byName.has(`${norm(name)}|loan`) ? byName.get(`${norm(name)}|loan`) : null),
+    cardFor: (name) => findBalance(snapshot.cards, name),
+    loanFor: (name) => findBalance(snapshot.loans, name),
   };
 }

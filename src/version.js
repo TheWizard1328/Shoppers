@@ -266,7 +266,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w910 (Jan 1 2027): the Payroll Summary PDF's Net is the same Net the payroll card shows - a Bonus row prints when the period has one and the printed lines add up - and Robert's Dec 16-31 record was restored from 228 back to its real 306 deliveries (gross 2,232.15, net 2,999.57).
 // w911 (Jan 2 2027): the shadow Square page prints what Square's own Money > Overview page says (Square Card, loans and folders per location) from a SquareLiveSnapshot, with the time it was read and a stale warning past an hour.
 // w912 (Jan 2 2027): the shadow page trues its own cards up to Square's live Money > Overview figures (card, loan and folder, shadow only, nothing written to the shared config) and keeps a per-card snapshot of that card's items for the last 7 days, floored at Jan 1 2027.
-export const WEB_VERSION = 912;
+// w913 (Jan 2 2027): the shadow true-up matches Square's full store name ("Bonnie Doon Shoppers") to the card config's short one ("Bonnie Doon"), so every card actually picks up Square's figure.
+export const WEB_VERSION = 913;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

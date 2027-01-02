@@ -17,6 +17,7 @@ const ok = (c, l) => { console.log(`  ${c ? 'ok  ' : 'FAIL'} ${l}`); if (!c) fai
 // ── the live read ────────────────────────────────────────────────────────────
 ok(/base44\.entities\.SquareLiveSnapshot\.list\('-captured_at', 1\)/.test(hook), 'the hook reads the newest Square live read');
 ok(/cardFor:\s*\(name\)/.test(hook) && /loanFor:\s*\(name\)/.test(hook), 'the read is exposed per location by name');
+ok(/const findBalance = \(list, name\)/.test(hook) && /m\.includes\(n\) \|\| n\.includes\(m\)/.test(hook), "a short card name still matches Square's full store name");
 ok(/if \(!enabled\) return;/.test(hook) && /if \(!enabled \|\| !snapshot\) return null;/.test(hook), 'nothing is read unless the caller asks for it');
 ok(!/\.create\(|\.update\(|\.delete\(/.test(hook), 'the live read never writes');
 
