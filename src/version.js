@@ -270,7 +270,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w914 (Jan 2 2027): a card's saved snapshot can hold Square's own Activity lines - card spends, sales and transfers, each with the balance after it and the items inside a Sales line - and the shadow page prints them per card.
 // w915 (Jan 2 2027): the app reads Square when a COD is entered as pending/in transit, 3 minutes after a COD finishes, on shadow page load and Refresh Square, and as a 5-minute backup after the last read - single-flight with a 45s floor so a COD burst cannot flood the read budget.
 // w916 (Jan 2 2027): a refunding row stays on the card that processes the refund even before the store-to-card map resolves (remembered per delivery), and the logged pending swipe list seeds from the device cache so a $3.55 swipe cannot blink off the card while its read lands.
-export const WEB_VERSION = 916;
+// w917 (Jan 2 2027): the shadow page says when the cards were last trued to Square and states plainly that a card-to-card transfer only appears after a dashboard read, because Square's payments cannot carry one.
+export const WEB_VERSION = 917;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
