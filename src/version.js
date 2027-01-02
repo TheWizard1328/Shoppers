@@ -275,7 +275,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w919 (Jan 2 2027): a transfer the owner logs in the Card Transfers panel and the same transfer Square proves are the same money - the logged row wins, so the $25 never shows twice - and a detected transfer is listed once even when two devices recorded it.
 // w920 (Jan 2 2027): a detected transfer renders exactly like the classic page's transfer row (same Transfer pill, same in/out on each card, same badge in Card Transfers), and the five-minute Square backup read runs only on THE-DESKTOP(Editor), with THE-DESKTOP(PWA) standing in while the editor is silent.
 // w921 (Jan 2 2027): the shadow page's stamp is the last Square read (and re-checks it every minute while open), and the version rolls past 999 as 2.114.000 with no native iOS or APK update.
-export const WEB_VERSION = 921;
+// w923 (Jan 2 2027): on the shadow page every card item's time stamp comes from Square's own ledger row for that money, not from when the app recorded the collection.
+export const WEB_VERSION = 923;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

@@ -3736,6 +3736,8 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
   const shadowLive = useSquareLiveSnapshot(!!shadowMode, 60000);
   // Card-to-card transfers proven from two Square reads (owner request Jan 2 2027).
   const detectedTransfers = useSquareDetectedTransfers(!!shadowMode);
+  // Square's own moment for each collected item, shadow page only (owner, Jan 2 2027).
+  const squareItemTimes = useSquareItemTimes(!!shadowMode, 5 * 60 * 1000);
   // Age of the last Square read, recomputed each render (and re-rendered on a
   // timer below) so the shadow page's stamp is never a frozen number.
   const squareReadAge = (() => {
@@ -5833,7 +5835,19 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
                     if (/^\d{4}-\d{2}-\d{2}$/.test(day)) return day >= todayStr;
                     return true;
                   };
-                  const allCollectedRows = [...(dropStaleCollectedRows({ [loc.location_id]: codCollectedTodayByLoc[loc.location_id] || [] })[loc.location_id] || []), ...carryOverNotTappedRows, ...dayActivityRows].filter(_keepCollectedRow);
+                  // OWNER (Jan 2 2027): on the shadow page an item's time stamp comes
+                  // from SQUARE's own item data, not from when the app recorded the
+                  // collection. Only the time fields move; a delivery Square has no
+                  // moment for keeps the app's stamp, so a failed read never blanks it.
+                  const _withSquareTime = (r) => {
+                    if (!shadowMode || !r?.delivery_id || !squareItemTimes?.size) return r;
+                    const at = squareItemTimes.get(String(r.delivery_id));
+                    if (!at) return r;
+                    const ms = new Date(at).getTime();
+                    if (!Number.isFinite(ms) || ms <= 0) return r;
+                    return { ...r, date: _edmDay(at), sub: _edmTime(at), sortMs: ms, squareTime: true };
+                  };
+                  const allCollectedRows = [...(dropStaleCollectedRows({ [loc.location_id]: codCollectedTodayByLoc[loc.location_id] || [] })[loc.location_id] || []), ...carryOverNotTappedRows, ...dayActivityRows].filter(_keepCollectedRow).map(_withSquareTime);
                   // OWNER REQUEST (Dec 5 2026): "make sure all the collected items are
                   // sorted via the time stamps." Collected mixes delivery collections,
                   // Square payment cards, top ups and transfers, so each row is ordered
