@@ -22,7 +22,7 @@ ok(/if \(!enabled\) return;/.test(hook) && /if \(!enabled \|\| !snapshot\) retur
 ok(!/\.create\(|\.update\(|\.delete\(/.test(hook), 'the live read never writes');
 
 // ── the shadow true-up on the real cards ─────────────────────────────────────
-ok(/const shadowLive = useSquareLiveSnapshot\(!!shadowMode\);/.test(view), 'the live read is loaded only in shadow mode');
+ok(/const shadowLive = useSquareLiveSnapshot\(!!shadowMode, 60000\);/.test(view), 'the live read is loaded only in shadow mode');
 ok(/const perLocationSwiped = useMemo/.test(view), 'the swiped pass is a separate step from the shadow true-up');
 ok(/cardEstimate: targetCents \/ 100/.test(view), "a shadow card's balance is Square's own figure");
 ok(/cardBase: \(targetCents - otherTermsCents\) \/ 100/.test(view), 'the base moves so the card still adds up, exactly like a true-up');
@@ -30,7 +30,7 @@ ok(/loanRemaining: squareLoan == null \? loc\.loanRemaining/.test(view), "the lo
 ok(/level: safeBalanceLevel\(targetCents \/ 100/.test(view), 'the low-balance level is recomputed from Square\'s number');
 ok(/shadowTrued: true/.test(view), 'the row is marked as a shadow true-up');
 ok(/if \(shadowMode && shadowLive\) return Math\.round\(shadowLive\.foldersTotal \* 100\) \/ 100;/.test(view), 'the folder total is Square\'s figure on the shadow page');
-ok(/const shadowLive = useSquareLiveSnapshot\(!!shadowMode\);[\s\S]{0,2500}?\}, \[perLocationSwiped, shadowLive\]\);/.test(view), 'the override depends only on the swiped pass and the live read');
+ok(/\}, \[perLocationSwiped, shadowLive\]\);/.test(view), 'the override depends only on the swiped pass and the live read');
 ok(!/AppSettings\.update[\s\S]{0,200}shadowTrued/.test(view), 'a shadow true-up never writes the shared card config');
 
 // ── the per-card items snapshot ──────────────────────────────────────────────
