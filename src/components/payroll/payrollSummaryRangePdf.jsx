@@ -11,17 +11,24 @@ import { savePdfCrossPlatform } from './payrollPdfExport';
  *
  * This one prints the raw money values only, one section per pay period, stacked
  * oldest → newest:
- *      Gross · Tax · Deductions · App Fees · Net
- * No bonuses (never added, never subtracted), no notes, no delivery counts, no
- * graphs. Net here is exactly what was earned that period plus tax, minus
- * deductions, plus app fees:
- *      net = gross + tax - deductions + appFees
+ *      Gross · Tax · Deductions · Bonus · App Fees · Net
+ * No notes, no delivery counts, no graphs.
+ *
+ * OWNER REPORT (Jan 1 2027): "the PDF is still wrong ... But the PDF shows only
+ * Gross 1,617.87 ... Net 1,752.97" while the card showed Net 2,999.57. Two
+ * separate faults: the record under the PDF had been overwritten with 228
+ * deliveries instead of 306 (fixed at the source), and this summary deliberately
+ * left the bonus out of the Net, so its Net could never match the card the owner
+ * reads. The Net here is now the SAME Net the payroll card shows:
+ *      net = gross + tax - deductions + bonus + appFees
+ * and a Bonus row prints whenever the period actually has one, so the printed
+ * lines always add up to the printed Net.
  *
  * Field convention (owner-confirmed, w4 Dec 2 2026): Payroll.net_pay stores the
  * period GROSS (the UI Gross row, i.e. grandTotal) and Payroll.gross_pay stores
- * the amount to be paid INCLUDING bonus. So the bonus-free summary must read
- * net_pay as Gross and recompute the net without bonus_pay — never gross_pay,
- * which would bake the bonus in.
+ * the amount to be paid INCLUDING bonus. So the summary reads net_pay as Gross
+ * and recomputes the Net from the parts — never gross_pay, which would bake the
+ * bonus in twice.
  */
 
 export const summaryValuesForRecord = (record) => {
@@ -39,9 +46,11 @@ export const summaryValuesForRecord = (record) => {
       : sumDeductionAmounts(deductionList)
   );
   const appFees = roundCurrency(Number(record?.app_fee_amount) || 0);
-  // Bonus is deliberately absent: this summary shows what was earned, nothing else.
-  const net = roundCurrency(gross + tax - deductions + appFees);
-  return { gross, tax, deductions, appFees, net };
+  // The bonus is a real part of the pay and the card's Net counts it, so the PDF
+  // counts it too: a Net that disagreed with the screen is what the owner reported.
+  const bonus = roundCurrency(Number(record?.bonus_pay) || 0);
+  const net = roundCurrency(gross + tax - deductions + bonus + appFees);
+  return { gross, tax, deductions, bonus, appFees, net };
 };
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -245,9 +254,10 @@ export async function exportPayrollSummaryRangePdf({ records = [], driverName = 
     // OWNER REQUEST (Dec 2 2026): a zero tax or app fee row is not printed at all.
     if (!isZeroAmount(values.tax)) line('Tax', money(values.tax));
     line('Deductions', `-${money(values.deductions)}`);
-    // App fees are ADDED to the pay (owner formula: gross + tax - deductions +
-    // app fees), so they print as a positive figure - a minus sign here would
-    // contradict the Net below it.
+    // Bonus and app fees are both ADDED to the pay, so they print as positive
+    // figures - a minus sign would contradict the Net below them. Bonus only
+    // prints for a period that has one, and then the lines add up to the Net.
+    if (!isZeroAmount(values.bonus)) line('Bonus', money(values.bonus));
     if (!isZeroAmount(values.appFees)) line('App Fees', money(values.appFees));
 
     doc.setDrawColor(203, 213, 225);
@@ -283,6 +293,7 @@ export async function exportPayrollSummaryRangePdf({ records = [], driverName = 
         net_pay: 0,
         tax_amount: 0,
         total_deductions: 0,
+        bonus_pay: 0,
         app_fee_amount: 0,
         deductions: [],
       };
@@ -291,6 +302,7 @@ export async function exportPayrollSummaryRangePdf({ records = [], driverName = 
       current.net_pay = roundCurrency(current.net_pay + values.gross);
       current.tax_amount = roundCurrency(current.tax_amount + values.tax);
       current.total_deductions = roundCurrency(current.total_deductions + values.deductions);
+      current.bonus_pay = roundCurrency(current.bonus_pay + values.bonus);
       current.app_fee_amount = roundCurrency(current.app_fee_amount + values.appFees);
       periods.set(key, current);
     });
@@ -335,9 +347,9 @@ export async function exportPayrollSummaryRangePdf({ records = [], driverName = 
   if (sectionCount > 1) {
     const totals = rows.reduce((acc, r) => {
       const v = summaryValuesForRecord(r);
-      acc.gross += v.gross; acc.tax += v.tax; acc.deductions += v.deductions; acc.appFees += v.appFees; acc.net += v.net;
+      acc.gross += v.gross; acc.tax += v.tax; acc.deductions += v.deductions; acc.bonus += v.bonus; acc.appFees += v.appFees; acc.net += v.net;
       return acc;
-    }, { gross: 0, tax: 0, deductions: 0, appFees: 0, net: 0 });
+    }, { gross: 0, tax: 0, deductions: 0, bonus: 0, appFees: 0, net: 0 });
     ensureSpace(120);
     doc.setDrawColor(148, 163, 184);
     doc.setLineWidth(1);
@@ -361,6 +373,7 @@ export async function exportPayrollSummaryRangePdf({ records = [], driverName = 
     line('Gross', totals.gross);
     if (!isZeroAmount(totals.tax)) line('Tax', money(totals.tax));
     line('Deductions', `-${money(totals.deductions)}`);
+    if (!isZeroAmount(totals.bonus)) line('Bonus', money(totals.bonus));
     if (!isZeroAmount(totals.appFees)) line('App Fees', money(totals.appFees));
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(11);
@@ -377,7 +390,7 @@ export async function exportPayrollSummaryRangePdf({ records = [], driverName = 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
     doc.setTextColor(148, 163, 184);
-    doc.text('RxDeliver payroll summary - gross, tax, deductions, app fees and net only', marginX, pageHeight - 28);
+    doc.text('RxDeliver payroll summary - gross, tax, deductions, bonus, app fees and net only', marginX, pageHeight - 28);
     doc.text(`Page ${p} of ${pageCount}`, valueX, pageHeight - 28, { align: 'right' });
   }
 

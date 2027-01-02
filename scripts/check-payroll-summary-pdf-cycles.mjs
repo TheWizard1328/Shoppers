@@ -60,6 +60,22 @@ const kept2 = comps.keepStoredDeliveryTotals(stored, { total_deliveries: 228, ne
 ok(kept2.total_deliveries === 306 && kept2.net_pay === 2232.15 && kept2.tax_amount === 111.61, 'kept totals come from the stored record');
 ok(kept2.driver_notes === 'n' && kept2.status === 'driver_finalized', 'what the user actually changed still goes through');
 
+// ── the printed Net must be the card's Net (owner, Jan 1 2027) ───────────────
+const pdfVals = new Function(`const roundCurrency=(v)=>Math.round((Number(v)||0)*100)/100; const sumDeductionAmounts=(l)=>(l||[]).reduce((a,d)=>a+(Number(d?.amount)||0),0); ${strip(pdf.slice(0, pdf.indexOf('/**\n * Build and open the summary PDF.')))}\nreturn { summaryValuesForRecord };`)();
+const robert = {
+  net_pay: 2232.15, tax_amount: 111.61, total_deductions: 429.54,
+  bonus_pay: 542.20, app_fee_amount: 543.15, deductions: [{ name: 'Car', amount: 429.54 }],
+};
+const v = pdfVals.summaryValuesForRecord(robert);
+ok(v.gross === 2232.15 && v.tax === 111.61 && v.deductions === 429.54, 'Robert Dec 16-31 prints the card\'s Gross, Tax and Deductions');
+ok(v.bonus === 542.20 && v.appFees === 543.15, 'the Bonus and App Fee print as their own rows');
+ok(v.net === 2999.57, `the printed Net is the card's 2,999.57 (got ${v.net})`);
+ok(Math.abs((v.gross + v.tax - v.deductions + v.bonus + v.appFees) - v.net) < 0.005, 'the printed lines add up to the printed Net');
+const noBonus = pdfVals.summaryValuesForRecord({ ...robert, bonus_pay: 0 });
+ok(noBonus.net === 2457.37, 'a period with no bonus is unchanged (2,457.37)');
+ok(/if \(!isZeroAmount\(values\.bonus\)\) line\('Bonus'/.test(pdf), 'the section prints a Bonus row when there is one');
+ok(/if \(!isZeroAmount\(totals\.bonus\)\) line\('Bonus'/.test(pdf), 'the range total prints a Bonus row when there is one');
+
 // ── wiring ───────────────────────────────────────────────────────────────────
 ok(/const rows = dropNonCycleRecords\(/.test(pdf), 'the PDF filters its rows through dropNonCycleRecords');
 ok(/import \{ liveTotalsShrinkRecord \} from '@\/components\/payroll\/payrollCompleteness';/.test(sync), 'the payroll sync imports the guard');
