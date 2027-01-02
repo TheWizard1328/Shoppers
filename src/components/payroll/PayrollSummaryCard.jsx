@@ -34,6 +34,7 @@ import { freezePayrollKmOverrides } from './freezePayrollKmOverrides';
 import { exportPayrollPdf } from './payrollPdfExport';
 import PayrollSummaryRangeDialog from './PayrollSummaryRangeDialog';
 import { getDefaultPaidAmount, getPeriodNetAmount, sumDeductionAmounts, roundCurrency } from './payrollSummaryCalculations';
+import { liveTotalsShrinkRecord, keepStoredDeliveryTotals } from './payrollCompleteness';
 import { readFeeSnapshot, writeFeeSnapshot, feeSnapshotKey } from './payrollFeeSnapshot';
 import { globalFilters } from '@/components/utils/globalFilters';
 import { normalizePayrollWrite, getPayableAmount, getBasePay, getStillOwed } from './payrollAmounts';
@@ -1288,11 +1289,26 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
         oversized_item_rate: driverData.oversizedRate, gst_hst_enabled: driverData.gstHstEnabled,
         status: 'driver_finalized', driver_finalized_at: new Date().toISOString() };
 
-      const savedRecord = existingRecord ?
-      await base44.entities.Payroll.update(existingRecord.id, roundPayrollData(payrollRecord)) :
-      await base44.entities.Payroll.create(roundPayrollData(payrollRecord));
+      // OWNER REPORT (Jan 1 2027): a confirm must never replace a record's
+      // delivery-backed totals with a SMALLER set. Robert's Dec 16-31 went from 306
+      // deliveries (gross 2,232.15) to 228 (1,617.87) after a later write, and the
+      // summary PDF printed the shrunken row. When the page's live totals cover
+      // less work than the stored record, keep the stored counts, gross and tax
+      // and only apply what the driver actually changed.
+      let recordToWrite = payrollRecord;
+      if (existingRecord && liveTotalsShrinkRecord(existingRecord, driverData)) {
+        console.warn('[Payroll] confirm refused to shrink delivery totals', {
+          driver: finalizeDriverId, period: `${periodStartStr}..${periodEndStr}`,
+          stored: existingRecord.total_deliveries, live: driverData.totalDeliveries
+        });
+        recordToWrite = keepStoredDeliveryTotals(existingRecord, payrollRecord);
+      }
 
-      const mergedRecord = { ...existingRecord, ...roundPayrollData(payrollRecord), ...savedRecord };
+      const savedRecord = existingRecord ?
+      await base44.entities.Payroll.update(existingRecord.id, roundPayrollData(recordToWrite)) :
+      await base44.entities.Payroll.create(roundPayrollData(recordToWrite));
+
+      const mergedRecord = { ...existingRecord, ...roundPayrollData(recordToWrite), ...savedRecord };
       const nextPayrollRecords = existingRecord ?
       payrollRecords.map((record) => record.id === existingRecord.id ? mergedRecord : record) :
       [...payrollRecords, mergedRecord];

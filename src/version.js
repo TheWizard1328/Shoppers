@@ -262,7 +262,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w670 (Dec 24 2026): a Square card badge sits beside COD Required on the Add to Route and Edit Delivery forms, green for Card Spend and red for Not Swiped. The APK 451 publish reset the counter to 0 in the same window; generate-version's monotonic guard kept the published digit counting up from 669 so no device is served a number it already has.
 // w796 (Dec 28 2026): a stop's breadcrumb slice can no longer be cut from a LATER visit to the same address (the Londonderry pickup anchored on that store's 16:36 return instead of its own 15:29 pickup, swallowing five stops). Backend-only change, so the counter had to be bumped by hand - the auto-bump only fires when a WEB source changes.
 // w908 (Jan 1 2027): the month an app fee is day-scaled across comes from the pay period, not the clock (Jan 1 turned Robert's Dec 16-31 fee of 543.15 into a ~16,837.65 estimate), and a finished cycle shows no bracketed estimate anywhere on the payroll screens.
-export const WEB_VERSION = 908;
+// w909 (Jan 1 2027): the Payroll Summary PDF prints one row per real pay cycle (the shifted Nov 15-29 and Nov 30-Dec 14 drafts no longer appear or count), and a payroll sync or confirm can no longer overwrite a record's delivery totals with a smaller set (Robert's Dec 16-31 went 306 -> 228 deliveries).
+export const WEB_VERSION = 909;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

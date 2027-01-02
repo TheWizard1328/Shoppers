@@ -104,6 +104,41 @@ const money = (value) => {
 };
 const isZeroAmount = (value) => Math.abs(Number(value) || 0) < 0.005;
 
+// ── ONE ROW PER REAL PAY CYCLE (owner report Jan 1 2027) ─────────────────────
+// "the Payroll Summary PDF generator is off by a full pay roll cycle. The PDF for
+// Dec 1 to 15 2026 is showing the data for Dec 16 to 31 2026." The PDF read every
+// stored row in the range, and the Payroll table holds bulk-created drafts whose
+// cycle is shifted a day off the real one (11-15~11-29 and 11-30~12-14, written
+// for every driver on Dec 8 and Dec 18 with nothing paid). They printed as extra
+// "cycles" between the real ones and were added into the range total, so every
+// date after them looked one cycle out.
+//
+// A semi-monthly cycle starts on the 1st or the 16th and ends on the 15th or the
+// last day of its month. A semi-monthly row that is neither is not a cycle.
+// Weekly, bi-weekly and monthly rows are left exactly as stored.
+const lastDayOfMonth = (y, m) => new Date(y, m, 0).getDate();
+export const isRealSemiMonthlyCycle = (record) => {
+  const s = parseKey(record?.pay_period_start);
+  const e = parseKey(record?.pay_period_end);
+  if (!s || !e || s.y !== e.y || s.m !== e.m) return false;
+  if (s.d === 1) return e.d === 15;
+  if (s.d === 16) return e.d === lastDayOfMonth(e.y, e.m);
+  return false;
+};
+export const dropNonCycleRecords = (records) => {
+  const list = Array.isArray(records) ? records : [];
+  const kept = list.filter((r) => String(r?.pay_period_type || '').toLowerCase() !== 'semimonthly' || isRealSemiMonthlyCycle(r));
+  // If the same driver still has two rows for one real cycle, keep the newest.
+  const byKey = new Map();
+  kept.forEach((r) => {
+    const key = `${r.driver_id || ''}|${periodKeyOf(r)}|${cycleKeyOf(r)}`;
+    const prev = byKey.get(key);
+    const stamp = (x) => String(x?.updated_date || x?.created_date || '');
+    if (!prev || stamp(r) > stamp(prev)) byKey.set(key, r);
+  });
+  return [...byKey.values()];
+};
+
 /**
  * Build and open the summary PDF.
  *
@@ -118,8 +153,9 @@ const isZeroAmount = (value) => Math.abs(Number(value) || 0) < 0.005;
  *                                      driver paid for that period.
  */
 export async function exportPayrollSummaryRangePdf({ records = [], driverName = 'Driver', rangeStart, rangeEnd, groupByDriver = false }) {
-  const rows = (Array.isArray(records) ? records : [])
-    .filter((r) => r && r.pay_period_start && r.pay_period_end)
+  const rows = dropNonCycleRecords(
+    (Array.isArray(records) ? records : []).filter((r) => r && r.pay_period_start && r.pay_period_end)
+  )
     .slice()
     .sort((a, b) => String(a.pay_period_start).localeCompare(String(b.pay_period_start)));
 

@@ -9,6 +9,7 @@
 import { base44 } from '@/api/base44Client';
 import { sumDeductionAmounts, getPeriodNetAmount } from '@/components/payroll/payrollSummaryCalculations';
 import { applyRecurringOverrides } from '@/components/utils/deductionHelpers';
+import { liveTotalsShrinkRecord } from '@/components/payroll/payrollCompleteness';
 
 // Round currency values to 2 decimals
 const round2 = (v) => Math.round((v || 0) * 100) / 100;
@@ -60,7 +61,21 @@ export async function syncPayrollRecordsWithLiveData(payrollData, getDriverPayro
     const updates = {};
     let hasDrift = false;
 
-    if (canSyncTotals) {
+    // OWNER REPORT (Jan 1 2027): Robert's Dec 16-31 went from 306 deliveries
+    // (gross 2,232.15, payable 2,999.57) to 228 (gross 1,617.87, payable 1,845.37)
+    // because a refresh wrote the page's PARTIAL delivery read over the stored
+    // record, and the summary PDF then printed the shrunken row. A sync may add to
+    // a record's delivery-backed totals or correct them by a hair, but it may not
+    // replace them with a smaller set: that is a thin read, not a real change.
+    const liveIsShort = canSyncTotals && liveTotalsShrinkRecord(record, data);
+    if (liveIsShort) {
+      console.warn('[PayrollSync] refused to shrink delivery totals', {
+        driver: data.driver?.user_name || data.driver?.id,
+        stored: record.total_deliveries, live: data.totalDeliveries,
+      });
+    }
+
+    if (canSyncTotals && !liveIsShort) {
       // IMPORTANT: paid_amount, bonus_pay, app_fee_amount, app_fee_percentage remain
       // user-editable and are NOT auto-synced.
       // deductions + total_deductions ARE synced to AppUser.deductions as the source

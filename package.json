@@ -113,7 +113,8 @@
     "check:admin-metrics-follows-sidebar-company": "node scripts/check-admin-metrics-follows-sidebar-company.mjs",
     "check:payroll-confirm-offline-first": "node scripts/check-payroll-confirm-offline-first.mjs",
     "check:payroll-forward-note": "node scripts/check-payroll-forward-note.mjs",
-    "check:payroll-fee-projection-finished": "node scripts/check-payroll-fee-projection-finished.mjs"
+    "check:payroll-fee-projection-finished": "node scripts/check-payroll-fee-projection-finished.mjs",
+    "check:payroll-summary-pdf-cycles": "node scripts/check-payroll-summary-pdf-cycles.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.78",
