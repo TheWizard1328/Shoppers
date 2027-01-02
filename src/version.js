@@ -273,7 +273,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w917 (Jan 2 2027): the shadow page says when the cards were last trued to Square and states plainly that a card-to-card transfer only appears after a dashboard read, because Square's payments cannot carry one.
 // w918 (Jan 2 2027): the redundant "cards trued to Square" dialogue is gone (the estimates line below already carries the time), and a card-to-card transfer proven by two Square reads now shows in the Card Transfers list and on both cards it touched.
 // w919 (Jan 2 2027): a transfer the owner logs in the Card Transfers panel and the same transfer Square proves are the same money - the logged row wins, so the $25 never shows twice - and a detected transfer is listed once even when two devices recorded it.
-export const WEB_VERSION = 919;
+// w920 (Jan 2 2027): a detected transfer renders exactly like the classic page's transfer row (same Transfer pill, same in/out on each card, same badge in Card Transfers), and the five-minute Square backup read runs only on THE-DESKTOP(Editor), with THE-DESKTOP(PWA) standing in while the editor is silent.
+export const WEB_VERSION = 920;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

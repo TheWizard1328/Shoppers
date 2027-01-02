@@ -37,8 +37,10 @@ export default function SquareBalancesShadow() {
   React.useEffect(() => {
     if (!allowed) return;
     requestSquareLiveVerify({ reason: 'shadow-page-load' }).catch(() => null);
-    return startSquareIdleVerify();
-  }, [allowed]);
+    // The five-minute backup belongs to THE-DESKTOP(Editor), with the PWA desktop
+    // standing in only while the editor is silent (owner spec Jan 2 2027).
+    return startSquareIdleVerify(currentUser?.id || null);
+  }, [allowed, currentUser?.id]);
 
   if (!allowed) {
     return (

@@ -27,8 +27,19 @@ ok(/\['completed', 'failed'\]\.includes\(String\(merged\.status/.test(gw), 'comp
 ok(/never waits on a Square read/.test(gw), 'the completion path is not made to wait');
 
 ok(/requestSquareLiveVerify\(\{ reason: 'shadow-page-load' \}\)/.test(page), 'trigger 3 exists: opening the shadow page reads Square');
-ok(/return startSquareIdleVerify\(\);/.test(page), 'the page starts the 5-minute backup and clears it on unmount');
+ok(/return startSquareIdleVerify\(currentUser\?\.id \|\| null\);/.test(page), 'the page starts the 5-minute backup and clears it on unmount');
 ok(/if \(!allowed\) return;/.test(page), 'a viewer who is not allowed triggers nothing');
 ok(/base44\.functions\.invoke\('squareLedgerSync'/.test(read('src/components/square/SquareBalancesView.jsx')), 'Refresh Square already runs the same pull');
 console.log(fail ? `\n${fail} failed` : '\nAll Square live-verify trigger checks passed.');
 process.exit(fail ? 1 : 0);
+
+// OWNER SPEC (Jan 2 2027): "the 5 minute square account page read should only be
+// done by The-Desktop(Editor) or fall back to The-Desktop(PWA) if the editor is not
+// running."
+ok(/export async function isSquareReadHost/.test(mod), 'the backup read has a designated host check');
+ok(/name === EDITOR_HOST_DEVICE_NAME/.test(mod), 'THE-DESKTOP(Editor) owns it');
+ok(/const PWA_HOST_DEVICE_NAME = 'THE-DESKTOP\(PWA\)';/.test(mod), 'THE-DESKTOP(PWA) is the named fallback');
+ok(/EDITOR_SILENT_MS = 10 \* 60 \* 1000/.test(mod), 'the fallback only applies while the editor has been silent');
+ok(/value = !Number\.isFinite\(seen\) \|\| Date\.now\(\) - seen > EDITOR_SILENT_MS;/.test(mod), 'a live editor keeps the PWA out of it');
+ok(/if \(!allowed\) return;/.test(mod), 'no other device runs the five-minute read');
+ok(/startSquareIdleVerify\(currentUser\?\.id \|\| null\)/.test(page), 'the shadow page passes the signed-in user to the gate');

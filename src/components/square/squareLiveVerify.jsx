@@ -1,4 +1,5 @@
 import { base44 } from '@/api/base44Client';
+import { EDITOR_HOST_DEVICE_NAME, getCurrentDevice } from '@/components/utils/deviceManager';
 
 /**
  * WHEN THE APP READS SQUARE (owner spec, Jan 2 2027)
@@ -105,12 +106,59 @@ export function verifyCodFinished(delivery, reason = 'cod-finished') {
 }
 
 /**
- * Trigger 4: the backup heartbeat. Runs one read when five minutes have passed
- * with no other trigger. Safe to call from more than one place; only one timer.
+ * WHO RUNS THE FIVE-MINUTE BACKUP (owner spec, Jan 2 2027)
+ *
+ * "the 5 minute square account page read should only be done by The-Desktop(Editor)
+ * or fall back to The-Desktop(PWA) if the editor is not running."
+ *
+ * Same designation the rest of the app already uses for the always-running host:
+ * THE-DESKTOP(Editor) owns the backup read, and THE-DESKTOP(PWA) takes it over
+ * only when the editor has not been seen for ten minutes. Phones, tablets and
+ * every other owner device never run it, so a pocket full of devices cannot each
+ * read Square every five minutes.
  */
-export function startSquareIdleVerify() {
+const PWA_HOST_DEVICE_NAME = 'THE-DESKTOP(PWA)';
+const EDITOR_SILENT_MS = 10 * 60 * 1000;
+let hostCache = { key: null, at: 0, value: false };
+
+export async function isSquareReadHost(userId) {
+  try {
+    if (!userId) return false;
+    const key = String(userId);
+    if (hostCache.key === key && Date.now() - hostCache.at < 5 * 60 * 1000) return hostCache.value;
+    const me = await getCurrentDevice(key).catch(() => null);
+    const name = String(me?.device_name || '');
+    let value = false;
+    if (name === EDITOR_HOST_DEVICE_NAME) {
+      value = true;
+    } else if (name === PWA_HOST_DEVICE_NAME) {
+      // Only the PWA desktop may stand in, and only while the editor is silent.
+      const rows = await base44.entities.UserDevice.filter({ device_name: EDITOR_HOST_DEVICE_NAME }).catch(() => []);
+      const rec = Array.isArray(rows) ? rows[0] : null;
+      if (!rec) {
+        value = true;
+      } else {
+        const seen = new Date(rec.last_active_at || rec.last_seen_at || rec.updated_date || 0).getTime();
+        value = !Number.isFinite(seen) || Date.now() - seen > EDITOR_SILENT_MS;
+      }
+    }
+    hostCache = { key, at: Date.now(), value };
+    return value;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Trigger 4: the backup heartbeat. Runs one read when five minutes have passed
+ * with no other trigger, on the designated host device only.
+ */
+export function startSquareIdleVerify(userId) {
   if (idleTimer) return () => {};
+  let allowed = false;
+  isSquareReadHost(userId).then((yes) => { allowed = yes; }).catch(() => { allowed = false; });
   idleTimer = setInterval(() => {
+    if (!allowed) return;
     if (Date.now() - readStamp() < IDLE_MS) return;
     requestSquareLiveVerify({ reason: 'idle-5min' }).catch(() => null);
   }, 60 * 1000);

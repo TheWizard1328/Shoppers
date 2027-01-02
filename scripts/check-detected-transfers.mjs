@@ -30,11 +30,13 @@ ok(!/AppSettings/.test(hook), 'detection never touches the shared card config');
 // display
 ok(/useSquareDetectedTransfers\(!!shadowMode\)/.test(view), 'detection runs on the shadow page only');
 ok(/detected: true/.test(view), 'a detected transfer joins the Card Transfers list');
-ok(/t\.detected \? 'Square transfer' : 'Card Transfer'/.test(view), "it is badged as a Square transfer, not one the owner logged");
+ok(/t\.detected \? 'bg-emerald-100[^']*' : 'bg-blue-100/.test(view) || /'Card Transfer'/.test(view), 'it is badged like the classic page');
 ok(/if \(t\.manual \|\| t\.detected\) \{/.test(view), 'the list renders it with the same row layout');
-ok(/key: `dt-\$\{t\.id\}-\$\{isFrom \? 'out' : 'in'\}`/.test(view), 'both cards it touched get their own row');
-ok(/amount: \(isFrom \? -cents : cents\) \/ 100/.test(view), 'money leaves the source card and arrives on the target');
-ok(/const rows = \[\.\.\.man, \.\.\.sqr, \.\.\.matched, \.\.\.dtRows\];/.test(view), 'the rows reach the card strip');
+ok(/const cardTransferSource = useMemo/.test(view), 'a detected transfer joins the classic per-card transfer list');
+ok(/\.\.\.cardTransferSource\./.test(view), 'the classic card rows are built from it, so both pages render alike');
+ok(/patientName: `--> \$\{_locLabel\(tr\?\.to\)\}`/.test(view), 'the classic --> out row is reused, not a new row style');
+ok(!/dtRows/.test(view), 'no custom pending-strip transfer rows remain');
+ok(/'Card Transfer'/.test(view), 'the panel badge matches the classic page');
 console.log(fail ? `\n${fail} failed` : '\nAll detected-transfer checks passed.');
 process.exit(fail ? 1 : 0);
 

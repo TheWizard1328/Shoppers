@@ -4129,6 +4129,39 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
     });
   }, [detectedTransfers, manualTransfers, config?.locations]);
 
+  // DETECTED TRANSFERS RENDER LIKE THE CLASSIC PAGE (owner clarification, Jan 2
+  // 2027: the screenshot was the older Square Balances page, "so that the shadow
+  // page would still match the classic page"). So a detected transfer is not a
+  // new kind of row: it is folded into the same list the classic page already
+  // paints per card, which gives it the same Transfer pill, the same --> / <--
+  // direction and the same in/out row on each card.
+  const cardTransferSource = useMemo(() => {
+    const normName = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const idByName = new Map();
+    for (const l of config?.locations || []) idByName.set(normName(l.name || l.location_id), String(l.location_id));
+    const idOf = (name) => {
+      const n = normName(name);
+      if (!n) return null;
+      if (idByName.has(n)) return idByName.get(n);
+      for (const [key, id] of idByName) {
+        if (key && (n.includes(key) || key.includes(n))) return id;
+      }
+      return null;
+    };
+    const manual = Array.isArray(config?.manual_transfers) ? config.manual_transfers : [];
+    const detected = (detectedTransfersShown || []).
+    map((t) => ({
+      id: `dt-${t.id}`,
+      from: idOf(t.from_location_name),
+      to: idOf(t.to_location_name),
+      amount_cents: Math.round((Number(t.amount) || 0) * 100),
+      at: t.occurred_at || t.detected_at,
+      note: t.note || 'Detected in Square'
+    })).
+    filter((t) => t.from && t.to && t.amount_cents > 0);
+    return [...manual, ...detected];
+  }, [config?.manual_transfers, config?.locations, detectedTransfersShown]);
+
   const transferFeed = useMemo(() => {
     const rows = (topups || []).map((t) => ({ ...t, manual: false }));
     (manualTransfers || []).forEach((t) => rows.push({
@@ -4993,7 +5026,7 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
                       {t.note && <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate">{t.note}</div>}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${t.detected ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'}`}>{t.detected ? 'Square transfer' : 'Card Transfer'}</span>
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${t.detected ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'}`}>{'Card Transfer'}</span>
                       <span className="font-semibold tabular-nums text-slate-700 dark:text-slate-200">{fmtMoney(Number(t.amount) || 0)}</span>
                       {deletingTransferId === t.id ?
                       <span className="flex items-center gap-1">
@@ -5748,7 +5781,7 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
                       isCardActivity: true
                     };
                   }),
-                  ...(Array.isArray(config?.manual_transfers) ? config.manual_transfers : []).
+                  ...cardTransferSource.
                   filter((tr) => _edmDay(tr?.at) >= _dayKey).
                   flatMap((tr) => {
                     const cents = Math.round(Number(tr?.amount_cents || 0));
@@ -5924,28 +5957,7 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
                             note: r.note || meta.patientName || ''
                           };
                         });
-                        // A transfer proven from two Square reads belongs on BOTH
-                        // cards it touched: money out on the source, in on the target.
-                        const dtRows = (detectedTransfersShown || []).flatMap((t) => {
-                          const from = String(t.from_location_name || '');
-                          const to = String(t.to_location_name || '');
-                          const mine = String(loc.name || '');
-                          if (!mine) return [];
-                          const isFrom = from && (from === mine || from.includes(mine) || mine.includes(from));
-                          const isTo = to && (to === mine || to.includes(mine) || mine.includes(to));
-                          if (!isFrom && !isTo) return [];
-                          const cents = Math.round((Number(t.amount) || 0) * 100);
-                          return [{
-                            key: `dt-${t.id}-${isFrom ? 'out' : 'in'}`,
-                            manualId: null,
-                            amount: (isFrom ? -cents : cents) / 100,
-                            storeName: isFrom ? `Transfer out → ${to || 'card'}` : `Transfer in ← ${from || 'card'}`,
-                            storeColor: null,
-                            dateLabel: String(t.occurred_at || t.detected_at || '').slice(5, 10).replace('-', '/'),
-                            note: 'Detected in Square'
-                          }];
-                        });
-                        const rows = [...man, ...sqr, ...matched, ...dtRows];
+                        const rows = [...man, ...sqr, ...matched];
                         return {
                           rows,
                           count: man.length + sqr.length,
