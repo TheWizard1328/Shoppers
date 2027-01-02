@@ -1,0 +1,56 @@
+{
+  "name": "SquareDetectedTransfer",
+  "type": "object",
+  "properties": {
+    "pair_key": {
+      "type": "string",
+      "description": "previous snapshot id > current snapshot id, so the same pair is only ever recorded once"
+    },
+    "detected_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the two Square reads that proved the transfer were compared"
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "The later Square read's capture time: the transfer happened before this"
+    },
+    "from_location_id": {
+      "type": "string",
+      "description": "The card the money left (its Square location id when known)"
+    },
+    "from_location_name": {
+      "type": "string",
+      "description": "The card the money left, as Square prints it"
+    },
+    "to_location_id": {
+      "type": "string",
+      "description": "The card the money landed on"
+    },
+    "to_location_name": {
+      "type": "string",
+      "description": "The card the money landed on, as Square prints it"
+    },
+    "amount": {
+      "type": "number",
+      "description": "Dollars moved, always positive"
+    },
+    "prev_snapshot_id": {
+      "type": "string",
+      "description": "The SquareLiveSnapshot before the transfer"
+    },
+    "snapshot_id": {
+      "type": "string",
+      "description": "The SquareLiveSnapshot after the transfer"
+    },
+    "note": {
+      "type": "string",
+      "description": "How it was proven, e.g. 'one card down exactly what another gained between two Square reads'"
+    }
+  },
+  "required": [
+    "pair_key",
+    "amount"
+  ]
+}

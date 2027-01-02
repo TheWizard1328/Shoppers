@@ -19,6 +19,7 @@ import { isCodRefundRequested, isCodRefunded } from './codRefundState';
 import { readTxKeyCache, writeTxKeyCache, rememberTxKeys, txKeyForRow, seedTxKeysFromRows } from './squareTxKeyCache';
 import CardCodList from './CardCodList';
 import useSquareLiveSnapshot from './useSquareLiveSnapshot';
+import useSquareDetectedTransfers from './useSquareDetectedTransfers';
 import usePendingSwipes from './usePendingSwipes';
 import { fmtMoney } from './squareBalancesFormat';
 import { sumAdjustmentsByLoc, liveDeductKeysByLoc } from '@/components/utils/cardBalanceAdjustments';
@@ -3733,6 +3734,8 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
   // and nothing is written to the shared config, so a shadow true-up cannot move
   // a real balance.
   const shadowLive = useSquareLiveSnapshot(!!shadowMode);
+  // Card-to-card transfers proven from two Square reads (owner request Jan 2 2027).
+  const detectedTransfers = useSquareDetectedTransfers(!!shadowMode);
   const perLocation = useMemo(() => {
     if (!perLocationSwiped) return perLocationSwiped;
     if (!shadowLive) return perLocationSwiped;
@@ -4095,8 +4098,21 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
       note: t.note || null,
       byName: t.by_name || null
     }));
+    // A transfer Square itself proved goes in the same list as one the owner
+    // logged: it is the same money, and it must read on the cards it touched.
+    (detectedTransfers || []).forEach((t) => rows.push({
+      id: t.id,
+      manual: false,
+      detected: true,
+      occurred_at: t.occurred_at || t.detected_at,
+      amount: Number(t.amount) || 0,
+      fromLoc: t.from_location_name || null,
+      toLoc: t.to_location_name || null,
+      note: t.note || 'Detected in Square',
+      byName: null
+    }));
     return rows.sort((a, b) => new Date(b.occurred_at || 0) - new Date(a.occurred_at || 0));
-  }, [topups, manualTransfers]);
+  }, [topups, manualTransfers, detectedTransfers]);
   const locationOptions = useMemo(() => [
   { id: FOLDER_KEY, name: 'Folder' },
   ...(config?.locations || []).map((l) => ({ id: String(l.location_id), name: l.name || l.location_id }))],
@@ -4923,7 +4939,7 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
             <div className="text-[11px] text-slate-400 px-1 py-1">{activeTransferFilter ? 'No transfers for this store since the last true-up.' : 'No transfers since the last true-up.'}</div>
             }
             {visibleTransfers.map((t) => {
-              if (t.manual) {
+              if (t.manual || t.detected) {
                 return (
                   <div key={t.id} className="flex items-center justify-between gap-2 text-xs px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900/40">
                     <div className="min-w-0 flex-1">
@@ -4934,7 +4950,7 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
                       {t.note && <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate">{t.note}</div>}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">Card Transfer</span>
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${t.detected ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'}`}>{t.detected ? 'Square transfer' : 'Card Transfer'}</span>
                       <span className="font-semibold tabular-nums text-slate-700 dark:text-slate-200">{fmtMoney(Number(t.amount) || 0)}</span>
                       {deletingTransferId === t.id ?
                       <span className="flex items-center gap-1">
@@ -5865,7 +5881,28 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
                             note: r.note || meta.patientName || ''
                           };
                         });
-                        const rows = [...man, ...sqr, ...matched];
+                        // A transfer proven from two Square reads belongs on BOTH
+                        // cards it touched: money out on the source, in on the target.
+                        const dtRows = (detectedTransfers || []).flatMap((t) => {
+                          const from = String(t.from_location_name || '');
+                          const to = String(t.to_location_name || '');
+                          const mine = String(loc.name || '');
+                          if (!mine) return [];
+                          const isFrom = from && (from === mine || from.includes(mine) || mine.includes(from));
+                          const isTo = to && (to === mine || to.includes(mine) || mine.includes(to));
+                          if (!isFrom && !isTo) return [];
+                          const cents = Math.round((Number(t.amount) || 0) * 100);
+                          return [{
+                            key: `dt-${t.id}-${isFrom ? 'out' : 'in'}`,
+                            manualId: null,
+                            amount: (isFrom ? -cents : cents) / 100,
+                            storeName: isFrom ? `Transfer out → ${to || 'card'}` : `Transfer in ← ${from || 'card'}`,
+                            storeColor: null,
+                            dateLabel: String(t.occurred_at || t.detected_at || '').slice(5, 10).replace('-', '/'),
+                            note: 'Detected in Square'
+                          }];
+                        });
+                        const rows = [...man, ...sqr, ...matched, ...dtRows];
                         return {
                           rows,
                           count: man.length + sqr.length,

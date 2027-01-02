@@ -271,7 +271,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w915 (Jan 2 2027): the app reads Square when a COD is entered as pending/in transit, 3 minutes after a COD finishes, on shadow page load and Refresh Square, and as a 5-minute backup after the last read - single-flight with a 45s floor so a COD burst cannot flood the read budget.
 // w916 (Jan 2 2027): a refunding row stays on the card that processes the refund even before the store-to-card map resolves (remembered per delivery), and the logged pending swipe list seeds from the device cache so a $3.55 swipe cannot blink off the card while its read lands.
 // w917 (Jan 2 2027): the shadow page says when the cards were last trued to Square and states plainly that a card-to-card transfer only appears after a dashboard read, because Square's payments cannot carry one.
-export const WEB_VERSION = 917;
+// w918 (Jan 2 2027): the redundant "cards trued to Square" dialogue is gone (the estimates line below already carries the time), and a card-to-card transfer proven by two Square reads now shows in the Card Transfers list and on both cards it touched.
+export const WEB_VERSION = 918;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

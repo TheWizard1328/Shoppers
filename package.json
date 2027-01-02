@@ -118,7 +118,8 @@
     "check:shadow-live-values": "node scripts/check-shadow-live-values.mjs",
     "check:square-card-lines-snapshot": "node scripts/check-square-card-lines-snapshot.mjs",
     "check:square-live-verify-triggers": "node scripts/check-square-live-verify-triggers.mjs",
-    "check:balance-row-stickiness": "node scripts/check-balance-row-stickiness.mjs"
+    "check:balance-row-stickiness": "node scripts/check-balance-row-stickiness.mjs",
+    "check:detected-transfers": "node scripts/check-detected-transfers.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.78",
