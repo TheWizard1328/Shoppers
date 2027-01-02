@@ -18,6 +18,7 @@ import { changeCodTender, refundCodDelivery } from "./codTenderActions";
 import { isCodRefundRequested, isCodRefunded } from './codRefundState';
 import { readTxKeyCache, writeTxKeyCache, rememberTxKeys, txKeyForRow, seedTxKeysFromRows } from './squareTxKeyCache';
 import CardCodList from './CardCodList';
+import useSquareLiveSnapshot from './useSquareLiveSnapshot';
 import usePendingSwipes from './usePendingSwipes';
 import { fmtMoney } from './squareBalancesFormat';
 import { sumAdjustmentsByLoc, liveDeductKeysByLoc } from '@/components/utils/cardBalanceAdjustments';
@@ -3663,7 +3664,7 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
     storeToLoc: storeLocMap
   }), [countedCodCentsByLoc, config?.trued_up_at, storeLocMap]);
 
-  const perLocation = useMemo(() => {
+  const perLocationSwiped = useMemo(() => {
     if (!perLocationBase) return perLocationBase;
     return perLocationBase.map((loc) => {
       // Shared implementation (pendingSwipeDeduction.js) so the page, the sidebar
@@ -3688,6 +3689,45 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
       };
     });
   }, [perLocationBase, pendingSwipesByLoc, manualSwipes.rows, listedCodKeysByLoc, deductedCentsByLoc, countedCodCentsByLoc, config?.trued_up_at, storeLocMap]);
+
+  // ── SHADOW TRUE-UP (owner, Jan 2 2027) ─────────────────────────────────────
+  // "Instead of the new card to show the live Square apply those values directly
+  // to the actual card values on the Shadow balances using the True up path just
+  // for the shadow page. This will get us a perfect start for the new year."
+  //
+  // A true-up sets a card's starting balance so the estimate lands exactly on
+  // Square's number. Shadow mode does the same thing in memory: the card's base
+  // is shifted by (Square - estimate), so the card, its arithmetic breakdown and
+  // its low-balance level all read Square's figure. The live page never sees this
+  // and nothing is written to the shared config, so a shadow true-up cannot move
+  // a real balance.
+  const shadowLive = useSquareLiveSnapshot(!!shadowMode);
+  const perLocation = useMemo(() => {
+    if (!perLocationSwiped) return perLocationSwiped;
+    if (!shadowLive) return perLocationSwiped;
+    return perLocationSwiped.map((loc) => {
+      const squareCard = shadowLive.cardFor(loc.name || loc.location_id);
+      if (squareCard == null) return loc;
+      const squareLoan = shadowLive.loanFor(loc.name || loc.location_id);
+      // Every other term stays exactly as the page computed it; only the base moves.
+      const otherTermsCents =
+        Math.round(Number(loc.cardCredits || 0) * 100) -
+        Math.round(Number(loc.cardWithdrawn || 0) * 100) -
+        Math.round(Number(loc.cardCodCharges || 0) * 100) +
+        Math.round(Number(loc.cardAdjustments || 0) * 100) +
+        Math.round(Number(loc.cardTransfers || 0) * 100);
+      const targetCents = Math.round(squareCard * 100);
+      return {
+        ...loc,
+        cardEstimate: targetCents / 100,
+        cardBase: (targetCents - otherTermsCents) / 100,
+        loanRemaining: squareLoan == null ? loc.loanRemaining : Math.round(squareLoan * 100) / 100,
+        level: safeBalanceLevel(targetCents / 100, Number(loc.weeklyCodAvg || 0)),
+        shadowTrued: true,
+        shadowCapturedAt: shadowLive.capturedAt
+      };
+    });
+  }, [perLocationSwiped, shadowLive]);
 
   // Auto-clear: a logged swipe disappears as soon as an EXACT COD delivery for
   // the same card exists, collected or not (owner rules Nov 22 2026 and
@@ -3882,6 +3922,8 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
   // SINGLE folder total — the 2% flows from every card's sales into ONE folder
   const folderTotal = useMemo(() => {
     if (!config) return 0;
+    // Shadow page: the folder is Square's own figure from the same read.
+    if (shadowMode && shadowLive) return Math.round(shadowLive.foldersTotal * 100) / 100;
     // STRICTLY DELIVERY DATA (Oct 7 2026): the folder accrues from finished
     // deliveries' Debit/Credit card payments — loadDeliveryCardCredits already
     // applied folder% per payment. No ledger rows involved.
@@ -3891,7 +3933,73 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
     const folderCents = sumManualTransfersByLoc(config, config?.trued_up_at || null).get(FOLDER_KEY) || 0;
     total += folderCents / 100;
     return Math.round(total * 100) / 100;
-  }, [config, deliveryCredits]);
+  }, [config, deliveryCredits, shadowMode, shadowLive]);
+
+  // ── CARD ITEMS SNAPSHOT (owner, Jan 2 2027) ────────────────────────────────
+  // "Next we need to keep a snap shot of the items within each of the store
+  // cards. IE: The recent Activity items for each store for the past 7 days but
+  // not going back any farther then Jan 1 2027."
+  //
+  // The cards read Square's ledger windows, which do not reach back past the
+  // true-up, so the shadow page keeps its own copy of each card's items: the last
+  // 7 days, floored at Jan 1 2027, one row per card, written only when that card's
+  // list actually changed. Shadow only; the live page writes nothing.
+  const itemsSnapSigRef = useRef(new Map());
+  const itemsSnapAtRef = useRef(0);
+  useEffect(() => {
+    if (!shadowMode || !ownerCanEdit) return;
+    if (itemsSnapAtRef.current && Date.now() - itemsSnapAtRef.current < 10 * 60 * 1000) return;
+    const floorMs = Date.parse('2027-01-01T00:00:00-07:00');
+    const startKey = new Date(Math.max(floorMs, Date.now() - 7 * 86400000)).toISOString().slice(0, 10);
+    const src = localOutstanding || codOutstandingByLoc || null;
+    if (!src) return;
+    const work = [];
+    for (const loc of (config?.locations || [])) {
+      const out = src[loc.location_id];
+      if (!out) continue;
+      const items = [...(out.items || []), ...(out.deductItems || [])]
+        .filter((it) => {
+          const d = String(it?.date || '').slice(0, 10);
+          return !!d && d >= startKey && Math.round(Number(it?.amount || 0) * 100) > 0;
+        })
+        .map((it) => ({
+          delivery_id: String(it.delivery_id || ''),
+          patient_name: String(it.patient || it.patient_name || ''),
+          driver_name: String(it.driver_name || ''),
+          amount: Math.round(Number(it.amount || 0) * 100) / 100,
+          item_date: String(it.date || '').slice(0, 10),
+          status: String(it.status || ''),
+          store_abbrev: String(it.storeAbbrev || it.store_abbrev || '')
+        }))
+        .sort((a, b) => (a.item_date < b.item_date ? -1 : a.item_date > b.item_date ? 1 : a.delivery_id.localeCompare(b.delivery_id)));
+      if (!items.length) continue;
+      const signature = items.map((i) => `${i.delivery_id}:${Math.round(i.amount * 100)}:${i.status}`).join('|');
+      if (itemsSnapSigRef.current.get(loc.location_id) === signature) continue;
+      work.push({ loc, items, signature, startKey });
+    }
+    if (!work.length) return;
+    itemsSnapAtRef.current = Date.now();
+    (async () => {
+      for (const { loc, items, signature, startKey } of work) {
+        try {
+          await base44.entities.SquareCardItemsSnapshot.create({
+            captured_at: new Date().toISOString(),
+            location_id: String(loc.location_id),
+            location_name: String(loc.name || loc.location_id),
+            window_start: startKey,
+            window_end: new Date().toISOString().slice(0, 10),
+            item_count: items.length,
+            items_total: Math.round(items.reduce((a, x) => a + Math.round(x.amount * 100), 0)) / 100,
+            signature,
+            items
+          });
+          itemsSnapSigRef.current.set(loc.location_id, signature);
+        } catch {
+          /* a failed snapshot never blocks the page */
+        }
+      }
+    })();
+  }, [shadowMode, ownerCanEdit, codOutstandingByLoc, localOutstanding, config?.locations]);
 
   // ── MANUAL CARD TRANSFERS (owner report Dec 2 2026) ───────────────────────
   // Square never exposes Square Card / folder moves, so the owner records them

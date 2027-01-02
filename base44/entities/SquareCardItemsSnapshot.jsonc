@@ -1,0 +1,61 @@
+{
+  "name": "SquareCardItemsSnapshot",
+  "type": "object",
+  "properties": {
+    "captured_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When this card's item list was read off the shadow page"
+    },
+    "location_id": {
+      "type": "string",
+      "description": "Square location id this card belongs to"
+    },
+    "location_name": {
+      "type": "string",
+      "description": "The card's name as the page shows it"
+    },
+    "window_start": {
+      "type": "string",
+      "format": "date",
+      "description": "Oldest item date kept: the last 7 days, never earlier than Jan 1 2027"
+    },
+    "window_end": {
+      "type": "string",
+      "format": "date",
+      "description": "Newest item date kept"
+    },
+    "item_count": {
+      "type": "number",
+      "description": "How many items this card's snapshot holds"
+    },
+    "items_total": {
+      "type": "number",
+      "description": "Sum of the snapshot items, in dollars"
+    },
+    "signature": {
+      "type": "string",
+      "description": "Stable hash of the item list so an unchanged list is not written twice"
+    },
+    "items": {
+      "type": "array",
+      "description": "The items inside this store card: delivery id, patient, amount, date, status",
+      "items": {
+        "type": "object",
+        "properties": {
+          "delivery_id": { "type": "string" },
+          "patient_name": { "type": "string" },
+          "driver_name": { "type": "string" },
+          "amount": { "type": "number" },
+          "item_date": { "type": "string" },
+          "status": { "type": "string" },
+          "store_abbrev": { "type": "string" }
+        }
+      }
+    }
+  },
+  "required": [
+    "captured_at",
+    "location_id"
+  ]
+}

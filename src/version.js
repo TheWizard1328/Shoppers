@@ -265,7 +265,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w909 (Jan 1 2027): the Payroll Summary PDF prints one row per real pay cycle (the shifted Nov 15-29 and Nov 30-Dec 14 drafts no longer appear or count), and a payroll sync or confirm can no longer overwrite a record's delivery totals with a smaller set (Robert's Dec 16-31 went 306 -> 228 deliveries).
 // w910 (Jan 1 2027): the Payroll Summary PDF's Net is the same Net the payroll card shows - a Bonus row prints when the period has one and the printed lines add up - and Robert's Dec 16-31 record was restored from 228 back to its real 306 deliveries (gross 2,232.15, net 2,999.57).
 // w911 (Jan 2 2027): the shadow Square page prints what Square's own Money > Overview page says (Square Card, loans and folders per location) from a SquareLiveSnapshot, with the time it was read and a stale warning past an hour.
-export const WEB_VERSION = 911;
+// w912 (Jan 2 2027): the shadow page trues its own cards up to Square's live Money > Overview figures (card, loan and folder, shadow only, nothing written to the shared config) and keeps a per-card snapshot of that card's items for the last 7 days, floored at Jan 1 2027.
+export const WEB_VERSION = 912;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

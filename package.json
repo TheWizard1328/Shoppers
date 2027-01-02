@@ -115,7 +115,7 @@
     "check:payroll-forward-note": "node scripts/check-payroll-forward-note.mjs",
     "check:payroll-fee-projection-finished": "node scripts/check-payroll-fee-projection-finished.mjs",
     "check:payroll-summary-pdf-cycles": "node scripts/check-payroll-summary-pdf-cycles.mjs",
-    "check:shadow-live-square-strip": "node scripts/check-shadow-live-square-strip.mjs"
+    "check:shadow-live-values": "node scripts/check-shadow-live-values.mjs"
   },
   "dependencies": {
     "@base44/sdk": "^0.8.78",
