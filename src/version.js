@@ -264,7 +264,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w908 (Jan 1 2027): the month an app fee is day-scaled across comes from the pay period, not the clock (Jan 1 turned Robert's Dec 16-31 fee of 543.15 into a ~16,837.65 estimate), and a finished cycle shows no bracketed estimate anywhere on the payroll screens.
 // w909 (Jan 1 2027): the Payroll Summary PDF prints one row per real pay cycle (the shifted Nov 15-29 and Nov 30-Dec 14 drafts no longer appear or count), and a payroll sync or confirm can no longer overwrite a record's delivery totals with a smaller set (Robert's Dec 16-31 went 306 -> 228 deliveries).
 // w910 (Jan 1 2027): the Payroll Summary PDF's Net is the same Net the payroll card shows - a Bonus row prints when the period has one and the printed lines add up - and Robert's Dec 16-31 record was restored from 228 back to its real 306 deliveries (gross 2,232.15, net 2,999.57).
-export const WEB_VERSION = 910;
+// w911 (Jan 2 2027): the shadow Square page prints what Square's own Money > Overview page says (Square Card, loans and folders per location) from a SquareLiveSnapshot, with the time it was read and a stale warning past an hour.
+export const WEB_VERSION = 911;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites

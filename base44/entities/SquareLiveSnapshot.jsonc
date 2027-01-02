@@ -1,0 +1,88 @@
+{
+  "name": "SquareLiveSnapshot",
+  "type": "object",
+  "properties": {
+    "captured_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the live Square dashboard was read (ISO timestamp). The shadow page prints this so nobody mistakes a snapshot for live data."
+    },
+    "source_url": {
+      "type": "string",
+      "description": "The Square page the figures were read from, normally https://app.squareup.com/dashboard/balances (Money > Overview)."
+    },
+    "cards": {
+      "type": "array",
+      "description": "Square Card balance per location exactly as Square shows it.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "location_name": {
+            "type": "string",
+            "description": "Square location name, e.g. 'Bonnie Doon Shoppers'"
+          },
+          "location_id": {
+            "type": "string",
+            "description": "Square location id when it is known"
+          },
+          "balance": {
+            "type": "number",
+            "description": "Card balance for that location in CAD"
+          }
+        }
+      }
+    },
+    "loans": {
+      "type": "array",
+      "description": "Loan balance per location exactly as Square shows it.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "location_name": {
+            "type": "string",
+            "description": "Square location name"
+          },
+          "location_id": {
+            "type": "string",
+            "description": "Square location id when it is known"
+          },
+          "balance": {
+            "type": "number",
+            "description": "Remaining loan balance for that location in CAD"
+          }
+        }
+      }
+    },
+    "card_total": {
+      "type": "number",
+      "description": "Square's own Square Card total for all locations"
+    },
+    "loan_total": {
+      "type": "number",
+      "description": "Square's own loan balance total"
+    },
+    "loan_paid_percent": {
+      "type": "number",
+      "description": "Percent of the loans paid off, as Square reports it"
+    },
+    "folders_total": {
+      "type": "number",
+      "description": "Total money sitting in Square folders (tax set aside etc.)"
+    },
+    "folder_count": {
+      "type": "number",
+      "description": "How many folders that total covers"
+    },
+    "read_by": {
+      "type": "string",
+      "description": "Who captured the snapshot, e.g. 'agent: The Coder' or the owner's user id"
+    },
+    "note": {
+      "type": "string",
+      "description": "Anything odd about the read, e.g. a location that would not load"
+    }
+  },
+  "required": [
+    "captured_at"
+  ]
+}

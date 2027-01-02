@@ -1,5 +1,6 @@
 import React from "react";
 import SquareBalancesView from "@/components/square/SquareBalancesView";
+import SquareLiveSnapshotStrip from "@/components/square/SquareLiveSnapshotStrip";
 import DispatcherRefundBanner from "@/components/dashboard/DispatcherRefundBanner";
 import { useUser } from "@/components/utils/UserContext";
 import { useDevice } from "@/components/utils/DeviceContext";
@@ -70,6 +71,10 @@ export default function SquareBalancesShadow() {
               isAdmin={userHasRole(currentUser, "admin")} />
           </div>
         </div>
+        {/* What Square itself says (Money > Overview, owner Jan 2 2027). Read from
+            the last SquareLiveSnapshot; the view under it stays the app's own
+            calculation so the two can be compared on one screen. */}
+        <SquareLiveSnapshotStrip />
         <SquareBalancesView currentUser={currentUser} visibleLocationIds={null} shadowMode />
       </div>
     </div>);
