@@ -9,15 +9,33 @@ import { edmontonBusinessDayKey } from "@/components/utils/albertaTime";
  * about (amount, card, date) and it stays on the card until a collected
  * delivery matches it or someone dismisses it.
  */
+// OWNER REPORT (Jan 2 2027): "The $3.55 Logged Pending swipe keeps clearing and
+// returning when it should be present still." A logged swipe is real money held
+// off a card, so it must be on the card from the FIRST paint, not from whenever
+// its read lands. The last good list is cached per device and seeds state, so a
+// reload or a slow read cannot blink it away. The DB row still governs.
+const LS_ROWS = 'rxdeliver_manual_swipes_rows';
+const LS_MATCHED = 'rxdeliver_manual_swipes_matched';
+const readCache = (key) => {
+  try {
+    const raw = localStorage.getItem(key);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list : [];
+  } catch { return []; }
+};
+const writeCache = (key, list) => {
+  try { localStorage.setItem(key, JSON.stringify(Array.isArray(list) ? list.slice(0, 200) : [])); } catch { /* private mode */ }
+};
+
 export default function useManualSwipes(enabled) {
-  const [rows, setRows] = useState([]);
+  const [rows, setRows] = useState(() => readCache(LS_ROWS));
   // OWNER REQUEST (Dec 4 2026): "when a match is found for the Logged swipe I
   // want it remain visible till the end of the day like the collected items do
   // and marked as matched". A matched swipe keeps deducting nothing (it is no
   // longer open money) but stays on the card until the Square Balances business
   // day rolls at 05:00 Edmonton, carrying the delivery's patient name and store
   // badge. Kept in its own list so the card math still sees open rows only.
-  const [matchedRows, setMatchedRows] = useState([]);
+  const [matchedRows, setMatchedRows] = useState(() => readCache(LS_MATCHED));
   const [busy, setBusy] = useState(false);
   const rowsRef = useRef([]);
   const load = useCallback(async () => {
@@ -42,6 +60,8 @@ export default function useManualSwipes(enabled) {
       rowsRef.current = open;
       setRows(open);
       setMatchedRows(matched);
+      writeCache(LS_ROWS, open);
+      writeCache(LS_MATCHED, matched);
     } catch (e) {
       console.warn('[ManualSwipes] load failed:', e?.message || e);
     }
@@ -57,7 +77,7 @@ export default function useManualSwipes(enabled) {
     try {
       const rec = await base44.entities.PendingCardSwipe.create({ ...data, status: 'open' });
       rowsRef.current = [rec, ...rowsRef.current];
-      setRows((prev) => [rec, ...prev]);
+      setRows((prev) => { const next = [rec, ...prev]; writeCache(LS_ROWS, next); return next; });
       return rec;
     } finally {
       setBusy(false);
@@ -76,7 +96,7 @@ export default function useManualSwipes(enabled) {
       await base44.entities.PendingCardSwipe.update(id, payload);
       const closed = rowsRef.current.find((r) => String(r.id) === String(id)) || { id };
       rowsRef.current = rowsRef.current.filter((r) => String(r.id) !== String(id));
-      setRows((prev) => prev.filter((r) => String(r.id) !== String(id)));
+      setRows((prev) => { const next = prev.filter((r) => String(r.id) !== String(id)); writeCache(LS_ROWS, next); return next; });
       // Move it straight into the matched list so the row stays on the card
       // marked Matched the moment the delivery matches, no reload needed.
       if (how === 'matched') {

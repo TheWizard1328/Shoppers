@@ -361,13 +361,44 @@ export default function SquareBalancesView({ currentUser, visibleLocationIds = n
 // the Callingwood twin straight back and re-published it. A refunding row is kept
 // only on the card that processes the refund: the delivery's store card when this
 // device knows it, else the card stamped on the row itself.
+// OWNER REPORT (Jan 2 2027): "I am seeing Susan McKays card on the Callingwood
+// Card show up from time to time and clear from the card too when it should be
+// gone." Her refund belongs to Bonnie Doon; the row only ever appeared on the
+// charged card during the window before the store->card map resolved, then the
+// next pass dropped it - a flicker, not a data error. So the card a refund
+// belongs to is REMEMBERED per delivery for the business day the first time it
+// is known, and a row on any other card is dropped even when the map is not
+// ready yet. Nothing is dropped while the card has never been resolved.
+const LS_REFUND_CARDS = 'rxdeliver_refund_card_by_delivery';
+function readRefundCards() {
+  try {
+    const raw = localStorage.getItem(LS_REFUND_CARDS);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch { return {}; }
+}
+function rememberRefundCard(deliveryId, card) {
+  if (!deliveryId || !card) return;
+  try {
+    const map = readRefundCards();
+    if (String(map[String(deliveryId)] || '') === String(card)) return;
+    map[String(deliveryId)] = String(card);
+    const keys = Object.keys(map);
+    if (keys.length > 400) for (const k of keys.slice(0, keys.length - 400)) delete map[k];
+    localStorage.setItem(LS_REFUND_CARDS, JSON.stringify(map));
+  } catch { /* private mode: the map still works in memory below */ }
+}
+
 function dropOffCardRefundRows(byLoc, cardOfDelivery) {
+  const remembered = readRefundCards();
   const out = {};
   for (const [locId, rows] of Object.entries(byLoc || {})) {
     out[locId] = (Array.isArray(rows) ? rows : []).filter((r) => {
       if (!r || !r.refunding) return true;
       let card = null;
       try { card = (r.delivery_id && cardOfDelivery ? cardOfDelivery(String(r.delivery_id)) : null) || r.refundCardLoc || null; } catch { card = r.refundCardLoc || null; }
+      if (card) rememberRefundCard(r.delivery_id, card);
+      else if (r.delivery_id) card = remembered[String(r.delivery_id)] || null;
       return !card || String(card) === String(locId);
     });
   }
