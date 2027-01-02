@@ -9,7 +9,7 @@ import { Download, Calculator, CheckCircle, AlertCircle, Clock, Users, X, Loader
 import html2canvas from 'html2canvas';
 import { toast } from 'sonner';
 import ScreenshotShareModal from '../common/ScreenshotShareModal';
-import { projectDriverPayroll, loadProjectionHistory, monthlyFeeProjectionFactor } from './payrollProjection';
+import { projectDriverPayroll, loadProjectionHistory, monthlyFeeProjectionFactor, isPeriodInProgress } from './payrollProjection';
 import ProjectedAmount from './ProjectedAmount';
 import {
   Dialog,
@@ -1941,15 +1941,27 @@ const PayrollSummaryCard = forwardRef(function PayrollSummaryCard({
   // fee is the driver's own fee day-scaled across the month (owner Dec 17 2026:
   // "show the projected app fees next to each drivers app fees at the end of the
   // month cycle only if there is a fees % set"). No fee % means no projection.
-  const feeMonthFactor = useMemo(() => monthlyFeeProjectionFactor(), []);
+  // OWNER REPORT (Jan 1 2027): "since the pay cycle is finished there should not
+  // be an estimate any more showing". Every bracket on this card is now gated on
+  // the period actually being in progress, and the month factor is taken from the
+  // PERIOD (Dec 16-31), never from the clock (Jan 1), which is what turned
+  // Robert's 543.15 fee into a ~16,837.65 estimate.
+  const periodInProgress = useMemo(
+    () => isPeriodInProgress(currentPeriod?.start, currentPeriod?.end),
+    [currentPeriod?.start, currentPeriod?.end]
+  );
+  const feeMonthFactor = useMemo(
+    () => monthlyFeeProjectionFactor(new Date(), currentPeriod?.end),
+    [currentPeriod?.end]
+  );
   const appFeePercentFor = (driverId) => Number(driverEdits[driverId]?.appFeePercent) ||
   Number(getDriverPayrollRecord(driverId)?.app_fee_percentage) || 0;
   const projectedAppFeeFor = (driverId) => {
-    if (!isPeriodEndOfMonth || appFeePercentFor(driverId) <= 0) return 0;
+    if (!periodInProgress || !isPeriodEndOfMonth || appFeePercentFor(driverId) <= 0) return 0;
     const fee = Number(driverPayExtras(driverId).appFee) || 0;
     return Math.round(fee * feeMonthFactor * 100) / 100;
   };
-  const projectedAppFeeTotal = isPeriodEndOfMonth && appFeeAllocPercentSum > 0 ?
+  const projectedAppFeeTotal = periodInProgress && isPeriodEndOfMonth && appFeeAllocPercentSum > 0 ?
   Math.round((Number(monthlyAppFeeBaseTotal) || 0) * feeMonthFactor * 100) / 100 :
   0;
 

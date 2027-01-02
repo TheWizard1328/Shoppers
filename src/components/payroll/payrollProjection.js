@@ -71,13 +71,45 @@ const daysInclusive = (a, b) => Math.round((b - a) / DAY_MS) + 1;
  * on the last period of the month), so projecting one is day-scaling: the pool
  * and every share of it grow with the month. 31/17 on Dec 17, and exactly 1.0 on
  * the last day of the month so the projection lands on the real number.
+ *
+ * OWNER REPORT (Jan 1 2027): "For the App Fee I am seeing an Estimated value for
+ * Dec 16-31 of ~$16,837.65. First off this is way wrong and second since the pay
+ * cycle is finished there should not be an estimate any more showing." The month
+ * used to come from the CLOCK, so on Jan 1 a December cycle was scaled by 31/1
+ * (543.15 x 31 = 16,837.65). The month is now taken from the PERIOD, and a period
+ * that has already ended returns 1.0, i.e. no scaling at all.
  */
-export function monthlyFeeProjectionFactor(today = new Date()) {
-  const d = toLocalDate(today);
-  if (!d) return 1;
-  const daysInMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-  const daysElapsed = Math.min(daysInMonth, Math.max(1, d.getDate()));
+export function monthlyFeeProjectionFactor(today = new Date(), periodEnd = null) {
+  const now = toLocalDate(today);
+  if (!now) return 1;
+  const end = periodEnd ? toLocalDate(periodEnd) : null;
+  // A finished cycle's real fee is final; never day-scale it.
+  if (end && now > end) return 1;
+  // The month belongs to the period being shown, not to whatever month the clock
+  // is in. Without a period end, fall back to the clock's month as before.
+  const basis = end || now;
+  const sameMonth = now.getFullYear() === basis.getFullYear() && now.getMonth() === basis.getMonth();
+  const daysInMonth = new Date(basis.getFullYear(), basis.getMonth() + 1, 0).getDate();
+  // A period in a later month than the clock (January on Jan 1) still scales from
+  // day 1; a month already behind the clock is complete, so the factor is 1.
+  const daysElapsed = sameMonth
+    ? Math.min(daysInMonth, Math.max(1, now.getDate()))
+    : (now > basis ? daysInMonth : 1);
   return daysInMonth / daysElapsed;
+}
+
+/**
+ * Is this pay period the one being worked right now? Only a period in progress is
+ * allowed to show a bracketed projection anywhere on the payroll screens — a
+ * finished cycle has its real figures and must never carry an estimate (owner,
+ * Jan 1 2027). This is the same gate projectDriverPayroll applies per driver.
+ */
+export function isPeriodInProgress(periodStart, periodEnd, today = new Date()) {
+  const start = toLocalDate(periodStart);
+  const end = toLocalDate(periodEnd);
+  const now = toLocalDate(today);
+  if (!start || !end || !now) return false;
+  return now >= start && now <= end;
 }
 
 /**

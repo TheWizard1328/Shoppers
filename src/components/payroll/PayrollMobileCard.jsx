@@ -6,7 +6,7 @@ import { getPeriodNetAmount, sumDeductionAmounts } from './payrollSummaryCalcula
 import { applyStillOwedToNotes } from './stillOwedNote';
 import { formatPayrollAmount } from '@/components/utils/currencyFormat';
 import AddToPaidDialog from './AddToPaidDialog';
-import { projectDriverPayroll, loadProjectionHistory, monthlyFeeProjectionFactor } from './payrollProjection';
+import { projectDriverPayroll, loadProjectionHistory, monthlyFeeProjectionFactor, isPeriodInProgress } from './payrollProjection';
 import ProjectedAmount from './ProjectedAmount';
 
 /**
@@ -188,9 +188,13 @@ export default function PayrollMobileCard({
   // Month-end app fee projection (owner Dec 17 2026): the fee is a share of the
   // month's fee pool, so it is projected by day-scaling the month, and only when
   // this is the month-end cycle and a fee % is actually set.
-  const showProjectedAppFee = isPeriodEndOfMonth && (Number(appFeePercent) || 0) > 0;
+  // OWNER REPORT (Jan 1 2027): a finished pay cycle must not carry an estimate,
+  // and the month being scaled is the PERIOD's month, never the clock's (Jan 1
+  // turned the Dec 16-31 fee into a ~16,837.65 projection).
+  const periodInProgress = isPeriodInProgress(currentPeriod?.start, currentPeriod?.end);
+  const showProjectedAppFee = periodInProgress && isPeriodEndOfMonth && (Number(appFeePercent) || 0) > 0;
   const projectedAppFeeAmount = showProjectedAppFee
-    ? Math.round(periodAppFee * monthlyFeeProjectionFactor() * 100) / 100
+    ? Math.round(periodAppFee * monthlyFeeProjectionFactor(new Date(), currentPeriod?.end) * 100) / 100
     : 0;
   const periodGross = data?.grandTotal || 0;
   const periodTax = data?.taxAmount || 0;
