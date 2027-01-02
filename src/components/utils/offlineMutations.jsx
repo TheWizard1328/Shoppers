@@ -711,6 +711,21 @@ export const updateDeliveryLocal = async (deliveryId, updates, options = {}) => 
       .catch(() => { /* the stamp is best-effort; the quiet sync still covers it */ });
   }
 
+  // OWNER SPEC (Jan 2 2027): a COD is money on a card, so the app reads Square
+  // when one is entered as pending/in transit (does the swipe exist yet?) and
+  // again 3 minutes after one finishes (did the collection land?). Fire and
+  // forget, lazily imported, throttled inside the module - the completion path
+  // never waits on a Square read.
+  if (updates && (updates.status || updates.cod_total_amount_required != null)) {
+    import('@/components/square/squareLiveVerify')
+      .then(({ verifyCodEntered, verifyCodFinished }) => {
+        const merged = { ...(updates || {}) };
+        if (['pending', 'in_transit'].includes(String(merged.status || ''))) verifyCodEntered(merged);
+        if (['completed', 'failed'].includes(String(merged.status || ''))) verifyCodFinished(merged);
+      })
+      .catch(() => { /* a missed read is covered by the 5-minute heartbeat */ });
+  }
+
   // NOTE: updateDeliveryLocal intentionally bypasses the mutationsPaused check.
   // Driver actions (completing stops, status updates) are time-sensitive and must
   // always proceed even during route optimization. Route optimization only pauses

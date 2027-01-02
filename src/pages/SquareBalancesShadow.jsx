@@ -1,6 +1,7 @@
 import React from "react";
 import SquareBalancesView from "@/components/square/SquareBalancesView";
 import SquareCardActivitySnapshot from "@/components/square/SquareCardActivitySnapshot";
+import { requestSquareLiveVerify, startSquareIdleVerify } from "@/components/square/squareLiveVerify";
 import DispatcherRefundBanner from "@/components/dashboard/DispatcherRefundBanner";
 import { useUser } from "@/components/utils/UserContext";
 import { useDevice } from "@/components/utils/DeviceContext";
@@ -29,6 +30,15 @@ export default function SquareBalancesShadow() {
   const { currentUser } = useUser();
   const { screenWidth, isMobile } = useDevice();
   const allowed = isAppOwner(currentUser) || userHasRole(currentUser, "admin");
+
+  // OWNER SPEC (Jan 2 2027): opening this page reads Square, and a 5-minute
+  // backup read covers anything that landed late. Both are throttled inside the
+  // module, so a reload or a second tab cannot stack reads.
+  React.useEffect(() => {
+    if (!allowed) return;
+    requestSquareLiveVerify({ reason: 'shadow-page-load' }).catch(() => null);
+    return startSquareIdleVerify();
+  }, [allowed]);
 
   if (!allowed) {
     return (
