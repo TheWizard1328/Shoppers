@@ -4086,6 +4086,49 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
   // OWNER REQUEST (Dec 2 2026): no separate panel — the moves he makes are listed
   // in with the rest of the Card Transfers, in time order, so one list tells the
   // whole story of what moved since the true-up.
+  // ONE ROW PER TRANSFER (owner, Jan 2 2027): "This is how those transfers are
+  // supposed to be showing up. Once in the card transfers since true up and on
+  // each store card with a transfer in and an out."
+  // A transfer the owner logs in this panel and the same transfer Square proves
+  // are the same money. When both exist the logged row is the one shown, so the
+  // detected copy is dropped; and a detected transfer is never listed twice even
+  // if two devices recorded it at the same moment.
+  const detectedTransfersShown = useMemo(() => {
+    const normName = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const idByName = new Map();
+    for (const l of config?.locations || []) idByName.set(normName(l.name || l.location_id), String(l.location_id));
+    const idOf = (name) => {
+      const n = normName(name);
+      if (!n) return null;
+      if (idByName.has(n)) return idByName.get(n);
+      for (const [key, id] of idByName) {
+        if (key && (n.includes(key) || key.includes(n))) return id;
+      }
+      return null;
+    };
+    const unique = new Map();
+    for (const t of detectedTransfers || []) {
+      const key = String(t.pair_key || t.id || '');
+      if (!unique.has(key)) unique.set(key, t);
+    }
+    return [...unique.values()].filter((t) => {
+      const cents = Math.round((Number(t.amount) || 0) * 100);
+      const from = idOf(t.from_location_name);
+      const to = idOf(t.to_location_name);
+      const at = new Date(t.occurred_at || t.detected_at || 0).getTime();
+      return !(manualTransfers || []).some((m) => {
+        if (Math.round(Number(m.amount_cents || 0)) !== cents) return false;
+        const mFrom = String(m.from || '');
+        const mTo = String(m.to || '');
+        const sameWay = (mFrom && mTo && from && to && mFrom === from && mTo === to) ||
+          (mFrom && mTo && from && to && mFrom === to && mTo === from);
+        if (!sameWay) return false;
+        const mAt = new Date(m.at || 0).getTime();
+        return Number.isFinite(mAt) && Number.isFinite(at) && Math.abs(mAt - at) <= 12 * 3600 * 1000;
+      });
+    });
+  }, [detectedTransfers, manualTransfers, config?.locations]);
+
   const transferFeed = useMemo(() => {
     const rows = (topups || []).map((t) => ({ ...t, manual: false }));
     (manualTransfers || []).forEach((t) => rows.push({
@@ -4100,7 +4143,7 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
     }));
     // A transfer Square itself proved goes in the same list as one the owner
     // logged: it is the same money, and it must read on the cards it touched.
-    (detectedTransfers || []).forEach((t) => rows.push({
+    (detectedTransfersShown || []).forEach((t) => rows.push({
       id: t.id,
       manual: false,
       detected: true,
@@ -4112,7 +4155,7 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
       byName: null
     }));
     return rows.sort((a, b) => new Date(b.occurred_at || 0) - new Date(a.occurred_at || 0));
-  }, [topups, manualTransfers, detectedTransfers]);
+  }, [topups, manualTransfers, detectedTransfersShown]);
   const locationOptions = useMemo(() => [
   { id: FOLDER_KEY, name: 'Folder' },
   ...(config?.locations || []).map((l) => ({ id: String(l.location_id), name: l.name || l.location_id }))],
@@ -5883,7 +5926,7 @@ const [catalogUncollectedByLoc, setCatalogUncollectedByLoc] = useState(undefined
                         });
                         // A transfer proven from two Square reads belongs on BOTH
                         // cards it touched: money out on the source, in on the target.
-                        const dtRows = (detectedTransfers || []).flatMap((t) => {
+                        const dtRows = (detectedTransfersShown || []).flatMap((t) => {
                           const from = String(t.from_location_name || '');
                           const to = String(t.to_location_name || '');
                           const mine = String(loc.name || '');

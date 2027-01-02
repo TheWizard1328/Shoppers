@@ -37,3 +37,12 @@ ok(/amount: \(isFrom \? -cents : cents\) \/ 100/.test(view), 'money leaves the s
 ok(/const rows = \[\.\.\.man, \.\.\.sqr, \.\.\.matched, \.\.\.dtRows\];/.test(view), 'the rows reach the card strip');
 console.log(fail ? `\n${fail} failed` : '\nAll detected-transfer checks passed.');
 process.exit(fail ? 1 : 0);
+
+// ONE ROW PER TRANSFER (owner, Jan 2 2027): a transfer he logged in the panel and
+// the same transfer Square proves are the same money and must not show twice.
+ok(/const detectedTransfersShown = useMemo/.test(view), 'detected transfers are reconciled before display');
+ok(/if \(!unique\.has\(key\)\) unique\.set\(key, t\);/.test(view), 'a detected transfer is listed once even if two devices recorded it');
+ok(/return !\(manualTransfers \|\| \[\]\)\.some\(\(m\) =>/.test(view), 'a detected copy of an already logged transfer is dropped');
+ok(/Math\.abs\(mAt - at\) <= 12 \* 3600 \* 1000/.test(view), 'the match allows for the two being recorded hours apart');
+ok(/\(detectedTransfersShown \|\| \[\]\)\.forEach\(\(t\) => rows\.push/.test(view), 'the Card Transfers list uses the reconciled set');
+ok(/const dtRows = \(detectedTransfersShown \|\| \[\]\)\.flatMap/.test(view), 'the store cards use the same reconciled set');
