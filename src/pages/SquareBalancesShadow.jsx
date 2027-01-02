@@ -1,5 +1,6 @@
 import React from "react";
 import SquareBalancesView from "@/components/square/SquareBalancesView";
+import SquareCardActivitySnapshot from "@/components/square/SquareCardActivitySnapshot";
 import DispatcherRefundBanner from "@/components/dashboard/DispatcherRefundBanner";
 import { useUser } from "@/components/utils/UserContext";
 import { useDevice } from "@/components/utils/DeviceContext";
@@ -71,6 +72,8 @@ export default function SquareBalancesShadow() {
           </div>
         </div>
         <SquareBalancesView currentUser={currentUser} visibleLocationIds={null} shadowMode />
+        {/* Square's own card lines, saved per card (owner Jan 2 2027). */}
+        <SquareCardActivitySnapshot />
       </div>
     </div>);
 }

@@ -37,6 +37,59 @@
       "type": "string",
       "description": "Stable hash of the item list so an unchanged list is not written twice"
     },
+    "source": {
+      "type": "string",
+      "description": "Where the lines came from: 'square-activity' when read off the card's Activity page in Square, 'app-cod' when built from the app's own COD items"
+    },
+    "lines": {
+      "type": "array",
+      "description": "Square's own card Activity lines, newest first: card spends, sales (card payments) and transfers, each with the balance after it",
+      "items": {
+        "type": "object",
+        "properties": {
+          "line_kind": {
+            "type": "string",
+            "description": "card_spend, card_refund, sale, transfer_in or transfer_out"
+          },
+          "counterparty": {
+            "type": "string",
+            "description": "Square's To/from column, e.g. 'Sdm', 'Card payment', 'Londonderry Shoppers'"
+          },
+          "description": {
+            "type": "string",
+            "description": "Square's Description column, e.g. 'Card spend', 'Sales', 'Transfer out'"
+          },
+          "line_date": {
+            "type": "string",
+            "format": "date",
+            "description": "The line's date as Square shows it"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Signed amount in dollars: negative for a spend or a transfer out"
+          },
+          "running_balance": {
+            "type": "number",
+            "description": "The card's balance AFTER this line, exactly as Square prints it"
+          },
+          "square_line_key": {
+            "type": "string",
+            "description": "Stable key for the line so a re-read does not duplicate it"
+          },
+          "inner_items": {
+            "type": "array",
+            "description": "For a Sales line, the items inside it when Square shows them",
+            "items": {
+              "type": "object",
+              "properties": {
+                "item_name": { "type": "string" },
+                "item_amount": { "type": "number" }
+              }
+            }
+          }
+        }
+      }
+    },
     "items": {
       "type": "array",
       "description": "The items inside this store card: delivery id, patient, amount, date, status",

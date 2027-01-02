@@ -267,7 +267,8 @@ export const APK_SUCCESS_BASELINE = 316;
 // w911 (Jan 2 2027): the shadow Square page prints what Square's own Money > Overview page says (Square Card, loans and folders per location) from a SquareLiveSnapshot, with the time it was read and a stale warning past an hour.
 // w912 (Jan 2 2027): the shadow page trues its own cards up to Square's live Money > Overview figures (card, loan and folder, shadow only, nothing written to the shared config) and keeps a per-card snapshot of that card's items for the last 7 days, floored at Jan 1 2027.
 // w913 (Jan 2 2027): the shadow true-up matches Square's full store name ("Bonnie Doon Shoppers") to the card config's short one ("Bonnie Doon"), so every card actually picks up Square's figure.
-export const WEB_VERSION = 913;
+// w914 (Jan 2 2027): a card's saved snapshot can hold Square's own Activity lines - card spends, sales and transfers, each with the balance after it and the items inside a Sales line - and the shadow page prints them per card.
+export const WEB_VERSION = 914;
 
 // ── BAKED APK DIGIT (owner spec Nov 6 2026) ─────────────────────────────────
 // The APK digit a WEB BUNDLE was published with. The APK build workflow rewrites
